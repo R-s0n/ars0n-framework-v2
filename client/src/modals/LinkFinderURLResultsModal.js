@@ -31,10 +31,17 @@ export const LinkFinderURLResultsModal = ({
       );
       
       if (!response.ok) {
-        throw new Error('Failed to fetch endpoints');
+        const errorText = await response.text();
+        console.error('API error response:', errorText);
+        throw new Error(`Failed to fetch endpoints: ${response.status} ${response.statusText}`);
       }
 
       const endpoints = await response.json();
+      console.log('LinkFinder endpoints received:', endpoints.length);
+      
+      if (!Array.isArray(endpoints)) {
+        throw new Error('Invalid response format: expected array of endpoints');
+      }
       
       const direct = endpoints.filter(ep => ep.is_direct);
       const adjacent = endpoints.filter(ep => !ep.is_direct);
@@ -43,7 +50,7 @@ export const LinkFinderURLResultsModal = ({
       setAdjacentEndpoints(adjacent);
     } catch (error) {
       console.error('Error parsing LinkFinder results:', error);
-      setError('Failed to parse scan results');
+      setError(error.message || 'Failed to parse scan results');
     } finally {
       setLoading(false);
     }
