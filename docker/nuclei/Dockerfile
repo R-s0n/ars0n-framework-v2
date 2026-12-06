@@ -61,7 +61,7 @@ RUN git init -q /root/nuclei-templates \
 # certificate's first base64 line; the bundle has no names, so grepping the CA name could never
 # fail). bash is part of the base image and is needed: the server runs `bash -c` here and
 # entrypoint.sh is a bash script.
-FROM debian:trixie-20261005-slim@sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f
+FROM debian:trixie-20261104-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
 
 ENV DEBIAN_FRONTEND=noninteractive
 
