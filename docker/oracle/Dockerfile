@@ -8,7 +8,7 @@
 # canary check for a reason that has nothing to do with the scanners.
 # Go 1.26.9 on Alpine 3.24, pinned by multi-arch index digest (linux/amd64 + linux/arm64). Only the
 # static binary leaves this stage. GOTOOLCHAIN=local fails the build rather than download a toolchain.
-FROM golang:1.26.9-alpine3.24@sha256:cdfd4fe2da6b225d8b40c6b7a105736e548e83ff56d5d8f9394446eeb5eb84e0 AS build
+FROM golang:1.26.10-alpine3.24@sha256:87c65a688975c0b1d4585d204874c45ca78354670e3a5f11368c5a492303d696 AS build
 ENV GOTOOLCHAIN=local
 WORKDIR /src
 # go.mod is COMMITTED rather than created here by `go mod init`, so main_test.go can run outside

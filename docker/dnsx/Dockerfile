@@ -11,7 +11,7 @@
 # go.mod and go.sum next to this file are upstream's at the pinned commit plus three `go get` bumps
 # (x/net v0.60.0, goldmark v1.7.17, klauspost/compress v1.18.7). -mod=readonly fails the build rather
 # than re-resolving anything, and every module is checked against go.sum and the Go checksum DB.
-FROM golang:1.26.9-trixie@sha256:f89535b7caea67fa9ff0ba009894bff8f3be915e49cb635477c8ce04e045db5d AS build
+FROM golang:1.26.10-trixie@sha256:fd9a91f0ece5664556f4851d06dce5e5b505a71166dffd385a03ba9d200b6983 AS build
 ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOPROXY=https://proxy.golang.org CGO_ENABLED=0
 # v1.3.1. The tag is created LOCALLY on the asserted commit only so `go build` stamps the real
 # version into the build info instead of a v0.0.0-<date>-<sha>+dirty pseudo-version.

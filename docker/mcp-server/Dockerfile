@@ -2,7 +2,7 @@
 # linux/amd64 and linux/arm64. Node 24 is maintenance LTS to 2028-04-30 (Node 20 went EOL 2026-04-30)
 # and 24.22.1 carries the 2026-10-21 Node security fixes. The Alpine 3.24.3 layer already has the
 # musl, zlib, OpenSSL 3.5.9 and ca-certificates 20261020 fixes, so no apk step is needed.
-FROM node:24.22.1-alpine3.24@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53
+FROM node:24.22.3-alpine3.24@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
 
 # Keeps Express from putting stack traces in 500 responses.
 ENV NODE_ENV=production

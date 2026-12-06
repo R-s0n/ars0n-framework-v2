@@ -4,7 +4,7 @@
 # release that drops the compromised emSign ECC Root CA - G3. The bundle carries no labels, so the
 # build checks for that certificate's first PEM line and fails if it is still trusted (or the bundle
 # is missing). client/ uses this same image.
-FROM nginx:1.31.6-alpine3.24-slim@sha256:f761b94f2cb9e8e05e2943d5f773609596113ef69b54e2433a996d109a8f78b7
+FROM nginx:1.31.9-alpine3.24-slim@sha256:5bfced78d24d644270bedb0a9968697042e38d5c03fb6354603df025279c1cbe
 
 RUN apk upgrade --no-cache \
     && test -s /etc/ssl/certs/ca-certificates.crt \

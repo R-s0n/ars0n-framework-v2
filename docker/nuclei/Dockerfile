@@ -12,7 +12,7 @@
 # BEHAVIOUR CHANGES FROM 3.3.8 THAT REACH THE FRAMEWORK: since v3.11 nuclei skips UNSIGNED
 # javascript: templates (that is the RCE fix), so unsigned custom JS templates under /custom_templates
 # no longer run; sign them with `nuclei -sign`. Since v3.10, MySQL allowAllFiles needs -lfa.
-FROM golang:1.26.9-trixie@sha256:f89535b7caea67fa9ff0ba009894bff8f3be915e49cb635477c8ce04e045db5d AS build
+FROM golang:1.26.10-trixie@sha256:fd9a91f0ece5664556f4851d06dce5e5b505a71166dffd385a03ba9d200b6983 AS build
 ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOPROXY=https://proxy.golang.org CGO_ENABLED=0
 # v3.11.1. A tag can be moved upstream, a commit cannot, so the fetch is by SHA and asserted.
 # The tag is then created LOCALLY on that commit only so `go build` stamps the real version into

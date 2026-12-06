@@ -1,0 +1,134 @@
+name: Supply Chain
+
+# Automated supply-chain gate for ars0n-framework-v2.
+# Follows scripts/supply-chain/README.md: zero third-party scanner binaries or
+# images (no trivy, osv-scanner, snyk, grype), only SHA-pinned official actions
+# and the repo's own zero-dependency sccheck.mjs plus native npm/Dockerfile gates.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supply-chain-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Supply-Chain Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      - name: Verify supply-chain tool hashes against README
+        run: |
+          set -euo pipefail
+          echo "f5e00dbf7d0170394377638aac9be47d8d806793acaa80fb9a2b7d61432bbf9e  scripts/supply-chain/sccheck.mjs" | sha256sum -c --strict -
+          echo "8f78bc1f29e71379094ad4f5caed74d32e55c47e7133742267faa5420801fb55  scripts/supply-chain/pyhash.mjs" | sha256sum -c --strict -
+
+      - name: Verify Dockerfile pinning and emSign CA removal invariants
+        run: |
+          node - <<'JS'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const fail = [];
+          const emSignMarkers = [
+            'MIICTjCCAdOgAwIBAgIKPPYHqWhwDtqLhDAKBggqhkjOPQQDAzBrMQswCQYDVQQG',
+            '86a1ecba089c4a8d3bbe2734c612ba341d813e043cf9e8a862cd5c57a36bbe6b',
+            'emSign_ECC_Root_CA_-_G3',
+          ];
+          function walk(dir) {
+            for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+              if (ent.name === 'node_modules' || ent.name === '.git' || ent.name === 'build') continue;
+              const full = path.join(dir, ent.name);
+              if (ent.isDirectory()) walk(full);
+              else if (ent.name === 'Dockerfile') check(full);
+            }
+          }
+          function check(file) {
+            const rel = path.relative(process.cwd(), file);
+            const txt = fs.readFileSync(file, 'utf8');
+            const lines = txt.split(/\r?\n/);
+            const froms = [];
+            for (const line of lines) {
+              const m = /^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)/i.exec(line);
+              if (!m) continue;
+              const img = m[1];
+              froms.push(img);
+              if (img === 'scratch') continue;
+              if (!img.includes('@sha256:')) fail.push(`${rel}: unpinned FROM ${img}`);
+              if (/:latest(@|$)/i.test(img)) fail.push(`${rel}: :latest tag in FROM ${img}`);
+            }
+            if (froms.length === 0) fail.push(`${rel}: no FROM line`);
+            if (/\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba)?sh\b/i.test(txt)) {
+              fail.push(`${rel}: piped curl/wget | sh detected`);
+            }
+            if (/\bgo\s+install\s+\S+@latest\b/i.test(txt)) {
+              fail.push(`${rel}: unpinned go install @latest`);
+            }
+            if (!froms.includes('scratch') && !emSignMarkers.some((m) => txt.includes(m))) {
+              fail.push(`${rel}: missing emSign ECC Root CA - G3 removal assertion`);
+            }
+          }
+          walk(process.cwd());
+          if (fail.length > 0) {
+            for (const f of fail) console.error('FAIL:', f);
+            process.exit(1);
+          }
+          console.log('All Dockerfiles passed digest-pinning and emSign CA invariants.');
+          JS
+
+      - name: Audit npm lockfiles before install (blocks on critical)
+        run: |
+          set -euo pipefail
+          for dir in client docker/mcp-server docker/session-keeper docker/domdig; do
+            echo "== npm audit --package-lock-only ($dir) =="
+            npm --prefix "$dir" audit --package-lock-only --audit-level=critical
+          done
+
+      - name: Install and verify signatures (client, mcp-server, session-keeper)
+        run: |
+          set -euo pipefail
+          for dir in client docker/mcp-server docker/session-keeper; do
+            echo "== npm ci --ignore-scripts + audit signatures ($dir) =="
+            npm --prefix "$dir" ci --ignore-scripts --no-audit --no-fund
+            npm --prefix "$dir" audit signatures
+          done
+
+      - name: Run mcp-server tests and client build
+        run: |
+          set -euo pipefail
+          npm --prefix docker/mcp-server test
+          npm --prefix client run build
+
+      - name: Run sccheck.mjs malware gate on npm locks (blocks on exit 2 IOC/MAL-)
+        run: |
+          set -euo pipefail
+          for lock in client/package-lock.json docker/mcp-server/package-lock.json docker/session-keeper/package-lock.json docker/domdig/package-lock.json; do
+            echo "== sccheck.mjs $lock =="
+            set +e
+            node scripts/supply-chain/sccheck.mjs --npm "$lock" --min-age-days 7
+            rc=$?
+            set -e
+            if [ "$rc" -eq 2 ]; then
+              echo "::error::sccheck.mjs detected a known-malicious package in $lock (exit 2)"
+              exit 2
+            fi
+            if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
+              echo "::error::sccheck.mjs failed with unexpected exit code $rc on $lock"
+              exit "$rc"
+            fi
+          done
