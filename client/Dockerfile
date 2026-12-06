@@ -5,7 +5,7 @@
 # cannot change what gets built. Bump tag and digest together.
 
 # Node 24.22.1 (LTS, supported to 2028-04-30) carries the 2026-10-21 security fixes. It is used to build only.
-FROM node:24.22.1-alpine3.24@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS build
+FROM node:24.22.3-alpine3.24@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS build
 
 WORKDIR /app
 
@@ -24,7 +24,7 @@ RUN npm run build
 # nginx 1.31.6 on Alpine 3.24, the same pinned image as nginx/. The -slim variant has the same nginx
 # binary, mime.types and built-in gzip as the full one; it drops curl and the njs, xslt,
 # image-filter and geoip modules, none of which nginx.conf loads.
-FROM nginx:1.31.6-alpine3.24-slim@sha256:f761b94f2cb9e8e05e2943d5f773609596113ef69b54e2433a996d109a8f78b7
+FROM nginx:1.31.9-alpine3.24-slim@sha256:5bfced78d24d644270bedb0a9968697042e38d5c03fb6354603df025279c1cbe
 
 # Take Alpine's current security updates (signed distro repos). In particular ca-certificates
 # 20261020 drops the compromised emSign ECC Root CA - G3. The bundle carries no labels, so the build
