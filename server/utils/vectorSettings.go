@@ -63,7 +63,7 @@ func GetVectorSettings(w http.ResponseWriter, r *http.Request) {
 		report.Vectors = nil // The per-vector list is for the scan, not for the settings form.
 	}
 
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	out := map[string]interface{}{
 		"tool":        tool.Key,
 		"tool_name":   tool.Name,
 		"settings":    settings,
@@ -74,7 +74,14 @@ func GetVectorSettings(w http.ResponseWriter, r *http.Request) {
 		"note": "These are the same settings manage_xss reads and writes, in the same store, so a " +
 			"change here is visible there and the other way round. An empty field means the tool's " +
 			"own default, which the placeholder describes.",
-	})
+	}
+	if len(sectionKeysFor(tool)) > 0 {
+		out["global_webhook"] = loadGlobalOOBWebhookPublicSummary(ctx)
+		rawSec := loadRawVectorSectionSettings(ctx, scopeTargetID, tool.Category)
+		effSec := loadVectorSectionSettings(ctx, scopeTargetID, tool.Category)
+		out["using_global_webhook"] = !sectionWebhookConfigured(rawSec) && sectionWebhookConfigured(effSec)
+	}
+	json.NewEncoder(w).Encode(out)
 }
 
 // SaveVectorSettings answers POST /xss/{scope_target_id}/{tool}/settings.
@@ -262,7 +269,8 @@ func sectionKeysFor(tool VectorTool) map[string]bool {
 	return mine
 }
 
-// overlaySectionSettings copies the section values into a tool's settings map for display.
+// overlaySectionSettings copies ONLY target-specific section overrides into a tool's settings map
+// for display (global webhooks are surfaced separately in global_webhook so secrets are never copied).
 func overlaySectionSettings(ctx context.Context, tool VectorTool, scopeTargetID string,
 	settings map[string]any) {
 
@@ -270,7 +278,7 @@ func overlaySectionSettings(ctx context.Context, tool VectorTool, scopeTargetID 
 	if len(keys) == 0 || settings == nil {
 		return
 	}
-	section := loadVectorSectionSettings(ctx, scopeTargetID, tool.Category)
+	section := loadRawVectorSectionSettings(ctx, scopeTargetID, tool.Category)
 	for key := range keys {
 		// Deleted from the tool map first, so a value that was once written into the wrong store by an
 		// older build cannot shadow the real one.
@@ -308,7 +316,7 @@ func splitSectionSettings(ctx context.Context, tool VectorTool, scopeTargetID st
 		return nil, nil
 	}
 
-	current := loadVectorSectionSettings(ctx, scopeTargetID, tool.Category)
+	current := loadRawVectorSectionSettings(ctx, scopeTargetID, tool.Category)
 	if current == nil {
 		current = map[string]any{}
 	}

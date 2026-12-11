@@ -1,6 +1,20 @@
 const { z } = require('zod');
+const fs = require('fs');
+const path = require('path');
 const { apiGet } = require('../api');
 const { clip } = require('../utils/clip');
+
+let cachedKnowledgeIndex = null;
+function loadKnowledgeIndex() {
+  if (cachedKnowledgeIndex !== null) return cachedKnowledgeIndex;
+  const idxPath = path.join(__dirname, '..', 'data', 'knowledgeIndex.json');
+  try {
+    cachedKnowledgeIndex = JSON.parse(fs.readFileSync(idxPath, 'utf8'));
+  } catch {
+    cachedKnowledgeIndex = false;
+  }
+  return cachedKnowledgeIndex;
+}
 
 // The vendored bug bounty knowledge base, read through the Go API.
 //
@@ -118,11 +132,12 @@ const readKnowledgeFileSchema = z.object({
 });
 
 const searchKnowledgeBaseSchema = z.object({
-  query: z.string().describe(
-    'Case-insensitive substring, matched line by line across all 27 files. It is a substring and not ' +
-    'a regex and not a concept: "IDOR" finds the literal letters, so it will not find a report ' +
-    'titled "Broken Access Control". Search for both, and prefer the words a report TITLE would use ' +
-    '(the product name, the endpoint, "password reset", "GraphQL") over the words a taxonomy would.'),
+  query: z.string().optional().describe(
+    'Case-insensitive substring or keywords. Required unless at least one structured filter ' +
+    '(attack_id, tech, surface, auth_state, min_bounty, severity, program) is supplied. ' +
+    'For line-level literal search across all 27 files pass query; for faceted semantic lookup ' +
+    'across the 732 enriched accepted reports, 119 rejection rules, and 4,454 deduplicated HackerOne ' +
+    'reports pass structured filters (or combine both).'),
 
   max: z.number().int().optional().describe(
     `Maximum hits, default ${SEARCH_DEFAULT}, hard cap ${SEARCH_MAX} at the API. Hits are RANKED: ` +
@@ -139,6 +154,31 @@ const searchKnowledgeBaseSchema = z.object({
     'the translation, which matters because the short names went through as a 200 with zero hits ' +
     'before the route learned to refuse a category it does not know. For accepted, 1.26 MB of it, ' +
     `a query with more than ${SEARCH_MAX} hits still hides its tail; read total_matches.`),
+
+  attack_id: z.string().optional().describe(
+    'Optional canonical attackCatalog.json attack ID filter (e.g. idor, ssrf, xss, sql-injection, ' +
+    'oauth-account-takeover, graphql-abuse, race-condition, authentication-bypass, ssti). Uses the ' +
+    'offline-enriched knowledgeIndex.json with zero runtime API key.'),
+
+  tech: z.string().optional().describe(
+    'Optional technology/stack tag filter (e.g. graphql, oauth, jwt, rails, aws, react, k8s, pdf, ' +
+    'saml, wordpress, gitlab, shopify, webhook, php).'),
+
+  surface: z.string().optional().describe(
+    'Optional attack surface filter (e.g. api-endpoint, auth-flow, file-upload, password-reset, ' +
+    'header, cookie, redirect, webhook, import-export, graphql, admin-panel).'),
+
+  auth_state: z.enum(['unauthenticated', 'authenticated', 'privileged', 'multi-tenant']).optional().describe(
+    'Optional auth prerequisite filter on accepted reports.'),
+
+  severity: z.enum(['critical', 'high', 'medium', 'low', 'info']).optional().describe(
+    'Optional severity filter on accepted reports.'),
+
+  min_bounty: z.number().int().optional().describe(
+    'Optional minimum bounty USD filter across accepted and HackerOne top reports (e.g. 5000).'),
+
+  program: z.string().optional().describe(
+    'Optional case-insensitive program/target name filter (e.g. Shopify, GitLab, Uber, HackerOne).'),
 });
 
 // Normalise a caller-supplied path into the form the embed FS uses. Backslashes are here because this
@@ -444,10 +484,158 @@ async function scanCategoryLocally(category, query, max) {
   return { hits, files_scanned: paths.length, skipped, complete: skipped.length === 0 };
 }
 
+function searchStructuredIndex(params = {}) {
+  const idx = loadKnowledgeIndex();
+  if (!idx) return null;
+
+  const q = String(params.query || '').trim().toLowerCase();
+  const qWords = q ? q.split(/\s+/).filter((w) => w.length >= 2) : [];
+  const category = params.category || null;
+  const attackId = params.attack_id ? String(params.attack_id).trim().toLowerCase() : null;
+  const tech = params.tech ? String(params.tech).trim().toLowerCase() : null;
+  const surface = params.surface ? String(params.surface).trim().toLowerCase() : null;
+  const authState = params.auth_state || null;
+  const severity = params.severity || null;
+  const minBounty = Number.isFinite(Number(params.min_bounty)) ? Number(params.min_bounty) : null;
+  const program = params.program ? String(params.program).trim().toLowerCase() : null;
+  const max = clampInt(params.max, 20, 1, 80);
+
+  const matchText = (hay) => {
+    if (!q) return 1;
+    const h = String(hay || '').toLowerCase();
+    if (h.includes(q)) return 3;
+    if (qWords.length === 0) return 0;
+    let hits = 0;
+    for (const w of qWords) if (h.includes(w)) hits += 1;
+    return hits === qWords.length ? 2 : (hits > 0 ? hits / qWords.length : 0);
+  };
+
+  const acceptedHits = [];
+  const rejectedHits = [];
+  const h1Hits = [];
+
+  if (!category || category === 'accepted') {
+    for (const r of (idx.accepted_reports || [])) {
+      if (attackId && !(r.attack_ids || []).includes(attackId)) continue;
+      if (tech && !(r.tech || []).includes(tech)) continue;
+      if (surface && !(r.surfaces || []).includes(surface)) continue;
+      if (authState && r.auth_state !== authState) continue;
+      if (severity && r.severity !== severity) continue;
+      if (minBounty !== null && (r.bounty_usd === null || r.bounty_usd < minBounty)) continue;
+      if (program && !String(r.program || '').toLowerCase().includes(program)) continue;
+      const score = matchText(`${r.title} ${r.program} ${(r.attack_ids || []).join(' ')} ${(r.tech || []).join(' ')} ${(r.surfaces || []).join(' ')} ${r.takeaway}`);
+      if (q && score <= 0) continue;
+      acceptedHits.push({ ...r, _score: score });
+    }
+    acceptedHits.sort((a, b) => (b._score - a._score) || ((b.bounty_usd || 0) - (a.bounty_usd || 0)));
+
+    // Also search deduplicated HackerOne 4,454-report index when surface/auth_state/severity aren't excluding it
+    if (!surface && !authState && !severity) {
+      for (const h of (idx.h1_index || [])) {
+        if (attackId && !(h.attack_ids || []).includes(attackId)) continue;
+        if (tech && !(h.tech || []).includes(tech)) continue;
+        if (minBounty !== null && (h.bounty_usd || 0) < minBounty) continue;
+        if (program && !String(h.program || '').toLowerCase().includes(program)) continue;
+        const score = matchText(`${h.title} ${h.program} ${(h.attack_ids || []).join(' ')} ${(h.tech || []).join(' ')}`);
+        if (q && score <= 0) continue;
+        h1Hits.push({ ...h, _score: score });
+      }
+      h1Hits.sort((a, b) => (b._score - a._score) || ((b.bounty_usd || 0) - (a.bounty_usd || 0)) || ((b.upvotes || 0) - (a.upvotes || 0)));
+    }
+  }
+
+  if (!category || category === 'rejected') {
+    if (!authState && !severity && minBounty === null && !program) {
+      for (const r of (idx.rejected_rules || [])) {
+        if (attackId && !(r.attack_ids || []).includes(attackId)) continue;
+        if (tech && !(r.tech || []).includes(tech)) continue;
+        if (surface && !(r.surfaces || []).includes(surface)) continue;
+        const score = matchText(`${r.title} ${r.rule_kind} ${(r.attack_ids || []).join(' ')} ${(r.tech || []).join(' ')} ${(r.surfaces || []).join(' ')} ${r.why_rejected} ${r.trigger}`);
+        if (q && score <= 0) continue;
+        rejectedHits.push({ ...r, _score: score });
+      }
+      rejectedHits.sort((a, b) => b._score - a._score);
+    }
+  }
+
+  const accLimit = category === 'rejected' ? 0 : (category === 'accepted' ? max : Math.ceil(max * 0.6));
+  const rejLimit = category === 'accepted' ? 0 : (category === 'rejected' ? max : Math.max(4, Math.floor(max * 0.4)));
+  const h1Limit = Math.max(0, Math.min(12, max - Math.min(acceptedHits.length, accLimit)));
+
+  return {
+    search_method: 'structured_index',
+    filters: {
+      ...(q ? { query: q } : {}),
+      ...(category ? { category } : {}),
+      ...(attackId ? { attack_id: attackId } : {}),
+      ...(tech ? { tech } : {}),
+      ...(surface ? { surface } : {}),
+      ...(authState ? { auth_state: authState } : {}),
+      ...(severity ? { severity } : {}),
+      ...(minBounty !== null ? { min_bounty: minBounty } : {}),
+      ...(program ? { program } : {}),
+    },
+    totals: {
+      accepted_reports: acceptedHits.length,
+      rejected_rules: rejectedHits.length,
+      h1_index: h1Hits.length,
+    },
+    accepted_reports: acceptedHits.slice(0, accLimit).map(({ _score, ...r }) => ({
+      path: r.path,
+      line_number: r.line,
+      title: r.title,
+      severity: r.severity,
+      bounty_usd: r.bounty_usd,
+      program: r.program,
+      attack_ids: r.attack_ids,
+      cwe: r.cwe,
+      tech: r.tech,
+      surfaces: r.surfaces,
+      auth_state: r.auth_state,
+      chain_primitives: r.chain_primitives,
+      takeaway: r.takeaway,
+      source_url: r.source_url,
+    })),
+    rejected_rules: rejectedHits.slice(0, rejLimit).map(({ _score, ...r }) => ({
+      path: r.path,
+      line_number: r.line,
+      rule_kind: r.rule_kind,
+      title: r.title,
+      attack_ids: r.attack_ids,
+      tech: r.tech,
+      trigger: r.trigger,
+      why_rejected: r.why_rejected,
+      what_to_do: r.what_to_do,
+    })),
+    ...(h1Limit > 0 && h1Hits.length > 0 ? {
+      h1_top_reports: h1Hits.slice(0, h1Limit).map(({ _score, ...h }) => ({
+        path: 'reports/accepted/hackerone-top-reports.md',
+        line_number: h.line,
+        title: h.title,
+        program: h.program,
+        bounty_usd: h.bounty_usd,
+        upvotes: h.upvotes,
+        url: h.url,
+        attack_ids: h.attack_ids,
+        tech: h.tech,
+      })),
+    } : {}),
+    note: 'Served from offline-enriched static knowledgeIndex.json (zero runtime API key). Pass any hit\'s path and line_number as offset to read_knowledge_file for full context.',
+  };
+}
+
 async function searchKnowledgeBase(params = {}) {
   const query = String(params.query || '').trim();
+  const hasStructuredFilters = Boolean(
+    params.attack_id || params.tech || params.surface || params.auth_state ||
+    params.severity || params.program || (params.min_bounty !== undefined && params.min_bounty !== null)
+  );
+  if (hasStructuredFilters) {
+    const structured = searchStructuredIndex(params);
+    if (structured) return structured;
+  }
   if (!query) {
-    return { error: 'query is required. It is a case-insensitive substring matched line by line.' };
+    return { error: 'query is required unless a structured filter (attack_id, tech, surface, auth_state, severity, min_bounty, program) is supplied.' };
   }
 
   const max = clampInt(params.max, SEARCH_DEFAULT, 1, SEARCH_MAX);
@@ -582,7 +770,8 @@ async function searchKnowledgeBase(params = {}) {
     + 'is at the link and not in this corpus. In the other report files a line sits inside a block '
     + 'carrying description, how it was found, impact and the takeaway, so pass line_number to '
     + 'read_knowledge_file as offset to read the block around it. A hit proves the words appear, not '
-    + 'that the finding applies to your target.';
+    + 'that the finding applies to your target. Tip: pass structured filters (attack_id, tech, '
+    + 'surface, min_bounty, severity, program) to query the offline-enriched knowledge index directly.';
 
   return out;
 }

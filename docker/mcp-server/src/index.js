@@ -56,7 +56,7 @@ const { getWafProbeSchemaSchema, getWafProbeSchema, configureWafProbeSchema, con
 const { consolidateEndpointsSchema, consolidateEndpoints, runEndpointScanSchema, runEndpointScan, getEndpointScanStatusSchema, getEndpointScanStatus, getEndpointScanResultsSchema, getEndpointScanResults, manageEndpointsSchema, manageEndpoints, queryConsolidatedEndpointsSchema, queryConsolidatedEndpoints } = require('./tools/endpoints');
 const { manageAttackVectorsSchema, manageAttackVectors } = require('./tools/attackvectors');
 const { findSubdomainTakeoverSchema, findSubdomainTakeover, findExposedPanelsSchema, findExposedPanels, findApiEndpointsSchema, findApiEndpoints, findInterestingResponsesSchema, findInterestingResponses, findSensitiveFilesSchema, findSensitiveFiles, compareScansSchema, compareScans, getScopeStatsSchema, getScopeStats, findUniqueHostsSchema, findUniqueHosts, queryByCidrSchema, queryByCidr, queryByTechStackSchema, queryByTechStack, searchGlobalSchema, searchGlobal } = require('./tools/bugbounty');
-const { getSettingsSchema, getSettings, updateSettingsSchema, updateSettings, setApiKeySchema, setApiKey, deleteApiKeySchema, deleteApiKey, setAiApiKeySchema, setAiApiKey, deleteAiApiKeySchema, deleteAiApiKey } = require('./tools/settings');
+const { getSettingsSchema, getSettings, updateSettingsSchema, updateSettings, setApiKeySchema, setApiKey, deleteApiKeySchema, deleteApiKey, setAiApiKeySchema, setAiApiKey, deleteAiApiKeySchema, deleteAiApiKey, manageOobWebhookSchema, manageOobWebhook } = require('./tools/settings');
 const { listAuthFlowsSchema, listAuthFlows, createAuthFlowSchema, createAuthFlow, updateAuthFlowSchema, updateAuthFlow, deleteAuthFlowSchema, deleteAuthFlow, getAuthFlowStepsSchema, getAuthFlowSteps, addAuthFlowStepSchema, addAuthFlowStep, updateAuthFlowStepSchema, updateAuthFlowStep, deleteAuthFlowStepSchema, deleteAuthFlowStep, replayAuthFlowStepSchema, replayAuthFlowStep, replayAuthFlowSchema, replayAuthFlow, classifyAuthFlowRefreshSchema, classifyAuthFlowRefresh, listAuthFlowCandidatesSchema, listAuthFlowCandidates, importAuthFlowFromCapturesSchema, importAuthFlowFromCaptures, buildRefreshFlowSchema, buildRefreshFlow } = require('./tools/authflows');
 const { replayRequestSchema, replayRequest, manageRequestVersionsSchema, manageRequestVersions, manageRequestVariantsSchema, manageRequestVariants, manageDetectedFlowsSchema, manageDetectedFlows } = require('./tools/requestflows');
 const { manageFlowDetectionSchema, manageFlowDetection, manageFlowConfigSchema, manageFlowConfig, getFlowMetricsSchema, getFlowMetrics } = require('./tools/flowdetection');
@@ -692,7 +692,7 @@ function createServer() {
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('manage_redirect', 'Configure and run the open redirect and SSRF tools. Only Nuclei DAST detects anything: REcollapse generates mutations and has no network code, and SSRFmap exploits an SSRF it assumes is already there, so both are gated on a finding and report as ineligible until the detector produces one. Nuclei needs no API key and no callback server, because its response-based SSRF payloads reach cloud metadata, localhost ports and file:// and are matched in the response. It fuzzes the query string and request body only, so header, cookie and path vectors are reported as skipped with the reason.', manageRedirectSchema.shape, async (params) => {
+  server.tool('manage_redirect', 'Configure and run the open redirect and SSRF tools (REcollapse framework SSRF/redirect probe, Nuclei DAST, and SSRFmap). REcollapse generates URL mutations around your configured OOB webhook (inherited automatically from Settings > OOB & Webhooks or overridden per target via section_settings), sends per-parameter canary payloads (including wildcard DNS sub-labels when supported by providers such as rs0n.io or Interactsh), and polls the results URL twice (20s settle + 3m delayed stored-SSRF re-poll). Nuclei DAST runs upstream response-based SSRF/redirect templates without needing a webhook. Start with eligibility.', manageRedirectSchema.shape, async (params) => {
     const result = await manageRedirect(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
@@ -818,7 +818,7 @@ OWNED FLAGS ARE NOT OPTIONS. Pass owned_flags true to option_reference; the reas
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('search_knowledge_base', 'Line-level search across the whole knowledge base, returning matching lines with their file, line number and nearest heading. This is the way into the report corpora: one 607 KB file is an index of disclosed reports, one per line with its link and bounty, so a query answers with exactly the lines that matched and nothing else. It is a case-insensitive SUBSTRING and not a regex and not a concept, so "IDOR" will not find a report titled "Broken Access Control"; search for both and prefer the words a report title would use. A hit proves the words appear in the corpus, not that the finding applies to your target.', searchKnowledgeBaseSchema.shape, async (params) => {
+  server.tool('search_knowledge_base', 'Search the vendored bug bounty knowledge base by literal substring OR structured facets (attack_id from attackCatalog.json, tech stack, attack surface, auth_state, severity, min_bounty, program) across 732 offline-enriched accepted reports, 119 rejection/false-positive rules, and 4,454 deduplicated HackerOne reports. Always check category="rejected" before writing a report to rule out common N/A or duplicate traps. Pass any hit\'s path and line_number as offset to read_knowledge_file for full context.', searchKnowledgeBaseSchema.shape, async (params) => {
     const result = await searchKnowledgeBase(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
@@ -1197,6 +1197,11 @@ OWNED FLAGS ARE NOT OPTIONS. Pass owned_flags true to option_reference; the reas
 
   server.tool('delete_ai_api_key', 'Delete an AI provider API key by id, or by provider + api_key_name.', deleteAiApiKeySchema.shape, async (params) => {
     const result = await deleteAiApiKey(params);
+    return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+  });
+
+  server.tool('manage_oob_webhook', 'Read, configure, sync, and test the global Out-of-Band (OOB) & Webhook receiver inherited by SSRF / Open Redirect scans across all targets. Supports rs0n.io OAST (auto-sync *.rs0n.observer subdomains, DNS+HTTP capture parsing, cursor polling), Webhook.site, Interactsh, Burp Collaborator, and any custom HTTP webhook receiver. Secrets are always masked on read.', manageOobWebhookSchema.shape, async (params) => {
+    const result = await manageOobWebhook(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 

@@ -91,6 +91,27 @@ func createTables() {
 		SELECT gen_random_uuid()
 		WHERE NOT EXISTS (SELECT 1 FROM mcp_server_config LIMIT 1);`,
 
+		`CREATE TABLE IF NOT EXISTS oob_webhook_settings (
+			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+			provider TEXT NOT NULL DEFAULT '',
+			listening_url TEXT NOT NULL DEFAULT '',
+			results_url TEXT NOT NULL DEFAULT '',
+			auth_header TEXT NOT NULL DEFAULT '',
+			api_key TEXT NOT NULL DEFAULT '',
+			collector_label TEXT NOT NULL DEFAULT '',
+			collector_host TEXT NOT NULL DEFAULT '',
+			encryption_mode TEXT NOT NULL DEFAULT 'server',
+			wildcard_dns BOOLEAN NOT NULL DEFAULT FALSE,
+			poll_after_param TEXT NOT NULL DEFAULT '',
+			verified_at TIMESTAMP,
+			created_at TIMESTAMP DEFAULT NOW(),
+			updated_at TIMESTAMP DEFAULT NOW()
+		);`,
+
+		`INSERT INTO oob_webhook_settings (id)
+		SELECT gen_random_uuid()
+		WHERE NOT EXISTS (SELECT 1 FROM oob_webhook_settings LIMIT 1);`,
+
 		`CREATE TABLE IF NOT EXISTS api_keys (
 			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 			tool_name VARCHAR(100) NOT NULL,

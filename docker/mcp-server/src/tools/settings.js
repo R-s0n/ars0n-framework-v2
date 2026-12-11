@@ -24,11 +24,12 @@ function maskSecret(v) {
 const getSettingsSchema = z.object({});
 
 async function getSettings() {
-  const [userSettings, apiKeys, aiApiKeys, mcpConfig] = await Promise.all([
+  const [userSettings, apiKeys, aiApiKeys, mcpConfig, oobWebhook] = await Promise.all([
     apiGet('/user/settings').catch((e) => ({ error: e.message })),
     apiGet('/api/api-keys').catch(() => []),
     apiGet('/api/ai-api-keys').catch(() => []),
     apiGet('/api/mcp-config').catch((e) => ({ error: e.message })),
+    apiGet('/oob-webhook').catch(() => null),
   ]);
 
   const us = userSettings || {};
@@ -50,6 +51,7 @@ async function getSettings() {
     },
     api_keys: apiKeys || [],
     ai_api_keys: aiApiKeys || [],
+    oob_webhook: oobWebhook?.settings || null,
     mcp_server_config: {
       ...(mcpConfig || {}),
       _note: 'Read-only via MCP. Change the MCP Server settings in the web UI (Settings > MCP Server).',
@@ -210,6 +212,70 @@ async function deleteAiApiKey(params) {
   return { status: 'deleted', id };
 }
 
+// === Global Out-of-Band (OOB) & Webhook Receiver Config ===
+const manageOobWebhookSchema = z.object({
+  action: z.enum(['get', 'save', 'test', 'sync_rs0n', 'create_rs0n_collector']).describe(
+    'get: read global OOB/webhook config (secrets masked). save: update global provider/URLs/credentials. ' +
+    'test: verify inbox readability and run a live canary round-trip. sync_rs0n: fetch active *.rs0n.observer ' +
+    'subdomains using the configured or supplied rs0n.io API key. create_rs0n_collector: provision a new ' +
+    'server-mode collector subdomain on rs0n.io.'),
+  provider: z.enum(['', 'rs0n_io', 'webhook_site', 'interactsh', 'burp_collaborator', 'custom']).optional().describe(
+    'OOB webhook provider (rs0n_io, webhook_site, interactsh, burp_collaborator, or custom).'),
+  listening_url: z.string().optional().describe('Internet-reachable listener URL pointed at by SSRF/OOB payloads.'),
+  results_url: z.string().optional().describe('HTTP URL polled for captured callbacks (auto-set for rs0n_io).'),
+  auth_header: z.string().optional().describe('Optional "Header-Name: value" sent when polling results_url (non-rs0n_io providers).'),
+  api_key: z.string().optional().describe('rs0n.io Bearer API key (rsk_live_...) with webhook:collector.get and webhook:captures.poll scopes.'),
+  collector_label: z.string().optional().describe('Selected collector subdomain label (e.g. my-hunter-box) for rs0n_io.'),
+  collector_host: z.string().optional().describe('Selected collector host (e.g. my-hunter-box.rs0n.observer) for rs0n_io.'),
+  wildcard_dns: z.boolean().optional().describe('Enable DNS sub-label canary payloads (<token>.<host>). Auto-enabled for rs0n_io.'),
+  poll_after_param: z.string().optional().describe('Optional query parameter name for cursor polling (e.g. "after" for rs0n_io).'),
+  clear_api_key: z.boolean().optional(),
+  clear_auth_header: z.boolean().optional(),
+  send_canary: z.boolean().optional().describe('For action=test: send a live canary GET and verify round-trip delivery (default true).'),
+});
+
+async function manageOobWebhook(params) {
+  switch (params.action) {
+    case 'get':
+      return apiGet('/oob-webhook');
+    case 'save':
+      return apiPost('/oob-webhook', {
+        provider: params.provider ?? '',
+        listening_url: params.listening_url ?? '',
+        results_url: params.results_url ?? '',
+        auth_header: params.auth_header ?? '',
+        api_key: params.api_key ?? '',
+        collector_label: params.collector_label ?? '',
+        collector_host: params.collector_host ?? '',
+        ...(params.wildcard_dns !== undefined ? { wildcard_dns: params.wildcard_dns } : {}),
+        poll_after_param: params.poll_after_param ?? '',
+        clear_api_key: Boolean(params.clear_api_key),
+        clear_auth_header: Boolean(params.clear_auth_header),
+      });
+    case 'test':
+      return apiPost('/oob-webhook/test', {
+        ...(params.provider ? { provider: params.provider } : {}),
+        ...(params.listening_url ? { listening_url: params.listening_url } : {}),
+        ...(params.results_url ? { results_url: params.results_url } : {}),
+        ...(params.auth_header ? { auth_header: params.auth_header } : {}),
+        ...(params.api_key ? { api_key: params.api_key } : {}),
+        ...(params.poll_after_param ? { poll_after_param: params.poll_after_param } : {}),
+        ...(params.send_canary !== undefined ? { send_canary: params.send_canary } : {}),
+      });
+    case 'sync_rs0n':
+      return apiPost('/oob-webhook/rs0n/sync', {
+        ...(params.api_key ? { api_key: params.api_key } : {}),
+      });
+    case 'create_rs0n_collector':
+      return apiPost('/oob-webhook/rs0n/create', {
+        ...(params.api_key ? { api_key: params.api_key } : {}),
+        label: params.collector_label || '',
+      });
+    default:
+      return { error: `Unknown manage_oob_webhook action: ${params.action}` };
+  }
+}
+
 module.exports = {
   getSettingsSchema, getSettings,
   updateSettingsSchema, updateSettings,
@@ -217,4 +283,5 @@ module.exports = {
   deleteApiKeySchema, deleteApiKey,
   setAiApiKeySchema, setAiApiKey,
   deleteAiApiKeySchema, deleteAiApiKey,
+  manageOobWebhookSchema, manageOobWebhook,
 };
