@@ -450,6 +450,51 @@ module.exports = {
     derived: true,
   },
 
+  manage_oob_webhook: {
+    step: S_CONFIG,
+    tool: 'Reads, saves, syncs, provisions and tests the global Out-of-Band (OOB) and webhook ' +
+      'receiver inherited by REcollapse and blind SSRF/OOB scans across targets (rs0n.io, ' +
+      'Webhook.site, Interactsh, Burp Collaborator, or custom).',
+    lies: [
+      'A saved URL is not a verified inbox: run action:"test" to confirm a live canary round-trip ' +
+        'before trusting clean blind-SSRF runs, because a wrong auth header or unpolled receiver ' +
+        'looks identical to zero hits.',
+      'For rs0n.io collectors, browser-encrypted mode cannot be decrypted server-side; automated ' +
+        'framework polling requires a server-mode collector with webhook:collector.get and ' +
+        'webhook:captures.poll scopes.',
+    ],
+    next: 'manage_oob_webhook action:"test", then manage_redirect',
+    derived: true,
+    actions: {
+      get: {
+        tool: 'Reads the global OOB webhook config with secrets masked and provider presets listed.',
+        next: 'manage_oob_webhook action:"save" or manage_oob_webhook action:"test"',
+      },
+      save: {
+        tool: 'Saves the global OOB webhook provider, listener URL, results URL and masked secrets. ' +
+          'Blank api_key or auth_header keeps the existing stored secret unless clear_* is set.',
+        next: 'manage_oob_webhook action:"test", then manage_redirect',
+      },
+      test: {
+        tool: 'Checks inbox readability and, when send_canary is true, sends a live canary GET to ' +
+          'verify end-to-end callback capture.',
+        lies: 'Passing send_canary:false only proves the results endpoint returned 2xx; it never ' +
+          'proves the listening URL routes into that inbox.',
+        next: 'manage_redirect',
+      },
+      sync_rs0n: {
+        tool: 'Fetches active *.rs0n.observer collector subdomains for a rs0n.io API key and reports ' +
+          'which ones are in server mode ready for automated polling.',
+        next: 'manage_oob_webhook action:"save", then manage_oob_webhook action:"test"',
+      },
+      create_rs0n_collector: {
+        tool: 'Provisions a new server-mode *.rs0n.observer collector subdomain on rs0n.io ready for ' +
+          'HTTP, DNS, SMTP and LDAP OOB callbacks.',
+        next: 'manage_oob_webhook action:"save", then manage_oob_webhook action:"test"',
+      },
+    },
+  },
+
   // === Reading the estate back =================================================================
   //
   // These eleven read stored discovery data. WHICH TABLE each one reads is the whole story, because

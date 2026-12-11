@@ -158,25 +158,43 @@ func FrameworkSSRFPayloads(webhookURL, allowedHost string) []string {
 
 // WebhookHit is one interaction the results URL reported.
 type WebhookHit struct {
-	Token string
-	Raw   string
+	Token  string
+	Raw    string
+	Detail string
+}
+
+// DetailOrDefault returns rich capture attribution (protocol/source) when available.
+func (h WebhookHit) DetailOrDefault(fallback string) string {
+	if strings.TrimSpace(h.Detail) != "" {
+		return h.Detail
+	}
+	return fallback
 }
 
 // CheckWebhookResults reads the results URL and reports which tokens appear in it.
-//
-// Deliberately dumb about the format. webhook.site returns JSON, a self-hosted listener might return
-// text, and a third might return HTML; what they all have in common is that the token appears
-// somewhere in the body if the request arrived. Parsing a specific schema would work with one
-// service and silently find nothing with the next.
 func CheckWebhookResults(ctx context.Context, settings map[string]any, tokens map[string]string) (
 	[]WebhookHit, error) {
+	return CheckWebhookResultsSince(ctx, settings, tokens, time.Time{})
+}
+
+// CheckWebhookResultsSince reads the results URL (optionally appending a ?after= cursor for
+// providers like rs0n.io) and reports which tokens appeared. Structurally parses api.rs0n.io
+// capture envelopes (matching HTTP paths, queries, headers, bodies, and DNS qnames/exfilLabels)
+// and falls back to universal format-agnostic substring matching for all other webhook providers.
+func CheckWebhookResultsSince(ctx context.Context, settings map[string]any, tokens map[string]string,
+	since time.Time) ([]WebhookHit, error) {
 
 	resultsURL := strings.TrimSpace(stringifySetting(settings["resultsWebhookURL"]))
 	if resultsURL == "" {
 		return nil, fmt.Errorf("no webhook results URL is configured")
 	}
+	afterParam := strings.TrimSpace(stringifySetting(settings["webhookPollAfterParam"]))
+	if afterParam == "" && strings.Contains(strings.ToLower(resultsURL), "api.rs0n.io/v1/webhook/captures") {
+		afterParam = "after"
+	}
+	pollURL := appendPollAfterParam(resultsURL, afterParam, since)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, resultsURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pollURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -188,16 +206,7 @@ func CheckWebhookResults(ctx context.Context, settings map[string]any, tokens ma
 
 	// Redirects are NOT followed. A results URL that answers 3xx is almost always an
 	// authentication redirect, and following it lands on a login page that is a perfectly good
-	// 200 with no tokens in it. Since this function decides whether an out-of-band callback
-	// arrived by substring-searching the body, that reads as "the target never called out",
-	// which is the one wrong answer this whole section exists to avoid.
-	//
-	// Measured against a private webhook.site token: GET /token/{id}/requests answers
-	// 302 to https://webhook.site/login, both with no auth header and with a wrong one.
-	//
-	// A NoFollowClient rather than an http.Client with CheckRedirect, because the latter does not
-	// keep the 3xx: net/http parses Location before it consults CheckRedirect, so the login
-	// redirect this comment is about would have come back as a transport error instead.
+	// 200 with no tokens in it.
 	client := NewNoFollowClient(&http.Client{Timeout: 30 * time.Second})
 	resp, err := client.Do(req)
 	if err != nil {
@@ -205,26 +214,35 @@ func CheckWebhookResults(ctx context.Context, settings map[string]any, tokens ma
 	}
 	defer resp.Body.Close()
 
-	// Capped, because a busy webhook inbox can be very large and the whole body is only being
-	// substring searched.
+	// Capped, because a busy webhook inbox can be very large.
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
 		return nil, err
 	}
-	// Anything that is not a 2xx means the body is not the inbox, so it cannot be searched for
-	// tokens. 3xx is called out separately because it has a specific and very common cause.
 	if resp.StatusCode >= 300 {
 		if resp.StatusCode < 400 {
 			return nil, fmt.Errorf("the results URL answered %d and redirected to %q instead of "+
 				"returning the received requests. That is an authentication redirect: the inbox is "+
-				"private. Set the section's results auth header, which for webhook.site is "+
-				"\"Api-Key: <your api key>\", or make the URL public. Nothing was read, so this is "+
-				"NOT evidence that no callback arrived",
+				"private. Set the results auth header (or configure your provider key in Settings -> "+
+				"OOB & Webhooks). Nothing was read, so this is NOT evidence that no callback arrived",
 				resp.StatusCode, resp.Header.Get("Location"))
+		}
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			return nil, fmt.Errorf("the results URL answered %d (unauthorized/forbidden). Verify your API key or auth header scopes in Settings -> OOB & Webhooks", resp.StatusCode)
 		}
 		return nil, fmt.Errorf("the results URL answered %d, so it could not be read", resp.StatusCode)
 	}
 
+	if len(tokens) == 0 {
+		return nil, nil
+	}
+
+	// Structured parser for api.rs0n.io/v1/webhook/captures (HTTP + DNS + SMTP + LDAP).
+	if structuredHits, ok := matchRs0nCaptureBody(body, tokens); ok {
+		return structuredHits, nil
+	}
+
+	// Universal format-agnostic fallback for webhook.site, Pipedream, self-hosted, and custom receivers.
 	text := string(body)
 	var hits []WebhookHit
 	for token, vectorID := range tokens {

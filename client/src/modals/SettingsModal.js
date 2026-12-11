@@ -58,12 +58,39 @@ function SettingsModal({ show, handleClose, initialTab = 'rate-limits', onApiKey
   const [mcpStatus, setMcpStatus] = useState(null);
   const [mcpStatusLoading, setMcpStatusLoading] = useState(false);
 
+  // Global Out-of-Band (OOB) & Webhook receiver state (rs0n.io, Webhook.site, Interactsh, Burp, Custom)
+  const [oobConfig, setOobConfig] = useState({
+    provider: '',
+    listening_url: '',
+    results_url: '',
+    collector_label: '',
+    collector_host: '',
+    encryption_mode: 'server',
+    wildcard_dns: false,
+    poll_after_param: '',
+    has_api_key: false,
+    api_key_preview: '',
+    has_auth_header: false,
+    auth_header_preview: '',
+    configured: false,
+    verified_at: '',
+  });
+  const [oobApiKeyInput, setOobApiKeyInput] = useState('');
+  const [oobAuthHeaderInput, setOobAuthHeaderInput] = useState('');
+  const [oobWebhookSiteId, setOobWebhookSiteId] = useState('');
+  const [oobRs0nLabels, setOobRs0nLabels] = useState([]);
+  const [oobNewLabel, setOobNewLabel] = useState('');
+  const [oobNeedsCreate, setOobNeedsCreate] = useState(false);
+  const [oobBusy, setOobBusy] = useState(false);
+  const [oobFeedback, setOobFeedback] = useState(null);
+
   useEffect(() => {
     if (show) {
       fetchSettings();
       fetchApiKeys();
       fetchAiApiKeys();
       fetchMcpConfig();
+      fetchOobWebhook();
       setSaveSuccess(false);
     }
   }, [show]);
@@ -153,6 +180,14 @@ function SettingsModal({ show, handleClose, initialTab = 'rate-limits', onApiKey
         // For API keys, just close the modal after successful save
         await handleCreateApiKey();
         handleClose();
+      } else if (activeTab === 'oob-webhook') {
+        const ok = await saveOobWebhook();
+        if (ok) {
+          setShowToast(true);
+          setTimeout(() => {
+            setShowToast(false);
+          }, 2000);
+        }
       } else {
         // For other settings, show the success toast
         const response = await fetch(
@@ -225,6 +260,225 @@ function SettingsModal({ show, handleClose, initialTab = 'rate-limits', onApiKey
       setError('Failed to load AI API keys. Please try again.');
     } finally {
       setAiApiKeyLoading(false);
+    }
+  };
+
+  const fetchOobWebhook = async () => {
+    try {
+      const response = await fetch('/api/oob-webhook');
+      if (response.ok) {
+        const data = await response.json();
+        if (data && data.settings) {
+          setOobConfig(data.settings);
+          setOobApiKeyInput('');
+          setOobAuthHeaderInput('');
+          setOobFeedback(null);
+          setOobNeedsCreate(false);
+        }
+      }
+    } catch (err) {
+      console.error('Error fetching OOB webhook settings:', err);
+    }
+  };
+
+  const selectOobProvider = (providerId) => {
+    setOobFeedback(null);
+    setOobNeedsCreate(false);
+    setOobConfig((prev) => {
+      const next = { ...prev, provider: providerId };
+      if (providerId === 'rs0n_io') {
+        next.results_url = 'https://api.rs0n.io/v1/webhook/captures';
+        next.wildcard_dns = true;
+        next.poll_after_param = 'after';
+      } else if (providerId === 'interactsh') {
+        next.wildcard_dns = true;
+      } else if (providerId === 'webhook_site') {
+        next.wildcard_dns = false;
+        next.poll_after_param = '';
+      }
+      return next;
+    });
+  };
+
+  const applyWebhookSiteToken = (tokenId) => {
+    setOobWebhookSiteId(tokenId);
+    const clean = tokenId.trim().replace(/^https?:\/\/webhook\.site\//i, '').replace(/\/.*$/, '');
+    if (!clean) return;
+    setOobConfig((prev) => ({
+      ...prev,
+      provider: 'webhook_site',
+      listening_url: `https://webhook.site/${clean}`,
+      results_url: `https://webhook.site/token/${clean}/requests`,
+      wildcard_dns: false,
+      poll_after_param: '',
+    }));
+  };
+
+  const syncRs0nCollector = async () => {
+    setOobBusy(true);
+    setOobFeedback(null);
+    setOobNeedsCreate(false);
+    try {
+      const res = await fetch('/api/oob-webhook/rs0n/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ api_key: oobApiKeyInput.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setOobFeedback({ variant: 'danger', text: data.message || 'Could not reach api.rs0n.io.' });
+        return;
+      }
+      if (!data.has_collector) {
+        setOobRs0nLabels([]);
+        setOobNeedsCreate(true);
+        setOobFeedback({ variant: 'info', text: data.message || 'API key verified. Create a collector subdomain below.' });
+        return;
+      }
+      const labels = Array.isArray(data.labels) ? data.labels : [];
+      setOobRs0nLabels(labels);
+      const first = labels[0];
+      if (first) {
+        setOobConfig((prev) => ({
+          ...prev,
+          provider: 'rs0n_io',
+          collector_label: first.label,
+          collector_host: first.host,
+          listening_url: `https://${first.host}`,
+          results_url: data.results_url || 'https://api.rs0n.io/v1/webhook/captures',
+          encryption_mode: data.encryption_mode || 'server',
+          wildcard_dns: true,
+          poll_after_param: 'after',
+        }));
+      }
+      setOobFeedback({
+        variant: data.warning ? 'warning' : 'success',
+        text: data.warning || `Synced ${labels.length} collector subdomain${labels.length === 1 ? '' : 's'} from rs0n.io (${data.encryption_mode || 'server'} mode). Click Save OOB Settings to apply.`,
+      });
+    } catch (err) {
+      setOobFeedback({ variant: 'danger', text: `Sync failed: ${err.message}` });
+    } finally {
+      setOobBusy(false);
+    }
+  };
+
+  const createRs0nCollector = async () => {
+    const label = oobNewLabel.trim().toLowerCase();
+    if (!label) {
+      setOobFeedback({ variant: 'warning', text: 'Enter a subdomain label (3-32 lowercase letters, numbers, or hyphens).' });
+      return;
+    }
+    setOobBusy(true);
+    setOobFeedback(null);
+    try {
+      const res = await fetch('/api/oob-webhook/rs0n/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ api_key: oobApiKeyInput.trim(), label }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setOobFeedback({ variant: 'danger', text: data.message || 'Could not provision collector subdomain.' });
+        return;
+      }
+      const labels = Array.isArray(data.labels) ? data.labels : [];
+      setOobRs0nLabels(labels);
+      setOobNeedsCreate(false);
+      setOobNewLabel('');
+      const created = labels.find((l) => l.label === label) || labels[0];
+      if (created) {
+        setOobConfig((prev) => ({
+          ...prev,
+          provider: 'rs0n_io',
+          collector_label: created.label,
+          collector_host: created.host,
+          listening_url: `https://${created.host}`,
+          results_url: data.results_url || 'https://api.rs0n.io/v1/webhook/captures',
+          encryption_mode: data.encryption_mode || 'server',
+          wildcard_dns: true,
+          poll_after_param: 'after',
+        }));
+      }
+      setOobFeedback({ variant: 'success', text: `Provisioned https://${created ? created.host : label} (server mode). Click Save OOB Settings to store it.` });
+    } catch (err) {
+      setOobFeedback({ variant: 'danger', text: `Create failed: ${err.message}` });
+    } finally {
+      setOobBusy(false);
+    }
+  };
+
+  const saveOobWebhook = async ({ clearSecret = false } = {}) => {
+    setOobBusy(true);
+    setOobFeedback(null);
+    try {
+      const res = await fetch('/api/oob-webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: oobConfig.provider,
+          listening_url: oobConfig.listening_url,
+          results_url: oobConfig.results_url,
+          auth_header: oobAuthHeaderInput.trim(),
+          api_key: oobApiKeyInput.trim(),
+          collector_label: oobConfig.collector_label,
+          collector_host: oobConfig.collector_host,
+          encryption_mode: oobConfig.encryption_mode,
+          wildcard_dns: Boolean(oobConfig.wildcard_dns),
+          poll_after_param: oobConfig.poll_after_param,
+          clear_api_key: clearSecret && oobConfig.provider === 'rs0n_io',
+          clear_auth_header: clearSecret && oobConfig.provider !== 'rs0n_io',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setOobFeedback({ variant: 'danger', text: data.message || 'Could not save OOB webhook settings.' });
+        return false;
+      }
+      if (data.settings) setOobConfig(data.settings);
+      setOobApiKeyInput('');
+      setOobAuthHeaderInput('');
+      setOobFeedback({ variant: 'success', text: 'Global OOB webhook settings saved. SSRF & Open Redirect scans across all targets will inherit this receiver unless overridden per target.' });
+      return true;
+    } catch (err) {
+      setOobFeedback({ variant: 'danger', text: `Save failed: ${err.message}` });
+      return false;
+    } finally {
+      setOobBusy(false);
+    }
+  };
+
+  const testOobWebhook = async () => {
+    setOobBusy(true);
+    setOobFeedback(null);
+    try {
+      const res = await fetch('/api/oob-webhook/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: oobConfig.provider,
+          listening_url: oobConfig.listening_url,
+          results_url: oobConfig.results_url,
+          auth_header: oobAuthHeaderInput.trim(),
+          api_key: oobApiKeyInput.trim(),
+          poll_after_param: oobConfig.poll_after_param,
+          send_canary: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setOobFeedback({ variant: 'danger', text: data.error || data.message || 'Webhook test failed.' });
+        return;
+      }
+      if (data.round_trip_ok) {
+        setOobFeedback({ variant: 'success', text: data.message || 'Round-trip callback test succeeded.' });
+        fetchOobWebhook();
+      } else {
+        setOobFeedback({ variant: 'warning', text: data.message || 'Inbox is reachable, but round-trip canary was not observed within 3s.' });
+      }
+    } catch (err) {
+      setOobFeedback({ variant: 'danger', text: `Test failed: ${err.message}` });
+    } finally {
+      setOobBusy(false);
     }
   };
 
@@ -723,6 +977,17 @@ function SettingsModal({ show, handleClose, initialTab = 'rate-limits', onApiKey
                       }}
                     >
                       AI API Keys
+                    </Nav.Link>
+                  </Nav.Item>
+                  <Nav.Item>
+                    <Nav.Link
+                      eventKey="oob-webhook"
+                      className={`text-danger ${activeTab === 'oob-webhook' ? 'active' : ''}`}
+                      style={{
+                        ...(activeTab === 'oob-webhook' ? styles.navLinkActive : styles.navLink),
+                      }}
+                    >
+                      OOB &amp; Webhooks
                     </Nav.Link>
                   </Nav.Item>
                   <Nav.Item>
@@ -1268,6 +1533,230 @@ function SettingsModal({ show, handleClose, initialTab = 'rate-limits', onApiKey
                             </div>
                           ))}
                         </div>
+                      )}
+                    </div>
+                  </Tab.Pane>
+                  <Tab.Pane eventKey="oob-webhook">
+                    <div className="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
+                      <div>
+                        <h5 className="text-danger mb-1">Out-of-Band (OOB) &amp; Webhook Receivers</h5>
+                        <p className="text-white-50 small mb-0">
+                          Configure a global callback receiver once for blind SSRF and out-of-band scans across all targets. Per-target overrides still work on REcollapse&apos;s Webhook tab.
+                        </p>
+                      </div>
+                      <span className={`badge ${oobConfig.configured ? 'bg-success' : 'bg-secondary'}`}>
+                        {oobConfig.configured ? (oobConfig.verified_at ? 'Configured & Verified' : 'Configured') : 'Not Configured'}
+                      </span>
+                    </div>
+
+                    <div className="mb-3">
+                      <Form.Label className="text-white small fw-semibold">Callback Provider</Form.Label>
+                      <div className="d-flex flex-wrap gap-2">
+                        {[
+                          { id: 'rs0n_io', label: 'rs0n.io OAST' },
+                          { id: 'webhook_site', label: 'Webhook.site' },
+                          { id: 'interactsh', label: 'Interactsh' },
+                          { id: 'burp_collaborator', label: 'Burp Collaborator' },
+                          { id: 'custom', label: 'Custom / Self-Hosted' },
+                        ].map((p) => (
+                          <Button
+                            key={p.id}
+                            size="sm"
+                            variant={oobConfig.provider === p.id ? 'danger' : 'outline-secondary'}
+                            onClick={() => selectOobProvider(p.id)}
+                          >
+                            {p.label}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {oobFeedback && (
+                      <div className={`alert alert-${oobFeedback.variant} py-2 small`}>{oobFeedback.text}</div>
+                    )}
+
+                    {oobConfig.provider === 'rs0n_io' && (
+                      <div className="p-3 mb-3 rounded" style={{ backgroundColor: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.12)' }}>
+                        <p className="text-white-50 small mb-3">
+                          Works with any OOB receiver above. If you already use{' '}
+                          <a href="https://rs0n.io/docs/api" target="_blank" rel="noopener noreferrer" className="text-danger">
+                            rs0n.io
+                          </a>
+                          , paste an API key with <code>webhook:collector.get</code> and <code>webhook:captures.poll</code> scopes to auto-configure your encrypted <code>*.rs0n.observer</code> collector (DNS, HTTP, and HTTPS with wildcard sub-label canaries).
+                        </p>
+                        <Form.Group className="mb-3">
+                          <Form.Label className="text-white small">
+                            rs0n.io API Key {oobConfig.has_api_key && <span className="text-success ms-2">Saved: {oobConfig.api_key_preview}</span>}
+                          </Form.Label>
+                          <div className="d-flex gap-2">
+                            <Form.Control
+                              type="password"
+                              value={oobApiKeyInput}
+                              onChange={(e) => setOobApiKeyInput(e.target.value)}
+                              placeholder={oobConfig.has_api_key ? 'Leave blank to keep saved key, or paste a new rsk_live_... key' : 'rsk_live_...'}
+                              className="custom-input"
+                              autoComplete="off"
+                            />
+                            <Button variant="outline-danger" size="sm" onClick={syncRs0nCollector} disabled={oobBusy} style={{ whiteSpace: 'nowrap' }}>
+                              {oobBusy ? 'Syncing...' : 'Sync Collector'}
+                            </Button>
+                          </div>
+                        </Form.Group>
+
+                        {oobRs0nLabels.length > 0 && (
+                          <Form.Group className="mb-3">
+                            <Form.Label className="text-white small">Active Collector Subdomain</Form.Label>
+                            <Form.Select
+                              value={oobConfig.collector_host || ''}
+                              onChange={(e) => {
+                                const picked = oobRs0nLabels.find((l) => l.host === e.target.value);
+                                if (picked) {
+                                  setOobConfig((prev) => ({
+                                    ...prev,
+                                    collector_label: picked.label,
+                                    collector_host: picked.host,
+                                    listening_url: `https://${picked.host}`,
+                                  }));
+                                }
+                              }}
+                              className="custom-input"
+                            >
+                              {oobRs0nLabels.map((l) => (
+                                <option key={l.id || l.host} value={l.host}>
+                                  https://{l.host}
+                                </option>
+                              ))}
+                            </Form.Select>
+                          </Form.Group>
+                        )}
+
+                        {oobNeedsCreate && (
+                          <Form.Group className="mb-3">
+                            <Form.Label className="text-white small">Provision Collector Subdomain (server mode)</Form.Label>
+                            <div className="d-flex gap-2">
+                              <Form.Control
+                                type="text"
+                                value={oobNewLabel}
+                                onChange={(e) => setOobNewLabel(e.target.value)}
+                                placeholder="e.g. my-hunter-box (3-32 lowercase chars)"
+                                className="custom-input"
+                              />
+                              <Button variant="danger" size="sm" onClick={createRs0nCollector} disabled={oobBusy} style={{ whiteSpace: 'nowrap' }}>
+                                Create Collector
+                              </Button>
+                            </div>
+                          </Form.Group>
+                        )}
+                      </div>
+                    )}
+
+                    {oobConfig.provider === 'webhook_site' && (
+                      <Form.Group className="mb-3">
+                        <Form.Label className="text-white small">Webhook.site Token ID (quick fill)</Form.Label>
+                        <Form.Control
+                          type="text"
+                          value={oobWebhookSiteId}
+                          onChange={(e) => applyWebhookSiteToken(e.target.value)}
+                          placeholder="Paste your UUID or https://webhook.site/<uuid> URL to auto-fill both endpoints"
+                          className="custom-input"
+                        />
+                      </Form.Group>
+                    )}
+
+                    {oobConfig.provider === 'burp_collaborator' && (
+                      <div className="alert alert-secondary py-2 small">
+                        Burp Collaborator does not expose a direct HTTP polling API unless fronted by a custom polling proxy. Enter your Collaborator URL below to generate payloads, and optionally pair a Results URL if you run a polling bridge.
+                      </div>
+                    )}
+
+                    <Row>
+                      <Col md={6}>
+                        <Form.Group className="mb-3">
+                          <Form.Label className="text-white small">Listening Webhook URL</Form.Label>
+                          <Form.Control
+                            type="text"
+                            value={oobConfig.listening_url || ''}
+                            onChange={(e) => setOobConfig((prev) => ({ ...prev, listening_url: e.target.value }))}
+                            placeholder={oobConfig.provider === 'rs0n_io' ? 'https://<label>.rs0n.observer' : 'https://your-oob-receiver.example/hook'}
+                            className="custom-input"
+                          />
+                          <Form.Text className="text-white-50">
+                            Internet-reachable URL targets call out to (localhost is refused).
+                          </Form.Text>
+                        </Form.Group>
+                      </Col>
+                      <Col md={6}>
+                        <Form.Group className="mb-3">
+                          <Form.Label className="text-white small">Results Polling URL</Form.Label>
+                          <Form.Control
+                            type="text"
+                            value={oobConfig.results_url || ''}
+                            onChange={(e) => setOobConfig((prev) => ({ ...prev, results_url: e.target.value }))}
+                            placeholder={oobConfig.provider === 'rs0n_io' ? 'https://api.rs0n.io/v1/webhook/captures' : 'https://your-oob-receiver.example/requests'}
+                            className="custom-input"
+                          />
+                          <Form.Text className="text-white-50">
+                            Endpoint polled after probing to match canary tokens (JSON or plain text).
+                          </Form.Text>
+                        </Form.Group>
+                      </Col>
+                    </Row>
+
+                    {oobConfig.provider !== 'rs0n_io' && (
+                      <Row>
+                        <Col md={8}>
+                          <Form.Group className="mb-3">
+                            <Form.Label className="text-white small">
+                              Results Auth Header (optional){' '}
+                              {oobConfig.has_auth_header && <span className="text-success ms-2">Saved: {oobConfig.auth_header_preview}</span>}
+                            </Form.Label>
+                            <Form.Control
+                              type="password"
+                              value={oobAuthHeaderInput}
+                              onChange={(e) => setOobAuthHeaderInput(e.target.value)}
+                              placeholder={oobConfig.has_auth_header ? 'Leave blank to keep saved header, or enter new Header: value' : 'Api-Key: abc123 or Authorization: Bearer ...'}
+                              className="custom-input"
+                              autoComplete="off"
+                            />
+                          </Form.Group>
+                        </Col>
+                        <Col md={4}>
+                          <Form.Group className="mb-3">
+                            <Form.Label className="text-white small">Cursor Param (optional)</Form.Label>
+                            <Form.Control
+                              type="text"
+                              value={oobConfig.poll_after_param || ''}
+                              onChange={(e) => setOobConfig((prev) => ({ ...prev, poll_after_param: e.target.value }))}
+                              placeholder="e.g. after"
+                              className="custom-input"
+                            />
+                          </Form.Group>
+                        </Col>
+                      </Row>
+                    )}
+
+                    <Form.Group className="mb-3">
+                      <Form.Check
+                        type="switch"
+                        id="oob-wildcard-dns-switch"
+                        label="Enable wildcard DNS sub-label canaries (http://<canary>.<host>/ for DNS-only blind SSRF)"
+                        checked={Boolean(oobConfig.wildcard_dns)}
+                        onChange={(e) => setOobConfig((prev) => ({ ...prev, wildcard_dns: e.target.checked }))}
+                        className="text-white-50 small"
+                      />
+                    </Form.Group>
+
+                    <div className="d-flex flex-wrap gap-2">
+                      <Button variant="danger" size="sm" onClick={() => saveOobWebhook()} disabled={oobBusy}>
+                        {oobBusy ? 'Working...' : 'Save OOB Settings'}
+                      </Button>
+                      <Button variant="outline-light" size="sm" onClick={testOobWebhook} disabled={oobBusy || (!oobConfig.results_url && oobConfig.provider !== 'rs0n_io')}>
+                        Test Round-Trip Capture
+                      </Button>
+                      {(oobConfig.has_api_key || oobConfig.has_auth_header) && (
+                        <Button variant="outline-secondary" size="sm" onClick={() => saveOobWebhook({ clearSecret: true })} disabled={oobBusy}>
+                          Clear Saved Secret
+                        </Button>
                       )}
                     </div>
                   </Tab.Pane>

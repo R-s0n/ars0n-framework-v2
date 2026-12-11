@@ -693,6 +693,15 @@ func ProbeSSRFVector(ctx context.Context, v VectorInput, mutations []string,
 
 		payloads := append([]string{}, FrameworkSSRFPayloads(
 			strings.TrimRight(webhook, "/")+"/"+token, v.Domain)...)
+		// When the OOB provider supports wildcard DNS sub-labels (e.g. rs0n.io *.rs0n.observer
+		// or Interactsh), add DNS sub-label canaries so DNS-only blind SSRF is also caught.
+		if wildcard, ok := v.Section["webhookWildcardDNS"].(bool); ok && wildcard {
+			dnsHost := strings.ToLower(token) + "." + host
+			payloads = append([]string{
+				"http://" + dnsHost + "/",
+				"https://" + dnsHost + "/",
+			}, payloads...)
+		}
 		for _, mutation := range mutations {
 			payloads = append(payloads, strings.ReplaceAll(mutation, vectorTokenPlaceholder, token))
 		}

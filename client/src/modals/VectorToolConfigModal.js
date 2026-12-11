@@ -628,6 +628,8 @@ function VectorToolConfigModal({ show, handleClose, activeTarget, tool, category
   // What jwt_tool found for itself. No other tool in the framework picks its own targets, so this is
   // the only place an operator can see what a run is about to attack.
   const [foundTokens, setFoundTokens] = useState(null);
+  const [globalWebhook, setGlobalWebhook] = useState(null);
+  const [usingGlobalWebhook, setUsingGlobalWebhook] = useState(false);
 
   const toolKey = tool?.key;
 
@@ -648,6 +650,8 @@ function VectorToolConfigModal({ show, handleClose, activeTarget, tool, category
       setGroups(data.groups || []);
       setEligibility(data.eligibility || null);
       setNote(data.note || '');
+      setGlobalWebhook(data.global_webhook || null);
+      setUsingGlobalWebhook(Boolean(data.using_global_webhook));
       // The vector tab survives a reload the same way a settings group does, and it is the fallback
       // when a tool has no settings at all rather than leaving the modal on no tab.
       setTab((prev) => (prev === VECTORS_TAB || (data.groups || []).includes(prev)
@@ -1007,6 +1011,26 @@ function VectorToolConfigModal({ show, handleClose, activeTarget, tool, category
               />
             ) : (
               <>
+                {tab === 'Webhook' && globalWebhook && (
+                  <Alert variant={usingGlobalWebhook ? 'info' : 'secondary'} className="py-2 mb-3" style={{ fontSize: '0.8rem' }}>
+                    {usingGlobalWebhook ? (
+                      <>
+                        <strong>Using global OOB webhook:</strong>{' '}
+                        <code>{globalWebhook.listening_url}</code>
+                        {globalWebhook.provider ? ` (${globalWebhook.provider.replace('_', '.')})` : ''}.
+                        {' '}Leave these fields blank to keep using your global receiver from Settings &gt; OOB &amp; Webhooks, or enter URLs below to override for this target only.
+                      </>
+                    ) : globalWebhook.configured ? (
+                      <>
+                        <strong>Target override active.</strong> Clear the fields below to fall back to your global OOB webhook (<code>{globalWebhook.listening_url}</code>) configured in Settings &gt; OOB &amp; Webhooks.
+                      </>
+                    ) : (
+                      <>
+                        Configure a reusable webhook once in <strong>Settings &gt; OOB &amp; Webhooks</strong> (supports rs0n.io OAST, Webhook.site, Interactsh, Burp Collaborator, or custom receivers), or enter a target-specific pair below.
+                      </>
+                    )}
+                  </Alert>
+                )}
                 <Form>{keysInTab.map(renderControl)}</Form>
 
                 {note && (

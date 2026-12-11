@@ -588,6 +588,30 @@ maybe('nothing raises the character ceiling from the outside', () => {
   function readKeys() { return kb.readKnowledgeFileSchema.shape; }
 });
 
+maybe('structured filters query the offline-enriched knowledgeIndex.json without hitting the API', async () => {
+  REQUESTED.length = 0;
+  const idor = await kb.searchKnowledgeBase({ attack_id: 'idor', tech: 'graphql', max: 5 });
+  assert.equal(idor.search_method, 'structured_index');
+  assert.equal(REQUESTED.length, 0, 'structured queries should be answered locally from knowledgeIndex.json');
+  assert.ok(idor.totals.accepted_reports > 0, 'expected accepted IDOR+GraphQL reports in offline index');
+  assert.ok(idor.accepted_reports.length > 0);
+  assert.ok(idor.accepted_reports.every((m) => m.path && Number.isFinite(m.line_number) && m.attack_ids.includes('idor')),
+    'every structured hit must carry path, line_number, and matching attack_id');
+
+  const rej = await kb.searchKnowledgeBase({ attack_id: 'xss', category: 'rejected', max: 5 });
+  assert.equal(rej.search_method, 'structured_index');
+  assert.ok(rej.totals.rejected_rules > 0, 'expected rejected XSS anti-patterns in offline index');
+  assert.ok(rej.rejected_rules.length > 0);
+  assert.equal(rej.accepted_reports.length, 0);
+
+  const h1 = await kb.searchKnowledgeBase({ attack_id: 'ssrf', min_bounty: 5000, max: 5 });
+  assert.equal(h1.search_method, 'structured_index');
+  assert.ok(h1.totals.h1_index > 0, 'expected high-bounty H1 SSRF hits');
+  if (h1.h1_top_reports) {
+    assert.ok(h1.h1_top_reports.every((r) => r.bounty_usd >= 5000));
+  }
+});
+
 maybe('the source carries no em dash, per the house rule', () => {
   const text = fs.readFileSync(SRC, 'utf8');
   assert.ok(!text.includes('—'), 'an em dash is in the source');

@@ -457,6 +457,14 @@ func main() {
 	r.HandleFunc("/api/mcp-config", getMcpConfig).Methods("GET", "OPTIONS")
 	r.HandleFunc("/api/mcp-config", updateMcpConfig).Methods("POST", "OPTIONS")
 
+	// Global Out-of-Band (OOB) & Webhook config routes (rs0n.io, Webhook.site, Interactsh, Custom).
+	// Browser reaches these via nginx /api/oob-webhook* (nginx strips /api); MCP reaches /oob-webhook* directly.
+	r.HandleFunc("/oob-webhook", utils.GetOOBWebhookSettings).Methods("GET", "OPTIONS")
+	r.HandleFunc("/oob-webhook", utils.SaveOOBWebhookSettings).Methods("POST", "OPTIONS")
+	r.HandleFunc("/oob-webhook/test", utils.TestOOBWebhook).Methods("POST", "OPTIONS")
+	r.HandleFunc("/oob-webhook/rs0n/sync", utils.SyncRs0nWebhookCollector).Methods("POST", "OPTIONS")
+	r.HandleFunc("/oob-webhook/rs0n/create", utils.CreateRs0nWebhookCollector).Methods("POST", "OPTIONS")
+
 	// AI API Keys routes
 	r.HandleFunc("/api/ai-api-keys", getAiAPIKeys).Methods("GET", "OPTIONS")
 	r.HandleFunc("/api/ai-api-keys", createAiAPIKey).Methods("POST", "OPTIONS")
@@ -2403,14 +2411,8 @@ func createAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Log the incoming request data
-	log.Printf("[DEBUG] Incoming API key request:")
-	log.Printf("  Tool Name: %s", request.ToolName)
-	log.Printf("  Key Name: %s", request.KeyName)
-	log.Printf("  Key Values:")
-	log.Printf("    API Key: %s", request.KeyValues.APIKey)
-	log.Printf("    App ID: %s", request.KeyValues.AppID)
-	log.Printf("    App Secret: %s", request.KeyValues.AppSecret)
+	// Log metadata only (never log raw API keys or secrets).
+	log.Printf("[DEBUG] Incoming API key request: tool=%s key_name=%s", request.ToolName, request.KeyName)
 
 	// Validate required fields
 	if request.ToolName == "" || request.KeyName == "" {
@@ -2442,11 +2444,7 @@ func createAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Log the data being stored
-	log.Printf("[DEBUG] Storing API key in database:")
-	log.Printf("  Tool Name: %s", request.ToolName)
-	log.Printf("  Key Name: %s", request.KeyName)
-	log.Printf("  Key Values JSON: %s", string(keyValuesJSON))
+	log.Printf("[DEBUG] Storing API key in database: tool=%s key_name=%s", request.ToolName, request.KeyName)
 
 	// Try to insert the API key
 	_, err = dbPool.Exec(context.Background(), `

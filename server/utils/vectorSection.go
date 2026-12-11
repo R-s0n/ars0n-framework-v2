@@ -59,10 +59,10 @@ var VectorSectionFields = map[string][]struct {
 	},
 }
 
-// loadVectorSectionSettings returns a section's settings. Absent is not an error: a section that has
-// never been configured simply has no webhook, and the tools that need one report that rather than
-// running without it.
-func loadVectorSectionSettings(ctx context.Context, scopeTargetID, category string) map[string]any {
+// loadRawVectorSectionSettings returns ONLY the target-specific section row from Postgres
+// (no global fallback). Used by settings GET/POST forms so saving a per-target form never
+// copies global secrets into vector_section_settings.
+func loadRawVectorSectionSettings(ctx context.Context, scopeTargetID, category string) map[string]any {
 	var raw []byte
 	err := dbPool.QueryRow(ctx, `
 		SELECT COALESCE(settings, '{}'::jsonb) FROM vector_section_settings
@@ -75,21 +75,45 @@ func loadVectorSectionSettings(ctx context.Context, scopeTargetID, category stri
 	return out
 }
 
+// loadVectorSectionSettings returns the effective section settings for execution & eligibility.
+// For redirect-ssrf, if the target has no per-target override configured, it inherits the global
+// OOB webhook configuration from Settings -> OOB & Webhooks (rs0n.io, Webhook.site, Interactsh,
+// or Custom).
+func loadVectorSectionSettings(ctx context.Context, scopeTargetID, category string) map[string]any {
+	out := loadRawVectorSectionSettings(ctx, scopeTargetID, category)
+	if category == "redirect-ssrf" && !sectionWebhookConfigured(out) &&
+		strings.TrimSpace(stringifySetting(out["listeningWebhookURL"])) == "" {
+		if global := loadGlobalOOBWebhookSectionMap(ctx); len(global) > 0 {
+			for k, v := range global {
+				if _, exists := out[k]; !exists {
+					out[k] = v
+				}
+			}
+		}
+	}
+	return out
+}
+
 // GetVectorSectionSettings answers GET /{category}/{scope_target_id}/section-settings.
 func GetVectorSectionSettings(category string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		scopeTargetID := mux.Vars(r)["scope_target_id"]
-		settings := loadVectorSectionSettings(context.Background(), scopeTargetID, category)
-
-		json.NewEncoder(w).Encode(map[string]interface{}{
+		rawSettings := loadRawVectorSectionSettings(context.Background(), scopeTargetID, category)
+		effective := loadVectorSectionSettings(context.Background(), scopeTargetID, category)
+		resp := map[string]interface{}{
 			"category":   category,
-			"settings":   settings,
+			"settings":   rawSettings,
 			"fields":     VectorSectionFields[category],
-			"configured": sectionWebhookConfigured(settings),
-			"note": "These belong to the section, so every tool in it reads the same pair. The same " +
-				"store is what manage_redirect reads and writes.",
-		})
+			"configured": sectionWebhookConfigured(effective),
+			"note": "Per-target overrides live here. Leave blank to inherit the global OOB webhook " +
+				"from Settings -> OOB & Webhooks (rs0n.io, Webhook.site, Interactsh, or Custom).",
+		}
+		if category == "redirect-ssrf" {
+			resp["global_webhook"] = loadGlobalOOBWebhookPublicSummary(context.Background())
+			resp["using_global"] = !sectionWebhookConfigured(rawSettings) && sectionWebhookConfigured(effective)
+		}
+		json.NewEncoder(w).Encode(resp)
 	}
 }
 
@@ -133,10 +157,11 @@ func SaveVectorSectionSettings(category string) http.HandlerFunc {
 			return
 		}
 
+		effective := loadVectorSectionSettings(context.Background(), scopeTargetID, category)
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"saved":      true,
 			"settings":   req.Settings,
-			"configured": sectionWebhookConfigured(req.Settings),
+			"configured": sectionWebhookConfigured(effective),
 		})
 	}
 }

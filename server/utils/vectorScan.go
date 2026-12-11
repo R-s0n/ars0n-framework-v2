@@ -220,6 +220,7 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 		return obs
 	}
 
+	scanStarted := time.Now().UTC().Add(-2 * time.Second)
 	completed, found := 0, 0
 	// The vectors this run actually SENT, which is not the same as the vectors it was eligible to
 	// send. A cancelled or session-lost scan breaks out of this loop with most of `order` untouched,
@@ -479,10 +480,10 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 		// back is lost.
 		seen := map[string]bool{}
 		found += collectWebhookFindings(ctx, scanID, tool, vectors, sentVectors, sectionSettings,
-			webhookSettleDelay, webhookPhaseFirst, seen)
+			webhookSettleDelay, webhookPhaseFirst, seen, scanStarted)
 		if !vectorScanCancelled(ctx, scanID) {
 			found += collectWebhookFindings(ctx, scanID, tool, vectors, sentVectors, sectionSettings,
-				webhookSecondOrderDelay, webhookPhaseSecondOrder, seen)
+				webhookSecondOrderDelay, webhookPhaseSecondOrder, seen, scanStarted)
 		}
 		if _, err := dbPool.Exec(ctx, `UPDATE vector_scans SET finding_count = $2 WHERE id = $1`,
 			scanID, found); err != nil {
@@ -777,7 +778,7 @@ func recordVectorTrace(ctx context.Context, scanID string, vector vectorRow, too
 // token is what says WHICH vector made it.
 func collectWebhookFindings(ctx context.Context, scanID string, tool VectorTool,
 	vectors []vectorRow, sent map[string]bool, sectionSettings map[string]any,
-	settle time.Duration, phase string, seen map[string]bool) int {
+	settle time.Duration, phase string, seen map[string]bool, scanStarted time.Time) int {
 
 	// Keyed per PARAMETER, not per vector. The prober narrows each vector's token once per probeable
 	// parameter, so a cookie vector carrying five names produces five distinct canaries and a callback
@@ -831,7 +832,7 @@ func collectWebhookFindings(ctx context.Context, scanID string, tool VectorTool,
 		return 0
 	}
 
-	hits, err := CheckWebhookResults(ctx, sectionSettings, tokens)
+	hits, err := CheckWebhookResultsSince(ctx, sectionSettings, tokens, scanStarted)
 	if err != nil {
 		// NOT a silent zero. An unreadable inbox is indistinguishable from an empty one only if
 		// nobody says so, and CheckWebhookResults already produces the precise reason: webhook.site
@@ -898,6 +899,12 @@ func collectWebhookFindings(ctx context.Context, scanID string, tool VectorTool,
 			Method:         vector.Method,
 			URL:            vector.EvidenceURL,
 			Evidence: "The webhook results URL reported an interaction containing " + hit.Token +
+				func() string {
+					if hit.Detail != "" {
+						return " (" + hit.Detail + ")"
+					}
+					return ""
+				}() +
 				", and that canary was sent only in the payloads aimed at " + where + " of " +
 				vector.EvidenceURL + ".",
 			DetectionMethod: "out-of-band callback",
