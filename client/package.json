@@ -22,7 +22,7 @@
   },
   "devDependencies": {
     "bootstrap": "5.3.8",
-    "vite": "8.3.4",
+    "vite": "8.3.8",
     "@vitejs/plugin-react": "6.1.2",
     "vitest": "5.0.3",
     "jsdom": "30.1.2",
