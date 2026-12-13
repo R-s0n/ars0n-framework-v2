@@ -861,8 +861,17 @@ func createTables() {
 		// ELSE 'X' because category is free text here: the API validates the attack/category pairing
 		// but never the category itself, and attack_custom_name bypasses even that. Without the ELSE
 		// such a row takes NULL, stays unbackfilled, and is retried forever.
-		`WITH numbered AS (
+		`WITH existing_max AS (
+		    SELECT scope_target_id,
+		           LEFT(threat_code, 1) AS prefix,
+		           COALESCE(MAX(NULLIF(SUBSTRING(threat_code FROM 2), '')::int), 0) AS max_num
+		      FROM threat_model
+		     WHERE threat_code ~ '^[STRIDEX][0-9]+$'
+		     GROUP BY scope_target_id, LEFT(threat_code, 1)
+		),
+		pending AS (
 		    SELECT id,
+		           scope_target_id,
 		           CASE category
 		               WHEN 'spoofing' THEN 'S'
 		               WHEN 'tampering' THEN 'T'
@@ -871,10 +880,20 @@ func createTables() {
 		               WHEN 'denial_of_service' THEN 'D'
 		               WHEN 'elevation_of_privilege' THEN 'E'
 		               ELSE 'X'
-		           END || LPAD(ROW_NUMBER() OVER (PARTITION BY scope_target_id, category
-		                                          ORDER BY created_at, id)::text, 3, '0') AS code
+		           END AS prefix,
+		           created_at
 		      FROM threat_model
 		     WHERE COALESCE(threat_code, '') = ''
+		),
+		numbered AS (
+		    SELECT p.id,
+		           p.prefix || LPAD((COALESCE(e.max_num, 0) + ROW_NUMBER() OVER (
+		               PARTITION BY p.scope_target_id, p.prefix
+		               ORDER BY p.created_at, p.id
+		           ))::text, 3, '0') AS code
+		      FROM pending p
+		      LEFT JOIN existing_max e
+		        ON e.scope_target_id = p.scope_target_id AND e.prefix = p.prefix
 		)
 		UPDATE threat_model t SET threat_code = n.code FROM numbered n WHERE t.id = n.id;`,
 		// CREATE UNIQUE INDEX IF NOT EXISTS rather than ADD CONSTRAINT, because ADD CONSTRAINT is not
@@ -1766,7 +1785,7 @@ func createTables() {
 				AND column_name='example_values' 
 				AND data_type='ARRAY'
 			) THEN
-				ALTER TABLE consolidated_url_parameters ALTER COLUMN example_values TYPE JSONB USING example_values::text::jsonb;
+				ALTER TABLE consolidated_url_parameters ALTER COLUMN example_values TYPE JSONB USING COALESCE(to_jsonb(example_values), '[]'::jsonb);
 			END IF;
 		END $$;`,
 
@@ -2099,10 +2118,13 @@ func createTables() {
 		// endpoints twice under different body encodings, so the group is what distinguishes them.
 		`ALTER TABLE parameter_enumeration_results ADD COLUMN IF NOT EXISTS verb_group TEXT;`,
 		// Re-running a tool used to append a second full copy of its findings, because nothing
-		// deduplicated and nothing deleted first. One row per scan/endpoint/verb/parameter.
+		// deduplicated and nothing deleted first. One row per scan/endpoint/verb/parameter/place
+		// (matching idx_parameter_enumeration_results_uniq_place below so distinct x8 places such as
+		// query vs cookie for the same parameter name are never deleted on restart).
 		`DELETE FROM parameter_enumeration_results a USING parameter_enumeration_results b
 		 WHERE a.ctid < b.ctid AND a.scan_id = b.scan_id AND a.endpoint_url = b.endpoint_url
-		   AND a.http_method = b.http_method AND a.parameter_name = b.parameter_name;`,
+		   AND a.http_method = b.http_method AND a.parameter_name = b.parameter_name
+		   AND COALESCE(a.parameter_type, '') = COALESCE(b.parameter_type, '');`,
 		// Why the parameter was reported: x8 distinguishes a reflected value from a changed status
 		// code from a changed body, and collapsing all three into one confidence label threw away
 		// the operator's main lead on whether a hit is worth chasing.
@@ -3743,109 +3765,99 @@ func createTables() {
 	// a run the operator had PAUSED must still be paused after a restart, and the blanket clear that
 	// used to live here would have silently resumed it.
 
-	deletePendingScansQuery := `
-		DELETE FROM amass_scans WHERE status = 'pending';
-		DELETE FROM amass_intel_scans WHERE status = 'pending';
-		DELETE FROM httpx_scans WHERE status = 'pending';
-		DELETE FROM gau_scans WHERE status = 'pending';
-		DELETE FROM sublist3r_scans WHERE status = 'pending';
-		DELETE FROM assetfinder_scans WHERE status = 'pending';
-		DELETE FROM ctl_scans WHERE status = 'pending';
-		DELETE FROM subfinder_scans WHERE status = 'pending';
-		DELETE FROM shuffledns_scans WHERE status = 'pending';
-		DELETE FROM cewl_scans WHERE status = 'pending';
-		DELETE FROM shufflednscustom_scans WHERE status = 'pending';
-		DELETE FROM gospider_scans WHERE status = 'pending';
-		DELETE FROM subdomainizer_scans WHERE status = 'pending';
-		DELETE FROM nuclei_screenshots WHERE status = 'pending';
-		DELETE FROM metadata_scans WHERE status = 'pending';
-		DELETE FROM ip_port_scans WHERE status = 'pending';
-		DELETE FROM katana_company_scans WHERE status = 'pending' OR status = 'running';
-		DELETE FROM amass_enum_company_scans WHERE status = 'pending' OR status = 'running';
-		DELETE FROM nuclei_scans WHERE status = 'pending' OR status = 'running';`
+	// Resolve all orphaned in-flight scans on startup using non-destructive UPDATEs (instead of
+	// DELETE) so scan history is preserved and no table can remain permanently wedged in 'pending'
+	// or 'running' after an API restart, which would spin UI cards forever or permanently block
+	// RequestIssuingScansRunning.
+	const interruptedMsg = "Scan was interrupted by a server restart and automatically failed on startup."
+	errorStatusTables := []string{
+		"amass_scans",
+		"amass_intel_scans",
+		"amass_enum_company_scans",
+		"httpx_scans",
+		"gau_scans",
+		"sublist3r_scans",
+		"assetfinder_scans",
+		"ctl_scans",
+		"subfinder_scans",
+		"shuffledns_scans",
+		"cewl_scans",
+		"shufflednscustom_scans",
+		"gospider_scans",
+		"subdomainizer_scans",
+		"nuclei_screenshots",
+		"nuclei_scans",
+		"securitytrails_company_scans",
+		"github_recon_scans",
+		"shodan_company_scans",
+		"censys_company_scans",
+		"metabigor_company_scans",
+		"cloud_enum_scans",
+		"katana_company_scans",
+		"dnsx_company_scans",
+		"investigate_scans",
+		"katana_url_scans",
+		"gospider_url_scans",
+		"linkfinder_url_scans",
+		"waybackurls_scans",
+		"gau_url_scans",
+		"ffuf_url_scans",
+		"ffuf_scans",
+		"waf_probe_scans",
+		"x8_scans",
+		"arjun_scans",
+		"fuzz_runs",
+		"vector_reflection_runs",
+		"endpoint_consolidation_runs",
+	}
+	var totalResolved int64
+	for _, tbl := range errorStatusTables {
+		q := fmt.Sprintf(`UPDATE %s SET status = 'error', error = $1 WHERE status IN ('pending', 'running')`, tbl)
+		if tag, err := dbPool.Exec(context.Background(), q, interruptedMsg); err != nil {
+			log.Printf("[WARN] Failed to resolve stuck %s rows on startup: %v", tbl, err)
+		} else {
+			totalResolved += tag.RowsAffected()
+		}
+	}
 
-	_, err := dbPool.Exec(context.Background(), deletePendingScansQuery)
-	if err != nil {
-		log.Printf("[WARN] Failed to delete pending scans: %v", err)
-	} else {
-		log.Println("[INFO] Deleted any scans with status 'pending'")
+	// Tables whose error column is named error_message rather than error.
+	for _, tbl := range []string{"company_metadata_scans", "ip_port_scans"} {
+		q := fmt.Sprintf(`UPDATE %s SET status = 'error', error_message = $1 WHERE status IN ('pending', 'running')`, tbl)
+		if tag, err := dbPool.Exec(context.Background(), q, interruptedMsg); err != nil {
+			log.Printf("[WARN] Failed to resolve stuck %s rows on startup: %v", tbl, err)
+		} else {
+			totalResolved += tag.RowsAffected()
+		}
 	}
 
 	// Metadata scans are cancelled cooperatively: CancelMetaDataScan only sets cancel_requested=true
-	// and the running goroutine flips the status to 'cancelled' at its next checkpoint. If the API
-	// restarts mid-scan, that goroutine dies and the row is stranded in 'running' (rendered as a
-	// permanent "Cancelling" in the UI). On startup there is no goroutine left to finish them, so
-	// resolve any such orphaned scans to a terminal 'cancelled' state here.
+	// and the running goroutine flips the status to 'cancelled' at its next checkpoint. On startup
+	// there is no goroutine left to finish them, so resolve both pending and running rows cleanly.
 	cancelStuckMetaDataScansQuery := `
 		UPDATE metadata_scans
 		SET status = 'cancelled',
 			error = 'Scan was interrupted by a server restart and automatically cancelled on startup.'
-		WHERE status = 'running';`
+		WHERE status IN ('pending', 'running');`
 	if tag, err := dbPool.Exec(context.Background(), cancelStuckMetaDataScansQuery); err != nil {
 		log.Printf("[WARN] Failed to cancel stuck metadata scans on startup: %v", err)
 	} else if n := tag.RowsAffected(); n > 0 {
-		log.Printf("[INFO] Cancelled %d stuck metadata scan(s) left in 'running' after a restart", n)
+		totalResolved += n
+		log.Printf("[INFO] Cancelled %d stuck metadata scan(s) left in 'pending'/'running' after a restart", n)
 	}
 
-	// FFUF URL and WAF Probe scans run via a detached `docker exec` goroutine with no persisted PID.
-	// If the API restarts mid-scan, that goroutine dies and the row is stranded in 'pending' or
-	// 'running', leaving the URL-workflow card spinning forever. Resolve any orphaned scans to a
-	// terminal 'error' on startup so the card can recover.
-	//
-	// x8 and Arjun are in the same sweep for a second reason on top of the spinning card:
-	// RequestIssuingScansRunning (paceBudget.go) treats a pending or running row in either table as
-	// live traffic at the target and refuses to start Validate or the endpoint-key backfill while one
-	// exists. A row stranded by a restart therefore blocks those two operations permanently, with no
-	// way to clear it from the UI.
-	resolveStuckURLScansQuery := `
-		UPDATE ffuf_url_scans SET status = 'error',
-			error = 'Scan was interrupted by a server restart and automatically failed on startup.'
-		WHERE status IN ('pending','running');
-		UPDATE waf_probe_scans SET status = 'error',
-			error = 'Probe was interrupted by a server restart and automatically failed on startup.'
-		WHERE status IN ('pending','running');
-		UPDATE x8_scans SET status = 'error',
-			error = 'Scan was interrupted by a server restart and automatically failed on startup.'
-		WHERE status IN ('pending','running');
-		UPDATE arjun_scans SET status = 'error',
-			error = 'Scan was interrupted by a server restart and automatically failed on startup.'
-		WHERE status IN ('pending','running');
+	// Tables with specialized status semantics or lazy/external schema initialization.
+	resolveSpecializedStuckScansQuery := `
 		UPDATE fuzz_step_runs SET status = 'error',
 			detail = 'Step was interrupted by a server restart and automatically failed on startup.'
 		WHERE status IN ('pending','running');
-		UPDATE fuzz_runs SET status = 'error',
-			error = 'Run was interrupted by a server restart and automatically failed on startup.'
-		WHERE status IN ('pending','running');
-		-- Vector scans were missing from this sweep and it cost a whole scanning row.
-		--
-		-- They run the same way: a detached goroutine issuing docker exec per vector, with no
-		-- persisted PID. Restarting the api kills the goroutine and every scanner process with it,
-		-- and the row stayed 'running' forever with nothing behind it. Measured on 2026-08-22: a
-		-- dalfox run sat at 88/103 and a domdig run at 30/45, both status 'running', both with zero
-		-- processes alive in their containers and no new trace for five minutes. The polling agent
-		-- watching them would have waited for a scan that could never finish.
-		--
-		-- The message says UNTESTED deliberately. vectorScanVerdict turns any non-empty error into
-		-- the verdict 'unverified', so an interrupted run reports as unknown rather than clean. That
-		-- is the whole invariant of this section: a scan that did not finish is not a negative.
 		UPDATE vector_scans SET status = 'error',
 			error = 'UNTESTED: this scan was interrupted by a server restart, so the vectors it had '
 				|| 'not reached were never sent. Their results are unknown, not clean. Re-run it.'
 		WHERE status IN ('pending','running');
-		-- Any per-vector row still mid-flight belongs in the untested column, not the clean one.
 		UPDATE vector_scan_vectors SET status = 'skipped',
 			reason = 'UNTESTED: the scan was interrupted by a server restart before this vector was '
 				|| 'sent.'
 		WHERE status NOT IN ('skipped','findings','error','clean');
-		-- The two endpoint scans were missing from this sweep and it cost the Investigate button.
-		--
-		-- Measured 2026-09-03: a validation run stalled at 80 of 1090 endpoints, the api restarted
-		-- twenty minutes later, and the row stayed 'running' with nothing behind it. Because
-		-- RequestIssuingScansRunning counts a running validation as live traffic at the target,
-		-- Investigate then refused every subsequent attempt with "Cannot run while these scans are
-		-- sending traffic at the target: Validate" and there was no way to clear it from the UI.
-		-- The same shape as the x8/Arjun case two blocks up, on the one pair of tables that block
-		-- the button they belong to.
 		UPDATE endpoint_validation_scans SET status = 'error',
 			error = 'Validation was interrupted by a server restart. The endpoints it had not reached '
 				|| 'were never checked, so their verdicts are unknown rather than clean. Re-run it.'
@@ -3853,19 +3865,39 @@ func createTables() {
 		UPDATE endpoint_investigation_scans SET status = 'error',
 			error = 'Investigation was interrupted by a server restart and did not finish. Re-run it.'
 		WHERE status IN ('pending','running');
-		-- And the PARENT run row. The two child updates above un-stick the validation and investigation
-		-- scans, but endpoint_scan_runs itself was still missed, so a combined run sat 'running' across
-		-- restarts forever (measured 2026-09-29: a run from 2026-09-08 was still 'running'/'investigate'
-		-- after several restarts). It does not block RequestIssuingScansRunning the way the child rows
-		-- do, but a run that can never finish must not read as still running in the history and status
-		-- API. Set terminal so the record is honest.
 		UPDATE endpoint_scan_runs SET status = 'error',
 			error = 'The endpoint scan was interrupted by a server restart and did not finish. Re-run it.'
-		WHERE status IN ('pending','running');`
-	if _, err := dbPool.Exec(context.Background(), resolveStuckURLScansQuery); err != nil {
-		log.Printf("[WARN] Failed to resolve stuck FFUF/WAF-probe/x8/Arjun/fuzz/vector/endpoint scans on startup: %v", err)
+		WHERE status IN ('pending','running');
+		UPDATE flow_detection_runs SET status = 'error',
+			abort_reason = COALESCE(NULLIF(abort_reason, ''), 'interrupted_by_restart'),
+			last_error = 'Flow detection was interrupted by a server restart and automatically failed on startup.',
+			completed_at = COALESCE(completed_at, NOW()),
+			updated_at = NOW()
+		WHERE status IN ('pending','running','cancelling');
+		DO $$ BEGIN
+			IF to_regclass('public.triage_runs') IS NOT NULL THEN
+				UPDATE triage_runs SET status = 'error',
+					error = 'UNTESTED: triage run was interrupted by a server restart and did not finish. Re-run it.',
+					completed_at = COALESCE(completed_at, NOW())
+				WHERE status IN ('pending','running');
+			END IF;
+			IF to_regclass('public.ctl_company_scans') IS NOT NULL THEN
+				UPDATE ctl_company_scans SET status = 'error',
+					error = 'Scan was interrupted by a server restart and automatically failed on startup.'
+				WHERE status IN ('pending','running');
+			END IF;
+			IF to_regclass('public.session_refresh_runs') IS NOT NULL THEN
+				UPDATE session_refresh_runs SET status = 'error',
+					outcome_status = 'interrupted',
+					outcome_detail = 'Session refresh was interrupted by a server restart.',
+					updated_at = NOW()
+				WHERE status IN ('pending','running');
+			END IF;
+		END $$;`
+	if _, err := dbPool.Exec(context.Background(), resolveSpecializedStuckScansQuery); err != nil {
+		log.Printf("[WARN] Failed to resolve specialized stuck scans on startup: %v", err)
 	} else {
-		log.Println("[INFO] Resolved any stuck FFUF/WAF-probe/x8/Arjun/fuzz/vector/endpoint scans left running after a restart")
+		log.Printf("[INFO] Resolved stuck in-flight scan rows left running after a restart (%d standard rows updated)", totalResolved)
 	}
 
 	log.Println("[INFO] Database schema created successfully")

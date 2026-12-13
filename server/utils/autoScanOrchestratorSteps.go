@@ -169,7 +169,7 @@ func (r *autoScanRun) consolidate(stepName string) error {
 		log.Printf("[AUTO-SCAN] %s pausing at %s: %d consolidated subdomains exceeds the cap of %d",
 			r.sessionID, stepName, count, r.config.MaxConsolidatedSubdomains)
 		setAutoScanState(r.targetID, stepName, true, false)
-		return errAutoScanStopped
+		return errAutoScanPaused
 	}
 	return nil
 }
@@ -214,7 +214,7 @@ func (r *autoScanRun) httpx(stepName string) error {
 		log.Printf("[AUTO-SCAN] %s pausing at %s: %d live web servers exceeds the cap of %d",
 			r.sessionID, stepName, count, r.config.MaxLiveWebServers)
 		setAutoScanState(r.targetID, stepName, true, false)
-		return errAutoScanStopped
+		return errAutoScanPaused
 	}
 	return nil
 }
@@ -222,37 +222,61 @@ func (r *autoScanRun) httpx(stepName string) error {
 // cewl runs CeWL and then waits for the shufflednscustom scan the server chains off it.
 //
 // This step needs its own waiter and must NOT be folded into runTool. UpdateCeWLScanStatus marks
-// the CeWL row 'success' at bruteForceUtils.go:735 -- BEFORE the shufflednscustom row is inserted
+// the CeWL row 'success' at bruteForceUtils.go:767 BEFORE the shufflednscustom row is inserted
 // and before the brute force runs at all. A generic wait-for-terminal-status therefore returns
 // while shuffledns is still resolving, and the next consolidation deletes and re-inserts
 // consolidated_subdomains against a half-written result set.
 func (r *autoScanRun) cewl() error {
+	// Snapshot the latest shufflednscustom scan_id BEFORE starting CeWL so a repeat run on this
+	// target never matches an older already-completed row before CeWL inserts its new chained row.
+	var prevShuffleID string
+	_ = dbPool.QueryRow(r.ctx, `
+		SELECT scan_id::text FROM shufflednscustom_scans
+		WHERE scope_target_id = $1 ORDER BY created_at DESC LIMIT 1`, r.targetID).Scan(&prevShuffleID)
+
 	code, resp := callHandler(RunCeWLScan, "POST", "/cewl/run",
 		nil, map[string]interface{}{"fqdn": r.domain, "auto_scan_session_id": r.sessionID})
 	if code < 200 || code > 299 {
 		return fmt.Errorf("cewl refused to start (%d): %s", code, autoScanTruncate(string(resp)))
 	}
-	if err := r.waitForScanRow("cewl_scans", scanIDFrom(resp)); err != nil {
+	cewlScanID := scanIDFrom(resp)
+	if err := r.waitForScanRow("cewl_scans", cewlScanID); err != nil {
 		return err
 	}
 
-	// Now wait for the chained custom-wordlist brute force, keyed on the target because the CeWL
-	// response cannot name a scan that did not exist when it answered.
+	// If CeWL itself did not succeed, it never inserts a chained shufflednscustom scan row.
+	var cewlStatus string
+	if err := dbPool.QueryRow(r.ctx, `SELECT status FROM cewl_scans WHERE scan_id = $1`, cewlScanID).Scan(&cewlStatus); err == nil && cewlStatus != "success" {
+		log.Printf("[AUTO-SCAN] %s cewl finished with status %q; skipping shufflednscustom wait", r.sessionID, cewlStatus)
+		return nil
+	}
+
+	// Wait for the NEW chained custom-wordlist brute force row (excluding prevShuffleID). If no new
+	// row appears within 2 minutes after CeWL finishes, stop waiting rather than hanging 2 hours.
+	spawnDeadline := time.Now().Add(2 * time.Minute)
 	deadline := time.Now().Add(2 * time.Hour)
+	seenNew := false
 	for time.Now().Before(deadline) {
 		if !r.sleep(scanPollInterval) {
 			return errAutoScanStopped
 		}
-		var status string
+		var newScanID, status string
 		err := dbPool.QueryRow(r.ctx, `
-			SELECT status FROM shufflednscustom_scans
-			WHERE scope_target_id = $1 ORDER BY created_at DESC LIMIT 1`, r.targetID).Scan(&status)
+			SELECT scan_id::text, status FROM shufflednscustom_scans
+			WHERE scope_target_id = $1
+			  AND ($2 = '' OR scan_id::text <> $2)
+			ORDER BY created_at DESC LIMIT 1`, r.targetID, prevShuffleID).Scan(&newScanID, &status)
 		if err != nil {
 			if r.ctx.Err() != nil {
 				return errAutoScanStopped
 			}
+			if !seenNew && time.Now().After(spawnDeadline) {
+				log.Printf("[AUTO-SCAN] %s no chained shufflednscustom row appeared after cewl; continuing", r.sessionID)
+				return nil
+			}
 			continue
 		}
+		seenNew = true
 		switch status {
 		case "success", "completed", "failed", "error", "cancelled":
 			// 5s trailing buffer, autoScanSteps.js:828.

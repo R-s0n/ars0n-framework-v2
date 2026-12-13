@@ -1127,12 +1127,12 @@ func UpdateTargetURLFromHttpx(scopeTargetID string, httpxData map[string]interfa
 		findingsJSONBytes = []byte("[]")
 	}
 
-	// Check if target URL exists and update accordingly
+	// Check if target URL exists for this scope target and update accordingly
 	var existingID string
 	var isNoLongerLive bool
 	err = dbPool.QueryRow(context.Background(),
-		`SELECT id, no_longer_live FROM target_urls WHERE url = $1`,
-		url).Scan(&existingID, &isNoLongerLive)
+		`SELECT id, no_longer_live FROM target_urls WHERE url = $1 AND scope_target_id = $2`,
+		url, scopeTargetID).Scan(&existingID, &isNoLongerLive)
 
 	if err == pgx.ErrNoRows {
 		// Insert new target URL

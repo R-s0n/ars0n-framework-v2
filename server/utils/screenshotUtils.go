@@ -119,10 +119,15 @@ var nucleiScreenshotBaseArity = map[string]int{
 // always been, pinned by TestNucleiScreenshotDefaultCommandIsUnchanged.
 func buildNucleiScreenshotCommand(customUserAgent, customHeader string,
 	tool WildcardTool, settings map[string]any) ([]string, []string) {
+	return buildNucleiScreenshotCommandWithList("/urls.txt", customUserAgent, customHeader, tool, settings)
+}
+
+func buildNucleiScreenshotCommandWithList(listPath, customUserAgent, customHeader string,
+	tool WildcardTool, settings map[string]any) ([]string, []string) {
 
 	base := []string{
 		"-t", "/root/nuclei-templates/headless/screenshot.yaml",
-		"-list", "/urls.txt",
+		"-list", listPath,
 		"-headless",
 		"-c", "25",
 		"-rl", "150",
@@ -210,26 +215,26 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 		return
 	}
 
-	// The target list, written into the container over STDIN.
-	//
-	// This used to be `bash -c "echo '<every url>' > /urls.txt && nuclei ..."`, and that shape had two
-	// problems worth being rid of. It put attacker-influenced data (a URL discovered by httpx) inside
-	// a single-quoted shell string, where one apostrophe rewrites the command; and it meant every
-	// configurable value would also have had to be quoted into that string, which is why the
-	// nuclei-screenshot vocabulary deliberately contains no free text. Writing the file over stdin and
-	// running nuclei as argv removes the shell from the data path entirely. The nuclei flag sequence
-	// below is unchanged from what it has always been.
-	writeURLs := exec.Command("docker", "exec", "-i", "ars0n-framework-v2-nuclei-1", "sh", "-c", "cat > /urls.txt")
+	// Write the target list to a unique per-scan temp file over stdin so concurrent screenshot
+	// scans cannot overwrite each other's /urls.txt.
+	urlsFileID := scanID
+	if !IsSafeIdentifier(urlsFileID) {
+		urlsFileID = uuid.New().String()
+	}
+	urlsPath := fmt.Sprintf("/tmp/screenshot_urls_%s.txt", urlsFileID)
+
+	writeURLs := exec.Command("docker", "exec", "-i", "ars0n-framework-v2-nuclei-1", "sh", "-c", `cat > "$1"`, "_", urlsPath)
 	writeURLs.Stdin = strings.NewReader(strings.Join(urls, "\n") + "\n")
 	var writeErrOut bytes.Buffer
 	writeURLs.Stderr = &writeErrOut
 	if err := writeURLs.Run(); err != nil {
 		log.Printf("[ERROR] Failed to write the screenshot target list into the container for scan ID %s: %v", scanID, err)
 		UpdateNucleiScreenshotScanStatus(scanID, "error", "",
-			fmt.Sprintf("Failed to write /urls.txt into the nuclei container: %v\nStderr: %s", err, writeErrOut.String()),
+			fmt.Sprintf("Failed to write %s into the nuclei container: %v\nStderr: %s", urlsPath, err, writeErrOut.String()),
 			writeURLs.String(), time.Since(startTime).String())
 		return
 	}
+	defer exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-f", urlsPath).Run()
 
 	screenshotTool, screenshotSettings := wildcardRunnerSettings(scopeTargetID, "nuclei-screenshot")
 	if len(screenshotSettings) > 0 {
@@ -237,7 +242,7 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 			len(screenshotSettings), scopeTargetID)
 	}
 
-	argv, settingNotes := buildNucleiScreenshotCommand(customUserAgent, customHeader, screenshotTool, screenshotSettings)
+	argv, settingNotes := buildNucleiScreenshotCommandWithList(urlsPath, customUserAgent, customHeader, screenshotTool, screenshotSettings)
 	for _, note := range settingNotes {
 		log.Printf("[INFO] Nuclei screenshot settings: %s", note)
 	}
@@ -323,10 +328,10 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 
 		log.Printf("[DEBUG] Processing screenshot for URL: %s", url)
 
-		// Update target URL with screenshot
+		// Update target URL with screenshot scoped to this target
 		screenshot := base64.StdEncoding.EncodeToString(imgData)
 		log.Printf("[DEBUG] Base64 encoded screenshot size: %d bytes", len(screenshot))
-		if err := UpdateTargetURLFromScreenshot(url, screenshot); err != nil {
+		if err := UpdateTargetURLFromScreenshot(scopeTargetID, url, screenshot); err != nil {
 			log.Printf("[WARN] Failed to update target URL screenshot for %s: %v", url, err)
 		}
 
@@ -360,8 +365,8 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 		time.Since(startTime).String(),
 	)
 
-	// Clean up screenshots in the container
-	exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-rf", "/app/screenshots/*").Run()
+	// Clean up screenshots in the container without relying on shell glob expansion.
+	exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "find", "/app/screenshots", "-mindepth", "1", "-delete").Run()
 }
 
 // UpdateNucleiScreenshotScanStatus updates the status of a Nuclei screenshot scan
@@ -487,8 +492,8 @@ func GetNucleiScreenshotScansForScopeTarget(w http.ResponseWriter, r *http.Reque
 	json.NewEncoder(w).Encode(scans)
 }
 
-// UpdateTargetURLFromScreenshot updates the screenshot for a target URL
-func UpdateTargetURLFromScreenshot(url, screenshot string) error {
+// UpdateTargetURLFromScreenshot updates the screenshot for a target URL scoped to scopeTargetID.
+func UpdateTargetURLFromScreenshot(scopeTargetID, url, screenshot string) error {
 	log.Printf("[DEBUG] Updating screenshot for URL: %s", url)
 	log.Printf("[DEBUG] Screenshot data length: %d", len(screenshot))
 
@@ -496,11 +501,19 @@ func UpdateTargetURLFromScreenshot(url, screenshot string) error {
 	url = NormalizeURL(url)
 	log.Printf("[DEBUG] Normalized URL: %s", url)
 
-	// Check if target URL exists
+	// Check if target URL exists (scoped to scopeTargetID when supplied so overlapping targets
+	// cannot overwrite each other's screenshots).
 	var existingID string
-	err := dbPool.QueryRow(context.Background(),
-		`SELECT id FROM target_urls WHERE url = $1`,
-		url).Scan(&existingID)
+	var err error
+	if scopeTargetID != "" {
+		err = dbPool.QueryRow(context.Background(),
+			`SELECT id FROM target_urls WHERE url = $1 AND scope_target_id = $2`,
+			url, scopeTargetID).Scan(&existingID)
+	} else {
+		err = dbPool.QueryRow(context.Background(),
+			`SELECT id FROM target_urls WHERE url = $1`,
+			url).Scan(&existingID)
+	}
 
 	if err == pgx.ErrNoRows {
 		log.Printf("[WARN] No target URL found for %s, cannot update screenshot", url)

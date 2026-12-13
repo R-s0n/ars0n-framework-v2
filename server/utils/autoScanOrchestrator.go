@@ -115,6 +115,10 @@ func (c autoScanConfigValues) enabled(key string) bool {
 // errAutoScanStopped ends the run without recording a failure: the operator asked for it.
 var errAutoScanStopped = fmt.Errorf("auto scan stopped")
 
+// errAutoScanPaused holds the run in paused state (e.g. a subdomain or live-server cap tripped)
+// without marking the session completed or clearing is_paused.
+var errAutoScanPaused = fmt.Errorf("auto scan paused")
+
 // autoScanRunning tracks live orchestrators so a cancel can reach the goroutine rather than only
 // setting a flag the loop reads between steps.
 var (
@@ -277,6 +281,18 @@ func runAutoScan(ctx context.Context, sessionID, targetID string, completed []st
 		log.Printf("[AUTO-SCAN] %s step %s", sessionID, step.Name)
 
 		if err := step.Run(run); err != nil {
+			if err == errAutoScanPaused {
+				// Record the step that just finished (so a restart resumes at the next step)
+				// and wait while is_paused remains set, instead of clobbering state to completed.
+				run.stepsRun = append(run.stepsRun, step.Name)
+				recordAutoScanStep(sessionID, run.stepsRun)
+				if !run.waitWhilePaused(step.Name) {
+					setAutoScanState(targetID, "completed", false, false)
+					finishAutoScanSession(sessionID, targetID, "completed", "")
+					return
+				}
+				continue
+			}
 			if err == errAutoScanStopped || ctx.Err() != nil {
 				setAutoScanState(targetID, "completed", false, false)
 				finishAutoScanSession(sessionID, targetID, "completed", "")

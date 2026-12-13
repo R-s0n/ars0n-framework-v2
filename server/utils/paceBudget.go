@@ -519,13 +519,17 @@ func RequestIssuingScansRunning(scopeTargetID string) []string {
 		"endpoint_investigation_scans": "Investigate",
 		"endpoint_validation_scans":    "Validate",
 		"waf_probe_scans":              "Routing & WAF Probe",
+		"vector_scans":                 "Vector Scan",
+		"triage_runs":                  "Triage",
+		"vector_reflection_runs":       "Reflection Probe",
+		"flow_detection_runs":          "Flow Detection",
 	}
 
 	var running []string
 	for table, label := range tables {
 		var n int
 		q := fmt.Sprintf(
-			`SELECT count(*) FROM %s WHERE scope_target_id = $1 AND status IN ('pending','running')`, table)
+			`SELECT count(*) FROM %s WHERE scope_target_id = $1 AND status IN ('pending','running','cancelling')`, table)
 		if err := dbPool.QueryRow(context.Background(), q, scopeTargetID).Scan(&n); err != nil {
 			continue // a table that does not exist yet is not a running scan
 		}
