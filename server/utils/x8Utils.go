@@ -540,13 +540,14 @@ func firstLine(s string) string {
 // is on the unique output path this pass was given rather than on the program name, so a scan running
 // for a different target is not caught by it.
 func killX8InContainer(marker string) {
-	script := fmt.Sprintf(
-		`for p in /proc/[0-9]*; do if grep -qa %q "$p/cmdline" 2>/dev/null; then `+
-			`kill -TERM "${p##*/}" 2>/dev/null; fi; done`, marker)
+	if strings.TrimSpace(marker) == "" {
+		return
+	}
+	const script = `for p in /proc/[0-9]*; do if grep -Fqa -- "$1" "$p/cmdline" 2>/dev/null; then kill -TERM "${p##*/}" 2>/dev/null; fi; done`
 	killCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	exec.CommandContext(killCtx, "docker", "exec", "ars0n-framework-v2-x8-1",
-		"sh", "-c", script).Run()
+		"sh", "-c", script, "_", marker).Run()
 }
 
 // buildX8Args builds one x8 invocation for one injection place.

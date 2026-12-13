@@ -233,7 +233,8 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 	cmd := exec.CommandContext(scanCtx, argv[0], argv[1:]...)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	log.Printf("[GITHUB-RECON] [DEBUG] Executing command: %s", cmd.String())
+	redactedCommand := githubReconRedactToken(cmd.String(), apiKey)
+	log.Printf("[GITHUB-RECON] [DEBUG] Executing command: %s", redactedCommand)
 
 	err = cmd.Run()
 	stdoutStr := stdout.String()
@@ -248,8 +249,8 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 	// error path has been writing a GitHub Personal Access Token into the database in PLAINTEXT on
 	// every failed scan. That is recorded on the registry entry as a defect and it is fixed here rather
 	// than left, because this change is what invites operators to go and read that column. The command
-	// LINE that is executed is unchanged, token and all; only the stored copy is redacted.
-	storedCommand := githubReconRedactToken(cmd.String(), apiKey)
+	// LINE that is executed is unchanged, token and all; only the logged and stored copies are redacted.
+	storedCommand := redactedCommand
 	if preamble := companySettingsPreamble(tool, scopeTargetID, settings, notes); preamble != "" {
 		storedCommand += "\n" + preamble
 	}

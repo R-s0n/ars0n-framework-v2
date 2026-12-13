@@ -5,11 +5,12 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
-	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -595,13 +596,17 @@ func HandleDatabaseImport(w http.ResponseWriter, r *http.Request) {
 
 	var scopeTargets, tables, records, failed, skipped int
 	if strings.HasPrefix(version, "2") {
-		scopeTargets, tables, records, failed, skipped, err = importBundleStreamV2(r.Context(), gzipReader)
+		limitedStream := NewLimitedStreamReader(gzipReader, MaxBundleStreamBytes)
+		scopeTargets, tables, records, failed, skipped, err = importBundleStreamV2(r.Context(), limitedStream)
 	} else {
-		// Legacy v1 bundle: buffer and use the original path. v1 exports predate the bytea-heavy
-		// tables and are small, so buffering them is fine.
-		jsonData, rerr := io.ReadAll(gzipReader)
+		// Legacy v1 bundle: buffer with a strict decompressed cap to block gzip bombs.
+		jsonData, rerr := ReadAllLimited(gzipReader, MaxBundleDecompressedBytes)
 		if rerr != nil {
 			log.Printf("[ERROR] Failed to decompress data: %v", rerr)
+			if errors.Is(rerr, ErrDecompressedLimitExceeded) {
+				http.Error(w, "Decompressed file exceeds maximum allowed size", http.StatusRequestEntityTooLarge)
+				return
+			}
 			http.Error(w, "Failed to decompress data", http.StatusInternalServerError)
 			return
 		}
@@ -609,6 +614,10 @@ func HandleDatabaseImport(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		log.Printf("[ERROR] Failed to import database data: %v", err)
+		if errors.Is(err, ErrDecompressedLimitExceeded) {
+			http.Error(w, "Decompressed file exceeds maximum allowed size", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, fmt.Sprintf("Failed to import data: %v", err), http.StatusInternalServerError)
 		return
 	}
@@ -635,6 +644,7 @@ func HandleDatabaseImport(w http.ResponseWriter, r *http.Request) {
 func HandleDatabaseImportURL(w http.ResponseWriter, r *http.Request) {
 	log.Println("[INFO] Starting database import from URL process")
 
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var request DatabaseImportURLRequest
 	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 		log.Printf("[ERROR] Failed to decode request body: %v", err)
@@ -642,35 +652,43 @@ func HandleDatabaseImportURL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if request.URL == "" {
+	if strings.TrimSpace(request.URL) == "" {
 		http.Error(w, "URL is required", http.StatusBadRequest)
 		return
 	}
 
-	// Validate URL format
-	parsedURL, err := url.Parse(request.URL)
+	// Validate URL scheme, host, and non-internal destination BEFORE any outbound network I/O.
+	parsedURL, err := ValidateExternalURL(request.URL)
 	if err != nil {
-		log.Printf("[ERROR] Invalid URL format: %v", err)
+		log.Printf("[WARN] Rejected database import URL: %v", err)
+		http.Error(w, "URL is invalid or points to a disallowed destination", http.StatusBadRequest)
+		return
+	}
+
+	// Validate .rs0n extension BEFORE issuing any outbound HTTP request.
+	if !strings.HasSuffix(strings.ToLower(parsedURL.Path), ".rs0n") {
+		http.Error(w, "Invalid file type. Only .rs0n files are supported", http.StatusBadRequest)
+		return
+	}
+
+	log.Printf("[INFO] Downloading file from URL: %s", parsedURL.String())
+
+	// Use SSRF-hardened client with DNS-pinned dialer and redirect re-validation.
+	client := NewSafeHTTPClient(30*time.Second, 5)
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, parsedURL.String(), nil)
+	if err != nil {
+		log.Printf("[ERROR] Failed to construct download request: %v", err)
 		http.Error(w, "Invalid URL format", http.StatusBadRequest)
 		return
 	}
 
-	// Only allow HTTP and HTTPS schemes
-	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
-		http.Error(w, "Only HTTP and HTTPS URLs are supported", http.StatusBadRequest)
-		return
-	}
-
-	log.Printf("[INFO] Downloading file from URL: %s", request.URL)
-
-	// Download the file from the URL with timeout
-	client := &http.Client{
-		Timeout: 30 * time.Second,
-	}
-
-	resp, err := client.Get(request.URL)
+	resp, err := client.Do(req)
 	if err != nil {
 		log.Printf("[ERROR] Failed to download file from URL: %v", err)
+		if errors.Is(err, ErrBlockedDestination) {
+			http.Error(w, "Destination address is not allowed", http.StatusBadRequest)
+			return
+		}
 		http.Error(w, "Failed to download file from URL", http.StatusBadRequest)
 		return
 	}
@@ -683,47 +701,38 @@ func HandleDatabaseImportURL(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Check Content-Length if available (2GB limit)
-	if resp.ContentLength > 2*1024*1024*1024 {
+	if resp.ContentLength > MaxBundleCompressedBytes {
 		http.Error(w, "File is too large. Maximum size is 2GB", http.StatusBadRequest)
 		return
 	}
 
-	// Read file with size limit
-	limitedReader := io.LimitReader(resp.Body, 2*1024*1024*1024+1) // 2GB + 1 byte
-	compressedData, err := io.ReadAll(limitedReader)
+	// Read compressed file with size limit
+	compressedData, err := ReadAllLimited(resp.Body, MaxBundleCompressedBytes)
 	if err != nil {
+		if errors.Is(err, ErrDecompressedLimitExceeded) {
+			http.Error(w, "File is too large. Maximum size is 2GB", http.StatusBadRequest)
+			return
+		}
 		log.Printf("[ERROR] Failed to read downloaded file: %v", err)
 		http.Error(w, "Failed to read downloaded file", http.StatusInternalServerError)
 		return
 	}
 
-	// Check if we hit the size limit
-	if len(compressedData) > 2*1024*1024*1024 {
-		http.Error(w, "File is too large. Maximum size is 2GB", http.StatusBadRequest)
-		return
-	}
-
-	// Validate file extension from URL path
-	if !strings.HasSuffix(strings.ToLower(parsedURL.Path), ".rs0n") {
-		http.Error(w, "Invalid file type. Only .rs0n files are supported", http.StatusBadRequest)
-		return
-	}
-
 	log.Printf("[INFO] Downloaded %d bytes, processing import", len(compressedData))
 
-	// Process the downloaded file (same as HandleDatabaseImport)
-	gzipReader, err := gzip.NewReader(bytes.NewReader(compressedData))
+	// Decompress with a strict cap to prevent gzip bombs exhausting API RAM.
+	jsonData, err := DecompressGzipLimited(bytes.NewReader(compressedData), MaxBundleDecompressedBytes)
 	if err != nil {
-		log.Printf("[ERROR] Failed to create gzip reader: %v", err)
-		http.Error(w, "Invalid file format", http.StatusBadRequest)
-		return
-	}
-	defer gzipReader.Close()
-
-	jsonData, err := io.ReadAll(gzipReader)
-	if err != nil {
-		log.Printf("[ERROR] Failed to decompress data: %v", err)
-		http.Error(w, "Failed to decompress data", http.StatusInternalServerError)
+		log.Printf("[ERROR] Failed to decompress downloaded file: %v", err)
+		if errors.Is(err, ErrDecompressedLimitExceeded) {
+			http.Error(w, "Decompressed file exceeds maximum allowed size", http.StatusRequestEntityTooLarge)
+			return
+		}
+		if errors.Is(err, gzip.ErrHeader) || errors.Is(err, gzip.ErrChecksum) || errors.Is(err, io.ErrUnexpectedEOF) {
+			http.Error(w, "Invalid file format", http.StatusBadRequest)
+			return
+		}
+		http.Error(w, "Failed to decompress data", http.StatusBadRequest)
 		return
 	}
 
@@ -761,6 +770,7 @@ func HandleDatabaseImportURL(w http.ResponseWriter, r *http.Request) {
 func HandleDatabaseImportBase64(w http.ResponseWriter, r *http.Request) {
 	log.Println("[INFO] Starting database import from base64 body")
 
+	r.Body = http.MaxBytesReader(w, r.Body, MaxBase64ImportBodyBytes)
 	var req DatabaseImportRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "Invalid request body", http.StatusBadRequest)
@@ -771,16 +781,13 @@ func HandleDatabaseImportBase64(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	gzipReader, err := gzip.NewReader(bytes.NewReader(req.Data))
+	jsonData, err := DecompressGzipLimited(bytes.NewReader(req.Data), MaxBundleDecompressedBytes)
 	if err != nil {
+		if errors.Is(err, ErrDecompressedLimitExceeded) {
+			http.Error(w, "Decompressed file exceeds maximum allowed size", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "Invalid file format (expected gzip .rs0n)", http.StatusBadRequest)
-		return
-	}
-	defer gzipReader.Close()
-
-	jsonData, err := io.ReadAll(gzipReader)
-	if err != nil {
-		http.Error(w, "Failed to decompress data", http.StatusInternalServerError)
 		return
 	}
 
@@ -1078,21 +1085,27 @@ func rowsToMaps(rows pgx.Rows) ([]map[string]interface{}, error) {
 }
 
 func importDatabaseData(exportData *ExportData) error {
-	tx, err := dbPool.Begin(context.Background())
+	ctx := context.Background()
+	schema, err := collectBundleSchema(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to inspect database schema: %w", err)
+	}
+
+	tx, err := dbPool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to begin transaction: %v", err)
 	}
-	defer tx.Rollback(context.Background())
+	defer tx.Rollback(ctx)
 
 	if err := importScopeTargets(tx, exportData.ScopeTargets); err != nil {
 		return fmt.Errorf("failed to import scope targets: %v", err)
 	}
 
-	if err := importTableData(tx, exportData.TableData); err != nil {
+	if err := importTableData(tx, schema, exportData.TableData); err != nil {
 		return fmt.Errorf("failed to import table data: %v", err)
 	}
 
-	if err := tx.Commit(context.Background()); err != nil {
+	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("failed to commit transaction: %v", err)
 	}
 
@@ -1193,7 +1206,7 @@ func importScopeTargets(tx pgx.Tx, scopeTargets []map[string]interface{}) error 
 	return nil
 }
 
-func importTableData(tx pgx.Tx, tableData map[string][]map[string]interface{}) error {
+func importTableData(tx pgx.Tx, schema *bundleSchema, tableData map[string][]map[string]interface{}) error {
 	tableOrder := []string{
 		// Parent tables first
 		"auto_scan_sessions", "auto_scan_state",
@@ -1248,13 +1261,13 @@ func importTableData(tx pgx.Tx, tableData map[string][]map[string]interface{}) e
 
 	for _, tableName := range tableOrder {
 		if records, exists := tableData[tableName]; exists {
-			if err := importTableRecords(tx, tableName, records); err != nil {
+			if err := importTableRecords(tx, schema, tableName, records); err != nil {
 				return fmt.Errorf("failed to import table %s: %v", tableName, err)
 			}
 		}
 	}
 
-	// Import any remaining tables not in the ordered list
+	// Import any remaining tables not in the ordered list (still enforced against schema.importableTables)
 	for tableName, records := range tableData {
 		found := false
 		for _, orderedTable := range tableOrder {
@@ -1264,7 +1277,7 @@ func importTableData(tx pgx.Tx, tableData map[string][]map[string]interface{}) e
 			}
 		}
 		if !found {
-			if err := importTableRecords(tx, tableName, records); err != nil {
+			if err := importTableRecords(tx, schema, tableName, records); err != nil {
 				return fmt.Errorf("failed to import table %s: %v", tableName, err)
 			}
 		}
@@ -1273,36 +1286,27 @@ func importTableData(tx pgx.Tx, tableData map[string][]map[string]interface{}) e
 	return nil
 }
 
-func importTableRecords(tx pgx.Tx, tableName string, records []map[string]interface{}) error {
+func importTableRecords(tx pgx.Tx, schema *bundleSchema, tableName string, records []map[string]interface{}) error {
 	if len(records) == 0 {
 		return nil
 	}
 
-	log.Printf("[INFO] Importing %d records into table: %s", len(records), tableName)
-
-	// Check if table exists first
-	var exists bool
-	err := tx.QueryRow(context.Background(), `
-		SELECT EXISTS (
-			SELECT FROM information_schema.tables 
-			WHERE table_schema = 'public' 
-			AND table_name = $1
-		)`, tableName).Scan(&exists)
-
-	if err != nil {
-		log.Printf("[ERROR] Failed to check if table %s exists: %v", tableName, err)
-		return fmt.Errorf("failed to check if table %s exists: %v", tableName, err)
-	}
-
-	if !exists {
-		log.Printf("[WARN] Table %s does not exist, skipping import", tableName)
+	if schema == nil || !schema.importableTables[tableName] || isBundleDeniedTable(tableName) {
+		log.Printf("[WARN] Legacy v1 import: table %q is not importable (unknown or disallowed), skipping %d records", tableName, len(records))
 		return nil
 	}
+
+	validCols := make(map[string]bool, len(schema.columns[tableName]))
+	for _, col := range schema.columns[tableName] {
+		validCols[col] = true
+	}
+
+	log.Printf("[INFO] Importing %d records into table: %s", len(records), tableName)
 
 	successCount := 0
 	errorCount := 0
 	for i, record := range records {
-		if err := importSingleRecord(tx, tableName, record); err != nil {
+		if err := importSingleRecord(tx, tableName, validCols, record); err != nil {
 			errorCount++
 			log.Printf("[WARN] Failed to import record %d in table %s: %v", i+1, tableName, err)
 
@@ -1318,48 +1322,74 @@ func importTableRecords(tx pgx.Tx, tableName string, records []map[string]interf
 	return nil
 }
 
-func importSingleRecord(tx pgx.Tx, tableName string, record map[string]interface{}) error {
-	// Convert UUID fields
-	record = convertRecordUUIDs(record)
-
-	var columns []string
-	var placeholders []string
-	var values []interface{}
-	var updateClauses []string
-
-	i := 1
-	for column, value := range record {
-		columns = append(columns, column)
-		placeholders = append(placeholders, fmt.Sprintf("$%d", i))
-		values = append(values, value)
-		updateClauses = append(updateClauses, fmt.Sprintf("%s = EXCLUDED.%s", column, column))
-		i++
-	}
-
-	// Use savepoint to handle individual record failures
-	savepointName := fmt.Sprintf("sp_%s_%d", tableName, time.Now().UnixNano())
-
-	_, err := tx.Exec(context.Background(), fmt.Sprintf("SAVEPOINT %s", savepointName))
+// buildLegacyV1UpsertSQL validates tableName and every column name against the live schema allowlist
+// and returns a quoted, parameterized UPSERT statement so untrusted JSON keys can never inject SQL.
+func buildLegacyV1UpsertSQL(tableName string, validCols map[string]bool, record map[string]interface{}) (string, []interface{}, error) {
+	qt, err := quoteIdent(tableName)
 	if err != nil {
-		log.Printf("[WARN] Failed to create savepoint for %s: %v", tableName, err)
-		// Continue without savepoint protection
+		return "", nil, fmt.Errorf("unsafe table name %q: %w", tableName, err)
+	}
+	if len(record) == 0 {
+		return "", nil, fmt.Errorf("empty record")
 	}
 
-	// Build the upsert query
+	keys := make([]string, 0, len(record))
+	for col := range record {
+		if !validCols[col] {
+			return "", nil, fmt.Errorf("unknown or disallowed column %q for table %q", col, tableName)
+		}
+		keys = append(keys, col)
+	}
+	sort.Strings(keys)
+
+	columns := make([]string, 0, len(keys))
+	placeholders := make([]string, 0, len(keys))
+	values := make([]interface{}, 0, len(keys))
+	updateClauses := make([]string, 0, len(keys))
+
+	for i, col := range keys {
+		qc, qerr := quoteIdent(col)
+		if qerr != nil {
+			return "", nil, fmt.Errorf("unsafe column name %q: %w", col, qerr)
+		}
+		columns = append(columns, qc)
+		placeholders = append(placeholders, fmt.Sprintf("$%d", i+1))
+		values = append(values, record[col])
+		updateClauses = append(updateClauses, fmt.Sprintf("%s = EXCLUDED.%s", qc, qc))
+	}
+
 	query := fmt.Sprintf(`
 		INSERT INTO %s (%s) VALUES (%s)
 		ON CONFLICT (id) DO UPDATE SET %s`,
-		tableName,
+		qt,
 		strings.Join(columns, ", "),
 		strings.Join(placeholders, ", "),
 		strings.Join(updateClauses, ", "))
+	return query, values, nil
+}
+
+func importSingleRecord(tx pgx.Tx, tableName string, validCols map[string]bool, record map[string]interface{}) error {
+	// Convert UUID fields
+	record = convertRecordUUIDs(record)
+
+	query, values, err := buildLegacyV1UpsertSQL(tableName, validCols, record)
+	if err != nil {
+		return err
+	}
+
+	// Constant savepoint name avoids interpolating tableName into SQL.
+	const savepointName = "sp_v1_import_row"
+
+	_, spErr := tx.Exec(context.Background(), "SAVEPOINT "+savepointName)
+	if spErr != nil {
+		log.Printf("[WARN] Failed to create savepoint for %s: %v", tableName, spErr)
+	}
 
 	_, execErr := tx.Exec(context.Background(), query, values...)
 	if execErr != nil {
 		// Rollback to savepoint on error
-		if err == nil { // Only rollback if savepoint was created successfully
-			_, rollbackErr := tx.Exec(context.Background(), fmt.Sprintf("ROLLBACK TO SAVEPOINT %s", savepointName))
-			if rollbackErr != nil {
+		if spErr == nil {
+			if _, rollbackErr := tx.Exec(context.Background(), "ROLLBACK TO SAVEPOINT "+savepointName); rollbackErr != nil {
 				log.Printf("[WARN] Failed to rollback to savepoint for %s: %v", tableName, rollbackErr)
 			}
 		}
@@ -1373,11 +1403,10 @@ func importSingleRecord(tx pgx.Tx, tableName string, record map[string]interface
 		}
 
 		return execErr
-	} else {
-		// Release savepoint on success
-		if err == nil { // Only release if savepoint was created successfully
-			_, _ = tx.Exec(context.Background(), fmt.Sprintf("RELEASE SAVEPOINT %s", savepointName))
-		}
+	}
+
+	if spErr == nil {
+		_, _ = tx.Exec(context.Background(), "RELEASE SAVEPOINT "+savepointName)
 	}
 
 	return nil
@@ -1422,24 +1451,26 @@ func GetScopeTargetsForExport(w http.ResponseWriter, r *http.Request) {
 }
 
 func DebugExportFile(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, MaxBase64ImportBodyBytes)
 	var req DatabaseImportRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "Invalid request body", http.StatusBadRequest)
 		return
 	}
 
-	// Parse the export data
-	reader := bytes.NewReader(req.Data)
-	gzReader, err := gzip.NewReader(reader)
+	jsonData, err := DecompressGzipLimited(bytes.NewReader(req.Data), MaxBundleDecompressedBytes)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to create gzip reader: %v", err), http.StatusInternalServerError)
+		if errors.Is(err, ErrDecompressedLimitExceeded) {
+			http.Error(w, "Decompressed file exceeds maximum allowed size", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "Invalid export file format", http.StatusBadRequest)
 		return
 	}
-	defer gzReader.Close()
 
 	var exportData ExportData
-	if err := json.NewDecoder(gzReader).Decode(&exportData); err != nil {
-		http.Error(w, fmt.Sprintf("Failed to decode export data: %v", err), http.StatusInternalServerError)
+	if err := json.Unmarshal(jsonData, &exportData); err != nil {
+		http.Error(w, fmt.Sprintf("Failed to decode export data: %v", err), http.StatusBadRequest)
 		return
 	}
 

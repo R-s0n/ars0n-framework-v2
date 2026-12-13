@@ -68,21 +68,91 @@ type fkEdge struct {
 
 // bundleSchema is the live picture of the database the engine plans against.
 type bundleSchema struct {
-	allTables   map[string]bool     // every base table in public
-	perTarget   map[string]bool     // tables with a scope_target_id column
-	pk          map[string][]string // table -> primary key columns (nil = no PK)
-	columns     map[string][]string // table -> all column names
-	childFKs    map[string][]fkEdge // child table -> its outbound FK edges
+	allTables        map[string]bool     // every base table in public (excluding bundleSkipTables)
+	perTarget        map[string]bool     // tables with a scope_target_id column
+	importableTables map[string]bool     // strict allowlist: per-target closure minus denied global/secret tables
+	pk               map[string][]string // table -> primary key columns (nil = no PK)
+	columns          map[string][]string // table -> all column names
+	childFKs         map[string][]fkEdge // child table -> its outbound FK edges
 	// refCols[parentTable][parentCol] = true when some FK points at that column, so export only has to
 	// remember the values of columns something can reference.
 	refCols map[string]map[string]bool
 }
 
-// tablesToSkip are never exported or imported: a PK-less backup artefact, and the migration bookkeeping
-// table (its rows are about THIS database's migration history, not the target's findings).
+// bundleSkipTables are never exported or imported: a PK-less backup artefact, and the migration
+// bookkeeping table (its rows are about THIS database's migration history, not the target's findings).
 var bundleSkipTables = map[string]bool{
 	"cue_backup_prekeyfix": true,
 	"schema_migrations":    true,
+}
+
+// bundleDeniedTables are instance-global, credential, filesystem-path, or operator-auth tables that
+// a target .rs0n snapshot must never overwrite on import, even if a crafted bundle includes them.
+var bundleDeniedTables = map[string]bool{
+	"cue_backup_prekeyfix": true,
+	"schema_migrations":    true,
+	"api_keys":             true,
+	"ai_api_keys":          true,
+	"user_settings":        true,
+	"oob_webhook_settings": true,
+	"framework_secrets":    true,
+	"ffuf_wordlists":       true,
+	"mcp_server_config":    true,
+	"auto_scan_config":     true,
+	"settings":             true,
+	"users":                true,
+	"sessions":             true,
+}
+
+// isBundleDeniedTable reports whether a table name is explicitly barred from .rs0n bundle import.
+func isBundleDeniedTable(table string) bool {
+	if bundleDeniedTables[table] {
+		return true
+	}
+	if strings.HasPrefix(table, "operator_") ||
+		strings.HasPrefix(table, "security_audit_") ||
+		strings.HasPrefix(table, "webauthn_") {
+		return true
+	}
+	return false
+}
+
+// computeImportableTables computes the exact set of tables a .rs0n target snapshot is permitted to
+// write: scope_targets, every table carrying a scope_target_id column, every child table reachable
+// via foreign keys from those tables, and content-addressed manual_crawl_body_blobs, strictly minus
+// any denied global, secret, or operator-auth table.
+func computeImportableTables(s *bundleSchema) map[string]bool {
+	allowed := map[string]bool{}
+	if s.allTables["scope_targets"] && !isBundleDeniedTable("scope_targets") {
+		allowed["scope_targets"] = true
+	}
+	for table := range s.perTarget {
+		if s.allTables[table] && !isBundleDeniedTable(table) {
+			allowed[table] = true
+		}
+	}
+	for pass := 0; pass < 20; pass++ {
+		changed := false
+		for table := range s.allTables {
+			if allowed[table] || isBundleDeniedTable(table) {
+				continue
+			}
+			for _, edge := range s.childFKs[table] {
+				if allowed[edge.parentTable] {
+					allowed[table] = true
+					changed = true
+					break
+				}
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	if s.allTables["manual_crawl_body_blobs"] && !isBundleDeniedTable("manual_crawl_body_blobs") {
+		allowed["manual_crawl_body_blobs"] = true
+	}
+	return allowed
 }
 
 func collectBundleSchema(ctx context.Context) (*bundleSchema, error) {
@@ -192,6 +262,7 @@ func collectBundleSchema(ctx context.Context) (*bundleSchema, error) {
 		return nil, err
 	}
 
+	s.importableTables = computeImportableTables(s)
 	return s, nil
 }
 
@@ -528,9 +599,9 @@ const (
 // buildBundleInsertSQL builds one table's upsert statement, keyed on its real primary key. It is
 // extracted so the buffered path (importBundleTable) and the streaming path (streamImportTable)
 // share exactly one statement shape and can never drift. known is false for a table that is not in
-// the live schema, which the caller skips rather than imports.
+// the per-target importable allowlist (unknown, global, secret, or denied), which the caller skips.
 func buildBundleInsertSQL(schema *bundleSchema, table string) (sqlText string, known bool, err error) {
-	if !schema.allTables[table] {
+	if schema == nil || !schema.importableTables[table] || isBundleDeniedTable(table) {
 		return "", false, nil
 	}
 	qt, err := quoteIdent(table)
@@ -590,10 +661,9 @@ func importBundleTable(ctx context.Context, tx pgx.Tx, schema *bundleSchema, tab
 		return 0, 0, 0, err
 	}
 	if !known {
-		// The target does not have this table (an older schema, or a table a newer version removed).
-		// Its rows are COUNTED as skipped, not silently dropped: a caller that reports "0 failed" while
-		// quietly discarding rows is the lie this layer exists to stop.
-		log.Printf("[BUNDLE] import: unknown table %s, skipping %d rows", table, len(raws))
+		// The target does not allow importing this table (unknown in this schema, or a disallowed
+		// instance-global/secret table). Its rows are COUNTED as skipped, never silently dropped.
+		log.Printf("[BUNDLE] import: table %q is not importable (unknown or disallowed), skipping %d rows", table, len(raws))
 		return 0, 0, len(raws), nil
 	}
 
@@ -837,7 +907,7 @@ func streamImportTable(ctx context.Context, tx pgx.Tx, schema *bundleSchema, tab
 	}
 
 	if !known {
-		log.Printf("[BUNDLE] import: unknown table %s, skipped %d rows", table, skipped)
+		log.Printf("[BUNDLE] import: table %q is not importable (unknown or disallowed), skipped %d rows", table, skipped)
 		return 0, 0, skipped, nil
 	}
 	if failed > 0 {

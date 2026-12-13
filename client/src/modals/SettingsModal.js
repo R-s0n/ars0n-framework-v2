@@ -1383,14 +1383,15 @@ function SettingsModal({ show, handleClose, initialTab = 'rate-limits', onApiKey
                     <Form.Group className="mb-4">
                       <Form.Label className="text-white">API Key</Form.Label>
                       <Form.Control
-                        type="text"
+                        type="password"
+                        autoComplete="off"
                         placeholder="Enter your Burp Suite API key (optional)"
                         value={settings.burp_api_key || ''}
                         onChange={(e) => handleChange('burp_api_key', e.target.value)}
                         className="custom-input"
                       />
                       <Form.Text className="text-white-50">
-                        API key for authenticating with Burp Suite's REST API (leave empty if not required)
+                        API key for authenticating with Burp Suite's REST API (leave as ******** to keep the saved key, or clear to remove)
                       </Form.Text>
                     </Form.Group>
                   </Tab.Pane>
