@@ -169,11 +169,25 @@ module.exports = {
 
   cancel_scan: {
     step: S_ANY,
-    tool: 'Cancels a running METADATA scan, and only that. It posts to /metadata/{id}/cancel, so a ' +
-      'scan id belonging to any other tool will not be stopped by it.',
-    lies: 'Success is a cancel request accepted, not a process killed; the tool goroutine can still ' +
-      'be in flight and write its row afterwards.',
-    next: 'check_scan_status, then get_scan_history',
+    tool: 'Stops a running scan. Without tool it cancels a METADATA scan cooperatively; with a Wildcard ' +
+      'discovery tool it marks the row cancelled and kills the process where it runs.',
+    lies: [
+      'killed_processes 0 is not a failed cancel when runner_still_alive is true: the runner was between ' +
+        'commands, will not start another, and anything it does start is reaped. Read the message.',
+      'Only runs started by a build that tags its processes (ARS0N_SCAN_ID / ars0n.scan_id) can be stopped.',
+      'ctl and sublist3r run in-process and are not interrupted; only their late result is discarded.',
+    ],
+    next: 'check_scan_status, then delete_scan',
+    derived: true,
+  },
+
+  delete_scan: {
+    step: S_ANY,
+    tool: 'Deletes one finished discovery run and its stored output, so the next subdomain merge cannot ' +
+      'read it. Refused while the run is in flight.',
+    lies: 'The merged subdomain list is a snapshot. Deleting a run does not shrink it until ' +
+      'consolidate_data type:"subdomains" runs again.',
+    next: 'consolidate_data, then query_subdomains',
     derived: true,
   },
 

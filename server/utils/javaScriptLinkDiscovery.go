@@ -278,6 +278,7 @@ func wildcardSettingIsSet(settings map[string]any, key string) bool {
 }
 
 func executeAndParseGoSpiderScan(scanID, domain string) {
+	defer trackDiscoveryRunner(scanID)()
 	log.Printf("[INFO] Starting GoSpider scan for domain %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
 
@@ -330,6 +331,10 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 		if urlLine == "" {
 			continue
 		}
+		// One run per live host: a cancel must stop the loop, not only the run in flight.
+		if discoveryScanCancelled("gospider", scanID) {
+			return
+		}
 
 		var httpxResult struct {
 			URL string `json:"url"`
@@ -356,6 +361,7 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 			}
 			settingsRecorded = true
 		}
+		argv = tagDiscoveryDockerArgs(argv, scanID)
 		cmd := exec.Command(argv[0], argv[1:]...)
 
 		commands = append(commands, cmd.String())
@@ -502,7 +508,7 @@ func min(a, b int) int {
 
 func updateGoSpiderScanStatus(scanID, status, result, stderr, command, execTime, stdout string) {
 	log.Printf("[INFO] Updating GoSpider scan status for %s to %s", scanID, status)
-	query := `UPDATE gospider_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5, stdout = $6 WHERE scan_id = $7`
+	query := `UPDATE gospider_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5, stdout = $6 WHERE scan_id = $7 AND status IS DISTINCT FROM 'cancelled'`
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, stdout, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update GoSpider scan status for %s: %v", scanID, err)
@@ -848,6 +854,7 @@ func subdomainizerWildcardCollectedFiles(settings map[string]any) []struct{ labe
 }
 
 func executeAndParseSubdomainizerScan(scanID, domain string) {
+	defer trackDiscoveryRunner(scanID)()
 	log.Printf("[INFO] Starting Subdomainizer scan for domain %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
 
@@ -888,6 +895,19 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 		updateSubdomainizerScanStatus(scanID, "error", "", fmt.Sprintf("Failed to create mount directory: %v", err), "", time.Since(startTime).String(), "")
 		return
 	}
+	// Deferred from the moment the directory exists, so EVERY exit cleans it up, including a cancel
+	// mid-loop. subdomainizerWildcardMount is one fixed path shared by every run, so a skipped
+	// cleanup leaves this run's output.txt for the next run to read as its own.
+	defer func() {
+		cleanupCmd := exec.Command(
+			"docker", "exec",
+			"ars0n-framework-v2-subdomainizer-1",
+			"rm", "-rf", subdomainizerWildcardMount,
+		)
+		if err := cleanupCmd.Run(); err != nil {
+			log.Printf("[WARN] Failed to cleanup files in container: %v", err)
+		}
+	}()
 
 	chmodCmd := exec.Command(
 		"docker", "exec",
@@ -913,6 +933,10 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 		if urlLine == "" {
 			continue
 		}
+		// One run per live host: a cancel must stop the loop, not only the run in flight.
+		if discoveryScanCancelled("subdomainizer", scanID) {
+			return
+		}
 
 		var httpxResult struct {
 			URL string `json:"url"`
@@ -937,6 +961,7 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 			}
 			settingsRecorded = true
 		}
+		argv = tagDiscoveryDockerArgs(argv, scanID)
 		cmd := exec.Command(argv[0], argv[1:]...)
 
 		commands = append(commands, cmd.String())
@@ -1022,21 +1047,12 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 		updateSubdomainizerScanStatus(scanID, "success", result, allStderr.String(), strings.Join(commands, "\n"), execTime, allStdout.String())
 	}
 
-	cleanupCmd := exec.Command(
-		"docker", "exec",
-		"ars0n-framework-v2-subdomainizer-1",
-		"rm", "-rf", subdomainizerWildcardMount,
-	)
-	if err := cleanupCmd.Run(); err != nil {
-		log.Printf("[WARN] Failed to cleanup files in container: %v", err)
-	}
-
 	log.Printf("[INFO] Scan status updated for scan %s", scanID)
 }
 
 func updateSubdomainizerScanStatus(scanID, status, result, stderr, command, execTime, stdout string) {
 	log.Printf("[INFO] Updating Subdomainizer scan status for %s to %s", scanID, status)
-	query := `UPDATE subdomainizer_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5, stdout = $6 WHERE scan_id = $7`
+	query := `UPDATE subdomainizer_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5, stdout = $6 WHERE scan_id = $7 AND status IS DISTINCT FROM 'cancelled'`
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, stdout, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Subdomainizer scan status for %s: %v", scanID, err)
