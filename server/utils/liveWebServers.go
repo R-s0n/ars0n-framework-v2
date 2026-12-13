@@ -183,6 +183,16 @@ func RunHttpxScan(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[DEBUG] Sent scan ID response to client")
 }
 
+// defaultHttpxPorts is what httpx probes when no config names ports: the stored per-target config
+// (httpx_configs), the browser's Configure HTTPX modal, and an MCP run_scan call with
+// extra_params.config.ports all override it.
+//
+// 443 only. It used to be 31 ports (80, 443, 7547, 8089 ... 2095), so a default run multiplied every
+// consolidated subdomain by 31: 1,552 hosts became about 48,000 requests, which is not a quick
+// liveness check and is the kind of load a program's "no service degradation" rule forbids. Anyone
+// who wants the wide sweep passes the ports explicitly.
+var defaultHttpxPorts = []int{443}
+
 // ExecuteAndParseHttpxScan runs the httpx scan and processes its results
 func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig) {
 	log.Printf("[INFO] Starting httpx scan for domain %s (scan ID: %s)", domain, scanID)
@@ -254,7 +264,7 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 	}
 	log.Printf("[DEBUG] Wrote %d domains to file: %s", len(domainsToScan), domainsFile)
 
-	ports := []int{80, 443, 7547, 8089, 8085, 8443, 8080, 4567, 7170, 8008, 2083, 8000, 2082, 8081, 2087, 2086, 8888, 8880, 60000, 40000, 9080, 5985, 9100, 2096, 3000, 1024, 30005, 81, 21, 5000, 2095}
+	ports := append([]int(nil), defaultHttpxPorts...)
 	timeout := 10
 	retries := 2
 	threads := 0
@@ -602,7 +612,7 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 // UpdateHttpxScanStatus updates the status of a httpx scan in the database
 func UpdateHttpxScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating httpx scan status for %s to %s", scanID, status)
-	query := `UPDATE httpx_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
+	query := `UPDATE httpx_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6 AND status IS DISTINCT FROM 'cancelled'`
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update httpx scan status for %s: %v", scanID, err)
@@ -784,9 +794,9 @@ func ConsolidateSubdomains(scopeTargetID string) ([]string, error) {
 		{
 			query: `
 				SELECT result 
-				FROM sublist3r_scans 
-				WHERE scope_target_id = $1 
-					AND status = 'completed' 
+				FROM sublist3r_scans
+				WHERE scope_target_id = $1
+					AND status = 'success'
 					AND result IS NOT NULL 
 					AND result != '' 
 				ORDER BY created_at DESC 
