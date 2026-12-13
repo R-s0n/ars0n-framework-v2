@@ -385,36 +385,42 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 		// Get custom HTTP settings
 		customUserAgent, customHeader := GetCustomHTTPSettings()
 
-		// Build nuclei command for screenshots
-		screenshotCmd := exec.Command(
-			"docker", "exec", "ars0n-framework-v2-nuclei-1",
-			"bash", "-c",
-			fmt.Sprintf("echo '%s' > /urls.txt && nuclei -t /root/nuclei-templates/headless/screenshot.yaml -list /urls.txt -headless -c 25 -rl 150 -timeout 10 -retries 1 -bs 25%s%s",
-				strings.Join(urls, "\n"),
-				func() string {
-					if customHeader != "" {
-						return fmt.Sprintf(" -H '%s'", customHeader)
-					}
-					return ""
-				}(),
-				func() string {
-					if customUserAgent != "" {
-						return fmt.Sprintf(" -H 'User-Agent: %s'", customUserAgent)
-					}
-					return ""
-				}(),
-			),
-		)
+		// Write the URL list to a unique per-scan file via stdin (no shell interpolation
+		// of attacker-controlled URLs, headers, or user-agent strings).
+		urlsFileID := scanID
+		if !IsSafeIdentifier(urlsFileID) {
+			urlsFileID = uuid.New().String()
+		}
+		urlsPath := fmt.Sprintf("/tmp/metadata_urls_%s.txt", urlsFileID)
 
-		var screenshotStdout, screenshotStderr bytes.Buffer
-		screenshotStdoutWriter := &ScreenshotLogWriter{prefix: "[NUCLEI-SCREENSHOT]"}
-		screenshotStderrWriter := &ScreenshotLogWriter{prefix: "[NUCLEI-SCREENSHOT-ERR]"}
+		writeCmd := exec.Command("docker", "exec", "-i", "ars0n-framework-v2-nuclei-1", "sh", "-c", `cat > "$1"`, "_", urlsPath)
+		writeCmd.Stdin = strings.NewReader(strings.Join(urls, "\n") + "\n")
+		var writeStderr bytes.Buffer
+		writeCmd.Stderr = &writeStderr
+		if writeErr := writeCmd.Run(); writeErr != nil {
+			err = writeErr
+			log.Printf("[WARN] Failed to write screenshot URL list %s for scan ID %s: %v (stderr: %s)", urlsPath, scanID, writeErr, writeStderr.String())
+		} else {
+			defer exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-f", urlsPath).Run()
 
-		screenshotCmd.Stdout = io.MultiWriter(&screenshotStdout, screenshotStdoutWriter)
-		screenshotCmd.Stderr = io.MultiWriter(&screenshotStderr, screenshotStderrWriter)
+			nucleiArgs, argErr := BuildMetaDataScreenshotArgs(urlsPath, customUserAgent, customHeader)
+			if argErr != nil {
+				err = argErr
+				log.Printf("[WARN] Invalid screenshot command args for scan ID %s: %v", scanID, argErr)
+			} else {
+				screenshotCmd := exec.Command("docker", nucleiArgs...)
 
-		log.Printf("[INFO] Executing screenshot command for scan ID: %s", scanID)
-		err = screenshotCmd.Run()
+				var screenshotStdout, screenshotStderr bytes.Buffer
+				screenshotStdoutWriter := &ScreenshotLogWriter{prefix: "[NUCLEI-SCREENSHOT]"}
+				screenshotStderrWriter := &ScreenshotLogWriter{prefix: "[NUCLEI-SCREENSHOT-ERR]"}
+
+				screenshotCmd.Stdout = io.MultiWriter(&screenshotStdout, screenshotStdoutWriter)
+				screenshotCmd.Stderr = io.MultiWriter(&screenshotStderr, screenshotStderrWriter)
+
+				log.Printf("[INFO] Executing screenshot command for scan ID: %s", scanID)
+				err = screenshotCmd.Run()
+			}
+		}
 		if err != nil {
 			log.Printf("[WARN] Screenshot command failed for scan ID %s: %v (continuing with other steps)", scanID, err)
 		} else {
@@ -452,9 +458,9 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 						continue
 					}
 
-					// Update target URL with screenshot
+					// Update target URL with screenshot scoped to this target
 					screenshot := base64.StdEncoding.EncodeToString(imgData)
-					if err := UpdateTargetURLFromScreenshot(url, screenshot); err != nil {
+					if err := UpdateTargetURLFromScreenshot(scopeTargetID, url, screenshot); err != nil {
 						log.Printf("[WARN] Failed to update target URL screenshot for %s: %v", url, err)
 					} else {
 						processedCount++
@@ -463,8 +469,8 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 
 				log.Printf("[INFO] Successfully processed %d screenshots for scan ID: %s", processedCount, scanID)
 
-				// Clean up screenshots in the container
-				exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-rf", "/app/screenshots/*").Run()
+				// Clean up screenshots in the container without relying on shell glob expansion.
+				exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "find", "/app/screenshots", "-mindepth", "1", "-delete").Run()
 			}
 		}
 	} else {

@@ -952,10 +952,13 @@ func fuzzCaptureEvidenceFor(step FuzzStep) bool {
 // wordlistLength counts entries inside the ffuf container, because that is the filesystem the file
 // lives on. Counting it from the API container would be counting a different machine.
 func wordlistLength(ctx context.Context, path string) (int64, error) {
+	if !IsSafeContainerPath(path) {
+		return 0, fmt.Errorf("unsafe wordlist path: %q", path)
+	}
 	runCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(runCtx, "docker", "exec", ffufContainer,
-		"sh", "-c", "grep -vc '^[[:space:]]*$' "+shellQuoteArg(path)).Output()
+		"grep", "-vc", "^[[:space:]]*$", "--", path).Output()
 	if err != nil {
 		return 0, err
 	}
@@ -964,9 +967,4 @@ func wordlistLength(ctx context.Context, path string) (int64, error) {
 		return 0, err
 	}
 	return n, nil
-}
-
-// shellQuoteArg is single-quote escaping for a path handed to sh -c.
-func shellQuoteArg(v string) string {
-	return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'"
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -15,6 +16,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"ars0n-framework-v2-server/utils"
@@ -1182,8 +1184,14 @@ func getUserSettings(w http.ResponseWriter, r *http.Request) {
 			"burp_api_ip":                  "127.0.0.1",
 			"burp_api_port":                1337,
 			"burp_api_key":                 "",
+			"has_burp_api_key":             false,
 		}
 	} else {
+		hasBurpKey := burpApiKey.Valid && burpApiKey.String != ""
+		maskedBurpKey := ""
+		if hasBurpKey {
+			maskedBurpKey = maskedSecretPlaceholder
+		}
 		settings = map[string]interface{}{
 			"amass_rate_limit":             amassRateLimit,
 			"httpx_rate_limit":             httpxRateLimit,
@@ -1202,7 +1210,8 @@ func getUserSettings(w http.ResponseWriter, r *http.Request) {
 			"burp_proxy_port":              burpProxyPort,
 			"burp_api_ip":                  burpApiIP.String,
 			"burp_api_port":                burpApiPort,
-			"burp_api_key":                 burpApiKey.String,
+			"burp_api_key":                 maskedBurpKey,
+			"has_burp_api_key":             hasBurpKey,
 		}
 	}
 
@@ -1210,6 +1219,8 @@ func getUserSettings(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(settings)
 }
+
+const maskedSecretPlaceholder = "********"
 
 func updateUserSettings(w http.ResponseWriter, r *http.Request) {
 	// Read the request body
@@ -1220,8 +1231,14 @@ func updateUserSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Log the received settings
-	log.Printf("Received settings: %v", settings)
+	// Never log raw settings payloads: they may include burp_api_key or auth custom_header values.
+	log.Println("[SETTINGS] Updating user settings")
+
+	// Preserve the stored burp_api_key when the field is omitted or still holds the masked sentinel.
+	burpKeyParam := maskedSecretPlaceholder
+	if _, provided := settings["burp_api_key"]; provided {
+		burpKeyParam = getStringSetting(settings, "burp_api_key", "")
+	}
 
 	// Update settings in the database
 	_, err = dbPool.Exec(context.Background(), `
@@ -1244,7 +1261,7 @@ func updateUserSettings(w http.ResponseWriter, r *http.Request) {
 			burp_proxy_port = $15,
 			burp_api_ip = $16,
 			burp_api_port = $17,
-			burp_api_key = $18,
+			burp_api_key = CASE WHEN $18 = $19 THEN burp_api_key ELSE $18 END,
 			updated_at = NOW()
 	`,
 		getIntSetting(settings, "amass_rate_limit", 10),
@@ -1264,7 +1281,8 @@ func updateUserSettings(w http.ResponseWriter, r *http.Request) {
 		getIntSetting(settings, "burp_proxy_port", 8080),
 		getStringSetting(settings, "burp_api_ip", "127.0.0.1"),
 		getIntSetting(settings, "burp_api_port", 1337),
-		getStringSetting(settings, "burp_api_key", ""),
+		burpKeyParam,
+		maskedSecretPlaceholder,
 	)
 
 	if err != nil {
@@ -3468,13 +3486,13 @@ func getCloudEnumConfig(w http.ResponseWriter, r *http.Request) {
 		&regionsJSON,
 	)
 
-	if err != nil && err != sql.ErrNoRows {
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		log.Printf("[CLOUD-ENUM-CONFIG] Error getting config: %v", err)
 		http.Error(w, "Database error", http.StatusInternalServerError)
 		return
 	}
 
-	if err == sql.ErrNoRows {
+	if errors.Is(err, pgx.ErrNoRows) {
 		// Return default config
 		config.Keywords = []string{}
 		config.Threads = 5
@@ -3654,6 +3672,15 @@ func buildWordlistFromDomains(w http.ResponseWriter, r *http.Request) {
 	scopeTargetID := vars["scope_target_id"]
 	wordlistType := vars["type"] // "mutations" or "brute"
 
+	if _, err := uuid.Parse(scopeTargetID); err != nil {
+		http.Error(w, "Invalid scope_target_id", http.StatusBadRequest)
+		return
+	}
+	if wordlistType != "mutations" && wordlistType != "brute" {
+		http.Error(w, "Invalid wordlist type (expected mutations or brute)", http.StatusBadRequest)
+		return
+	}
+
 	log.Printf("[BUILD-WORDLIST] Building %s wordlist for scope target: %s", wordlistType, scopeTargetID)
 
 	// Get domains from various sources
@@ -3714,101 +3741,25 @@ func buildWordlistFromDomains(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Build wordlist in container using the same pattern as resolvers
+	// Read base wordlist directly from container (no shell interpolation or temp files)
+	// and merge/deduplicate/sort cleanly in Go.
 	containerName := "ars0n-framework-v2-cloud_enum-1"
-	tempFile := fmt.Sprintf("/tmp/generated_%s_%s.txt", wordlistType, scopeTargetID)
-
-	// Create the wordlist generation script
 	var domainWordsList []string
 	for word := range domainWords {
 		domainWordsList = append(domainWordsList, word)
 	}
 
-	domainWordsContent := strings.Join(domainWordsList, "\n")
-
-	createScript := fmt.Sprintf(`
-		# Copy base rs0nfuzz.txt wordlist
-		cp /app/rs0nfuzz.txt %s
-		
-		# Add domain-derived words
-		cat << 'EOF' >> %s
-%s
-EOF
-		
-		# Remove duplicates and sort
-		sort %s | uniq > %s.tmp && mv %s.tmp %s
-	`, tempFile, tempFile, domainWordsContent, tempFile, tempFile, tempFile, tempFile)
-
 	log.Printf("[BUILD-WORDLIST] Extracted %d unique words from domains", len(domainWordsList))
 
-	// First test if rs0nfuzz.txt exists in container
-	testCmd := exec.Command("docker", "exec", containerName, "test", "-f", "/app/rs0nfuzz.txt")
-	if err := testCmd.Run(); err != nil {
-		log.Printf("[BUILD-WORDLIST] rs0nfuzz.txt not found in container, using fallback approach")
-
-		// Fallback: Create wordlist with domain words + basic terms
-		fallbackWords := strings.Join(domainWordsList, "\n")
-		if fallbackWords == "" {
-			fallbackWords = "admin\napi\ndev\ntest\nstaging\nprod\nbackup\nassets\ndata\nfiles"
-		} else {
-			fallbackWords += "\nadmin\napi\ndev\ntest\nstaging\nprod\nbackup\nassets\ndata\nfiles"
-		}
-
-		// Count words in fallback
-		fallbackWordCount := len(strings.Split(fallbackWords, "\n"))
-
-		filename := fmt.Sprintf("%s-wordlist.txt", wordlistType)
-		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s", filename))
-		w.Header().Set("Content-Type", "text/plain")
-		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(fallbackWords)))
-
-		w.Write([]byte(fallbackWords))
-
-		log.Printf("[BUILD-WORDLIST] Generated %d total words (fallback) for %s wordlist",
-			fallbackWordCount, wordlistType)
-		return
-	}
-
-	log.Printf("[BUILD-WORDLIST] rs0nfuzz.txt found in container, executing script...")
-
-	// Execute script in container
-	cmd := exec.Command("docker", "exec", containerName, "sh", "-c", createScript)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		log.Printf("[BUILD-WORDLIST] Error creating wordlist in container: %v", err)
-		log.Printf("[BUILD-WORDLIST] Container output: %s", string(output))
-		http.Error(w, "Failed to generate wordlist", http.StatusInternalServerError)
-		return
-	}
-	log.Printf("[BUILD-WORDLIST] Container script executed successfully")
-
-	// Copy the generated wordlist back to host for download
-	hostTempFile := fmt.Sprintf("/tmp/wordlist_%s_%s.txt", wordlistType, scopeTargetID)
-	copyCmd := exec.Command("docker", "cp", fmt.Sprintf("%s:%s", containerName, tempFile), hostTempFile)
-	copyOutput, copyErr := copyCmd.CombinedOutput()
-	if copyErr != nil {
-		log.Printf("[BUILD-WORDLIST] Error copying wordlist from container: %v", copyErr)
-		log.Printf("[BUILD-WORDLIST] Copy output: %s", string(copyOutput))
-		http.Error(w, "Failed to retrieve wordlist", http.StatusInternalServerError)
-		return
-	}
-	log.Printf("[BUILD-WORDLIST] Successfully copied wordlist from container to host")
-
-	// Read the generated file to count words and send response
-	content, err := os.ReadFile(hostTempFile)
-	if err != nil {
-		log.Printf("[BUILD-WORDLIST] Error reading generated wordlist: %v", err)
-		http.Error(w, "Failed to read wordlist", http.StatusInternalServerError)
-		return
-	}
-
-	// Count total words
-	lines := strings.Split(string(content), "\n")
+	baseBytes, err := exec.Command("docker", "exec", containerName, "cat", "/app/rs0nfuzz.txt").Output()
+	var mergedContent string
 	var totalWords int
-	for _, line := range lines {
-		if strings.TrimSpace(line) != "" {
-			totalWords++
-		}
+	if err != nil {
+		log.Printf("[BUILD-WORDLIST] rs0nfuzz.txt not found in container, using fallback approach")
+		fallbackBase := "admin\napi\ndev\ntest\nstaging\nprod\nbackup\nassets\ndata\nfiles"
+		mergedContent, totalWords = utils.MergeAndSortWordlist(fallbackBase, domainWordsList)
+	} else {
+		mergedContent, totalWords = utils.MergeAndSortWordlist(string(baseBytes), domainWordsList)
 	}
 
 	baseWordCount := totalWords - len(domainWordsList)
@@ -3819,21 +3770,11 @@ EOF
 	log.Printf("[BUILD-WORDLIST] Generated %d total words (%d from domains, %d from base) for %s wordlist",
 		totalWords, len(domainWordsList), baseWordCount, wordlistType)
 
-	// Set headers for file download
 	filename := fmt.Sprintf("%s-wordlist.txt", wordlistType)
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s", filename))
 	w.Header().Set("Content-Type", "text/plain")
-	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(content)))
-
-	// Send file content
-	w.Write(content)
-
-	// Clean up temp files
-	os.Remove(hostTempFile)
-
-	// Clean up container temp file
-	cleanupCmd := exec.Command("docker", "exec", containerName, "rm", "-f", tempFile)
-	cleanupCmd.Run()
+	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(mergedContent)))
+	w.Write([]byte(mergedContent))
 }
 
 func getConsolidatedRootDomains(scopeTargetID string) ([]string, error) {
@@ -4681,17 +4622,26 @@ func getNucleiScanStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 var nucleiTemplateCache struct {
-	templates []map[string]interface{}
-	fetchedAt time.Time
+	mu          sync.RWMutex
+	templates   []map[string]interface{}
+	directories []map[string]interface{}
+	fetchedAt   time.Time
 }
 
 func listNucleiTemplates(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
-	if nucleiTemplateCache.templates != nil && time.Since(nucleiTemplateCache.fetchedAt) < 30*time.Minute {
+	nucleiTemplateCache.mu.RLock()
+	cachedTemplates := nucleiTemplateCache.templates
+	cachedDirectories := nucleiTemplateCache.directories
+	cacheValid := cachedTemplates != nil && time.Since(nucleiTemplateCache.fetchedAt) < 30*time.Minute
+	nucleiTemplateCache.mu.RUnlock()
+
+	if cacheValid {
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"templates": nucleiTemplateCache.templates,
-			"cached":    true,
+			"templates":   cachedTemplates,
+			"directories": cachedDirectories,
+			"cached":      true,
 		})
 		return
 	}
@@ -4750,8 +4700,11 @@ func listNucleiTemplates(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	nucleiTemplateCache.mu.Lock()
 	nucleiTemplateCache.templates = templates
+	nucleiTemplateCache.directories = directories
 	nucleiTemplateCache.fetchedAt = time.Now()
+	nucleiTemplateCache.mu.Unlock()
 
 	log.Printf("[INFO] Found %d Nuclei templates in %d directories", len(templates), len(directories))
 

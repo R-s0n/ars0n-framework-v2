@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,6 +13,40 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 )
+
+const ffufCustomWordlistDir = "/app/wordlists/ffuf"
+
+// isSafeFFUFWordlistPath ensures candidate resolves strictly inside baseDir (no .. traversal,
+// no symlink escape, and never baseDir itself) before any filesystem deletion is attempted.
+func isSafeFFUFWordlistPath(baseDir, candidate string) (string, bool) {
+	if strings.TrimSpace(candidate) == "" || strings.ContainsRune(candidate, '\x00') {
+		return "", false
+	}
+	absBase, err := filepath.Abs(baseDir)
+	if err != nil {
+		return "", false
+	}
+	absCand, err := filepath.Abs(candidate)
+	if err != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(absBase, absCand)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+
+	// If baseDir and candidate exist on disk, verify resolved realpaths as well to stop symlink escapes.
+	if realBase, err := filepath.EvalSymlinks(absBase); err == nil {
+		if realCand, err := filepath.EvalSymlinks(absCand); err == nil {
+			realRel, rerr := filepath.Rel(realBase, realCand)
+			if rerr != nil || realRel == "." || realRel == ".." || strings.HasPrefix(realRel, ".."+string(filepath.Separator)) || filepath.IsAbs(realRel) {
+				return "", false
+			}
+			return realCand, true
+		}
+	}
+	return absCand, true
+}
 
 // FFUFConfig is what SaveFFUFConfig decodes into and re-marshals, so a field missing from this
 // struct is silently discarded on save. That is how headerFuzzValue and cookieFuzzValue, which the
@@ -160,7 +195,7 @@ func UploadFFUFWordlist(w http.ResponseWriter, r *http.Request) {
 	defer file.Close()
 
 	wordlistID := uuid.New().String()
-	wordlistDir := "/app/wordlists/ffuf"
+	wordlistDir := ffufCustomWordlistDir
 
 	if err := os.MkdirAll(wordlistDir, 0755); err != nil {
 		http.Error(w, "Failed to create wordlist directory", http.StatusInternalServerError)
@@ -354,15 +389,23 @@ func DeleteFFUFWordlist(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var filepath string
+	var storedPath string
 	query := `SELECT path FROM ffuf_wordlists WHERE id = $1`
-	err := dbPool.QueryRow(context.Background(), query, wordlistID).Scan(&filepath)
+	err := dbPool.QueryRow(context.Background(), query, wordlistID).Scan(&storedPath)
 	if err != nil {
 		http.Error(w, "Wordlist not found", http.StatusNotFound)
 		return
 	}
 
-	if err := os.Remove(filepath); err != nil {
+	safePath, ok := isSafeFFUFWordlistPath(ffufCustomWordlistDir, storedPath)
+	if !ok {
+		log.Printf("[FFUF] [SECURITY] Refused to delete wordlist path outside %s: %q", ffufCustomWordlistDir, storedPath)
+		http.Error(w, "Refusing to delete wordlist path outside allowed directory", http.StatusBadRequest)
+		return
+	}
+
+	if err := os.Remove(safePath); err != nil && !os.IsNotExist(err) {
+		log.Printf("[FFUF] [WARN] Failed to remove wordlist file %s: %v", safePath, err)
 	}
 
 	deleteQuery := `DELETE FROM ffuf_wordlists WHERE id = $1`

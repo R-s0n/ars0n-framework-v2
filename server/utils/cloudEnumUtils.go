@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -558,12 +559,12 @@ func loadCloudEnumConfig(scopeTargetID string) CloudEnumConfig {
 		&regionsJSON,
 	)
 
-	if err != nil && err != sql.ErrNoRows {
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		log.Printf("[CLOUD-ENUM-CONFIG] [ERROR] Error loading config: %v", err)
 		return config // Return defaults
 	}
 
-	if err != sql.ErrNoRows {
+	if !errors.Is(err, pgx.ErrNoRows) {
 		// Parse JSON fields
 		json.Unmarshal(platformsJSON, &config.EnabledPlatforms)
 		json.Unmarshal(servicesJSON, &config.SelectedServices)
@@ -575,6 +576,10 @@ func loadCloudEnumConfig(scopeTargetID string) CloudEnumConfig {
 
 // copyResolverFile copies a custom resolver file to the container
 func copyResolverFile(containerName, sourcePath, scanID string) {
+	if !IsSafeIdentifier(scanID) {
+		log.Printf("[CLOUD-ENUM] [ERROR] Refusing unsafe scanID in copyResolverFile: %q", scanID)
+		return
+	}
 	destPath := fmt.Sprintf("/tmp/custom_resolvers_%s.txt", scanID)
 
 	// Copy file to container
@@ -588,21 +593,22 @@ func copyResolverFile(containerName, sourcePath, scanID string) {
 
 // createHybridResolverFile creates a hybrid resolver file combining defaults with additional resolvers
 func createHybridResolverFile(containerName, additionalResolvers, scanID string) {
+	if !IsSafeIdentifier(scanID) {
+		log.Printf("[CLOUD-ENUM] [ERROR] Refusing unsafe scanID in createHybridResolverFile: %q", scanID)
+		return
+	}
 	destPath := fmt.Sprintf("/tmp/hybrid_resolvers_%s.txt", scanID)
 
-	// Create command to combine default resolvers with additional ones
-	createScript := fmt.Sprintf(`
-		# Copy default resolvers
-		cp /app/resolvers.txt %s
-		
-		# Add additional resolvers
-		cat << 'EOF' >> %s
-%s
-EOF
-	`, destPath, destPath, additionalResolvers)
+	// Read default resolvers without shell interpolation, combine in Go, and stream over stdin.
+	baseBytes, err := exec.Command("docker", "exec", containerName, "cat", "/app/resolvers.txt").Output()
+	if err != nil {
+		log.Printf("[CLOUD-ENUM] [ERROR] Failed to read default resolvers from container: %v", err)
+		return
+	}
+	combined := BuildHybridResolverContent(string(baseBytes), additionalResolvers)
 
-	// Execute script in container
-	cmd := exec.Command("docker", "exec", containerName, "sh", "-c", createScript)
+	cmd := exec.Command("docker", "exec", "-i", containerName, "sh", "-c", `cat > "$1"`, "_", destPath)
+	cmd.Stdin = strings.NewReader(combined)
 	if err := cmd.Run(); err != nil {
 		log.Printf("[CLOUD-ENUM] [ERROR] Failed to create hybrid resolver file: %v", err)
 	} else {
@@ -612,6 +618,10 @@ EOF
 
 // copyMutationFile copies a custom mutation file to the container
 func copyMutationFile(containerName, sourcePath, scanID string) {
+	if !IsSafeIdentifier(scanID) {
+		log.Printf("[CLOUD-ENUM] [ERROR] Refusing unsafe scanID in copyMutationFile: %q", scanID)
+		return
+	}
 	destPath := fmt.Sprintf("/tmp/custom_mutations_%s.txt", scanID)
 
 	copyCmd := exec.Command("docker", "cp", sourcePath, fmt.Sprintf("%s:%s", containerName, destPath))
@@ -624,6 +634,10 @@ func copyMutationFile(containerName, sourcePath, scanID string) {
 
 // copyBruteFile copies a custom brute force file to the container
 func copyBruteFile(containerName, sourcePath, scanID string) {
+	if !IsSafeIdentifier(scanID) {
+		log.Printf("[CLOUD-ENUM] [ERROR] Refusing unsafe scanID in copyBruteFile: %q", scanID)
+		return
+	}
 	destPath := fmt.Sprintf("/tmp/custom_brute_%s.txt", scanID)
 
 	copyCmd := exec.Command("docker", "cp", sourcePath, fmt.Sprintf("%s:%s", containerName, destPath))

@@ -15,7 +15,7 @@ async function addTarget(params) {
   const result = await apiPost('/scopetarget/add', {
     type: params.type,
     scope_target: params.scope_target,
-    mode: params.mode || 'bb',
+    mode: params.mode || 'Passive',
   });
   return result;
 }
