@@ -54,6 +54,31 @@ function looksLikeAuthHost(hostname) {
   });
 }
 
+// Mirror of lib/scope.js MULTI_LABEL_SUFFIXES + getBaseDomain so preview scope handles
+// multi-label public suffixes (e.g. app.example.co.uk -> example.co.uk, not co.uk).
+const MULTI_LABEL_SUFFIXES = [
+  'co.uk', 'org.uk', 'me.uk', 'ac.uk', 'gov.uk', 'net.uk', 'sch.uk',
+  'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
+  'co.nz', 'net.nz', 'org.nz',
+  'co.za', 'org.za', 'net.za',
+  'com.br', 'net.br', 'org.br', 'gov.br',
+  'co.jp', 'ne.jp', 'or.jp', 'ac.jp', 'go.jp',
+  'co.kr', 'or.kr',
+  'com.mx', 'com.ar', 'com.co', 'com.sg', 'com.hk', 'com.tw', 'com.tr',
+  'co.in', 'net.in', 'org.in',
+  'com.cn', 'net.cn', 'org.cn', 'gov.cn',
+];
+
+function getBaseDomain(hostname) {
+  const labels = String(hostname || '').split('.').filter(Boolean);
+  if (labels.length <= 2) return String(hostname || '');
+  const lastTwo = labels.slice(-2).join('.');
+  if (MULTI_LABEL_SUFFIXES.includes(lastTwo) && labels.length >= 3) {
+    return labels.slice(-3).join('.');
+  }
+  return lastTwo;
+}
+
 let sessionState = {
   active: false,
   scopeHosts: [],
@@ -100,6 +125,13 @@ let authSectionOpen = false;
 let authSectionAutoOpened = false;
 
 document.addEventListener('DOMContentLoaded', async () => {
+  const versionEl = document.getElementById('extensionVersion');
+  if (versionEl && typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getManifest === 'function') {
+    const manifest = chrome.runtime.getManifest();
+    if (manifest && manifest.version) {
+      versionEl.textContent = `v${manifest.version}`;
+    }
+  }
   await loadSettings();
   initializeEventListeners();
   // Register the retry poll BEFORE the first connection check so that even if that check is slow
@@ -146,6 +178,10 @@ function initializeEventListeners() {
   // global list look correct while it was quietly widening scope.
   document.getElementById('targetSelect').addEventListener('change', () => {
     lastScopeSignature = null;
+    const nextId = selectedTargetId();
+    if (nextId) {
+      void chrome.storage.local.set({ selectedScopeTargetId: nextId });
+    }
     updateUI();
     // Rules belong to a target too, so they are reloaded for the same reason the host list is.
     void loadScopeRules();
@@ -1077,8 +1113,8 @@ function buildPreviewScope() {
     const host = urlObj.hostname.toLowerCase();
     hosts.push(host);
     if (document.getElementById('includeSubdomains').checked) {
-      const labels = host.split('.');
-      if (labels.length > 2) hosts.push(labels.slice(-2).join('.'));
+      const base = getBaseDomain(host);
+      if (base && base !== host) hosts.push(base);
     }
   }
   currentExtraHosts().forEach((h) => {
@@ -1184,21 +1220,30 @@ async function loadURLTargets() {
 
     if (availableTargets.length === 0) {
       targetsLoaded = false;
-      targetSelect.innerHTML = '<option value="">No URL targets found - create one in the framework first</option>';
+      targetSelect.textContent = '';
+      const emptyOpt = document.createElement('option');
+      emptyOpt.value = '';
+      emptyOpt.textContent = 'No URL targets found - create one in the framework first';
+      targetSelect.appendChild(emptyOpt);
       updateUI();
       return;
     }
 
     const previousSelection = targetSelect.value;
     targetsLoaded = true;
-    targetSelect.innerHTML =
-      '<option value="">-- Select a target --</option>' +
-      availableTargets
-        .map((t) => {
-          const targetUrl = t.scope_target || t.target || t.url || 'Unknown';
-          return `<option value="${t.id}" data-url="${targetUrl}">${targetUrl}</option>`;
-        })
-        .join('');
+    targetSelect.textContent = '';
+    const defaultOpt = document.createElement('option');
+    defaultOpt.value = '';
+    defaultOpt.textContent = '-- Select a target --';
+    targetSelect.appendChild(defaultOpt);
+    availableTargets.forEach((t) => {
+      const targetUrl = t.scope_target || t.target || t.url || 'Unknown';
+      const opt = document.createElement('option');
+      opt.value = t.id || '';
+      opt.setAttribute('data-url', targetUrl);
+      opt.textContent = targetUrl;
+      targetSelect.appendChild(opt);
+    });
 
     if (previousSelection) targetSelect.value = previousSelection;
 
@@ -1213,10 +1258,18 @@ async function loadURLTargets() {
       await autoSelectTargetForCurrentTab(targetSelect);
     }
 
+    if (targetSelect.value) {
+      void chrome.storage.local.set({ selectedScopeTargetId: targetSelect.value });
+    }
+
     updateUI();
   } catch (error) {
     targetsLoaded = false;
-    targetSelect.innerHTML = '<option value="">Error: ' + error.message + '</option>';
+    targetSelect.textContent = '';
+    const errOpt = document.createElement('option');
+    errOpt.value = '';
+    errOpt.textContent = `Error: ${error.message}`;
+    targetSelect.appendChild(errOpt);
     updateUI();
   }
 }

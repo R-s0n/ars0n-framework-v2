@@ -27,6 +27,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"math"
 	"net/http"
 	"strings"
 	"sync"
@@ -587,7 +589,7 @@ func ppMergeHandler(o ppOpts) http.HandlerFunc {
 		route := r.URL.Path
 		var body map[string]any
 		if r.Body != nil {
-			_ = json.NewDecoder(r.Body).Decode(&body)
+			_ = json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body)
 		}
 		ppMerge(route, body, o, 0)
 
@@ -662,11 +664,16 @@ func ppWriteProto(route string, gadget map[string]any, o ppOpts) {
 		if o.IgnoreRestore {
 			return
 		}
-		if t == 0 {
+		if math.IsNaN(t) || math.IsInf(t, 0) || t <= 0 {
 			ppProto.Delete(route)
 			return
 		}
-		ppProto.Store(route, strings.Repeat(" ", int(t)))
+		// Match ECMA-262 24.5.2 JSON.stringify numeric space clamping [0, 10] and prevent OOM/panic.
+		spaces := int(t)
+		if spaces > 10 {
+			spaces = 10
+		}
+		ppProto.Store(route, strings.Repeat(" ", spaces))
 	}
 }
 

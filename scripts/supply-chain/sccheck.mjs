@@ -18,7 +18,7 @@
 //   --min-age-days N                  flag versions published less than N days ago (default 7)
 //   --ioc <ioc.json>                  [{ecosystem,name,versions:[...]}] extra known-bad versions
 //   --out <file.json>                 write full per-entry results as JSON
-//   --cache <dir>                     cache registry responses (default: <script dir>/.sccache)
+//   --cache <dir>                     cache registry responses (default: <os tmpdir>/ars0n-sccache)
 //
 // Flags reported per entry: VULN (OSV advisory), MALICIOUS (OSV MAL-* or IOC match), YOUNG (< min age),
 // INSTALL_SCRIPT (npm lifecycle scripts), PUBLISHER_CHANGED (npm: different publisher than the
@@ -46,7 +46,7 @@ const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); if (i < 0) return d; const v = args[i + 1]; if (!v || v.startsWith('--')) { console.error(`${k} needs a value`); process.exit(64); } return v; };
 const MIN_AGE = Number(opt('--min-age-days', '7'));
 if (!Number.isFinite(MIN_AGE) || MIN_AGE < 0) { console.error('--min-age-days must be a number >= 0'); process.exit(64); }
-const CACHE = resolve(opt('--cache', join(dirname(fileURLToPath(import.meta.url)), '.sccache')));
+const CACHE = resolve(opt('--cache', join(tmpdir(), 'ars0n-sccache')));
 mkdirSync(CACHE, { recursive: true });
 const NOW = Date.now();
 const DAY = 86400000;

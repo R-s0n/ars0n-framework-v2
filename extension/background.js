@@ -2465,6 +2465,23 @@ const AUTH_DISCOVER_ALARM = 'ars0n-auth-recording-discover';
  *
  * The page cannot message the worker (no externally_connectable in the manifest), so the worker has
  * to ask. It asks the same endpoint the modal polls. */
+async function loadStoredSettings() {
+  const stored = await chrome.storage.local.get([
+    'frameworkUrl',
+    'selectedScopeTargetId',
+    'scopeTargetId',
+  ]);
+  let scopeTargetId = stored.selectedScopeTargetId || stored.scopeTargetId || null;
+  if (!scopeTargetId) {
+    const session = await getSessionState();
+    scopeTargetId = (session && session.scopeTargetId) || null;
+  }
+  return {
+    frameworkUrl: stored.frameworkUrl || DEFAULT_FRAMEWORK_URL,
+    scopeTargetId,
+  };
+}
+
 async function discoverAuthRecording() {
   const state = await getAuthState();
   if (state.active) return;

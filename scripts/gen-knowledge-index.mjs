@@ -133,13 +133,9 @@ function extractUrl(raw) {
 
 function loadGeminiKey() {
   if (process.env.GEMINI_API_KEY) return process.env.GEMINI_API_KEY;
-  const candidates = [
-    path.join(ROOT, '..', 'rs0n-io', 'dev', 'local', 'app.env'),
-    path.join(ROOT, '.env'),
-  ];
-  for (const f of candidates) {
-    if (!fs.existsSync(f)) continue;
-    const raw = fs.readFileSync(f, 'utf8');
+  const envPath = path.join(ROOT, '.env');
+  if (fs.existsSync(envPath)) {
+    const raw = fs.readFileSync(envPath, 'utf8');
     const m = raw.match(/^\s*GEMINI_API_KEY\s*=\s*(.+?)\s*$/m);
     if (m && m[1]) return m[1].replace(/^['"]|['"]$/g, '').trim();
   }
