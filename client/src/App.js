@@ -2130,7 +2130,7 @@ function App() {
   useEffect(() => {
     if (activeTarget && (
       mostRecentAmassScanStatus === 'success' ||
-      mostRecentSublist3rScanStatus === 'completed' ||
+      mostRecentSublist3rScanStatus === 'success' ||
       mostRecentAssetfinderScanStatus === 'success' ||
       mostRecentGauScanStatus === 'success' ||
       mostRecentCTLScanStatus === 'success' ||

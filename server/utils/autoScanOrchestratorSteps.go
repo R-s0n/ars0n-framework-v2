@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/jackc/pgx/v5"
 )
 
 // The individual steps, and the plumbing that starts a handler in process and waits for its row.
@@ -68,6 +70,8 @@ func (r *autoScanRun) waitForScanRow(table, scanID string) error {
 		return fmt.Errorf("no scan id returned")
 	}
 	query := fmt.Sprintf(`SELECT status FROM %s WHERE scan_id = $1`, table)
+	seen := false
+	misses := 0
 	for {
 		select {
 		case <-r.ctx.Done():
@@ -88,9 +92,23 @@ func (r *autoScanRun) waitForScanRow(table, scanID string) error {
 			if r.ctx.Err() != nil {
 				return errAutoScanStopped
 			}
-			// A row that is not there yet is normal immediately after the insert.
+			// A row that is not there yet is normal immediately after the insert. A row that WAS
+			// there and is now gone was deleted (DELETE /scans/{tool}/{id}, normally right after a
+			// cancel, possibly inside one poll interval), and waiting for it would hang the session
+			// forever, so it counts as finished.
+			// The run handlers insert the row before they return its id, so a row missing on three
+			// polls running, never having been seen, was deleted before the first poll, not "not yet
+			// inserted".
+			if errors.Is(err, pgx.ErrNoRows) {
+				misses++
+				if seen || misses >= 3 {
+					log.Printf("[INFO] Auto-scan: %s row %s was deleted while waiting for it; treating it as finished", table, scanID)
+					return nil
+				}
+			}
 			continue
 		}
+		seen = true
 		switch status {
 		case "success", "completed", "failed", "error", "cancelled":
 			return nil
@@ -232,8 +250,17 @@ func (r *autoScanRun) cewl() error {
 	if code < 200 || code > 299 {
 		return fmt.Errorf("cewl refused to start (%d): %s", code, autoScanTruncate(string(resp)))
 	}
-	if err := r.waitForScanRow("cewl_scans", scanIDFrom(resp)); err != nil {
+	cewlID := scanIDFrom(resp)
+	if err := r.waitForScanRow("cewl_scans", cewlID); err != nil {
 		return err
+	}
+
+	// The brute force below is chained only from a CeWL run that finished 'success'. A cancelled or
+	// failed CeWL never inserts a shufflednscustom row, so waiting for one would sit out the whole
+	// 2-hour deadline, or pick up an older run's row and report it as this one's.
+	var cewlStatus string
+	if err := dbPool.QueryRow(r.ctx, `SELECT status FROM cewl_scans WHERE scan_id = $1`, cewlID).Scan(&cewlStatus); err != nil || cewlStatus != "success" {
+		return nil
 	}
 
 	// Now wait for the chained custom-wordlist brute force, keyed on the target because the CeWL
