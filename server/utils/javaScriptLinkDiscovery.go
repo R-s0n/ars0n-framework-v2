@@ -895,6 +895,19 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 		updateSubdomainizerScanStatus(scanID, "error", "", fmt.Sprintf("Failed to create mount directory: %v", err), "", time.Since(startTime).String(), "")
 		return
 	}
+	// Deferred from the moment the directory exists, so EVERY exit cleans it up, including a cancel
+	// mid-loop. subdomainizerWildcardMount is one fixed path shared by every run, so a skipped
+	// cleanup leaves this run's output.txt for the next run to read as its own.
+	defer func() {
+		cleanupCmd := exec.Command(
+			"docker", "exec",
+			"ars0n-framework-v2-subdomainizer-1",
+			"rm", "-rf", subdomainizerWildcardMount,
+		)
+		if err := cleanupCmd.Run(); err != nil {
+			log.Printf("[WARN] Failed to cleanup files in container: %v", err)
+		}
+	}()
 
 	chmodCmd := exec.Command(
 		"docker", "exec",
@@ -1032,15 +1045,6 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 		updateSubdomainizerScanStatus(scanID, "completed", "", "No results found", strings.Join(commands, "\n"), execTime, allStdout.String())
 	} else {
 		updateSubdomainizerScanStatus(scanID, "success", result, allStderr.String(), strings.Join(commands, "\n"), execTime, allStdout.String())
-	}
-
-	cleanupCmd := exec.Command(
-		"docker", "exec",
-		"ars0n-framework-v2-subdomainizer-1",
-		"rm", "-rf", subdomainizerWildcardMount,
-	)
-	if err := cleanupCmd.Run(); err != nil {
-		log.Printf("[WARN] Failed to cleanup files in container: %v", err)
 	}
 
 	log.Printf("[INFO] Scan status updated for scan %s", scanID)

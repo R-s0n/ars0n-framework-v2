@@ -287,6 +287,26 @@ func CancelDiscoveryScan(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
+	// Already cancelled: stop its processes again rather than answering "finished", so a cancel whose
+	// stop failed (kill_error) can be retried.
+	if row.status == "cancelled" && kind.registryKey != "" {
+		killed, killErr := stopDiscoveryScanProcesses(ctx, kind, scanID)
+		alive := discoveryRunnerAlive(scanID)
+		if alive {
+			go reapDiscoveryScan(kind, scanID)
+		}
+		resp := map[string]interface{}{
+			"tool": tool, "scan_id": scanID, "status": "cancelled", "cancelled": true,
+			"killed_processes": killed, "runner_still_alive": alive,
+			"message": fmt.Sprintf("Already cancelled; stopped %d more process(es) carrying its tag.", killed),
+		}
+		if killErr != nil {
+			resp["kill_error"] = killErr.Error()
+			resp["message"] = "Already cancelled, but stopping its processes FAILED again. Check the tool's container."
+		}
+		json.NewEncoder(w).Encode(resp)
+		return
+	}
 	if !discoveryScanRunning(row.status) {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"tool": tool, "scan_id": scanID, "status": row.status, "cancelled": false,
@@ -497,7 +517,9 @@ func DeleteDiscoveryScan(w http.ResponseWriter, r *http.Request) {
 	}
 	if discoveryRunnerAlive(scanID) {
 		writeJSONError(w, http.StatusConflict, "runner_alive",
-			"This scan's runner is still shutting down and could still write rows for it. Retry in a few seconds.")
+			"This scan's runner is still active and could still write rows for it. A cancelled run normally "+
+				"finishes shutting down within seconds; a CeWL run stays active through its chained ShuffleDNS "+
+				"brute force, which can take hours, so cancel that shufflednscustom scan to end it. Retry afterwards.")
 		return
 	}
 

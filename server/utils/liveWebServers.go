@@ -567,6 +567,12 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 	}
 	log.Printf("[DEBUG] httpx scan completed successfully in %s", execTime)
 
+	// Cancelled after httpx exited cleanly: do not write target_urls or mark other hosts no longer
+	// live on behalf of a scan the operator stopped.
+	if discoveryScanCancelled("httpx", scanID) {
+		return
+	}
+
 	// Read the output file
 	log.Printf("[DEBUG] Reading output file: %s", outputFile)
 	result, err := os.ReadFile(outputFile)
