@@ -210,6 +210,11 @@ func main() {
 	r.HandleFunc("/scopetarget/{id}/scans/subfinder", utils.GetSubfinderScansForScopeTarget).Methods("GET", "OPTIONS")
 	r.HandleFunc("/consolidate-subdomains/{id}", utils.HandleConsolidateSubdomains).Methods("GET", "OPTIONS")
 	r.HandleFunc("/consolidated-subdomains/{id}", utils.GetConsolidatedSubdomains).Methods("GET", "OPTIONS")
+	// Stop a running Wildcard discovery scan (amass, the passive scrapers, httpx, the brute forcers,
+	// the JS link tools), or remove a finished one so the next subdomain merge cannot pick it up.
+	// See discoveryScanControl.go.
+	r.HandleFunc("/scans/{tool}/{scan_id}/cancel", utils.CancelDiscoveryScan).Methods("POST", "OPTIONS")
+	r.HandleFunc("/scans/{tool}/{scan_id}", utils.DeleteDiscoveryScan).Methods("DELETE", "OPTIONS")
 	// Every target's metrics in one response, with the per-type column definitions alongside them.
 	r.HandleFunc("/scope-target-metrics", utils.GetScopeTargetMetrics).Methods("GET", "OPTIONS")
 
