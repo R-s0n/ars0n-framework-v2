@@ -654,7 +654,7 @@ func ExecuteAndParseAmassScan(scanID, domain string) {
 
 func UpdateScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating scan status for %s to %s", scanID, status)
-	query := `UPDATE amass_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
+	query := `UPDATE amass_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6 AND status IS DISTINCT FROM 'cancelled'`
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update scan status for %s: %v", scanID, err)

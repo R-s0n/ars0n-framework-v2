@@ -1,5 +1,5 @@
 const { z } = require('zod');
-const { apiPost, apiGet } = require('../api');
+const { apiPost, apiGet, apiDelete } = require('../api');
 const { query } = require('../db');
 const { trimScanRecords } = require('../utils/truncate');
 
@@ -140,7 +140,10 @@ async function resolveRunBody(tool, targetId, provided) {
 const runScanSchema = z.object({
   target_id: z.string().uuid().describe('The scope target UUID to scan'),
   tool: z.enum(TOOL_NAMES).describe('The scanning tool to run. Subdomain: amass, subfinder, sublist3r, assetfinder, gau, ctl, gospider, subdomainizer, shuffledns, cewl. HTTP: httpx. Company: amass_intel, metabigor_company, securitytrails_company, censys_company, shodan_company, github_recon, cloud_enum, amass_enum_company, dnsx_company, katana_company. Vuln: nuclei, nuclei_screenshot. URL: katana_url, linkfinder_url, waybackurls, gau_url, gospider_url, ffuf_url. Params: arjun, x8. Network: ip_port_scan. Meta: metadata.'),
-  extra_params: z.record(z.any()).optional().describe('Additional parameters to pass to the scan API (tool-specific options)'),
+  extra_params: z.record(z.any()).optional().describe('Additional parameters to pass to the scan API (tool-specific options). ' +
+    'httpx probes port 443 ONLY unless told otherwise: pass {"config":{"ports":[80,443],"rateLimit":25,"threads":10}} ' +
+    '(config also takes timeout, retries, matchCodes and probes) to widen or throttle it. A stored per-target httpx config, ' +
+    'when one exists, applies to workflow and auto-scan runs; a run_scan call without config uses the 443-only default.'),
 });
 
 async function runScan(params) {
@@ -218,17 +221,49 @@ async function getScanHistory(params) {
   }
 }
 
-// === Cancel Metadata Scan ===
+// === Cancel / Delete a scan ===
+// The Wildcard discovery tools are stopped by POST /scans/{tool}/{scan_id}/cancel and removed by
+// DELETE /scans/{tool}/{scan_id} (server/utils/discoveryScanControl.go). Cancel marks the row
+// 'cancelled' and kills the tool's process where it runs. Metadata keeps its own cooperative cancel.
+// This list must match discoveryScanKinds in that file.
+const DISCOVERY_SCAN_TOOLS = ['amass', 'sublist3r', 'assetfinder', 'gau', 'ctl', 'subfinder', 'httpx',
+  'shuffledns', 'shufflednscustom', 'cewl', 'gospider', 'subdomainizer'];
+
 const cancelScanSchema = z.object({
-  scan_id: z.string().uuid().describe('The metadata scan UUID to cancel'),
+  scan_id: z.string().uuid().describe('The scan UUID to cancel'),
+  tool: z.enum(['metadata', ...DISCOVERY_SCAN_TOOLS]).optional().describe(
+    'Which tool the scan belongs to. Omit, or "metadata", for a metadata scan. Any Wildcard discovery tool ' +
+    '(' + DISCOVERY_SCAN_TOOLS.join(', ') + ') is stopped by killing its process; the response says how many ' +
+    'processes were stopped, and zero is reported as zero.'),
 });
 
+function cancelScanPath(tool, scanId) {
+  return tool === 'metadata' ? `/metadata/${scanId}/cancel` : `/scans/${tool}/${scanId}/cancel`;
+}
+
 async function cancelScan(params) {
+  const tool = params.tool || 'metadata';
   try {
-    const result = await apiPost(`/metadata/${params.scan_id}/cancel`);
+    const result = await apiPost(cancelScanPath(tool, params.scan_id));
+    // A discovery cancel answers cancelled:false when the scan had already finished; that is not a
+    // successful cancel and must not read as one.
+    return { success: result.cancelled !== false, tool, ...result };
+  } catch (err) {
+    return { error: err.message, tool };
+  }
+}
+
+const deleteScanSchema = z.object({
+  tool: z.enum(DISCOVERY_SCAN_TOOLS).describe('The discovery tool the scan belongs to'),
+  scan_id: z.string().uuid().describe('The scan UUID to delete'),
+});
+
+async function deleteScan(params) {
+  try {
+    const result = await apiDelete(`/scans/${params.tool}/${params.scan_id}`);
     return { success: true, ...result };
   } catch (err) {
-    return { error: err.message };
+    return { error: err.message, tool: params.tool };
   }
 }
 
@@ -236,6 +271,8 @@ module.exports = {
   runScanSchema, runScan,
   checkScanStatusSchema, checkScanStatus,
   getScanHistorySchema, getScanHistory,
-  cancelScanSchema, cancelScan,
+  cancelScanSchema, cancelScan, cancelScanPath,
+  deleteScanSchema, deleteScan,
+  DISCOVERY_SCAN_TOOLS,
   SCAN_TOOLS,
 };

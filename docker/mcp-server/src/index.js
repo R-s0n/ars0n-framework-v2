@@ -14,7 +14,7 @@ const { findHighValueTargetsSchema, findHighValueTargets, searchAllSchema, searc
 
 // New tools
 const { addTargetSchema, addTarget, deleteTargetSchema, deleteTarget, activateTargetSchema, activateTarget, getTargetScansSchema, getTargetScans, updateRoiScoreSchema, updateRoiScore, deleteTargetUrlSchema, deleteTargetUrl } = require('./tools/scope');
-const { runScanSchema, runScan, checkScanStatusSchema, checkScanStatus, getScanHistorySchema, getScanHistory, cancelScanSchema, cancelScan } = require('./tools/scans');
+const { runScanSchema, runScan, checkScanStatusSchema, checkScanStatus, getScanHistorySchema, getScanHistory, cancelScanSchema, cancelScan, deleteScanSchema, deleteScan } = require('./tools/scans');
 const { getToolOutputSchema, getToolOutput } = require('./tools/tooloutput');
 const { runWildcardWorkflowSchema, runWildcardWorkflow, runCompanyWorkflowSchema, runCompanyWorkflow, runUrlWorkflowSchema, runUrlWorkflow, consolidateDataSchema, consolidateData, startAutoScanSchema, startAutoScan, getAutoScanSessionsSchema, getAutoScanSessions } = require('./tools/workflows');
 const { getAttackSurfaceSchema, getAttackSurface, queryCloudAssetsSchema, queryCloudAssets, queryEndpointsSchema, queryEndpoints, queryParametersSchema, queryParameters, getScopeOverviewSchema, getScopeOverview, queryAttackSurfaceAssetsSchema, queryAttackSurfaceAssets } = require('./tools/recon');
@@ -580,8 +580,19 @@ function createServer() {
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('cancel_scan', 'Cancel a running metadata scan', cancelScanSchema.shape, async (params) => {
+  server.tool('cancel_scan', 'Cancel a running scan: a metadata scan (omit tool), or any Wildcard discovery scan ' +
+    '(amass, subfinder, sublist3r, assetfinder, gau, ctl, httpx, shuffledns, shufflednscustom, cewl, gospider, ' +
+    'subdomainizer) by passing its tool, which marks it cancelled and kills its process where it runs',
+  cancelScanSchema.shape, async (params) => {
     const result = await cancelScan(params);
+    return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+  });
+
+  server.tool('delete_scan', 'Delete one finished Wildcard discovery scan and its stored output, so the next ' +
+    'subdomain merge cannot pick it up. Refused while the scan is running; cancel_scan it first. Re-run ' +
+    'consolidate_data type:"subdomains" afterwards to drop its hosts from the merged list.',
+  deleteScanSchema.shape, async (params) => {
+    const result = await deleteScan(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
