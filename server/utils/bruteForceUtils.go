@@ -146,6 +146,7 @@ func RunShuffleDNSWithWordlist(w http.ResponseWriter, r *http.Request) {
 }
 
 func ExecuteAndParseShuffleDNSWithWordlist(scanID, wordlist string) {
+	defer trackDiscoveryRunner(scanID)()
 	log.Printf("[INFO] Starting ShuffleDNS scan with wordlist (scan ID: %s)", scanID)
 	startTime := time.Now()
 
@@ -175,8 +176,8 @@ func ExecuteAndParseShuffleDNSWithWordlist(scanID, wordlist string) {
 		return
 	}
 
-	cmd := exec.Command(
-		"docker", "exec",
+	cmd := exec.Command("docker", tagDiscoveryDockerArgs([]string{
+		"exec",
 		"ars0n-framework-v2-shuffledns-1",
 		"shuffledns",
 		"-duc", // runner-owned: no update check (phone-home) on any run
@@ -187,8 +188,11 @@ func ExecuteAndParseShuffleDNSWithWordlist(scanID, wordlist string) {
 		"-massdns", "/usr/local/bin/massdns",
 		"-t", fmt.Sprintf("%d", rateLimit),
 		"-mode", "bruteforce",
-	)
+	}, scanID)...)
 
+	if discoveryScanCancelled("shuffledns", scanID) {
+		return
+	}
 	log.Printf("[INFO] Executing command: %s", cmd.String())
 
 	var stdout, stderr bytes.Buffer
@@ -233,6 +237,7 @@ func ExecuteAndParseCeWLScansForUrls(scanID string, urls []string) {
 }
 
 func ExecuteAndParseShuffleDNSScan(scanID, domain string) {
+	defer trackDiscoveryRunner(scanID)()
 	log.Printf("[INFO] Starting ShuffleDNS scan for domain %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
 
@@ -304,6 +309,11 @@ func ExecuteAndParseShuffleDNSScan(scanID, domain string) {
 		log.Printf("[WARN] [ShuffleDNS config] %s", note)
 	}
 
+	// Tagged so a cancel stops shuffledns and the massdns it spawns, which inherits the variable.
+	argv = tagDiscoveryDockerArgs(argv, scanID)
+	if discoveryScanCancelled("shuffledns", scanID) {
+		return
+	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 
 	log.Printf("[INFO] Executing command: %s", cmd.String())
@@ -510,6 +520,7 @@ func RunCeWLScan(w http.ResponseWriter, r *http.Request) {
 }
 
 func ExecuteAndParseCeWLScan(scanID, domain string) {
+	defer trackDiscoveryRunner(scanID)()
 	log.Printf("[DEBUG] ====== Starting CeWL + ShuffleDNS Process ======")
 	log.Printf("[DEBUG] ScanID: %s, Domain: %s", scanID, domain)
 	startTime := time.Now()
@@ -607,6 +618,11 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 		if line == "" {
 			continue
 		}
+		// One crawl per live host, up to 600s each: a cancel has to stop the loop, not only the
+		// crawl in flight, or the next URL starts as soon as the killed one returns.
+		if discoveryScanCancelled("cewl", scanID) {
+			return
+		}
 
 		var result struct {
 			URL string `json:"url"`
@@ -653,6 +669,7 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 		}
 		executedCommands = append(executedCommands, strings.Join(cmdArgs, " "))
 
+		cmdArgs = tagDiscoveryDockerArgs(cmdArgs, scanID)
 		cmd := exec.Command(cmdArgs[0], cmdArgs[1:]...)
 
 		var stdout, stderr bytes.Buffer
@@ -762,6 +779,12 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 		log.Printf("[DEBUG] Wordlist in container size: %d bytes", len(checkOutput.String()))
 	}
 
+	// Cancelled during the last crawl: the loop above ended because the process was killed, so do
+	// not store a wordlist or start the brute force it would feed.
+	if discoveryScanCancelled("cewl", scanID) {
+		return
+	}
+
 	// Store the wordlist in CeWL results, WITH the commands that produced it. This column held an
 	// empty string before, so a CeWL run left no record of what it ran.
 	UpdateCeWLScanStatus(scanID, "success", strings.Join(wordlist, "\n"),
@@ -787,6 +810,9 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 		log.Printf("[ERROR] Failed to create ShuffleDNS custom scan record: %v", err)
 		return
 	}
+	// The brute force is its own scan with its own id, and the CeWL row is already 'success' by now,
+	// so a cancel during this phase names the shufflednscustom id.
+	defer trackDiscoveryRunner(shuffleDNSScanID)()
 
 	// Debug: Check resolvers file
 	resolversCmd := exec.Command(
@@ -846,6 +872,10 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 		log.Printf("[WARN] [ShuffleDNS config] CeWL-fed run: %s", note)
 	}
 
+	shuffleArgv = tagDiscoveryDockerArgs(shuffleArgv, shuffleDNSScanID)
+	if discoveryScanCancelled("shufflednscustom", shuffleDNSScanID) {
+		return
+	}
 	shuffleCmd := exec.Command(shuffleArgv[0], shuffleArgv[1:]...)
 
 	var shuffleStdout, shuffleStderr bytes.Buffer

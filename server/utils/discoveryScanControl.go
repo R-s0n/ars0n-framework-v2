@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,28 +22,42 @@ import (
 // Stopping a discovery scan, and removing one.
 //
 // Every Wildcard discovery tool (amass, the passive scrapers, httpx, the brute forcers, the JS link
-// tools) starts a goroutine that runs ONE long command and writes the scan row when it returns.
-// Nothing holds a handle to that goroutine, so before this file there was no way to stop a scan short
-// of killing its process by hand, and no way to drop a run's stored output short of deleting the row
-// in psql. Both were needed on a real engagement: a subfinder run returned 12,679 hosts nobody wanted
-// merged, and an httpx run probing 31 ports per host had to be stopped with docker exec pkill.
+// tools) starts a goroutine that runs one long command, or one command per URL, and writes the scan
+// row when it returns. Before this file there was no way to stop a scan short of killing its process
+// by hand, and no way to drop a run's stored output short of deleting the row in psql. Both were
+// needed on a real engagement: a subfinder run returned 12,679 hosts nobody wanted merged, and an
+// httpx run probing 31 ports per host had to be stopped with docker exec pkill.
 //
-// Cancel does three things, in this order:
+// EVERY RUN IS TAGGED WITH ITS SCAN ID, and stopping matches the tag exactly. A tool in a long-lived
+// container is started with `docker exec -e ARS0N_SCAN_ID=<id>`, and the environment is inherited,
+// so massdns under shuffledns carries it too. amass and gau, which start an ephemeral container, get
+// `docker run --label ars0n.scan_id=<id>`. Matching a domain or an argv substring instead was tried
+// and rejected in review: a domain is a substring of other targets' domains, the shuffledns variants
+// share one, and `docker ps` lists every container on the host, including company-workflow amass runs
+// and URL-workflow gau runs for the same names.
+//
+// Cancel does four things:
 //
 //  1. Marks the row 'cancelled'. Every Update*ScanStatus that writes one of these tables carries
-//     AND status IS DISTINCT FROM 'cancelled', so when the killed process makes the runner write
-//     'error', or an in-process tool finishes later and writes 'success', the row stays cancelled
-//     and its late result is dropped. TestDiscoveryStatusUpdatesKeepCancelled fails if one is missed.
-//  2. Stops the process WHERE IT RUNS. Killing the context around `docker exec` stops the docker CLI,
-//     not the tool inside the container (fuzzCancel.go has the long form of this), so a tool in a
-//     long-lived container is signalled by walking /proc inside it, and amass and gau, which start
-//     an ephemeral `docker run --rm` container, have that container removed.
-//  3. Reports how many processes it actually signalled. Zero is reported as zero with the reason it
-//     can mean, never as success, because a cancel that quietly stopped nothing would leave a tool
-//     sending requests to a target the operator believes is quiet.
+//     AND status IS DISTINCT FROM 'cancelled', so the killed runner's 'error' write, or an in-process
+//     tool's late 'success', cannot undo it. TestDiscoveryStatusUpdatesKeepCancelled enforces that.
+//  2. Stops whatever process carries the tag, where it runs: by walking /proc inside the tool's
+//     container (cewl and subdomainizer ship no pkill), or by removing the labelled container.
+//  3. Leaves a reaper running while the runner goroutine is alive, because a runner can be between
+//     two commands, or still pulling an image, when the cancel lands. Runners also check
+//     discoveryScanCancelled before every spawn and every loop pass, so they stop starting new work.
+//  4. Reports how many processes it stopped immediately. Zero is reported as zero, never as success.
 //
 // ctl and sublist3r run in-process as HTTP clients and finish in seconds to about a minute. They are
-// marked cancelled and their result is discarded when it arrives; there is no process to signal.
+// marked cancelled and their late result is discarded; there is no process to signal.
+//
+// Delete refuses a run whose runner is still alive, so nothing can write rows for a scan id after its
+// row is gone (amass's parser writes subdomains, dns_records and ips with no foreign key).
+
+const (
+	discoveryScanEnvVar = "ARS0N_SCAN_ID"
+	discoveryScanLabel  = "ars0n.scan_id"
+)
 
 // discoveryScanKind is what this file needs to know about one tool.
 type discoveryScanKind struct {
@@ -51,13 +66,8 @@ type discoveryScanKind struct {
 	table string
 
 	// registryKey names the wildcard registry entry (wildcardOptions.go) that records where the tool
-	// runs: a long-lived Container or an ephemeral Image. Empty for the in-process tools. Reading it
-	// from the registry keeps one source of truth for container names.
+	// runs: a long-lived Container or an ephemeral Image. Empty for the in-process tools.
 	registryKey string
-
-	// noDomainColumn is set for cewl_scans, the one table without a domain column; the scope
-	// target's own domain stands in for it.
-	noDomainColumn bool
 
 	// children are tables that hold this run's rows by scan_id WITHOUT a cascading foreign key, so
 	// deleting the scan row alone would leave them behind. Only amass has any; its cloud_domains and
@@ -66,7 +76,7 @@ type discoveryScanKind struct {
 }
 
 // discoveryScanKinds keys match the MCP run_scan tool names, plus shufflednscustom (the CeWL-wordlist
-// ShuffleDNS variant, which has its own table and runs in the shuffledns container).
+// ShuffleDNS run, which has its own table and runs in the shuffledns container).
 var discoveryScanKinds = map[string]discoveryScanKind{
 	"amass":            {table: "amass_scans", registryKey: "amass", children: []string{"subdomains", "dns_records", "ips", "subnets", "asns"}},
 	"sublist3r":        {table: "sublist3r_scans"},
@@ -77,7 +87,7 @@ var discoveryScanKinds = map[string]discoveryScanKind{
 	"httpx":            {table: "httpx_scans", registryKey: "httpx"},
 	"shuffledns":       {table: "shuffledns_scans", registryKey: "shuffledns"},
 	"shufflednscustom": {table: "shufflednscustom_scans", registryKey: "shuffledns"},
-	"cewl":             {table: "cewl_scans", registryKey: "cewl", noDomainColumn: true},
+	"cewl":             {table: "cewl_scans", registryKey: "cewl"},
 	"gospider":         {table: "gospider_scans", registryKey: "gospider"},
 	"subdomainizer":    {table: "subdomainizer_scans", registryKey: "subdomainizer"},
 }
@@ -102,14 +112,129 @@ func discoveryScanRunning(status string) bool {
 	return false
 }
 
+// tagDiscoveryDockerArgs adds the scan id tag to a docker command line, after its subcommand: `exec`
+// gets -e ARS0N_SCAN_ID=<id>; `run` gets the label and the variable. args may start with "docker" or
+// with the subcommand itself, which are the two shapes the runners build. Anything else, or an empty
+// scan id, is returned unchanged.
+func tagDiscoveryDockerArgs(args []string, scanID string) []string {
+	if scanID == "" {
+		return args
+	}
+	at := 0
+	if len(args) > 0 && args[0] == "docker" {
+		at = 1
+	}
+	if len(args) <= at {
+		return args
+	}
+	var tag []string
+	switch args[at] {
+	case "exec":
+		tag = []string{"-e", discoveryScanEnvVar + "=" + scanID}
+	case "run":
+		tag = []string{"--label", discoveryScanLabel + "=" + scanID, "-e", discoveryScanEnvVar + "=" + scanID}
+	default:
+		return args
+	}
+	out := make([]string, 0, len(args)+len(tag))
+	out = append(out, args[:at+1]...)
+	out = append(out, tag...)
+	return append(out, args[at+1:]...)
+}
+
+// The runner registry: which scans have a live runner goroutine in THIS process. Used to keep a
+// reaper going while a cancelled runner is still alive, and to refuse deleting a run that something
+// may still write for. Nothing persists it, and nothing needs to: after an API restart there are no
+// runners, and the startup sweep resolves rows left pending or running.
+//
+// REFERENCE COUNTED, because one scan id can have several live runners: RunCeWLScansForUrls starts one
+// ExecuteAndParseCeWLScan goroutine per URL under the same id. A plain set would be cleared by the
+// first of them to finish, and a delete would then be allowed while the others were still writing.
+type discoveryRunnerEntry struct {
+	live int
+	done chan struct{} // closed when the last runner for the id returns
+}
+
+var (
+	discoveryRunnersMu sync.Mutex
+	discoveryRunners   = map[string]*discoveryRunnerEntry{}
+)
+
+// trackDiscoveryRunner records a live runner for scanID and returns the function that clears it.
+// Every discovery runner calls it first: defer trackDiscoveryRunner(scanID)().
+func trackDiscoveryRunner(scanID string) func() {
+	discoveryRunnersMu.Lock()
+	e := discoveryRunners[scanID]
+	if e == nil {
+		e = &discoveryRunnerEntry{done: make(chan struct{})}
+		discoveryRunners[scanID] = e
+	}
+	e.live++
+	discoveryRunnersMu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			discoveryRunnersMu.Lock()
+			defer discoveryRunnersMu.Unlock()
+			e.live--
+			if e.live == 0 {
+				delete(discoveryRunners, scanID)
+				close(e.done)
+			}
+		})
+	}
+}
+
+func discoveryRunnerAlive(scanID string) bool {
+	discoveryRunnersMu.Lock()
+	defer discoveryRunnersMu.Unlock()
+	_, ok := discoveryRunners[scanID]
+	return ok
+}
+
+// discoveryRunnerDone returns the channel closed when the scan's last runner returns, or false if no
+// runner is alive.
+func discoveryRunnerDone(scanID string) (<-chan struct{}, bool) {
+	discoveryRunnersMu.Lock()
+	defer discoveryRunnersMu.Unlock()
+	e, ok := discoveryRunners[scanID]
+	if !ok {
+		return nil, false
+	}
+	return e.done, true
+}
+
+// discoveryScanCancelled reports whether the operator has cancelled this scan. Runners call it before
+// every spawn and every loop pass. Read from the row, not from memory, so a cancel that lands before
+// the runner goroutine has even registered is still seen.
+func discoveryScanCancelled(tool, scanID string) bool {
+	kind, ok := discoveryScanKinds[tool]
+	if !ok || scanID == "" {
+		return false
+	}
+	var cancelled bool
+	err := dbPool.QueryRow(context.Background(), fmt.Sprintf(
+		`SELECT status = 'cancelled' FROM %s WHERE scan_id = $1`, kind.table), scanID).Scan(&cancelled)
+	if err != nil {
+		return false
+	}
+	if cancelled {
+		log.Printf("[INFO] %s scan %s was cancelled; stopping before the next step", tool, scanID)
+	}
+	return cancelled
+}
+
 type discoveryScanRow struct {
 	status string
 	domain string
 }
 
 func loadDiscoveryScan(ctx context.Context, kind discoveryScanKind, scanID string) (discoveryScanRow, error) {
+	// cewl_scans has no domain column; the scope target's own domain stands in for it. The domain is
+	// only reported, never used to find a process.
 	domainExpr := "s.domain"
-	if kind.noDomainColumn {
+	if kind.table == "cewl_scans" {
 		domainExpr = "NULL"
 	}
 	q := fmt.Sprintf(`
@@ -170,7 +295,8 @@ func CancelDiscoveryScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The status first, so the runner's final write cannot land after the kill and overwrite it.
+	// The status first: the runner checks it before every spawn, and the guarded status writes stop
+	// the killed runner's 'error' from landing over it.
 	tag, err := dbPool.Exec(ctx, fmt.Sprintf(
 		`UPDATE %s SET status = 'cancelled', error = 'Cancelled by operator' WHERE scan_id = $1 AND status IN ('pending', 'running', 'processing')`,
 		kind.table), scanID)
@@ -179,7 +305,6 @@ func CancelDiscoveryScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if tag.RowsAffected() == 0 {
-		// It finished between the read and the update.
 		latest, _ := loadDiscoveryScan(ctx, kind, scanID)
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"tool": tool, "scan_id": scanID, "status": latest.status, "cancelled": false,
@@ -188,100 +313,128 @@ func CancelDiscoveryScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	killed, hasProcess, killErr := stopDiscoveryScanProcess(ctx, kind, scanID, row.domain)
-	resp := map[string]interface{}{
-		"tool": tool, "scan_id": scanID, "status": "cancelled", "cancelled": true, "killed_processes": killed,
-	}
-	switch {
-	case !hasProcess:
+	resp := map[string]interface{}{"tool": tool, "scan_id": scanID, "status": "cancelled", "cancelled": true}
+	if kind.registryKey == "" {
+		resp["killed_processes"] = 0
 		resp["message"] = fmt.Sprintf("Marked cancelled. %s runs in-process as an HTTP client and is not interrupted; "+
 			"its result is discarded when it arrives.", tool)
+		json.NewEncoder(w).Encode(resp)
+		return
+	}
+
+	killed, killErr := stopDiscoveryScanProcesses(ctx, kind, scanID)
+	alive := discoveryRunnerAlive(scanID)
+	if alive {
+		go reapDiscoveryScan(kind, scanID)
+	}
+	resp["killed_processes"] = killed
+	resp["runner_still_alive"] = alive
+	switch {
 	case killErr != nil:
 		resp["kill_error"] = killErr.Error()
 		resp["message"] = "Marked cancelled, but stopping the tool's process FAILED, so it may still be sending requests. " +
 			"Check the tool's container."
 		log.Printf("[WARN] Cancelled %s scan %s but could not stop its process: %v", tool, scanID, killErr)
-	case killed == 0:
-		resp["message"] = "Marked cancelled, but no running process matched this scan. It may have exited already, " +
-			"or its command line carries neither the scan id nor the domain. Check the tool's container if in doubt."
-	default:
+	case killed > 0:
 		resp["message"] = fmt.Sprintf("Marked cancelled and stopped %d process(es). Results it had not stored are discarded.", killed)
+	case alive:
+		resp["message"] = "Marked cancelled. No tagged process was running at this instant (the runner may be between " +
+			"commands or still pulling its image); it will not start another, and anything it does start is stopped."
+	default:
+		resp["message"] = "Marked cancelled. No runner or tagged process was found: it had already exited, or it was started " +
+			"by an older build that did not tag its processes."
 	}
-	log.Printf("[INFO] Cancelled %s scan %s (domain %q, processes stopped: %d)", tool, scanID, row.domain, killed)
+	log.Printf("[INFO] Cancelled %s scan %s (domain %q, processes stopped: %d, runner alive: %v)", tool, scanID, row.domain, killed, alive)
 	json.NewEncoder(w).Encode(resp)
 }
 
-// stopDiscoveryScanProcess stops the tool process working on one scan. Returns how many processes or
-// containers were stopped, and whether the tool has a process at all (false for ctl and sublist3r).
-//
-// Retried, like killFfufForRun, because a cancel can arrive in the gap between the runner inserting
-// the row and spawning the command, where one attempt finds nothing.
-func stopDiscoveryScanProcess(ctx context.Context, kind discoveryScanKind, scanID, domain string) (int, bool, error) {
-	if kind.registryKey == "" {
-		return 0, false, nil
-	}
-	reg, ok := WildcardToolByKey(kind.registryKey)
-	if !ok {
-		return 0, true, fmt.Errorf("the wildcard registry has no %q entry, so where the tool runs is unknown", kind.registryKey)
-	}
+// stopDiscoveryScanProcesses stops every process or container tagged with scanID, retrying briefly
+// because a cancel can land between the runner inserting the row and spawning its command.
+func stopDiscoveryScanProcesses(ctx context.Context, kind discoveryScanKind, scanID string) (int, error) {
+	total := 0
 	for attempt := 0; attempt < 4; attempt++ {
 		if attempt > 0 {
 			time.Sleep(500 * time.Millisecond)
 		}
-		var n int
-		var err error
-		switch {
-		case reg.Container != "":
-			// The scan id first: httpx, shuffledns and cewl put it in their temp paths, so it names this
-			// scan and nothing else. The domain is the fallback for tools whose argv carries only the
-			// domain (subfinder, assetfinder, gospider, subdomainizer); it can also match a concurrent
-			// scan of the same domain by the same tool, which is why it is only tried second.
-			n, err = killMatchingInContainer(ctx, reg.Container, scanID)
-			if err == nil && n == 0 && domain != "" {
-				n, err = killMatchingInContainer(ctx, reg.Container, domain)
-			}
-		case reg.Image != "":
-			if domain == "" {
-				return 0, true, errors.New("no domain is recorded for this scan, so its ephemeral container cannot be identified")
-			}
-			n, err = removeEphemeralContainers(ctx, reg.Image, domain)
-		default:
-			return 0, true, fmt.Errorf("registry entry %q names neither a container nor an image", kind.registryKey)
-		}
+		n, err := stopTaggedOnce(ctx, kind, scanID)
 		if err != nil {
-			return 0, true, err
+			return total, err
 		}
-		if n > 0 {
-			return n, true, nil
+		total += n
+		if total > 0 {
+			return total, nil
 		}
 	}
-	return 0, true, nil
+	return total, nil
 }
 
-// discoveryKillScript TERMs every process in the container whose argv contains $1, skipping its own
-// shell (whose argv contains $1 too), and prints how many it signalled.
+// reapDiscoveryScan keeps stopping tagged processes while the cancelled scan's runner is alive, so a
+// command the runner starts after the cancel (the next URL of a loop, an image pull that finishes
+// late) does not run to completion. Bounded, so a runner wedged forever cannot pin a goroutine forever.
+func reapDiscoveryScan(kind discoveryScanKind, scanID string) {
+	done, ok := discoveryRunnerDone(scanID)
+	if !ok {
+		return
+	}
+	deadline := time.After(30 * time.Minute)
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-deadline:
+			log.Printf("[WARN] Stopped reaping cancelled scan %s after 30 minutes; its runner is still alive", scanID)
+			return
+		case <-tick.C:
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			if n, err := stopTaggedOnce(ctx, kind, scanID); err != nil {
+				log.Printf("[WARN] Reaping cancelled scan %s: %v", scanID, err)
+			} else if n > 0 {
+				log.Printf("[INFO] Reaped %d process(es) started after scan %s was cancelled", n, scanID)
+			}
+			cancel()
+		}
+	}
+}
+
+func stopTaggedOnce(ctx context.Context, kind discoveryScanKind, scanID string) (int, error) {
+	reg, ok := WildcardToolByKey(kind.registryKey)
+	if !ok {
+		return 0, fmt.Errorf("the wildcard registry has no %q entry, so where the tool runs is unknown", kind.registryKey)
+	}
+	switch {
+	case reg.Container != "":
+		return killTaggedInContainer(ctx, reg.Container, scanID)
+	case reg.Image != "":
+		return removeLabelledContainers(ctx, scanID)
+	}
+	return 0, fmt.Errorf("registry entry %q names neither a container nor an image", kind.registryKey)
+}
+
+// discoveryKillScript TERMs every process in the container whose environment holds exactly the entry
+// $1 (ARS0N_SCAN_ID=<id>), and prints how many it signalled.
 //
 // /proc is walked by hand because the cewl and subdomainizer images ship neither pkill nor ps
-// (killX8InContainer has the same constraint). /proc/<pid>/cmdline separates arguments with NULs, so
-// grep -F can only match within one argument and a marker can never straddle two. Each grep runs as
-// a new process for an earlier pid, so the loop never reaches a grep that is still alive.
+// (killX8InContainer has the same constraint). environ separates entries with NULs; tr turns them into
+// lines so grep -x can demand a whole-entry match, which a scan id that is a prefix of another cannot
+// satisfy. The script's own docker exec carries no ARS0N_SCAN_ID, so neither it nor its children can
+// match, and two cancels running at once cannot stop each other.
 const discoveryKillScript = `n=0
 for p in /proc/[0-9]*; do
   pid=${p##*/}
   [ "$pid" = "$$" ] && continue
-  if grep -Fqa -- "$1" "$p/cmdline" 2>/dev/null; then
+  if tr '\0' '\n' < "$p/environ" 2>/dev/null | grep -Fxq -- "$1"; then
     kill -TERM "$pid" 2>/dev/null && n=$((n+1))
   fi
 done
 echo "$n"`
 
-func killMatchingInContainer(ctx context.Context, container, marker string) (int, error) {
-	if strings.TrimSpace(marker) == "" {
-		return 0, nil
-	}
+func killTaggedInContainer(ctx context.Context, container, scanID string) (int, error) {
 	kctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(kctx, "docker", "exec", container, "sh", "-c", discoveryKillScript, "_", marker).Output()
+	out, err := exec.CommandContext(kctx, "docker", "exec", container,
+		"sh", "-c", discoveryKillScript, "_", discoveryScanEnvVar+"="+scanID).Output()
 	if err != nil {
 		return 0, fmt.Errorf("docker exec %s: %w", container, err)
 	}
@@ -296,18 +449,18 @@ func parseKillCount(out string) (int, error) {
 	return n, nil
 }
 
-// removeEphemeralContainers removes running containers of image whose command line contains marker.
-// amass and gau run as `docker run --rm` with no --name, so the image and the domain in the command
-// are what identify them. Removing the container makes the runner's blocked `docker run` return.
-func removeEphemeralContainers(ctx context.Context, image, marker string) (int, error) {
+// removeLabelledContainers removes the running containers labelled with this scan id. Only a runner
+// that tagged its `docker run` can carry the label, so nothing else on the host can match. Removing
+// the container makes the runner's blocked `docker run` return.
+func removeLabelledContainers(ctx context.Context, scanID string) (int, error) {
 	kctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(kctx, "docker", "ps", "--no-trunc", "--format", "{{.ID}}\t{{.Image}}\t{{.Command}}").Output()
+	out, err := exec.CommandContext(kctx, "docker", "ps", "-q", "--filter", "label="+discoveryScanLabel+"="+scanID).Output()
 	if err != nil {
 		return 0, fmt.Errorf("docker ps: %w", err)
 	}
 	removed := 0
-	for _, id := range matchEphemeralContainers(string(out), image, marker) {
+	for _, id := range strings.Fields(string(out)) {
 		if err := exec.CommandContext(kctx, "docker", "rm", "-f", id).Run(); err != nil {
 			return removed, fmt.Errorf("docker rm -f %s: %w", id, err)
 		}
@@ -316,40 +469,9 @@ func removeEphemeralContainers(ctx context.Context, image, marker string) (int, 
 	return removed, nil
 }
 
-// matchEphemeralContainers picks container ids out of `docker ps --format "{{.ID}}\t{{.Image}}\t{{.Command}}"`
-// output: same image repository, and marker in the command.
-func matchEphemeralContainers(psOutput, image, marker string) []string {
-	want := imageRepository(image)
-	var ids []string
-	for _, line := range strings.Split(psOutput, "\n") {
-		parts := strings.SplitN(strings.TrimSpace(line), "\t", 3)
-		if len(parts) != 3 {
-			continue
-		}
-		if imageRepository(parts[1]) == want && strings.Contains(parts[2], marker) {
-			ids = append(ids, parts[0])
-		}
-	}
-	return ids
-}
-
-// imageRepository strips the tag and digest from an image reference, so the reference the runner
-// starts with and the one docker ps prints compare equal:
-// "caffix/amass:v4.2.0@sha256:..." and "caffix/amass:v4.2.0" both become "caffix/amass". A colon
-// before the last slash is a registry port, not a tag, and is kept.
-func imageRepository(ref string) string {
-	if i := strings.Index(ref, "@"); i >= 0 {
-		ref = ref[:i]
-	}
-	if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
-		ref = ref[:i]
-	}
-	return ref
-}
-
 // DeleteDiscoveryScan handles DELETE /scans/{tool}/{scan_id}: removes one finished run and its stored
-// output, so the next subdomain merge cannot pick it up. A run still in flight is refused; cancel it
-// first, or its runner would write a result into a row that no longer exists and look like it vanished.
+// output, so the next subdomain merge cannot pick it up. Refused while the run is in flight, and while
+// its runner is still alive after a cancel, because the runner could still write rows for this id.
 func DeleteDiscoveryScan(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	tool, scanID, kind, ok := discoveryScanFromRequest(w, r)
@@ -373,6 +495,11 @@ func DeleteDiscoveryScan(w http.ResponseWriter, r *http.Request) {
 			tool, row.status, tool, scanID))
 		return
 	}
+	if discoveryRunnerAlive(scanID) {
+		writeJSONError(w, http.StatusConflict, "runner_alive",
+			"This scan's runner is still shutting down and could still write rows for it. Retry in a few seconds.")
+		return
+	}
 
 	tx, err := dbPool.Begin(ctx)
 	if err != nil {
@@ -390,7 +517,6 @@ func DeleteDiscoveryScan(w http.ResponseWriter, r *http.Request) {
 		}
 		childRows += tag.RowsAffected()
 	}
-	// The running check again, inside the transaction, in case a cancel was undone or a row was reused.
 	tag, err := tx.Exec(ctx, fmt.Sprintf(
 		`DELETE FROM %s WHERE scan_id = $1 AND status NOT IN ('pending', 'running', 'processing')`, kind.table), scanID)
 	if err != nil {

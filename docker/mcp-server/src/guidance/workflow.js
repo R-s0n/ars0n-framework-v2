@@ -172,8 +172,9 @@ module.exports = {
     tool: 'Stops a running scan. Without tool it cancels a METADATA scan cooperatively; with a Wildcard ' +
       'discovery tool it marks the row cancelled and kills the process where it runs.',
     lies: [
-      'killed_processes 0 means nothing was signalled: the tool may have exited, or may still be running ' +
-        'under a command line that carries neither the scan id nor the domain. Read the message.',
+      'killed_processes 0 is not a failed cancel when runner_still_alive is true: the runner was between ' +
+        'commands, will not start another, and anything it does start is reaped. Read the message.',
+      'Only runs started by a build that tags its processes (ARS0N_SCAN_ID / ars0n.scan_id) can be stopped.',
       'ctl and sublist3r run in-process and are not interrupted; only their late result is discarded.',
     ],
     next: 'check_scan_status, then delete_scan',

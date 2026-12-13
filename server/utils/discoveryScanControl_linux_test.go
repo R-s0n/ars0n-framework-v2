@@ -3,6 +3,7 @@
 package utils
 
 import (
+	"os"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -14,14 +15,18 @@ import (
 // only on Linux, and a runtime skip would be one more unmeasured call site for the skip pin in
 // triageNotMeasured_test.go. CI and every tool container are Linux, so this always runs there.
 
-// The kill script, run for real: it must stop a process whose argv carries the marker, leave one
-// that does not, and not kill its own shell before it has counted.
-func TestDiscoveryKillScriptStopsOnlyTheMarkedProcess(t *testing.T) {
-	marker := "discovery-kill-test-" + time.Now().Format("150405.000000000")
-	// "sleep 60; :" rather than "sleep 60": a single command can be exec'd in place of the shell,
-	// which would drop the marker (the shell's $0) from the process's argv and test nothing.
-	target := exec.Command("sh", "-c", "sleep 60; :", marker)
-	bystander := exec.Command("sh", "-c", "sleep 60; :", "unrelated-"+marker[:9])
+// The kill script, run for real. It must stop every process carrying exactly ARS0N_SCAN_ID=<id>,
+// including a child that inherited it (massdns under shuffledns), and must leave alone a process
+// whose scan id merely STARTS with that id, which is what a substring match would have killed.
+func TestDiscoveryKillScriptStopsOnlyTheTaggedProcesses(t *testing.T) {
+	id := "kill-test-" + time.Now().Format("150405.000000000")
+
+	// A shell with a child: both carry the variable, because the environment is inherited.
+	target := exec.Command("sh", "-c", "sleep 60 & wait")
+	target.Env = append(os.Environ(), discoveryScanEnvVar+"="+id)
+	// The bystander's id has the target's id as a prefix.
+	bystander := exec.Command("sleep", "60")
+	bystander.Env = append(os.Environ(), discoveryScanEnvVar+"="+id+"0")
 	for _, c := range []*exec.Cmd{target, bystander} {
 		if err := c.Start(); err != nil {
 			t.Fatal(err)
@@ -29,13 +34,15 @@ func TestDiscoveryKillScriptStopsOnlyTheMarkedProcess(t *testing.T) {
 	}
 	defer bystander.Process.Kill()
 	defer target.Process.Kill()
+	time.Sleep(300 * time.Millisecond) // let the target's shell start its child
 
-	out, err := exec.Command("sh", "-c", discoveryKillScript, "_", marker).Output()
+	out, err := exec.Command("sh", "-c", discoveryKillScript, "_", discoveryScanEnvVar+"="+id).Output()
 	if err != nil {
 		t.Fatalf("kill script failed: %v", err)
 	}
-	if n, err := parseKillCount(string(out)); err != nil || n != 1 {
-		t.Fatalf("kill script reported %q, want exactly 1 process stopped", strings.TrimSpace(string(out)))
+	if n, err := parseKillCount(string(out)); err != nil || n != 2 {
+		t.Fatalf("kill script reported %q, want exactly 2 processes stopped (the shell and its child)",
+			strings.TrimSpace(string(out)))
 	}
 
 	done := make(chan error, 1)
@@ -43,10 +50,10 @@ func TestDiscoveryKillScriptStopsOnlyTheMarkedProcess(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("the marked process was still running 5s after the kill script reported it stopped")
+		t.Fatal("the tagged process was still running 5s after the kill script reported it stopped")
 	}
 	// Signal 0 delivers nothing and fails only if the process is gone.
 	if err := bystander.Process.Signal(syscall.Signal(0)); err != nil {
-		t.Fatalf("the unmarked process was stopped too: %v", err)
+		t.Fatalf("a process whose scan id only starts with the target's was stopped too: %v", err)
 	}
 }

@@ -595,6 +595,7 @@ func RunAmassScan(w http.ResponseWriter, r *http.Request) {
 }
 
 func ExecuteAndParseAmassScan(scanID, domain string) {
+	defer trackDiscoveryRunner(scanID)()
 	log.Printf("[INFO] Starting Amass scan for domain %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
 
@@ -618,8 +619,12 @@ func ExecuteAndParseAmassScan(scanID, domain string) {
 		log.Printf("[WARN] Amass Wildcard configuration for scope target %s: %s", scopeTargetID, note)
 	}
 
-	cmd := exec.Command("docker", args...)
+	// Labelled with the scan id so a cancel can find this run's ephemeral container and nothing else.
+	cmd := exec.Command("docker", tagDiscoveryDockerArgs(args, scanID)...)
 
+	if discoveryScanCancelled("amass", scanID) {
+		return
+	}
 	log.Printf("[INFO] Executing command: %s", cmd.String())
 
 	var stdout, stderr bytes.Buffer
@@ -640,6 +645,10 @@ func ExecuteAndParseAmassScan(scanID, domain string) {
 	log.Printf("[INFO] Amass scan completed in %s for domain %s", execTime, domain)
 	log.Printf("[DEBUG] Raw output length: %d bytes", len(result))
 
+	// Cancelled while amass ran: store nothing, or its child rows outlive the cancelled run.
+	if discoveryScanCancelled("amass", scanID) {
+		return
+	}
 	if result != "" {
 		log.Printf("[INFO] Starting to parse results for scan %s", scanID)
 		ParseAndStoreResults(scanID, domain, result)

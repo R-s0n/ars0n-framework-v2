@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Every tool MCP run_scan can start as a Wildcard discovery scan must be cancellable and deletable,
@@ -91,34 +92,6 @@ func TestDiscoveryScanRunning(t *testing.T) {
 	}
 }
 
-func TestImageRepository(t *testing.T) {
-	for in, want := range map[string]string{
-		"caffix/amass:v4.2.0@sha256:b11100806a4fd31990103a92d296cd5b7dd5442502e3cf51aceeeaa397305d08": "caffix/amass",
-		"caffix/amass:v4.2.0": "caffix/amass",
-		"sxcurity/gau@sha256:e5ad95a6fce296e671b83039d84fc0629afd320cc05ac91972ce83b4ac18b862": "sxcurity/gau",
-		"sxcurity/gau":                    "sxcurity/gau",
-		"registry.local:5000/team/tool:1": "registry.local:5000/team/tool",
-	} {
-		if got := imageRepository(in); got != want {
-			t.Errorf("imageRepository(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
-func TestMatchEphemeralContainers(t *testing.T) {
-	ps := strings.Join([]string{
-		"aaa\tsxcurity/gau@sha256:e5ad95a6fce296e671b83039d84fc0629afd320cc05ac91972ce83b4ac18b862\t\"/usr/local/bin/gau bestbuy.com --providers wayback\"",
-		"bbb\tsxcurity/gau@sha256:e5ad95a6fce296e671b83039d84fc0629afd320cc05ac91972ce83b4ac18b862\t\"/usr/local/bin/gau example.org --providers wayback\"",
-		"ccc\tcaffix/amass:v4.2.0\t\"/bin/amass enum -d bestbuy.com\"",
-		"",
-	}, "\n")
-	got := matchEphemeralContainers(ps,
-		"sxcurity/gau@sha256:e5ad95a6fce296e671b83039d84fc0629afd320cc05ac91972ce83b4ac18b862", "bestbuy.com")
-	if len(got) != 1 || got[0] != "aaa" {
-		t.Fatalf("matched %v, want [aaa]: only the gau container for this domain", got)
-	}
-}
-
 func TestParseKillCount(t *testing.T) {
 	if n, err := parseKillCount("3\n"); err != nil || n != 3 {
 		t.Errorf("parseKillCount(\"3\\n\") = %d, %v", n, err)
@@ -157,5 +130,139 @@ func TestConsolidationReadsSublist3rSuccess(t *testing.T) {
 	}
 	if !strings.Contains(string(runner), `UpdateSublist3rScanStatus(scanID, "success"`) {
 		t.Fatal("the sublist3r runner no longer writes 'success'; update ConsolidateSubdomains to match")
+	}
+}
+
+func TestTagDiscoveryDockerArgs(t *testing.T) {
+	const id = "11111111-2222-3333-4444-555555555555"
+	cases := []struct {
+		in, want []string
+	}{
+		// "docker" first, as most runners build it.
+		{[]string{"docker", "exec", "c1", "httpx", "-l", "x"},
+			[]string{"docker", "exec", "-e", "ARS0N_SCAN_ID=" + id, "c1", "httpx", "-l", "x"}},
+		// The subcommand first, as the amass and subfinder builders return it for exec.Command("docker", args...).
+		{[]string{"exec", "c1", "subfinder", "-d", "a.com"},
+			[]string{"exec", "-e", "ARS0N_SCAN_ID=" + id, "c1", "subfinder", "-d", "a.com"}},
+		{[]string{"docker", "run", "--rm", "img", "gau", "a.com"},
+			[]string{"docker", "run", "--label", "ars0n.scan_id=" + id, "-e", "ARS0N_SCAN_ID=" + id, "--rm", "img", "gau", "a.com"}},
+		{[]string{"run", "--rm", "img"},
+			[]string{"run", "--label", "ars0n.scan_id=" + id, "-e", "ARS0N_SCAN_ID=" + id, "--rm", "img"}},
+		// Anything else is left alone rather than mangled.
+		{[]string{"docker", "cp", "a", "b"}, []string{"docker", "cp", "a", "b"}},
+		{[]string{"docker"}, []string{"docker"}},
+		{nil, nil},
+	}
+	for _, c := range cases {
+		got := tagDiscoveryDockerArgs(c.in, id)
+		if strings.Join(got, " ") != strings.Join(c.want, " ") {
+			t.Errorf("tagDiscoveryDockerArgs(%q)\n got %q\nwant %q", c.in, got, c.want)
+		}
+	}
+	in := []string{"docker", "exec", "c1", "httpx"}
+	if got := tagDiscoveryDockerArgs(in, ""); strings.Join(got, " ") != strings.Join(in, " ") {
+		t.Errorf("an empty scan id must leave the command unchanged, got %q", got)
+	}
+	if strings.Join(in, " ") != "docker exec c1 httpx" {
+		t.Errorf("tagDiscoveryDockerArgs modified its input slice: %q", in)
+	}
+}
+
+// RunCeWLScansForUrls starts one runner per URL under the SAME scan id. The first to finish must not
+// clear the registry while the others are alive, or a delete would be let through mid-run.
+func TestDiscoveryRunnersAreReferenceCounted(t *testing.T) {
+	const id = "refcount-test-scan"
+	first := trackDiscoveryRunner(id)
+	second := trackDiscoveryRunner(id)
+	done, ok := discoveryRunnerDone(id)
+	if !ok || !discoveryRunnerAlive(id) {
+		t.Fatal("a tracked runner must read as alive")
+	}
+	first()
+	first() // a second call of the same release must not count twice
+	if !discoveryRunnerAlive(id) {
+		t.Fatal("the scan read as finished while one of its two runners was still alive")
+	}
+	select {
+	case <-done:
+		t.Fatal("done closed while a runner was still alive")
+	default:
+	}
+	second()
+	if discoveryRunnerAlive(id) {
+		t.Fatal("the scan still reads as alive after its last runner returned")
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("done was not closed when the last runner returned")
+	}
+}
+
+// Every runner must register itself, tag the commands it spawns, and check for a cancel before it
+// spawns; the loop runners must check on every pass. A runner that skips one of these is a scan a
+// cancel cannot stop, which is the failure this file exists to end, so the source is checked.
+func TestEveryDiscoveryRunnerRegistersTagsAndChecks(t *testing.T) {
+	type runner struct {
+		file, fn, tool string
+		spawns         bool // runs a docker command (ctl and sublist3r run in-process)
+	}
+	runners := []runner{
+		{"amassUtils.go", "ExecuteAndParseAmassScan", "amass", true},
+		{"subdomainScrapingUtils.go", "ExecuteAndParseSublist3rScan", "sublist3r", false},
+		{"subdomainScrapingUtils.go", "ExecuteAndParseAssetfinderScan", "assetfinder", true},
+		{"subdomainScrapingUtils.go", "ExecuteAndParseGauScan", "gau", true},
+		{"subdomainScrapingUtils.go", "ExecuteAndParseCTLScan", "ctl", false},
+		{"subdomainScrapingUtils.go", "ExecuteAndParseSubfinderScan", "subfinder", true},
+		{"liveWebServers.go", "ExecuteAndParseHttpxScan", "httpx", true},
+		{"bruteForceUtils.go", "ExecuteAndParseShuffleDNSScan", "shuffledns", true},
+		{"bruteForceUtils.go", "ExecuteAndParseShuffleDNSWithWordlist", "shuffledns", true},
+		{"bruteForceUtils.go", "ExecuteAndParseCeWLScan", "cewl", true},
+		{"javaScriptLinkDiscovery.go", "executeAndParseGoSpiderScan", "gospider", true},
+		{"javaScriptLinkDiscovery.go", "executeAndParseSubdomainizerScan", "subdomainizer", true},
+	}
+	for _, r := range runners {
+		src, err := os.ReadFile(r.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.ReplaceAll(string(src), "\r\n", "\n")
+		start := strings.Index(text, "\nfunc "+r.fn+"(")
+		if start < 0 {
+			t.Errorf("%s: %s not found", r.file, r.fn)
+			continue
+		}
+		end := strings.Index(text[start+1:], "\nfunc ")
+		body := text[start:]
+		if end >= 0 {
+			body = text[start : start+1+end]
+		}
+		if !strings.Contains(body, "defer trackDiscoveryRunner(scanID)()") {
+			t.Errorf("%s does not register itself with trackDiscoveryRunner", r.fn)
+		}
+		if !r.spawns {
+			continue
+		}
+		if !strings.Contains(body, "tagDiscoveryDockerArgs(") {
+			t.Errorf("%s spawns a docker command without tagging it with the scan id", r.fn)
+		}
+		if !strings.Contains(body, `discoveryScanCancelled("`+r.tool+`", scanID)`) {
+			t.Errorf("%s never checks discoveryScanCancelled(%q, scanID) before spawning", r.fn, r.tool)
+		}
+	}
+
+	// The CeWL chain's brute force is a separate scan with its own id.
+	src, err := os.ReadFile("bruteForceUtils.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"defer trackDiscoveryRunner(shuffleDNSScanID)()",
+		"tagDiscoveryDockerArgs(shuffleArgv, shuffleDNSScanID)",
+		`discoveryScanCancelled("shufflednscustom", shuffleDNSScanID)`,
+	} {
+		if !strings.Contains(string(src), want) {
+			t.Errorf("the CeWL-fed ShuffleDNS run is missing %s", want)
+		}
 	}
 }
