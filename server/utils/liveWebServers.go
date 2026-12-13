@@ -195,6 +195,7 @@ var defaultHttpxPorts = []int{443}
 
 // ExecuteAndParseHttpxScan runs the httpx scan and processes its results
 func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig) {
+	defer trackDiscoveryRunner(scanID)()
 	log.Printf("[INFO] Starting httpx scan for domain %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
 
@@ -543,7 +544,11 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 	}
 
 	dockerCmd = append(dockerCmd, "-o", filepath.Join("/tmp", fmt.Sprintf("httpx-%s", scanID), "httpx-output.json"))
+	dockerCmd = tagDiscoveryDockerArgs(dockerCmd, scanID)
 
+	if discoveryScanCancelled("httpx", scanID) {
+		return
+	}
 	cmd := exec.Command(dockerCmd[0], dockerCmd[1:]...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

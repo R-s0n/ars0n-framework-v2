@@ -164,6 +164,7 @@ func RunSublist3rScan(w http.ResponseWriter, r *http.Request) {
 // the CTL scan already covers crt.sh + certspotter. Each source is best-effort: one failing (e.g. a
 // rate-limit) doesn't fail the scan as long as another returns data.
 func ExecuteAndParseSublist3rScan(scanID, domain string) {
+	defer trackDiscoveryRunner(scanID)()
 	log.Printf("[PASSIVE-OSINT] Starting passive subdomain enumeration for %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
 
@@ -568,17 +569,21 @@ func RunAssetfinderScan(w http.ResponseWriter, r *http.Request) {
 }
 
 func ExecuteAndParseAssetfinderScan(scanID, domain string) {
+	defer trackDiscoveryRunner(scanID)()
 	log.Printf("[INFO] Starting Assetfinder scan for domain %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
 
-	cmd := exec.Command(
-		"docker", "exec",
+	cmd := exec.Command("docker", tagDiscoveryDockerArgs([]string{
+		"exec",
 		"ars0n-framework-v2-assetfinder-1",
 		"assetfinder",
 		"--subs-only",
 		domain,
-	)
+	}, scanID)...)
 
+	if discoveryScanCancelled("assetfinder", scanID) {
+		return
+	}
 	log.Printf("[INFO] Executing command: %s", cmd.String())
 
 	var stdout, stderr bytes.Buffer
@@ -784,6 +789,7 @@ func RunGauScan(w http.ResponseWriter, r *http.Request) {
 }
 
 func ExecuteAndParseGauScan(scanID, domain string) {
+	defer trackDiscoveryRunner(scanID)()
 	log.Printf("[INFO] Starting GAU scan for domain %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
 
@@ -832,7 +838,12 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 	for _, note := range configNotes {
 		log.Printf("[WARN] [GAU config] %s", note)
 	}
+	// Labelled with the scan id so a cancel can find this run's ephemeral container and nothing else.
+	dockerCmd = tagDiscoveryDockerArgs(dockerCmd, scanID)
 
+	if discoveryScanCancelled("gau", scanID) {
+		return
+	}
 	// Note: GAU does not support custom headers or user agent
 	cmd := exec.Command(dockerCmd[0], dockerCmd[1:]...)
 
@@ -890,6 +901,13 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 		for _, note := range retryNotes {
 			log.Printf("[WARN] [GAU config] retry attempt: %s", note)
 			configNotes = append(configNotes, "retry attempt: "+note)
+		}
+		dockerCmd = tagDiscoveryDockerArgs(dockerCmd, scanID)
+
+		// An empty first attempt is also what a cancelled one looks like if its container was removed
+		// after it exited cleanly; do not start a second archive sweep for a scan nobody wants.
+		if discoveryScanCancelled("gau", scanID) {
+			return
 		}
 
 		log.Printf("[INFO] No results from first attempt, trying second attempt with command: %s", strings.Join(dockerCmd, " "))
@@ -1176,6 +1194,7 @@ func RunCTLScan(w http.ResponseWriter, r *http.Request) {
 }
 
 func ExecuteAndParseCTLScan(scanID, domain string) {
+	defer trackDiscoveryRunner(scanID)()
 	log.Printf("[INFO] Starting CTL scan execution for domain %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
 
@@ -1610,6 +1629,7 @@ func RunSubfinderScan(w http.ResponseWriter, r *http.Request) {
 }
 
 func ExecuteAndParseSubfinderScan(scanID, domain string) {
+	defer trackDiscoveryRunner(scanID)()
 	log.Printf("[INFO] Starting Subfinder scan for domain %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
 
@@ -1628,8 +1648,11 @@ func ExecuteAndParseSubfinderScan(scanID, domain string) {
 		log.Printf("[WARN] Subfinder Wildcard configuration for scope target %s: %s", scopeTargetID, note)
 	}
 
-	cmd := exec.Command("docker", args...)
+	cmd := exec.Command("docker", tagDiscoveryDockerArgs(args, scanID)...)
 
+	if discoveryScanCancelled("subfinder", scanID) {
+		return
+	}
 	log.Printf("[INFO] Executing command: %s", cmd.String())
 
 	var stdout, stderr bytes.Buffer

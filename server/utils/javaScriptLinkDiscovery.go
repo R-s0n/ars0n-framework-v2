@@ -278,6 +278,7 @@ func wildcardSettingIsSet(settings map[string]any, key string) bool {
 }
 
 func executeAndParseGoSpiderScan(scanID, domain string) {
+	defer trackDiscoveryRunner(scanID)()
 	log.Printf("[INFO] Starting GoSpider scan for domain %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
 
@@ -330,6 +331,10 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 		if urlLine == "" {
 			continue
 		}
+		// One run per live host: a cancel must stop the loop, not only the run in flight.
+		if discoveryScanCancelled("gospider", scanID) {
+			return
+		}
 
 		var httpxResult struct {
 			URL string `json:"url"`
@@ -356,6 +361,7 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 			}
 			settingsRecorded = true
 		}
+		argv = tagDiscoveryDockerArgs(argv, scanID)
 		cmd := exec.Command(argv[0], argv[1:]...)
 
 		commands = append(commands, cmd.String())
@@ -848,6 +854,7 @@ func subdomainizerWildcardCollectedFiles(settings map[string]any) []struct{ labe
 }
 
 func executeAndParseSubdomainizerScan(scanID, domain string) {
+	defer trackDiscoveryRunner(scanID)()
 	log.Printf("[INFO] Starting Subdomainizer scan for domain %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
 
@@ -913,6 +920,10 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 		if urlLine == "" {
 			continue
 		}
+		// One run per live host: a cancel must stop the loop, not only the run in flight.
+		if discoveryScanCancelled("subdomainizer", scanID) {
+			return
+		}
 
 		var httpxResult struct {
 			URL string `json:"url"`
@@ -937,6 +948,7 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 			}
 			settingsRecorded = true
 		}
+		argv = tagDiscoveryDockerArgs(argv, scanID)
 		cmd := exec.Command(argv[0], argv[1:]...)
 
 		commands = append(commands, cmd.String())
