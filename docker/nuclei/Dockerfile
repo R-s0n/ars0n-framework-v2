@@ -138,9 +138,6 @@ RUN mkdir -p /tmp/nuclei-mounts && \
 # Set Chrome path for nuclei
 ENV CHROME_PATH=/usr/bin/google-chrome
 
-COPY entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
-
 WORKDIR /app
 
-ENTRYPOINT ["/entrypoint.sh"]
+ENTRYPOINT ["sleep", "infinity"]

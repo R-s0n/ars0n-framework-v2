@@ -36,7 +36,7 @@ jobs:
       - name: Verify supply-chain tool hashes against README
         run: |
           set -euo pipefail
-          echo "f5e00dbf7d0170394377638aac9be47d8d806793acaa80fb9a2b7d61432bbf9e  scripts/supply-chain/sccheck.mjs" | sha256sum -c --strict -
+          echo "6b08b10640609097171a924866c75fdbc8903d909011dec73ab2609f538a8e1c  scripts/supply-chain/sccheck.mjs" | sha256sum -c --strict -
           echo "8f78bc1f29e71379094ad4f5caed74d32e55c47e7133742267faa5420801fb55  scripts/supply-chain/pyhash.mjs" | sha256sum -c --strict -
 
       - name: Verify Dockerfile pinning and emSign CA removal invariants

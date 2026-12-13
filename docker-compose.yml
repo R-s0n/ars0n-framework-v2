@@ -61,23 +61,6 @@ services:
     networks:
       - ars0n-network
 
-  ai_service:
-    container_name: ars0n-framework-v2-ai-service-1
-    build: ./ai_service
-    # Loopback only. POST /question fetches any URL it is given with no auth (CORS *), and nothing on
-    # the host calls it. Its traffic to api goes over ars0n-network, which this binding does not affect.
-    ports:
-      - "127.0.0.1:8000:8000"
-    depends_on:
-      - api
-    environment:
-      API_URL: http://api:8443
-    restart: unless-stopped
-    networks:
-      - ars0n-network
-    profiles:
-      - ai
-
   db:
     container_name: ars0n-framework-v2-db-1
     # NEVER CHANGE THE MAJOR. This is the highest-consequence pin in the file.
@@ -815,7 +798,7 @@ services:
   # nothing here did not work, and its verdict on the real target is withheld rather than reported as
   # clean.
   #
-  # NOT opt-in behind a profile, unlike ai_service. A control that only runs when someone remembers to
+  # NOT opt-in behind a profile. A control that only runs when someone remembers to
   # enable it is not a control, and the failure mode of forgetting is silently going back to trusting
   # every clean result.
   #

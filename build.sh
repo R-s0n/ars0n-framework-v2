@@ -33,17 +33,13 @@ for svc in $(compose config --services); do
   max=3
   while true; do
     if [ "$attempt" -ge "$max" ]; then
-      # Final attempt. Attempts 1..N-1 reused the SAME build cache, and a plain retry against it
-      # cannot recover the failures that corrupt or wedge the cache itself: a bad BuildKit snapshot
-      # ("failed to prepare extraction snapshot ... parent snapshot does not exist"), a stuck solve
-      # ("Internal: context deadline exceeded"), or a half-exported image ("image ... already
-      # exists"). So on the last try we clear the build cache and compile this one service clean.
-      printf '>>> [%s] build attempt %d (clearing build cache, rebuilding --no-cache)\n' "$svc" "$attempt"
-      docker builder prune -f >/dev/null 2>&1 || true
+      # Final attempt: rebuild this single service with --no-cache without wiping the host's
+      # global Docker build cache (which affects unrelated projects).
+      printf '>>> [%s] build attempt %d (rebuilding --no-cache)\n' "$svc" "$attempt"
       if compose build --no-cache "$svc"; then
         break
       fi
-      echo "!!! [$svc] failed after $attempt attempts (including a pruned clean rebuild). See the error above." >&2
+      echo "!!! [$svc] failed after $attempt attempts (including --no-cache). See the error above." >&2
       echo "!!! If it mentions 'parent snapshot does not exist', the containerd image store is wedged:" >&2
       echo "!!! restart Docker Desktop, then re-run ./build.sh (built images are cached)." >&2
       exit 1

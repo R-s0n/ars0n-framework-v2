@@ -1,6 +1,7 @@
 $ErrorActionPreference = "Stop"
 
 $REPO_URL = "https://github.com/R-s0n/ars0n-framework-v2.git"
+$LATEST_RELEASE_URL = "https://github.com/R-s0n/ars0n-framework-v2/releases/latest"
 $API_URL = "https://api.github.com/repos/R-s0n/ars0n-framework-v2/releases/latest"
 
 function Write-Banner {
@@ -42,36 +43,53 @@ function Test-Prerequisites {
 }
 
 function Get-LatestVersion {
-    Write-Info "Fetching latest release version..."
-    try {
-        $response = Invoke-RestMethod -Uri $API_URL -Method Get -ErrorAction Stop
-        $script:LatestTag = $response.tag_name
-        Write-Info "Latest release: $script:LatestTag"
-    } catch {
-        Write-Warn "Could not fetch latest release tag from GitHub API. Falling back to main branch."
-        $script:LatestTag = "main"
-    }
-}
+    Write-Info "Checking latest release tag..."
+    $script:LatestTag = ""
 
-function Stop-Containers {
-    Write-Info "Stopping running containers..."
+    # Prefer the GitHub /releases/latest HTTP redirect so unauthenticated API rate limits do not fail updates.
     try {
-        $running = docker ps --filter "name=ars0n-framework" --format "{{.Names}}" 2>$null
-        if ($running) {
-            docker compose down 2>$null
-            if ($LASTEXITCODE -ne 0) {
-                docker-compose down 2>$null
+        $req = [System.Net.HttpWebRequest]::Create($LATEST_RELEASE_URL)
+        $req.AllowAutoRedirect = $false
+        $req.Timeout = 10000
+        $req.UserAgent = "ars0n-framework-v2-updater"
+        $resp = $req.GetResponse()
+        $location = $resp.Headers["Location"]
+        $resp.Close()
+        if ($location -and $location -match "/releases/tag/([^/?#]+)$") {
+            $script:LatestTag = $Matches[1]
+            Write-Info "Latest release (redirect): $script:LatestTag"
+            return
+        }
+    } catch [System.Net.WebException] {
+        if ($_.Exception.Response) {
+            $location = $_.Exception.Response.Headers["Location"]
+            $_.Exception.Response.Close()
+            if ($location -and $location -match "/releases/tag/([^/?#]+)$") {
+                $script:LatestTag = $Matches[1]
+                Write-Info "Latest release (redirect): $script:LatestTag"
+                return
             }
-            Write-Info "Containers stopped."
-        } else {
-            Write-Info "No running containers found."
         }
     } catch {
-        Write-Warn "Could not stop containers: $_"
+        # Fall through to GitHub API fallback below.
     }
+
+    try {
+        $response = Invoke-RestMethod -Uri $API_URL -Method Get -Headers @{ "User-Agent" = "ars0n-framework-v2-updater" } -ErrorAction Stop
+        if ($response.tag_name) {
+            $script:LatestTag = $response.tag_name
+            Write-Info "Latest release (API): $script:LatestTag"
+            return
+        }
+    } catch {
+        # Fall through to main branch.
+    }
+
+    Write-Warn "Could not determine a published release tag. Falling back to main branch."
+    $script:LatestTag = "main"
 }
 
-function Backup-CustomFiles {
+function Backup-StateAndDatabase {
     $timestamp = Get-Date -Format "yyyyMMddHHmmss"
     $script:BackupDir = ".ars0n-backup-$timestamp"
     New-Item -ItemType Directory -Path $script:BackupDir -Force | Out-Null
@@ -84,28 +102,62 @@ function Backup-CustomFiles {
         Copy-Item -Recurse "wordlists" "$script:BackupDir\wordlists"
     }
 
+    # Take a logical PostgreSQL backup BEFORE stopping containers so scan data can always be restored.
+    $dbRunning = docker ps --filter "name=^/ars0n-framework-v2-db-1$" --filter "status=running" --format "{{.Names}}" 2>$null
+    if ($dbRunning) {
+        $dumpPath = Join-Path $script:BackupDir "ars0n-pre-update.sql"
+        Write-Info "Backing up PostgreSQL database to $dumpPath..."
+        $prevPref = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        docker exec ars0n-framework-v2-db-1 pg_dump -U postgres -d ars0n > $dumpPath
+        $dumpExit = $LASTEXITCODE
+        $ErrorActionPreference = $prevPref
+        if ($dumpExit -ne 0) {
+            Write-Err "Database pg_dump failed (exit code $dumpExit). Aborting update before stopping containers."
+            exit 1
+        }
+        Write-Info "Database backup completed."
+    } else {
+        Write-Warn "Database container is not running; skipping pre-update pg_dump."
+    }
+
     Write-Info "Backup saved to $script:BackupDir"
+}
+
+function Stop-Containers {
+    Write-Info "Stopping running containers..."
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $running = docker ps --filter "name=ars0n-framework" --format "{{.Names}}" 2>$null
+    if ($running) {
+        docker compose down
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warn "docker compose down returned exit code $LASTEXITCODE."
+        } else {
+            Write-Info "Containers stopped."
+        }
+    } else {
+        Write-Info "No running containers found."
+    }
+    $ErrorActionPreference = $prevPref
 }
 
 function Update-ViaGit {
     if (Test-Path ".git") {
         Write-Info "Git repository detected. Updating via git..."
 
-        $script:OriginalBranch = git symbolic-ref --short HEAD 2>$null
-
         $currentRemote = git remote get-url origin 2>$null
         if (-not $currentRemote) {
             git remote add origin $REPO_URL
         }
 
-        $diffOutput = git diff --quiet 2>$null
-        $diffCachedOutput = git diff --cached --quiet 2>$null
-        $hasDiff = $LASTEXITCODE -ne 0
-
+        $prevPref = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
         git diff --quiet 2>$null
         $hasUnstaged = $LASTEXITCODE -ne 0
         git diff --cached --quiet 2>$null
         $hasStaged = $LASTEXITCODE -ne 0
+        $ErrorActionPreference = $prevPref
 
         if ($hasUnstaged -or $hasStaged) {
             Write-Warn "Local changes detected. Stashing them..."
@@ -120,7 +172,7 @@ function Update-ViaGit {
 
         if ($script:LatestTag -eq "main") {
             git checkout main
-            git pull origin main
+            git pull --ff-only origin main
         } else {
             git checkout $script:LatestTag
         }
@@ -143,26 +195,30 @@ function Update-ViaGit {
     Write-Info "Code updated to $script:LatestTag"
 }
 
-function Restore-GitBranch {
-    if ($script:OriginalBranch) {
-        Write-Info "Restoring original branch: $($script:OriginalBranch)"
-        git checkout $script:OriginalBranch 2>$null
-        if ($LASTEXITCODE -ne 0) {
-            Write-Warn "Could not restore branch '$($script:OriginalBranch)'. You may need to run: git checkout $($script:OriginalBranch)"
-        }
+function Assert-Postgres18Guard {
+    if (-not (Test-Path "docker-compose.yml")) {
+        Write-Err "docker-compose.yml not found after update."
+        exit 1
     }
+    $composeText = Get-Content -Raw "docker-compose.yml"
+    if ($composeText -notmatch "image:\s*postgres:18\.") {
+        Write-Err "Safety check failed: docker-compose.yml does not pin PostgreSQL 18. Refusing to start against existing PG18 volume without an explicit dump/restore migration."
+        exit 1
+    }
+    Write-Info "PostgreSQL 18 volume safety check passed."
 }
 
 function Rebuild-Containers {
-    Write-Info "Rebuilding and starting containers (this may take a while)..."
-
-    $composeV2 = docker compose version 2>$null
-    if ($LASTEXITCODE -eq 0) {
-        docker compose up --build -d
-    } else {
-        docker-compose up --build -d
+    Write-Info "Rebuilding and starting containers sequentially via build.ps1..."
+    if (-not (Test-Path ".\build.ps1")) {
+        Write-Err "build.ps1 not found. Cannot run sequential build."
+        exit 1
     }
-
+    & ".\build.ps1"
+    if ($LASTEXITCODE -ne 0) {
+        Write-Err "Sequential build via build.ps1 failed (exit code $LASTEXITCODE)."
+        exit 1
+    }
     Write-Info "Containers rebuilt and started."
 }
 
@@ -187,7 +243,7 @@ Get-LatestVersion
 
 Write-Host ""
 Write-Info "This will update your Ars0n Framework to version: $LatestTag"
-Write-Info "Your scan data and settings (stored in Docker volumes) will be preserved."
+Write-Info "Your scan data and settings (stored in Docker volumes) will be preserved, and a SQL backup will be saved first."
 Write-Host ""
 
 $confirm = Read-Host "Continue with update? (y/N)"
@@ -197,19 +253,19 @@ if ($confirm -ne "y" -and $confirm -ne "Y") {
 }
 
 Write-Host ""
+Backup-StateAndDatabase
 Stop-Containers
-Backup-CustomFiles
 Update-ViaGit
+Assert-Postgres18Guard
 Rebuild-Containers
-Restore-GitBranch
 Confirm-Update
 
 Write-Host ""
-Write-Host "+============================================+" -ForegroundColor Green
-Write-Host "|          Update Complete!                   |" -ForegroundColor Green
-Write-Host "+============================================+" -ForegroundColor Green
+Write-Host "  +============================================+" -ForegroundColor Green
+Write-Host "  |            Update Complete!                |" -ForegroundColor Green
+Write-Host "  +============================================+" -ForegroundColor Green
 Write-Host ""
 Write-Info "Version: $LatestTag"
 Write-Info "Access the framework at: http://localhost"
-Write-Info "If you customized docker-compose.yml, check $BackupDir for your backup."
+Write-Info "Backup saved in: $BackupDir"
 Write-Host ""
