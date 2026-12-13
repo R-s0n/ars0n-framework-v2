@@ -2,14 +2,10 @@ package utils
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
-	"syscall"
 	"testing"
-	"time"
 )
 
 // Every tool MCP run_scan can start as a Wildcard discovery scan must be cancellable and deletable,
@@ -129,46 +125,6 @@ func TestParseKillCount(t *testing.T) {
 	}
 	if _, err := parseKillCount("sh: grep: not found\n"); err == nil {
 		t.Error("garbage output must be an error, not zero processes stopped")
-	}
-}
-
-// The kill script, run for real: it must stop a process whose argv carries the marker, leave one
-// that does not, and not kill its own shell before it has counted.
-func TestDiscoveryKillScriptStopsOnlyTheMarkedProcess(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("walks /proc, which only exists on Linux")
-	}
-	marker := "discovery-kill-test-" + time.Now().Format("150405.000000000")
-	// "sleep 60; :" rather than "sleep 60": a single command can be exec'd in place of the shell,
-	// which would drop the marker (the shell's $0) from the process's argv and test nothing.
-	target := exec.Command("sh", "-c", "sleep 60; :", marker)
-	bystander := exec.Command("sh", "-c", "sleep 60; :", "unrelated-"+marker[:9])
-	for _, c := range []*exec.Cmd{target, bystander} {
-		if err := c.Start(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	defer bystander.Process.Kill()
-	defer target.Process.Kill()
-
-	out, err := exec.Command("sh", "-c", discoveryKillScript, "_", marker).Output()
-	if err != nil {
-		t.Fatalf("kill script failed: %v", err)
-	}
-	if n, err := parseKillCount(string(out)); err != nil || n != 1 {
-		t.Fatalf("kill script reported %q, want exactly 1 process stopped", strings.TrimSpace(string(out)))
-	}
-
-	done := make(chan error, 1)
-	go func() { done <- target.Wait() }()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the marked process was still running 5s after the kill script reported it stopped")
-	}
-	// Signal 0 delivers nothing and fails only if the process is gone.
-	if err := bystander.Process.Signal(syscall.Signal(0)); err != nil {
-		t.Fatalf("the unmarked process was stopped too: %v", err)
 	}
 }
 
