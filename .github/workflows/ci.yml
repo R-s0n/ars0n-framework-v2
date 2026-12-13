@@ -1,0 +1,151 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  go-server:
+    name: Go API (vet, build, test -race)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c # v6.1.0
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: Go vet and build
+        working-directory: server
+        run: |
+          go vet ./...
+          go build ./...
+      - name: Go unit tests with race detector
+        working-directory: server
+        env:
+          TRIAGE_ALLOW_UNMEASURED: "1"
+        run: go test -race -count=1 ./...
+
+  go-oracle:
+    name: Go Oracle (vet, build, test -race)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c # v6.1.0
+        with:
+          go-version-file: docker/oracle/go.mod
+      - name: Go vet, build, and test
+        working-directory: docker/oracle
+        run: |
+          go vet ./...
+          go build ./...
+          go test -race -count=1 ./...
+
+  client:
+    name: React Client (Vitest + Vite build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: Install dependencies (ignore scripts)
+        working-directory: client
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run Vitest suite
+        working-directory: client
+        run: npx vitest run
+      - name: Production Vite build
+        working-directory: client
+        run: npm run build
+
+  node-subsystems:
+    name: MCP Server, Session Keeper, and Chrome Extension Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: Install MCP server dependencies and run tests
+        working-directory: docker/mcp-server
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+      - name: Run Session Keeper unit tests
+        working-directory: docker/session-keeper
+        run: node --test keeperLib.test.mjs
+      - name: Run Chrome Extension unit tests
+        working-directory: extension
+        run: |
+          set -euo pipefail
+          node popup.test.mjs
+          node injected.test.mjs
+          node scoperules.test.mjs
+          node lib/scope.test.mjs
+          node lib/state.test.mjs
+          node lib/deepcapture.test.mjs
+          node lib/captureStages.test.mjs
+
+  python-waf-probe:
+    name: WAF Probe Python Unittest Suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run WAF Probe unittest discovery
+        working-directory: docker/waf-probe
+        run: python3 -m unittest discover -s probe_tests -v
+
+  config-and-generators:
+    name: Config, Generators, Compose, and Nginx Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: Verify generated attack catalog and knowledge index are up to date
+        run: |
+          set -euo pipefail
+          node scripts/gen-attack-catalog.mjs --check
+          node scripts/gen-knowledge-index.mjs --check
+      - name: Verify docker-compose.yml syntax and PostgreSQL 18 pin
+        run: |
+          set -euo pipefail
+          docker compose config --quiet
+          grep -Eq 'image:[[:space:]]*postgres:18\.' docker-compose.yml
+      - name: Validate nginx/nginx.conf against pinned nginx image
+        run: |
+          docker run --rm \
+            -v "$PWD/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
+            nginx:1.31.9-alpine3.24-slim@sha256:5bfced78d24d644270bedb0a9968697042e38d5c03fb6354603df025279c1cbe \
+            nginx -t
