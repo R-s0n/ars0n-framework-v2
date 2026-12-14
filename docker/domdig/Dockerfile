@@ -7,7 +7,7 @@
 # the release that fixes CVE-2026-111497 (Brotli out-of-bounds write) and three other HIGH issues,
 # none of which has a fix on an older 24.x. Trixie because its security archive ships a current,
 # signed chromium on both amd64 and arm64.
-FROM node:24.22.2-trixie-slim@sha256:0820eaa85e07d0490446dd01d14707e17e6108a36988cf374899cd057eb3812d
+FROM node:24.22.3-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4
 
 # THE BROWSER IS DEBIAN'S, AND PUPPETEER IS TOLD SO EXPLICITLY.
 #
