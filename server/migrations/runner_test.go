@@ -182,6 +182,37 @@ func TestMigration0004CreatesByteaScreenshotTableAndBackfill(t *testing.T) {
 	}
 }
 
+func TestMigration0005CreatesAuthRBACTables(t *testing.T) {
+	list, err := Load()
+	if err != nil {
+		t.Fatalf("Load() failed: %v", err)
+	}
+	if len(list) < 5 {
+		t.Fatalf("expected at least 5 migrations, got %d", len(list))
+	}
+	m5 := list[4]
+	if m5.Version != 5 || m5.Name != "auth_rbac_and_secrets" {
+		t.Fatalf("fifth migration = %04d_%s, want 0005_auth_rbac_and_secrets", m5.Version, m5.Name)
+	}
+	for _, want := range []string{
+		"CREATE TABLE IF NOT EXISTS users",
+		"CREATE TABLE IF NOT EXISTS auth_sessions",
+		"CREATE TABLE IF NOT EXISTS webauthn_credentials",
+		"CREATE TABLE IF NOT EXISTS invite_tokens",
+		"CREATE TABLE IF NOT EXISTS api_tokens",
+		"CREATE TABLE IF NOT EXISTS extension_pair_codes",
+		"CREATE TABLE IF NOT EXISTS user_preferences",
+		"CREATE TABLE IF NOT EXISTS security_audit_log",
+		"CREATE TABLE IF NOT EXISTS scope_target_members",
+		"ADD COLUMN IF NOT EXISTS created_by",
+		"ADD COLUMN IF NOT EXISTS visibility",
+	} {
+		if !strings.Contains(m5.SQL, want) {
+			t.Errorf("0005 missing expected clause %q", want)
+		}
+	}
+}
+
 func TestLoadFromFSRejectsMalformedAndDuplicateFiles(t *testing.T) {
 	badName := fstest.MapFS{"bad_name.sql": {Data: []byte("SELECT 1;")}}
 	if _, err := loadFromFS(badName); err == nil {

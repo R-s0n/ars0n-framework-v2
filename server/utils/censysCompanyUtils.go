@@ -88,16 +88,14 @@ func ExecuteCensysCompanyScan(scanID, companyName string) {
 	log.Printf("[CENSYS-COMPANY] [INFO] Starting Censys Company scan execution for company %s (scan ID: %s)", companyName, scanID)
 	startTime := time.Now()
 
-	var apiID, apiSecret string
+	var keyRowID, rawKeyValue string
 	err := dbPool.QueryRow(context.Background(), `
-		SELECT 
-			(api_key_value::json->>'app_id')::text as api_key_value,
-			(api_key_value::json->>'app_secret')::text as api_key_secret
+		SELECT id, api_key_value
 		FROM api_keys 
 		WHERE tool_name = 'Censys' 
 		ORDER BY created_at DESC 
 		LIMIT 1
-	`).Scan(&apiID, &apiSecret)
+	`).Scan(&keyRowID, &rawKeyValue)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			log.Printf("[CENSYS-COMPANY] [ERROR] No Censys API credentials found in database")
@@ -108,6 +106,22 @@ func ExecuteCensysCompanyScan(scanID, companyName string) {
 		}
 		return
 	}
+	decKeyValue, derr := DecryptSecretString("api_keys", keyRowID, "api_key_value", rawKeyValue)
+	if derr != nil {
+		log.Printf("[CENSYS-COMPANY] [ERROR] Failed to decrypt Censys API credentials: %v", derr)
+		UpdateCensysCompanyScanStatus(scanID, "error", "", "Failed to decrypt Censys API credentials.", "", time.Since(startTime).String())
+		return
+	}
+	var creds struct {
+		AppID     string `json:"app_id"`
+		AppSecret string `json:"app_secret"`
+	}
+	if jerr := json.Unmarshal([]byte(decKeyValue), &creds); jerr != nil {
+		log.Printf("[CENSYS-COMPANY] [ERROR] Failed to parse Censys API credentials JSON: %v", jerr)
+		UpdateCensysCompanyScanStatus(scanID, "error", "", "Failed to parse Censys API credentials JSON.", "", time.Since(startTime).String())
+		return
+	}
+	apiID, apiSecret := creds.AppID, creds.AppSecret
 
 	if apiID == "" || apiSecret == "" {
 		log.Printf("[CENSYS-COMPANY] [ERROR] Censys API credentials are empty")

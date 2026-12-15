@@ -88,6 +88,15 @@ type bundleSchema struct {
 var bundleSkipTables = map[string]bool{
 	"cue_backup_prekeyfix": true,
 	"schema_migrations":    true,
+	"users":                true,
+	"auth_sessions":        true,
+	"webauthn_credentials": true,
+	"invite_tokens":        true,
+	"api_tokens":           true,
+	"extension_pair_codes": true,
+	"user_preferences":     true,
+	"security_audit_log":   true,
+	"scope_target_members": true,
 }
 
 // bundleDeniedTables are instance-global, credential, filesystem-path, or operator-auth tables that
@@ -106,6 +115,14 @@ var bundleDeniedTables = map[string]bool{
 	"settings":             true,
 	"users":                true,
 	"sessions":             true,
+	"auth_sessions":        true,
+	"webauthn_credentials": true,
+	"invite_tokens":        true,
+	"api_tokens":           true,
+	"extension_pair_codes": true,
+	"user_preferences":     true,
+	"security_audit_log":   true,
+	"scope_target_members": true,
 }
 
 // isBundleDeniedTable reports whether a table name is explicitly barred from .rs0n bundle import.
@@ -1032,6 +1049,10 @@ func buildBundleInsertSQLForColumns(schema *bundleSchema, table string, cols []s
 	}
 	selected := make([]string, 0, len(cols))
 	for _, c := range schema.columns[table] {
+		if table == "scope_targets" && c == "created_by" {
+			// User UUIDs are install-local; never write a foreign install's created_by on import.
+			continue
+		}
 		if wanted[c] {
 			selected = append(selected, c)
 		}

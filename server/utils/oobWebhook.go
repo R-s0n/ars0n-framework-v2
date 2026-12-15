@@ -177,6 +177,12 @@ func loadGlobalOOBWebhook(ctx context.Context) OOBWebhookRecord {
 	if err != nil {
 		return OOBWebhookRecord{}
 	}
+	if decAuth, derr := DecryptSecretString("oob_webhook_settings", "global", "auth_header", rec.AuthHeader); derr == nil {
+		rec.AuthHeader = decAuth
+	}
+	if decKey, derr := DecryptSecretString("oob_webhook_settings", "global", "api_key", rec.APIKey); derr == nil {
+		rec.APIKey = decKey
+	}
 	rec.VerifiedAt = verifiedAt
 	rec.UpdatedAt = updatedAt
 	return rec
@@ -357,6 +363,17 @@ func SaveOOBWebhookSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	encAuthHeader, encErr := EncryptSecretString("oob_webhook_settings", "global", "auth_header", authHeader)
+	if encErr != nil {
+		writeJSONError(w, http.StatusInternalServerError, "crypto_error", "Failed to encrypt OOB auth header.")
+		return
+	}
+	encAPIKey, encErr := EncryptSecretString("oob_webhook_settings", "global", "api_key", apiKey)
+	if encErr != nil {
+		writeJSONError(w, http.StatusInternalServerError, "crypto_error", "Failed to encrypt OOB API key.")
+		return
+	}
+
 	if _, err := dbPool.Exec(r.Context(), `
 		UPDATE oob_webhook_settings
 		   SET provider = $1,
@@ -370,7 +387,7 @@ func SaveOOBWebhookSettings(w http.ResponseWriter, r *http.Request) {
 		       wildcard_dns = $9,
 		       poll_after_param = $10,
 		       updated_at = NOW()`,
-		provider, listen, results, authHeader, apiKey, label, host, encMode, wildcard, pollAfter,
+		provider, listen, results, encAuthHeader, encAPIKey, label, host, encMode, wildcard, pollAfter,
 	); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "db_error", "Failed to save OOB webhook settings.")
 		return
