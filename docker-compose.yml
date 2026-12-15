@@ -336,7 +336,7 @@ services:
     depends_on:
       - api
     tmpfs:
-      - /tmp:rw,nosuid,nodev,mode=1777,size=1g
+      - /tmp:rw,exec,nosuid,nodev,mode=1777,size=1g
     entrypoint: ["sleep", "infinity"]
     shm_size: '2g'
     restart: "no"
@@ -389,7 +389,7 @@ services:
     depends_on:
       - api
     tmpfs:
-      - /tmp:rw,nosuid,nodev,mode=1777,size=512m
+      - /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
     shm_size: '1gb'
     restart: unless-stopped
@@ -798,7 +798,7 @@ services:
     depends_on:
       - api
     tmpfs:
-      - /tmp:rw,nosuid,nodev,mode=1777,size=512m
+      - /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m
     # --csti starts a headless Chromium, which needs more than the default 64MB of shared memory.
     shm_size: "1gb"
     entrypoint: ["sleep", "infinity"]
@@ -1154,7 +1154,7 @@ services:
     volumes:
       - ./wordlists:/app/wordlists:ro
     tmpfs:
-      - /tmp:rw,nosuid,nodev,mode=1777,size=512m
+      - /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
     shm_size: '1gb'
     restart: "no"

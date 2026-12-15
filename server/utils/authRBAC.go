@@ -617,3 +617,34 @@ func HandleListWorkspaceUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	WriteJSON(w, http.StatusOK, map[string]interface{}{"users": out})
 }
+
+// AccessibleScopeTargetIDSet returns the set of scope_target UUIDs visible to user.
+// Returns (nil, nil) for admins (unrestricted access). Non-admin members receive only
+// workspace targets, targets they created, and restricted targets where they hold membership.
+func AccessibleScopeTargetIDSet(ctx context.Context, user *AuthUser) (map[string]bool, error) {
+	if user == nil || user.IsAdmin() || dbPool == nil {
+		return nil, nil
+	}
+	rows, err := dbPool.Query(ctx, `
+		SELECT st.id::text
+		  FROM scope_targets st
+		 WHERE COALESCE(st.visibility, 'workspace') = 'workspace'
+		    OR st.created_by = $1::uuid
+		    OR EXISTS (
+		        SELECT 1 FROM scope_target_members m
+		         WHERE m.scope_target_id = st.id AND m.user_id = $1::uuid
+		    )
+	`, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	allowed := make(map[string]bool)
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			allowed[id] = true
+		}
+	}
+	return allowed, nil
+}

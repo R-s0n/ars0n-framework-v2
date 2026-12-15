@@ -12,6 +12,7 @@ const {
   validateMcpDatabasePosture,
   authenticateHttpRequest,
   assertTargetAccessForPrincipal,
+  accessibleTargetSql,
   runWithPrincipal,
 } = require('../src/security');
 const { isAllowedRedirectURI, verifyPKCES256 } = require('../src/oauth');
@@ -159,6 +160,15 @@ test('assertTargetAccessForPrincipal enforces restricted visibility and viewer/e
   assert.strictEqual((await assertTargetAccessForPrincipal({ userId: 'viewer-u', isAdmin: false }, 'restricted-t', mockDb, true)).allowed, false);
   assert.strictEqual((await assertTargetAccessForPrincipal({ userId: 'editor-u', isAdmin: false }, 'restricted-t', mockDb, true)).allowed, true);
   assert.strictEqual((await assertTargetAccessForPrincipal({ userId: 'stranger', isAdmin: false }, 'workspace-t', mockDb, true)).allowed, true);
+
+  const adminVis = accessibleTargetSql({ userId: 'admin-u', isAdmin: true }, 'st', 2);
+  assert.strictEqual(adminVis.clause, '');
+  assert.deepStrictEqual(adminVis.params, []);
+
+  const memberVis = accessibleTargetSql({ userId: 'member-u', isAdmin: false }, 'st', 3);
+  assert.ok(memberVis.clause.includes("COALESCE(st.visibility, 'workspace') = 'workspace'"));
+  assert.ok(memberVis.clause.includes('$3::uuid'));
+  assert.deepStrictEqual(memberVis.params, ['member-u']);
 });
 
 test('isSafeApiPath blocks traversal, protocol injection, and control chars', () => {

@@ -67,12 +67,20 @@ var scopeMetricDefinitions = map[string][]scopeMetricDef{
 func GetScopeTargetMetrics(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	ctx := r.Context()
+	allowedIDs, err := AccessibleScopeTargetIDSet(ctx, AuthUserFromContext(ctx))
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "db_error", "Failed checking target visibility")
+		return
+	}
 
 	metrics := map[string]map[string]int{}
 	// Only a target that HAS a number gets one. A missing key and a zero mean different things to the
 	// table: nothing recorded yet versus counted and none.
 	add := func(id, key string, n int) {
 		if id == "" {
+			return
+		}
+		if allowedIDs != nil && !allowedIDs[id] {
 			return
 		}
 		if metrics[id] == nil {
@@ -189,6 +197,9 @@ func GetScopeTargetMetrics(w http.ResponseWriter, r *http.Request) {
 		}
 		rows.Close()
 		for _, id := range urlIDs {
+			if allowedIDs != nil && !allowedIDs[id] {
+				continue
+			}
 			add(id, "domains", 1) // the target's own domain
 			if pointers, _, perr := buildPointers(ctx, id); perr == nil {
 				add(id, "pointers", len(pointers))

@@ -466,6 +466,20 @@ async function assertTargetAccessForPrincipal(principal, targetId, dbQuery, requ
   }
 }
 
+// Builds a SQL visibility predicate for cross-target queries (search_global, get_auto_scan_sessions)
+// so non-admin MCP principals never see rows belonging to restricted scope targets they lack access to.
+function accessibleTargetSql(principal, tableAlias = 'st', paramIndex = 1) {
+  if (!principal || principal.isAdmin) {
+    return { clause: '', params: [] };
+  }
+  const alias = String(tableAlias).replace(/[^a-zA-Z0-9_]/g, '') || 'st';
+  const p = `$${paramIndex}::uuid`;
+  return {
+    clause: `(COALESCE(${alias}.visibility, 'workspace') = 'workspace' OR ${alias}.created_by = ${p} OR EXISTS (SELECT 1 FROM scope_target_members _stm WHERE _stm.scope_target_id = ${alias}.id AND _stm.user_id = ${p}))`,
+    params: [principal.userId],
+  };
+}
+
 module.exports = {
   authStorage,
   runWithPrincipal,
@@ -483,6 +497,7 @@ module.exports = {
   validateMcpDatabasePosture,
   authenticateHttpRequest,
   assertTargetAccessForPrincipal,
+  accessibleTargetSql,
   FORBIDDEN_SQL_TABLES,
   SECRET_OR_ADMIN_TOOLS,
 };
