@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Modal, Row, Col, Button, Form, Spinner, Badge, Alert } from 'react-bootstrap';
+import { confirmDialog } from '../components/ui';
 
 // Role based access control, modelled as a grid: roles down one axis, actions across the other,
 // one verdict per cell.
@@ -266,7 +267,7 @@ const RoleAccessModal = ({ show, handleClose, scopeTargetId }) => {
 
   const deleteItem = async (kind, item) => {
     const noun = kind === 'role' ? 'role' : 'action';
-    if (!window.confirm(`Delete the ${noun} "${item.name}"? Every cell in its ${kind === 'role' ? 'row' : 'column'} goes with it.`)) return;
+    if (!(await confirmDialog({ title: `Delete ${noun}`, message: `Delete the ${noun} "${item.name}"? Every cell in its ${kind === 'role' ? 'row' : 'column'} goes with it.`, confirmLabel: 'Delete' }))) return;
     setBusy(true);
     try {
       const res = await fetch(`/api/authz/rbac/${kind}/${item.id}`, { method: 'DELETE' });

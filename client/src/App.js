@@ -22,6 +22,7 @@ import AccountSecurityModal from './modals/AccountSecurityModal.js';
 import TeamAdminModal from './modals/TeamAdminModal.js';
 import TargetAccessModal from './modals/TargetAccessModal.js';
 import Ars0nFrameworkHeader from './components/ars0nFrameworkHeader.js';
+import { confirmDialog } from './components/ui';
 import ManageScopeTargets from './components/manageScopeTargets.js';
 import ThreatFlowLinks, { linkWriteAction } from './components/ThreatFlowLinks.js';
 import ThreatNotes from './components/ThreatNotes.js';
@@ -5694,7 +5695,14 @@ function App() {
       });
       const data = await res.json().catch(() => ({}));
       if (res.status === 409 && data.acknowledgeable) {
-        if (window.confirm(data.reason + ' Run it anyway?')) return go(true);
+        if (await confirmDialog({
+          title: 'Confirm Large Fuzz Run',
+          message: data.reason + ' Run it anyway?',
+          confirmLabel: 'Run Anyway',
+          variant: 'warning',
+        })) {
+          return go(true);
+        }
         return null;
       }
       // A second run of the same flow is refused rather than queued: two would send twice the paced
@@ -7970,32 +7978,18 @@ function App() {
 
   return (
     <Container data-bs-theme="dark" className="App" style={{ padding: '20px' }}>
-      {/* The book joins the icon cluster at the top right, and it is rendered HERE rather than inside
-          ars0nFrameworkHeader.js because that file belongs to another workstream and editing it would
-          have collided. The wrapper reserves room at the right edge of the header row and the button
-          sits in it, so the result is the same single row of glyphs the user already knows. If the
-          button ever moves into the header component proper, delete this wrapper and pass a prop. */}
-      <div className="kb-header-wrap">
-        <Ars0nFrameworkHeader
-          onSettingsClick={handleOpenSettingsModal}
-          onToolsClick={handleOpenToolsModal}
-          onExportClick={handleOpenExportModal}
-          onImportClick={handleOpenImportModal}
-          onGlobalScansClick={() => setShowGlobalScansModal(true)}
-          onNotesClick={() => setShowNotesModal(true)}
-          onAccountSecurityClick={() => setShowAccountSecurityModal(true)}
-          onTeamAdminClick={() => setShowTeamAdminModal(true)}
-          isGlobalScanRunning={isWildfireRunning || isSlowburnRunning}
-        />
-        <Button
-          variant="link"
-          className="text-white p-1 kb-header-btn"
-          onClick={() => setShowKnowledgeBaseModal(true)}
-          title="Knowledge Base"
-        >
-          <i className="bi bi-book" style={{ fontSize: '1.5rem' }}></i>
-        </Button>
-      </div>
+      <Ars0nFrameworkHeader
+        onSettingsClick={handleOpenSettingsModal}
+        onToolsClick={handleOpenToolsModal}
+        onExportClick={handleOpenExportModal}
+        onImportClick={handleOpenImportModal}
+        onGlobalScansClick={() => setShowGlobalScansModal(true)}
+        onNotesClick={() => setShowNotesModal(true)}
+        onKnowledgeBaseClick={() => setShowKnowledgeBaseModal(true)}
+        onAccountSecurityClick={() => setShowAccountSecurityModal(true)}
+        onTeamAdminClick={() => setShowTeamAdminModal(true)}
+        isGlobalScanRunning={isWildfireRunning || isSlowburnRunning}
+      />
 
       <ToastContainer 
         position="bottom-center"

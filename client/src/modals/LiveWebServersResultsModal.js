@@ -3,6 +3,7 @@ import { Modal, Button, Tab, Tabs, Table, Badge, Spinner, Alert, Accordion, Form
 import { MdCopyAll } from 'react-icons/md';
 import VirtualizedList from '../components/VirtualizedList';
 import useDebounce from '../hooks/useDebounce';
+import { showToast } from '../components/ui';
 
 const LiveWebServersResultsModal = ({ show, onHide, activeTarget, consolidatedNetworkRanges, mostRecentIPPortScan, onPopulateBurp }) => {
   const [activeTab, setActiveTab] = useState('network-ranges');
@@ -168,7 +169,7 @@ const LiveWebServersResultsModal = ({ show, onHide, activeTarget, consolidatedNe
       
       await fetchExistingScopeTargets();
     } catch (error) {
-      alert(`Failed to add ${server.url} as scope target: ${error.message}`);
+      showToast(`Failed to add ${server.url} as scope target: ${error.message}`, 'danger');
     } finally {
       setAddingUrls(prev => {
         const newSet = new Set(prev);

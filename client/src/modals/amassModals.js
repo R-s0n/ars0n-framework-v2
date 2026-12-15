@@ -40,15 +40,6 @@ const DNSRecordsModal = ({ showDNSRecordsModal, handleCloseDNSRecordsModal, dnsR
         <Modal.Title className="text-danger">DNS Records</Modal.Title>
       </Modal.Header>
       <Modal.Body>
-        <div className="mb-3 d-flex justify-content-center">
-          <Button
-            variant="outline-danger"
-            className="w-75"
-            onClick={() => alert('Testing for subdomain takeover')}
-          >
-            Test For Subdomain Takeover
-          </Button>
-        </div>
         <Form className="d-flex justify-content-between flex-wrap">
           {Array.isArray(dnsRecords) && dnsRecords.length > 0 ? (
             Array.from(new Set(dnsRecords.map((record) => record.type))).map((recordType) => (

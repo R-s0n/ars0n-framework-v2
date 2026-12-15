@@ -1,3 +1,4 @@
+import { showToast } from '../components/ui/ToastProvider';
 const initiateNucleiScan = async (
   activeTarget,
   monitorNucleiScanStatus,
@@ -53,7 +54,7 @@ const initiateNucleiScan = async (
     setIsNucleiScanning(false);
     
     // You might want to show an error message to the user here
-    alert(`Failed to start Nuclei scan: ${error.message}`);
+    showToast(`Failed to start Nuclei scan: ${error.message}`, 'danger');
   }
 };
 

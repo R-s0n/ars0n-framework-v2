@@ -1,5 +1,6 @@
 import { Modal, Table, Form, Row, Col, Button, Pagination, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { useState, useEffect, useMemo } from 'react';
+import { showToast } from '../components/ui';
 
 export const HttpxResultsModal = ({ showHttpxResultsModal, handleCloseHttpxResultsModal, httpxResults, onPopulateBurp }) => {
   const [sortColumn, setSortColumn] = useState('');
@@ -76,7 +77,7 @@ export const HttpxResultsModal = ({ showHttpxResultsModal, handleCloseHttpxResul
       
       await fetchExistingScopeTargets();
     } catch (error) {
-      alert(`Failed to add ${result.url} as scope target: ${error.message}`);
+      showToast(`Failed to add ${result.url} as scope target: ${error.message}`, 'danger');
     } finally {
       setAddingUrls(prev => {
         const newSet = new Set(prev);

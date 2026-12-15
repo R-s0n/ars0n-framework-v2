@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Modal, Row, Col, Button, Form, Spinner, Badge, ListGroup, Alert, Table } from 'react-bootstrap';
+import { confirmDialog } from '../components/ui';
 
 // Session tokens are the credentials every other tool in the framework replays. Getting one wrong
 // is expensive in a way that is easy to miss: the scan still runs, it just runs unauthenticated and
@@ -627,7 +628,7 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
   };
 
   const deleteToken = async (id) => {
-    if (!window.confirm('Delete this session token? Tools using it will fall back to unauthenticated requests.')) return;
+    if (!(await confirmDialog({ title: 'Delete Session Token', message: 'Delete this session token? Tools using it will fall back to unauthenticated requests.', confirmLabel: 'Delete' }))) return;
     setBusy(true);
     setError('');
     try {

@@ -403,40 +403,7 @@ body {
 }
 
 /* ------------------------------------------------------------------ knowledge base
-
-   The book icon.
-
-   The rest of the top right cluster (YouTube, GitHub, coffee, import, export, tools, scans, notes,
-   settings) lives in components/ars0nFrameworkHeader.js. That file belongs to another workstream, so
-   the book is rendered in App.js beside the header instead and put back into the row from here: the
-   wrapper reserves a button's width at the right edge, and the book occupies it. The result is one
-   row of identically sized glyphs, which is what the user should see and the only thing that
-   matters. Move the button into the header component one day and all of this goes away. */
-.kb-header-wrap {
-  position: relative;
-  /* One number drives both halves of this, because guessing a reserve and guessing a button width
-     separately is how you get an icon sitting on top of the gear. The button is given this width
-     explicitly and the row is padded by the same amount plus Bootstrap's 0.75rem gutter, so the
-     gear's right edge lands exactly where the book's left edge starts. */
-  --kb-btn-w: 2.1rem;
-}
-
-/* The header's own last column, scoped to the wrapper so no other Bootstrap row is touched. */
-.kb-header-wrap > .row > [class*="col"]:last-child {
-  padding-right: calc(0.75rem + var(--kb-btn-w));
-}
-
-/* right: 0 rather than a gutter offset. The column's 0.75rem padding cancels the row's -0.75rem
-   margin, so the gear already sits flush with the container edge and the book has to as well. */
-.kb-header-btn {
-  position: absolute;
-  top: 50%;
-  right: 0;
-  transform: translateY(-50%);
-  width: var(--kb-btn-w);
-  text-align: center;
-  z-index: 2;
-}
+   The Knowledge Base book button now lives natively inside Ars0nFrameworkHeader. */
 
 /* The modal is fullscreen, so the body is the only thing that scrolls and it must not scroll as a
    whole: the file list and the document scroll independently or the tree walks off the top of the

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Modal, Row, Col, Button, Form, Spinner, Badge, ListGroup, Alert } from 'react-bootstrap';
+import { confirmDialog } from '../components/ui';
 
 // Discretionary access control: access a holder can pass on, up to their own level.
 //
@@ -170,7 +171,7 @@ const DiscretionaryAccessModal = ({ show, handleClose, scopeTargetId }) => {
   };
 
   const deleteObject = async (object) => {
-    if (!window.confirm(`Delete "${object.name}"? Every level recorded under it goes with it.`)) return;
+    if (!(await confirmDialog({ title: 'Delete Object', message: `Delete "${object.name}"? Every level recorded under it goes with it.`, confirmLabel: 'Delete' }))) return;
     setBusy(true);
     try {
       const res = await fetch(`/api/authz/dac/object/${object.id}`, { method: 'DELETE' });
@@ -279,7 +280,7 @@ const DiscretionaryAccessModal = ({ show, handleClose, scopeTargetId }) => {
   };
 
   const deleteLevel = async (level) => {
-    if (!window.confirm(`Delete the level "${level.name}"?`)) return;
+    if (!(await confirmDialog({ title: 'Delete Level', message: `Delete the level "${level.name}"?`, confirmLabel: 'Delete' }))) return;
     setBusy(true);
     try {
       const res = await fetch(`/api/authz/dac/level/${level.id}`, { method: 'DELETE' });

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Alert, Badge, Button, Form, Spinner } from 'react-bootstrap';
+import { confirmDialog } from '../components/ui';
 
 // The fuzz composer: endpoints on the left, the request you are building in the middle, the scan
 // flow permanently on the right.
@@ -295,7 +296,7 @@ export const FuzzComposer = ({ tool, targetId, onRunStateChange }) => {
       const data = await res.json().catch(() => ({}));
       if (res.status === 409 && data.acknowledgeable) {
         // The ceiling exists because clusterbomb multiplies and ffuf starts without complaint.
-        if (window.confirm(data.reason + '\n\nRun it anyway?')) return runFlow(true);
+        if (await confirmDialog({ title: 'Confirm Large Fuzz Run', message: data.reason + '\n\nRun it anyway?', confirmLabel: 'Run Anyway', variant: 'warning' })) return runFlow(true);
         return;
       }
       if (!res.ok) {
