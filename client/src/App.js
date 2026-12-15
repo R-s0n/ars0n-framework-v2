@@ -18,6 +18,9 @@ import ScreenshotResultsModal from './modals/ScreenshotResultsModal.js';
 import SettingsModal from './modals/SettingsModal.js';
 import ToolsModal from './modals/ToolsModal.js';
 import NotesModal from './modals/NotesModal.js';
+import AccountSecurityModal from './modals/AccountSecurityModal.js';
+import TeamAdminModal from './modals/TeamAdminModal.js';
+import TargetAccessModal from './modals/TargetAccessModal.js';
 import Ars0nFrameworkHeader from './components/ars0nFrameworkHeader.js';
 import ManageScopeTargets from './components/manageScopeTargets.js';
 import ThreatFlowLinks, { linkWriteAction } from './components/ThreatFlowLinks.js';
@@ -792,6 +795,9 @@ function App() {
   const [selectedTargetURL, setSelectedTargetURL] = useState(null);
   const [shuffleDNSCustomScans, setShuffleDNSCustomScans] = useState([]);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showAccountSecurityModal, setShowAccountSecurityModal] = useState(false);
+  const [showTeamAdminModal, setShowTeamAdminModal] = useState(false);
+  const [accessModalTarget, setAccessModalTarget] = useState(null);
   const [showToolsModal, setShowToolsModal] = useState(false);
   const [toolsModalInitialUrls, setToolsModalInitialUrls] = useState('');
   const [toolsModalInitialTab, setToolsModalInitialTab] = useState('url-populator');
@@ -2365,6 +2371,7 @@ function App() {
             mode: 'Passive',
             scope_target: selections.inputText,
             active: false,
+            visibility: selections.visibility || 'workspace',
           }),
         });
 
@@ -7984,6 +7991,8 @@ function App() {
           onImportClick={handleOpenImportModal}
           onGlobalScansClick={() => setShowGlobalScansModal(true)}
           onNotesClick={() => setShowNotesModal(true)}
+          onAccountSecurityClick={() => setShowAccountSecurityModal(true)}
+          onTeamAdminClick={() => setShowTeamAdminModal(true)}
           isGlobalScanRunning={isWildfireRunning || isSlowburnRunning}
         />
         <Button
@@ -8059,6 +8068,24 @@ function App() {
         activeTarget={activeTarget}
         handleActiveSelect={handleActiveSelect}
         handleDelete={handleDelete}
+        onManageAccess={(target) => setAccessModalTarget(target)}
+      />
+
+      <AccountSecurityModal
+        show={showAccountSecurityModal}
+        handleClose={() => setShowAccountSecurityModal(false)}
+      />
+
+      <TeamAdminModal
+        show={showTeamAdminModal}
+        handleClose={() => setShowTeamAdminModal(false)}
+      />
+
+      <TargetAccessModal
+        show={Boolean(accessModalTarget)}
+        handleClose={() => setAccessModalTarget(null)}
+        target={accessModalTarget}
+        onUpdated={fetchScopeTargets}
       />
 
       <GlobalScansModal

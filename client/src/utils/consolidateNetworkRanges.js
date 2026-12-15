@@ -8,7 +8,7 @@ const consolidateNetworkRanges = async (activeTarget) => {
         const response = await fetch(
             `/api/consolidate-network-ranges/${activeTarget.id}`,
             {
-                method: 'GET',
+                method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                 },

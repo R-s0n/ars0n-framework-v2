@@ -85,6 +85,46 @@ import {
   applyRedirectStage,
 } from './lib/captureStages.js';
 
+import {
+  EXTENSION_TOKEN_KEY,
+  EXTENSION_USER_KEY,
+  ALLOW_INSECURE_HTTP_KEY,
+  validateFrameworkUrl,
+  isTrustedExtensionSender,
+  requiresTrustedSender,
+  buildBearerHeaders,
+} from './lib/auth.js';
+
+// Restrict chrome.storage.session strictly to trusted extension contexts (service worker & popup),
+// preventing compromised content scripts on target pages from reading queued captured cookies/tokens.
+if (chrome.storage && chrome.storage.session && typeof chrome.storage.session.setAccessLevel === 'function') {
+  chrome.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(() => {});
+}
+
+let cachedExtensionAuthToken = null;
+async function getExtensionAuthToken() {
+  if (cachedExtensionAuthToken !== null) return cachedExtensionAuthToken;
+  try {
+    const stored = await chrome.storage.local.get([EXTENSION_TOKEN_KEY]);
+    cachedExtensionAuthToken = String(stored[EXTENSION_TOKEN_KEY] || '').trim();
+  } catch {
+    cachedExtensionAuthToken = '';
+  }
+  return cachedExtensionAuthToken;
+}
+
+function setCachedExtensionAuthToken(token) {
+  cachedExtensionAuthToken = String(token || '').trim();
+}
+
+if (chrome.storage && chrome.storage.onChanged) {
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName === 'local' && Object.prototype.hasOwnProperty.call(changes, EXTENSION_TOKEN_KEY)) {
+      cachedExtensionAuthToken = String(changes[EXTENSION_TOKEN_KEY].newValue || '').trim();
+    }
+  });
+}
+
 const KEEPALIVE_ALARM = 'ars0n-crawl-keepalive';
 const FLUSH_BATCH_SIZE = 40;
 // Cap a single upload so a batch of body-carrying captures stays a reasonable POST.
@@ -596,32 +636,23 @@ async function fetchWithTimeout(url, options, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs || 8000);
   try {
-    return await fetch(url, { ...(options || {}), signal: controller.signal });
+    const token = await getExtensionAuthToken();
+    const opts = { ...(options || {}), signal: controller.signal };
+    opts.headers = buildBearerHeaders(token, opts.headers);
+    return await fetch(url, opts);
   } finally {
     clearTimeout(timer);
   }
 }
 
 async function postJSON(url, payload, timeoutMs) {
-  // No timeout meant a socket the framework accepted but never answered pinned the flush's
-  // single-flight promise forever: the queue stopped draining and Stop hung until Chrome killed the
-  // worker at its ~5-minute cap. The default is generous so a genuinely large-but-working localhost
-  // batch is not aborted mid-upload; on abort the fetch rejects and the caller keeps the batch for
-  // retry.
-  //
-  // The timer stays armed across the RESPONSE BODY read too. Clearing it the instant headers arrived
-  // left `await response.json()` unbounded, so a framework that returned 200 headers then stalled the
-  // body (backend busy mid-ingest, a half-open keep-alive socket after tab/window churn) hung the
-  // flush exactly as an unbounded connect would — the queue stopped draining and never recovered
-  // within the worker's lifetime. An abort during the body read rejects response.json(), and that
-  // AbortError MUST propagate to the caller's keep-and-retry path rather than be swallowed as an
-  // empty body (which would look like a successful upload and drop the batch).
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs || 20000);
   try {
+    const token = await getExtensionAuthToken();
     const response = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildBearerHeaders(token, { 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
@@ -640,17 +671,15 @@ async function postJSON(url, payload, timeoutMs) {
   }
 }
 
-// A GET counterpart to postJSON's bounded body read: one AbortController armed across BOTH the
-// connect/headers wait AND response.json(). fetchWithTimeout clears its timer once headers arrive, so
-// a caller that then awaited res.json() on a header-then-body stall hung forever. Callers that read a
-// JSON body use this; callers that only check res.ok (health) or read no body (DELETE) can stay on
-// fetchWithTimeout. An abort during the body read propagates as AbortError, which every caller here
-// already treats as "framework unreachable, skip and retry next tick".
 async function getJSON(url, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs || 8000);
   try {
-    const res = await fetch(url, { signal: controller.signal });
+    const token = await getExtensionAuthToken();
+    const res = await fetch(url, {
+      headers: buildBearerHeaders(token, {}),
+      signal: controller.signal,
+    });
     let body = {};
     try {
       body = await res.json();
@@ -2700,6 +2729,96 @@ async function broadcastState() {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || !message.action) return false;
 
+  // Enforce strict privilege boundary: control commands MUST originate from trusted extension
+  // contexts (popup/options page with !sender.tab), never from content scripts inside web pages.
+  if (requiresTrustedSender(message.action) && !isTrustedExtensionSender(sender, chrome.runtime.id)) {
+    sendResponse({ success: false, error: 'Unauthorized message sender' });
+    return false;
+  }
+
+  if (message.action === 'pairExtension') {
+    (async () => {
+      const check = validateFrameworkUrl(
+        message.frameworkUrl || DEFAULT_FRAMEWORK_URL,
+        Boolean(message.allowInsecureHttp)
+      );
+      if (!check.ok) {
+        return { success: false, error: check.error };
+      }
+      const pairCode = String(message.pairCode || '').trim();
+      if (!pairCode) {
+        return { success: false, error: 'Pairing code is required' };
+      }
+      const baseUrl = check.url;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10000);
+      let res;
+      let body = {};
+      try {
+        res = await fetch(`${baseUrl}/api/auth/extension/exchange`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            pair_code: pairCode,
+            name: String(message.name || 'Chrome Extension').trim() || 'Chrome Extension',
+          }),
+          signal: controller.signal,
+        });
+        body = await res.json().catch(() => ({}));
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!res.ok || !body.token) {
+        return { success: false, error: body.message || `Pairing failed (HTTP ${res.status})` };
+      }
+      const userInfo = {
+        email: (body.user && body.user.email) || '',
+        displayName: (body.user && body.user.display_name) || '',
+        role: (body.user && body.user.role) || 'member',
+        tokenPrefix: body.token_prefix || '',
+        scopes: body.scopes || [],
+      };
+      setCachedExtensionAuthToken(body.token);
+      await Promise.all([
+        chrome.storage.local.set({
+          frameworkUrl: baseUrl,
+          [ALLOW_INSECURE_HTTP_KEY]: Boolean(message.allowInsecureHttp),
+          [EXTENSION_TOKEN_KEY]: body.token,
+          [EXTENSION_USER_KEY]: userInfo,
+        }),
+        updateState({ apiBase: baseUrl + '/api' }),
+        updateAuthState({ apiBase: baseUrl + '/api' }),
+      ]);
+      return { success: true, user: userInfo, frameworkUrl: baseUrl };
+    })()
+      .then(sendResponse)
+      .catch((error) => sendResponse({ success: false, error: error.message }));
+    return true;
+  }
+
+  if (message.action === 'unpairExtension') {
+    setCachedExtensionAuthToken('');
+    chrome.storage.local
+      .remove([EXTENSION_TOKEN_KEY, EXTENSION_USER_KEY])
+      .then(() => sendResponse({ success: true }))
+      .catch((error) => sendResponse({ success: false, error: error.message }));
+    return true;
+  }
+
+  if (message.action === 'getPairingStatus') {
+    chrome.storage.local
+      .get([EXTENSION_TOKEN_KEY, EXTENSION_USER_KEY])
+      .then((stored) =>
+        sendResponse({
+          success: true,
+          paired: Boolean(stored[EXTENSION_TOKEN_KEY]),
+          user: stored[EXTENSION_USER_KEY] || null,
+        })
+      )
+      .catch((error) => sendResponse({ success: false, error: error.message }));
+    return true;
+  }
+
   if (message.action === 'startCapture') {
     startCaptureSession(message.settings, message.frameworkUrl)
       .then(sendResponse)
@@ -2895,13 +3014,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.action === 'updateFrameworkUrl') {
-    const baseUrl = (message.frameworkUrl || DEFAULT_FRAMEWORK_URL).replace(/\/+$/, '');
+    const check = validateFrameworkUrl(
+      message.frameworkUrl || DEFAULT_FRAMEWORK_URL,
+      Boolean(message.allowInsecureHttp)
+    );
+    if (!check.ok) {
+      sendResponse({ success: false, error: check.error });
+      return false;
+    }
+    const baseUrl = check.url;
     Promise.all([
-      chrome.storage.local.set({ frameworkUrl: baseUrl }),
+      chrome.storage.local.set({
+        frameworkUrl: baseUrl,
+        [ALLOW_INSECURE_HTTP_KEY]: Boolean(message.allowInsecureHttp),
+      }),
       updateState({ apiBase: baseUrl + '/api' }),
       updateAuthState({ apiBase: baseUrl + '/api' }),
     ])
-      .then(() => sendResponse({ success: true }))
+      .then(() => sendResponse({ success: true, frameworkUrl: baseUrl }))
       .catch((error) => sendResponse({ success: false, error: error.message }));
     return true;
   }

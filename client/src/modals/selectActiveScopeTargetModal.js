@@ -59,6 +59,7 @@ function SelectActiveScopeTargetModal({
   activeTarget,
   handleActiveSelect,
   handleDelete,
+  onManageAccess,
 }) {
   const [selectedTargets, setSelectedTargets] = useState(new Set());
   const [searchTerm, setSearchTerm] = useState('');
@@ -366,6 +367,29 @@ function SelectActiveScopeTargetModal({
                               {target.scope_target}
                             </span>
                             {isActive && <span className="st-pill">ACTIVE</span>}
+                            {target.visibility === 'restricted' && (
+                              <span
+                                className="badge bg-secondary"
+                                style={{ fontSize: '0.58rem', letterSpacing: '0.05em' }}
+                                title="Restricted target (creator, invited collaborators, and admins)"
+                              >
+                                RESTRICTED
+                              </span>
+                            )}
+                            {onManageAccess && (
+                              <Button
+                                size="sm"
+                                variant="link"
+                                className="text-secondary p-0 ms-auto"
+                                title="Manage target visibility and collaborators"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onManageAccess(target);
+                                }}
+                              >
+                                <i className="bi bi-lock-fill" style={{ fontSize: '0.85rem' }}></i>
+                              </Button>
+                            )}
                           </div>
                         </td>
                         {columns.map((col) => (

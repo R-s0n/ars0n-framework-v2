@@ -1,12 +1,28 @@
-import { Row, Col, Button } from 'react-bootstrap';
+import { Row, Col, Button, Badge } from 'react-bootstrap';
+import { useAuth } from '../contexts/AuthContext';
 
-function Ars0nFrameworkHeader({ onSettingsClick, onExportClick, onImportClick, onToolsClick, onGlobalScansClick, onNotesClick, isGlobalScanRunning }) {
+function Ars0nFrameworkHeader({
+  onSettingsClick,
+  onExportClick,
+  onImportClick,
+  onToolsClick,
+  onGlobalScansClick,
+  onNotesClick,
+  onAccountSecurityClick,
+  onTeamAdminClick,
+  isGlobalScanRunning,
+}) {
+  const { user, isAdmin, logout } = useAuth();
+  // When user is loaded from AuthProvider, gate admin-only import/export icons to admins.
+  // When rendered standalone without an AuthProvider (unit tests), keep icons visible.
+  const canAdminOps = !user || isAdmin;
+
   return (
     <Row className="align-items-center mb-3">
       <Col xs="auto">
         <img src="/images/logo.avif" alt="Logo" style={{ height: '60px' }} />
       </Col>
-      <Col xs="auto" className="ms-auto d-flex justify-content-end">
+      <Col xs="auto" className="ms-auto d-flex align-items-center justify-content-end gap-1">
         <Button 
           variant="link" 
           className="text-white p-1"
@@ -31,22 +47,26 @@ function Ars0nFrameworkHeader({ onSettingsClick, onExportClick, onImportClick, o
         >
           <i className="bi bi-cup-hot" style={{ fontSize: '1.5rem' }}></i>
         </Button>
-        <Button 
-          variant="link" 
-          className="text-white p-1"
-          onClick={onImportClick}
-          title="Import Database"
-        >
-          <i className="bi bi-upload" style={{ fontSize: '1.5rem' }}></i>
-        </Button>
-        <Button 
-          variant="link" 
-          className="text-white p-1"
-          onClick={onExportClick}
-          title="Export Data"
-        >
-          <i className="bi bi-download" style={{ fontSize: '1.5rem' }}></i>
-        </Button>
+        {canAdminOps && (
+          <Button 
+            variant="link" 
+            className="text-white p-1"
+            onClick={onImportClick}
+            title="Import Database"
+          >
+            <i className="bi bi-upload" style={{ fontSize: '1.5rem' }}></i>
+          </Button>
+        )}
+        {canAdminOps && (
+          <Button 
+            variant="link" 
+            className="text-white p-1"
+            onClick={onExportClick}
+            title="Export Data"
+          >
+            <i className="bi bi-download" style={{ fontSize: '1.5rem' }}></i>
+          </Button>
+        )}
         <Button 
           variant="link" 
           className="text-white p-1"
@@ -79,6 +99,41 @@ function Ars0nFrameworkHeader({ onSettingsClick, onExportClick, onImportClick, o
         >
           <i className="bi bi-gear" style={{ fontSize: '1.5rem' }}></i>
         </Button>
+        {isAdmin && onTeamAdminClick && (
+          <Button
+            variant="link"
+            className="text-white p-1"
+            onClick={onTeamAdminClick}
+            title="Team, Invites & Audit Log"
+          >
+            <i className="bi bi-people-fill" style={{ fontSize: '1.5rem' }}></i>
+          </Button>
+        )}
+        {onAccountSecurityClick && (
+          <Button
+            variant="link"
+            className="text-white p-1 d-inline-flex align-items-center gap-1 text-decoration-none"
+            onClick={onAccountSecurityClick}
+            title="Account Security, Passkeys & Extension Pairing"
+          >
+            <i className="bi bi-shield-lock" style={{ fontSize: '1.45rem' }}></i>
+            {user && (
+              <Badge bg={isAdmin ? 'danger' : 'secondary'} style={{ fontSize: '0.62rem' }}>
+                {user.display_name || user.email}
+              </Badge>
+            )}
+          </Button>
+        )}
+        {user && (
+          <Button
+            variant="link"
+            className="text-secondary p-1"
+            onClick={logout}
+            title="Sign Out"
+          >
+            <i className="bi bi-box-arrow-right" style={{ fontSize: '1.45rem' }}></i>
+          </Button>
+        )}
       </Col>
     </Row>
   );

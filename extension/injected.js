@@ -15,6 +15,7 @@
 (() => {
   const CHANNEL = '__ars0n_capture__';
   const CONTROL = '__ars0n_control__';
+  const HANDSHAKE = '__ars0n_port_init__';
   // Marks a stored body that is base64 of the wire bytes rather than the bytes themselves. Same
   // spelling as lib/deepcapture.js, because a reader should not have to know which source captured
   // a given request.
@@ -33,12 +34,44 @@
     window.performance && window.performance.now ? window.performance.now() : Date.now();
 
   let config = { active: false, scopeHosts: [], maxBodyBytes: 524288, captureResponseBodies: true };
+  let bridgePort = null;
+
+  function applyConfig(nextCfg) {
+    if (!nextCfg || typeof nextCfg !== 'object') return;
+    config = { ...config, ...nextCfg };
+  }
+
+  function sameOriginTarget() {
+    try {
+      if (window.location && window.location.origin && window.location.origin !== 'null') {
+        return window.location.origin;
+      }
+    } catch {
+      /* fallback */
+    }
+    return '*';
+  }
 
   window.addEventListener('message', (event) => {
     if (event.source !== window) return;
     const data = event.data;
-    if (!data || data.__ars0n !== CONTROL) return;
-    config = { ...config, ...(data.config || {}) };
+    if (!data || typeof data !== 'object') return;
+    // Lock onto the first private MessagePort transferred by content.js at document_start.
+    // Once bound, ignore all subsequent window.postMessage control traffic so page JS cannot tamper.
+    if (data.__ars0n === HANDSHAKE && !bridgePort && event.ports && event.ports[0]) {
+      bridgePort = event.ports[0];
+      bridgePort.onmessage = (portEvent) => {
+        const msg = portEvent && portEvent.data;
+        if (!msg || msg.__ars0n !== CONTROL) return;
+        applyConfig(msg.config);
+      };
+      if (typeof bridgePort.start === 'function') bridgePort.start();
+      if (data.config) applyConfig(data.config);
+      return;
+    }
+    if (!bridgePort && data.__ars0n === CONTROL) {
+      applyConfig(data.config);
+    }
   });
 
   function inScope(url) {
@@ -142,7 +175,11 @@
 
   function report(record) {
     try {
-      postMessage({ __ars0n: CHANNEL, record }, '*');
+      if (bridgePort) {
+        bridgePort.postMessage({ __ars0n: CHANNEL, record });
+      } else {
+        postMessage({ __ars0n: CHANNEL, record }, sameOriginTarget());
+      }
     } catch (error) {
       /* never let reporting break the page */
     }

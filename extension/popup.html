@@ -321,20 +321,51 @@
               <i class="bi bi-server"></i> Framework Connection
             </h6>
             
-            <div class="mb-3">
+            <div class="mb-2">
               <label for="frameworkUrl" class="form-label small">Framework API URL</label>
               <input 
                 type="text" 
                 class="form-control form-control-sm" 
                 id="frameworkUrl" 
-                placeholder="http://localhost"
+                placeholder="http://localhost or https://ars0n.example.com"
               >
-              <small class="text-muted">URL where the Ars0n Framework is running (nginx proxies to backend)</small>
+              <small class="text-muted">Remote instances require HTTPS to protect your scoped Bearer token.</small>
             </div>
 
-            <button id="saveSettingsBtn" class="btn btn-danger btn-sm w-100">
+            <div class="form-check form-switch mb-3">
+              <input class="form-check-input" type="checkbox" id="allowInsecureHttp">
+              <label class="form-check-label small" for="allowInsecureHttp">
+                Allow insecure HTTP on trusted LAN/remote host
+              </label>
+            </div>
+
+            <button id="saveSettingsBtn" class="btn btn-danger btn-sm w-100 mb-3">
               <i class="bi bi-check-circle-fill me-2"></i>
-              Save Settings
+              Save URL Settings
+            </button>
+
+            <hr class="my-2">
+            <h6 class="card-title text-danger mb-2" style="font-size: 0.9rem;">
+              <i class="bi bi-key-fill"></i> Account Pairing
+            </h6>
+            <div id="pairingStatusBadge" class="small mb-2 text-muted">Not paired</div>
+            <div id="pairInputBlock">
+              <div class="input-group input-group-sm mb-2">
+                <input
+                  type="text"
+                  class="form-control form-control-sm"
+                  id="pairCodeInput"
+                  placeholder="Paste 5-min pairing code from Account Security"
+                  autocomplete="off"
+                >
+                <button id="pairExtensionBtn" class="btn btn-outline-danger btn-sm" type="button">
+                  Pair
+                </button>
+              </div>
+            </div>
+            <button id="unpairExtensionBtn" class="btn btn-outline-secondary btn-sm w-100 d-none" type="button">
+              <i class="bi bi-x-circle me-1"></i>
+              Disconnect Paired Token
             </button>
           </div>
         </div>

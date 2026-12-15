@@ -113,7 +113,7 @@ function AddScopeTargetModal({ show, handleClose, selections, handleSelect, hand
         <h5 className="text-secondary">Scope Target</h5>
         <Form.Control
           type="text"
-          className="custom-input"
+          className="custom-input mb-3"
           placeholder={getPlaceholder()}
           value={selections.inputText}
           onChange={(e) => handleSelect('inputText', e.target.value)}
@@ -124,6 +124,17 @@ function AddScopeTargetModal({ show, handleClose, selections, handleSelect, hand
             }
           }}
         />
+        <Form.Group controlId="scopeTargetVisibility">
+          <Form.Label className="small text-secondary mb-1">Collaboration Visibility</Form.Label>
+          <Form.Select
+            size="sm"
+            value={selections.visibility || 'workspace'}
+            onChange={(e) => handleSelect('visibility', e.target.value)}
+          >
+            <option value="workspace">Workspace (shared with all authenticated teammates)</option>
+            <option value="restricted">Restricted (only you, invited collaborators, and admins)</option>
+          </Form.Select>
+        </Form.Group>
       </Modal.Body>
       <Modal.Footer className="d-flex justify-content-between">
         {showBackButton && (
