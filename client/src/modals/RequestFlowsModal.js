@@ -4002,7 +4002,6 @@ That is where conditions and branches live: a detected flow is a reading of hist
       </Modal.Header>
 
       <Modal.Body className="d-flex flex-column p-0" style={{ minHeight: 0, overflow: 'hidden' }}>
-        <style>{`.rfl-flow-row:hover { background-color: #2b3035 !important; }`}</style>
         {/* The query-language help, the SAME dropdown accordion the Replay Requests repeater uses, at
             the top of the modal. The flows list and the repeater filter the capture corpus with one
             grammar, so they share one help panel (QueryLanguageHelp). The flow-specific notes - how the

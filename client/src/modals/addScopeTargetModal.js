@@ -1,7 +1,6 @@
 import { Modal, Button, Form, Card, Row, Col } from 'react-bootstrap';
 import { useEffect } from 'react';
 import { FaArrowLeft } from 'react-icons/fa';
-import 'bootstrap-icons/font/bootstrap-icons.css';
 
 function AddScopeTargetModal({ show, handleClose, selections, handleSelect, handleFormSubmit, errorMessage, showBackButton, onBackClick }) {
   useEffect(() => {

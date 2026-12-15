@@ -1,23 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Modal, Button, Form, Row, Col, Spinner, Accordion, Nav, Tab } from 'react-bootstrap';
 
-// Add this CSS at the top of your component
-const styles = {
-  navLink: {
-    color: '#dc3545 !important',
-  },
-  navLinkActive: {
-    backgroundColor: '#dc3545 !important',
-    color: '#fff !important',
-  },
-  formControl: {
-    '&:focus': {
-      borderColor: '#dc3545',
-      boxShadow: '0 0 0 0.2rem rgba(220, 53, 69, 0.25)',
-    },
-  },
-};
-
 function SettingsModal({ show, handleClose, initialTab = 'rate-limits', onApiKeyDeleted }) {
   const [settings, setSettings] = useState({});
   const [loading, setLoading] = useState(true);
@@ -512,11 +495,15 @@ function SettingsModal({ show, handleClose, initialTab = 'rate-limits', onApiKey
   const checkMcpStatus = async () => {
     setMcpStatusLoading(true);
     try {
-      const port = mcpConfig.port || 3001;
-      const response = await fetch(`http://localhost:${port}/health`, { signal: AbortSignal.timeout(3000) });
+      const response = await fetch('/api/mcp-config/health', { signal: AbortSignal.timeout(4000) });
       if (response.ok) {
         const data = await response.json();
-        setMcpStatus({ online: true, tools: data.tools });
+        setMcpStatus({
+          online: Boolean(data.online),
+          tools: data.tools,
+          version: data.version,
+          transports: data.transports,
+        });
       } else {
         setMcpStatus({ online: false });
       }
@@ -923,83 +910,27 @@ function SettingsModal({ show, handleClose, initialTab = 'rate-limits', onApiKey
           <Tab.Container activeKey={activeTab} onSelect={setActiveTab}>
             <Row>
               <Col sm={3}>
-                <Nav variant="pills" className="flex-column">
+                <Nav variant="pills" className="flex-column af-settings-pills">
                   <Nav.Item>
-                    <Nav.Link 
-                      eventKey="rate-limits"
-                      className={`text-danger ${activeTab === 'rate-limits' ? 'active' : ''}`}
-                      style={{
-                        ...(activeTab === 'rate-limits' ? styles.navLinkActive : styles.navLink),
-                      }}
-                    >
-                      Rate Limits
-                    </Nav.Link>
+                    <Nav.Link eventKey="rate-limits">Rate Limits</Nav.Link>
                   </Nav.Item>
                   <Nav.Item>
-                    <Nav.Link 
-                      eventKey="custom-http"
-                      className={`text-danger ${activeTab === 'custom-http' ? 'active' : ''}`}
-                      style={{
-                        ...(activeTab === 'custom-http' ? styles.navLinkActive : styles.navLink),
-                      }}
-                    >
-                      Custom HTTP
-                    </Nav.Link>
+                    <Nav.Link eventKey="custom-http">Custom HTTP</Nav.Link>
                   </Nav.Item>
                   <Nav.Item>
-                    <Nav.Link 
-                      eventKey="api-keys"
-                      className={`text-danger ${activeTab === 'api-keys' ? 'active' : ''}`}
-                      style={{
-                        ...(activeTab === 'api-keys' ? styles.navLinkActive : styles.navLink),
-                      }}
-                    >
-                      API Keys
-                    </Nav.Link>
+                    <Nav.Link eventKey="api-keys">API Keys</Nav.Link>
                   </Nav.Item>
                   <Nav.Item>
-                    <Nav.Link 
-                      eventKey="burp-suite"
-                      className={`text-danger ${activeTab === 'burp-suite' ? 'active' : ''}`}
-                      style={{
-                        ...(activeTab === 'burp-suite' ? styles.navLinkActive : styles.navLink),
-                      }}
-                    >
-                      Burp Suite
-                    </Nav.Link>
+                    <Nav.Link eventKey="burp-suite">Burp Suite</Nav.Link>
                   </Nav.Item>
                   <Nav.Item>
-                    <Nav.Link
-                      eventKey="ai-api-keys"
-                      className={`text-danger ${activeTab === 'ai-api-keys' ? 'active' : ''}`}
-                      style={{
-                        ...(activeTab === 'ai-api-keys' ? styles.navLinkActive : styles.navLink),
-                      }}
-                    >
-                      AI API Keys
-                    </Nav.Link>
+                    <Nav.Link eventKey="ai-api-keys">AI API Keys</Nav.Link>
                   </Nav.Item>
                   <Nav.Item>
-                    <Nav.Link
-                      eventKey="oob-webhook"
-                      className={`text-danger ${activeTab === 'oob-webhook' ? 'active' : ''}`}
-                      style={{
-                        ...(activeTab === 'oob-webhook' ? styles.navLinkActive : styles.navLink),
-                      }}
-                    >
-                      OOB &amp; Webhooks
-                    </Nav.Link>
+                    <Nav.Link eventKey="oob-webhook">OOB &amp; Webhooks</Nav.Link>
                   </Nav.Item>
                   <Nav.Item>
-                    <Nav.Link
-                      eventKey="mcp-server"
-                      className={`text-danger ${activeTab === 'mcp-server' ? 'active' : ''}`}
-                      style={{
-                        ...(activeTab === 'mcp-server' ? styles.navLinkActive : styles.navLink),
-                      }}
-                    >
-                      MCP Server
-                    </Nav.Link>
+                    <Nav.Link eventKey="mcp-server">MCP Server</Nav.Link>
                   </Nav.Item>
                 </Nav>
               </Col>
@@ -1782,16 +1713,16 @@ function SettingsModal({ show, handleClose, initialTab = 'rate-limits', onApiKey
                             <li><strong>"List all URLs with SSL issues"</strong></li>
                           </ul>
                           <p className="text-white-50 small mt-3">
-                            <strong>Setup:</strong> Run this command in your terminal to register the MCP server with Claude Code:
+                            <strong>Setup:</strong> Mint a scoped MCP token in Account Security (shield icon in the header) and register the Streamable HTTP endpoint (or use OAuth 2.1 discovery on HTTPS deployments):
                           </p>
-                          <pre className="text-white-50 small" style={{ backgroundColor: '#1a1a2e', padding: '10px', borderRadius: '4px', overflowX: 'auto' }}>
-{`claude mcp add --transport sse ars0n http://localhost:${mcpConfig.port || 3001}/sse`}
+                          <pre className="text-white-50 small" style={{ backgroundColor: 'var(--af-bg-canvas)', padding: '10px', borderRadius: '4px', overflowX: 'auto' }}>
+{`claude mcp add --transport http ars0n http://127.0.0.1:${mcpConfig.port || 3001}/mcp --header "Authorization: Bearer <your_ars0n_mcp_token>"`}
                           </pre>
                           <p className="text-white-50 small mt-2">
-                            Then restart Claude Code. Verify with <code>claude mcp list</code> or <code>/mcp</code> inside a session.
+                            Then restart your MCP client and verify with <code>claude mcp list</code> or <code>/mcp</code> inside a session.
                           </p>
                           <p className="text-white-50 small mt-2">
-                            <strong>Note:</strong> The MCP server is read-only. It can query scan data but cannot trigger scans or modify any data.
+                            <strong>Access Scopes:</strong> Capabilities are strictly governed by the token scope you mint: <code>mcp:read</code> (query scan data only), <code>mcp:hunt</code> (run scans, manage targets/workflows), and <code>mcp:secrets</code> (admin-only configuration access).
                           </p>
                         </Accordion.Body>
                       </Accordion.Item>
@@ -1914,41 +1845,4 @@ function SettingsModal({ show, handleClose, initialTab = 'rate-limits', onApiKey
   );
 }
 
-// Add this CSS as a style tag in your component or in your global CSS file
-const styleSheet = `
-  .nav-pills .nav-link.active {
-    background-color: #dc3545 !important;
-    color: #fff !important;
-  }
-
-  .nav-pills .nav-link:not(.active) {
-    color: #dc3545 !important;
-  }
-
-  .nav-pills .nav-link:hover:not(.active) {
-    color: #dc3545 !important;
-    background-color: rgba(220, 53, 69, 0.1) !important;
-  }
-
-  .custom-input {
-    background-color: #343a40 !important;
-    border: 1px solid #495057;
-    color: #fff !important;
-  }
-
-  .custom-input:focus {
-    border-color: #dc3545 !important;
-    box-shadow: 0 0 0 0.2rem rgba(220, 53, 69, 0.25) !important;
-  }
-
-  .custom-input::placeholder {
-    color: #6c757d !important;
-  }
-`;
-
-// Add the styles to the document
-const styleElement = document.createElement('style');
-styleElement.textContent = styleSheet;
-document.head.appendChild(styleElement);
-
-export default SettingsModal; 
+export default SettingsModal;

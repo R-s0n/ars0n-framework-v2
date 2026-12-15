@@ -85,7 +85,7 @@ export const DNSxCompanyHistoryModal = ({
   };
 
   return (
-    <Modal show={show} onHide={handleClose} size="xl" className="text-white">
+    <Modal show={show} onHide={handleClose} size="xl" data-bs-theme="dark" className="text-white">
       <Modal.Header closeButton className="bg-dark border-secondary">
         <Modal.Title className="text-danger">
           <i className="bi bi-dns me-2"></i>

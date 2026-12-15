@@ -3,7 +3,7 @@ import { Modal, Button, Alert } from 'react-bootstrap';
 
 const ExtensionInstallModal = ({ show, onHide }) => {
   return (
-    <Modal show={show} onHide={onHide} size="lg">
+    <Modal show={show} onHide={onHide} size="lg" data-bs-theme="dark">
       <Modal.Header closeButton className="bg-dark text-white">
         <Modal.Title>
           <i className="bi bi-puzzle me-2"></i>

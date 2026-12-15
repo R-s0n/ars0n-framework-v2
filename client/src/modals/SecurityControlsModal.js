@@ -590,7 +590,7 @@ export const SecurityControlsModal = ({
                         className={`bg-dark text-white ${isSelected ? 'border-start border-3 border-danger' : ''}`}
                         style={{ 
                           cursor: 'pointer',
-                          backgroundColor: isSelected ? '#2a1a1a !important' : undefined,
+                          backgroundColor: isSelected ? '#2a1a1a' : undefined,
                           border: 'none',
                           borderBottom: '1px solid #333'
                         }}
@@ -635,7 +635,7 @@ export const SecurityControlsModal = ({
                             className={`bg-dark text-white ${isSelected ? 'border-start border-3 border-danger' : ''}`}
                             style={{ 
                               cursor: 'pointer',
-                              backgroundColor: isSelected ? '#2a1a1a !important' : undefined,
+                              backgroundColor: isSelected ? '#2a1a1a' : undefined,
                               border: 'none',
                               borderBottom: '1px solid #333'
                             }}

@@ -194,24 +194,6 @@ function APIKeysConfigModal({ show, handleClose, onOpenSettings, onApiKeySelecte
         <Modal.Title className="text-danger">Configure API Keys</Modal.Title>
       </Modal.Header>
       <Modal.Body>
-        <style>
-          {`
-            .custom-input {
-              background-color: #343a40 !important;
-              border: 1px solid #495057;
-              color: #fff !important;
-            }
-
-            .custom-input:focus {
-              border-color: #dc3545 !important;
-              box-shadow: 0 0 0 0.2rem rgba(220, 53, 69, 0.25) !important;
-            }
-
-            .custom-input::placeholder {
-              color: #6c757d !important;
-            }
-          `}
-        </style>
         <p className="text-white-50 small mb-4">
           Select which API key to use for each tool. Your selection will be remembered. If no API key is available for a tool, you can add one using the Settings modal.
         </p>

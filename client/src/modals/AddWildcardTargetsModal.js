@@ -374,22 +374,6 @@ const AddWildcardTargetsModal = ({
 
   return (
     <>
-      <style>{`
-        .modal-fullscreen .modal-dialog {
-          max-width: 100vw !important;
-          width: 100vw !important;
-          height: 100vh !important;
-          margin: 0 !important;
-        }
-        .modal-fullscreen .modal-content {
-          height: 100vh !important;
-          border-radius: 0 !important;
-        }
-        .modal-fullscreen .modal-body {
-          overflow-y: auto !important;
-          flex: 1 !important;
-        }
-      `}</style>
       <Modal 
         show={show} 
         onHide={handleCloseModal} 

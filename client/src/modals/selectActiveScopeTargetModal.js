@@ -196,58 +196,6 @@ function SelectActiveScopeTargetModal({
 
   return (
     <>
-      <style>
-        {`
-          .form-check-input:checked {
-            background-color: ${ACCENT} !important;
-            border-color: ${ACCENT} !important;
-          }
-          .st-table { width: 100%; border-collapse: separate; border-spacing: 0; }
-          .st-table th {
-            position: sticky; top: 0; z-index: 2;
-            background: #191919;
-            border-bottom: 1px solid rgba(255,255,255,0.10);
-            padding: 0.6rem 0.75rem;
-            font-size: 0.68rem; font-weight: 700;
-            letter-spacing: 0.09em; text-transform: uppercase;
-            color: rgba(255,255,255,0.45);
-            white-space: nowrap; user-select: none;
-          }
-          .st-table th.sortable { cursor: pointer; }
-          .st-table th.sortable:hover { color: rgba(255,255,255,0.8); }
-          .st-table td {
-            padding: 0.6rem 0.75rem;
-            border-bottom: 1px solid rgba(255,255,255,0.05);
-            vertical-align: middle;
-          }
-          .st-row { cursor: pointer; transition: background-color 0.12s ease; }
-          .st-row:hover { background-color: rgba(220,53,69,0.07); }
-          .st-row.st-active { background-color: rgba(220,53,69,0.13); }
-          .st-row.st-active td:first-child { box-shadow: inset 3px 0 0 ${ACCENT}; }
-          .st-num { text-align: right; font-variant-numeric: tabular-nums; }
-          .st-seg {
-            display: flex; gap: 0.35rem; padding: 0.3rem;
-            background: rgba(255,255,255,0.04); border-radius: 0.6rem;
-          }
-          .st-seg button {
-            flex: 1 1 0; display: flex; align-items: center; justify-content: center; gap: 0.45rem;
-            padding: 0.5rem 0.5rem; border: 0; border-radius: 0.45rem;
-            background: transparent; color: rgba(255,255,255,0.55);
-            font-size: 0.85rem; font-weight: 600; transition: all 0.12s ease;
-          }
-          .st-seg button:hover { color: #fff; background: rgba(255,255,255,0.06); }
-          .st-seg button.active { background: ${ACCENT}; color: #fff; }
-          .st-seg .st-seg-count {
-            font-size: 0.72rem; padding: 0.05rem 0.4rem; border-radius: 0.6rem;
-            background: rgba(0,0,0,0.25); font-variant-numeric: tabular-nums;
-          }
-          .st-pill {
-            font-size: 0.6rem; font-weight: 700; letter-spacing: 0.08em;
-            padding: 0.1rem 0.4rem; border-radius: 0.25rem;
-            background: ${ACCENT}; color: #fff;
-          }
-        `}
-      </style>
 
       <Modal data-bs-theme="dark" show={showActiveModal} onHide={handleActiveModalClose} size="xl">
         <Modal.Header closeButton>

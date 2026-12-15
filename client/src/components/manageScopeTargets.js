@@ -450,21 +450,9 @@ const ManageScopeTargets = memo(function ManageScopeTargets({
     return Math.min(progress, 95);
   }, [displayStatus, autoScanConfig, autoScanCurrentStep]);
 
-  // Add CSS for flashing text
-  const flashingTextStyle = `
-    @keyframes flash {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.5; }
-    }
-    .flashing-text {
-      animation: flash 1s linear infinite;
-      font-weight: bold;
-    }
-  `;
 
   return (
     <>
-      <style>{flashingTextStyle}</style>
       <Row className="mb-3">
         <Col>
           <h3 className="text-secondary">Active Scope Target</h3>

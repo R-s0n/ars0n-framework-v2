@@ -556,7 +556,7 @@ const KatanaCompanyConfigModal = ({
       onHide={handleCloseModal} 
       size="xl" 
       data-bs-theme="dark"
-      className="modal-90w"
+      dialogClassName="modal-90w"
     >
       <Modal.Header closeButton>
         <Modal.Title className="text-danger">
@@ -703,18 +703,6 @@ const KatanaCompanyConfigModal = ({
               }}
               ref={tableRef}
             >
-              <style>
-                {`
-                  .form-check-input:checked {
-                    background-color: #dc3545 !important;
-                    border-color: #dc3545 !important;
-                  }
-                  .form-check-input:focus {
-                    border-color: #dc3545 !important;
-                    box-shadow: 0 0 0 0.25rem rgba(220, 53, 69, 0.25) !important;
-                  }
-                `}
-              </style>
               <Table hover variant="dark" size="sm" className="mb-0">
                 <thead style={{ position: 'sticky', top: 0, zIndex: 10 }}>
                   <tr>

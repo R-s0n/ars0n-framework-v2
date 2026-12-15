@@ -302,7 +302,7 @@ function IPPortScanConfigModal({ show, handleClose, activeTarget, onTrimNetworkR
       onHide={handleClose}
       size="xl"
       data-bs-theme="dark"
-      className="modal-90w"
+      dialogClassName="modal-90w"
       scrollable
     >
       <Modal.Header closeButton>
