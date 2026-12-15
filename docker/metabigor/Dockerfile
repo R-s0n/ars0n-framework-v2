@@ -34,4 +34,6 @@ FROM ${ARS0N_BASE_ALPINE}
 COPY --from=build /go/bin/metabigor /usr/local/bin/metabigor
 WORKDIR /go
 
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["/usr/local/bin/metabigor"]

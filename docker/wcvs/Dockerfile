@@ -32,4 +32,6 @@ COPY --from=build /out/wcvs /usr/local/bin/wcvs
 COPY --from=build /src/wordlists /opt/wcvs/wordlists
 COPY --from=build /src/templates /opt/wcvs/templates
 RUN wcvs --help > /dev/null && test -s /opt/wcvs/wordlists/headers && test -s /opt/wcvs/wordlists/parameters
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["wcvs"]

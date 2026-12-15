@@ -22,3 +22,7 @@ RUN apt-get update \
 
 # Managed Chromium policy distrusting emSign ECC Root CA - G3 inside Chromium's built-in Chrome Root Store.
 COPY chromium-policy.json /etc/chromium/policies/managed/ars0n-distrust-emsign-g3.json
+
+# Built-in node user is UID/GID 1000:1000; pre-create Chromium writable config/cache/NSS dirs.
+RUN mkdir -p /home/node/.config /home/node/.cache /home/node/.local/share /home/node/.pki/nssdb \
+    && chown -R node:node /home/node

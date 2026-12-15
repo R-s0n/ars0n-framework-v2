@@ -34,7 +34,7 @@ RUN sha=79743ed21b371f0388ce21c64ff041ad1fa67bb2 \
     && rm -rf /opt/GitTools/.git \
     && chmod +x /opt/GitTools/Dumper/gitdumper.sh /opt/GitTools/Extractor/extractor.sh \
     && python /opt/GitTools/Finder/gitfinder.py --help > /dev/null \
-    && git config --global --add safe.directory '*'
+    && git config --system --add safe.directory '*'
 
 # Build gate. Fails if any CA bundle in the image (Debian's, certifi's, pip's vendored copy) still
 # trusts the compromised emSign ECC Root CA - G3, matched by DER sha256 so labels and line wrapping
@@ -54,10 +54,12 @@ sys.exit('supply-chain gate failed: %s' % bad if bad else None)"
 # with it.
 RUN python -m pip uninstall -y pip
 
-ENV GIT_CONFIG_COUNT=4 \
+ENV HOME=/home/ars0n \
+    GIT_CONFIG_COUNT=4 \
     GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false \
     GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null \
     GIT_CONFIG_KEY_2=protocol.allow GIT_CONFIG_VALUE_2=never \
     GIT_CONFIG_KEY_3=log.showSignature GIT_CONFIG_VALUE_3=false
 WORKDIR /opt/GitTools
+USER ars0n
 ENTRYPOINT ["python", "/opt/GitTools/Finder/gitfinder.py"]

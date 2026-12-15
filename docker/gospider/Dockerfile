@@ -50,4 +50,6 @@ COPY --from=build /go/bin/gospider /usr/local/bin/gospider
 
 WORKDIR /app
 
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["/usr/local/bin/gospider"]

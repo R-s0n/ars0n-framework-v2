@@ -937,6 +937,16 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 		input.SSRFFetchConfirmed = loadSSRFFetchConfirmed(ctx, scopeTargetID, vector.ID, findingCategoryFor(tool))
 	}
 	reportPath := fmt.Sprintf("/tmp/vector-%s-%s.out", scanID[:8], vector.ID[:8])
+	defer func() {
+		// Clean up container-local tmpfs artifacts (reports, dumped git repos, curl bodies, etc.)
+		// so long campaigns never exhaust tmpfs memory inside isolated scanner containers.
+		if tool.Container != "" && IsSafeContainerPath(reportPath) {
+			cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cleanCancel()
+			exec.CommandContext(cleanCtx, "docker", "exec", tool.Container,
+				"sh", "-c", `rm -rf -- "$1" "$1".*`, "_", reportPath).Run()
+		}
+	}()
 	var warnings []string
 
 	// WCVS discovers unkeyed inputs from a wordlist, and a generic wordlist does not contain this

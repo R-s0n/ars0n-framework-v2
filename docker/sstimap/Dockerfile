@@ -56,4 +56,6 @@ RUN python -m pip uninstall -y pip
 
 # SSTImap loads its engine plugins from a directory relative to the repository root.
 WORKDIR /opt/SSTImap
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["python", "/opt/SSTImap/sstimap.py"]

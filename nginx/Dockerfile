@@ -12,6 +12,12 @@ RUN apk upgrade --no-cache \
 
 COPY nginx.conf /etc/nginx/nginx.conf
 
-EXPOSE 80
+# Drop stock default site and run unprivileged on port 8080 (matching client/Dockerfile).
+RUN rm -f /etc/nginx/conf.d/default.conf
 
+USER 101:101
+
+EXPOSE 8080
+
+ENTRYPOINT []
 CMD ["nginx", "-g", "daemon off;"]

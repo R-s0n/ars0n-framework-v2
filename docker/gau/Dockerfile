@@ -29,4 +29,6 @@ COPY --from=build /out/gau /usr/local/bin/gau
 RUN gau --version
 
 WORKDIR /app
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["gau"]

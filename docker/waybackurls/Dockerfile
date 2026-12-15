@@ -39,4 +39,6 @@ FROM ${ARS0N_BASE_ALPINE}
 COPY --from=build /go/bin/archivefetch /usr/local/bin/archivefetch
 COPY --from=build /go/bin/waybackurls /usr/local/bin/waybackurls
 
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["archivefetch"]

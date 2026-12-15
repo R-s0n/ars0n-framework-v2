@@ -31,4 +31,6 @@ FROM ${ARS0N_BASE_CHROMIUM}
 COPY --from=build /out/pphack /usr/local/bin/pphack
 ENV CHROME_PATH=/usr/bin/chromium
 WORKDIR /tmp
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["pphack"]

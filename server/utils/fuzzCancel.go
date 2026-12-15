@@ -80,7 +80,7 @@ func killFfufForRun(runID string) bool {
 		// pkill -f matches the full command line. The exit status is 1 when nothing matched, which is a
 		// normal outcome rather than an error.
 		err := exec.CommandContext(killCtx, "docker", "exec", ffufContainer,
-			"pkill", "-f", fmt.Sprintf("/tmp/fuzz/%s/", runID)).Run()
+			"pkill", "-f", fmt.Sprintf("/run/ffuf/%s/", runID)).Run()
 		cancel()
 		if err == nil {
 			killed = true

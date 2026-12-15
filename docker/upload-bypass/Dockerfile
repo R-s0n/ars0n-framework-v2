@@ -82,4 +82,6 @@ sys.exit('supply-chain gate failed: %s' % bad if bad else None)"
 RUN python -m pip uninstall -y pip
 
 WORKDIR /opt/upload_bypass
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["python", "/opt/upload_bypass/upload_bypass.py"]

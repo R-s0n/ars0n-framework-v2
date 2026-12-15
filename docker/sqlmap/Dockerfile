@@ -68,4 +68,6 @@ sys.exit('supply-chain gate failed: %s' % bad if bad else None)"
 RUN python -m pip uninstall -y pip
 
 WORKDIR /opt/sqlmap
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["python", "/opt/sqlmap/sqlmap.py"]

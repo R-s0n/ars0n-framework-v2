@@ -12,6 +12,7 @@ const {
   isWriteToolCall,
   isUntrustedReconTool,
   UNTRUSTED_RECON_BOUNDARY,
+  validateMcpDatabasePosture,
   authenticateHttpRequest,
   assertTargetAccessForPrincipal,
 } = require('./security');
@@ -1400,6 +1401,13 @@ function sendAuthChallenge(req, res, authResult) {
 
 async function main() {
   try {
+    validateMcpDatabasePosture(process.env);
+  } catch (err) {
+    console.error('[MCP] Security posture check failed:', err.message);
+    process.exit(1);
+  }
+
+  try {
     const pool = getPool();
     await pool.query('SELECT 1');
     console.log('[MCP] Connected to PostgreSQL');
@@ -1431,7 +1439,7 @@ async function main() {
   const enableLegacySSE = String(process.env.MCP_ENABLE_LEGACY_SSE || 'true').toLowerCase() !== 'false';
 
   async function handleStreamableMCP(req, res) {
-    const authResult = await authenticateHttpRequest(req, query, process.env);
+    const authResult = await authenticateHttpRequest(req, undefined, process.env);
     if (!authResult.ok) {
       sendAuthChallenge(req, res, authResult);
       return;
@@ -1501,7 +1509,7 @@ async function main() {
 
   if (enableLegacySSE) {
     app.get('/sse', async (req, res) => {
-      const authResult = await authenticateHttpRequest(req, query, process.env);
+      const authResult = await authenticateHttpRequest(req, undefined, process.env);
       if (!authResult.ok) {
         sendAuthChallenge(req, res, authResult);
         return;
@@ -1519,7 +1527,7 @@ async function main() {
     });
 
     app.post('/messages', async (req, res) => {
-      const authResult = await authenticateHttpRequest(req, query, process.env);
+      const authResult = await authenticateHttpRequest(req, undefined, process.env);
       if (!authResult.ok) {
         sendAuthChallenge(req, res, authResult);
         return;

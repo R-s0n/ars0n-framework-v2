@@ -48,4 +48,6 @@ RUN python -m pip uninstall -y pip
 
 WORKDIR /app
 
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["arjun"]

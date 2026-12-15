@@ -81,6 +81,13 @@ func HandleAuthStatus(w http.ResponseWriter, r *http.Request) {
 			"totp_enabled": user.TOTPEnabled,
 			"auth_method":  user.AuthMethod,
 		}
+		if user.AuthMethod == "token" {
+			resp["token"] = map[string]interface{}{
+				"id":          user.TokenID,
+				"client_type": user.TokenClientType,
+				"scopes":      user.TokenScopes,
+			}
+		}
 		if user.CSRFToken != "" {
 			resp["csrf_token"] = user.CSRFToken
 			w.Header().Set("X-CSRF-Token", user.CSRFToken)

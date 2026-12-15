@@ -59,4 +59,6 @@ sys.exit('supply-chain gate failed: %s' % bad if bad else None)"
 RUN python -m pip uninstall -y pip
 
 WORKDIR /opt/graphw00f
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["python", "/opt/graphw00f/main.py"]

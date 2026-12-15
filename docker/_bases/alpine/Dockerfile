@@ -11,4 +11,8 @@ RUN for i in 1 2 3 4 5; do \
         sleep $((i * 5)); \
     done \
     && test -s /etc/ssl/certs/ca-certificates.crt \
-    && ! grep -qF 'MIICTjCCAdOgAwIBAgIKPPYHqWhwDtqLhDAKBggqhkjOPQQDAzBrMQswCQYDVQQG' /etc/ssl/certs/ca-certificates.crt
+    && ! grep -qF 'MIICTjCCAdOgAwIBAgIKPPYHqWhwDtqLhDAKBggqhkjOPQQDAzBrMQswCQYDVQQG' /etc/ssl/certs/ca-certificates.crt \
+    && addgroup -g 1000 -S ars0n \
+    && adduser -u 1000 -S -G ars0n -h /home/ars0n ars0n \
+    && mkdir -p /home/ars0n/.config /home/ars0n/.cache \
+    && chown -R 1000:1000 /home/ars0n

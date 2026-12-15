@@ -147,15 +147,46 @@ async function main() {
   // 6. Running stack summary (if daemon reachable)
   if (daemonInfo) {
     const running = run('docker', ['ps', '--filter', 'name=ars0n-framework-v2-', '--format', '{{.Names}}']);
-    const all = run('docker', ['ps', '-a', '--filter', 'name=ars0n-framework-v2-', '--format', '{{.Names}}']);
-    const runCount = running ? running.split(/\r?\n/).filter(Boolean).length : 0;
-    const totalCount = all ? all.split(/\r?\n/).filter(Boolean).length : 0;
+    const allWithStatus = run('docker', ['ps', '-a', '--filter', 'name=ars0n-framework-v2-', '--format', '{{.Names}}\t{{.Status}}']);
+    const runSet = new Set(running ? running.split(/\r?\n/).filter(Boolean) : []);
+    const allRows = allWithStatus
+      ? allWithStatus.split(/\r?\n/).filter(Boolean).map((line) => {
+          const [name, status = ''] = line.split('\t');
+          return { name, status };
+        })
+      : [];
+
+    // One-shot db-init container is expected to exit 0 after provisioning roles.
+    const initRow = allRows.find((r) => r.name === 'ars0n-framework-v2-db-init-1');
+    if (initRow) {
+      if (/^Exited \(0\)/i.test(initRow.status)) {
+        ok('DB Role Init', `${initRow.name} completed successfully`);
+      } else if (runSet.has(initRow.name)) {
+        ok('DB Role Init', `${initRow.name} currently running`);
+      } else {
+        fail('DB Role Init', `${initRow.name} status: ${initRow.status}`);
+      }
+    }
+
+    const serviceRows = allRows.filter((r) => r.name !== 'ars0n-framework-v2-db-init-1');
+    const runCount = serviceRows.filter((r) => runSet.has(r.name)).length;
+    const totalCount = serviceRows.length;
     if (totalCount === 0) {
       ok('Stack Status', 'No Ars0n containers created yet (run ./build.sh, .\\build.ps1, or GHCR pull)');
     } else if (runCount < totalCount) {
       warn('Stack Status', `${runCount}/${totalCount} containers running (stopped scanners auto-start via docker-broker on demand)`);
     } else {
       ok('Stack Status', `${runCount}/${totalCount} Ars0n containers running`);
+    }
+  }
+
+  // 7. Linux public-mode egress firewall check
+  if (process.platform === 'linux' && ['true', '1', 'yes'].includes(String(process.env.ARS0N_PUBLIC_MODE || '').toLowerCase())) {
+    const chainOut = run('iptables', ['-C', 'ARS0N-EGRESS', '-d', '169.254.0.0/16', '-j', 'DROP']);
+    if (chainOut !== null) {
+      ok('Scanner Egress Firewall', 'ARS0N-EGRESS chain active blocking IMDS (169.254.0.0/16)');
+    } else {
+      warn('Scanner Egress Firewall', 'ARS0N_PUBLIC_MODE=true on Linux without ARS0N-EGRESS firewall; run sudo ./scripts/setup-egress-firewall.sh --install-systemd');
     }
   }
 

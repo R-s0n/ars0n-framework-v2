@@ -123,6 +123,12 @@ COPY --from=builder /out-x8 /usr/local/bin/x8
 # x8 ships NO wordlist, and with none supplied it silently falls back to 11 built-in candidate names
 # while printing "wordlist len: 0". The compose file mounts ./wordlists here, same as the ffuf
 # container; without that mount the scans "succeed" having tested almost nothing.
+RUN groupadd -g 1000 -r ars0n \
+    && useradd -u 1000 -g 1000 -r -m -d /home/ars0n -s /usr/sbin/nologin ars0n \
+    && chown -R 1000:1000 /home/ars0n
+
+ENV HOME=/home/ars0n
 WORKDIR /app
+USER ars0n
 
 ENTRYPOINT ["x8"]

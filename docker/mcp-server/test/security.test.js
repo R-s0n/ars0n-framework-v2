@@ -9,6 +9,7 @@ const {
   checkToolCapability,
   isUntrustedReconTool,
   UNTRUSTED_RECON_BOUNDARY,
+  validateMcpDatabasePosture,
   authenticateHttpRequest,
   assertTargetAccessForPrincipal,
   runWithPrincipal,
@@ -18,7 +19,7 @@ const { isAllowedRedirectURI, verifyPKCES256 } = require('../src/oauth');
 test('authenticateHttpRequest forbids ?token= query params and fails closed without Bearer', async () => {
   const qRes = await authenticateHttpRequest(
     { headers: {}, query: { token: 'leaked-in-url' } },
-    async () => ({ rows: [] }),
+    async () => ({ authenticated: false, setup_required: true }),
     { MCP_AUTH_TOKEN: 'leaked-in-url' }
   );
   assert.strictEqual(qRes.ok, false);
@@ -26,46 +27,67 @@ test('authenticateHttpRequest forbids ?token= query params and fails closed with
 
   const unauthRes = await authenticateHttpRequest(
     { headers: {}, query: {} },
-    async () => ({ rows: [{ c: 0 }] }),
+    async () => ({ authenticated: false, setup_required: true }),
     {}
   );
   assert.strictEqual(unauthRes.ok, false);
   assert.strictEqual(unauthRes.status, 401);
 });
 
-test('authenticateHttpRequest verifies static token and DB scoped ars0n_mcp_ token', async () => {
+test('authenticateHttpRequest verifies static token and API-backed scoped ars0n_mcp_ token', async () => {
   const staticOk = await authenticateHttpRequest(
     { headers: { authorization: 'Bearer super-secret-static' }, query: {} },
-    async () => ({ rows: [] }),
+    async () => ({ authenticated: false }),
     { MCP_AUTH_TOKEN: 'super-secret-static' }
   );
   assert.strictEqual(staticOk.ok, true);
   assert.strictEqual(staticOk.principal.isAdmin, true);
 
   const rawPersonal = 'ars0n_mcp_unit_test_secret_12345';
-  const expectedHash = sha256Hex(rawPersonal);
-  const mockDb = async (sql, params, opts) => {
-    assert.strictEqual(opts && opts.internalAuth, true);
-    if (sql.includes('FROM api_tokens') && params[0] === expectedHash) {
+  const rawExtension = 'ars0n_ext_wrong_client_type_99999';
+  const mockAuthStatus = async (bearer) => {
+    if (bearer === rawPersonal) {
       return {
-        rows: [{
-          token_id: 'tok-1',
-          user_id: 'user-42',
+        authenticated: true,
+        setup_required: false,
+        user: {
+          id: 'user-42',
           email: 'hunter@example.com',
           display_name: 'Hunter',
           role: 'member',
-          disabled_at: null,
+          auth_method: 'token',
+        },
+        token: {
+          id: 'tok-1',
           client_type: 'mcp',
           scopes: ['mcp:read', 'mcp:hunt'],
-        }],
+        },
       };
     }
-    return { rows: [] };
+    if (bearer === rawExtension) {
+      return {
+        authenticated: true,
+        setup_required: false,
+        user: {
+          id: 'user-42',
+          email: 'hunter@example.com',
+          display_name: 'Hunter',
+          role: 'member',
+          auth_method: 'token',
+        },
+        token: {
+          id: 'tok-ext',
+          client_type: 'extension',
+          scopes: ['targets:read', 'crawl:write'],
+        },
+      };
+    }
+    return { authenticated: false, setup_required: false };
   };
 
   const personalOk = await authenticateHttpRequest(
     { headers: { authorization: `Bearer ${rawPersonal}` }, query: {} },
-    mockDb,
+    mockAuthStatus,
     {}
   );
   assert.strictEqual(personalOk.ok, true);
@@ -73,13 +95,29 @@ test('authenticateHttpRequest verifies static token and DB scoped ars0n_mcp_ tok
   assert.strictEqual(personalOk.principal.isAdmin, false);
   assert.deepStrictEqual(personalOk.principal.scopes, ['mcp:read', 'mcp:hunt']);
 
+  // Extension tokens MUST be rejected by MCP even when authenticated by Go API.
+  const extRejected = await authenticateHttpRequest(
+    { headers: { authorization: `Bearer ${rawExtension}` }, query: {} },
+    mockAuthStatus,
+    {}
+  );
+  assert.strictEqual(extRejected.ok, false);
+  assert.strictEqual(extRejected.error, 'invalid_token');
+
   const badTok = await authenticateHttpRequest(
     { headers: { authorization: 'Bearer ars0n_mcp_wrong' }, query: {} },
-    mockDb,
+    mockAuthStatus,
     {}
   );
   assert.strictEqual(badTok.ok, false);
   assert.strictEqual(badTok.error, 'invalid_token');
+});
+
+test('validateMcpDatabasePosture refuses postgres superuser and dev defaults in public mode', () => {
+  assert.doesNotThrow(() => validateMcpDatabasePosture({ ARS0N_PUBLIC_MODE: 'false', DATABASE_URL: 'postgres://postgres:postgres@db:5432/ars0n' }));
+  assert.throws(() => validateMcpDatabasePosture({ ARS0N_PUBLIC_MODE: 'true', DATABASE_URL: 'postgres://postgres:strongpass123@db:5432/ars0n' }), /postgres superuser/);
+  assert.throws(() => validateMcpDatabasePosture({ ARS0N_PUBLIC_MODE: 'true', DATABASE_URL: 'postgres://ars0n_mcp_ro:ars0n_mcp_ro_dev@db:5432/ars0n' }), /default or empty/);
+  assert.doesNotThrow(() => validateMcpDatabasePosture({ ARS0N_PUBLIC_MODE: 'true', DATABASE_URL: 'postgres://ars0n_mcp_ro:strong-random-987654@db:5432/ars0n' }));
 });
 
 test('capability profiles enforce mcp:read, mcp:hunt, and admin-only mcp:secrets', () => {
@@ -142,6 +180,8 @@ test('assertSqlAllowed blocks direct SQL queries to auth and secret tables', () 
   assert.throws(() => assertSqlAllowed('SELECT * FROM api_keys'), /protected table "api_keys"/);
   assert.throws(() => assertSqlAllowed('SELECT * FROM framework_secrets'), /protected table "framework_secrets"/);
   assert.throws(() => assertSqlAllowed('SELECT * FROM oob_webhook_settings'), /protected table "oob_webhook_settings"/);
+  assert.throws(() => assertSqlAllowed('SELECT * FROM user_settings'), /protected table "user_settings"/);
+  assert.throws(() => assertSqlAllowed('SELECT token_value FROM session_tokens'), /protected table "session_tokens"/);
 });
 
 test('OAuth 2.1 PKCE S256 and redirect URI validation', () => {

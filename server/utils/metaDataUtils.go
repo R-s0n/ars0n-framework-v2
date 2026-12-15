@@ -15,7 +15,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -709,17 +708,22 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 	// Run SSL scan if enabled
 	if runSSL {
 		updateScanProgress(scanID, "ssl", "", len(urls), 0)
+		sslURLsFile := "/tmp/meta-ssl-urls-" + scanID + ".txt"
+		sslOutFile := "/tmp/meta-ssl-out-" + scanID + ".json"
 		// Copy the URLs file into the container for SSL scan
 		copyCmd := exec.Command(
 			"docker", "cp",
 			tempFile.Name(),
-			"ars0n-framework-v2-nuclei-1:/urls.txt",
+			"ars0n-framework-v2-nuclei-1:"+sslURLsFile,
 		)
 		if err := copyCmd.Run(); err != nil {
 			log.Printf("[ERROR] Failed to copy URLs file to container: %v", err)
 			UpdateMetaDataScanStatus(scanID, "error", "", fmt.Sprintf("Failed to copy URLs file: %v", err), "", time.Since(startTime).String())
 			return
 		}
+		defer func() {
+			exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-f", sslURLsFile, sslOutFile).Run()
+		}()
 
 		// Run all templates in one scan with JSON output
 		sslCtx, sslCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(30*time.Minute))
@@ -727,9 +731,9 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 			"docker", "exec", "ars0n-framework-v2-nuclei-1",
 			"nuclei",
 			"-t", "/root/nuclei-templates/ssl/",
-			"-list", "/urls.txt",
+			"-list", sslURLsFile,
 			"-j",
-			"-o", "/output.json",
+			"-o", sslOutFile,
 		})
 		log.Printf("[INFO] Executing command: %s", cmd.String())
 
@@ -754,7 +758,7 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 		// Read the JSON output file
 		outputCmd := exec.Command(
 			"docker", "exec", "ars0n-framework-v2-nuclei-1",
-			"cat", "/output.json",
+			"cat", sslOutFile,
 		)
 		output, err := outputCmd.Output()
 		if err != nil {
@@ -834,8 +838,8 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 			time.Since(startTime).String(),
 		)
 
-		// Clean up the output file
-		exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "/output.json").Run()
+		// Clean up the output and target files immediately as well
+		exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-f", sslURLsFile, sslOutFile).Run()
 
 		log.Printf("[INFO] SSL scan completed for scan ID: %s", scanID)
 	} else {
@@ -1084,26 +1088,32 @@ func ExecuteAndParseNucleiTechScan(urls []string, scopeTargetID string) error {
 		return fmt.Errorf("failed to write URLs to temp file: %v", err)
 	}
 
+	techTag := "tech-" + uuid.New().String()
+	techURLsFile := "/tmp/meta-" + techTag + "-urls.txt"
+	techOutFile := "/tmp/meta-" + techTag + "-output.json"
+
 	// Copy the URLs file into the container
 	copyCmd := exec.Command(
 		"docker", "cp",
 		tempFile.Name(),
-		"ars0n-framework-v2-nuclei-1:/urls.txt",
+		"ars0n-framework-v2-nuclei-1:"+techURLsFile,
 	)
 	if err := copyCmd.Run(); err != nil {
 		return fmt.Errorf("failed to copy URLs file to container: %v", err)
 	}
+	defer func() {
+		exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-f", techURLsFile, techOutFile).Run()
+	}()
 
 	// Run HTTP/technologies templates
-	techTag := "tech-" + uuid.New().String()
 	techCtx, techCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(30*time.Minute))
 	cmd, stopTech := NewTaggedDockerCommand(techCtx, techTag, []string{
 		"docker", "exec", "ars0n-framework-v2-nuclei-1",
 		"nuclei",
 		"-t", "/root/nuclei-templates/http/technologies/",
-		"-list", "/urls.txt",
+		"-list", techURLsFile,
 		"-j",
-		"-o", "/tech-output.json",
+		"-o", techOutFile,
 	})
 	log.Printf("[INFO] Executing command: %s", cmd.String())
 
@@ -1126,7 +1136,7 @@ func ExecuteAndParseNucleiTechScan(urls []string, scopeTargetID string) error {
 	// Read the JSON output file
 	outputCmd := exec.Command(
 		"docker", "exec", "ars0n-framework-v2-nuclei-1",
-		"cat", "/tech-output.json",
+		"cat", techOutFile,
 	)
 	output, err := outputCmd.Output()
 	if err != nil {
@@ -1229,8 +1239,8 @@ func ExecuteAndParseNucleiTechScan(urls []string, scopeTargetID string) error {
 		log.Printf("[INFO] Updated findings and DNS records for URL %s", urlStr)
 	}
 
-	// Clean up the output file
-	exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "/tech-output.json").Run()
+	// Clean up the output and target files
+	exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-f", techURLsFile, techOutFile).Run()
 
 	log.Printf("[INFO] HTTP/technologies scan completed in %s", time.Since(startTime))
 	return nil
@@ -1555,36 +1565,15 @@ func ExecuteFfufScan(url string, scopeTargetID string) error {
 	log.Printf("[INFO] Starting ffuf scan for URL: %s", url)
 	startTime := time.Now()
 
-	// Create a temporary directory for output
-	tempDir := filepath.Join("/tmp", fmt.Sprintf("ffuf-%s", uuid.New().String()))
-	if err := os.MkdirAll(tempDir, 0755); err != nil {
-		return fmt.Errorf("failed to create temp directory: %v", err)
-	}
-	defer os.RemoveAll(tempDir)
+	ffufTag := "meta-ffuf-" + uuid.New().String()
+	wordlistPath := "/app/wordlists/ffuf-wordlist-5000.txt"
+	containerOutput := "/tmp/" + ffufTag + ".json"
 
-	// Copy wordlist to container
-	copyCmd := exec.Command(
-		"docker", "exec",
-		"ars0n-framework-v2-ffuf-1",
-		"cp",
-		"/wordlists/ffuf-wordlist-5000.txt",
-		"/wordlist.txt",
-	)
-
-	var copyStderr bytes.Buffer
-	copyCmd.Stderr = &copyStderr
-	if err := copyCmd.Run(); err != nil {
-		log.Printf("[ERROR] Failed to copy wordlist in container. Command: %s, Error: %v, Stderr: %s",
-			copyCmd.String(), err, copyStderr.String())
-		return fmt.Errorf("failed to copy wordlist in container: %v (stderr: %s)", err, copyStderr.String())
-	}
-	log.Printf("[DEBUG] Successfully copied wordlist in container")
-
-	// Verify wordlist exists in container
+	// Verify wordlist exists in container (mounted read-only at /app/wordlists)
 	checkCmd := exec.Command(
 		"docker", "exec",
 		"ars0n-framework-v2-ffuf-1",
-		"ls", "-l", "/wordlist.txt",
+		"ls", "-l", wordlistPath,
 	)
 	if out, err := checkCmd.CombinedOutput(); err != nil {
 		log.Printf("[ERROR] Wordlist not found in container. Output: %s, Error: %v", string(out), err)
@@ -1592,19 +1581,21 @@ func ExecuteFfufScan(url string, scopeTargetID string) error {
 	} else {
 		log.Printf("[DEBUG] Wordlist verified in container: %s", string(out))
 	}
+	defer func() {
+		exec.Command("docker", "exec", "ars0n-framework-v2-ffuf-1", "rm", "-f", containerOutput).Run()
+	}()
 
 	// Run ffuf scan only on the base target URL
 	fuzzyURL := fmt.Sprintf("%s/FUZZ", url)
-	ffufTag := "meta-ffuf-" + uuid.New().String()
 	ffufCtx, ffufCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(20*time.Minute))
 	cmd, stopFfuf := NewTaggedDockerCommand(ffufCtx, ffufTag, []string{
 		"docker", "exec",
 		"ars0n-framework-v2-ffuf-1",
 		"ffuf",
-		"-w", "/wordlist.txt",
+		"-w", wordlistPath,
 		"-u", fuzzyURL,
 		"-mc", "all",
-		"-o", "/output.json",
+		"-o", containerOutput,
 		"-of", "json",
 		"-ac",
 		"-c",
@@ -1643,7 +1634,7 @@ func ExecuteFfufScan(url string, scopeTargetID string) error {
 	outputCmd := exec.Command(
 		"docker", "exec",
 		"ars0n-framework-v2-ffuf-1",
-		"cat", "/output.json",
+		"cat", containerOutput,
 	)
 	resultBytes, err := outputCmd.Output()
 	if err != nil {

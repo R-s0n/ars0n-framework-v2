@@ -63,4 +63,6 @@ WORKDIR /app
 COPY wordlists/* /app/wordlists/
 
 # The container idles; the compose entrypoint override (sleep infinity) keeps it up for `docker exec`.
+ENV HOME=/home/ars0n
+USER ars0n
 CMD ["sleep", "infinity"]

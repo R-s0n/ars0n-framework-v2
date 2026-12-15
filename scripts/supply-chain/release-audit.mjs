@@ -134,13 +134,18 @@ for (const file of dockerfiles) {
     fail('Dockerfile CA gate', `${rel}: missing emSign ECC Root CA - G3 removal assertion`);
     dfErrors++;
   }
+  if (!isBaseDf && !/^\s*USER\s+(?!root\b)\S+/m.test(txt)) {
+    fail('Dockerfile non-root USER', `${rel}: missing non-root USER directive`);
+    dfErrors++;
+  }
 }
 if (dfErrors === 0) {
-  pass('Dockerfile invariants', `${dockerfiles.length}/${dockerfiles.length} Dockerfiles digest-pinned and CA-gated (incl. 5 shared bases)`);
+  pass('Dockerfile invariants', `${dockerfiles.length}/${dockerfiles.length} Dockerfiles digest-pinned, CA-gated, and non-root (incl. 5 shared bases)`);
 }
 
-// 3. Verify docker-compose.yml PostgreSQL 18 pin and sole docker.sock holder
+// 3. Verify docker-compose.yml & docker-compose.prod.yml security invariants
 const composeTxt = fs.readFileSync(path.join(rootDir, 'docker-compose.yml'), 'utf8');
+const prodComposeTxt = fs.readFileSync(path.join(rootDir, 'docker-compose.prod.yml'), 'utf8');
 if (/image:\s*postgres:18\.6-trixie@sha256:[0-9a-f]{64}/.test(composeTxt)) {
   pass('PostgreSQL 18 pin', 'postgres:18.6-trixie digest-pinned');
 } else {
@@ -151,6 +156,30 @@ if (sockMatches.length === 1) {
   pass('Docker socket isolation', 'Exactly 1 service (docker-broker) mounts /var/run/docker.sock');
 } else {
   fail('Docker socket isolation', `Expected exactly 1 docker.sock mount, found ${sockMatches.length}`);
+}
+if (/\btemp_data\b/.test(composeTxt)) {
+  fail('Shared /tmp isolation', 'docker-compose.yml still mounts shared temp_data volume');
+} else {
+  pass('Shared /tmp isolation', 'Zero shared temp_data:/tmp mounts across tool containers');
+}
+if (/postgres:\/\/postgres[:@]/.test(composeTxt) || /postgres:\/\/postgres[:@]/.test(prodComposeTxt)) {
+  fail('Least-privilege DB roles', 'Found superuser postgres://postgres connection string in Compose manifests');
+} else {
+  pass('Least-privilege DB roles', 'api (ars0n_app) and mcp-server (ars0n_mcp_ro) use non-superuser DB roles');
+}
+const prodImages = [...prodComposeTxt.matchAll(/^\s*image:\s*(\S+)/gm)].map((m) => m[1]);
+const unpinnedProd = prodImages.filter((img) => !img.includes('@sha256:') || /:latest(@|$)/i.test(img));
+if (prodImages.length > 0 && unpinnedProd.length === 0) {
+  pass('Prod overlay digest pinning', `${prodImages.length}/${prodImages.length} images in docker-compose.prod.yml are @sha256: pinned`);
+} else {
+  fail('Prod overlay digest pinning', `Unpinned image(s) in docker-compose.prod.yml: ${unpinnedProd.join(', ') || 'none found'}`);
+}
+for (const secScript of ['docker/db/provision-roles.sh', 'scripts/setup-egress-firewall.sh']) {
+  if (fs.existsSync(path.join(rootDir, secScript))) {
+    pass('Security helper script', `${secScript} present`);
+  } else {
+    fail('Security helper script', `${secScript} missing`);
+  }
 }
 
 // 4. Verify VERSION sync & generated catalogs

@@ -27,4 +27,6 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM ${ARS0N_BASE_CHROMIUM}
 COPY --from=build /out/tinja /usr/local/bin/tinja
 RUN tinja --help > /dev/null
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["tinja"]

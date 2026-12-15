@@ -20,12 +20,16 @@ services:
     container_name: ars0n-framework-v2-nginx-1
     build: ./nginx
     ports:
-      - "80:80"
+      - "80:8080"
     depends_on:
       - api
       - client
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=64m
     pids_limit: 128
     restart: unless-stopped
     networks:
@@ -41,10 +45,14 @@ services:
       BROKER_SCANNER_NETWORK: ars0n-framework-v2_scanner-net
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+    group_add:
+      - "${DOCKER_SOCK_GID:-0}"
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     pids_limit: 128
     restart: unless-stopped
     networks:
@@ -56,6 +64,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
       docker-broker:
         condition: service_started
     environment:
@@ -64,14 +74,15 @@ services:
       ARS0N_BROKER_URL: http://docker-broker:23750
       ARS0N_BROKER_TOKEN: ${ARS0N_BROKER_TOKEN:-ars0n-local-dev-broker-token-change-in-prod}
       ARS0N_KEEPER_IPC_ROOT: /run/session-keeper
-      DATABASE_URL: postgres://postgres:${DB_PASSWORD:-postgres}@db:5432/ars0n
+      DATABASE_URL: postgres://ars0n_app:${DB_APP_PASSWORD:-ars0n_app_dev}@db:5432/ars0n
       DB_HOST: db
       DB_PORT: 5432
-      DB_USER: postgres
-      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      DB_USER: ars0n_app
+      DB_PASSWORD: ${DB_APP_PASSWORD:-ars0n_app_dev}
       DB_NAME: ars0n
     volumes:
-      - temp_data:/tmp
+      - api_temp:/tmp
+      - ffuf_ipc:/run/ffuf
       - session_keeper_ipc:/run/session-keeper
       - ./wordlists:/app/wordlists
     cap_drop:
@@ -127,6 +138,35 @@ services:
     networks:
       - control-net
 
+  # One-shot least-privilege PostgreSQL role provisioner. Runs on every stack boot (fresh OR
+  # existing volume) as postgres to provision ars0n_app and ars0n_mcp_ro, then exits 0 so neither
+  # api nor mcp-server ever receives PostgreSQL superuser credentials.
+  db-init:
+    container_name: ars0n-framework-v2-db-init-1
+    image: postgres:18.6-trixie@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGDATABASE: ars0n
+      PGPASSWORD: ${DB_PASSWORD:-postgres}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:-ars0n_app_dev}
+      DB_MCP_RO_PASSWORD: ${DB_MCP_RO_PASSWORD:-ars0n_mcp_ro_dev}
+    volumes:
+      - ./docker/db/provision-roles.sh:/provision-roles.sh:ro
+    entrypoint: ["/bin/sh", "/provision-roles.sh"]
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    restart: "no"
+    networks:
+      - control-net
+
   client:
     container_name: ars0n-framework-v2-client-1
     build: ./client
@@ -147,12 +187,14 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
       api:
         condition: service_started
     ports:
       - "127.0.0.1:3001:3001"
     environment:
-      DATABASE_URL: postgres://postgres:${DB_PASSWORD:-postgres}@db:5432/ars0n
+      DATABASE_URL: postgres://ars0n_mcp_ro:${DB_MCP_RO_PASSWORD:-ars0n_mcp_ro_dev}@db:5432/ars0n
       MCP_PORT: "3001"
       API_URL: http://api:8443
       ARS0N_PUBLIC_MODE: ${ARS0N_PUBLIC_MODE:-false}
@@ -293,8 +335,8 @@ services:
     build: ./docker/nuclei
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=1g
     entrypoint: ["sleep", "infinity"]
     shm_size: '2g'
     restart: "no"
@@ -346,8 +388,8 @@ services:
           memory: 512M
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
     shm_size: '1gb'
     restart: unless-stopped
@@ -363,8 +405,8 @@ services:
     build: ./docker/httpx
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -397,7 +439,9 @@ services:
       - api
     volumes:
       - ./wordlists:/app/wordlists:ro
-      - temp_data:/tmp
+      - ffuf_ipc:/run/ffuf
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -516,7 +560,8 @@ services:
       # Same mount and same path as the x8 and ffuf containers, so a wordlist path that works in
       # one works in all three.
       - ./wordlists:/app/wordlists:ro
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -537,7 +582,8 @@ services:
       # wordlist mounted here every scan tests only x8's 11 built-in custom parameter names.
       # Same mount and same path as the ffuf container, so a path that works in one works in both.
       - ./wordlists:/app/wordlists:ro
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -560,7 +606,8 @@ services:
       # take a path INSIDE this container. Same mount and same path as ffuf and x8, so a wordlist
       # path that works in one works in all three.
       - ./wordlists:/app/wordlists:ro
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -576,8 +623,8 @@ services:
     build: ./docker/domdig
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     # Chromium needs more than the default 64MB of shared memory or tabs crash on pages of any size,
     # and the crash reads as "target closed" rather than as anything about memory.
     shm_size: "1gb"
@@ -598,7 +645,8 @@ services:
       - api
     volumes:
       - ./wordlists:/app/wordlists:ro
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     shm_size: "1gb"
     entrypoint: ["sleep", "infinity"]
     restart: "no"
@@ -621,7 +669,8 @@ services:
       # Tamper scripts and payload files reach sqlmap through paths INSIDE this container, and its
       # JSON reports are read back off the shared volume, which is why /tmp is mounted.
       - ./wordlists:/app/wordlists:ro
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -639,7 +688,8 @@ services:
       - api
     volumes:
       - ./wordlists:/app/wordlists:ro
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -655,8 +705,8 @@ services:
     build: ./docker/sqlidetector
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -676,7 +726,8 @@ services:
       - api
     volumes:
       - ./wordlists:/app/wordlists:ro
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -692,8 +743,8 @@ services:
     build: ./docker/cacheboom
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -712,7 +763,8 @@ services:
       - api
     volumes:
       - ./wordlists:/app/wordlists:ro
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -728,8 +780,8 @@ services:
     build: ./docker/sstimap
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -745,8 +797,8 @@ services:
     build: ./docker/tinja
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     # --csti starts a headless Chromium, which needs more than the default 64MB of shared memory.
     shm_size: "1gb"
     entrypoint: ["sleep", "infinity"]
@@ -766,8 +818,8 @@ services:
     build: ./docker/recollapse
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -783,8 +835,8 @@ services:
     build: ./docker/ssrfmap
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -803,7 +855,8 @@ services:
       - api
     volumes:
       - ./wordlists:/app/wordlists:ro
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -819,8 +872,8 @@ services:
     build: ./docker/lfihunt
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -836,8 +889,8 @@ services:
     build: ./docker/smugglex
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -853,8 +906,8 @@ services:
     build: ./docker/http2smugl
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -872,7 +925,8 @@ services:
       - api
     volumes:
       - ./wordlists:/app/wordlists:ro
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -890,7 +944,8 @@ services:
       - api
     volumes:
       - ./wordlists:/app/wordlists:ro
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -908,7 +963,8 @@ services:
       - api
     volumes:
       - ./wordlists:/app/wordlists:ro
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -926,7 +982,8 @@ services:
       - api
     volumes:
       - ./wordlists:/app/wordlists:ro
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -944,7 +1001,8 @@ services:
       - api
     volumes:
       - ./wordlists:/app/wordlists:ro
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -962,7 +1020,8 @@ services:
       - api
     volumes:
       - ./wordlists:/app/wordlists:ro
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=1g
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -980,7 +1039,8 @@ services:
       - api
     volumes:
       - ./wordlists:/app/wordlists:ro
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=1g
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -998,7 +1058,8 @@ services:
       - api
     volumes:
       - ./wordlists:/app/wordlists:ro
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -1016,7 +1077,8 @@ services:
       - api
     volumes:
       - ./wordlists:/app/wordlists:ro
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -1034,7 +1096,8 @@ services:
       - api
     volumes:
       - ./wordlists:/app/wordlists:ro
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -1052,7 +1115,8 @@ services:
       - api
     volumes:
       - ./wordlists:/app/wordlists:ro
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -1070,7 +1134,8 @@ services:
       - api
     volumes:
       - ./wordlists:/app/wordlists:ro
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     cap_drop:
@@ -1088,7 +1153,8 @@ services:
       - api
     volumes:
       - ./wordlists:/app/wordlists:ro
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
     shm_size: '1gb'
     restart: "no"
@@ -1132,7 +1198,8 @@ services:
 
 volumes:
   postgres_data:
-  temp_data:
+  api_temp:
+  ffuf_ipc:
   session_keeper_ipc:
   mcp_exports:
 
@@ -1144,5 +1211,9 @@ networks:
     internal: true
   scanner-net:
     driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-ars0n-scan
   keeper-egress-net:
     driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-ars0n-keep

@@ -186,13 +186,24 @@ func ExecuteAndParseShuffleDNSWithWordlist(scanID, domain, wordlist string) {
 	}
 	defer os.RemoveAll(tempDir)
 
-	// Write wordlist to a temporary file
+	// Write wordlist locally then copy into the isolated shuffledns container via docker cp.
 	wordlistFile := filepath.Join(tempDir, "wordlist.txt")
 	if err := os.WriteFile(wordlistFile, []byte(wordlist), 0644); err != nil {
 		log.Printf("[ERROR] Failed to write wordlist file: %v", err)
 		UpdateShuffleDNSScanStatus(scanID, "error", "", fmt.Sprintf("Failed to write wordlist file: %v", err), "", time.Since(startTime).String())
 		return
 	}
+
+	containerWordlist := "/tmp/shuffledns-" + scanID + ".txt"
+	cpCmd := exec.Command("docker", "cp", wordlistFile, "ars0n-framework-v2-shuffledns-1:"+containerWordlist)
+	if out, err := cpCmd.CombinedOutput(); err != nil {
+		log.Printf("[ERROR] Failed to copy wordlist into shuffledns container: %v (%s)", err, string(out))
+		UpdateShuffleDNSScanStatus(scanID, "error", "", fmt.Sprintf("Failed to copy wordlist into container: %v", err), "", time.Since(startTime).String())
+		return
+	}
+	defer func() {
+		exec.Command("docker", "exec", "ars0n-framework-v2-shuffledns-1", "rm", "-f", containerWordlist).Run()
+	}()
 
 	runCtx, runCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(60*time.Minute))
 	defer runCancel()
@@ -203,7 +214,7 @@ func ExecuteAndParseShuffleDNSWithWordlist(scanID, domain, wordlist string) {
 		"shuffledns",
 		"-duc", // runner-owned: no update check (phone-home) on any run
 		"-d", domain,
-		"-w", wordlistFile,
+		"-w", containerWordlist,
 		"-r", "/app/wordlists/resolvers.txt",
 		"-silent",
 		"-massdns", "/usr/local/bin/massdns",

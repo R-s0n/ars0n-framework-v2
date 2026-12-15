@@ -23,3 +23,8 @@ RUN apt-get update \
 # Managed Chromium policy distrusting emSign ECC Root CA - G3 inside Chromium's built-in Chrome Root Store.
 # Byte-identical to docker/session-keeper/chromium-policy.json.
 COPY chromium-policy.json /etc/chromium/policies/managed/ars0n-distrust-emsign-g3.json
+
+RUN groupadd -g 1000 -r ars0n \
+    && useradd -u 1000 -g 1000 -r -m -d /home/ars0n -s /usr/sbin/nologin ars0n \
+    && mkdir -p /home/ars0n/.config /home/ars0n/.cache /home/ars0n/.local/share /home/ars0n/.pki/nssdb \
+    && chown -R 1000:1000 /home/ars0n

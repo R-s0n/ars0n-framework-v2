@@ -56,4 +56,6 @@ RUN python -m pip uninstall -y pip
 
 # ssrfmap.py opens data/ports and its modules by RELATIVE path, so it only runs from the repo root.
 WORKDIR /opt/SSRFmap
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["python", "/opt/SSRFmap/ssrfmap.py"]

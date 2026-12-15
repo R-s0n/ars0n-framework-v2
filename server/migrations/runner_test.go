@@ -360,3 +360,46 @@ func TestApplyWithConnRollsBackAndUnlocksOnFailure(t *testing.T) {
 			fc.txs[0].committed, fc.txs[1].rolledBack, fc.txs[1].committed)
 	}
 }
+
+func TestMigration0006GrantsOnlyAllowlistedMcpTables(t *testing.T) {
+	list, err := Load()
+	if err != nil {
+		t.Fatalf("Load() failed: %v", err)
+	}
+	if len(list) < 6 {
+		t.Fatalf("expected at least 6 migrations, got %d", len(list))
+	}
+	m6 := list[5]
+	if m6.Version != 6 || m6.Name != "least_privilege_grants" {
+		t.Fatalf("sixth migration = %04d_%s, want 0006_least_privilege_grants", m6.Version, m6.Name)
+	}
+	for _, mustAllow := range []string{
+		"'scope_targets'",
+		"'scope_target_members'",
+		"'target_urls'",
+		"'nuclei_scans'",
+		"'vector_scans'",
+	} {
+		if !strings.Contains(m6.SQL, mustAllow) {
+			t.Errorf("0006_least_privilege_grants.sql missing required allowlist entry %s", mustAllow)
+		}
+	}
+	// Verify NONE of the auth or secret tables appear inside the quoted allowlist array.
+	for _, mustDeny := range []string{
+		"'users'",
+		"'auth_sessions'",
+		"'webauthn_credentials'",
+		"'api_tokens'",
+		"'api_keys'",
+		"'ai_api_keys'",
+		"'oob_webhook_settings'",
+		"'framework_secrets'",
+		"'user_settings'",
+		"'session_tokens'",
+		"'session_keepers'",
+	} {
+		if strings.Contains(m6.SQL, mustDeny) {
+			t.Errorf("0006_least_privilege_grants.sql must never grant MCP access to %s", mustDeny)
+		}
+	}
+}

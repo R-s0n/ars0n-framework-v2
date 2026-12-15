@@ -453,14 +453,15 @@ func runX8Group(ctx context.Context, scanID, scopeTargetID string, config X8Conf
 	safeLabel := strings.NewReplacer(" ", "_", "(", "", ")", "").Replace(g.Label)
 	urlsFile := fmt.Sprintf("/tmp/x8_urls_%s_%s.txt", scanID, safeLabel)
 	outputFile := fmt.Sprintf("/tmp/x8_output_%s_%s.json", scanID, safeLabel)
-	defer os.Remove(urlsFile)
-	defer os.Remove(outputFile)
+	defer func() {
+		exec.Command("docker", "exec", "ars0n-framework-v2-x8-1", "rm", "-f", urlsFile, outputFile).Run()
+	}()
 
 	urls := make([]string, 0, len(g.Targets))
 	for _, t := range g.Targets {
 		urls = append(urls, t.URL)
 	}
-	if err := os.WriteFile(urlsFile, []byte(strings.Join(urls, "\n")+"\n"), 0644); err != nil {
+	if err := writeContainerFile(ctx, "ars0n-framework-v2-x8-1", urlsFile, strings.Join(urls, "\n")+"\n"); err != nil {
 		res.Failed, res.Detail = true, fmt.Sprintf("could not write URL list: %v", err)
 		return res, "", "", 0
 	}
@@ -505,7 +506,14 @@ func runX8Group(ctx context.Context, scanID, scopeTargetID string, config X8Conf
 		return res, string(output), cmdStr, 0
 	}
 
-	found, parseErr := parseX8Output(ctx, outputFile, scanID, scopeTargetID, g)
+	reportBytes, readErr := exec.CommandContext(ctx, "docker", "exec", "ars0n-framework-v2-x8-1", "cat", outputFile).Output()
+	var found int
+	var parseErr error
+	if readErr != nil {
+		parseErr = fmt.Errorf("x8 wrote no output file: %w", readErr)
+	} else {
+		found, parseErr = parseX8OutputBytes(ctx, reportBytes, scanID, scopeTargetID, g)
+	}
 	res.Found = found
 	switch {
 	case parseErr != nil:
@@ -698,6 +706,10 @@ func parseX8Output(ctx context.Context, outputFile, scanID, scopeTargetID string
 	if err != nil {
 		return 0, fmt.Errorf("x8 wrote no output file: %w", err)
 	}
+	return parseX8OutputBytes(ctx, data, scanID, scopeTargetID, g)
+}
+
+func parseX8OutputBytes(ctx context.Context, data []byte, scanID, scopeTargetID string, g VerbGroup) (int, error) {
 	if len(data) == 0 {
 		return 0, fmt.Errorf("x8 wrote an empty output file")
 	}

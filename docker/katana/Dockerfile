@@ -38,13 +38,20 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # and already runs trixie-security upgrades, emSign CA checks, chromium-policy.json, and chrome symlinks).
 FROM ${ARS0N_BASE_CHROMIUM}
 # HEADLESS MODE MUST NEVER DOWNLOAD A BROWSER AT SCAN TIME.
-# Pre-seed go-rod cache paths with symlinks to Debian Chromium so `katana -hl` never fetches an unverified binary.
-RUN mkdir -p /root/.cache/rod/browser/chromium-1321438 /root/.cache/rod/browser/chromium-1520797742 \
-    && ln -sf /usr/bin/chromium /root/.cache/rod/browser/chromium-1321438/chrome \
-    && ln -sf /usr/bin/chromium /root/.cache/rod/browser/chromium-1520797742/chrome-headless-shell
+# Pre-seed go-rod cache paths under the non-root user's HOME with symlinks to Debian Chromium.
+RUN mkdir -p /home/ars0n/.cache/rod/browser/chromium-1321438 /home/ars0n/.cache/rod/browser/chromium-1520797742 \
+    && ln -sf /usr/bin/chromium /home/ars0n/.cache/rod/browser/chromium-1321438/chrome \
+    && ln -sf /usr/bin/chromium /home/ars0n/.cache/rod/browser/chromium-1520797742/chrome-headless-shell \
+    && chown -R 1000:1000 /home/ars0n
 COPY --from=build /out/katana /usr/local/bin/katana
-RUN katana -version
+
+ENV HOME=/home/ars0n \
+    XDG_CACHE_HOME=/home/ars0n/.cache \
+    XDG_CONFIG_HOME=/home/ars0n/.config
 
 WORKDIR /app
+USER ars0n
+
+RUN katana -version
 
 ENTRYPOINT ["katana"]

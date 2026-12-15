@@ -162,14 +162,18 @@ func ValidatePublicModeSecurityPosture(databaseURL string) error {
 	if !hasKey || !ext {
 		return errors.New("ARS0N_PUBLIC_MODE=true requires an external 32-byte Master KEK (ARS0N_MASTER_KEY or /run/secrets/ars0n_master_key)")
 	}
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("DB_PASSWORD")), "postgres") {
-		return errors.New("ARS0N_PUBLIC_MODE=true refuses default DB_PASSWORD=postgres; set a strong random database password")
+	dbPassEnv := strings.TrimSpace(os.Getenv("DB_PASSWORD"))
+	if strings.EqualFold(dbPassEnv, "postgres") || strings.EqualFold(dbPassEnv, "ars0n_app_dev") || strings.EqualFold(dbPassEnv, "ars0n_mcp_ro_dev") {
+		return errors.New("ARS0N_PUBLIC_MODE=true refuses default dev database password; set a strong random database password")
 	}
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("ARS0N_BROKER_TOKEN")), "ars0n-local-dev-broker-token-change-in-prod") {
 		return errors.New("ARS0N_PUBLIC_MODE=true refuses default ARS0N_BROKER_TOKEN; set a strong random broker token")
 	}
 	if u, err := url.Parse(strings.TrimSpace(databaseURL)); err == nil && u.User != nil {
-		if pass, hasPass := u.User.Password(); hasPass && (pass == "" || pass == "postgres") {
+		if strings.EqualFold(u.User.Username(), "postgres") {
+			return errors.New("ARS0N_PUBLIC_MODE=true refuses connecting API as postgres superuser; use the least-privilege ars0n_app role")
+		}
+		if pass, hasPass := u.User.Password(); !hasPass || pass == "" || strings.EqualFold(pass, "postgres") || strings.EqualFold(pass, "ars0n_app_dev") || strings.EqualFold(pass, "ars0n_mcp_ro_dev") {
 			return errors.New("ARS0N_PUBLIC_MODE=true refuses default or empty password in DATABASE_URL")
 		}
 	}

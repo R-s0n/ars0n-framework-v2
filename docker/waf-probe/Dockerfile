@@ -76,4 +76,6 @@ RUN python -m pip uninstall -y pip
 # Shared long-running container; the API server drives it via
 #   docker exec -i ... python /app/waf_probe.py --config -
 # with the config JSON on stdin, because the schema has far more knobs than argv can carry.
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["sleep", "infinity"]
