@@ -844,7 +844,7 @@ test('a status endpoint that fails says the coverage is unknown rather than show
 
 test('App.js opens this screen and calls all four triage run routes', () => {
   const app = fs.readFileSync(path.join(__dirname, '..', 'App.js'), 'utf8');
-  expect(app).toMatch(/from '\.\/modals\/TriageRunModal'/);
+  expect(app).toMatch(/(?:from |import\()'\.\/modals\/TriageRunModal'/);
   expect(app).toContain('<TriageRunModal');
   expect(app).toContain('/run/status');
   expect(app).toContain('/run/cancel');

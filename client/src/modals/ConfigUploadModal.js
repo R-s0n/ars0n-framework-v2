@@ -1,6 +1,6 @@
 import { Modal, Button, Form, Spinner, Alert, Card, Tabs, Tab, ButtonGroup, Badge, Table } from 'react-bootstrap';
+import { FaArrowLeft, FaFileUpload, FaCheckCircle, FaExclamationTriangle, FaFile, FaTimes } from '../components/ui/icons';
 import { useState, useRef } from 'react';
-import { FaArrowLeft, FaFileUpload, FaCheckCircle, FaExclamationTriangle, FaFile, FaTimes } from 'react-icons/fa';
 
 function ConfigUploadModal({ show, handleClose, onSuccess, showBackButton, onBackClick }) {
   const [activeTab, setActiveTab] = useState('hackerone');

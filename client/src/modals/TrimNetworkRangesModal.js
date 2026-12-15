@@ -1,7 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
+import { FaTrashAlt, FaCheck, FaTimes, MdCopyAll } from '../components/ui/icons';
 import { Modal, Button, Table, Form, Alert, Spinner } from 'react-bootstrap';
-import { FaTrashAlt, FaCheck, FaTimes } from 'react-icons/fa';
-import { MdCopyAll } from 'react-icons/md';
 
 const TrimNetworkRangesModal = ({ 
   show, 

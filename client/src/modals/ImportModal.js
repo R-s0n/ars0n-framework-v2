@@ -1,6 +1,6 @@
 import { Modal, Button, Form, Spinner, Alert, Card, Badge, ButtonGroup } from 'react-bootstrap';
+import { FaUpload, FaFileImport, FaDatabase, FaCheckCircle, FaExclamationTriangle, FaArrowLeft, FaLink, FaFile } from '../components/ui/icons';
 import { useState, useRef } from 'react';
-import { FaUpload, FaFileImport, FaDatabase, FaCheckCircle, FaExclamationTriangle, FaArrowLeft, FaLink, FaFile } from 'react-icons/fa';
 
 function ImportModal({ show, handleClose, onSuccess, showBackButton, onBackClick }) {
   const [selectedFile, setSelectedFile] = useState(null);

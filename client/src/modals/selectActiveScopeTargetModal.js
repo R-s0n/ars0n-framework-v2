@@ -1,8 +1,6 @@
 import { Modal, Button, Form, InputGroup, Spinner } from 'react-bootstrap';
+import { FaSearch, FaTrash, FaTimes, FaExclamationTriangle, FaSort, FaSortUp, FaSortDown, FaCheck } from '../components/ui/icons';
 import { useState, useMemo, useEffect, useCallback } from 'react';
-import {
-  FaSearch, FaTrash, FaTimes, FaExclamationTriangle, FaSort, FaSortUp, FaSortDown, FaCheck,
-} from 'react-icons/fa';
 
 // Managing scope targets.
 //

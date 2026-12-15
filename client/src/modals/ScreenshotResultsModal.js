@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
+import { MdZoomOutMap, MdCloseFullscreen } from '../components/ui/icons';
 import { Modal, Button, Badge } from 'react-bootstrap';
-import { MdZoomOutMap, MdCloseFullscreen } from 'react-icons/md';
 import VirtualizedList from '../components/VirtualizedList';
 import useTargetURLs from '../hooks/useTargetURLs';
 

@@ -1,5 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Modal, Row, Col, Button, Badge, Alert, Spinner, Form, Table } from 'react-bootstrap';
+import { TTL_UNKNOWN, summariseSessionTtl } from '../utils/sessionCardHelpers';
+
+export { TTL_UNKNOWN, summariseSessionTtl };
 
 // WHAT THIS SCREEN IS FOR.
 //
@@ -31,13 +34,7 @@ import { Modal, Row, Col, Button, Badge, Alert, Spinner, Form, Table } from 'rea
 //    which credential governs the scan are all the server's. A screen that recomputes any of them
 //    can disagree with the runner about what is being sent, which is worse than no screen.
 
-// TTL_UNKNOWN is the one spelling of an unmeasured lifetime, shared with the tests and with the
-// Authentication card so no third rendering can appear.
-export const TTL_UNKNOWN = 'UNKNOWN';
-
-// The three renderings an operator reads as "no expiry". Any of them arriving in a lifetime field
-// is treated as unmeasured rather than shown.
-const READS_AS_NO_EXPIRY = new Set(['', '-', '0', '0s', 'null', 'undefined', 'n/a']);
+// TTL_UNKNOWN and summariseSessionTtl are defined in ../utils/sessionCardHelpers and re-exported above.
 
 // provenanceTone maps how a number was obtained to how confident the screen looks about it.
 // Measured and typed-in must never share a colour: that distinction is the whole feature.
@@ -102,37 +99,7 @@ function survivesTone(answer) {
   }
 }
 
-// summariseSessionTtl turns an investigation report into the Authentication card's tile.
-//
-// It is exported and tested on its own because the card is the part of this feature an operator
-// sees without opening anything, and the one thing it may never do is present a lifetime nobody
-// measured as though somebody had. Everything that is not a positively rendered duration comes
-// back as the word UNKNOWN with known false, including a report that failed to load.
-export function summariseSessionTtl(report) {
-  const metric = report && report.ttl_metric;
-  const unmeasured = (detail) => ({
-    value: TTL_UNKNOWN,
-    known: false,
-    state: (metric && metric.state) || 'not_loaded',
-    detail: detail || 'not characterised yet',
-    explain: (metric && metric.explain)
-      || 'Nothing has measured how long this application\'s credentials live. Open Investigate to characterise them.',
-  });
-
-  if (!metric) return unmeasured();
-
-  const value = String(metric.value == null ? '' : metric.value).trim();
-  if (!value || READS_AS_NO_EXPIRY.has(value.toLowerCase())) {
-    return unmeasured(metric.detail);
-  }
-  return {
-    value,
-    known: !!metric.known,
-    state: metric.state || (metric.known ? 'measured' : 'unknown'),
-    detail: metric.detail || '',
-    explain: metric.explain || '',
-  };
-}
+// summariseSessionTtl is defined in ../utils/sessionCardHelpers and re-exported above.
 
 // A DURATION ON THIS SCREEN IS ONE OF THREE THINGS AND THEY MAY NOT LOOK ALIKE.
 //

@@ -1,6 +1,6 @@
 import React from 'react';
+import { MdCopyAll } from '../components/ui/icons';
 import { Modal, Table, Button } from 'react-bootstrap';
-import { MdCopyAll } from 'react-icons/md';
 import { copyToClipboard } from '../utils/miscUtils';
 
 export const UniqueSubdomainsModal = ({

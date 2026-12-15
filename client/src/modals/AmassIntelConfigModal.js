@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
+import { FaCheck, FaTimes } from '../components/ui/icons';
 import { Modal, Table, Button, Spinner, Alert, Row, Col, Form, InputGroup } from 'react-bootstrap';
-import { FaCheck, FaTimes } from 'react-icons/fa';
 
 const AmassIntelConfigModal = ({ 
   show, 

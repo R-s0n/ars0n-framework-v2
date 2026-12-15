@@ -1,26 +1,10 @@
 import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
+import { MdCopyAll, MdCheckCircle, MdWarning } from './components/ui/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import useTargetURLs, { targetURLsKey } from './hooks/useTargetURLs.js';
 import { cancelAllScanPolls } from './utils/scanPolling.js';
 import { DEFAULT_NUCLEI_TEMPLATES, DEFAULT_NUCLEI_SEVERITIES } from './utils/nucleiDefaults';
 import { getHttpxResultsCount, calculateEstimatedScanTime } from './utils/scanMetrics.js';
-import AddScopeTargetModal from './modals/addScopeTargetModal.js';
-import SelectActiveScopeTargetModal from './modals/selectActiveScopeTargetModal.js';
-import { DNSRecordsModal, SubdomainsModal, CloudDomainsModal, InfrastructureMapModal } from './modals/amassModals.js';
-import { AmassIntelResultsModal, AmassIntelHistoryModal } from './modals/amassIntelModals.js';
-import { HttpxResultsModal } from './modals/httpxModals.js';
-import { GauResultsModal } from './modals/gauModals.js';
-import { Sublist3rResultsModal } from './modals/sublist3rModals.js';
-import { AssetfinderResultsModal } from './modals/assetfinderModals.js';
-import { SubfinderResultsModal } from './modals/subfinderModals.js';
-import { ShuffleDNSResultsModal } from './modals/shuffleDNSModals.js';
-import ScreenshotResultsModal from './modals/ScreenshotResultsModal.js';
-import SettingsModal from './modals/SettingsModal.js';
-import ToolsModal from './modals/ToolsModal.js';
-import NotesModal from './modals/NotesModal.js';
-import AccountSecurityModal from './modals/AccountSecurityModal.js';
-import TeamAdminModal from './modals/TeamAdminModal.js';
-import TargetAccessModal from './modals/TargetAccessModal.js';
 import Ars0nFrameworkHeader from './components/ars0nFrameworkHeader.js';
 import { confirmDialog } from './components/ui';
 import ManageScopeTargets from './components/manageScopeTargets.js';
@@ -62,7 +46,6 @@ import {
   getResultLength,
   copyToClipboard,
 } from './utils/miscUtils.js';
-import { MdCopyAll, MdCheckCircle, MdWarning } from 'react-icons/md';
 import initiateHttpxScan from './utils/initiateHttpxScan';
 import monitorHttpxScanStatus from './utils/monitorHttpxScanStatus';
 import initiateGauScan from './utils/initiateGauScan.js';
@@ -75,9 +58,6 @@ import initiateCTLScan from './utils/initiateCTLScan';
 import monitorCTLScanStatus from './utils/monitorCTLScanStatus';
 import initiateSubfinderScan from './utils/initiateSubfinderScan';
 import monitorSubfinderScanStatus from './utils/monitorSubfinderScanStatus';
-import { CTLResultsModal } from './modals/CTLResultsModal';
-import { ReconResultsModal } from './modals/ReconResultsModal';
-import { UniqueSubdomainsModal } from './modals/UniqueSubdomainsModal';
 import consolidateSubdomains from './utils/consolidateSubdomains.js';
 import fetchConsolidatedSubdomains from './utils/fetchConsolidatedSubdomains.js';
 import consolidateCompanyDomains from './utils/consolidateCompanyDomains.js';
@@ -91,11 +71,8 @@ import monitorShuffleDNSScanStatus from './utils/monitorShuffleDNSScanStatus';
 import initiateShuffleDNSScan from './utils/initiateShuffleDNSScan';
 import initiateCeWLScan from './utils/initiateCeWLScan';
 import monitorCeWLScanStatus from './utils/monitorCeWLScanStatus';
-import { CeWLResultsModal } from './modals/cewlModals';
-import { GoSpiderResultsModal } from './modals/gospiderModals';
 import initiateGoSpiderScan from './utils/initiateGoSpiderScan';
 import monitorGoSpiderScanStatus from './utils/monitorGoSpiderScanStatus';
-import { SubdomainizerResultsModal } from './modals/subdomainizerModals';
 import initiateSubdomainizerScan from './utils/initiateSubdomainizerScan';
 import monitorSubdomainizerScanStatus from './utils/monitorSubdomainizerScanStatus';
 import initiateNucleiScan from './utils/initiateNucleiScan';
@@ -111,59 +88,30 @@ import monitorAmassIntelScanStatus from './utils/monitorAmassIntelScanStatus';
 import initiateAmassIntelScan from './utils/initiateAmassIntelScan';
 import initiateCTLCompanyScan from './utils/initiateCTLCompanyScan';
 import monitorCTLCompanyScanStatus from './utils/monitorCTLCompanyScanStatus';
-import { CTLCompanyResultsModal, CTLCompanyHistoryModal } from './modals/CTLCompanyResultsModal';
-import { CloudEnumResultsModal, CloudEnumHistoryModal } from './modals/CloudEnumResultsModal';
-import CloudEnumConfigModal from './modals/CloudEnumConfigModal';
-import NucleiConfigModal from './modals/NucleiConfigModal';
-import { NucleiResultsModal, NucleiHistoryModal } from './modals/NucleiResultsModal';
 import monitorMetabigorCompanyScanStatus from './utils/monitorMetabigorCompanyScanStatus';
 import initiateMetabigorCompanyScan from './utils/initiateMetabigorCompanyScan';
-import { MetabigorCompanyResultsModal, MetabigorCompanyHistoryModal } from './modals/MetabigorCompanyResultsModal';
-import APIKeysConfigModal from './modals/APIKeysConfigModal.js';
-import ReverseWhoisModal from './modals/ReverseWhoisModal.js';
 import initiateSecurityTrailsCompanyScan from './utils/initiateSecurityTrailsCompanyScan';
 import monitorSecurityTrailsCompanyScanStatus from './utils/monitorSecurityTrailsCompanyScanStatus';
-import { SecurityTrailsCompanyResultsModal, SecurityTrailsCompanyHistoryModal } from './modals/SecurityTrailsCompanyResultsModal';
-import { CensysCompanyResultsModal, CensysCompanyHistoryModal } from './modals/CensysCompanyResultsModal';
 import initiateCensysCompanyScan from './utils/initiateCensysCompanyScan';
 import monitorCensysCompanyScanStatus from './utils/monitorCensysCompanyScanStatus';
 import initiateGitHubReconScan from './utils/initiateGitHubReconScan';
 import monitorGitHubReconScanStatus from './utils/monitorGitHubReconScanStatus';
-import { GitHubReconResultsModal, GitHubReconHistoryModal } from './modals/GitHubReconResultsModal';
-import { ShodanCompanyResultsModal, ShodanCompanyHistoryModal } from './modals/ShodanCompanyResultsModal';
 import monitorShodanCompanyScanStatus from './utils/monitorShodanCompanyScanStatus.js';
 import initiateShodanCompanyScan from './utils/initiateShodanCompanyScan';
-import AddWildcardTargetsModal from './modals/AddWildcardTargetsModal.js';
-import ExploreAttackSurfaceModal from './modals/ExploreAttackSurfaceModal.js';
-import GlobalScansModal from './modals/GlobalScansModal.js';
 import initiateInvestigateScan from './utils/initiateInvestigateScan';
 import monitorInvestigateScanStatus from './utils/monitorInvestigateScanStatus';
-import TrimRootDomainsModal from './modals/TrimRootDomainsModal.js';
-import TrimNetworkRangesModal from './modals/TrimNetworkRangesModal.js';
-import LiveWebServersResultsModal from './modals/LiveWebServersResultsModal.js';
-import AmassEnumConfigModal from './modals/AmassEnumConfigModal.js';
-import ConfigureHttpxModal from './modals/ConfigureHttpxModal.js';
-import AmassIntelConfigModal from './modals/AmassIntelConfigModal.js';
-import DNSxConfigModal from './modals/DNSxConfigModal.js';
 import fetchMetabigorCompanyScans from './utils/fetchMetabigorCompanyScans';
 
 import monitorIPPortScanStatus from './utils/monitorIPPortScanStatus';
 import initiateIPPortScan from './utils/initiateIPPortScan';
 import fetchIPPortScans from './utils/fetchIPPortScans';
 
-import { AmassEnumCompanyResultsModal } from './modals/AmassEnumCompanyResultsModal.js';
-import { AmassEnumCompanyHistoryModal } from './modals/AmassEnumCompanyHistoryModal.js';
 import { initiateAmassEnumCompanyScan } from './utils/initiateAmassEnumCompanyScan.js';
 
 // Add DNSx imports
-import { DNSxCompanyResultsModal } from './modals/DNSxCompanyResultsModal.js';
-import { DNSxCompanyHistoryModal } from './modals/DNSxCompanyHistoryModal.js';
 import { initiateDNSxCompanyScan } from './utils/initiateDNSxCompanyScan.js';
 
 // Add Katana Company imports
-import KatanaCompanyConfigModal from './modals/KatanaCompanyConfigModal.js';
-import KatanaCompanyResultsModal from './modals/KatanaCompanyResultsModal.js';
-import { KatanaCompanyHistoryModal } from './modals/KatanaCompanyHistoryModal.js';
 import { initiateKatanaCompanyScan } from './utils/initiateKatanaCompanyScan.js';
 import monitorKatanaCompanyScanStatus from './utils/monitorKatanaCompanyScanStatus.js';
 
@@ -172,8 +120,6 @@ import initiateCloudEnumScan from './utils/initiateCloudEnumScan';
 import monitorCloudEnumScanStatus from './utils/monitorCloudEnumScanStatus';
 
 // Add Attack Surface Visualization import
-import AttackSurfaceVisualizationModal from './modals/AttackSurfaceVisualizationModal.js';
-import ManageAttackSurfaceModal from './modals/ManageAttackSurfaceModal.js';
 
 // Add URL workflow imports
 import initiateKatanaURLScan from './utils/initiateKatanaURLScan';
@@ -188,70 +134,139 @@ import initiateGoSpiderURLScan from './utils/initiateGoSpiderURLScan';
 import monitorGoSpiderURLScanStatus from './utils/monitorGoSpiderURLScanStatus';
 import initiateFFUFURLScan from './utils/initiateFFUFURLScan';
 import monitorFFUFURLScanStatus from './utils/monitorFFUFURLScanStatus';
-import { KatanaURLResultsModal } from './modals/KatanaURLResultsModal';
-import { LinkFinderURLResultsModal } from './modals/LinkFinderURLResultsModal';
-import { WaybackURLsResultsModal } from './modals/WaybackURLsResultsModal';
-import { GAUURLResultsModal } from './modals/GAUURLResultsModal';
-import { GoSpiderURLResultsModal } from './modals/GoSpiderURLResultsModal';
-import { FFUFURLResultsModal } from './modals/FFUFURLResultsModal';
 import initiateWAFProbeScan from './utils/initiateWAFProbeScan';
 import monitorWAFProbeScanStatus from './utils/monitorWAFProbeScanStatus';
-import { WAFProbeResultsModal } from './modals/WAFProbeResultsModal';
-import { WAFProbeConfigModal } from './modals/WAFProbeConfigModal';
-import { CrawlerConfigModal } from './modals/CrawlerConfigModal';
 import initiateArjunScan from './utils/initiateArjunScan';
 import monitorArjunScanStatus from './utils/monitorArjunScanStatus';
 import initiateX8Scan from './utils/initiateX8Scan';
 import monitorX8ScanStatus from './utils/monitorX8ScanStatus';
-import { ArjunConfigModal } from './modals/ArjunConfigModal';
-import { ArjunResultsModal } from './modals/ArjunResultsModal';
-import { X8ConfigModal } from './modals/X8ConfigModal';
-import { X8ResultsModal } from './modals/X8ResultsModal';
-import { ApplicationQuestionsModal } from './modals/ApplicationQuestionsModal';
-import { MechanismsModal } from './modals/MechanismsModal';
-import { NotableObjectsModal } from './modals/NotableObjectsModal';
-import { SecurityControlsModal } from './modals/SecurityControlsModal';
-import { ThreatModelModal } from './modals/ThreatModelModal';
-import { FFUFConfigModal } from './modals/FFUFConfigModal';
-import FFUFSettingsModal from './modals/FFUFSettingsModal';
-import AddAttackVectorModal from './modals/AddAttackVectorModal';
-import AttackVectorsModal from './modals/AttackVectorsModal';
-import AttackVectorConfigureModal from './modals/AttackVectorConfigureModal';
-import PointersModal from './modals/PointersModal';
 // Pointers shows what the triage pass FOUND. This one shows what it did not answer, which on the
 // measured run is 676 of 800 verdict rows. normalizeTriageStatus and triageCardLine live in the
 // modal because the card line and the modal must say the same thing about the same run, and two
 // spellings of "not knowing is not clean" is two answers to the same question.
-import TriageRunModal, { normalizeTriageStatus, triageCardLine } from './modals/TriageRunModal';
-import FlowConfigureModal from './modals/FlowConfigureModal';
-import RequestFlowBuilderModal from './modals/RequestFlowBuilderModal';
-import ReplayRequestsModal from './modals/ReplayRequestsModal';
-import RequestFlowsModal from './modals/RequestFlowsModal';
 import AttackToolCard from './components/AttackToolCard';
 import { ATTACK_TOOL_SECTIONS } from './data/attackTools';
 import { WIRED_CATEGORIES } from './data/wiredCategories';
-import VectorToolConfigModal from './modals/VectorToolConfigModal';
-import VectorToolResultsModal from './modals/VectorToolResultsModal';
-import WildcardToolConfigModal from './modals/WildcardToolConfigModal';
-import CompanyToolConfigModal from './modals/CompanyToolConfigModal';
-import IPPortScanConfigModal from './modals/IPPortScanConfigModal';
-import ManualCrawlResultsModal from './modals/ManualCrawlResultsModal';
-import AuthFlowModal from './modals/AuthFlowModal';
-import RecordAuthFlowsModal from './modals/RecordAuthFlowsModal';
-import ManualAuthFlowModal from './modals/ManualAuthFlowModal';
-import ManageSessionsModal from './modals/ManageSessionsModal';
-import RefreshSessionModal from './modals/RefreshSessionModal';
-import SessionInvestigateModal, { summariseSessionTtl } from './modals/SessionInvestigateModal';
-import ClientIdentityPatternsModal from './modals/ClientIdentityPatternsModal';
-import PolicyAccessModal from './modals/PolicyAccessModal';
-import RoleAccessModal from './modals/RoleAccessModal';
-import DiscretionaryAccessModal from './modals/DiscretionaryAccessModal';
-import PossibleAttacksModal from './modals/PossibleAttacksModal';
-import ExtensionInstallModal from './modals/ExtensionInstallModal';
-import ManageEndpointsModal from './modals/ManageEndpointsModal';
-import EndpointScanResultsModal from './modals/EndpointScanResultsModal';
-import { attacks as ATTACK_CATALOG } from './data/attacks';
 
+
+import { normalizeTriageStatus, triageCardLine } from './utils/triageCardHelpers';
+import { summariseSessionTtl } from './utils/sessionCardHelpers';
+const lazyNamed = (loader, exportName) => lazy(() => loader().then((m) => ({ default: m[exportName] })));
+const AddScopeTargetModal = lazy(() => import('./modals/addScopeTargetModal.js'));
+const SelectActiveScopeTargetModal = lazy(() => import('./modals/selectActiveScopeTargetModal.js'));
+const DNSRecordsModal = lazyNamed(() => import('./modals/amassModals.js'), 'DNSRecordsModal');
+const SubdomainsModal = lazyNamed(() => import('./modals/amassModals.js'), 'SubdomainsModal');
+const CloudDomainsModal = lazyNamed(() => import('./modals/amassModals.js'), 'CloudDomainsModal');
+const InfrastructureMapModal = lazyNamed(() => import('./modals/amassModals.js'), 'InfrastructureMapModal');
+const AmassIntelResultsModal = lazyNamed(() => import('./modals/amassIntelModals.js'), 'AmassIntelResultsModal');
+const AmassIntelHistoryModal = lazyNamed(() => import('./modals/amassIntelModals.js'), 'AmassIntelHistoryModal');
+const HttpxResultsModal = lazyNamed(() => import('./modals/httpxModals.js'), 'HttpxResultsModal');
+const GauResultsModal = lazyNamed(() => import('./modals/gauModals.js'), 'GauResultsModal');
+const Sublist3rResultsModal = lazyNamed(() => import('./modals/sublist3rModals.js'), 'Sublist3rResultsModal');
+const AssetfinderResultsModal = lazyNamed(() => import('./modals/assetfinderModals.js'), 'AssetfinderResultsModal');
+const SubfinderResultsModal = lazyNamed(() => import('./modals/subfinderModals.js'), 'SubfinderResultsModal');
+const ShuffleDNSResultsModal = lazyNamed(() => import('./modals/shuffleDNSModals.js'), 'ShuffleDNSResultsModal');
+const ScreenshotResultsModal = lazy(() => import('./modals/ScreenshotResultsModal.js'));
+const SettingsModal = lazy(() => import('./modals/SettingsModal.js'));
+const ToolsModal = lazy(() => import('./modals/ToolsModal.js'));
+const NotesModal = lazy(() => import('./modals/NotesModal.js'));
+const AccountSecurityModal = lazy(() => import('./modals/AccountSecurityModal.js'));
+const TeamAdminModal = lazy(() => import('./modals/TeamAdminModal.js'));
+const TargetAccessModal = lazy(() => import('./modals/TargetAccessModal.js'));
+const CTLResultsModal = lazyNamed(() => import('./modals/CTLResultsModal'), 'CTLResultsModal');
+const ReconResultsModal = lazyNamed(() => import('./modals/ReconResultsModal'), 'ReconResultsModal');
+const UniqueSubdomainsModal = lazyNamed(() => import('./modals/UniqueSubdomainsModal'), 'UniqueSubdomainsModal');
+const CeWLResultsModal = lazyNamed(() => import('./modals/cewlModals'), 'CeWLResultsModal');
+const GoSpiderResultsModal = lazyNamed(() => import('./modals/gospiderModals'), 'GoSpiderResultsModal');
+const SubdomainizerResultsModal = lazyNamed(() => import('./modals/subdomainizerModals'), 'SubdomainizerResultsModal');
+const CTLCompanyResultsModal = lazyNamed(() => import('./modals/CTLCompanyResultsModal'), 'CTLCompanyResultsModal');
+const CTLCompanyHistoryModal = lazyNamed(() => import('./modals/CTLCompanyResultsModal'), 'CTLCompanyHistoryModal');
+const CloudEnumResultsModal = lazyNamed(() => import('./modals/CloudEnumResultsModal'), 'CloudEnumResultsModal');
+const CloudEnumHistoryModal = lazyNamed(() => import('./modals/CloudEnumResultsModal'), 'CloudEnumHistoryModal');
+const CloudEnumConfigModal = lazy(() => import('./modals/CloudEnumConfigModal'));
+const NucleiConfigModal = lazy(() => import('./modals/NucleiConfigModal'));
+const NucleiResultsModal = lazyNamed(() => import('./modals/NucleiResultsModal'), 'NucleiResultsModal');
+const NucleiHistoryModal = lazyNamed(() => import('./modals/NucleiResultsModal'), 'NucleiHistoryModal');
+const MetabigorCompanyResultsModal = lazyNamed(() => import('./modals/MetabigorCompanyResultsModal'), 'MetabigorCompanyResultsModal');
+const MetabigorCompanyHistoryModal = lazyNamed(() => import('./modals/MetabigorCompanyResultsModal'), 'MetabigorCompanyHistoryModal');
+const APIKeysConfigModal = lazy(() => import('./modals/APIKeysConfigModal.js'));
+const ReverseWhoisModal = lazy(() => import('./modals/ReverseWhoisModal.js'));
+const SecurityTrailsCompanyResultsModal = lazyNamed(() => import('./modals/SecurityTrailsCompanyResultsModal'), 'SecurityTrailsCompanyResultsModal');
+const SecurityTrailsCompanyHistoryModal = lazyNamed(() => import('./modals/SecurityTrailsCompanyResultsModal'), 'SecurityTrailsCompanyHistoryModal');
+const CensysCompanyResultsModal = lazyNamed(() => import('./modals/CensysCompanyResultsModal'), 'CensysCompanyResultsModal');
+const CensysCompanyHistoryModal = lazyNamed(() => import('./modals/CensysCompanyResultsModal'), 'CensysCompanyHistoryModal');
+const GitHubReconResultsModal = lazyNamed(() => import('./modals/GitHubReconResultsModal'), 'GitHubReconResultsModal');
+const GitHubReconHistoryModal = lazyNamed(() => import('./modals/GitHubReconResultsModal'), 'GitHubReconHistoryModal');
+const ShodanCompanyResultsModal = lazyNamed(() => import('./modals/ShodanCompanyResultsModal'), 'ShodanCompanyResultsModal');
+const ShodanCompanyHistoryModal = lazyNamed(() => import('./modals/ShodanCompanyResultsModal'), 'ShodanCompanyHistoryModal');
+const AddWildcardTargetsModal = lazy(() => import('./modals/AddWildcardTargetsModal.js'));
+const ExploreAttackSurfaceModal = lazy(() => import('./modals/ExploreAttackSurfaceModal.js'));
+const GlobalScansModal = lazy(() => import('./modals/GlobalScansModal.js'));
+const TrimRootDomainsModal = lazy(() => import('./modals/TrimRootDomainsModal.js'));
+const TrimNetworkRangesModal = lazy(() => import('./modals/TrimNetworkRangesModal.js'));
+const LiveWebServersResultsModal = lazy(() => import('./modals/LiveWebServersResultsModal.js'));
+const AmassEnumConfigModal = lazy(() => import('./modals/AmassEnumConfigModal.js'));
+const ConfigureHttpxModal = lazy(() => import('./modals/ConfigureHttpxModal.js'));
+const AmassIntelConfigModal = lazy(() => import('./modals/AmassIntelConfigModal.js'));
+const DNSxConfigModal = lazy(() => import('./modals/DNSxConfigModal.js'));
+const AmassEnumCompanyResultsModal = lazyNamed(() => import('./modals/AmassEnumCompanyResultsModal.js'), 'AmassEnumCompanyResultsModal');
+const AmassEnumCompanyHistoryModal = lazyNamed(() => import('./modals/AmassEnumCompanyHistoryModal.js'), 'AmassEnumCompanyHistoryModal');
+const DNSxCompanyResultsModal = lazyNamed(() => import('./modals/DNSxCompanyResultsModal.js'), 'DNSxCompanyResultsModal');
+const DNSxCompanyHistoryModal = lazyNamed(() => import('./modals/DNSxCompanyHistoryModal.js'), 'DNSxCompanyHistoryModal');
+const KatanaCompanyConfigModal = lazy(() => import('./modals/KatanaCompanyConfigModal.js'));
+const KatanaCompanyResultsModal = lazy(() => import('./modals/KatanaCompanyResultsModal.js'));
+const KatanaCompanyHistoryModal = lazyNamed(() => import('./modals/KatanaCompanyHistoryModal.js'), 'KatanaCompanyHistoryModal');
+const AttackSurfaceVisualizationModal = lazy(() => import('./modals/AttackSurfaceVisualizationModal.js'));
+const ManageAttackSurfaceModal = lazy(() => import('./modals/ManageAttackSurfaceModal.js'));
+const KatanaURLResultsModal = lazyNamed(() => import('./modals/KatanaURLResultsModal'), 'KatanaURLResultsModal');
+const LinkFinderURLResultsModal = lazyNamed(() => import('./modals/LinkFinderURLResultsModal'), 'LinkFinderURLResultsModal');
+const WaybackURLsResultsModal = lazyNamed(() => import('./modals/WaybackURLsResultsModal'), 'WaybackURLsResultsModal');
+const GAUURLResultsModal = lazyNamed(() => import('./modals/GAUURLResultsModal'), 'GAUURLResultsModal');
+const GoSpiderURLResultsModal = lazyNamed(() => import('./modals/GoSpiderURLResultsModal'), 'GoSpiderURLResultsModal');
+const FFUFURLResultsModal = lazyNamed(() => import('./modals/FFUFURLResultsModal'), 'FFUFURLResultsModal');
+const WAFProbeResultsModal = lazyNamed(() => import('./modals/WAFProbeResultsModal'), 'WAFProbeResultsModal');
+const WAFProbeConfigModal = lazyNamed(() => import('./modals/WAFProbeConfigModal'), 'WAFProbeConfigModal');
+const CrawlerConfigModal = lazyNamed(() => import('./modals/CrawlerConfigModal'), 'CrawlerConfigModal');
+const ArjunConfigModal = lazyNamed(() => import('./modals/ArjunConfigModal'), 'ArjunConfigModal');
+const ArjunResultsModal = lazyNamed(() => import('./modals/ArjunResultsModal'), 'ArjunResultsModal');
+const X8ConfigModal = lazyNamed(() => import('./modals/X8ConfigModal'), 'X8ConfigModal');
+const X8ResultsModal = lazyNamed(() => import('./modals/X8ResultsModal'), 'X8ResultsModal');
+const ApplicationQuestionsModal = lazyNamed(() => import('./modals/ApplicationQuestionsModal'), 'ApplicationQuestionsModal');
+const MechanismsModal = lazyNamed(() => import('./modals/MechanismsModal'), 'MechanismsModal');
+const NotableObjectsModal = lazyNamed(() => import('./modals/NotableObjectsModal'), 'NotableObjectsModal');
+const SecurityControlsModal = lazyNamed(() => import('./modals/SecurityControlsModal'), 'SecurityControlsModal');
+const ThreatModelModal = lazyNamed(() => import('./modals/ThreatModelModal'), 'ThreatModelModal');
+const FFUFConfigModal = lazyNamed(() => import('./modals/FFUFConfigModal'), 'FFUFConfigModal');
+const FFUFSettingsModal = lazy(() => import('./modals/FFUFSettingsModal'));
+const AddAttackVectorModal = lazy(() => import('./modals/AddAttackVectorModal'));
+const AttackVectorsModal = lazy(() => import('./modals/AttackVectorsModal'));
+const AttackVectorConfigureModal = lazy(() => import('./modals/AttackVectorConfigureModal'));
+const PointersModal = lazy(() => import('./modals/PointersModal'));
+const TriageRunModal = lazy(() => import('./modals/TriageRunModal'));
+const FlowConfigureModal = lazy(() => import('./modals/FlowConfigureModal'));
+const RequestFlowBuilderModal = lazy(() => import('./modals/RequestFlowBuilderModal'));
+const ReplayRequestsModal = lazy(() => import('./modals/ReplayRequestsModal'));
+const RequestFlowsModal = lazy(() => import('./modals/RequestFlowsModal'));
+const VectorToolConfigModal = lazy(() => import('./modals/VectorToolConfigModal'));
+const VectorToolResultsModal = lazy(() => import('./modals/VectorToolResultsModal'));
+const WildcardToolConfigModal = lazy(() => import('./modals/WildcardToolConfigModal'));
+const CompanyToolConfigModal = lazy(() => import('./modals/CompanyToolConfigModal'));
+const IPPortScanConfigModal = lazy(() => import('./modals/IPPortScanConfigModal'));
+const ManualCrawlResultsModal = lazy(() => import('./modals/ManualCrawlResultsModal'));
+const AuthFlowModal = lazy(() => import('./modals/AuthFlowModal'));
+const RecordAuthFlowsModal = lazy(() => import('./modals/RecordAuthFlowsModal'));
+const ManualAuthFlowModal = lazy(() => import('./modals/ManualAuthFlowModal'));
+const ManageSessionsModal = lazy(() => import('./modals/ManageSessionsModal'));
+const RefreshSessionModal = lazy(() => import('./modals/RefreshSessionModal'));
+const SessionInvestigateModal = lazy(() => import('./modals/SessionInvestigateModal'));
+const ClientIdentityPatternsModal = lazy(() => import('./modals/ClientIdentityPatternsModal'));
+const PolicyAccessModal = lazy(() => import('./modals/PolicyAccessModal'));
+const RoleAccessModal = lazy(() => import('./modals/RoleAccessModal'));
+const DiscretionaryAccessModal = lazy(() => import('./modals/DiscretionaryAccessModal'));
+const PossibleAttacksModal = lazy(() => import('./modals/PossibleAttacksModal'));
+const ExtensionInstallModal = lazy(() => import('./modals/ExtensionInstallModal'));
+const ManageEndpointsModal = lazy(() => import('./modals/ManageEndpointsModal'));
+const EndpointScanResultsModal = lazy(() => import('./modals/EndpointScanResultsModal'));
 const ExportModal = lazy(() => import('./modals/ExportModal.js'));
 const ImportModal = lazy(() => import('./modals/ImportModal.js'));
 const WelcomeModal = lazy(() => import('./modals/WelcomeModal.js'));
@@ -414,7 +429,20 @@ const visibleThreats = (list, statusOn, severityOn, authOn) =>
 // than reading a stored copy means renaming an attack in attacks.js updates every threat that cites
 // it, and a threat whose attack id no longer exists degrades to its own descriptor instead of
 // rendering a dangling label.
-const ATTACK_NAME_BY_ID = ATTACK_CATALOG.reduce((acc, a) => { acc[a.id] = a.name; return acc; }, {});
+let ATTACK_NAME_BY_ID = {};
+let attackCatalogLoadPromise = null;
+const loadAttackNameCatalog = () => {
+  if (!attackCatalogLoadPromise) {
+    attackCatalogLoadPromise = import('./data/attacks')
+      .then((mod) => {
+        const list = mod.attacks || [];
+        ATTACK_NAME_BY_ID = list.reduce((acc, a) => { acc[a.id] = a.name; return acc; }, {});
+        return ATTACK_NAME_BY_ID;
+      })
+      .catch(() => ATTACK_NAME_BY_ID);
+  }
+  return attackCatalogLoadPromise;
+};
 
 // "Cross-Site Scripting (XSS) - Product Search on Search Query": the attack first, because that is
 // what the reader is scanning for, then what makes this instance of it specific.
@@ -423,6 +451,7 @@ const threatTitle = (threat) => {
   // A catalogue citation resolves through the local catalogue so renames propagate without a
   // refetch; an ad hoc name is carried on the threat itself. attack_name is the API's own
   // resolution of the same pair and backs both up.
+  if (threat.attack_id && !ATTACK_NAME_BY_ID[threat.attack_id]) { loadAttackNameCatalog(); }
   const attackName = ATTACK_NAME_BY_ID[threat.attack_id] || threat.attack_custom_name || threat.attack_name || '';
   return attackName ? `${attackName} - ${specific}` : specific;
 };
@@ -8036,7 +8065,7 @@ function App() {
         </Toast>
       </ToastContainer>
 
-      <AddScopeTargetModal
+      {showModal && (<Suspense fallback={null}><AddScopeTargetModal
         show={showModal}
         handleClose={handleClose}
         selections={selections}
@@ -8045,9 +8074,9 @@ function App() {
         errorMessage={errorMessage}
         showBackButton={true}
         onBackClick={handleBackToWelcome}
-      />
+      /></Suspense>)}
 
-      <SelectActiveScopeTargetModal
+      {showActiveModal && (<Suspense fallback={null}><SelectActiveScopeTargetModal
         showActiveModal={showActiveModal}
         handleActiveModalClose={handleActiveModalClose}
         scopeTargets={scopeTargets}
@@ -8055,26 +8084,26 @@ function App() {
         handleActiveSelect={handleActiveSelect}
         handleDelete={handleDelete}
         onManageAccess={(target) => setAccessModalTarget(target)}
-      />
+      /></Suspense>)}
 
-      <AccountSecurityModal
+      {showAccountSecurityModal && (<Suspense fallback={null}><AccountSecurityModal
         show={showAccountSecurityModal}
         handleClose={() => setShowAccountSecurityModal(false)}
-      />
+      /></Suspense>)}
 
-      <TeamAdminModal
+      {showTeamAdminModal && (<Suspense fallback={null}><TeamAdminModal
         show={showTeamAdminModal}
         handleClose={() => setShowTeamAdminModal(false)}
-      />
+      /></Suspense>)}
 
-      <TargetAccessModal
+      {Boolean(accessModalTarget) && (<Suspense fallback={null}><TargetAccessModal
         show={Boolean(accessModalTarget)}
         handleClose={() => setAccessModalTarget(null)}
         target={accessModalTarget}
         onUpdated={fetchScopeTargets}
-      />
+      /></Suspense>)}
 
-      <GlobalScansModal
+      {showGlobalScansModal && (<Suspense fallback={null}><GlobalScansModal
         show={showGlobalScansModal}
         handleClose={() => setShowGlobalScansModal(false)}
         scopeTargets={scopeTargets}
@@ -8090,21 +8119,21 @@ function App() {
         autoScanCurrentStep={autoScanCurrentStep}
         consolidatedCount={consolidatedCount}
         mostRecentHttpxScan={mostRecentHttpxScan}
-      />
+      /></Suspense>)}
 
-      <SettingsModal
+      {showSettingsModal && (<Suspense fallback={null}><SettingsModal
         show={showSettingsModal}
         handleClose={handleCloseSettingsModal}
         initialTab={settingsModalInitialTab}
         onApiKeyDeleted={handleApiKeyDeleted}
-      />
+      /></Suspense>)}
 
-      <ToolsModal
+      {showToolsModal && (<Suspense fallback={null}><ToolsModal
         show={showToolsModal}
         handleClose={handleCloseToolsModal}
         initialTab={toolsModalInitialTab}
         initialUrls={toolsModalInitialUrls}
-      />
+      /></Suspense>)}
 
       <Suspense fallback={<div />}>
         <ExportModal
@@ -8204,73 +8233,73 @@ function App() {
         </Modal.Body>
       </Modal>
 
-      <DNSRecordsModal
+      {showDNSRecordsModal && (<Suspense fallback={null}><DNSRecordsModal
         showDNSRecordsModal={showDNSRecordsModal}
         handleCloseDNSRecordsModal={handleCloseDNSRecordsModal}
         dnsRecords={dnsRecords}
-      />
+      /></Suspense>)}
 
-      <SubdomainsModal
+      {showSubdomainsModal && (<Suspense fallback={null}><SubdomainsModal
         showSubdomainsModal={showSubdomainsModal}
         handleCloseSubdomainsModal={handleCloseSubdomainsModal}
         subdomains={subdomains}
-      />
+      /></Suspense>)}
 
-      <CloudDomainsModal
+      {showCloudDomainsModal && (<Suspense fallback={null}><CloudDomainsModal
         showCloudDomainsModal={showCloudDomainsModal}
         handleCloseCloudDomainsModal={handleCloseCloudDomainsModal}
         cloudDomains={cloudDomains}
-      />
+      /></Suspense>)}
 
-      <InfrastructureMapModal
+      {showInfraModal && (<Suspense fallback={null}><InfrastructureMapModal
         showInfraModal={showInfraModal}
         handleCloseInfraModal={handleCloseInfraModal}
         scanId={getLatestScanId(amassScans)}
-      />
+      /></Suspense>)}
 
-      <AmassIntelResultsModal
+      {showAmassIntelResultsModal && (<Suspense fallback={null}><AmassIntelResultsModal
         showAmassIntelResultsModal={showAmassIntelResultsModal}
         handleCloseAmassIntelResultsModal={handleCloseAmassIntelResultsModal}
         amassIntelResults={mostRecentAmassIntelScan}
         setShowToast={setShowToast}
-      />
+      /></Suspense>)}
 
-      <AmassIntelHistoryModal
+      {showAmassIntelHistoryModal && (<Suspense fallback={null}><AmassIntelHistoryModal
         showAmassIntelHistoryModal={showAmassIntelHistoryModal}
         handleCloseAmassIntelHistoryModal={handleCloseAmassIntelHistoryModal}
         amassIntelScans={amassIntelScans}
-      />
+      /></Suspense>)}
 
-      <HttpxResultsModal
+      {showHttpxResultsModal && (<Suspense fallback={null}><HttpxResultsModal
         showHttpxResultsModal={showHttpxResultsModal}
         handleCloseHttpxResultsModal={handleCloseHttpxResultsModal}
         httpxResults={mostRecentHttpxScan}
         onPopulateBurp={handleOpenToolsModalWithUrls}
-      />
+      /></Suspense>)}
 
-      <GauResultsModal
+      {showGauResultsModal && (<Suspense fallback={null}><GauResultsModal
         showGauResultsModal={showGauResultsModal}
         handleCloseGauResultsModal={handleCloseGauResultsModal}
         gauResults={mostRecentGauScan}
-      />
+      /></Suspense>)}
 
-      <Sublist3rResultsModal
+      {showSublist3rResultsModal && (<Suspense fallback={null}><Sublist3rResultsModal
         showSublist3rResultsModal={showSublist3rResultsModal}
         handleCloseSublist3rResultsModal={handleCloseSublist3rResultsModal}
         sublist3rResults={mostRecentSublist3rScan}
-      />
+      /></Suspense>)}
 
-      <AssetfinderResultsModal
+      {showAssetfinderResultsModal && (<Suspense fallback={null}><AssetfinderResultsModal
         showAssetfinderResultsModal={showAssetfinderResultsModal}
         handleCloseAssetfinderResultsModal={handleCloseAssetfinderResultsModal}
         assetfinderResults={mostRecentAssetfinderScan}
-      />
+      /></Suspense>)}
 
-      <CTLResultsModal
+      {showCTLResultsModal && (<Suspense fallback={null}><CTLResultsModal
         showCTLResultsModal={showCTLResultsModal}
         handleCloseCTLResultsModal={handleCloseCTLResultsModal}
         ctlResults={mostRecentCTLScan}
-      />
+      /></Suspense>)}
 
       <Modal show={showCTLApiErrorModal} onHide={() => setShowCTLApiErrorModal(false)} centered>
         <Modal.Header closeButton className="bg-dark border-secondary">
@@ -8313,71 +8342,71 @@ function App() {
         </Modal.Footer>
       </Modal>
 
-      <CTLCompanyResultsModal
+      {showCTLCompanyResultsModal && (<Suspense fallback={null}><CTLCompanyResultsModal
         showCTLCompanyResultsModal={showCTLCompanyResultsModal}
         handleCloseCTLCompanyResultsModal={handleCloseCTLCompanyResultsModal}
         ctlCompanyResults={mostRecentCTLCompanyScan}
         setShowToast={setShowToast}
-      />
+      /></Suspense>)}
 
-      <CTLCompanyHistoryModal
+      {showCTLCompanyHistoryModal && (<Suspense fallback={null}><CTLCompanyHistoryModal
         showCTLCompanyHistoryModal={showCTLCompanyHistoryModal}
         handleCloseCTLCompanyHistoryModal={handleCloseCTLCompanyHistoryModal}
         ctlCompanyScans={ctlCompanyScans}
-      />
+      /></Suspense>)}
 
-      <CloudEnumResultsModal
+      {showCloudEnumResultsModal && (<Suspense fallback={null}><CloudEnumResultsModal
         showCloudEnumResultsModal={showCloudEnumResultsModal}
         handleCloseCloudEnumResultsModal={handleCloseCloudEnumResultsModal}
         cloudEnumResults={mostRecentCloudEnumScan}
         setShowToast={setShowToast}
-      />
+      /></Suspense>)}
 
-      <CloudEnumHistoryModal
+      {showCloudEnumHistoryModal && (<Suspense fallback={null}><CloudEnumHistoryModal
         showCloudEnumHistoryModal={showCloudEnumHistoryModal}
         handleCloseCloudEnumHistoryModal={handleCloseCloudEnumHistoryModal}
         cloudEnumScans={cloudEnumScans}
-      />
+      /></Suspense>)}
 
-      <AmassEnumCompanyResultsModal
+      {showAmassEnumCompanyResultsModal && (<Suspense fallback={null}><AmassEnumCompanyResultsModal
         show={showAmassEnumCompanyResultsModal}
         handleClose={handleCloseAmassEnumCompanyResultsModal}
         activeTarget={activeTarget}
         mostRecentAmassEnumCompanyScan={mostRecentAmassEnumCompanyScan}
-      />
+      /></Suspense>)}
 
-      <AmassEnumCompanyHistoryModal
+      {showAmassEnumCompanyHistoryModal && (<Suspense fallback={null}><AmassEnumCompanyHistoryModal
         show={showAmassEnumCompanyHistoryModal}
         handleClose={handleCloseAmassEnumCompanyHistoryModal}
         scans={amassEnumCompanyScans}
-      />
+      /></Suspense>)}
 
-      <DNSxCompanyResultsModal
+      {showDNSxCompanyResultsModal && (<Suspense fallback={null}><DNSxCompanyResultsModal
         show={showDNSxCompanyResultsModal}
         handleClose={handleCloseDNSxCompanyResultsModal}
         activeTarget={activeTarget}
         mostRecentDNSxCompanyScan={mostRecentDNSxCompanyScan}
-      />
+      /></Suspense>)}
 
-      <DNSxCompanyHistoryModal
+      {showDNSxCompanyHistoryModal && (<Suspense fallback={null}><DNSxCompanyHistoryModal
         show={showDNSxCompanyHistoryModal}
         handleClose={handleCloseDNSxCompanyHistoryModal}
         scans={dnsxCompanyScans}
-      />
+      /></Suspense>)}
 
-      <SubfinderResultsModal
+      {showSubfinderResultsModal && (<Suspense fallback={null}><SubfinderResultsModal
         showSubfinderResultsModal={showSubfinderResultsModal}
         handleCloseSubfinderResultsModal={handleCloseSubfinderResultsModal}
         subfinderResults={mostRecentSubfinderScan}
-      />
+      /></Suspense>)}
 
-      <ShuffleDNSResultsModal
+      {showShuffleDNSResultsModal && (<Suspense fallback={null}><ShuffleDNSResultsModal
         showShuffleDNSResultsModal={showShuffleDNSResultsModal}
         handleCloseShuffleDNSResultsModal={handleCloseShuffleDNSResultsModal}
         shuffleDNSResults={mostRecentShuffleDNSScan}
-      />
+      /></Suspense>)}
 
-      <ReconResultsModal
+      {showReconResultsModal && (<Suspense fallback={null}><ReconResultsModal
         showReconResultsModal={showReconResultsModal}
         handleCloseReconResultsModal={handleCloseReconResultsModal}
         amassResults={{ status: mostRecentAmassScan?.status, result: subdomains, execution_time: mostRecentAmassScan?.execution_time }}
@@ -8390,46 +8419,46 @@ function App() {
         gospiderResults={mostRecentGoSpiderScan}
         subdomainizerResults={mostRecentSubdomainizerScan}
         cewlResults={mostRecentShuffleDNSCustomScan}
-      />
+      /></Suspense>)}
 
-      <UniqueSubdomainsModal
+      {showUniqueSubdomainsModal && (<Suspense fallback={null}><UniqueSubdomainsModal
         showUniqueSubdomainsModal={showUniqueSubdomainsModal}
         handleCloseUniqueSubdomainsModal={handleCloseUniqueSubdomainsModal}
         consolidatedSubdomains={consolidatedSubdomains}
         setShowToast={setShowToast}
-      />
+      /></Suspense>)}
 
-      <ConfigureHttpxModal
+      {showConfigureHttpxModal && (<Suspense fallback={null}><ConfigureHttpxModal
         show={showConfigureHttpxModal}
         handleClose={handleCloseConfigureHttpxModal}
         httpxConfig={httpxScanConfig}
         onSaveConfig={handleSaveHttpxConfig}
-      />
+      /></Suspense>)}
 
-      <CeWLResultsModal
+      {showCeWLResultsModal && (<Suspense fallback={null}><CeWLResultsModal
         showCeWLResultsModal={showCeWLResultsModal}
         handleCloseCeWLResultsModal={handleCloseCeWLResultsModal}
         cewlResults={mostRecentShuffleDNSCustomScan}
-      />
+      /></Suspense>)}
 
-      <GoSpiderResultsModal
+      {showGoSpiderResultsModal && (<Suspense fallback={null}><GoSpiderResultsModal
         showGoSpiderResultsModal={showGoSpiderResultsModal}
         handleCloseGoSpiderResultsModal={handleCloseGoSpiderResultsModal}
         gospiderResults={mostRecentGoSpiderScan}
-      />
+      /></Suspense>)}
 
-      <SubdomainizerResultsModal
+      {showSubdomainizerResultsModal && (<Suspense fallback={null}><SubdomainizerResultsModal
         showSubdomainizerResultsModal={showSubdomainizerResultsModal}
         handleCloseSubdomainizerResultsModal={handleCloseSubdomainizerResultsModal}
         subdomainizerResults={mostRecentSubdomainizerScan}
-      />
+      /></Suspense>)}
 
-      <ScreenshotResultsModal
+      {showScreenshotResultsModal && (<Suspense fallback={null}><ScreenshotResultsModal
         showScreenshotResultsModal={showScreenshotResultsModal}
         handleCloseScreenshotResultsModal={handleCloseScreenshotResultsModal}
         activeTarget={activeTarget}
         onPopulateBurp={handleOpenToolsModalWithUrls}
-      />
+      /></Suspense>)}
 
       <Fade in={fadeIn}>
         <ManageScopeTargets
@@ -12630,24 +12659,24 @@ function App() {
           </Table>
         </Modal.Body>
       </Modal>
-      <CTLCompanyHistoryModal
+      {showCTLCompanyHistoryModal && (<Suspense fallback={null}><CTLCompanyHistoryModal
         showCTLCompanyHistoryModal={showCTLCompanyHistoryModal}
         handleCloseCTLCompanyHistoryModal={handleCloseCTLCompanyHistoryModal}
         ctlCompanyScans={ctlCompanyScans}
-      />
+      /></Suspense>)}
 
-      <MetabigorCompanyResultsModal
+      {showMetabigorCompanyResultsModal && (<Suspense fallback={null}><MetabigorCompanyResultsModal
         showMetabigorCompanyResultsModal={showMetabigorCompanyResultsModal}
         handleCloseMetabigorCompanyResultsModal={handleCloseMetabigorCompanyResultsModal}
         metabigorCompanyResults={mostRecentMetabigorCompanyScan}
         setShowToast={setShowToast}
-      />
+      /></Suspense>)}
 
-      <MetabigorCompanyHistoryModal
+      {showMetabigorCompanyHistoryModal && (<Suspense fallback={null}><MetabigorCompanyHistoryModal
         showMetabigorCompanyHistoryModal={showMetabigorCompanyHistoryModal}
         handleCloseMetabigorCompanyHistoryModal={handleCloseMetabigorCompanyHistoryModal}
         metabigorCompanyScans={metabigorCompanyScans}
-      />
+      /></Suspense>)}
 
       <Modal data-bs-theme="dark" show={showGoogleDorkingResultsModal} onHide={handleCloseGoogleDorkingResultsModal} size="lg">
         <Modal.Header closeButton>
@@ -12781,22 +12810,22 @@ function App() {
         />
       </Suspense>
 
-      <ReverseWhoisModal
+      {showReverseWhoisManualModal && (<Suspense fallback={null}><ReverseWhoisModal
         show={showReverseWhoisManualModal}
         handleClose={handleCloseReverseWhoisManualModal}
         companyName={activeTarget?.scope_target || ''}
         onDomainAdd={handleReverseWhoisDomainAdd}
         error={reverseWhoisError}
         onClearError={() => setReverseWhoisError('')}
-      />
+      /></Suspense>)}
 
-      <SubfinderResultsModal
+      {showSubfinderResultsModal && (<Suspense fallback={null}><SubfinderResultsModal
         showSubfinderResultsModal={showSubfinderResultsModal}
         handleCloseSubfinderResultsModal={handleCloseSubfinderResultsModal}
         subfinderResults={mostRecentSubfinderScan}
-      />
+      /></Suspense>)}
 
-      <APIKeysConfigModal
+      {showAPIKeysConfigModal && (<Suspense fallback={null}><APIKeysConfigModal
         show={showAPIKeysConfigModal}
         handleClose={() => setShowAPIKeysConfigModal(false)}
         onOpenSettings={() => {
@@ -12805,57 +12834,57 @@ function App() {
           setShowSettingsModal(true);
         }}
         onApiKeySelected={handleApiKeySelected}
-      />
+      /></Suspense>)}
 
       {showSecurityTrailsCompanyResultsModal && (
-        <SecurityTrailsCompanyResultsModal
+        <Suspense fallback={null}><SecurityTrailsCompanyResultsModal
           show={showSecurityTrailsCompanyResultsModal}
           handleClose={handleCloseSecurityTrailsCompanyResultsModal}
           scan={mostRecentSecurityTrailsCompanyScan}
-        />
+        /></Suspense>
       )}
 
-      <SecurityTrailsCompanyHistoryModal
+      {showSecurityTrailsCompanyHistoryModal && (<Suspense fallback={null}><SecurityTrailsCompanyHistoryModal
         show={showSecurityTrailsCompanyHistoryModal}
         handleClose={handleCloseSecurityTrailsCompanyHistoryModal}
         scans={securityTrailsCompanyScans}
-      />
+      /></Suspense>)}
 
-      <CensysCompanyResultsModal
+      {showCensysCompanyResultsModal && (<Suspense fallback={null}><CensysCompanyResultsModal
         show={showCensysCompanyResultsModal}
         handleClose={handleCloseCensysCompanyResultsModal}
         scan={mostRecentCensysCompanyScan}
         setShowToast={setShowToast}
-      />
+      /></Suspense>)}
 
-      <CensysCompanyHistoryModal
+      {showCensysCompanyHistoryModal && (<Suspense fallback={null}><CensysCompanyHistoryModal
         show={showCensysCompanyHistoryModal}
         handleClose={handleCloseCensysCompanyHistoryModal}
         scans={censysCompanyScans}
-      />
-      <GitHubReconResultsModal
+      /></Suspense>)}
+      {showGitHubReconResultsModal && (<Suspense fallback={null}><GitHubReconResultsModal
         show={showGitHubReconResultsModal}
         handleClose={handleCloseGitHubReconResultsModal}
         scan={mostRecentGitHubReconScan}
         setShowToast={setShowToast}
-      />
-      <GitHubReconHistoryModal
+      /></Suspense>)}
+      {showGitHubReconHistoryModal && (<Suspense fallback={null}><GitHubReconHistoryModal
         show={showGitHubReconHistoryModal}
         handleClose={handleCloseGitHubReconHistoryModal}
         scans={gitHubReconScans}
-      />
-      <ShodanCompanyResultsModal
+      /></Suspense>)}
+      {showShodanCompanyResultsModal && (<Suspense fallback={null}><ShodanCompanyResultsModal
         show={showShodanCompanyResultsModal}
         handleClose={handleCloseShodanCompanyResultsModal}
         scan={mostRecentShodanCompanyScan}
         setShowToast={setShowToast}
-      />
-      <ShodanCompanyHistoryModal
+      /></Suspense>)}
+      {showShodanCompanyHistoryModal && (<Suspense fallback={null}><ShodanCompanyHistoryModal
         show={showShodanCompanyHistoryModal}
         handleClose={handleCloseShodanCompanyHistoryModal}
         scans={shodanCompanyScans}
-      />
-      <AddWildcardTargetsModal
+      /></Suspense>)}
+      {showAddWildcardTargetsModal && (<Suspense fallback={null}><AddWildcardTargetsModal
         show={showAddWildcardTargetsModal}
         handleClose={handleCloseAddWildcardTargetsModal}
         consolidatedCompanyDomains={consolidatedCompanyDomains}
@@ -12863,156 +12892,156 @@ function App() {
         scopeTargets={scopeTargets}
         fetchScopeTargets={fetchScopeTargets}
         investigateResults={mostRecentInvestigateScan?.result ? JSON.parse(mostRecentInvestigateScan.result) : []}
-      />
-      <TrimRootDomainsModal
+      /></Suspense>)}
+      {showTrimRootDomainsModal && (<Suspense fallback={null}><TrimRootDomainsModal
         show={showTrimRootDomainsModal}
         handleClose={handleCloseTrimRootDomainsModal}
         activeTarget={activeTarget}
         onDomainsDeleted={handleDomainsDeleted}
-      />
-      <TrimNetworkRangesModal
+      /></Suspense>)}
+      {showTrimNetworkRangesModal && (<Suspense fallback={null}><TrimNetworkRangesModal
         show={showTrimNetworkRangesModal}
         handleClose={handleCloseTrimNetworkRangesModal}
         activeTarget={activeTarget}
         onDomainsDeleted={handleDomainsDeleted}
-      />
-      <LiveWebServersResultsModal
+      /></Suspense>)}
+      {showLiveWebServersResultsModal && (<Suspense fallback={null}><LiveWebServersResultsModal
         show={showLiveWebServersResultsModal}
         onHide={handleCloseLiveWebServersResultsModal}
         activeTarget={activeTarget}
         consolidatedNetworkRanges={consolidatedNetworkRanges}
         mostRecentIPPortScan={mostRecentIPPortScan}
         onPopulateBurp={handleOpenToolsModalWithUrls}
-      />
-      <AmassEnumConfigModal
+      /></Suspense>)}
+      {showAmassEnumConfigModal && (<Suspense fallback={null}><AmassEnumConfigModal
         show={showAmassEnumConfigModal}
         handleClose={handleCloseAmassEnumConfigModal}
         activeTarget={activeTarget}
         consolidatedCompanyDomains={consolidatedCompanyDomains}
         onSaveConfig={handleAmassEnumConfigSave}
-      />
-      <AmassIntelConfigModal
+      /></Suspense>)}
+      {showAmassIntelConfigModal && (<Suspense fallback={null}><AmassIntelConfigModal
         show={showAmassIntelConfigModal}
         handleClose={handleCloseAmassIntelConfigModal}
         activeTarget={activeTarget}
         consolidatedNetworkRanges={consolidatedNetworkRanges}
         onSaveConfig={handleAmassIntelConfigSave}
-      />
-      <DNSxConfigModal
+      /></Suspense>)}
+      {showDNSxConfigModal && (<Suspense fallback={null}><DNSxConfigModal
         show={showDNSxConfigModal}
         handleClose={handleCloseDNSxConfigModal}
         activeTarget={activeTarget}
         scopeTargets={scopeTargets}
         consolidatedCompanyDomains={consolidatedCompanyDomains}
         onSaveConfig={handleDNSxConfigSave}
-      />
+      /></Suspense>)}
 
-      <CloudEnumConfigModal
+      {showCloudEnumConfigModal && (<Suspense fallback={null}><CloudEnumConfigModal
         show={showCloudEnumConfigModal}
         handleClose={handleCloseCloudEnumConfigModal}
         activeTarget={activeTarget}
         onSaveConfig={handleCloudEnumConfigSave}
-      />
+      /></Suspense>)}
 
-      <NucleiConfigModal
+      {showNucleiConfigModal && (<Suspense fallback={null}><NucleiConfigModal
         show={showNucleiConfigModal}
         handleClose={handleCloseNucleiConfigModal}
         activeTarget={activeTarget}
         onSaveConfig={handleNucleiConfigSave}
         mode="company"
-      />
+      /></Suspense>)}
 
-      <NucleiConfigModal
+      {showWildcardNucleiConfigModal && (<Suspense fallback={null}><NucleiConfigModal
         show={showWildcardNucleiConfigModal}
         handleClose={handleCloseWildcardNucleiConfigModal}
         activeTarget={activeTarget}
         onSaveConfig={handleWildcardNucleiConfigSave}
         mode="wildcard"
-      />
+      /></Suspense>)}
 
-      <KatanaCompanyConfigModal
+      {showKatanaCompanyConfigModal && (<Suspense fallback={null}><KatanaCompanyConfigModal
         show={showKatanaCompanyConfigModal}
         handleClose={handleCloseKatanaCompanyConfigModal}
         activeTarget={activeTarget}
         consolidatedCompanyDomains={consolidatedCompanyDomains}
         onSaveConfig={handleKatanaCompanyConfigSave}
-      />
+      /></Suspense>)}
 
-      <KatanaCompanyResultsModal
+      {showKatanaCompanyResultsModal && (<Suspense fallback={null}><KatanaCompanyResultsModal
         show={showKatanaCompanyResultsModal}
         handleClose={handleCloseKatanaCompanyResultsModal}
         activeTarget={activeTarget}
         mostRecentKatanaCompanyScan={mostRecentKatanaCompanyScan}
-      />
+      /></Suspense>)}
 
-      <KatanaCompanyHistoryModal
+      {showKatanaCompanyHistoryModal && (<Suspense fallback={null}><KatanaCompanyHistoryModal
         show={showKatanaCompanyHistoryModal}
         handleClose={handleCloseKatanaCompanyHistoryModal}
         scans={katanaCompanyScans}
-      />
+      /></Suspense>)}
 
-      <KatanaURLResultsModal
+      {showKatanaURLResultsModal && (<Suspense fallback={null}><KatanaURLResultsModal
         show={showKatanaURLResultsModal}
         handleClose={handleCloseKatanaURLResultsModal}
         activeTarget={activeTarget}
         mostRecentKatanaURLScan={mostRecentKatanaURLScan}
-      />
+      /></Suspense>)}
 
-      <LinkFinderURLResultsModal
+      {showLinkFinderURLResultsModal && (<Suspense fallback={null}><LinkFinderURLResultsModal
         show={showLinkFinderURLResultsModal}
         handleClose={handleCloseLinkFinderURLResultsModal}
         activeTarget={activeTarget}
         mostRecentLinkFinderURLScan={mostRecentLinkFinderURLScan}
-      />
+      /></Suspense>)}
 
-      <WaybackURLsResultsModal
+      {showWaybackURLsResultsModal && (<Suspense fallback={null}><WaybackURLsResultsModal
         show={showWaybackURLsResultsModal}
         handleClose={handleCloseWaybackURLsResultsModal}
         activeTarget={activeTarget}
         mostRecentWaybackURLsScan={mostRecentWaybackURLsScan}
-      />
+      /></Suspense>)}
 
-      <GAUURLResultsModal
+      {showGAUURLResultsModal && (<Suspense fallback={null}><GAUURLResultsModal
         show={showGAUURLResultsModal}
         handleClose={handleCloseGAUURLResultsModal}
         activeTarget={activeTarget}
         mostRecentGAUURLScan={mostRecentGAUURLScan}
-      />
+      /></Suspense>)}
 
-      <GoSpiderURLResultsModal
+      {showGoSpiderURLResultsModal && (<Suspense fallback={null}><GoSpiderURLResultsModal
         show={showGoSpiderURLResultsModal}
         handleClose={handleCloseGoSpiderURLResultsModal}
         activeTarget={activeTarget}
         mostRecentGoSpiderURLScan={mostRecentGoSpiderURLScan}
-      />
+      /></Suspense>)}
 
-      <ArjunConfigModal
+      {showArjunConfigModal && (<Suspense fallback={null}><ArjunConfigModal
         show={showArjunConfigModal}
         handleClose={handleCloseArjunConfigModal}
         activeTarget={activeTarget}
-      />
+      /></Suspense>)}
 
-      <ArjunResultsModal
+      {showArjunResultsModal && (<Suspense fallback={null}><ArjunResultsModal
         show={showArjunResultsModal}
         handleClose={handleCloseArjunResultsModal}
         activeTarget={activeTarget}
         mostRecentArjunScan={mostRecentArjunScan}
-      />
+      /></Suspense>)}
 
-      <X8ConfigModal
+      {showX8ConfigModal && (<Suspense fallback={null}><X8ConfigModal
         show={showX8ConfigModal}
         handleClose={handleCloseX8ConfigModal}
         activeTarget={activeTarget}
-      />
+      /></Suspense>)}
 
-      <X8ResultsModal
+      {showX8ResultsModal && (<Suspense fallback={null}><X8ResultsModal
         show={showX8ResultsModal}
         handleClose={handleCloseX8ResultsModal}
         activeTarget={activeTarget}
         mostRecentX8Scan={mostRecentX8Scan}
-      />
+      /></Suspense>)}
 
-      <FFUFURLResultsModal
+      {showFFUFURLResultsModal && (<Suspense fallback={null}><FFUFURLResultsModal
         show={showFFUFURLResultsModal}
         handleClose={handleCloseFFUFURLResultsModal}
         activeTarget={activeTarget}
@@ -13021,17 +13050,17 @@ function App() {
         // the card kept the count it fetched when the target was selected, so triaging a page of noise
         // left the card advertising findings the list no longer contains.
         onFindingsChanged={loadFuzzFindingCount}
-      />
+      /></Suspense>)}
 
-      <WAFProbeResultsModal
+      {showWAFProbeResultsModal && (<Suspense fallback={null}><WAFProbeResultsModal
         show={showWAFProbeResultsModal}
         handleClose={handleCloseWAFProbeResultsModal}
         activeTarget={activeTarget}
         mostRecentWAFProbeScan={mostRecentWAFProbeScan}
         wafProbeScans={wafProbeScans}
-      />
+      /></Suspense>)}
 
-      <WAFProbeConfigModal
+      {showWAFProbeConfigModal && (<Suspense fallback={null}><WAFProbeConfigModal
         show={showWAFProbeConfigModal}
         handleClose={() => setShowWAFProbeConfigModal(false)}
         activeTarget={activeTarget}
@@ -13039,241 +13068,241 @@ function App() {
         // rather than polled.
         onSaved={() => void loadWAFProbeTargetCount()}
         onRunNow={(cfg) => startWAFProbeScan(cfg)}
-      />
+      /></Suspense>)}
 
-      <CrawlerConfigModal
+      {!!crawlerConfigTool && (<Suspense fallback={null}><CrawlerConfigModal
         show={!!crawlerConfigTool}
         handleClose={() => setCrawlerConfigTool(null)}
         activeTarget={activeTarget}
         tool={crawlerConfigTool}
         onSaved={() => fetchArchiveHostCounts()}
-      />
+      /></Suspense>)}
 
-      <ApplicationQuestionsModal
+      {showApplicationQuestionsModal && (<Suspense fallback={null}><ApplicationQuestionsModal
         show={showApplicationQuestionsModal}
         handleClose={handleCloseApplicationQuestionsModal}
         activeTarget={activeTarget}
-      />
+      /></Suspense>)}
 
-      <MechanismsModal
+      {showMechanismsModal && (<Suspense fallback={null}><MechanismsModal
         show={showMechanismsModal}
         handleClose={handleCloseMechanismsModal}
         activeTarget={activeTarget}
-      />
+      /></Suspense>)}
 
-      <NotableObjectsModal
+      {showNotableObjectsModal && (<Suspense fallback={null}><NotableObjectsModal
         show={showNotableObjectsModal}
         handleClose={handleCloseNotableObjectsModal}
         activeTarget={activeTarget}
-      />
+      /></Suspense>)}
 
-      <SecurityControlsModal
+      {showSecurityControlsModal && (<Suspense fallback={null}><SecurityControlsModal
         show={showSecurityControlsModal}
         handleClose={handleCloseSecurityControlsModal}
         activeTarget={activeTarget}
-      />
+      /></Suspense>)}
 
-      <ThreatModelModal
+      {showThreatModelModal && (<Suspense fallback={null}><ThreatModelModal
         show={showThreatModelModal}
         handleClose={handleCloseThreatModelModal}
         activeTarget={activeTarget}
         mechanisms={mechanismsForThreatModel}
         notableObjects={notableObjectsForThreatModel}
         securityControls={securityControlsForThreatModel}
-      />
+      /></Suspense>)}
 
-      <AuthFlowModal
+      {showAuthFlowModal && (<Suspense fallback={null}><AuthFlowModal
         show={showAuthFlowModal}
         handleClose={handleCloseAuthFlowModal}
         category={authFlowCategory}
         activeTarget={activeTarget}
         onFlowsChange={fetchAuthFlowCounts}
-      />
+      /></Suspense>)}
 
-      <RecordAuthFlowsModal
+      {showRecordAuthFlowsModal && (<Suspense fallback={null}><RecordAuthFlowsModal
         show={showRecordAuthFlowsModal}
         handleClose={handleCloseRecordAuthFlowsModal}
         scopeTargetId={activeTarget?.id}
         scopeTargetUrl={activeTarget?.scope_target}
-      />
+      /></Suspense>)}
 
-      <ManualAuthFlowModal
+      {showManualAuthFlowModal && (<Suspense fallback={null}><ManualAuthFlowModal
         show={showManualAuthFlowModal}
         handleClose={handleCloseManualAuthFlowModal}
         scopeTargetId={activeTarget?.id}
         scopeTargetUrl={activeTarget?.scope_target}
-      />
+      /></Suspense>)}
 
-      <ManageSessionsModal
+      {showManageSessionsModal && (<Suspense fallback={null}><ManageSessionsModal
         show={showManageSessionsModal}
         handleClose={handleCloseManageSessionsModal}
         scopeTargetId={activeTarget?.id}
         scopeTargetUrl={activeTarget?.scope_target}
-      />
+      /></Suspense>)}
 
-      <SessionInvestigateModal
+      {showSessionInvestigateModal && (<Suspense fallback={null}><SessionInvestigateModal
         show={showSessionInvestigateModal}
         handleClose={handleCloseSessionInvestigateModal}
         scopeTargetId={activeTarget?.id}
         scopeTargetUrl={activeTarget?.scope_target}
-      />
+      /></Suspense>)}
 
-      <RefreshSessionModal
+      {showRefreshSessionModal && (<Suspense fallback={null}><RefreshSessionModal
         show={showRefreshSessionModal}
         handleClose={handleCloseRefreshSessionModal}
         scopeTargetId={activeTarget?.id}
         scopeTargetUrl={activeTarget?.scope_target}
-      />
+      /></Suspense>)}
 
-      <ClientIdentityPatternsModal
+      {showClientIdentityModal && (<Suspense fallback={null}><ClientIdentityPatternsModal
         show={showClientIdentityModal}
         handleClose={handleCloseClientIdentityModal}
         scopeTargetId={activeTarget?.id}
         scopeTargetUrl={activeTarget?.scope_target}
-      />
+      /></Suspense>)}
 
-      <PolicyAccessModal
+      {showPolicyAccessModal && (<Suspense fallback={null}><PolicyAccessModal
         show={showPolicyAccessModal}
         handleClose={handleClosePolicyAccessModal}
         scopeTargetId={activeTarget?.id}
-      />
+      /></Suspense>)}
 
-      <RoleAccessModal
+      {showRoleAccessModal && (<Suspense fallback={null}><RoleAccessModal
         show={showRoleAccessModal}
         handleClose={handleCloseRoleAccessModal}
         scopeTargetId={activeTarget?.id}
-      />
+      /></Suspense>)}
 
-      <DiscretionaryAccessModal
+      {showDiscretionaryAccessModal && (<Suspense fallback={null}><DiscretionaryAccessModal
         show={showDiscretionaryAccessModal}
         handleClose={handleCloseDiscretionaryAccessModal}
         scopeTargetId={activeTarget?.id}
-      />
+      /></Suspense>)}
 
-      <PossibleAttacksModal
+      {showPossibleAttacksModal && (<Suspense fallback={null}><PossibleAttacksModal
         show={showPossibleAttacksModal}
         handleClose={handleClosePossibleAttacksModal}
         category={possibleAttacksCategory}
-      />
+      /></Suspense>)}
 
-      <ManualCrawlResultsModal
+      {showManualCrawlResultsModal && (<Suspense fallback={null}><ManualCrawlResultsModal
         show={showManualCrawlResultsModal}
         onHide={handleCloseManualCrawlResultsModal}
         scopeTargetId={activeTarget?.id}
-      />
+      /></Suspense>)}
 
-      <ExtensionInstallModal
+      {showExtensionInstallModal && (<Suspense fallback={null}><ExtensionInstallModal
         show={showExtensionInstallModal}
         onHide={handleCloseExtensionInstallModal}
-      />
+      /></Suspense>)}
 
-      <ManageEndpointsModal
+      {showManageEndpointsModal && (<Suspense fallback={null}><ManageEndpointsModal
         show={showManageEndpointsModal}
         onHide={handleCloseManageEndpointsModal}
         scopeTargetId={activeTarget?.id}
-      />
+      /></Suspense>)}
 
-      <EndpointScanResultsModal
+      {showEndpointScanResultsModal && (<Suspense fallback={null}><EndpointScanResultsModal
         show={showEndpointScanResultsModal}
         handleClose={handleCloseEndpointScanResultsModal}
         scopeTargetId={activeTarget?.id}
-      />
+      /></Suspense>)}
 
-      <FFUFConfigModal
+      {showFFUFConfigModal && (<Suspense fallback={null}><FFUFConfigModal
         show={showFFUFConfigModal}
         handleClose={handleCloseFFUFConfigModal}
         activeTarget={activeTarget}
-      />
+      /></Suspense>)}
 
-      <FFUFSettingsModal
+      {showFFUFSettingsModal && (<Suspense fallback={null}><FFUFSettingsModal
         show={showFFUFSettingsModal}
         handleClose={handleCloseFFUFSettingsModal}
         activeTarget={activeTarget}
-      />
+      /></Suspense>)}
 
-      <AddAttackVectorModal
+      {showAddAttackVectorModal && (<Suspense fallback={null}><AddAttackVectorModal
         show={showAddAttackVectorModal}
         handleClose={() => setShowAddAttackVectorModal(false)}
         activeTarget={activeTarget}
         onAdded={loadAttackVectorCounts}
-      />
+      /></Suspense>)}
 
-      <AttackVectorsModal
+      {showAttackVectorsModal && (<Suspense fallback={null}><AttackVectorsModal
         show={showAttackVectorsModal}
         handleClose={() => setShowAttackVectorsModal(false)}
         activeTarget={activeTarget}
         onChanged={loadAttackVectorCounts}
-      />
+      /></Suspense>)}
 
-      <AttackVectorConfigureModal
+      {showAttackVectorConfigureModal && (<Suspense fallback={null}><AttackVectorConfigureModal
         show={showAttackVectorConfigureModal}
         handleClose={() => setShowAttackVectorConfigureModal(false)}
         activeTarget={activeTarget}
-      />
+      /></Suspense>)}
 
-      <PointersModal
+      {showPointersModal && (<Suspense fallback={null}><PointersModal
         show={showPointersModal}
         handleClose={() => setShowPointersModal(false)}
         activeTarget={activeTarget}
-      />
+      /></Suspense>)}
 
       {/* The other half of Pointers: what the classifiers did NOT answer, and the named reason for
           each one. It refreshes the card's line on close, because a re-run started from inside it
           is a run the card must not keep describing in the past tense. */}
-      <TriageRunModal
+      {showTriageRunModal && (<Suspense fallback={null}><TriageRunModal
         show={showTriageRunModal}
         handleClose={() => { setShowTriageRunModal(false); loadTriageRunStatus(); }}
         activeTarget={activeTarget}
-      />
+      /></Suspense>)}
 
       {/* The Request Flow Replay modals. One tabbed modal until now; separate modals because the flow
           view has to be able to hand a request to the repeater, and a tab cannot open another tab
           without taking the first one's state down with it. Detect Flows is no longer among them: its
           configuration moved into Configure and it now runs straight from the card. */}
-      <FlowConfigureModal
+      {showFlowConfigureModal && (<Suspense fallback={null}><FlowConfigureModal
         show={showFlowConfigureModal}
         handleClose={() => setShowFlowConfigureModal(false)}
         activeTarget={activeTarget}
-      />
+      /></Suspense>)}
 
       {/* Same reason as the flow list above: this is where BUILT flows are created, renamed and
           deleted, so the threat-mapping picker is re-read on close rather than left a version
           behind. */}
-      <RequestFlowBuilderModal
+      {showRequestFlowBuilderModal && (<Suspense fallback={null}><RequestFlowBuilderModal
         show={showRequestFlowBuilderModal}
         handleClose={() => { setShowRequestFlowBuilderModal(false); fetchThreatFlowChoices(); }}
         activeTarget={activeTarget}
         initialFlowId={builderInitialFlowId}
-      />
+      /></Suspense>)}
 
       {/* initialCaptureId and initialRawRequest are the receiving end of the handover: an id for a
           request that is in the crawl corpus, bytes for one that is not. Neither is cleared on
           close: the modal clears its own pending handover when it hides, so clearing it here as
           well would be a second state change racing the first, and the next open from a button
           clears both anyway. */}
-      <ReplayRequestsModal
+      {showReplayRequestsModal && (<Suspense fallback={null}><ReplayRequestsModal
         show={showReplayRequestsModal}
         handleClose={() => setShowReplayRequestsModal(false)}
         activeTarget={activeTarget}
         initialCaptureId={repeaterCaptureId}
         initialRawRequest={repeaterRawRequest}
-      />
+      /></Suspense>)}
 
       {/* The flow list is re-read on close because this modal is where flows are NAMED, built and
           deleted. Without it the threat-mapping picker would keep offering a flow that no longer
           exists, and a flow the operator just named would still be listed under the server's
           placeholder until the page was reloaded. */}
-      <RequestFlowsModal
+      {showRequestFlowsModal && (<Suspense fallback={null}><RequestFlowsModal
         show={showRequestFlowsModal}
         handleClose={() => { setShowRequestFlowsModal(false); fetchThreatFlowChoices(); }}
         activeTarget={activeTarget}
         onOpenInRepeater={handleOpenCaptureInRepeater}
         onEditAsFlow={handleEditDetectedFlowAsFlow}
-      />
+      /></Suspense>)}
 
       {/* Reloaded on close because saving a setting can change how many vectors are eligible: turning
           on skipReflectionPath takes every path vector out of the run, and the card has to say so. */}
-      <VectorToolConfigModal
+      {showVectorConfigModal && (<Suspense fallback={null}><VectorToolConfigModal
         show={showVectorConfigModal}
         handleClose={() => {
           setShowVectorConfigModal(false);
@@ -13292,9 +13321,9 @@ function App() {
           setShowToast(true);
           setTimeout(() => setShowToast(false), variant === 'warning' ? 7000 : 4000);
         }}
-      />
+      /></Suspense>)}
 
-      <WildcardToolConfigModal
+      {wildcardConfigTool !== null && (<Suspense fallback={null}><WildcardToolConfigModal
         show={wildcardConfigTool !== null}
         handleClose={() => setWildcardConfigTool(null)}
         activeTarget={activeTarget}
@@ -13308,21 +13337,21 @@ function App() {
             handleOpenConfigureHttpxModal();
           }
         }}
-      />
+      /></Suspense>)}
 
       {/* The Company workflow's generic tool configuration. Same design as the Wildcard modal above:
           it renders the server's vocabulary and keeps no list of its own, so this screen and the MCP
           company tool cannot drift apart. Used by Amass Intel, Metabigor and Nuclei's Settings
           button; the three tools that already own a target picker carry their settings as extra tabs
           inside that picker instead. */}
-      <CompanyToolConfigModal
+      {companyConfigTool !== null && (<Suspense fallback={null}><CompanyToolConfigModal
         show={companyConfigTool !== null}
         handleClose={() => setCompanyConfigTool(null)}
         activeTarget={activeTarget}
         tool={companyConfigTool}
-      />
+      /></Suspense>)}
 
-      <IPPortScanConfigModal
+      {showIPPortScanConfigModal && (<Suspense fallback={null}><IPPortScanConfigModal
         show={showIPPortScanConfigModal}
         handleClose={() => setShowIPPortScanConfigModal(false)}
         activeTarget={activeTarget}
@@ -13330,9 +13359,9 @@ function App() {
         // touches, so the modal links to the screen that does it rather than growing a tick box the
         // runner would not read.
         onTrimNetworkRanges={handleTrimNetworkRanges}
-      />
+      /></Suspense>)}
 
-      <VectorToolResultsModal
+      {showVectorResultsModal && (<Suspense fallback={null}><VectorToolResultsModal
         show={showVectorResultsModal}
         handleClose={() => setShowVectorResultsModal(false)}
         activeTarget={activeTarget}
@@ -13341,28 +13370,28 @@ function App() {
         // Findings carry the request the scanner sent. This is the way from one to the repeater
         // with those bytes in the editor, and nothing sent until the operator presses Replay.
         onSendToRepeater={handleOpenRawRequestInRepeater}
-      />
+      /></Suspense>)}
 
-      <ExploreAttackSurfaceModal
+      {showExploreAttackSurfaceModal && (<Suspense fallback={null}><ExploreAttackSurfaceModal
         show={showExploreAttackSurfaceModal}
         handleClose={handleCloseExploreAttackSurfaceModal}
         activeTarget={activeTarget}
-      />
+      /></Suspense>)}
 
-      <ManageAttackSurfaceModal
+      {showManageAttackSurfaceModal && (<Suspense fallback={null}><ManageAttackSurfaceModal
         show={showManageAttackSurfaceModal}
         handleClose={handleCloseManageAttackSurfaceModal}
         activeTarget={activeTarget}
         onAssetChange={handleAttackSurfaceAssetChange}
-      />
+      /></Suspense>)}
 
-      <AttackSurfaceVisualizationModal
+      {showAttackSurfaceVisualizationModal && (<Suspense fallback={null}><AttackSurfaceVisualizationModal
          show={showAttackSurfaceVisualizationModal}
          onHide={handleCloseAttackSurfaceVisualizationModal}
          scopeTargetId={activeTarget?.id}
          scopeTargetName={activeTarget?.scope_target}
-       />
-      <NucleiResultsModal
+       /></Suspense>)}
+      {showNucleiResultsModal && (<Suspense fallback={null}><NucleiResultsModal
         show={showNucleiResultsModal}
         handleClose={handleCloseNucleiResultsModal}
         scan={activeNucleiScan}
@@ -13370,15 +13399,15 @@ function App() {
         activeNucleiScan={activeNucleiScan}
         setActiveNucleiScan={setActiveNucleiScan}
         setShowToast={setShowToast}
-      />
+      /></Suspense>)}
 
-      <NucleiHistoryModal
+      {showNucleiHistoryModal && (<Suspense fallback={null}><NucleiHistoryModal
         show={showNucleiHistoryModal}
         handleClose={handleCloseNucleiHistoryModal}
         scans={nucleiScans}
-      />
+      /></Suspense>)}
 
-      <NucleiResultsModal
+      {showWildcardNucleiResultsModal && (<Suspense fallback={null}><NucleiResultsModal
         show={showWildcardNucleiResultsModal}
         handleClose={handleCloseWildcardNucleiResultsModal}
         scan={activeWildcardNucleiScan}
@@ -13386,22 +13415,22 @@ function App() {
         activeNucleiScan={activeWildcardNucleiScan}
         setActiveNucleiScan={setActiveWildcardNucleiScan}
         setShowToast={setShowToast}
-      />
+      /></Suspense>)}
 
-      <NucleiHistoryModal
+      {showWildcardNucleiHistoryModal && (<Suspense fallback={null}><NucleiHistoryModal
         show={showWildcardNucleiHistoryModal}
         handleClose={handleCloseWildcardNucleiHistoryModal}
         scans={wildcardNucleiScans}
-      />
+      /></Suspense>)}
 
       {/* Reached from the header rather than a target card, so it takes the whole target list and
           picks its own. handleClose only flips the flag: the modal guards unsaved edits itself. */}
-      <NotesModal
+      {showNotesModal && (<Suspense fallback={null}><NotesModal
         show={showNotesModal}
         handleClose={() => setShowNotesModal(false)}
         scopeTargets={scopeTargets}
         activeTarget={activeTarget}
-      />
+      /></Suspense>)}
 
       {/* Target independent: the knowledge base is the same corpus whatever is selected, which is why
           it hangs off the header rather than a workflow card. */}
