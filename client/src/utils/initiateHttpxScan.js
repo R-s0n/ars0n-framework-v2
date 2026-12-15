@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 const initiateHttpxScan = async (
   activeTarget,
   monitorHttpxScanStatus,
@@ -50,6 +51,7 @@ const initiateHttpxScan = async (
 
     return data;
   } catch (error) {
+    notifyScanError('Httpx scan', error);
     console.error('Error initiating httpx scan:', error);
     setIsHttpxScanning(false);
   }

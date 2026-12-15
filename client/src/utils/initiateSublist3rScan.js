@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 const initiateSublist3rScan = async (
   activeTarget,
   monitorSublist3rScanStatus,
@@ -53,6 +54,7 @@ const initiateSublist3rScan = async (
 
     return { success: true, data };
   } catch (error) {
+    notifyScanError('Sublist3r scan', error);
     console.error('Error initiating Sublist3r scan:', error);
     setIsSublist3rScanning(false);
     setMostRecentSublist3rScan(null);

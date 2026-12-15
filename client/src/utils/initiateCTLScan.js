@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 const initiateCTLScan = async (
   activeTarget,
   monitorCTLScanStatus,
@@ -44,6 +45,7 @@ const initiateCTLScan = async (
 
     return data;
   } catch (error) {
+    notifyScanError('CTL scan', error);
     console.error('Error initiating CTL scan:', error);
     setIsCTLScanning(false);
   }

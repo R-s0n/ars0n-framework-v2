@@ -417,13 +417,13 @@ function displayValue(field, value) {
 const Field = ({ label, provenance, hint, children }) => (
   <div className="mb-3">
     <div className="d-flex align-items-center flex-wrap mb-1" style={{ gap: '0.4rem' }}>
-      <span className="text-white-50" style={{ fontSize: '0.68rem', letterSpacing: '0.04em' }}>
+      <span className="text-white-50" style={{ fontSize: '0.75rem', letterSpacing: '0.04em' }}>
         {label}
       </span>
       {provenance}
     </div>
     {children}
-    {hint && <div className="text-white-50 mt-1" style={{ fontSize: '0.64rem' }}>{hint}</div>}
+    {hint && <div className="text-white-50 mt-1" style={{ fontSize: '0.72rem' }}>{hint}</div>}
   </div>
 );
 
@@ -1256,7 +1256,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
       <span className="d-inline-flex align-items-center flex-wrap" style={{ gap: '0.35rem' }}>
         <span
           className={`badge bg-dark border ${style.cls}`}
-          style={{ fontSize: '0.58rem', fontWeight: 600, letterSpacing: '0.02em' }}
+          style={{ fontSize: '0.72rem', fontWeight: 600, letterSpacing: '0.02em' }}
           title={state === 'target'
             ? 'This value is stored against this target only. Other targets are unaffected, and changing global Settings will not change it.'
             : `Nothing is stored for this target, so the value comes from ${fallbackWord} and follows it if it changes.`}
@@ -1268,14 +1268,14 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
           <Button
             variant="link"
             className="p-0 text-info text-decoration-underline"
-            style={{ fontSize: '0.62rem', lineHeight: 1.2 }}
+            style={{ fontSize: '0.72rem', lineHeight: 1.2 }}
             onClick={() => clearField(field)}
             title={`Stop overriding the ${FIELD_LABELS[field]} for this target and go back to ${fallbackWord}.`}
           >
             clear override, use {fallbackWord} ({fallbackText})
           </Button>
         ) : (
-          <span className="text-white-50" style={{ fontSize: '0.62rem' }}>
+          <span className="text-white-50" style={{ fontSize: '0.72rem' }}>
             {fallbackText}
           </span>
         )}
@@ -1310,7 +1310,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
             </span>
             <span
               className={`badge bg-dark border me-2 flex-shrink-0 ${isExclusion ? 'border-danger text-danger' : 'border-warning text-warning'}`}
-              style={{ fontSize: '0.55rem', letterSpacing: '0.04em' }}
+              style={{ fontSize: '0.72rem', letterSpacing: '0.04em' }}
             >
               {row.lock.label}
             </span>
@@ -1318,7 +1318,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
               className="flex-grow-1"
               style={{
                 fontFamily: MONO,
-                fontSize: '0.68rem',
+                fontSize: '0.75rem',
                 wordBreak: 'break-all',
                 textDecoration: 'line-through',
                 textDecorationColor: isExclusion ? '#dc3545' : '#ffc107',
@@ -1329,7 +1329,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
               <span className="text-white-50">{row.path}</span>
             </span>
           </div>
-          <div className="ps-4" style={{ fontSize: '0.64rem' }}>
+          <div className="ps-4" style={{ fontSize: '0.72rem' }}>
             {row.lock.pattern && (
               <span className="text-white-50 me-2">
                 matched <code className="text-info">{row.lock.pattern}</code>
@@ -1366,13 +1366,13 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
             <span className="d-flex align-items-center flex-wrap" style={{ gap: '0.4rem', minWidth: 0 }}>
               <span
                 className={on ? 'text-warning' : 'text-white-50'}
-                style={{ fontFamily: MONO, fontSize: '0.66rem', minWidth: '46px' }}
+                style={{ fontFamily: MONO, fontSize: '0.75rem', minWidth: '46px' }}
               >
                 {row.method}
               </span>
               <span
                 className={on ? 'text-info' : 'text-white-50'}
-                style={{ fontFamily: MONO, fontSize: '0.68rem', wordBreak: 'break-all', minWidth: 0 }}
+                style={{ fontFamily: MONO, fontSize: '0.75rem', wordBreak: 'break-all', minWidth: 0 }}
               >
                 {row.path}
               </span>
@@ -1384,7 +1384,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                   <span
                     key={code}
                     className={`badge bg-${statusVariant(code)}`}
-                    style={{ fontSize: '0.55rem' }}
+                    style={{ fontSize: '0.72rem' }}
                     title="A status the crawl recorded for this endpoint. These are a set, not a history: there is no order and no latest."
                   >
                     {code}
@@ -1393,19 +1393,19 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
               ) : (
                 <span
                   className="text-white-50"
-                  style={{ fontSize: '0.58rem' }}
+                  style={{ fontSize: '0.72rem' }}
                   title="No response status is recorded for this endpoint. Not the same as a failure: nothing was stored."
                 >
                   no status recorded
                 </span>
               )}
               {row.sources.length > 0 && (
-                <span className="text-white-50" style={{ fontSize: '0.58rem' }}>
+                <span className="text-white-50" style={{ fontSize: '0.72rem' }}>
                   {row.sources.join(' + ')}
                 </span>
               )}
               {!on && (
-                <span className="text-white-50 fst-italic" style={{ fontSize: '0.58rem' }}>
+                <span className="text-white-50 fst-italic" style={{ fontSize: '0.72rem' }}>
                   not in this run
                 </span>
               )}
@@ -1514,7 +1514,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                 : 'Select none'}
             </Button>
             {filtering && (
-              <span className="text-warning" style={{ fontSize: '0.64rem' }}>
+              <span className="text-warning" style={{ fontSize: '0.72rem' }}>
                 These two buttons only touch the {filteredSelectable.toLocaleString()} row
                 {filteredSelectable === 1 ? '' : 's'} the filter is showing. Anything filtered out
                 keeps whatever you already decided for it.
@@ -1550,7 +1550,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
             )}
           </div>
 
-          <div className="d-flex flex-wrap mt-2" style={{ gap: '1.25rem', fontSize: '0.64rem' }}>
+          <div className="d-flex flex-wrap mt-2" style={{ gap: '1.25rem', fontSize: '0.72rem' }}>
             <span className="text-white-50">
               <span
                 className="d-inline-block align-middle me-1"
@@ -1597,7 +1597,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                       <span className="text-white" style={{ fontSize: '0.74rem', fontFamily: MONO }}>
                         {group.host}
                       </span>
-                      <span className="text-white-50 ms-2" style={{ fontSize: '0.64rem' }}>
+                      <span className="text-white-50 ms-2" style={{ fontSize: '0.72rem' }}>
                         {hostOn.toLocaleString()} of {hostSelectable.length.toLocaleString()} selected
                         {group.rows.length !== hostSelectable.length
                           && ` · ${(group.rows.length - hostSelectable.length).toLocaleString()} locked`}
@@ -1607,7 +1607,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                           size="sm"
                           variant="link"
                           className="p-0 text-info text-decoration-underline"
-                          style={{ fontSize: '0.64rem' }}
+                          style={{ fontSize: '0.72rem' }}
                           disabled={hostSelectable.length === 0}
                           onClick={() => setHostSelected(group.rows, true)}
                         >
@@ -1617,7 +1617,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                           size="sm"
                           variant="link"
                           className="p-0 text-white-50 text-decoration-underline"
-                          style={{ fontSize: '0.64rem' }}
+                          style={{ fontSize: '0.72rem' }}
                           disabled={hostSelectable.length === 0}
                           onClick={() => setHostSelected(group.rows, false)}
                         >
@@ -1640,7 +1640,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                     size="sm"
                     variant="outline-warning"
                     className="ms-2 py-0 px-2"
-                    style={{ fontSize: '0.68rem' }}
+                    style={{ fontSize: '0.75rem' }}
                     onClick={() => setShowAllRows(true)}
                   >
                     Draw all
@@ -1657,7 +1657,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
   const renderPreviewLine = () => (
     <div
       className="border border-secondary rounded p-2"
-      style={{ background: '#161a1d', fontFamily: MONO, fontSize: '0.68rem', lineHeight: 1.6 }}
+      style={{ background: '#161a1d', fontFamily: MONO, fontSize: '0.75rem', lineHeight: 1.6 }}
     >
       <div className="text-white-50">GET /some/path HTTP/1.1</div>
       <div className="text-white-50">Host: <span className="text-info">{(activeTarget && activeTarget.scope_target) || 'target-host'}</span></div>
@@ -1726,7 +1726,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
       <div className="d-flex flex-wrap mt-3" style={{ gap: '1.5rem' }}>
         <div style={{ flex: '1 1 460px', minWidth: '340px' }}>
           <div className="border border-secondary rounded p-3 mb-3">
-            <div className="text-white-50 mb-2" style={{ fontSize: '0.68rem', letterSpacing: '0.04em' }}>
+            <div className="text-white-50 mb-2" style={{ fontSize: '0.75rem', letterSpacing: '0.04em' }}>
               PROGRAMME HEADER
             </div>
 
@@ -1767,7 +1767,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
             </Field>
 
             {headerProblem && (
-              <div className={headerBlocksSave ? 'text-danger' : 'text-warning'} style={{ fontSize: '0.68rem' }}>
+              <div className={headerBlocksSave ? 'text-danger' : 'text-warning'} style={{ fontSize: '0.75rem' }}>
                 <i className="bi bi-exclamation-triangle me-1" />
                 {headerProblem}
               </div>
@@ -1775,7 +1775,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
           </div>
 
           <div className="border border-secondary rounded p-3 mb-3">
-            <div className="text-white-50 mb-2" style={{ fontSize: '0.68rem', letterSpacing: '0.04em' }}>
+            <div className="text-white-50 mb-2" style={{ fontSize: '0.75rem', letterSpacing: '0.04em' }}>
               USER-AGENT
             </div>
 
@@ -1834,10 +1834,10 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
           </div>
 
           <div className="border border-secondary rounded p-3 mb-3">
-            <div className="text-white-50 mb-2" style={{ fontSize: '0.68rem', letterSpacing: '0.04em' }}>
+            <div className="text-white-50 mb-2" style={{ fontSize: '0.75rem', letterSpacing: '0.04em' }}>
               PACE AND BUDGET
             </div>
-            <div className="text-white-50 mb-2" style={{ fontSize: '0.66rem' }}>
+            <div className="text-white-50 mb-2" style={{ fontSize: '0.75rem' }}>
               These are this target&apos;s values. Detect Flows opens on them and can go lower for a
               single run; it cannot go above the framework ceilings ({MAX_RPS} req/s,{' '}
               {HARD_MAX_REQUESTS.toLocaleString()} requests, {MAX_TIMEOUT_S} s,{' '}
@@ -1862,7 +1862,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                   className="bg-dark text-white border-secondary"
                   data-bs-theme="dark"
                 />
-                <InputGroup.Text className="bg-dark border-secondary text-white-50" style={{ fontSize: '0.66rem' }}>
+                <InputGroup.Text className="bg-dark border-secondary text-white-50" style={{ fontSize: '0.75rem' }}>
                   req/s
                 </InputGroup.Text>
               </InputGroup>
@@ -1881,7 +1881,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                     className="bg-dark text-white border-secondary"
                     data-bs-theme="dark"
                   />
-                  <InputGroup.Text className="bg-dark border-secondary text-white-50" style={{ fontSize: '0.66rem' }}>
+                  <InputGroup.Text className="bg-dark border-secondary text-white-50" style={{ fontSize: '0.75rem' }}>
                     s
                   </InputGroup.Text>
                 </InputGroup>
@@ -1932,7 +1932,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
               What every request will look like
             </div>
             {renderPreviewLine()}
-            <div className="text-white-50 mt-2" style={{ fontSize: '0.64rem' }}>
+            <div className="text-white-50 mt-2" style={{ fontSize: '0.72rem' }}>
               Built from the values on the left, whether they are set for this target or inherited.
               This is the one place to check before you hand the run to a programme that is watching
               its logs for you.
@@ -1940,7 +1940,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
           </div>
 
           <div className="border border-secondary rounded p-3 mb-3">
-            <div className="text-white-50 mb-2" style={{ fontSize: '0.68rem', letterSpacing: '0.04em' }}>
+            <div className="text-white-50 mb-2" style={{ fontSize: '0.75rem', letterSpacing: '0.04em' }}>
               SESSION
             </div>
             <Form.Check
@@ -1954,7 +1954,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
               label={
                 <span>
                   Send my saved session cookies
-                  <span className="text-white-50 d-block" style={{ fontSize: '0.66rem' }}>
+                  <span className="text-white-50 d-block" style={{ fontSize: '0.75rem' }}>
                     Requests go out as your logged-in user. Applies to the Request Flow Builder and
                     Replay Requests; active detection has no cookie jar and ignores it.
                   </span>
@@ -2028,10 +2028,10 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
 
             {/* ---- verbs ---- */}
             <div className="border border-secondary rounded p-3 mb-3">
-              <div className="text-white-50 mb-2" style={{ fontSize: '0.68rem', letterSpacing: '0.04em' }}>
+              <div className="text-white-50 mb-2" style={{ fontSize: '0.75rem', letterSpacing: '0.04em' }}>
                 VERBS
               </div>
-              <div className="text-white-50 mb-2" style={{ fontSize: '0.68rem', lineHeight: 1.5 }}>
+              <div className="text-white-50 mb-2" style={{ fontSize: '0.75rem', lineHeight: 1.5 }}>
                 The verb is also the selection filter: a run only touches endpoints already observed
                 answering that verb, so unticking POST does not merely send fewer requests, it removes
                 every write endpoint from the run. All seven start on.
@@ -2094,7 +2094,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                 </Button>
               </div>
               {customMethodError && (
-                <div className="text-warning mt-2" style={{ fontSize: '0.64rem' }}>
+                <div className="text-warning mt-2" style={{ fontSize: '0.72rem' }}>
                   <i className="bi bi-exclamation-triangle me-1" />
                   {customMethodError}
                 </div>
@@ -2103,7 +2103,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
 
             {/* ---- pacing ---- */}
             <div className="border border-secondary rounded p-3 mb-3">
-              <div className="text-white-50 mb-2" style={{ fontSize: '0.68rem', letterSpacing: '0.04em' }}>
+              <div className="text-white-50 mb-2" style={{ fontSize: '0.75rem', letterSpacing: '0.04em' }}>
                 PACING
               </div>
               <div className="row g-3">
@@ -2160,7 +2160,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                   </Field>
                 </div>
               </div>
-              <div className="text-white-50 mt-1" style={{ fontSize: '0.64rem', lineHeight: 1.5 }}>
+              <div className="text-white-50 mt-1" style={{ fontSize: '0.72rem', lineHeight: 1.5 }}>
                 What the run ASKS for. The ceilings are {MAX_RPS} req/s and{' '}
                 {HARD_MAX_REQUESTS.toLocaleString()} requests. This target&apos;s Engagement rules can
                 only tighten these, never raise them:{' '}
@@ -2172,7 +2172,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
 
             {/* ---- what each request carries ---- */}
             <div className="border border-secondary rounded p-3 mb-3">
-              <div className="text-white-50 mb-2" style={{ fontSize: '0.68rem', letterSpacing: '0.04em' }}>
+              <div className="text-white-50 mb-2" style={{ fontSize: '0.75rem', letterSpacing: '0.04em' }}>
                 WHAT EACH REQUEST CARRIES
               </div>
 
@@ -2187,7 +2187,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                 label={
                   <span>
                     Follow redirects
-                    <span className="text-white-50 d-block" style={{ fontSize: '0.66rem' }}>
+                    <span className="text-white-50 d-block" style={{ fontSize: '0.75rem' }}>
                       Redirects are the whole reason this scanner exists, so this is on by default. Each
                       redirect destination is re-checked against scope and your exclusions before it is
                       followed.
@@ -2207,7 +2207,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                 label={
                   <span>
                     Send the recorded query string
-                    <span className="text-white-50 d-block" style={{ fontSize: '0.66rem' }}>
+                    <span className="text-white-50 d-block" style={{ fontSize: '0.75rem' }}>
                       Off by default. On, the query is sent as it was recorded, which means any
                       identifier in it goes too. Off, endpoints are deduplicated by path so
                       <code className="text-info mx-1">/search?q=a</code> and
@@ -2229,7 +2229,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                   label={
                     <span>
                       Send recorded bodies with body-taking verbs
-                      <span className="text-white-50 d-block" style={{ fontSize: '0.66rem' }}>
+                      <span className="text-white-50 d-block" style={{ fontSize: '0.75rem' }}>
                         On by default. Off, a POST/PUT/PATCH goes out with an empty body, which most
                         endpoints answer 400 to, and the run records that as though the endpoint had
                         been tested. Shown only while a body-taking verb is selected.
@@ -2242,7 +2242,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
 
             {/* ---- guards ---- */}
             <div className="border border-warning rounded p-3 mb-3" style={{ background: '#2b2619' }}>
-              <div className="text-warning mb-2" style={{ fontSize: '0.68rem', letterSpacing: '0.04em' }}>
+              <div className="text-warning mb-2" style={{ fontSize: '0.75rem', letterSpacing: '0.04em' }}>
                 <i className="bi bi-shield-exclamation me-1" />
                 GUARDS
               </div>
@@ -2258,7 +2258,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                 label={
                   <span>
                     Replay recorded writes
-                    <span className="text-white-50 d-block" style={{ fontSize: '0.66rem' }}>
+                    <span className="text-white-50 d-block" style={{ fontSize: '0.75rem' }}>
                       Off by default. A request whose verb or method name reads as a mutation
                       (PUT/PATCH/DELETE, or an RPC method beginning create / update / delete / set /
                       register / revoke / rotate ...) is held back unless this is on. Replaying a
@@ -2282,7 +2282,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                 label={
                   <span>
                     Include edge infrastructure and analytics
-                    <span className="text-white-50 d-block" style={{ fontSize: '0.66rem' }}>
+                    <span className="text-white-50 d-block" style={{ fontSize: '0.75rem' }}>
                       Off by default. Cloudflare <code className="text-info">/cdn-cgi/*</code>, Google
                       Analytics and Tag Manager beacons are not requested unless this is on. Re-firing a
                       one-shot challenge token pokes the bot-management already in front of the target;
@@ -2296,10 +2296,10 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
 
             {/* ---- exclusions ---- */}
             <div className="border border-secondary rounded p-3 mb-3">
-              <div className="text-white-50 mb-1" style={{ fontSize: '0.68rem', letterSpacing: '0.04em' }}>
+              <div className="text-white-50 mb-1" style={{ fontSize: '0.75rem', letterSpacing: '0.04em' }}>
                 EXCLUSIONS
               </div>
-              <div className="text-white-50 mb-2" style={{ fontSize: '0.68rem', lineHeight: 1.5 }}>
+              <div className="text-white-50 mb-2" style={{ fontSize: '0.75rem', lineHeight: 1.5 }}>
                 A safety statement with a written reason, enforced on every endpoint AND on every
                 redirect destination. Not a deselection: it takes effect the moment you add it, here,
                 and is deliberately harder to undo. A pattern is a path
@@ -2336,25 +2336,25 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                         <i className="bi bi-shield-lock-fill" />
                       </span>
                       <div className="flex-grow-1" style={{ minWidth: 0 }}>
-                        <div className="text-warning" style={{ fontFamily: MONO, fontSize: '0.68rem', wordBreak: 'break-all' }}>
+                        <div className="text-warning" style={{ fontFamily: MONO, fontSize: '0.75rem', wordBreak: 'break-all' }}>
                           {ex.pattern}
                         </div>
-                        <div className="text-white-50" style={{ fontSize: '0.64rem' }}>
+                        <div className="text-white-50" style={{ fontSize: '0.72rem' }}>
                           {ex.reason}
                         </div>
                       </div>
                       {pendingDeleteExclusion === ex.id ? (
                         <span className="d-inline-flex align-items-center flex-shrink-0" style={{ gap: '0.3rem' }}>
-                          <span className="text-warning" style={{ fontSize: '0.62rem' }}>Remove this safety rule?</span>
-                          <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.62rem' }} onClick={() => setPendingDeleteExclusion(null)}>Keep</Button>
-                          <Button size="sm" variant="danger" style={{ fontSize: '0.62rem' }} onClick={() => deleteExclusion(ex.id)}>Remove</Button>
+                          <span className="text-warning" style={{ fontSize: '0.72rem' }}>Remove this safety rule?</span>
+                          <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.72rem' }} onClick={() => setPendingDeleteExclusion(null)}>Keep</Button>
+                          <Button size="sm" variant="danger" style={{ fontSize: '0.72rem' }} onClick={() => deleteExclusion(ex.id)}>Remove</Button>
                         </span>
                       ) : (
                         <Button
                           size="sm"
                           variant="link"
                           className="text-danger p-0 flex-shrink-0"
-                          style={{ fontSize: '0.66rem' }}
+                          style={{ fontSize: '0.75rem' }}
                           onClick={() => setPendingDeleteExclusion(ex.id)}
                           title="Remove this exclusion. It is confirmed first, because removing it lets a run reach this endpoint again."
                         >
@@ -2406,7 +2406,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                 </div>
               </div>
               {addExclusionError && (
-                <div className="text-warning mt-2" style={{ fontSize: '0.64rem' }}>
+                <div className="text-warning mt-2" style={{ fontSize: '0.72rem' }}>
                   <i className="bi bi-exclamation-triangle me-1" />
                   {addExclusionError}
                 </div>
@@ -2416,7 +2416,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
             {/* ---- dry run ---- */}
             <div className="border border-info rounded p-3">
               <div className="d-flex align-items-center justify-content-between flex-wrap mb-2" style={{ gap: '0.5rem' }}>
-                <div className="text-info" style={{ fontSize: '0.68rem', letterSpacing: '0.04em' }}>
+                <div className="text-info" style={{ fontSize: '0.75rem', letterSpacing: '0.04em' }}>
                   <i className="bi bi-eye me-1" />
                   DRY RUN
                 </div>
@@ -2431,7 +2431,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                     : <><i className="bi bi-play-circle me-1" />{preview ? 'Re-run preview' : 'Preview what a run would send'}</>}
                 </Button>
               </div>
-              <div className="text-white-50 mb-2" style={{ fontSize: '0.66rem', lineHeight: 1.5 }}>
+              <div className="text-white-50 mb-2" style={{ fontSize: '0.75rem', lineHeight: 1.5 }}>
                 Computed by the server under your exclusions, this target&apos;s scope and the
                 engagement caps. It sends NO requests. Everything below is what a real run started now
                 would do.
@@ -2445,7 +2445,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
               )}
 
               {previewStale && (
-                <Alert variant="warning" className="py-2 mb-2" style={{ fontSize: '0.68rem' }}>
+                <Alert variant="warning" className="py-2 mb-2" style={{ fontSize: '0.75rem' }}>
                   <i className="bi bi-info-circle me-2" />
                   The configuration changed since this preview. Re-run it to see what a run would do now.
                 </Alert>
@@ -2487,13 +2487,13 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
             <div className="text-info" style={{ fontSize: '1.3rem', fontWeight: 600 }}>
               {Number(p.request_count || 0).toLocaleString()}
             </div>
-            <div className="text-white-50" style={{ fontSize: '0.62rem' }}>requests sent</div>
+            <div className="text-white-50" style={{ fontSize: '0.72rem' }}>requests sent</div>
           </div>
           <div>
             <div className="text-warning" style={{ fontSize: '1.3rem', fontWeight: 600 }}>
               {Number(p.skipped_count || 0).toLocaleString()}
             </div>
-            <div className="text-white-50" style={{ fontSize: '0.62rem' }}>held back</div>
+            <div className="text-white-50" style={{ fontSize: '0.72rem' }}>held back</div>
           </div>
           <div>
             <div className="text-white" style={{ fontSize: '1.3rem', fontWeight: 600 }}>
@@ -2502,7 +2502,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                 {' '}&ndash; {formatSeconds(p.estimated_seconds_worst_case)}
               </span>
             </div>
-            <div className="text-white-50" style={{ fontSize: '0.62rem' }}>
+            <div className="text-white-50" style={{ fontSize: '0.72rem' }}>
               estimate at {p.rps} req/s (worst case if everything redirects)
             </div>
           </div>
@@ -2510,12 +2510,12 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
             <div className="text-white" style={{ fontSize: '1.3rem', fontWeight: 600 }}>
               {Number(p.max_requests_worst_case || 0).toLocaleString()}
             </div>
-            <div className="text-white-50" style={{ fontSize: '0.62rem' }}>worst-case requests</div>
+            <div className="text-white-50" style={{ fontSize: '0.72rem' }}>worst-case requests</div>
           </div>
         </div>
 
         {p.body_note && (
-          <div className="text-white-50 mb-2" style={{ fontSize: '0.66rem' }}>
+          <div className="text-white-50 mb-2" style={{ fontSize: '0.75rem' }}>
             <i className="bi bi-body-text me-1" />
             {p.body_note}
           </div>
@@ -2525,7 +2525,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
           <div className="mb-2">
             {[...byReason.entries()].map(([reason, list]) => (
               <div key={reason} className="mb-1">
-                <span className="text-warning" style={{ fontSize: '0.66rem' }}>
+                <span className="text-warning" style={{ fontSize: '0.75rem' }}>
                   {SKIP_REASONS[reason] || reason} ({list.length.toLocaleString()})
                 </span>
               </div>
@@ -2542,14 +2542,14 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
               <div
                 key={`${t.method}-${t.url}-${i}`}
                 className="d-flex align-items-center px-1"
-                style={{ gap: '0.4rem', fontSize: '0.64rem' }}
+                style={{ gap: '0.4rem', fontSize: '0.72rem' }}
               >
                 <span className="text-warning" style={{ fontFamily: MONO, minWidth: '54px' }}>{t.method}</span>
                 <span className="text-info" style={{ fontFamily: MONO, wordBreak: 'break-all' }}>
                   {t.url}
                 </span>
                 {t.body_bytes ? (
-                  <span className="text-white-50" style={{ fontSize: '0.56rem' }} title="Recorded body attached to this request.">
+                  <span className="text-white-50" style={{ fontSize: '0.72rem' }} title="Recorded body attached to this request.">
                     +{t.body_bytes}b body
                   </span>
                 ) : null}
@@ -2560,7 +2560,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                 size="sm"
                 variant="link"
                 className="text-info p-0 mt-1"
-                style={{ fontSize: '0.64rem' }}
+                style={{ fontSize: '0.72rem' }}
                 onClick={() => setShowAllPreview(true)}
               >
                 show the other {(targets.length - shownTargets.length).toLocaleString()}
@@ -2666,13 +2666,13 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                   <i className={`bi ${item.icon} me-2`} />
                   {item.title}
                 </div>
-                <div className="text-white-50" style={{ fontSize: '0.64rem' }}>
+                <div className="text-white-50" style={{ fontSize: '0.72rem' }}>
                   {item.blurb}
                 </div>
                 {item.badge && (
                   <div
                     className={active ? 'text-white' : 'text-info'}
-                    style={{ fontSize: '0.62rem', fontFamily: MONO }}
+                    style={{ fontSize: '0.72rem', fontFamily: MONO }}
                   >
                     {item.badge}
                   </div>
@@ -2681,14 +2681,14 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
             );
           })}
 
-          <div className="text-white-50 mt-2" style={{ fontSize: '0.64rem', lineHeight: 1.5 }}>
+          <div className="text-white-50 mt-2" style={{ fontSize: '0.72rem', lineHeight: 1.5 }}>
             <i className="bi bi-info-circle me-1" />
             Nothing on this screen sends a request. It decides what Detect Flows is allowed to do when
             you get there.
           </div>
 
           {(engagementLoading || endpointsLoading) && (
-            <div className="text-white-50 mt-2" style={{ fontSize: '0.64rem' }}>
+            <div className="text-white-50 mt-2" style={{ fontSize: '0.72rem' }}>
               <Spinner animation="border" size="sm" variant="danger" className="me-2" />
               loading
             </div>
@@ -2724,7 +2724,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
       </Modal.Body>
 
       <Modal.Footer className="d-flex align-items-center">
-        <div className="text-white-50 me-auto" style={{ fontSize: '0.68rem', maxWidth: '60%' }}>
+        <div className="text-white-50 me-auto" style={{ fontSize: '0.75rem', maxWidth: '60%' }}>
           {saveError ? (
             <span className="text-danger">
               <i className="bi bi-exclamation-triangle me-1" />

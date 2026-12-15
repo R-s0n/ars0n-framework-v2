@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 const initiateAssetfinderScan = async (
   activeTarget,
   monitorAssetfinderScanStatus,
@@ -53,6 +54,7 @@ const initiateAssetfinderScan = async (
 
     return { success: true, data };
   } catch (error) {
+    notifyScanError('Assetfinder scan', error);
     console.error('Error initiating Assetfinder scan:', error);
     setIsAssetfinderScanning(false);
     setMostRecentAssetfinderScan(null);

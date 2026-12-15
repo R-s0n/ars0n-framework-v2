@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 const initiateCensysCompanyScan = async (
   activeTarget,
   monitorCensysCompanyScanStatus,
@@ -48,6 +49,7 @@ const initiateCensysCompanyScan = async (
 
     return data;
   } catch (error) {
+    notifyScanError('Censys Company scan', error);
     console.error('[CENSYS-COMPANY] Error initiating Censys Company scan:', error);
     setIsCensysCompanyScanning(false);
   }

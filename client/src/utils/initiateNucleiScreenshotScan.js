@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 const initiateNucleiScreenshotScan = async (
   activeTarget,
   monitorNucleiScreenshotScanStatus,
@@ -42,6 +43,7 @@ const initiateNucleiScreenshotScan = async (
 
     return data;
   } catch (error) {
+    notifyScanError('Nuclei Screenshot scan', error);
     console.error('Error starting Nuclei screenshot scan:', error);
     setIsNucleiScreenshotScanning(false);
   }

@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 import { monitorActiveScan } from './monitorKatanaURLScanStatus.js';
 
 export const initiateKatanaURLScan = async (
@@ -43,6 +44,7 @@ export const initiateKatanaURLScan = async (
     );
 
   } catch (error) {
+    notifyScanError('Katana URL scan', error);
     console.error('[KATANA-URL] Error initiating Katana URL scan:', error);
     setIsKatanaURLScanning(false);
   }

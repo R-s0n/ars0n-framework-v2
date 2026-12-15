@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 export const monitorActiveScan = async (
   scanId,
   setIsX8Scanning,
@@ -50,6 +51,7 @@ export const monitorActiveScan = async (
       );
     }
   } catch (error) {
+    notifyScanError('X8 scan', error);
     console.error('[X8] Error monitoring active scan:', error);
     setIsX8Scanning(false);
   }

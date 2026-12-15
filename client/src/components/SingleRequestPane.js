@@ -2171,7 +2171,7 @@ export const SingleRequestPane = ({
         <Badge
           bg="dark"
           className={`border ${hasAv ? 'border-danger text-danger' : 'border-secondary text-white-50'} me-2`}
-          style={{ fontSize: '0.55rem', minWidth: '42px' }}
+          style={{ fontSize: '0.72rem', minWidth: '42px' }}
         >
           {leaf.method}
         </Badge>
@@ -2192,7 +2192,7 @@ export const SingleRequestPane = ({
           <Badge
             bg={statusVariant(primaryStatus)}
             className="ms-1"
-            style={{ fontSize: '0.55rem' }}
+            style={{ fontSize: '0.72rem' }}
             title={leaf.variantCount > 1 ? 'status of the primary variant' : undefined}
           >
             {primaryStatus || '?'}
@@ -2222,7 +2222,7 @@ export const SingleRequestPane = ({
         >
           <i
             className={`bi ${open ? 'bi-chevron-down' : 'bi-chevron-right'} text-white-50 me-1`}
-            style={{ fontSize: '0.65rem' }}
+            style={{ fontSize: '0.75rem' }}
           />
           <i className={`bi ${depth === 0 ? 'bi-hdd-network' : 'bi-folder'} text-danger me-2`} style={{ fontSize: '0.7rem' }} />
           <span
@@ -2234,14 +2234,14 @@ export const SingleRequestPane = ({
           >
             {node.name}
           </span>
-          <Badge bg="dark" className="border border-secondary text-white-50" style={{ fontSize: '0.55rem' }}>
+          <Badge bg="dark" className="border border-secondary text-white-50" style={{ fontSize: '0.72rem' }}>
             {node.count}
           </Badge>
           {node.attackVectorCount > 0 && (
             <Badge
               bg="dark"
               className="border border-danger text-danger ms-1"
-              style={{ fontSize: '0.55rem' }}
+              style={{ fontSize: '0.72rem' }}
               title={`${node.attackVectorCount} endpoint${node.attackVectorCount === 1 ? '' : 's'} with a modelled attack vector`}
             >
               <i className="bi bi-bullseye me-1" />{node.attackVectorCount}
@@ -2284,26 +2284,26 @@ export const SingleRequestPane = ({
         >
           <span
             className="text-white-50 me-2"
-            style={{ fontFamily: MONO_STYLE.fontFamily, fontSize: '0.62rem', minWidth: '12px' }}
+            style={{ fontFamily: MONO_STYLE.fontFamily, fontSize: '0.72rem', minWidth: '12px' }}
           >
             {index + 1}
           </span>
           <Badge
             bg={status ? statusVariant(status) : 'secondary'}
-            style={{ fontSize: '0.55rem', minWidth: '36px' }}
+            style={{ fontSize: '0.72rem', minWidth: '36px' }}
           >
             {status || 'ERR'}
           </Badge>
-          <code className="ms-2 text-white-50" style={{ fontSize: '0.62rem' }}>{hop.method || '?'}</code>
+          <code className="ms-2 text-white-50" style={{ fontSize: '0.72rem' }}>{hop.method || '?'}</code>
           <code
             className={`ms-2 flex-grow-1 text-truncate ${active ? 'text-light' : 'text-white-50'}`}
-            style={{ fontSize: '0.65rem' }}
+            style={{ fontSize: '0.75rem' }}
           >
             {hop.url}
           </code>
           <span
             className="text-white-50 ms-2"
-            style={{ fontSize: '0.62rem', whiteSpace: 'nowrap' }}
+            style={{ fontSize: '0.72rem', whiteSpace: 'nowrap' }}
           >
             {Math.round(Number(hop.time_ms) || 0).toLocaleString()} ms
           </span>
@@ -2315,7 +2315,7 @@ export const SingleRequestPane = ({
         {hop.location && (
           <div
             className="text-truncate"
-            style={{ fontSize: '0.62rem', paddingLeft: '2.1rem', paddingRight: '0.5rem', paddingBottom: '0.2rem' }}
+            style={{ fontSize: '0.72rem', paddingLeft: '2.1rem', paddingRight: '0.5rem', paddingBottom: '0.2rem' }}
             title={hop.resolved_url ? `resolved to ${hop.resolved_url}` : hop.location}
           >
             <span className="text-info">Location:</span>{' '}
@@ -2323,12 +2323,12 @@ export const SingleRequestPane = ({
           </div>
         )}
         {hop.note && (
-          <div className="text-warning" style={{ fontSize: '0.62rem', padding: '0 0.5rem 0.25rem 2.1rem' }}>
+          <div className="text-warning" style={{ fontSize: '0.72rem', padding: '0 0.5rem 0.25rem 2.1rem' }}>
             {hop.note}
           </div>
         )}
         {hop.error && (
-          <div className="text-danger" style={{ fontSize: '0.62rem', padding: '0 0.5rem 0.25rem 2.1rem' }}>
+          <div className="text-danger" style={{ fontSize: '0.72rem', padding: '0 0.5rem 0.25rem 2.1rem' }}>
             {hop.error}
           </div>
         )}
@@ -2372,7 +2372,7 @@ export const SingleRequestPane = ({
                 </Tooltip>
               )}
             >
-              <Badge bg="danger" style={{ fontSize: '0.55rem' }}>
+              <Badge bg="danger" style={{ fontSize: '0.72rem' }}>
                 <i className="bi bi-lock-fill me-1" />
                 ORIGINAL
               </Badge>
@@ -2380,7 +2380,7 @@ export const SingleRequestPane = ({
           ) : (
             <span
               className="text-white-50"
-              style={{ fontFamily: MONO_STYLE.fontFamily, fontSize: '0.62rem' }}
+              style={{ fontFamily: MONO_STYLE.fontFamily, fontSize: '0.72rem' }}
             >
               v{ordinal}
             </span>
@@ -2389,12 +2389,12 @@ export const SingleRequestPane = ({
             <Badge
               bg="dark"
               className="border border-danger text-danger ms-2"
-              style={{ fontSize: '0.55rem' }}
+              style={{ fontSize: '0.72rem' }}
             >
               open
             </Badge>
           )}
-          <span className="text-white-50 ms-auto" style={{ fontSize: '0.62rem' }}>
+          <span className="text-white-50 ms-auto" style={{ fontSize: '0.72rem' }}>
             {formatVersionTime(version.created_at)}
           </span>
         </div>
@@ -2428,13 +2428,13 @@ export const SingleRequestPane = ({
 
         <div
           className="text-white-50 text-truncate"
-          style={{ fontFamily: MONO_STYLE.fontFamily, fontSize: '0.65rem' }}
+          style={{ fontFamily: MONO_STYLE.fontFamily, fontSize: '0.75rem' }}
         >
           {version.summary || ''}
         </div>
 
         <div className="d-flex align-items-center mt-1">
-          <span className="text-white-50" style={{ fontSize: '0.62rem' }}>
+          <span className="text-white-50" style={{ fontSize: '0.72rem' }}>
             {Number(version.size_bytes || 0).toLocaleString()} bytes
           </span>
           {/* Nothing to press on the original. The handlers refuse it as well, because a render
@@ -2502,7 +2502,7 @@ export const SingleRequestPane = ({
           {variant.hidden ? (
             <span
               className="me-2 text-white-50"
-              style={{ fontSize: '0.6rem', letterSpacing: '0.03em' }}
+              style={{ fontSize: '0.72rem', letterSpacing: '0.03em' }}
               title="Hidden from the list. The recording is still in the corpus for every other tool."
             >
               <i className="bi bi-eye-slash" style={{ fontSize: '0.72rem' }} />
@@ -2520,15 +2520,15 @@ export const SingleRequestPane = ({
               <i className={`bi ${variant.isPrimary ? 'bi-star-fill' : 'bi-star'}`} style={{ fontSize: '0.72rem' }} />
             </button>
           )}
-          <Badge bg={statusVariant(variant.status)} style={{ fontSize: '0.55rem' }}>
+          <Badge bg={statusVariant(variant.status)} style={{ fontSize: '0.72rem' }}>
             {variant.status || '?'}
           </Badge>
           {active && (
-            <Badge bg="dark" className="border border-danger text-danger ms-2" style={{ fontSize: '0.55rem' }}>
+            <Badge bg="dark" className="border border-danger text-danger ms-2" style={{ fontSize: '0.72rem' }}>
               open
             </Badge>
           )}
-          <span className="text-white-50 ms-auto" style={{ fontSize: '0.62rem' }}>
+          <span className="text-white-50 ms-auto" style={{ fontSize: '0.72rem' }}>
             {formatVersionTime(variant.timestamp)}
           </span>
         </div>
@@ -2558,20 +2558,20 @@ export const SingleRequestPane = ({
           >
             {variant.name}
             {!variant.nameCustom && (
-              <span className="text-white-50 fst-italic ms-1" style={{ fontSize: '0.6rem' }}>default</span>
+              <span className="text-white-50 fst-italic ms-1" style={{ fontSize: '0.72rem' }}>default</span>
             )}
           </div>
         )}
 
         <div
           className="text-white-50 text-truncate mt-1"
-          style={{ fontSize: '0.65rem', fontFamily: MONO_STYLE.fontFamily }}
+          style={{ fontSize: '0.75rem', fontFamily: MONO_STYLE.fontFamily }}
           title={detail}
         >
           {detail}
         </div>
         <div className="d-flex align-items-center mt-1">
-          <span className="text-white-50" style={{ fontSize: '0.62rem' }}>
+          <span className="text-white-50" style={{ fontSize: '0.72rem' }}>
             {sizeTxt}
             {variant.mime && variant.query ? ` · ${variant.mime}` : ''}
             {variant.count > 1 ? ` · ×${variant.count} captures` : ''}
@@ -2648,7 +2648,7 @@ export const SingleRequestPane = ({
         <>
           <div
             className="px-2 py-1 border-bottom border-secondary d-flex align-items-center"
-            style={{ fontSize: '0.62rem', letterSpacing: '0.04em' }}
+            style={{ fontSize: '0.72rem', letterSpacing: '0.04em' }}
           >
             <span
               className="text-white-50"
@@ -2661,7 +2661,7 @@ export const SingleRequestPane = ({
               <button
                 type="button"
                 className="btn btn-link p-0 ms-auto text-white-50"
-                style={{ fontSize: '0.62rem', lineHeight: 1 }}
+                style={{ fontSize: '0.72rem', lineHeight: 1 }}
                 onClick={() => setShowHiddenVariants((s) => !s)}
                 title="Hidden variants are removed from the list but kept in the scan results. Show them to restore."
               >
@@ -2674,7 +2674,7 @@ export const SingleRequestPane = ({
             <>
               <div
                 className="px-2 py-1 border-bottom border-secondary text-white-50"
-                style={{ fontSize: '0.62rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}
+                style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}
               >
                 Edits of the open variant
               </div>
@@ -2821,18 +2821,18 @@ export const SingleRequestPane = ({
                   over request, so without this the pane silently claims a request nobody can trace
                   back to a row. */}
               {handoverNote && (
-                <span className="text-info ms-2 text-truncate" style={{ fontSize: '0.68rem', maxWidth: '260px' }}
+                <span className="text-info ms-2 text-truncate" style={{ fontSize: '0.75rem', maxWidth: '260px' }}
                   title={`Loaded from ${handoverNote}. Not sent yet.`}>
                   from {handoverNote}
                 </span>
               )}
-              {dirty && <span className="text-warning ms-2" style={{ fontSize: '0.68rem' }}>edited</span>}
+              {dirty && <span className="text-warning ms-2" style={{ fontSize: '0.75rem' }}>edited</span>}
               {loadingCapture && <Spinner animation="border" size="sm" variant="danger" className="ms-2" />}
               {highlightTerms.length > 0 && (
                 <Badge
                   bg="danger"
                   className="ms-2 text-truncate d-inline-flex align-items-center"
-                  style={{ fontSize: '0.6rem', fontWeight: 'normal', maxWidth: '320px' }}
+                  style={{ fontSize: '0.72rem', fontWeight: 'normal', maxWidth: '320px' }}
                   title={`Highlighted in the request below: ${highlightLegend}`}
                 >
                   <i className="bi bi-bullseye me-1" />
@@ -2840,7 +2840,7 @@ export const SingleRequestPane = ({
                 </Badge>
               )}
               <div className="ms-auto d-flex align-items-center">
-                <span className="text-white-50 me-1" style={{ fontSize: '0.68rem' }}>Base URL</span>
+                <span className="text-white-50 me-1" style={{ fontSize: '0.75rem' }}>Base URL</span>
                 <Form.Control
                   size="sm"
                   value={baseUrl}
@@ -3075,7 +3075,7 @@ export const SingleRequestPane = ({
                 </Form.Select>
               </OverlayTrigger>
 
-              <span className="text-white-50 ms-auto" style={{ fontSize: '0.68rem' }}>
+              <span className="text-white-50 ms-auto" style={{ fontSize: '0.75rem' }}>
                 {byteLength(rawRequest).toLocaleString()} bytes
               </span>
             </div>
@@ -3083,7 +3083,7 @@ export const SingleRequestPane = ({
             {formatNote && (
               <div
                 className="text-info px-2 pb-2"
-                style={{ fontSize: '0.68rem' }}
+                style={{ fontSize: '0.75rem' }}
               >
                 <i className="bi bi-info-circle me-1" />
                 {formatNote}
@@ -3096,7 +3096,7 @@ export const SingleRequestPane = ({
             <div className="d-flex align-items-center px-2 py-1 border-bottom border-secondary">
               <span className="text-white-50" style={{ fontSize: '0.72rem' }}>RESPONSE</span>
               {shownStatus != null && (
-                <Badge bg={statusVariant(shownStatus)} className="ms-2" style={{ fontSize: '0.6rem' }}>
+                <Badge bg={statusVariant(shownStatus)} className="ms-2" style={{ fontSize: '0.72rem' }}>
                   {shownStatus}
                 </Badge>
               )}
@@ -3105,7 +3105,7 @@ export const SingleRequestPane = ({
               {responseSource === 'recorded' && (
                 <span
                   className={`ms-2 ${dirty ? 'text-warning' : 'text-white-50'}`}
-                  style={{ fontSize: '0.68rem' }}
+                  style={{ fontSize: '0.75rem' }}
                   title={dirty
                     ? 'The response the crawl recorded for this request. You have edited the request since, so it is no longer this request’s answer - replay to get a fresh one.'
                     : 'The response the crawl recorded for this request. Replay to send it again and get a fresh one.'}
@@ -3115,12 +3115,12 @@ export const SingleRequestPane = ({
                 </span>
               )}
               {activeHop && hops.length > 1 && (
-                <span className="text-info ms-2" style={{ fontSize: '0.68rem' }}>
+                <span className="text-info ms-2" style={{ fontSize: '0.75rem' }}>
                   hop {hopIndex + 1} of {hops.length}
                 </span>
               )}
               {rawMode && (
-                <span className="text-warning ms-2" style={{ fontSize: '0.68rem' }}>
+                <span className="text-warning ms-2" style={{ fontSize: '0.75rem' }}>
                   <i className="bi bi-exclamation-triangle me-1" />
                   raw mode
                 </span>
@@ -3138,7 +3138,7 @@ export const SingleRequestPane = ({
                       variant={responseFormat === 'pretty' ? 'secondary' : 'outline-secondary'}
                       size="sm"
                       className="py-0"
-                      style={{ fontSize: '0.65rem' }}
+                      style={{ fontSize: '0.75rem' }}
                       onClick={() => setResponseFormat('pretty')}
                     >
                       Pretty
@@ -3152,7 +3152,7 @@ export const SingleRequestPane = ({
                       variant={responseFormat === 'raw' ? 'secondary' : 'outline-secondary'}
                       size="sm"
                       className="py-0"
-                      style={{ fontSize: '0.65rem' }}
+                      style={{ fontSize: '0.75rem' }}
                       onClick={() => setResponseFormat('raw')}
                     >
                       Raw
@@ -3177,7 +3177,7 @@ export const SingleRequestPane = ({
             {responseJson.parseError && (
               <div
                 className="text-white-50 px-2 py-1 border-bottom border-secondary"
-                style={{ fontSize: '0.68rem' }}
+                style={{ fontSize: '0.75rem' }}
               >
                 <i className="bi bi-info-circle me-1" />
                 {responseJson.parseError}
@@ -3194,7 +3194,7 @@ export const SingleRequestPane = ({
               >
                 {hops.map((hop, index) => renderHopRow(hop, index))}
                 {redirectCapped && (
-                  <div className="text-warning px-2 py-1" style={{ fontSize: '0.68rem' }}>
+                  <div className="text-warning px-2 py-1" style={{ fontSize: '0.75rem' }}>
                     <i className="bi bi-exclamation-triangle me-1" />
                     Stopped at the {maxRedirects} hop limit. The chain was still redirecting, so the
                     response below is not the end of it.
@@ -3261,7 +3261,7 @@ export const SingleRequestPane = ({
               <Badge
                 bg="dark"
                 className="border border-secondary text-white-50 ms-2"
-                style={{ fontSize: '0.55rem' }}
+                style={{ fontSize: '0.72rem' }}
                 title={endpointVariants.length >= 1 ? 'variants of this endpoint' : 'edits of this request'}
               >
                 {endpointVariants.length >= 1
@@ -3285,7 +3285,7 @@ export const SingleRequestPane = ({
           {versionsError && (
             <div
               className="text-danger px-2 py-1 border-bottom border-secondary"
-              style={{ fontSize: '0.68rem' }}
+              style={{ fontSize: '0.75rem' }}
             >
               <i className="bi bi-exclamation-triangle me-1" />
               {versionsError}
@@ -3297,7 +3297,7 @@ export const SingleRequestPane = ({
           {versionNote && (
             <div
               className="text-info px-2 py-1 border-bottom border-secondary"
-              style={{ fontSize: '0.68rem' }}
+              style={{ fontSize: '0.75rem' }}
             >
               <i className="bi bi-info-circle me-1" />
               {versionNote}
@@ -3311,7 +3311,7 @@ export const SingleRequestPane = ({
           {versionCaptureId && versionsAvailable && (
             <div
               className="px-2 py-1 border-top border-secondary"
-              style={{ fontSize: '0.66rem', backgroundColor: dirty ? '#2b2410' : 'transparent' }}
+              style={{ fontSize: '0.75rem', backgroundColor: dirty ? '#2b2410' : 'transparent' }}
             >
               {savingVersion ? (
                 <span className="text-warning">

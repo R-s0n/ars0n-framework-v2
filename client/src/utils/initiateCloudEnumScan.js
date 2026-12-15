@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 const initiateCloudEnumScan = async (
   activeTarget,
   monitorCloudEnumScanStatus,
@@ -48,6 +49,7 @@ const initiateCloudEnumScan = async (
 
     return data;
   } catch (error) {
+    notifyScanError('Cloud Enum scan', error);
     console.error('[CLOUD-ENUM] Error initiating Cloud Enum scan:', error);
     setIsCloudEnumScanning(false);
   }

@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 const initiateCeWLScan = async (
   activeTarget,
   monitorCeWLScanStatus,
@@ -48,6 +49,7 @@ const initiateCeWLScan = async (
     };
 
   } catch (error) {
+    notifyScanError('Ce WL scan', error);
     console.error('Error initiating CeWL scan:', error);
     setIsCeWLScanning(false);
   }

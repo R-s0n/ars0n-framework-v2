@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 const initiateMetaDataScan = async (
   activeTarget,
   monitorMetaDataScanStatus,
@@ -48,6 +49,7 @@ const initiateMetaDataScan = async (
     
     return { success: true };
   } catch (error) {
+    notifyScanError('Meta Data scan', error);
     console.error('Error initiating Nuclei SSL scan:', error);
     setIsMetaDataScanning(false);
   }

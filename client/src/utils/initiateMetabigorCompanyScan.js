@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 export const initiateMetabigorCompanyScan = async (
   activeTarget,
   monitorScanStatus,
@@ -49,6 +50,7 @@ export const initiateMetabigorCompanyScan = async (
         setMetabigorNetworkRanges
       );
   } catch (error) {
+    notifyScanError('Metabigor Company scan', error);
     console.error('Error initiating Metabigor Company scan:', error);
     setIsScanning(false);
   }

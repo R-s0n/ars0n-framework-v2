@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 const initiateCTLCompanyScan = async (
   activeTarget,
   monitorCTLCompanyScanStatus,
@@ -48,6 +49,7 @@ const initiateCTLCompanyScan = async (
 
     return data;
   } catch (error) {
+    notifyScanError('CTLCompany scan', error);
     console.error('[CTL-COMPANY] Error initiating CTL Company scan:', error);
     setIsCTLCompanyScanning(false);
   }

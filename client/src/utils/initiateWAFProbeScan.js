@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 import { monitorActiveScan, monitorProbeRun } from './monitorWAFProbeScanStatus.js';
 
 export const initiateWAFProbeScan = async (
@@ -98,6 +99,7 @@ export const initiateWAFProbeScan = async (
       activeTarget
     );
   } catch (error) {
+    notifyScanError('WAFProbe scan', error);
     console.error('[WAF-PROBE] Error initiating WAF probe scan:', error);
     setIsWAFProbeScanning(false);
     // The refusal text is the whole value of the guard: it names the knob and the number that

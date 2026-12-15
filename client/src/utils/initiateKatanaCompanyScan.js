@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 import { monitorActiveScan } from './monitorKatanaCompanyScanStatus.js';
 
 export const initiateKatanaCompanyScan = async (
@@ -48,6 +49,7 @@ export const initiateKatanaCompanyScan = async (
     );
 
   } catch (error) {
+    notifyScanError('Katana Company scan', error);
     console.error('[KATANA-COMPANY] Error initiating Katana Company scan:', error);
     setIsKatanaCompanyScanning(false);
   }
