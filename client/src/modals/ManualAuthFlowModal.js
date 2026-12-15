@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Modal, Button, Form, Spinner, Badge, ListGroup, Alert, Row, Col } from 'react-bootstrap';
+import { confirmDialog } from '../components/ui';
 
 // Writes an auth flow out by hand, one raw HTTP request per step, and edits flows that already
 // exist.
@@ -476,7 +477,7 @@ const ManualAuthFlowModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
   };
 
   const deleteFlow = async (flowId) => {
-    if (!window.confirm('Delete this auth flow and all of its steps?')) return;
+    if (!(await confirmDialog({ title: 'Delete Auth Flow', message: 'Delete this auth flow and all of its steps?', confirmLabel: 'Delete' }))) return;
     try {
       const res = await fetch(`/api/auth-flows/flow/${flowId}`, { method: 'DELETE' });
       if (!res.ok) { setError(`Could not delete the flow (${res.status})`); return; }

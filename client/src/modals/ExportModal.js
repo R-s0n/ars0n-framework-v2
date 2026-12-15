@@ -1,5 +1,6 @@
 import { Modal, Button, Spinner, Tab, Tabs, Form, Table, Badge } from 'react-bootstrap';
 import { useState, useEffect } from 'react';
+import { showToast } from '../components/ui';
 
 function ExportModal({ show, handleClose }) {
   const [activeTab, setActiveTab] = useState('csv');
@@ -67,7 +68,7 @@ function ExportModal({ show, handleClose }) {
 
   const handleExport = async () => {
     if (selectedScopeTargets.size === 0) {
-      alert('Please select at least one scope target to export.');
+      showToast('Please select at least one scope target to export.', 'warning');
       return;
     }
     try {
@@ -101,7 +102,7 @@ function ExportModal({ show, handleClose }) {
       handleClose();
     } catch (error) {
       console.error('Export failed:', error);
-      alert('Failed to export data. Please try again. Error: ' + error.message);
+      showToast('Failed to export data. Please try again. Error: ' + error.message, 'danger');
     } finally {
       setIsExporting(false);
     }
@@ -109,7 +110,7 @@ function ExportModal({ show, handleClose }) {
 
   const handleDatabaseExport = async () => {
     if (selectedScopeTargets.size === 0) {
-      alert('Please select at least one scope target to export.');
+      showToast('Please select at least one scope target to export.', 'warning');
       return;
     }
 
@@ -141,7 +142,7 @@ function ExportModal({ show, handleClose }) {
       handleClose();
     } catch (error) {
       console.error('Database export failed:', error);
-      alert('Failed to export database. Please try again. Error: ' + error.message);
+      showToast('Failed to export database. Please try again. Error: ' + error.message, 'danger');
     } finally {
       setIsDatabaseExporting(false);
     }

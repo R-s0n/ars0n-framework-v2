@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Modal, Button, Form, Table, Nav, InputGroup, Spinner, Alert, Badge } from 'react-bootstrap';
 import fetchAttackSurfaceAssets from '../utils/fetchAttackSurfaceAssets';
+import { confirmDialog } from '../components/ui';
 
 const ManageAttackSurfaceModal = ({ 
   show, 
@@ -169,7 +170,7 @@ const ManageAttackSurfaceModal = ({
   };
 
   const handleDeleteAsset = async (assetId) => {
-    if (!window.confirm('Are you sure you want to delete this asset?')) return;
+    if (!(await confirmDialog({ title: 'Delete Asset', message: 'Are you sure you want to delete this asset?', confirmLabel: 'Delete' }))) return;
 
     setIsDeleting(true);
     setError(null);
@@ -209,7 +210,7 @@ const ManageAttackSurfaceModal = ({
   const handleDeleteSelected = async () => {
     if (selectedAssets.size === 0) return;
     
-    if (!window.confirm(`Are you sure you want to delete ${selectedAssets.size} selected asset(s)?`)) return;
+    if (!(await confirmDialog({ title: 'Delete Selected Assets', message: `Are you sure you want to delete ${selectedAssets.size} selected asset(s)?`, confirmLabel: 'Delete Selected' }))) return;
 
     setIsDeleting(true);
     setError(null);

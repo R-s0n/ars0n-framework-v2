@@ -2,6 +2,7 @@ import { Modal, Badge, Accordion, Form, Row, Col, Button, OverlayTrigger, Toolti
 import { useEffect, useState, useMemo, memo } from 'react';
 import useDebounce from '../hooks/useDebounce';
 import { calculateROIScore, getPriorityLevel } from '../components/ROIReport';
+import { showToast } from '../components/ui';
 
 // G1.4: resolve a screenshot to a renderable src without shipping base64 inline. Prefers an
 // inline base64 blob if present (back-compat with the full payload), otherwise points at the
@@ -213,7 +214,7 @@ const MetaDataModal = memo(({
       const updatedUrls = targetURLs.filter(url => url.id !== urlId);
       setTargetURLs(updatedUrls);
     } catch (error) {
-      alert(`Failed to delete URL: ${error.message}`);
+      showToast(`Failed to delete URL: ${error.message}`, 'danger');
     } finally {
       setDeletingUrls(prev => {
         const newSet = new Set(prev);
@@ -255,7 +256,7 @@ const MetaDataModal = memo(({
         await fetchScopeTargets();
       }
     } catch (error) {
-      alert(`Failed to add ${url.url} as scope target: ${error.message}`);
+      showToast(`Failed to add ${url.url} as scope target: ${error.message}`, 'danger');
     } finally {
       setAddingUrls(prev => {
         const newSet = new Set(prev);

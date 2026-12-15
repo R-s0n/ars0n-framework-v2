@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Modal, Row, Col, Button, Form, Spinner, Badge, ListGroup, Alert } from 'react-bootstrap';
 import AuthFlowChart from '../components/AuthFlowChart';
 import ImportAuthFlowModal from './ImportAuthFlowModal';
+import { confirmDialog } from '../components/ui';
 
 const CATEGORY_LABELS = { register: 'Register', login: 'Login', mfa_otp: 'MFA/OTP', magic_link: 'Magic Link', reset: 'Reset' };
 
@@ -192,7 +193,7 @@ const AuthFlowModal = ({ show, handleClose, category, activeTarget, onFlowsChang
   };
 
   const deleteFlow = async (flowId) => {
-    if (!window.confirm('Delete this auth flow and all its steps?')) return;
+    if (!(await confirmDialog({ title: 'Delete Auth Flow', message: 'Delete this auth flow and all its steps?', confirmLabel: 'Delete' }))) return;
     setBusy(true); setError('');
     try {
       const res = await fetch(`/api/auth-flows/flow/${flowId}`, { method: 'DELETE' });
@@ -268,7 +269,7 @@ const AuthFlowModal = ({ show, handleClose, category, activeTarget, onFlowsChang
   };
 
   const deleteStep = async (stepId) => {
-    if (!window.confirm('Delete this step? This removes it from the flow.')) return;
+    if (!(await confirmDialog({ title: 'Delete Auth Step', message: 'Delete this step? This removes it from the flow.', confirmLabel: 'Delete' }))) return;
     setBusy(true); setError('');
     try {
       const res = await fetch(`/api/auth-flows/steps/${stepId}`, { method: 'DELETE' });

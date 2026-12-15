@@ -1,5 +1,6 @@
 import { Modal, Container, Row, Col, Table, Badge, Card, Button, OverlayTrigger, Tooltip, Spinner, Collapse } from 'react-bootstrap';
 import { useState, useEffect, useMemo, memo } from 'react';
+import { showToast } from './ui';
 
 const INTERESTING_PATH_PATTERNS = [
   { pattern: /\/admin/i, label: 'admin panel' },
@@ -1116,7 +1117,7 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
         setCurrentPage(currentPage - 1);
       }
     } catch (error) {
-      alert(`Failed to delete URL: ${error.message}`);
+      showToast(`Failed to delete URL: ${error.message}`, 'danger');
     } finally {
       setDeletingUrls(prev => { const s = new Set(prev); s.delete(urlId); return s; });
     }
@@ -1139,7 +1140,7 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
       await fetchExistingScopeTargets();
       if (fetchScopeTargets) await fetchScopeTargets();
     } catch (error) {
-      alert(`Failed to add ${url.url} as scope target: ${error.message}`);
+      showToast(`Failed to add ${url.url} as scope target: ${error.message}`, 'danger');
     } finally {
       setAddingUrls(prev => { const s = new Set(prev); s.delete(url.id); return s; });
     }

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Modal, Button, Nav, Form, Spinner, Badge, ListGroup, Alert, Row, Col } from 'react-bootstrap';
+import { confirmDialog } from '../components/ui';
 
 // Records a real authentication against the target with the browser extension, and reviews what
 // was already captured.
@@ -271,7 +272,7 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
   };
 
   const deleteFlow = async (flowId) => {
-    if (!window.confirm('Delete this auth flow and all of its steps?')) return;
+    if (!(await confirmDialog({ title: 'Delete Auth Flow', message: 'Delete this auth flow and all of its steps?', confirmLabel: 'Delete' }))) return;
     setBusy('delete-flow');
     try {
       const res = await fetch(`/api/auth-flows/flow/${flowId}`, { method: 'DELETE' });
@@ -288,7 +289,7 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
   };
 
   const deleteRecording = async (recordingId) => {
-    if (!window.confirm('Delete this recording and every request captured in it?')) return;
+    if (!(await confirmDialog({ title: 'Delete Recording', message: 'Delete this recording and every request captured in it?', confirmLabel: 'Delete' }))) return;
     setBusy('delete-recording');
     try {
       const res = await fetch(`/api/auth-recording/${recordingId}`, { method: 'DELETE' });

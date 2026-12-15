@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Modal, Button, ButtonGroup, Accordion, Badge, Alert, Spinner, Tabs, Tab } from 'react-bootstrap';
+import { confirmDialog } from '../components/ui';
 
 const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
   const [sessions, setSessions] = useState([]);
@@ -100,7 +101,7 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
         // different rule from the one in front of them.
         const message = await res.text();
         const canonical = (message.match(/confirm_wide exactly as "([^"]+)"/) || [])[1];
-        if (!canonical || !window.confirm(`${message}\n\nAdd it anyway?`)) {
+        if (!canonical || !(await confirmDialog({ title: 'Confirm Wide Scope Rule', message: `${message}\n\nAdd it anyway?`, confirmLabel: 'Add Rule', variant: 'warning' }))) {
           setRuleError('Not added. Add "within <domain>" to bound it.');
           setRuleBusy(false);
           return;

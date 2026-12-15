@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Button, Form, InputGroup, Spinner, Badge, OverlayTrigger, Tooltip } from 'react-bootstrap';
+import { confirmDialog } from '../components/ui';
 
 // Request Flow Builder: the operator assembles a flow by hand.
 //
@@ -1234,9 +1235,14 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
   const dirtyRef = useRef(false);
   useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
 
-  const confirmDiscard = useCallback(() => {
+  const confirmDiscard = useCallback(async () => {
     if (!dirtyRef.current) return true;
-    return window.confirm('This step has unsaved edits. Discard them?');
+    return confirmDialog({
+      title: 'Discard Unsaved Changes',
+      message: 'This step has unsaved edits. Discard them?',
+      confirmLabel: 'Discard',
+      variant: 'warning',
+    });
   }, []);
 
   // The analysis, run over the LIVE buffer for the step being edited so a placeholder typed a second
@@ -1510,9 +1516,9 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
     }
   }, []);
 
-  const selectFlow = (flowId) => {
+  const selectFlow = async (flowId) => {
     if (flowId === selectedFlowId) return;
-    if (!confirmDiscard()) return;
+    if (!(await confirmDiscard())) return;
     setSelectedFlowId(flowId);
     setSelectedStepId(null);
     setNotice('');
@@ -1524,9 +1530,9 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
     setTrace(null);
   };
 
-  const selectStep = (stepId) => {
+  const selectStep = async (stepId) => {
     if (stepId === selectedStepId) return;
-    if (!confirmDiscard()) return;
+    if (!(await confirmDiscard())) return;
     setSelectedStepId(stepId);
   };
 
@@ -1566,8 +1572,12 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
     await loadFlows(data && data.flow && data.flow.id);
   });
 
-  const deleteFlow = (flow) => {
-    if (!window.confirm(`Delete "${flow.name}" and its ${flow.step_count} step(s)? This cannot be undone.`)) return;
+  const deleteFlow = async (flow) => {
+    if (!(await confirmDialog({
+      title: 'Delete Request Flow',
+      message: `Delete "${flow.name}" and its ${flow.step_count} step(s)? This cannot be undone.`,
+      confirmLabel: 'Delete Flow',
+    }))) return;
     run('delete-flow', async () => {
       await apiJSON(`${BUILDER}/flow/${flow.id}`, { method: 'DELETE' });
       if (flow.id === selectedFlowId) {
@@ -1593,8 +1603,8 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
     setSelectedStepId(step.id);
   };
 
-  const addBlankStep = () => {
-    if (!confirmDiscard()) return;
+  const addBlankStep = async () => {
+    if (!(await confirmDiscard())) return;
     // A step with no Host header cannot be sent, and the server refuses to store one rather than
     // keeping bytes that will never work. So the template takes its Host from the flow's base URL,
     // and when there is none the operator is told what to fill in instead of being handed a parse
@@ -1616,8 +1626,8 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
     });
   };
 
-  const addStepFromCapture = (captureId) => {
-    if (!confirmDiscard()) return;
+  const addStepFromCapture = async (captureId) => {
+    if (!(await confirmDiscard())) return;
     run('add-step', async () => {
       const data = await apiJSON(`${BUILDER}/flow/${selectedFlowId}/steps`,
         jsonPost({ capture_id: captureId }));
@@ -1628,8 +1638,8 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
     });
   };
 
-  const duplicateStep = (step) => {
-    if (!confirmDiscard()) return;
+  const duplicateStep = async (step) => {
+    if (!(await confirmDiscard())) return;
     // The copy inherits the original's on/off state verbatim. That switch is the operator's, and a
     // duplicate that quietly changed it would be this screen editing their flow behind their back.
     run('duplicate', async () => {
@@ -1645,8 +1655,12 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
     });
   };
 
-  const deleteStep = (step) => {
-    if (!window.confirm(`Delete step ${step.step_order} (${step.name || 'unnamed'})?`)) return;
+  const deleteStep = async (step) => {
+    if (!(await confirmDialog({
+      title: 'Delete Flow Step',
+      message: `Delete step ${step.step_order} (${step.name || 'unnamed'})?`,
+      confirmLabel: 'Delete Step',
+    }))) return;
     run('delete-step', async () => {
       await apiJSON(`${BUILDER}/steps/${step.id}`, { method: 'DELETE' });
       if (step.id === selectedStepId) {
@@ -1852,8 +1866,8 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
     });
   };
 
-  const requestClose = () => {
-    if (!confirmDiscard()) return;
+  const requestClose = async () => {
+    if (!(await confirmDiscard())) return;
     handleClose();
   };
 
