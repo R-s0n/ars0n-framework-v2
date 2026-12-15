@@ -223,8 +223,9 @@ func CheckWebhookResultsSince(ctx context.Context, settings map[string]any, toke
 		if resp.StatusCode < 400 {
 			return nil, fmt.Errorf("the results URL answered %d and redirected to %q instead of "+
 				"returning the received requests. That is an authentication redirect: the inbox is "+
-				"private. Set the results auth header (or configure your provider key in Settings -> "+
-				"OOB & Webhooks). Nothing was read, so this is NOT evidence that no callback arrived",
+				"private. Set the results auth header (for example, Api-Key: <token>) or configure "+
+				"your provider key in Settings -> OOB & Webhooks. Nothing was read, so this is NOT "+
+				"evidence that no callback arrived",
 				resp.StatusCode, resp.Header.Get("Location"))
 		}
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
