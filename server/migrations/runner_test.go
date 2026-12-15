@@ -40,6 +40,9 @@ func TestLoadEmbeddedMigrationsAreValidAndSequential(t *testing.T) {
 		if strings.Contains(upper, "VACUUM ") {
 			t.Errorf("migration %s uses VACUUM, which cannot execute inside a migration transaction", m.Filename)
 		}
+		if matched, _ := regexp.MatchString(`LIKE\s+'%'[a-zA-Z0-9_]+'%'`, m.SQL); matched {
+			t.Errorf("migration %s has unescaped single quotes inside a LIKE literal (use doubled single quotes '')", m.Filename)
+		}
 	}
 }
 

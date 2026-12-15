@@ -1804,7 +1804,7 @@ BEGIN
 			SELECT 1 FROM pg_constraint
 			WHERE conname = 'scope_rules_effect_check'
 			  AND conrelid = 'scope_rules'::regclass
-			  AND pg_get_constraintdef(oid) LIKE '%'auth'%'
+			  AND pg_get_constraintdef(oid) LIKE '%''auth''%'
 		) THEN
 			ALTER TABLE scope_rules DROP CONSTRAINT scope_rules_effect_check;
 			ALTER TABLE scope_rules ADD CONSTRAINT scope_rules_effect_check CHECK (effect IN ('allow','deny','auth'));
@@ -3347,7 +3347,7 @@ BEGIN
 			SELECT 1 FROM pg_constraint
 			WHERE conname = 'auth_flows_category_check'
 			  AND conrelid = 'auth_flows'::regclass
-			  AND pg_get_constraintdef(oid) LIKE '%'magic_link'%'
+			  AND pg_get_constraintdef(oid) LIKE '%''magic_link''%'
 		) THEN
 			ALTER TABLE auth_flows DROP CONSTRAINT auth_flows_category_check;
 			ALTER TABLE auth_flows ADD CONSTRAINT auth_flows_category_check CHECK (category IN ('register','login','mfa_otp','magic_link','reset'));
@@ -3381,7 +3381,7 @@ BEGIN
 			SELECT 1 FROM pg_constraint
 			WHERE conname = 'session_tokens_token_role_check'
 			  AND conrelid = 'session_tokens'::regclass
-			  AND pg_get_constraintdef(oid) LIKE '%'refresh'%'
+			  AND pg_get_constraintdef(oid) LIKE '%''refresh''%'
 		) THEN
 			ALTER TABLE session_tokens DROP CONSTRAINT session_tokens_token_role_check;
 			ALTER TABLE session_tokens ADD CONSTRAINT session_tokens_token_role_check CHECK (token_role IN ('credential','companion','refresh'));
@@ -3453,7 +3453,7 @@ BEGIN
 			SELECT 1 FROM pg_constraint
 			WHERE conname = 'session_keepers_status_check'
 			  AND conrelid = 'session_keepers'::regclass
-			  AND pg_get_constraintdef(oid) LIKE '%'needs_recapture'%'
+			  AND pg_get_constraintdef(oid) LIKE '%''needs_recapture''%'
 		) THEN
 			ALTER TABLE session_keepers DROP CONSTRAINT session_keepers_status_check;
 			ALTER TABLE session_keepers ADD CONSTRAINT session_keepers_status_check CHECK (status IN ('pending','seeding','live','logging_in','needs_recapture','stopped','error'));
