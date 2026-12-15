@@ -7970,14 +7970,6 @@ function App() {
 
   return (
     <Container data-bs-theme="dark" className="App" style={{ padding: '20px' }}>
-      <style>
-        {`
-          .modal-90w {
-            max-width: 95% !important;
-            width: 95% !important;
-          }
-        `}
-      </style>
       {/* The book joins the icon cluster at the top right, and it is rendered HERE rather than inside
           ars0nFrameworkHeader.js because that file belongs to another workstream and editing it would
           have collided. The wrapper reserves room at the right edge of the header row and the button

@@ -2,22 +2,6 @@ import { useState, useEffect } from 'react';
 import { Modal, Button, Form, Row, Col, Spinner, Nav, Tab, Alert, ProgressBar } from 'react-bootstrap';
 import jsyaml from 'js-yaml';
 
-const styles = {
-  navLink: {
-    color: '#dc3545 !important',
-  },
-  navLinkActive: {
-    backgroundColor: '#dc3545 !important',
-    color: '#fff !important',
-  },
-  formControl: {
-    '&:focus': {
-      borderColor: '#dc3545',
-      boxShadow: '0 0 0 0.2rem rgba(220, 53, 69, 0.25)',
-    },
-  },
-};
-
 function ToolsModal({ show, handleClose, initialTab = 'url-populator', initialUrls = '' }) {
   const [activeTab, setActiveTab] = useState(initialTab);
   const [loading, setLoading] = useState(true);
@@ -547,7 +531,7 @@ function ToolsModal({ show, handleClose, initialTab = 'url-populator', initialUr
           <Tab.Container activeKey={activeTab} onSelect={setActiveTab}>
             <Row>
               <Col sm={3}>
-                <Nav variant="pills" className="flex-column">
+                <Nav variant="pills" className="flex-column af-settings-pills">
                   <Nav.Item>
                     <Nav.Link 
                       eventKey="url-populator"
@@ -1090,40 +1074,6 @@ function ToolsModal({ show, handleClose, initialTab = 'url-populator', initialUr
   );
 }
 
-const styleSheet = `
-  .nav-pills .nav-link.active {
-    background-color: #dc3545 !important;
-    color: #fff !important;
-  }
-
-  .nav-pills .nav-link:not(.active) {
-    color: #dc3545 !important;
-  }
-
-  .nav-pills .nav-link:hover:not(.active) {
-    color: #dc3545 !important;
-    background-color: rgba(220, 53, 69, 0.1) !important;
-  }
-
-  .custom-input {
-    background-color: #343a40 !important;
-    border: 1px solid #495057;
-    color: #fff !important;
-  }
-
-  .custom-input:focus {
-    border-color: #dc3545 !important;
-    box-shadow: 0 0 0 0.2rem rgba(220, 53, 69, 0.25) !important;
-  }
-
-  .custom-input::placeholder {
-    color: #6c757d !important;
-  }
-`;
-
-const styleElement = document.createElement('style');
-styleElement.textContent = styleSheet;
-document.head.appendChild(styleElement);
-
 export default ToolsModal;
+
 

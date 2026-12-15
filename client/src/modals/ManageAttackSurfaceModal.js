@@ -319,71 +319,6 @@ const ManageAttackSurfaceModal = ({
 
   return (
     <>
-      <style>{`
-        .modal-fullscreen .modal-dialog {
-          max-width: 100vw !important;
-          width: 100vw !important;
-          height: 100vh !important;
-          margin: 0 !important;
-        }
-        .modal-fullscreen .modal-content {
-          height: 100vh !important;
-          border-radius: 0 !important;
-        }
-        .modal-fullscreen .modal-body {
-          overflow-y: auto !important;
-          flex: 1 !important;
-        }
-        .nav-tabs .nav-link {
-          color: #6c757d;
-          border: none;
-          border-bottom: 2px solid transparent;
-          transition: all 0.2s ease;
-        }
-        .nav-tabs .nav-link:hover {
-          color: #fff;
-          border-bottom-color: #6c757d;
-        }
-        .nav-tabs .nav-link.active {
-          color: #dc3545;
-          border-bottom-color: #dc3545;
-          background: transparent;
-        }
-        .nav-tabs {
-          display: flex;
-          width: 100%;
-        }
-        .nav-tabs .nav-item {
-          flex: 1;
-          text-align: center;
-        }
-        .nav-tabs .nav-link {
-          width: 100%;
-          text-align: center;
-        }
-        .table tbody tr {
-          transition: opacity 0.2s ease;
-        }
-        .table tbody tr.deleting {
-          opacity: 0.5;
-        }
-        @keyframes slideIn {
-          from {
-            opacity: 0;
-            transform: translateY(-10px);
-          }
-          to {
-            opacity: 1;
-            transform: translateY(0);
-          }
-        }
-        .table tbody tr.new-item {
-          animation: slideIn 0.3s ease;
-        }
-        .alert {
-          animation: slideIn 0.3s ease;
-        }
-      `}</style>
       <Modal 
         show={show} 
         onHide={handleClose} 
@@ -418,7 +353,7 @@ const ManageAttackSurfaceModal = ({
 
           {!loading && (
             <>
-              <Nav variant="tabs" className="mb-4" activeKey={activeTab} onSelect={(k) => setActiveTab(k)}>
+              <Nav variant="tabs" className="mb-4 af-fullscreen-tabs" activeKey={activeTab} onSelect={(k) => setActiveTab(k)}>
                 {assetTypes.map((type) => {
                   const count = counts[type.key] || 0;
                   const badge = count > 0 ? (
@@ -553,7 +488,7 @@ const ManageAttackSurfaceModal = ({
                   </div>
 
                   <div className="table-responsive" style={{ maxHeight: '50vh', overflowY: 'auto' }}>
-                    <Table striped bordered hover variant="dark" style={{ tableLayout: 'fixed' }}>
+                    <Table striped bordered hover variant="dark" className="af-attack-surface-table" style={{ tableLayout: 'fixed' }}>
                       <thead>
                         <tr>
                           <th style={{ width: '60px' }}>

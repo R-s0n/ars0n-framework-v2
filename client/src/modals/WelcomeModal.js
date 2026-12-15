@@ -1,6 +1,5 @@
 import { Modal, Button, Card, Row, Col } from 'react-bootstrap';
 import { FaPlus, FaFileImport, FaRocket, FaFileUpload, FaPlug } from 'react-icons/fa';
-import 'bootstrap-icons/font/bootstrap-icons.css';
 
 function WelcomeModal({ show, handleClose, onAddScopeTarget, onImportData, onUploadConfig, onUseAPI }) {
   return (

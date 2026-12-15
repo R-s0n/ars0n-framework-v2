@@ -452,7 +452,7 @@ const LiveWebServersResultsModal = ({ show, onHide, activeTarget, consolidatedNe
   };
 
   return (
-    <Modal show={show} onHide={onHide} size="xl" className="modal-90w">
+    <Modal show={show} onHide={onHide} size="xl" dialogClassName="modal-90w">
       <Modal.Header closeButton className="bg-dark text-white">
         <Modal.Title>Live Web Servers Results</Modal.Title>
       </Modal.Header>

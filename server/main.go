@@ -558,9 +558,13 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/api/hackerone/program", utils.GetHackerOneProgram).Methods("GET", "OPTIONS")
 	r.HandleFunc("/api/hackerone/programs", utils.ListHackerOnePrograms).Methods("GET", "OPTIONS")
 
-	// MCP Server config routes
+	// MCP Server config & health routes (browser calls /api/mcp-config* which nginx strips to /mcp-config*)
+	r.HandleFunc("/mcp-config", getMcpConfig).Methods("GET", "OPTIONS")
+	r.HandleFunc("/mcp-config", updateMcpConfig).Methods("POST", "OPTIONS")
+	r.HandleFunc("/mcp-config/health", getMcpHealth).Methods("GET", "OPTIONS")
 	r.HandleFunc("/api/mcp-config", getMcpConfig).Methods("GET", "OPTIONS")
 	r.HandleFunc("/api/mcp-config", updateMcpConfig).Methods("POST", "OPTIONS")
+	r.HandleFunc("/api/mcp-config/health", getMcpHealth).Methods("GET", "OPTIONS")
 
 	// Global Out-of-Band (OOB) & Webhook config routes (rs0n.io, Webhook.site, Interactsh, Custom).
 	// Browser reaches these via nginx /api/oob-webhook* (nginx strips /api); MCP reaches /oob-webhook* directly.
@@ -1602,6 +1606,41 @@ func updateMcpConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	getMcpConfig(w, r)
+}
+
+// getMcpHealth probes the internal mcp-server container over control-net so the browser Settings UI
+// can check MCP availability on both localhost and remote HTTPS VPS deployments without CORS issues.
+func getMcpHealth(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	mcpHealthURL := strings.TrimSpace(os.Getenv("MCP_INTERNAL_HEALTH_URL"))
+	if mcpHealthURL == "" {
+		mcpHealthURL = "http://mcp-server:3001/health"
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, mcpHealthURL, nil)
+	if err != nil {
+		json.NewEncoder(w).Encode(map[string]interface{}{"online": false})
+		return
+	}
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		json.NewEncoder(w).Encode(map[string]interface{}{"online": false})
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		json.NewEncoder(w).Encode(map[string]interface{}{"online": false})
+		return
+	}
+	var payload map[string]interface{}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
+		json.NewEncoder(w).Encode(map[string]interface{}{"online": false})
+		return
+	}
+	payload["online"] = true
+	json.NewEncoder(w).Encode(payload)
 }
 
 // getAutoScanState retrieves the current auto scan state for a target

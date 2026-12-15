@@ -887,51 +887,6 @@ const ExploreAttackSurfaceModal = ({
 
   return (
     <>
-      <style>{`
-        .modal-fullscreen .modal-dialog {
-          max-width: 100vw !important;
-          width: 100vw !important;
-          height: 100vh !important;
-          margin: 0 !important;
-        }
-        .modal-fullscreen .modal-content {
-          height: 100vh !important;
-          border-radius: 0 !important;
-        }
-        .modal-fullscreen .modal-body {
-          overflow-y: auto !important;
-          flex: 1 !important;
-        }
-        .nav-tabs .nav-link {
-          color: #6c757d;
-          border: none;
-          border-bottom: 2px solid transparent;
-        }
-        .nav-tabs .nav-link:hover {
-          color: #fff;
-          border-bottom-color: #6c757d;
-        }
-        .nav-tabs .nav-link.active {
-          color: #dc3545;
-          border-bottom-color: #dc3545;
-          background: transparent;
-        }
-        .nav-tabs {
-          display: flex;
-          width: 100%;
-        }
-        .nav-tabs .nav-item {
-          flex: 1;
-          text-align: center;
-        }
-        .nav-tabs .nav-link {
-          width: 100%;
-          text-align: center;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-      `}</style>
       <Modal 
         show={show} 
         onHide={handleClose} 
@@ -960,7 +915,7 @@ const ExploreAttackSurfaceModal = ({
 
           {!loading && !error && (
             <>
-              <Nav variant="tabs" className="mb-4" activeKey={activeTab} onSelect={(k) => setActiveTab(k)}>
+              <Nav variant="tabs" className="mb-4 af-fullscreen-tabs" activeKey={activeTab} onSelect={(k) => setActiveTab(k)}>
                 {assetTypes.map((type) => (
                   <Nav.Item key={type.key}>
                     <Nav.Link eventKey={type.key}>

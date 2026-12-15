@@ -593,14 +593,6 @@ function ConfigUploadModal({ show, handleClose, onSuccess, showBackButton, onBac
 
   return (
     <>
-      <style>
-        {`
-          .form-check-input:checked {
-            background-color: #dc3545 !important;
-            border-color: #dc3545 !important;
-          }
-        `}
-      </style>
 
       <Modal data-bs-theme="dark" show={show} onHide={handleModalClose} size="lg">
         <Modal.Header closeButton>

@@ -245,7 +245,7 @@ const AttackSurfaceVisualizationModal = ({ show, onHide, scopeTargetId, scopeTar
   const currentData = filteredGraphData();
 
   return (
-    <Modal show={show} onHide={onHide} fullscreen>
+    <Modal show={show} onHide={onHide} fullscreen data-bs-theme="dark">
       <Modal.Header closeButton className="bg-dark text-white">
         <Modal.Title>
           <i className="bi bi-diagram-3 me-2"></i>

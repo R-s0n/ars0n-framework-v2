@@ -3762,9 +3762,6 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
       </Modal.Header>
 
       <Modal.Body className="d-flex flex-column p-0" style={{ minHeight: 0, overflow: 'hidden' }}>
-        <style>{`
-          .rfb-row:hover { background-color: #2b3035 !important; }
-        `}</style>
         {mode === 'seed' ? renderSeedPicker()
           : mode === 'capture' ? renderCapturePicker()
             : renderBuild()}

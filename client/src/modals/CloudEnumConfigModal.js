@@ -373,45 +373,12 @@ const CloudEnumConfigModal = ({
 
   return (
     <>
-      <style>
-        {`
-          .form-switch .form-check-input:checked {
-            background-color: #dc3545 !important;
-            border-color: #dc3545 !important;
-          }
-          .form-switch .form-check-input:focus {
-            border-color: #dc3545 !important;
-            box-shadow: 0 0 0 0.25rem rgba(220, 53, 69, 0.25) !important;
-          }
-          .form-check-input[type="radio"]:checked {
-            background-color: #dc3545 !important;
-            border-color: #dc3545 !important;
-          }
-          .form-check-input[type="radio"]:focus {
-            border-color: #dc3545 !important;
-            box-shadow: 0 0 0 0.25rem rgba(220, 53, 69, 0.25) !important;
-          }
-          .form-range::-webkit-slider-thumb {
-            background: #dc3545 !important;
-          }
-          .form-range::-moz-range-thumb {
-            background: #dc3545 !important;
-            border: none !important;
-          }
-          .form-range:focus::-webkit-slider-thumb {
-            box-shadow: 0 0 0 1px #fff, 0 0 0 0.25rem rgba(220, 53, 69, 0.25) !important;
-          }
-          .form-range:focus::-moz-range-thumb {
-            box-shadow: 0 0 0 1px #fff, 0 0 0 0.25rem rgba(220, 53, 69, 0.25) !important;
-          }
-        `}
-      </style>
       <Modal 
         show={show} 
         onHide={handleCloseModal} 
         size="xl" 
         data-bs-theme="dark"
-        className="modal-90w"
+        dialogClassName="modal-90w"
       >
       <Modal.Header closeButton>
         <Modal.Title className="text-danger">

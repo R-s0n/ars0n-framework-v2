@@ -307,14 +307,6 @@ export const DNSxCompanyResultsModal = ({
         </div>
 
         <div style={{ maxHeight: '500px', overflowY: 'auto' }}>
-          <style>
-            {`
-              .sortable-header:hover {
-                background-color: rgba(220, 53, 69, 0.2) !important;
-                transition: background-color 0.15s ease-in-out;
-              }
-            `}
-          </style>
           <Table variant="dark" hover size="sm" style={{ tableLayout: 'fixed', width: '100%' }}>
             <thead style={{ position: 'sticky', top: 0, zIndex: 10 }}>
               <tr>

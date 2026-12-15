@@ -1027,14 +1027,6 @@ function APIIntegrationModal({ show, handleClose, onSuccess, showBackButton, onB
 
   return (
     <>
-      <style>
-        {`
-          .form-check-input:checked {
-            background-color: #dc3545 !important;
-            border-color: #dc3545 !important;
-          }
-        `}
-      </style>
 
       <Modal data-bs-theme="dark" show={show} onHide={handleModalClose} size="xl">
         <Modal.Header closeButton>

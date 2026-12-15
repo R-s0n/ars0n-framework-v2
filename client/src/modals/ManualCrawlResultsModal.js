@@ -500,49 +500,7 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
   };
 
   return (
-    <Modal show={show} onHide={onHide} fullscreen data-bs-theme="dark">
-      <style>
-        {`
-          .accordion-button {
-            background-color: #343a40 !important;
-            color: white !important;
-          }
-          .accordion-button:not(.collapsed) {
-            background-color: #343a40 !important;
-            color: white !important;
-          }
-          .accordion-button:focus {
-            box-shadow: none !important;
-          }
-          .accordion-button::after {
-            filter: invert(1);
-          }
-          .list-group-item-action:hover {
-            background-color: #3a3a3a !important;
-          }
-          .list-group-item-action:focus {
-            background-color: #3a3a3a !important;
-          }
-          .nav-tabs {
-            border-bottom: 1px solid #495057;
-          }
-          .nav-tabs .nav-link {
-            color: #adb5bd;
-            background-color: transparent;
-            border: none;
-          }
-          .nav-tabs .nav-link:hover {
-            color: white;
-            border: none;
-          }
-          .nav-tabs .nav-link.active {
-            color: #dc3545;
-            background-color: transparent;
-            border: none;
-            border-bottom: 2px solid #dc3545;
-          }
-        `}
-      </style>
+    <Modal show={show} onHide={onHide} fullscreen data-bs-theme="dark" className="mc-results-modal">
       <Modal.Header closeButton className="bg-dark text-white">
         <Modal.Title>
           <i className="bi bi-cursor-fill me-2"></i>

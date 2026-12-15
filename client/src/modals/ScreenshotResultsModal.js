@@ -122,7 +122,7 @@ const ScreenshotResultsModal = ({
                       className="text-white text-decoration-none hover-underline"
                       style={{ 
                         ':hover': { 
-                          textDecoration: 'underline !important' 
+                          textDecoration: 'underline' 
                         } 
                       }}
                     >

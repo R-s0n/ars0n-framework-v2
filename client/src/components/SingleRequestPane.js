@@ -2719,11 +2719,6 @@ export const SingleRequestPane = ({
       data-bs-theme="dark"
       style={{ height: '100%', flex: '1 1 auto', minHeight: 0, overflow: 'hidden' }}
     >
-      <style>{`
-        .srp-version-row:hover { background-color: #2b3035 !important; }
-        .srp-version-row .btn-link:hover { color: #dc3545 !important; }
-        .srp-hop-row:hover { background-color: #2b3035 !important; }
-      `}</style>
       <QueryLanguageHelp onExample={setQuery} />
 
       <div className="d-flex flex-grow-1" style={{ minHeight: 0 }}>

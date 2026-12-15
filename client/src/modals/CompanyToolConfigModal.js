@@ -38,7 +38,7 @@ function CompanyToolConfigModal({ show, handleClose, activeTarget, tool }) {
       onHide={handleClose}
       size="xl"
       data-bs-theme="dark"
-      className="modal-90w"
+      dialogClassName="modal-90w"
       scrollable
     >
       <Modal.Header closeButton>

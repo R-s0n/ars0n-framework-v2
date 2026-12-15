@@ -405,11 +405,13 @@ func LookupRoutePolicy(template, method string) (RoutePolicy, bool) {
 	// Method-sensitive global settings routes: members may read masked settings / wordlist names,
 	// while ONLY admins may mutate global settings, OOB webhooks, MCP config, or auto-scan config.
 	switch template {
-	case "/user/settings", "/api/mcp-config", "/oob-webhook", "/api/auto-scan-config", "/ffuf-wordlists":
+	case "/user/settings", "/mcp-config", "/api/mcp-config", "/oob-webhook", "/api/auto-scan-config", "/ffuf-wordlists":
 		if method == http.MethodGet || method == http.MethodHead {
 			return RoutePolicy{Kind: PolicyAuth}, true
 		}
 		return RoutePolicy{Kind: PolicyAdmin, Write: true}, true
+	case "/mcp-config/health", "/api/mcp-config/health":
+		return RoutePolicy{Kind: PolicyAuth}, true
 	}
 
 	if p, ok := exactRoutePolicies[template]; ok {

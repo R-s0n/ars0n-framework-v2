@@ -5,10 +5,12 @@ import App from './App';
 import { AuthProvider } from './contexts/AuthContext';
 import AuthGate from './components/AuthGate';
 import 'bootstrap/dist/css/bootstrap.css';
+import 'bootstrap-icons/font/bootstrap-icons.css';
 import '@fontsource/quantico/400.css';
 import '@fontsource/quantico/400-italic.css';
 import '@fontsource/quantico/700.css';
 import '@fontsource/quantico/700-italic.css';
+import './styles/tokens.css';
 import './index.css';
 
 // Configure browser to remember scroll position on refresh
