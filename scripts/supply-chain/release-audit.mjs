@@ -1,0 +1,190 @@
+#!/usr/bin/env node
+/**
+ * Automated Pre-Release Supply-Chain & Integrity Audit for Ars0n Framework v2.
+ *
+ * Consolidates all offline repository invariants into a single fast pre-release check:
+ *   1. Supply-chain helper SHA-256 verification (sccheck.mjs, pyhash.mjs)
+ *   2. 100% Dockerfile @sha256: digest pinning, zero :latest / curl|sh / go@latest, and emSign G3 removal
+ *   3. PostgreSQL 18.x major version pin and zero /var/run/docker.sock mount on api
+ *   4. Single-source VERSION sync across client, mcp-server, extension, and Go server
+ *   5. Generated attack catalog and knowledge-base index freshness
+ *   6. Required GPL-3.0 OSS governance documents present
+ *
+ * Usage: node scripts/supply-chain/release-audit.mjs
+ */
+
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, '..', '..');
+
+const failures = [];
+let passed = 0;
+
+function pass(name, detail = '') {
+  passed++;
+  console.log(`[PASS] ${name}${detail ? ': ' + detail : ''}`);
+}
+
+function fail(name, detail) {
+  failures.push(`${name}: ${detail}`);
+  console.error(`[FAIL] ${name}: ${detail}`);
+}
+
+// 1. Verify sccheck.mjs & pyhash.mjs SHA-256 integrity
+const expectedHashes = {
+  'scripts/supply-chain/sccheck.mjs': '6b08b10640609097171a924866c75fdbc8903d909011dec73ab2609f538a8e1c',
+  'scripts/supply-chain/pyhash.mjs': '8f78bc1f29e71379094ad4f5caed74d32e55c47e7133742267faa5420801fb55',
+};
+for (const [rel, expected] of Object.entries(expectedHashes)) {
+  const full = path.join(rootDir, rel);
+  if (!fs.existsSync(full)) {
+    fail('Supply-chain tool hash', `${rel} missing`);
+    continue;
+  }
+  const actual = crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex');
+  if (actual === expected) {
+    pass('Tool hash verified', rel);
+  } else {
+    fail('Tool hash mismatch', `${rel} got ${actual}, expected ${expected}`);
+  }
+}
+
+// 2. Verify all Dockerfiles pass digest pinning & emSign G3 CA assertions
+const emSignMarkers = [
+  'MIICTjCCAdOgAwIBAgIKPPYHqWhwDtqLhDAKBggqhkjOPQQDAzBrMQswCQYDVQQG',
+  '86a1ecba089c4a8d3bbe2734c612ba341d813e043cf9e8a862cd5c57a36bbe6b',
+  'emSign_ECC_Root_CA_-_G3',
+];
+const dockerfiles = [];
+function walkDockerfiles(dir) {
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (ent.name === 'node_modules' || ent.name === '.git' || ent.name === 'build' || ent.name === 'dist') continue;
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) walkDockerfiles(full);
+    else if (ent.name === 'Dockerfile') dockerfiles.push(full);
+  }
+}
+walkDockerfiles(rootDir);
+
+let dfErrors = 0;
+for (const file of dockerfiles) {
+  const rel = path.relative(rootDir, file).replace(/\\/g, '/');
+  const txt = fs.readFileSync(file, 'utf8');
+  const froms = [];
+  for (const line of txt.split(/\r?\n/)) {
+    const m = /^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)/i.exec(line);
+    if (!m) continue;
+    const img = m[1];
+    froms.push(img);
+    if (img === 'scratch') continue;
+    if (!img.includes('@sha256:')) {
+      fail('Dockerfile pin', `${rel}: unpinned FROM ${img}`);
+      dfErrors++;
+    }
+    if (/:latest(@|$)/i.test(img)) {
+      fail('Dockerfile tag', `${rel}: :latest tag in FROM ${img}`);
+      dfErrors++;
+    }
+  }
+  if (froms.length === 0) {
+    fail('Dockerfile FROM', `${rel}: missing FROM`);
+    dfErrors++;
+  }
+  if (/\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba)?sh\b/i.test(txt)) {
+    fail('Dockerfile pipe', `${rel}: piped curl/wget | sh detected`);
+    dfErrors++;
+  }
+  if (/\bgo\s+install\s+\S+@latest\b/i.test(txt)) {
+    fail('Dockerfile go install', `${rel}: unpinned go install @latest`);
+    dfErrors++;
+  }
+  if (!froms.includes('scratch') && !emSignMarkers.some((m) => txt.includes(m))) {
+    fail('Dockerfile CA gate', `${rel}: missing emSign ECC Root CA - G3 removal assertion`);
+    dfErrors++;
+  }
+}
+if (dfErrors === 0) {
+  pass('Dockerfile invariants', `${dockerfiles.length}/${dockerfiles.length} Dockerfiles digest-pinned and CA-gated`);
+}
+
+// 3. Verify docker-compose.yml PostgreSQL 18 pin and sole docker.sock holder
+const composeTxt = fs.readFileSync(path.join(rootDir, 'docker-compose.yml'), 'utf8');
+if (/image:\s*postgres:18\.6-trixie@sha256:[0-9a-f]{64}/.test(composeTxt)) {
+  pass('PostgreSQL 18 pin', 'postgres:18.6-trixie digest-pinned');
+} else {
+  fail('PostgreSQL 18 pin', 'docker-compose.yml is missing digest-pinned postgres:18.6-trixie');
+}
+const sockMatches = composeTxt.match(/\/var\/run\/docker\.sock:\/var\/run\/docker\.sock/g) || [];
+if (sockMatches.length === 1) {
+  pass('Docker socket isolation', 'Exactly 1 service (docker-broker) mounts /var/run/docker.sock');
+} else {
+  fail('Docker socket isolation', `Expected exactly 1 docker.sock mount, found ${sockMatches.length}`);
+}
+
+// 4. Verify VERSION sync & generated catalogs
+for (const [label, scriptArgs] of [
+  ['VERSION sync', ['scripts/bump-version.mjs', '--check']],
+  ['Attack catalog generator', ['scripts/gen-attack-catalog.mjs', '--check']],
+  ['Knowledge index generator', ['scripts/gen-knowledge-index.mjs', '--check']],
+]) {
+  try {
+    execFileSync(process.execPath, scriptArgs, { cwd: rootDir, stdio: 'pipe' });
+    pass(label, 'up to date');
+  } catch (err) {
+    fail(label, (err.stderr ? err.stderr.toString() : err.message).trim());
+  }
+}
+
+// 5. Verify required OSS governance documents exist
+const requiredDocs = [
+  'LICENSE',
+  'VERSION',
+  'SECURITY.md',
+  'CONTRIBUTING.md',
+  'GOVERNANCE.md',
+  'CODE_OF_CONDUCT.md',
+  'SUPPORT.md',
+  'CHANGELOG.md',
+  'ROADMAP.md',
+  'THIRD_PARTY_NOTICES.md',
+];
+const missingDocs = requiredDocs.filter((d) => !fs.existsSync(path.join(rootDir, d)));
+if (missingDocs.length === 0) {
+  pass('OSS governance files', `${requiredDocs.length}/${requiredDocs.length} present`);
+} else {
+  fail('OSS governance files', `Missing: ${missingDocs.join(', ')}`);
+}
+
+// 6. Verify all GitHub Actions references in .github/workflows/*.yml are pinned to 40-char SHAs
+const workflowsDir = path.join(rootDir, '.github', 'workflows');
+const unpinnedActions = [];
+let totalActionUses = 0;
+if (fs.existsSync(workflowsDir)) {
+  for (const ent of fs.readdirSync(workflowsDir, { withFileTypes: true })) {
+    if (!ent.isFile() || !/\.ya?ml$/i.test(ent.name)) continue;
+    const wfText = fs.readFileSync(path.join(workflowsDir, ent.name), 'utf8');
+    for (const line of wfText.split(/\r?\n/)) {
+      const m = /^\s*-?\s*uses:\s*([^\s#]+)/.exec(line);
+      if (!m) continue;
+      const ref = m[1];
+      if (ref.startsWith('./')) continue;
+      totalActionUses++;
+      if (!/@[0-9a-f]{40}$/i.test(ref)) {
+        unpinnedActions.push(`${ent.name}: ${ref}`);
+      }
+    }
+  }
+}
+if (unpinnedActions.length === 0) {
+  pass('GitHub Actions SHA pinning', `${totalActionUses}/${totalActionUses} uses references pinned to 40-char commit SHAs`);
+} else {
+  fail('GitHub Actions SHA pinning', unpinnedActions.join('; '));
+}
+
+console.log(`\nRelease audit summary: ${passed} passed, ${failures.length} failed.`);
+process.exit(failures.length > 0 ? 1 : 0);

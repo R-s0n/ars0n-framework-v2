@@ -39,6 +39,7 @@ jobs:
     outputs:
       matrix: ${{ steps.discover.outputs.matrix }}
       tag: ${{ steps.discover.outputs.tag }}
+      owner: ${{ steps.discover.outputs.owner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,9 +53,11 @@ jobs:
             TAG="${GITHUB_REF_NAME}"
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          OWNER=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
+          echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
 
           FILTER="${{ github.event.inputs.services }}"
-          MATRIX=$(node -e '
+          MATRIX=$(FILTER="$FILTER" node -e '
             const { execFileSync } = require("node:child_process");
             const cfg = JSON.parse(execFileSync("docker", ["compose", "config", "--format", "json"], { encoding: "utf8" }));
             const filter = (process.env.FILTER || "").split(",").map(s => s.trim()).filter(Boolean);
@@ -74,7 +77,7 @@ jobs:
               });
             }
             console.log(JSON.stringify({ include: items }));
-          ' FILTER="$FILTER")
+          ')
           echo "matrix=${MATRIX}" >> "$GITHUB_OUTPUT"
 
   build-and-push:
@@ -92,13 +95,13 @@ jobs:
           persist-credentials: false
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -106,7 +109,7 @@ jobs:
 
       - name: Build and push multi-arch image
         id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
@@ -117,19 +120,19 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
           tags: |
-            ghcr.io/${{ github.repository_owner }}/ars0n-framework-v2-${{ matrix.image_name }}:${{ needs.plan.outputs.tag }}
-            ghcr.io/${{ github.repository_owner }}/ars0n-framework-v2-${{ matrix.image_name }}:latest
+            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-${{ matrix.image_name }}:${{ needs.plan.outputs.tag }}
+            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-${{ matrix.image_name }}:latest
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.licenses=GPL-3.0-only
             org.opencontainers.image.version=${{ needs.plan.outputs.tag }}
 
       - name: Install Cosign for keyless signing
-        uses: sigstore/cosign-installer@v3
+        uses: sigstore/cosign-installer@f713795cb21599bc4e5c4b58cbad1da852d7eeb9 # v3
 
       - name: Sign published image digest with keyless Cosign
         env:
-          IMAGE: ghcr.io/${{ github.repository_owner }}/ars0n-framework-v2-${{ matrix.image_name }}
+          IMAGE: ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-${{ matrix.image_name }}
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           cosign sign --yes "${IMAGE}@${DIGEST}"

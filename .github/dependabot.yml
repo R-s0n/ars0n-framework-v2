@@ -1,17 +1,20 @@
 # Dependabot version updates. Policy and the pre-merge checklist: scripts/supply-chain/README.md.
+# - Monthly grouped version updates keep solo-maintainer review volume sustainable;
+#   security updates remain immediate and bypass the 14-day cooldown.
 # - cooldown: a release must be 14 days old (30 for a semver-major) before Dependabot proposes it.
-#   Security updates ignore cooldown, so run the checker on those PRs before merging.
-# - "/docker/*" matches ONE path segment (every docker/<tool> directory, not docker/<tool>/pin); deeper
-#   module dirs are listed explicitly. Directories without that ecosystem's manifest are skipped.
-# - Not covered here (pin and refresh by hand each release): go install @versions, git clone SHAs,
-#   curl/ADD downloads, inline pip/npm -g installs, base-image digest refreshes on the same tag,
-#   docker/x8 and docker/smugglex Cargo.lock (no Cargo.toml, which
-#   Dependabot needs), and CeWL's Gemfile.lock (upstream's file at the pinned SHA, not in this repo).
 version: 2
 updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule: { interval: "monthly", day: "monday", time: "06:00" }
+    open-pull-requests-limit: 3
+    groups:
+      actions-updates:
+        patterns: ["*"]
+
   - package-ecosystem: "npm"
     directories: ["/client", "/docker/*"]
-    schedule: { interval: "weekly", day: "monday", time: "06:00" }
+    schedule: { interval: "monthly", day: "monday", time: "06:00" }
     cooldown: { default-days: 14, semver-major-days: 30 }
     open-pull-requests-limit: 5
     groups:
@@ -25,7 +28,7 @@ updates:
 
   - package-ecosystem: "gomod"
     directories: ["/server", "/docker/*", "/docker/*/pin", "/docker/waybackurls/archivefetch"]
-    schedule: { interval: "weekly", day: "monday", time: "06:00" }
+    schedule: { interval: "monthly", day: "monday", time: "06:00" }
     cooldown: { default-days: 14, semver-major-days: 30 }
     open-pull-requests-limit: 5
     groups:
@@ -39,12 +42,10 @@ updates:
 
   - package-ecosystem: "pip"
     directories: ["/docker/*"]
-    # Wordlists are .txt files that are not requirements. requirements.in files are resolver inputs
-    # for our hash locks; if Dependabot sees one it switches to pip-compile and rewrites the lock.
     exclude-paths: ["**/wordlists/**", "**/rs0nfuzz.txt", "**/requirements.in"]
-    schedule: { interval: "weekly", day: "monday", time: "06:00" }
+    schedule: { interval: "monthly", day: "monday", time: "06:00" }
     cooldown: { default-days: 14, semver-major-days: 30 }
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 8
     groups:
       pip-minor-patch:
         applies-to: version-updates
@@ -56,27 +57,23 @@ updates:
 
   - package-ecosystem: "docker"
     directories: ["/client", "/nginx", "/server", "/docker/*"]
-    schedule: { interval: "weekly", day: "monday", time: "06:00" }
+    schedule: { interval: "monthly", day: "monday", time: "06:00" }
     cooldown: { default-days: 14 }
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 8
     groups:
-      # One PR per base image across every Dockerfile that uses it.
       base-images:
         group-by: dependency-name
     ignore:
-      # Odd Node majors are not LTS.
       - dependency-name: "*node"
         update-types: ["version-update:semver-major"]
-      # A Python minor bump invalidates the cpXY wheels in the hash-locked requirements.
       - dependency-name: "*python"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
-      # A PostgreSQL major needs a pg_dump/pg_upgrade of the data volume.
       - dependency-name: "*postgres"
         update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "docker-compose"
     directory: "/"
-    schedule: { interval: "weekly", day: "monday", time: "06:00" }
+    schedule: { interval: "monthly", day: "monday", time: "06:00" }
     cooldown: { default-days: 14 }
     open-pull-requests-limit: 2
     ignore:

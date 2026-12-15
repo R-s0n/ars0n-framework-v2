@@ -1,0 +1,80 @@
+name: Release Artifacts
+
+# Triggered on version tags (v*). Verifies VERSION sync and supply-chain audit,
+# builds clean source archives (git archive), packages the Chrome Extension ZIP,
+# generates SHA256SUMS.txt, and publishes the GitHub Release.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    name: Build & Publish Release Artifacts
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      - name: Verify tag matches VERSION and pass release audit
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          EXPECTED="v$(tr -d '[:space:]' < VERSION)"
+          if [ "$TAG" != "$EXPECTED" ]; then
+            echo "ERROR: Git tag $TAG does not match VERSION ($EXPECTED)" >&2
+            exit 1
+          fi
+          node scripts/supply-chain/release-audit.mjs
+
+      - name: Build clean source archives and Chrome Extension ZIP
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          mkdir -p dist
+          git archive --format=zip --prefix="ars0n-framework-v2-${TAG}/" HEAD -o "dist/ars0n-framework-v2-${TAG}.zip"
+          git archive --format=tar.gz --prefix="ars0n-framework-v2-${TAG}/" HEAD -o "dist/ars0n-framework-v2-${TAG}.tar.gz"
+          node scripts/package-extension.mjs
+          (cd dist && sha256sum ars0n-framework-v2-*.zip ars0n-framework-v2-*.tar.gz ars0n-manual-crawl-extension-*.zip > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Attest release artifact provenance
+        uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45 # v2
+        with:
+          subject-path: |
+            dist/ars0n-framework-v2-*.zip
+            dist/ars0n-framework-v2-*.tar.gz
+            dist/ars0n-manual-crawl-extension-*.zip
+            dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          PRERELEASE_FLAG=""
+          if echo "$TAG" | grep -Eq '-(rc|alpha|beta)'; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          gh release create "$TAG" \
+            dist/ars0n-framework-v2-${TAG}.zip \
+            dist/ars0n-framework-v2-${TAG}.tar.gz \
+            dist/ars0n-manual-crawl-extension-*.zip \
+            dist/SHA256SUMS.txt \
+            --title "Ars0n Framework ${TAG}" \
+            --generate-notes \
+            ${PRERELEASE_FLAG}

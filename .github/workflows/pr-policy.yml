@@ -1,0 +1,44 @@
+name: Year 1 External PR Policy
+
+# Transparent Year 1 solo-maintainer policy (see GOVERNANCE.md and CONTRIBUTING.md).
+# Uses pull_request_target with ZERO code checkout and zero external actions so
+# untrusted fork code never runs. Maintainer PRs (R-s0n) and automated Dependabot
+# PRs are never closed.
+
+on:
+  pull_request_target:
+    types: [opened]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  check-author:
+    name: Enforce Year 1 Solo-Maintainer PR Policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: >-
+      github.event.pull_request.user.login != 'R-s0n' &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      github.event.pull_request.user.login != 'github-actions[bot]'
+    steps:
+      - name: Comment and politely close external PR during Stage 0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh pr comment "$PR_NUMBER" --repo "$REPO" --body-file - <<'EOF'
+          Thank you for taking the time to contribute to **Ars0n Framework v2**!
+
+          During **Year 1 (Stage 0)** of the v2.0 release cycle, direct external pull requests are paused while the maintainer stabilizes the v2.0 architecture, container isolation, and supply-chain verification gates. To keep the review queue honest instead of leaving your PR sitting stale, this pull request is being closed automatically.
+
+          Here is how you can still share your work right now:
+          - **Discuss or propose the change:** Open a thread in [GitHub Discussions](https://github.com/R-s0n/ars0n-framework-v2/discussions) or file a structured [Bug Report / Tool Update Issue](https://github.com/R-s0n/ars0n-framework-v2/issues/new/choose).
+          - **Maintain a fork freely:** Ars0n Framework v2 is pure **GPL-3.0** with no CLA, so you are always free to fork and run your changes.
+          - **Year 2 Community PRs:** See [GOVERNANCE.md](https://github.com/R-s0n/ars0n-framework-v2/blob/main/GOVERNANCE.md) for our objective roadmap to opening community PRs under GPL-3.0 + DCO.
+
+          Thanks again for supporting the project!
+          EOF
+          gh pr close "$PR_NUMBER" --repo "$REPO"
