@@ -7,21 +7,12 @@
 # the line is deleted here and the grep fails the build if it is still present. graphw00f needs only
 # requests, installed from the hash-locked requirements.txt. Never `pip install graphw00f`: that PyPI
 # name is a placeholder, not this tool.
-FROM python:3.11.17-slim-trixie@sha256:0dd364ba7e10242f07755449e3a3d0e35f9efd987952737b90def6709ab0c5ce
+ARG ARS0N_BASE_PYTHON311=ars0n-base-python311:v2
+FROM ${ARS0N_BASE_PYTHON311}
 
 # The base digest predates DSA-6572-1 (ca-certificates 20250419+deb13u1, which drops the compromised
 # emSign ECC Root CA - G3 and Comodo AAA roots) and DSA-6549-1 (liblzma5). The upgrade brings both in
 # from the signed trixie-security repository, and the checks fail the build if a stale mirror did not.
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
-    && apt-get install -y --no-install-recommends git ca-certificates \
-    && rm -rf /var/lib/apt/lists/* \
-    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)" ge 20250419+deb13u1 \
-    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' liblzma5)" ge 5.8.1-1+deb13u2 \
-    && test ! -e /usr/share/ca-certificates/mozilla/emSign_ECC_Root_CA_-_G3.crt \
-    && test ! -e /usr/share/ca-certificates/mozilla/Comodo_AAA_Services_root.crt \
-    && ! ls /etc/ssl/certs | grep -q 'emSign_ECC_Root_CA_-_G3' \
-    && test -s /etc/ssl/certs/ca-certificates.crt \
-    && ! grep -qF 'MIICTjCCAdOgAwIBAgIKPPYHqWhwDtqLhDAKBggqhkjOPQQDAzBrMQswCQYDVQQG' /etc/ssl/certs/ca-certificates.crt
 
 COPY pip-bootstrap.txt requirements.txt /opt/pylock/
 RUN python -m pip install --no-cache-dir --no-deps --require-hashes --only-binary=:all: -r /opt/pylock/pip-bootstrap.txt \

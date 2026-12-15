@@ -53,6 +53,8 @@ services:
     image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-linkfinder:${ARS0N_IMAGE_TAG:-latest}
   waybackurls:
     image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-waybackurls:${ARS0N_IMAGE_TAG:-latest}
+  gau:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-gau:${ARS0N_IMAGE_TAG:-latest}
   arjun:
     image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-arjun:${ARS0N_IMAGE_TAG:-latest}
   x8:

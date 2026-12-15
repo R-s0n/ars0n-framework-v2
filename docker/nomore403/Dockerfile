@@ -3,6 +3,7 @@
 # binary WITHOUT those files, and the tool then runs, finds nothing, and exits 0. So the repository is
 # cloned and kept, and the working directory is set to it.
 # Go 1.26.9 on Debian trixie, pinned by multi-arch index digest (linux/amd64 + linux/arm64).
+ARG ARS0N_BASE_DEBIAN=ars0n-base-debian:v2
 FROM golang:1.26.10-trixie@sha256:fd9a91f0ece5664556f4851d06dce5e5b505a71166dffd385a03ba9d200b6983 AS build
 # GOTOOLCHAIN=local fails the build instead of downloading a different Go toolchain; -mod=readonly and
 # the public proxy keep module resolution to what go.sum and the checksum database already pin.
@@ -20,6 +21,7 @@ WORKDIR /src
 # x/text v0.42.0, and "go 1.26.0" so no toolchain download is ever needed.
 COPY pin/go.mod pin/go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
     for i in 1 2 3 4 5; do GODEBUG=http2client=0 go mod download && break; [ "$i" = 5 ] && exit 1; echo "retry $i: transient Go module proxy error"; sleep $((i * 5)); done \
     && go mod verify \
     && go build -trimpath -o /out/nomore403 . \
@@ -27,17 +29,15 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 # Debian 13 (trixie) slim, pinned by multi-arch index digest. Take the signed security updates and fail
 # the build if the trust store still holds a root of the 2026-10 eMudhra/emSign compromise.
-FROM debian:trixie-20261005-slim@sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f
+FROM ${ARS0N_BASE_DEBIAN}
 # curl is a RUNTIME DEPENDENCY, not a convenience. The http-versions and http-parser techniques shell
 # out to the curl BINARY because Go's net/http will not emit the malformed request lines they need.
 # Without it nomore403 prints "Skipping HTTP versions technique: curl not found in PATH" and carries
 # on, so two of its twenty-three techniques quietly never run and the report still reads as complete.
-RUN apt-get update && apt-get upgrade -y \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/* \
-    && curl --version > /dev/null \
-    && test -s /etc/ssl/certs/ca-certificates.crt && ! grep -qF 'MIICTjCCAdOgAwIBAgIKPPYHqWhwDtqLhDAKBggqhkjOPQQDAzBrMQswCQYDVQQG' /etc/ssl/certs/ca-certificates.crt \
-    && ! ls /usr/share/ca-certificates/mozilla | grep -qiE 'AAA_Certificate|emSign_(ECC_)?Root_(CA|TLS|CS)_.*G3'
+    && curl --version > /dev/null
 COPY --from=build /out/nomore403 /usr/local/bin/nomore403
 COPY --from=build /src /opt/nomore403
 WORKDIR /opt/nomore403

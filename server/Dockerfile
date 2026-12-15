@@ -1,5 +1,6 @@
 # Build stage: compiles the server and nothing from it ships except the binary.
 # Pinned by multi-arch index digest (linux/amd64 + linux/arm64, go1.26.9, published 2026-10-08).
+ARG ARS0N_BASE_ALPINE=ars0n-base-alpine:v2
 FROM golang:1.26.10-alpine3.24@sha256:87c65a688975c0b1d4585d204874c45ca78354670e3a5f11368c5a492303d696 AS build
 
 # GOTOOLCHAIN=local: never download a different Go toolchain at build time (go.mod needs go 1.26.0,
@@ -12,26 +13,27 @@ WORKDIR /src
 
 COPY go.mod go.sum ./
 # go mod download over the module proxy, retried around transient proxy errors
-RUN for i in 1 2 3 4 5; do go mod download && break; [ "$i" = 5 ] && exit 1; echo "retry $i: transient Go proxy error"; sleep $((i * 5)); done \
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    for i in 1 2 3 4 5; do go mod download && break; [ "$i" = 5 ] && exit 1; echo "retry $i: transient Go proxy error"; sleep $((i * 5)); done \
  && go mod verify
 
 COPY . .
 
-RUN go build -o /out/main . \
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go build -o /out/main . \
  && go build -o /out/docker-shim ./cmd/docker-shim
 
 # Runtime stage. This container has NO /var/run/docker.sock mount and NO raw docker-cli.
 # All container scan executions are forwarded through /usr/local/bin/docker (the broker client shim)
 # to the isolated docker-broker service over control-net, which enforces strict allowlist policy.
 # Pinned by multi-arch index digest (linux/amd64 + linux/arm64, published 2026-09-17).
-FROM alpine:3.24.2@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
+FROM ${ARS0N_BASE_ALPINE}
 
 # apk upgrade pulls the current signed Alpine security fixes (ca-certificates 20261020+ drops the
 # compromised emSign roots, plus musl/openssl/zlib). The build fails if the bundle Go reads is
 # missing or empty, or still contains emSign ECC Root CA - G3.
-RUN for i in 1 2 3 4 5; do apk upgrade --no-cache && apk add --no-cache ca-certificates && break; [ "$i" = 5 ] && exit 1; echo "retry $i: transient apk error"; sleep $((i * 5)); done \
- && test -s /etc/ssl/certs/ca-certificates.crt \
- && ! grep -qF 'MIICTjCCAdOgAwIBAgIKPPYHqWhwDtqLhDAKBggqhkjOPQQDAzBrMQswCQYDVQQG' /etc/ssl/certs/ca-certificates.crt
 
 WORKDIR /app
 

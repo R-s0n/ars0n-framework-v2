@@ -15,7 +15,8 @@ This guide covers running local test suites, regenerating code artifacts, bumpin
 | `docker/mcp-server/` | Node.js 24 MCP server (161 tools, Streamable HTTP `/mcp`, OAuth 2.1, legacy `/sse`, 20 agent roles). |
 | `docker/session-keeper/` | Node.js + Puppeteer durable headless Chromium session keeper + SSRF-safe CONNECT proxy. |
 | `docker/waf-probe/` | Python WAF & rate-limit behavioral probe. |
-| `docker/<tool>/` | 49 isolated open-source security scanner Dockerfiles. |
+| `docker/_bases/` | 5 shared internal base images (`alpine`, `debian`, `chromium`, `node-chromium`, `python311`) deduplicating Chromium, Python, Alpine, and Debian layers across tools. |
+| `docker/<tool>/` | 50 isolated open-source security scanner Dockerfiles (including native multi-arch `gau`). |
 | `extension/` | Manifest V3 Chrome extension for manual crawling and auth flow recording. |
 | `scripts/` | Build/release/audit helpers (`doctor.mjs`, `bump-version.mjs`, `package-extension.mjs`, `gen-*.mjs`, `supply-chain/`). |
 | `caddy/` & `nginx/` | Production TLS edge config (`caddy/Caddyfile`) and local dev proxy (`nginx/nginx.conf`). |
@@ -139,7 +140,7 @@ node scripts/supply-chain/release-audit.mjs
 
 Verifies:
 - SHA-256 integrity of `scripts/supply-chain/sccheck.mjs` and `pyhash.mjs`
-- All 56 Dockerfiles pin base images by `@sha256:` digest, forbid `curl | sh`, forbid `go install ...@latest`, and verify removal of `emSign ECC Root CA - G3`
+- All 62 Dockerfiles (including the 5 shared internal bases under `docker/_bases/`) pin external base images by `@sha256:` digest, forbid `curl | sh`, forbid `go install ...@latest`, and verify removal of `emSign ECC Root CA - G3`
 - PostgreSQL 18.6 (`postgres:18.6-trixie`) digest pin is intact
 - Only `docker-broker` mounts `/var/run/docker.sock`
 - `VERSION` sync, attack catalog, and knowledge index are up to date

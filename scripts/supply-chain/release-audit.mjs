@@ -60,6 +60,13 @@ const emSignMarkers = [
   '86a1ecba089c4a8d3bbe2734c612ba341d813e043cf9e8a862cd5c57a36bbe6b',
   'emSign_ECC_Root_CA_-_G3',
 ];
+const internalBases = {
+  '${ARS0N_BASE_ALPINE}': { arg: 'ARS0N_BASE_ALPINE', def: 'ars0n-base-alpine:v2', file: 'docker/_bases/alpine/Dockerfile' },
+  '${ARS0N_BASE_DEBIAN}': { arg: 'ARS0N_BASE_DEBIAN', def: 'ars0n-base-debian:v2', file: 'docker/_bases/debian/Dockerfile' },
+  '${ARS0N_BASE_CHROMIUM}': { arg: 'ARS0N_BASE_CHROMIUM', def: 'ars0n-base-chromium:v2', file: 'docker/_bases/chromium/Dockerfile' },
+  '${ARS0N_BASE_NODE_CHROMIUM}': { arg: 'ARS0N_BASE_NODE_CHROMIUM', def: 'ars0n-base-node-chromium:v2', file: 'docker/_bases/node-chromium/Dockerfile' },
+  '${ARS0N_BASE_PYTHON311}': { arg: 'ARS0N_BASE_PYTHON311', def: 'ars0n-base-python311:v2', file: 'docker/_bases/python311/Dockerfile' },
+};
 const dockerfiles = [];
 function walkDockerfiles(dir) {
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -72,16 +79,36 @@ function walkDockerfiles(dir) {
 walkDockerfiles(rootDir);
 
 let dfErrors = 0;
+for (const [ref, spec] of Object.entries(internalBases)) {
+  if (!fs.existsSync(path.join(rootDir, spec.file))) {
+    fail('Internal base Dockerfile', `Missing ${spec.file} required for ${ref}`);
+    dfErrors++;
+  }
+}
 for (const file of dockerfiles) {
   const rel = path.relative(rootDir, file).replace(/\\/g, '/');
+  const isBaseDf = rel.startsWith('docker/_bases/');
   const txt = fs.readFileSync(file, 'utf8');
   const froms = [];
+  let lastFromUsesAuditedBase = false;
   for (const line of txt.split(/\r?\n/)) {
     const m = /^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)/i.exec(line);
     if (!m) continue;
     const img = m[1];
     froms.push(img);
+    lastFromUsesAuditedBase = false;
     if (img === 'scratch') continue;
+    if (!isBaseDf && internalBases[img]) {
+      const spec = internalBases[img];
+      const argRe = new RegExp(`^\\s*ARG\\s+${spec.arg}=${spec.def.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'm');
+      if (!argRe.test(txt)) {
+        fail('Dockerfile internal base ARG', `${rel}: FROM ${img} requires ARG ${spec.arg}=${spec.def}`);
+        dfErrors++;
+      } else {
+        lastFromUsesAuditedBase = true;
+      }
+      continue;
+    }
     if (!img.includes('@sha256:')) {
       fail('Dockerfile pin', `${rel}: unpinned FROM ${img}`);
       dfErrors++;
@@ -103,13 +130,13 @@ for (const file of dockerfiles) {
     fail('Dockerfile go install', `${rel}: unpinned go install @latest`);
     dfErrors++;
   }
-  if (!froms.includes('scratch') && !emSignMarkers.some((m) => txt.includes(m))) {
+  if (!froms.includes('scratch') && !lastFromUsesAuditedBase && !emSignMarkers.some((m) => txt.includes(m))) {
     fail('Dockerfile CA gate', `${rel}: missing emSign ECC Root CA - G3 removal assertion`);
     dfErrors++;
   }
 }
 if (dfErrors === 0) {
-  pass('Dockerfile invariants', `${dockerfiles.length}/${dockerfiles.length} Dockerfiles digest-pinned and CA-gated`);
+  pass('Dockerfile invariants', `${dockerfiles.length}/${dockerfiles.length} Dockerfiles digest-pinned and CA-gated (incl. 5 shared bases)`);
 }
 
 // 3. Verify docker-compose.yml PostgreSQL 18 pin and sole docker.sock holder
