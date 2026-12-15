@@ -165,7 +165,13 @@ type keeperStatusFile struct {
 	LastLoginAttemptAt string `json:"last_login_attempt_at"`
 }
 
-func keeperSubdir(sub string) string { return filepath.Join(keeperIPCRoot, sub) }
+func keeperSubdir(sub string) string {
+	root := strings.TrimSpace(os.Getenv("ARS0N_KEEPER_IPC_ROOT"))
+	if root == "" {
+		root = keeperIPCRoot
+	}
+	return filepath.Join(root, sub)
+}
 
 // ensureKeeperDirs makes the IPC tree. Best-effort: a keeper with no container yet still has its row.
 func ensureKeeperDirs() error {

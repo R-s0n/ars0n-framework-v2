@@ -80,9 +80,13 @@ type NoFollowClient struct {
 // set it to http.ErrUseLastResponse, and never following is exactly what NoFollowClient does.
 func NewNoFollowClient(c *http.Client) *NoFollowClient {
 	if c == nil {
-		return &NoFollowClient{}
+		return &NoFollowClient{transport: WrapTransportWithEgressGuard(nil)}
 	}
-	return &NoFollowClient{transport: c.Transport, timeout: c.Timeout, jar: c.Jar}
+	return &NoFollowClient{
+		transport: WrapTransportWithEgressGuard(c.Transport),
+		timeout:   c.Timeout,
+		jar:       c.Jar,
+	}
 }
 
 // Timeout reports the per-request budget, for callers that annotate a result with it.

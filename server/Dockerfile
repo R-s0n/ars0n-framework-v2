@@ -17,27 +17,27 @@ RUN for i in 1 2 3 4 5; do go mod download && break; [ "$i" = 5 ] && exit 1; ech
 
 COPY . .
 
-RUN go build -o /out/main .
+RUN go build -o /out/main . \
+ && go build -o /out/docker-shim ./cmd/docker-shim
 
-# Runtime stage. This container mounts the host's /var/run/docker.sock, so it carries only what it
-# runs: the server binary and the docker CLI (every scan is a `docker exec/run/cp` against the host
-# daemon). No Go toolchain, compiler, git or docker engine.
+# Runtime stage. This container has NO /var/run/docker.sock mount and NO raw docker-cli.
+# All container scan executions are forwarded through /usr/local/bin/docker (the broker client shim)
+# to the isolated docker-broker service over control-net, which enforces strict allowlist policy.
 # Pinned by multi-arch index digest (linux/amd64 + linux/arm64, published 2026-09-17).
 FROM alpine:3.24.2@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
 
 # apk upgrade pulls the current signed Alpine security fixes (ca-certificates 20261020+ drops the
-# compromised emSign roots, plus musl/openssl/zlib). docker-cli is the client only. The build fails
-# if the bundle Go reads is missing or empty, or still contains emSign ECC Root CA - G3 (matched by
-# that certificate's first base64 line; Alpine's bundle has no label comments to grep for, so
-# grepping the CA name could never fail). Retried around mirror hiccups.
-RUN for i in 1 2 3 4 5; do apk upgrade --no-cache && apk add --no-cache docker-cli && break; [ "$i" = 5 ] && exit 1; echo "retry $i: transient apk error"; sleep $((i * 5)); done \
+# compromised emSign roots, plus musl/openssl/zlib). The build fails if the bundle Go reads is
+# missing or empty, or still contains emSign ECC Root CA - G3.
+RUN for i in 1 2 3 4 5; do apk upgrade --no-cache && apk add --no-cache ca-certificates && break; [ "$i" = 5 ] && exit 1; echo "retry $i: transient apk error"; sleep $((i * 5)); done \
  && test -s /etc/ssl/certs/ca-certificates.crt \
- && ! grep -qF 'MIICTjCCAdOgAwIBAgIKPPYHqWhwDtqLhDAKBggqhkjOPQQDAzBrMQswCQYDVQQG' /etc/ssl/certs/ca-certificates.crt \
- && docker --version
+ && ! grep -qF 'MIICTjCCAdOgAwIBAgIKPPYHqWhwDtqLhDAKBggqhkjOPQQDAzBrMQswCQYDVQQG' /etc/ssl/certs/ca-certificates.crt
 
 WORKDIR /app
 
 COPY --from=build /out/main /app/main
+COPY --from=build /out/docker-shim /usr/local/bin/docker
+RUN chmod 0755 /usr/local/bin/docker && docker --version
 
 RUN mkdir -p /app/temp && chmod -R 777 /app/temp
 

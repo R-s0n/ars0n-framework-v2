@@ -1,0 +1,59 @@
+# Production TLS edge proxy for Ars0n Framework v2.
+# Requires ARS0N_DOMAIN environment variable (e.g. ars0n.example.com).
+# Caddy automatically provisions and renews Let's Encrypt TLS 1.2+/1.3 certificates.
+
+{$ARS0N_DOMAIN} {
+    encode gzip zstd
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+        Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+        -Server
+    }
+
+    # Explicit 2048MB body cap ONLY for admin .rs0n database bundle import endpoints.
+    @bundle_import path /api/api/database-import /api/api/database-import-base64
+    handle @bundle_import {
+        request_body {
+            max_size 2048MB
+        }
+        uri strip_prefix /api
+        reverse_proxy api:8443 {
+            header_up X-Forwarded-Proto {scheme}
+            header_up X-Forwarded-Host {host}
+        }
+    }
+
+    # All other API endpoints: strict 10MB body cap.
+    handle_path /api/* {
+        request_body {
+            max_size 10MB
+        }
+        reverse_proxy api:8443 {
+            header_up X-Forwarded-Proto {scheme}
+            header_up X-Forwarded-Host {host}
+        }
+    }
+
+    # Remote MCP Streamable HTTP + OAuth 2.1 metadata/authorization endpoints.
+    @mcp_routes path /mcp /mcp/* /sse /messages /.well-known/oauth-protected-resource* /.well-known/oauth-authorization-server* /oauth/*
+    handle @mcp_routes {
+        request_body {
+            max_size 10MB
+        }
+        reverse_proxy mcp-server:3001 {
+            flush_interval -1
+            header_up X-Forwarded-Proto {scheme}
+            header_up X-Forwarded-Host {host}
+        }
+    }
+
+    # Built React SPA served by non-root nginx client container.
+    handle {
+        reverse_proxy client:3000
+    }
+}

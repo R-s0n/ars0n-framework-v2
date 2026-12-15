@@ -165,6 +165,9 @@ func ValidatePublicModeSecurityPosture(databaseURL string) error {
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("DB_PASSWORD")), "postgres") {
 		return errors.New("ARS0N_PUBLIC_MODE=true refuses default DB_PASSWORD=postgres; set a strong random database password")
 	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("ARS0N_BROKER_TOKEN")), "ars0n-local-dev-broker-token-change-in-prod") {
+		return errors.New("ARS0N_PUBLIC_MODE=true refuses default ARS0N_BROKER_TOKEN; set a strong random broker token")
+	}
 	if u, err := url.Parse(strings.TrimSpace(databaseURL)); err == nil && u.User != nil {
 		if pass, hasPass := u.User.Password(); hasPass && (pass == "" || pass == "postgres") {
 			return errors.New("ARS0N_PUBLIC_MODE=true refuses default or empty password in DATABASE_URL")

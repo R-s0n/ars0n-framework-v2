@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -24,6 +25,9 @@ func ProcessApiRequest(
 	parameters []interface{},
 	manualInputValues map[string]interface{},
 ) error {
+	if IsPublicMode() && strings.ToLower(strings.TrimSpace(os.Getenv("ARS0N_ENABLE_LOCAL_BURP"))) != "true" {
+		return fmt.Errorf("local Burp proxy bridge is disabled when ARS0N_PUBLIC_MODE=true unless ARS0N_ENABLE_LOCAL_BURP=true")
+	}
 	if proxyIP == "127.0.0.1" || proxyIP == "localhost" || proxyIP == "::1" {
 		proxyIP = "host.docker.internal"
 		log.Printf("[INFO] Detected localhost proxy IP, using host.docker.internal to access host machine")
@@ -36,14 +40,14 @@ func ProcessApiRequest(
 
 	client := &http.Client{
 		Timeout: 30 * time.Second,
-		Transport: &http.Transport{
+		Transport: WrapTransportWithEgressGuard(&http.Transport{
 			Proxy: http.ProxyURL(proxyURL),
 			TLSClientConfig: &tls.Config{
 				InsecureSkipVerify: true,
 			},
 			MaxIdleConns:        100,
 			MaxIdleConnsPerHost: 100,
-		},
+		}),
 	}
 
 	fullPath := path
