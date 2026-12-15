@@ -33,10 +33,9 @@ import (
 const ctlCompanyDefaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
 	"(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
-// ctlCompanyDefaultTLDMax is the runner's hardcoded ceiling on the length of the last label. Six,
-// which was MEASURED deleting .technology, .versicherung, .cancerresearch and .travelersinsurance
-// while keeping .io and .museum.
-const ctlCompanyDefaultTLDMax = 6
+// ctlCompanyDefaultTLDMax allows modern long gTLDs (such as .technology, .insurance, .security)
+// while still rejecting non-TLD garbage.
+const ctlCompanyDefaultTLDMax = 24
 
 // ctlCompanyPlan is everything the crt.sh runner reads, resolved once.
 type ctlCompanyPlan struct {
@@ -71,8 +70,8 @@ func ctlCompanyPlanFor(companyName string, settings map[string]any) ctlCompanyPl
 	plan := ctlCompanyPlan{
 		Timeout:                60 * time.Second,
 		UserAgent:              ctlCompanyDefaultUserAgent,
-		SendAcceptEncoding:     true,
-		DropNamesContainingInc: true,
+		SendAcceptEncoding:     false,
+		DropNamesContainingInc: false,
 		MaxTLDLength:           ctlCompanyDefaultTLDMax,
 	}
 
@@ -96,10 +95,10 @@ func ctlCompanyPlanFor(companyName string, settings map[string]any) ctlCompanyPl
 	plan.Retries = companyIntSetting(settings, "retries", 0)
 	plan.RetryBackoff = companySecondsSetting(settings, "retryBackoffSeconds", 0)
 	plan.UserAgent = companyStringSetting(settings, "userAgent", plan.UserAgent)
-	plan.SendAcceptEncoding = companyBoolSetting(settings, "sendExplicitAcceptEncoding", true)
+	plan.SendAcceptEncoding = companyBoolSetting(settings, "sendExplicitAcceptEncoding", false)
 
 	plan.IncludeSanNames = companyBoolSetting(settings, "includeSanNames", false)
-	plan.DropNamesContainingInc = companyBoolSetting(settings, "dropNamesContainingInc", true)
+	plan.DropNamesContainingInc = companyBoolSetting(settings, "dropNamesContainingInc", false)
 	plan.MaxTLDLength = companyIntSetting(settings, "maxTldLength", ctlCompanyDefaultTLDMax)
 	plan.RestrictToTLDs = companyListSetting(settings, "restrictToCompanyTlds", nil)
 	plan.MaxResults = companyIntSetting(settings, "maxResults", 0)

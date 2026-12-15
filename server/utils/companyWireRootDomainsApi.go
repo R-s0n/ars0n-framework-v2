@@ -408,11 +408,11 @@ func shodanCompanyPlanFor(companyName string, settings map[string]any) shodanCom
 		Queries:                queries,
 		MaxPages:               companyIntSetting(settings, "maxPages", 1),
 		Delay:                  companySecondsSetting(settings, "perQueryDelaySeconds", time.Second),
-		Timeout:                companySecondsSetting(settings, "requestTimeoutSeconds", 0),
+		Timeout:                companySecondsSetting(settings, "requestTimeoutSeconds", 60*time.Second),
 		Retries:                companyIntSetting(settings, "retries", 0),
-		FailWhenAllQueriesFail: companyBoolSetting(settings, "failWhenAllQueriesFail", false),
-		TreatRateLimitAsError:  companyBoolSetting(settings, "treatRateLimitAsError", false),
-		PublicSuffixAware:      companyBoolSetting(settings, "publicSuffixAwareRootDomain", false),
+		FailWhenAllQueriesFail: companyBoolSetting(settings, "failWhenAllQueriesFail", true),
+		TreatRateLimitAsError:  companyBoolSetting(settings, "treatRateLimitAsError", true),
+		PublicSuffixAware:      companyBoolSetting(settings, "publicSuffixAwareRootDomain", true),
 		KeepFullHostnames:      companyBoolSetting(settings, "keepFullHostnames", false),
 		ExcludeHostingSuffixes: companyListSetting(settings, "excludeHostingSuffixes", nil),
 		SourceFields:           fieldSet,
@@ -420,13 +420,11 @@ func shodanCompanyPlanFor(companyName string, settings map[string]any) shodanCom
 	}
 }
 
-// shodanCompanyRequestURL builds one page's URL.
-//
-// Page 1 sends NO page parameter, which is what the runner has always done, so a default scan's
-// request is byte-identical. Pages 2 and up add &page=N, and each one is a separate billable query
-// credit against a monthly allowance.
+// shodanCompanyRequestURL builds one page's URL with proper percent-encoding on query and apiKey
+// so multi-word company names never send raw spaces on the HTTP request line.
 func shodanCompanyRequestURL(apiKey, query string, page int) string {
-	requestURL := fmt.Sprintf("https://api.shodan.io/shodan/host/search?key=%s&query=%s", apiKey, query)
+	requestURL := fmt.Sprintf("https://api.shodan.io/shodan/host/search?key=%s&query=%s",
+		url.QueryEscape(apiKey), url.QueryEscape(query))
 	if page > 1 {
 		requestURL += fmt.Sprintf("&page=%d", page)
 	}
@@ -500,7 +498,7 @@ func censysCompanyPlanFor(companyName string, settings map[string]any) censysCom
 		Retries:                  companyIntSetting(settings, "retries", 0),
 		RetryBackoff:             companySecondsSetting(settings, "retryBackoffSeconds", 0),
 		RateLimit:                companyFloatSetting(settings, "rateLimitPerSecond", 0),
-		NamesFieldPath:           companyStringSetting(settings, "namesFieldPath", "parsed.names"),
+		NamesFieldPath:           companyStringSetting(settings, "namesFieldPath", "both"),
 		IncludeSubjectCommonName: companyBoolSetting(settings, "includeSubjectCommonName", false),
 		ReduceToRegistrable:      companyBoolSetting(settings, "reduceToRegistrableDomain", false),
 		RestrictToScopeSuffixes:  companyListSetting(settings, "restrictToScopeSuffixes", nil),
@@ -522,8 +520,10 @@ func censysCompanyPlanFor(companyName string, settings map[string]any) censysCom
 // extraQueryTerms IS percent-encoded, because it is new and because a free-text clause with a space
 // in it would otherwise reproduce the very bug above on a value an operator just typed. The asymmetry
 // is deliberate and disappears when the company-name encoding is fixed.
+// censysCompanyRequestURL builds one page's URL with proper percent-encoding on CompanyName
+// so multi-word company names never send raw spaces on the HTTP request line.
 func censysCompanyRequestURL(plan censysCompanyPlan, cursor string) string {
-	query := fmt.Sprintf("%s:%%22%s%%22", plan.SearchField, plan.CompanyName)
+	query := fmt.Sprintf("%s:%%22%s%%22", plan.SearchField, url.QueryEscape(plan.CompanyName))
 	if terms := strings.TrimSpace(plan.ExtraQueryTerms); terms != "" {
 		query += "+and+" + url.QueryEscape(terms)
 	}

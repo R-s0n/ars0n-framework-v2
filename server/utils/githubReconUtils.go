@@ -200,19 +200,19 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 
 	var stdout, stderr bytes.Buffer
 
-	// The wall-clock deadline. 120 seconds unless a target says otherwise, and it is the ONLY deadline
-	// the framework imposes on this tool. Worth knowing when raising it: killing the local `docker
-	// exec` does NOT kill python inside the container, so a timed-out scan leaves the script running,
-	// still fetching files and still spending the rate limit of a token the framework thinks is idle.
+	// The wall-clock deadline (default 120s unless a target overrides it). NewTaggedDockerCommand
+	// tags the exec with ARS0N_SCAN_ID and kills the Python process inside the container if the
+	// deadline expires so timed-out scans cannot keep spending GitHub API rate limits.
 	scanCtx, cancel := context.WithTimeout(context.Background(), plan.ScanTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(scanCtx, argv[0], argv[1:]...)
+	cmd, stopWatch := NewTaggedDockerCommand(scanCtx, scanID, argv)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	redactedCommand := githubReconRedactToken(cmd.String(), apiKey)
 	log.Printf("[GITHUB-RECON] [DEBUG] Executing command: %s", redactedCommand)
 
 	err = cmd.Run()
+	stopWatch()
 	stdoutStr := stdout.String()
 	stderrStr := stderr.String()
 

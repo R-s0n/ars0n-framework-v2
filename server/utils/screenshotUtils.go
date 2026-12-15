@@ -246,7 +246,8 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 	for _, note := range settingNotes {
 		log.Printf("[INFO] Nuclei screenshot settings: %s", note)
 	}
-	cmd := exec.Command(argv[0], argv[1:]...)
+	runCtx, runCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(45*time.Minute))
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
 	log.Printf("[INFO] Prepared Nuclei command for scan ID %s: %s", scanID, cmd.String())
 
 	var stdout, stderr bytes.Buffer
@@ -260,6 +261,8 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 	log.Printf("[INFO] Executing Nuclei screenshot command for scan ID: %s", scanID)
 	log.Printf("[INFO] Nuclei screenshot scan started, streaming output...")
 	err = cmd.Run()
+	stopWatch()
+	runCancel()
 	if err != nil {
 		log.Printf("[ERROR] Nuclei command failed for scan ID %s: %v", scanID, err)
 		UpdateNucleiScreenshotScanStatus(

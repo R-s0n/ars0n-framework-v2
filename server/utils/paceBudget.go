@@ -523,13 +523,25 @@ func RequestIssuingScansRunning(scopeTargetID string) []string {
 		"triage_runs":                  "Triage",
 		"vector_reflection_runs":       "Reflection Probe",
 		"flow_detection_runs":          "Flow Detection",
+		// Wildcard & Company active request-issuing runners so pace budgets also respect them.
+		"httpx_scans":                  "HTTPX",
+		"metadata_scans":               "MetaData",
+		"company_metadata_scans":       "Company MetaData",
+		"nuclei_screenshots":           "Nuclei Screenshot",
+		"gospider_scans":               "GoSpider",
+		"subdomainizer_scans":          "Subdomainizer",
+		"cewl_scans":                   "CeWL",
+		"shuffledns_scans":             "ShuffleDNS",
+		"shufflednscustom_scans":       "ShuffleDNS Custom",
+		"ip_port_scans":                "IP/Port Scan",
+		"katana_company_scans":         "Katana Company",
 	}
 
 	var running []string
 	for table, label := range tables {
 		var n int
 		q := fmt.Sprintf(
-			`SELECT count(*) FROM %s WHERE scope_target_id = $1 AND status IN ('pending','running','cancelling')`, table)
+			`SELECT count(*) FROM %s WHERE scope_target_id = $1 AND status IN ('pending','running','processing','cancelling')`, table)
 		if err := dbPool.QueryRow(context.Background(), q, scopeTargetID).Scan(&n); err != nil {
 			continue // a table that does not exist yet is not a running scan
 		}

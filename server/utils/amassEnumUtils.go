@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
-	"os/exec"
 	"regexp"
 	"strings"
 	"time"
@@ -160,7 +159,8 @@ func ExecuteAmassEnumCompanyScan(scanID string, domains []string, scopeTargetID 
 			companyLogNotes("AMASS-ENUM-COMPANY", notes)
 			settingsRecorded = true
 		}
-		cmd := exec.Command(argv[0], argv[1:]...)
+		runCtx, runCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(30*time.Minute))
+		cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
 
 		commandsExecuted = append(commandsExecuted, cmd.String())
 		log.Printf("[AMASS-ENUM-COMPANY] [INFO] Executing command: %s", cmd.String())
@@ -170,6 +170,8 @@ func ExecuteAmassEnumCompanyScan(scanID string, domains []string, scopeTargetID 
 		cmd.Stderr = &stderr
 
 		err := cmd.Run()
+		stopWatch()
+		runCancel()
 		if err != nil {
 			// THE RUNNER FAILS OPEN AT THE DOMAIN LEVEL, and this is where it happens: the domain is
 			// skipped and the whole scan is still finalised as 'success' with whatever the other domains

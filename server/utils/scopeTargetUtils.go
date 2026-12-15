@@ -3,6 +3,7 @@ package utils
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"sort"
@@ -112,7 +113,7 @@ func ReadScopeTarget(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(results)
 }
 
-// DeleteScopeTarget deletes a scope target by ID
+// DeleteScopeTarget stops any active scans or auto-scan sessions for the target, then deletes it.
 func DeleteScopeTarget(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	id := vars["id"]
@@ -121,16 +122,64 @@ func DeleteScopeTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx := r.Context()
+
+	// 1. Cancel any registered in-process scans and kill their tagged container processes.
+	signalled := CancelAllScansForTarget(id)
+
+	// 2. Mark running auto-scans and vector/metadata scans cancelled so background loops stop cleanly
+	// before CASCADE removes the scope_targets row.
+	_, _ = dbPool.Exec(ctx, `UPDATE auto_scan_state SET is_cancelled = TRUE WHERE scope_target_id = $1`, id)
+	_, _ = dbPool.Exec(ctx, `UPDATE auto_scan_sessions SET status = 'cancelled', ended_at = NOW() WHERE scope_target_id = $1 AND status IN ('pending','running','paused')`, id)
+	_, _ = dbPool.Exec(ctx, `UPDATE metadata_scans SET cancel_requested = TRUE, status = 'cancelled' WHERE scope_target_id = $1 AND status IN ('pending','running')`, id)
+	_, _ = dbPool.Exec(ctx, `UPDATE vector_scans SET cancel_requested = TRUE WHERE scope_target_id = $1 AND status = 'running'`, id)
+
+	// 3. Best-effort kill of any active discovery scan containers tagged for this target.
+	killCtx, killCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	for _, kind := range discoveryScanKinds {
+		if kind.registryKey == "" {
+			continue
+		}
+		rows, qerr := dbPool.Query(killCtx,
+			fmt.Sprintf(`SELECT scan_id::text FROM %s WHERE scope_target_id = $1 AND status IN ('pending','running','processing')`, kind.table), id)
+		if qerr != nil {
+			continue
+		}
+		var activeIDs []string
+		for rows.Next() {
+			var sid string
+			if rows.Scan(&sid) == nil && sid != "" {
+				activeIDs = append(activeIDs, sid)
+			}
+		}
+		rows.Close()
+		for _, sid := range activeIDs {
+			_, _ = dbPool.Exec(killCtx,
+				fmt.Sprintf(`UPDATE %s SET status = 'cancelled', error = 'Scope target deleted' WHERE scan_id = $1`, kind.table), sid)
+			_, _ = stopTaggedOnce(killCtx, kind, sid)
+			signalled++
+		}
+	}
+	killCancel()
+
 	query := `DELETE FROM scope_targets WHERE id = $1`
-	_, err := dbPool.Exec(context.Background(), query, id)
+	tag, err := dbPool.Exec(ctx, query, id)
 	if err != nil {
-		log.Printf("Error deleting from database: %v", err)
+		log.Printf("Error deleting scope target %s from database: %v", id, err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
+	if tag.RowsAffected() == 0 {
+		http.Error(w, "Scope target not found", http.StatusNotFound)
+		return
+	}
 
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]string{"message": "Request deleted successfully"})
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"message":           "Scope target deleted successfully",
+		"cancelled_runners": signalled,
+	})
 }
 
 // ActivateScopeTarget activates a scope target and deactivates all others

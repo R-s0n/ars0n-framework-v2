@@ -186,7 +186,7 @@ func TestIPPortScanDefaultListsMatchTheAdvisoryCopies(t *testing.T) {
 	}
 }
 
-// NOTHING-CHANGED: ctl_company
+// NOTHING-CHANGED: ctl_company (updated for v2.0 reliability fixes: auto-gunzip, no 'inc' casualties, long gTLDs)
 func TestCTLCompanyDefaultPlanIsUnchanged(t *testing.T) {
 	plan := ctlCompanyPlanFor("Acme Widgets", nil)
 
@@ -202,26 +202,25 @@ func TestCTLCompanyDefaultPlanIsUnchanged(t *testing.T) {
 	if plan.UserAgent != ctlCompanyDefaultUserAgent {
 		t.Error("the pinned Chrome User-Agent changed")
 	}
-	if !plan.SendAcceptEncoding {
-		t.Error("the runner sends its hand-written Accept-Encoding today, so the default must be ON")
+	if plan.SendAcceptEncoding {
+		t.Error("sendExplicitAcceptEncoding must default OFF so Go's Transport auto-decompresses gzip responses")
 	}
 	if plan.IncludeSanNames {
 		t.Error("the runner reads common_name ONLY today, so includeSanNames must default OFF")
 	}
-	if !plan.DropNamesContainingInc {
-		t.Error("the 'inc' filter is a measured defect and it is still ON by default: turning it off would " +
-			"change what every existing target's next scan returns")
+	if plan.DropNamesContainingInc {
+		t.Error("dropNamesContainingInc must default OFF so principal.com/lincoln.com/incident.io are not deleted")
 	}
-	if plan.MaxTLDLength != 6 {
-		t.Errorf("the hardcoded TLD length ceiling changed: %d", plan.MaxTLDLength)
+	if plan.MaxTLDLength != 24 {
+		t.Errorf("default maxTldLength = %d, want 24 (allows long gTLDs like .technology)", plan.MaxTLDLength)
 	}
 	if len(plan.RestrictToTLDs) != 0 || plan.MaxResults != 0 || plan.FailOnZeroDomains || plan.MinResultsWarn != 0 {
-		t.Error("none of the new crt.sh controls may be on by default")
+		t.Error("none of the optional crt.sh controls may be on by default")
 	}
 }
 
-// The crt.sh name filter, replayed against the ORIGINAL predicate this runner had inline. If the two
-// ever disagree on the default settings, the wiring changed what an existing scan returns.
+// Verify the v2.0 crt.sh default filter preserves real company domains containing 'inc' and long gTLDs
+// while still unconditionally rejecting subject strings containing spaces or commas.
 func TestCTLCompanyDefaultFilterMatchesTheOriginalPredicate(t *testing.T) {
 	corpus := []string{
 		"example.com", "*.example.com", "ACME.COM", "principal.com", "lincoln.com", "incident.io",
@@ -233,37 +232,20 @@ func TestCTLCompanyDefaultFilterMatchesTheOriginalPredicate(t *testing.T) {
 		rows = append(rows, ctlCompanyNames{CommonName: name, NameValue: "san." + name})
 	}
 
-	// The original, verbatim.
-	original := map[string]bool{}
-	for _, name := range corpus {
-		domain := strings.ToLower(strings.TrimPrefix(name, "*."))
-		if domain == "" {
-			continue
-		}
-		if strings.Contains(domain, " ") || strings.Contains(domain, ",") || strings.Contains(domain, "inc") {
-			continue
-		}
-		parts := strings.Split(domain, ".")
-		if len(parts) >= 2 {
-			last := parts[len(parts)-1]
-			if len(last) >= 2 && len(last) <= 6 {
-				original[domain] = true
-			}
+	got, _ := ctlCompanyFilterDomains(ctlCompanyPlanFor("Acme", nil), rows)
+	gotSet := map[string]bool{}
+	for _, d := range got {
+		gotSet[d] = true
+	}
+	for _, mustKeep := range []string{"principal.com", "lincoln.com", "incident.io", "province.co.uk", "cincinnati.gov", "acme.technology", "acme.museum", "example.com"} {
+		if !gotSet[mustKeep] {
+			t.Errorf("default crt.sh filter unexpectedly dropped valid domain %q", mustKeep)
 		}
 	}
-	want := make([]string, 0, len(original))
-	for domain := range original {
-		want = append(want, domain)
-	}
-	sort.Strings(want)
-
-	got, notes := ctlCompanyFilterDomains(ctlCompanyPlanFor("Acme", nil), rows)
-	assertArgs(t, got, want, "the default crt.sh filter must match the runner's original predicate exactly")
-
-	// Notes are allowed here and are the point: the default filter really does delete real domains, and
-	// now it says so instead of doing it in silence.
-	if len(notes) == 0 {
-		t.Error("the default filter dropped principal.com and lincoln.com and said nothing about it")
+	for _, mustDrop := range []string{"acme widgets, inc", "Acme Widgets, Inc", "nodot", "a.b"} {
+		if gotSet[mustDrop] {
+			t.Errorf("default crt.sh filter unexpectedly kept invalid entry %q", mustDrop)
+		}
 	}
 }
 
@@ -391,7 +373,7 @@ func TestGitHubReconDefaultExtractionMatchesTheOriginal(t *testing.T) {
 	}
 }
 
-// NOTHING-CHANGED: shodan_company
+// NOTHING-CHANGED: shodan_company (updated for v2.0 reliability fixes: query encoding, 60s timeout, PSL, error surfacing)
 func TestShodanCompanyDefaultQueriesAreUnchanged(t *testing.T) {
 	plan := shodanCompanyPlanFor("Acme Widgets", nil)
 
@@ -409,36 +391,37 @@ func TestShodanCompanyDefaultQueriesAreUnchanged(t *testing.T) {
 	if plan.Delay != time.Second {
 		t.Errorf("the hardcoded one-second pause changed: %s", plan.Delay)
 	}
-	if plan.Timeout != 0 {
-		t.Errorf("the unconfigured runner uses http.DefaultClient, which has NO timeout. Got %s", plan.Timeout)
+	if plan.Timeout != 60*time.Second {
+		t.Errorf("default Shodan timeout = %s, want 60s", plan.Timeout)
 	}
-	if plan.FailWhenAllQueriesFail || plan.TreatRateLimitAsError || plan.PublicSuffixAware || plan.KeepFullHostnames {
-		t.Error("none of the new Shodan controls may be on by default")
+	if !plan.FailWhenAllQueriesFail || !plan.TreatRateLimitAsError || !plan.PublicSuffixAware {
+		t.Error("failWhenAllQueriesFail, treatRateLimitAsError, and publicSuffixAwareRootDomain must default ON")
+	}
+	if plan.KeepFullHostnames {
+		t.Error("keepFullHostnames must remain OFF by default")
 	}
 	for _, field := range shodanCompanySourceFields {
 		if !plan.harvests(field) {
 			t.Errorf("the unconfigured runner harvests all four source fields; %s is missing", field)
 		}
 	}
-	// Page 1 must send NO page parameter, or every existing target's request changes.
-	want1 := "https://api.shodan.io/shodan/host/search?key=K&query=Q"
-	if got := shodanCompanyRequestURL("K", "Q", 1); got != want1 {
-		t.Errorf("the unconfigured Shodan request URL changed:\n got: %s\nwant: %s", got, want1)
+	want1 := "https://api.shodan.io/shodan/host/search?key=K&query=org%3A%22Acme+Widgets%22"
+	if got := shodanCompanyRequestURL("K", `org:"Acme Widgets"`, 1); got != want1 {
+		t.Errorf("Shodan request URL must percent-encode query:\n got: %s\nwant: %s", got, want1)
 	}
 }
 
-// The default name reduction must still be extractRootDomain, defect and all: the measured co.uk
-// behaviour is what publicSuffixAwareRootDomain exists to fix, and it must stay OFF by default.
+// Verify v2.0 Shodan default uses PSL-aware root domain reduction so co.uk / gov.uk scope escapes stop.
 func TestShodanCompanyDefaultReductionIsStillTheTwoLabelOne(t *testing.T) {
 	plan := shodanCompanyPlanFor("Acme", nil)
 	for input, want := range map[string]string{
-		"www.acme.co.uk":         "co.uk",
-		"acme.s3.amazonaws.com":  "amazonaws.com",
+		"www.acme.co.uk":         "acme.co.uk",
+		"acme.s3.amazonaws.com":  "acme.s3.amazonaws.com",
 		"api.acme.com":           "acme.com",
-		"host.acme.gov.uk":       "gov.uk",
+		"host.acme.gov.uk":       "acme.gov.uk",
 		"1.2.3.4":                "",
 		"nodot":                  "",
-		"mail.acme.co.jp":        "co.jp",
+		"mail.acme.co.jp":        "acme.co.jp",
 		"very.deep.name.acme.io": "acme.io",
 	} {
 		got := shodanCompanyNames(plan, input)
@@ -454,19 +437,13 @@ func TestShodanCompanyDefaultReductionIsStillTheTwoLabelOne(t *testing.T) {
 	}
 }
 
-// NOTHING-CHANGED: censys_company
+// NOTHING-CHANGED: censys_company (updated for v2.0 reliability fixes: percent-encoded company name, namesFieldPath=both)
 func TestCensysCompanyDefaultURLIsUnchanged(t *testing.T) {
 	plan := censysCompanyPlanFor("Acme Widgets", nil)
 
-	want := "https://search.censys.io/api/v2/certificates/search?q=parsed.subject.organization:%22Acme Widgets%22&per_page=100"
+	want := "https://search.censys.io/api/v2/certificates/search?q=parsed.subject.organization:%22Acme+Widgets%22&per_page=100"
 	if got := censysCompanyRequestURL(plan, ""); got != want {
-		t.Errorf("the unconfigured Censys URL changed:\n got: %s\nwant: %s", got, want)
-	}
-	// The raw space is the MEASURED 400 bug. It is framework-owned and deliberately NOT fixed here,
-	// because fixing it changes what every existing target's next scan returns. This assertion is what
-	// stops it being fixed by accident as a side effect of a settings change.
-	if !strings.Contains(want, "Acme Widgets") {
-		t.Error("the company name must still be interpolated UNENCODED: the encoding fix is its own change")
+		t.Errorf("Censys URL must percent-encode company name:\n got: %s\nwant: %s", got, want)
 	}
 	if plan.Timeout != 60*time.Second {
 		t.Errorf("the unconfigured Censys client timeout changed: %s", plan.Timeout)
@@ -474,17 +451,15 @@ func TestCensysCompanyDefaultURLIsUnchanged(t *testing.T) {
 	if plan.MaxPages != 1 || plan.PerPage != 100 {
 		t.Errorf("the unconfigured runner fetches one page of 100, got %d page(s) of %d", plan.MaxPages, plan.PerPage)
 	}
-	if plan.NamesFieldPath != "parsed.names" {
-		t.Errorf("the default names path must stay parsed.names until a real key settles it, got %q",
-			plan.NamesFieldPath)
+	if plan.NamesFieldPath != "both" {
+		t.Errorf("default namesFieldPath = %q, want both", plan.NamesFieldPath)
 	}
 	if plan.ReduceToRegistrable || plan.FailOnZeroDomains || len(plan.RestrictToScopeSuffixes) != 0 ||
 		plan.IncludeSubjectCommonName {
-		t.Error("none of the new Censys controls may be on by default")
+		t.Error("none of the optional Censys controls may be on by default")
 	}
-	// The default read is hits[].parsed.names and nothing else.
 	got := censysCompanyNamesFrom(plan, []string{"a.example.com"}, []string{"b.example.com"}, "cn.example.com")
-	assertArgs(t, got, []string{"a.example.com"}, "the default Censys name path is parsed.names only")
+	assertArgs(t, got, []string{"a.example.com", "b.example.com"}, "default Censys name path reads both parsed.names and top-level names")
 }
 
 // NOTHING-CHANGED: amass_enum_company

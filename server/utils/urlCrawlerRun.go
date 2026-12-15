@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"os/exec"
 	"sort"
 	"strings"
 	"time"
@@ -162,13 +161,14 @@ func executeCrawlerScan(
 
 		start := time.Now()
 		ctx, cancel := context.WithTimeout(context.Background(), perHostTimeout)
-		cmd := exec.CommandContext(ctx, cmdArgs[0], cmdArgs[1:]...)
+		cmd, stopWatch := NewTaggedDockerCommand(ctx, scanID, cmdArgs)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
 		log.Printf("[INFO] %s crawling %s: %s", tool, target.Host, res.Command)
 		err := cmd.Run()
 		timedOut := ctx.Err() == context.DeadlineExceeded
+		stopWatch()
 		cancel()
 
 		run := crawlHostRun{

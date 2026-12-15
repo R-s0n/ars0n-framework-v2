@@ -625,7 +625,7 @@ func runFFUFPhase(scanID string, phase ffufPhase, cfg ffufConfig) ([]ffufFinding
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd, stopWatch := NewTaggedDockerCommand(ctx, scanID, append([]string{"docker"}, args...))
 	cmdStr := "docker " + strings.Join(args, " ")
 	log.Printf("[FFUF-URL] Executing: %s", cmdStr)
 
@@ -633,9 +633,12 @@ func runFFUFPhase(scanID string, phase ffufPhase, cfg ffufConfig) ([]ffufFinding
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	runErr := cmd.Run()
+	stopWatch()
 
 	defer func() {
-		_ = exec.Command("docker", "exec", ffufContainer, "rm", "-f", outPath).Run()
+		rmCtx, rmCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		_ = exec.CommandContext(rmCtx, "docker", "exec", ffufContainer, "rm", "-f", outPath).Run()
+		rmCancel()
 	}()
 
 	if ctx.Err() == context.DeadlineExceeded {
@@ -645,7 +648,9 @@ func runFFUFPhase(scanID string, phase ffufPhase, cfg ffufConfig) ([]ffufFinding
 		return nil, cmdStr, fmt.Errorf("%s", ffufErrorMessage(stderr.String(), cfg))
 	}
 
-	raw, err := exec.Command("docker", "exec", ffufContainer, "cat", outPath).Output()
+	catCtx, catCancel := context.WithTimeout(context.Background(), 60*time.Second)
+	raw, err := exec.CommandContext(catCtx, "docker", "exec", ffufContainer, "cat", outPath).Output()
+	catCancel()
 	if err != nil {
 		// ffuf skips writing the file when it aborts early, so this is usually a real failure
 		// rather than an empty result, and it must not be reported as "found nothing".

@@ -1191,14 +1191,25 @@ func markAutoRefreshAttempt(tokenID string, now time.Time) {
 // no token opted in it does nothing every tick, so it is effectively off until an operator turns a
 // token's auto_refresh on.
 func StartSessionAutoRefreshLoop(interval time.Duration) {
+	StartSessionAutoRefreshLoopWithContext(context.Background(), interval)
+}
+
+// StartSessionAutoRefreshLoopWithContext runs the auto-refresh ticker until ctx is cancelled.
+func StartSessionAutoRefreshLoopWithContext(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = time.Minute
 	}
 	go func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
-		for range ticker.C {
-			runDueAutoRefreshes()
+		for {
+			select {
+			case <-ctx.Done():
+				log.Println("[SESSION-AUTOREFRESH] Shutdown signal received; stopping auto-refresh loop")
+				return
+			case <-ticker.C:
+				runDueAutoRefreshes()
+			}
 		}
 	}()
 }

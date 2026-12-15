@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -142,7 +141,8 @@ func ExecuteDNSxCompanyScan(scanID string, domains []string, scopeTargetID strin
 			companyLogNotes("DNSX-COMPANY", notes)
 			settingsRecorded = true
 		}
-		cmd := exec.Command(argv[0], argv[1:]...)
+		runCtx, runCancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
 
 		commandsExecuted = append(commandsExecuted, cmd.String())
 		log.Printf("[DNSX-COMPANY] [INFO] Executing command: %s with domain: %s", cmd.String(), domain)
@@ -153,6 +153,8 @@ func ExecuteDNSxCompanyScan(scanID string, domains []string, scopeTargetID strin
 		cmd.Stdin = strings.NewReader(domain + "\n")
 
 		err := cmd.Run()
+		stopWatch()
+		runCancel()
 		if err != nil {
 			// Fails open at the domain level, exactly like the amass step: the domain is skipped and the
 			// scan is still finalised as a success. The count is now recorded on the scan row.

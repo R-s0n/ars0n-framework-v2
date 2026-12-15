@@ -1072,11 +1072,12 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 
 		runCtx, cancel := context.WithTimeout(ctx, limit)
 		execArgs := append([]string{"exec", tool.Container, tool.Binary}, args...)
-		cmd := exec.CommandContext(runCtx, "docker", execArgs...)
+		cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, append([]string{"docker"}, execArgs...))
 		startedAt := time.Now()
 		output, err := cmd.CombinedOutput()
 		elapsed := time.Since(startedAt)
 		timedOut := runCtx.Err() == context.DeadlineExceeded
+		stopWatch()
 		cancel()
 
 		// Written BEFORE any of the branches below, all of which can return. A run that refused its

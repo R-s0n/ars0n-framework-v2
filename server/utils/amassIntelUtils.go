@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
-	"os/exec"
 	"regexp"
 	"strings"
 	"time"
@@ -110,7 +109,9 @@ func ExecuteAmassIntelScan(scanID, companyName string) {
 	}
 	companyLogNotes("AMASS-INTEL", notes)
 
-	cmd := exec.Command(argv[0], argv[1:]...)
+	runCtx, runCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(60*time.Minute))
+	defer runCancel()
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
 
 	log.Printf("[INFO] Executing command: %s", cmd.String())
 
@@ -119,6 +120,7 @@ func ExecuteAmassIntelScan(scanID, companyName string) {
 	cmd.Stderr = &stderr
 
 	err := cmd.Run()
+	stopWatch()
 	execTime := time.Since(startTime).String()
 
 	// The stderr column is where an operator looks when an intel scan returns nothing, which for this

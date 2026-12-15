@@ -123,31 +123,49 @@ func RunCeWLScansForUrls(w http.ResponseWriter, r *http.Request) {
 
 func RunShuffleDNSWithWordlist(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
-		Wordlist string `json:"wordlist" binding:"required"`
+		Domain        string  `json:"domain"`
+		FQDN          string  `json:"fqdn"`
+		Wordlist      string  `json:"wordlist" binding:"required"`
+		ScopeTargetID *string `json:"scope_target_id,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.Wordlist == "" {
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || strings.TrimSpace(payload.Wordlist) == "" {
 		http.Error(w, "Invalid request body. `wordlist` is required.", http.StatusBadRequest)
+		return
+	}
+
+	domain := strings.TrimSpace(payload.Domain)
+	if domain == "" {
+		domain = strings.TrimSpace(payload.FQDN)
+	}
+	domain = strings.TrimPrefix(domain, "*.")
+	if domain == "" && payload.ScopeTargetID != nil && *payload.ScopeTargetID != "" {
+		_ = dbPool.QueryRow(r.Context(),
+			`SELECT TRIM(LEADING '*.' FROM scope_target) FROM scope_targets WHERE id = $1`,
+			*payload.ScopeTargetID).Scan(&domain)
+	}
+	if domain == "" {
+		http.Error(w, "Invalid request body. `domain` (or `fqdn` / `scope_target_id`) is required.", http.StatusBadRequest)
 		return
 	}
 
 	scanID := uuid.New().String()
 	insertQuery := `INSERT INTO shuffledns_scans (scan_id, domain, status, scope_target_id) VALUES ($1, $2, $3, $4)`
-	_, err := dbPool.Exec(context.Background(), insertQuery, scanID, payload.Wordlist, "pending", nil)
+	_, err := dbPool.Exec(r.Context(), insertQuery, scanID, domain, "pending", payload.ScopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to create scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
 		return
 	}
 
-	go ExecuteAndParseShuffleDNSWithWordlist(scanID, payload.Wordlist)
+	go ExecuteAndParseShuffleDNSWithWordlist(scanID, domain, payload.Wordlist)
 
 	w.WriteHeader(http.StatusAccepted)
 	json.NewEncoder(w).Encode(map[string]string{"scan_id": scanID})
 }
 
-func ExecuteAndParseShuffleDNSWithWordlist(scanID, wordlist string) {
+func ExecuteAndParseShuffleDNSWithWordlist(scanID, domain, wordlist string) {
 	defer trackDiscoveryRunner(scanID)()
-	log.Printf("[INFO] Starting ShuffleDNS scan with wordlist (scan ID: %s)", scanID)
+	log.Printf("[INFO] Starting ShuffleDNS scan with custom wordlist for domain %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
 
 	// Get the rate limit from settings
@@ -176,21 +194,25 @@ func ExecuteAndParseShuffleDNSWithWordlist(scanID, wordlist string) {
 		return
 	}
 
-	cmd := exec.Command("docker", tagDiscoveryDockerArgs([]string{
+	runCtx, runCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(60*time.Minute))
+	defer runCancel()
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, tagDiscoveryDockerArgs([]string{
+		"docker",
 		"exec",
 		"ars0n-framework-v2-shuffledns-1",
 		"shuffledns",
 		"-duc", // runner-owned: no update check (phone-home) on any run
-		"-d", wordlistFile,
-		"-w", "/app/wordlists/all.txt",
+		"-d", domain,
+		"-w", wordlistFile,
 		"-r", "/app/wordlists/resolvers.txt",
 		"-silent",
 		"-massdns", "/usr/local/bin/massdns",
 		"-t", fmt.Sprintf("%d", rateLimit),
 		"-mode", "bruteforce",
-	}, scanID)...)
+	}, scanID))
 
 	if discoveryScanCancelled("shuffledns", scanID) {
+		stopWatch()
 		return
 	}
 	log.Printf("[INFO] Executing command: %s", cmd.String())
@@ -200,6 +222,7 @@ func ExecuteAndParseShuffleDNSWithWordlist(scanID, wordlist string) {
 	cmd.Stderr = &stderr
 
 	err := cmd.Run()
+	stopWatch()
 	execTime := time.Since(startTime).String()
 
 	if err != nil {
@@ -314,7 +337,9 @@ func ExecuteAndParseShuffleDNSScan(scanID, domain string) {
 	if discoveryScanCancelled("shuffledns", scanID) {
 		return
 	}
-	cmd := exec.Command(argv[0], argv[1:]...)
+	runCtx, runCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(60*time.Minute))
+	defer runCancel()
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
 
 	log.Printf("[INFO] Executing command: %s", cmd.String())
 
@@ -323,6 +348,7 @@ func ExecuteAndParseShuffleDNSScan(scanID, domain string) {
 	cmd.Stderr = &stderr
 
 	err := cmd.Run()
+	stopWatch()
 	execTime := time.Since(startTime).String()
 
 	if err != nil {
@@ -670,7 +696,8 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 		executedCommands = append(executedCommands, strings.Join(cmdArgs, " "))
 
 		cmdArgs = tagDiscoveryDockerArgs(cmdArgs, scanID)
-		cmd := exec.Command(cmdArgs[0], cmdArgs[1:]...)
+		cewlCtx, cewlCancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		cmd, stopCewl := NewTaggedDockerCommand(cewlCtx, scanID, cmdArgs)
 
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
@@ -678,6 +705,8 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 
 		log.Printf("[DEBUG] Running CeWL on URL: %s", cleanURL)
 		err := cmd.Run()
+		stopCewl()
+		cewlCancel()
 		if err != nil {
 			log.Printf("[WARN] CeWL failed for URL %s: %v", cleanURL, err)
 			log.Printf("[WARN] stderr: %s", stderr.String())
@@ -876,7 +905,9 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 	if discoveryScanCancelled("shufflednscustom", shuffleDNSScanID) {
 		return
 	}
-	shuffleCmd := exec.Command(shuffleArgv[0], shuffleArgv[1:]...)
+	shuffleCtx, shuffleCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(60*time.Minute))
+	defer shuffleCancel()
+	shuffleCmd, stopShuffle := NewTaggedDockerCommand(shuffleCtx, shuffleDNSScanID, shuffleArgv)
 
 	var shuffleStdout, shuffleStderr bytes.Buffer
 	shuffleCmd.Stdout = &shuffleStdout
@@ -884,6 +915,7 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 
 	log.Printf("[DEBUG] Running ShuffleDNS command: %s", shuffleCmd.String())
 	err = shuffleCmd.Run()
+	stopShuffle()
 	shuffleExecTime := time.Since(startTime).String()
 
 	if err != nil {
