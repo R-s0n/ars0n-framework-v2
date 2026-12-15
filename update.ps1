@@ -89,6 +89,112 @@ function Get-LatestVersion {
     $script:LatestTag = "main"
 }
 
+function Resolve-PostgresVolume {
+    $script:PgVolume = ""
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $inspected = docker inspect ars0n-framework-v2-db-1 --format '{{range .Mounts}}{{if eq .Type "volume"}}{{if or (eq .Destination "/var/lib/postgresql") (eq .Destination "/var/lib/postgresql/data")}}{{.Name}}{{end}}{{end}}{{end}}' 2>$null
+    if ($LASTEXITCODE -eq 0 -and $inspected) {
+        $script:PgVolume = ($inspected | Select-Object -First 1).Trim()
+    }
+    if (-not $script:PgVolume) {
+        $labeled = docker volume ls --filter "label=com.docker.compose.volume=postgres_data" --format "{{.Name}}" 2>$null
+        if ($LASTEXITCODE -eq 0 -and $labeled) {
+            $script:PgVolume = ($labeled | Select-Object -First 1).Trim()
+        }
+    }
+    if (-not $script:PgVolume) {
+        docker volume inspect ars0n-framework-v2_postgres_data 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            $script:PgVolume = "ars0n-framework-v2_postgres_data"
+        }
+    }
+    $ErrorActionPreference = $prevPref
+}
+
+function Detect-PostgresMajorVersion {
+    $script:PgDetectedMajor = 0
+    $script:PgLayout = ""
+    Resolve-PostgresVolume
+
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $dbRunning = docker ps --filter "name=^/ars0n-framework-v2-db-1$" --filter "status=running" --format "{{.Names}}" 2>$null
+    if ($dbRunning) {
+        $verNum = (docker exec ars0n-framework-v2-db-1 psql -U postgres -d ars0n -tAc "SHOW server_version_num;" 2>$null)
+        if ($verNum -and ($verNum.Trim() -match '^\d{6}$')) {
+            $script:PgDetectedMajor = [int]([int]$verNum.Trim() / 10000)
+            $script:PgLayout = "running"
+            $ErrorActionPreference = $prevPref
+            return
+        }
+    }
+
+    if ($script:PgVolume) {
+        $probeScript = 'if [ -f /pgvol/18/docker/PG_VERSION ]; then echo "18:pg18"; elif [ -f /pgvol/PG_VERSION ]; then printf "%s:legacy-root\n" "$(tr -d "[:space:]" < /pgvol/PG_VERSION)"; elif [ -f /pgvol/data/PG_VERSION ]; then printf "%s:legacy-data\n" "$(tr -d "[:space:]" < /pgvol/data/PG_VERSION)"; fi'
+        $probeOut = docker run --rm -v "${script:PgVolume}:/pgvol:ro" alpine:3.21 sh -c $probeScript 2>$null
+        if ($probeOut -and ($probeOut.Trim() -match '^(\d+):(.+)$')) {
+            $script:PgDetectedMajor = [int]$Matches[1]
+            $script:PgLayout = $Matches[2]
+        }
+    }
+    $ErrorActionPreference = $prevPref
+}
+
+function Invoke-RunningDatabaseDump {
+    param([string]$DestPath)
+    $tmpInContainer = "/tmp/ars0n-pre-update.dump"
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    # Dump inside the container and copy out with docker cp so Windows PowerShell 5.1 never
+    # corrupts the dump with UTF-16LE redirection.
+    docker exec ars0n-framework-v2-db-1 pg_dump -U postgres -d ars0n -Fc -f $tmpInContainer
+    $dumpExit = $LASTEXITCODE
+    if ($dumpExit -ne 0) {
+        $ErrorActionPreference = $prevPref
+        return $false
+    }
+    docker cp "ars0n-framework-v2-db-1:$tmpInContainer" $DestPath
+    $cpExit = $LASTEXITCODE
+    docker exec ars0n-framework-v2-db-1 rm -f $tmpInContainer 2>$null | Out-Null
+    $ErrorActionPreference = $prevPref
+    return ($cpExit -eq 0)
+}
+
+function Invoke-LegacyVolumeDump {
+    param([int]$Major, [string]$Layout, [string]$DestPath)
+    $tmpName = "ars0n-pg$Major-migration-dump-$PID"
+    $mountDest = if ($Layout -eq "legacy-data") { "/var/lib/postgresql" } else { "/var/lib/postgresql/data" }
+
+    Write-Info "Starting temporary postgres:${Major} container to dump legacy volume $($script:PgVolume)..."
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    docker run -d --name $tmpName -e POSTGRES_PASSWORD=postgres -v "$($script:PgVolume):$mountDest" "postgres:${Major}-alpine" | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        $ErrorActionPreference = $prevPref
+        return $false
+    }
+
+    $ready = $false
+    for ($i = 0; $i -lt 30; $i++) {
+        docker exec $tmpName pg_isready -U postgres 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+        Start-Sleep -Seconds 1
+    }
+
+    $ok = $false
+    if ($ready) {
+        docker exec $tmpName pg_dump -U postgres -d ars0n -Fc -f /tmp/ars0n-legacy.dump
+        if ($LASTEXITCODE -eq 0) {
+            docker cp "${tmpName}:/tmp/ars0n-legacy.dump" $DestPath
+            if ($LASTEXITCODE -eq 0) { $ok = $true }
+        }
+    }
+    docker rm -f $tmpName 2>$null | Out-Null
+    $ErrorActionPreference = $prevPref
+    return $ok
+}
+
 function Backup-StateAndDatabase {
     $timestamp = Get-Date -Format "yyyyMMddHHmmss"
     $script:BackupDir = ".ars0n-backup-$timestamp"
@@ -102,18 +208,53 @@ function Backup-StateAndDatabase {
         Copy-Item -Recurse "wordlists" "$script:BackupDir\wordlists"
     }
 
-    # Take a logical PostgreSQL backup BEFORE stopping containers so scan data can always be restored.
+    Detect-PostgresMajorVersion
+
+    # Guard against pre-Dec-2025 beta installations still on PostgreSQL 14-17.
+    # Starting PostgreSQL 18 against a PG 14-17 volume creates a separate empty /18/docker cluster
+    # and makes existing beta scan data appear lost. Dump first and halt with exact restore steps.
+    if ($script:PgDetectedMajor -gt 0 -and $script:PgDetectedMajor -lt 18) {
+        $legacyDump = Join-Path $script:BackupDir "ars0n-pg$($script:PgDetectedMajor)-pre-upgrade.dump"
+        Write-Warn "Detected legacy PostgreSQL $($script:PgDetectedMajor) database (layout: $($script:PgLayout), volume: $($script:PgVolume))."
+        Write-Warn "PostgreSQL 18 cannot read PostgreSQL $($script:PgDetectedMajor) data files in place."
+        Write-Info "Creating a full custom-format backup at $legacyDump before stopping..."
+
+        $dumped = $false
+        if ($script:PgLayout -eq "running") {
+            $dumped = Invoke-RunningDatabaseDump -DestPath $legacyDump
+        } elseif ($script:PgVolume) {
+            $dumped = Invoke-LegacyVolumeDump -Major $script:PgDetectedMajor -Layout $script:PgLayout -DestPath $legacyDump
+        }
+        if (-not $dumped) {
+            Write-Err "Failed to dump legacy PostgreSQL $($script:PgDetectedMajor) database. Aborting before any changes."
+            exit 1
+        }
+
+        $volDisplay = if ($script:PgVolume) { $script:PgVolume } else { "ars0n-framework-v2_postgres_data" }
+        Write-Host ""
+        Write-Info "Legacy PG $($script:PgDetectedMajor) dump saved safely to: $legacyDump"
+        Write-Host ""
+        Write-Host "To complete the one-time PostgreSQL $($script:PgDetectedMajor) -> 18 migration without losing data:"
+        Write-Host "  1. Stop the old stack and remove the legacy volume:"
+        Write-Host "       docker compose down"
+        Write-Host "       docker volume rm $volDisplay"
+        Write-Host "  2. Update the code and build PostgreSQL 18:"
+        Write-Host "       git pull; .\build.ps1"
+        Write-Host "  3. Restore your backup into the fresh PostgreSQL 18 container:"
+        Write-Host "       docker cp `"$legacyDump`" ars0n-framework-v2-db-1:/tmp/restore.dump"
+        Write-Host "       docker exec ars0n-framework-v2-db-1 pg_restore -U postgres -d ars0n --clean --if-exists /tmp/restore.dump"
+        Write-Host "       docker compose restart api mcp-server"
+        Write-Host ""
+        exit 0
+    }
+
+    # Take a binary-safe custom-format PostgreSQL backup BEFORE stopping containers.
     $dbRunning = docker ps --filter "name=^/ars0n-framework-v2-db-1$" --filter "status=running" --format "{{.Names}}" 2>$null
     if ($dbRunning) {
-        $dumpPath = Join-Path $script:BackupDir "ars0n-pre-update.sql"
+        $dumpPath = Join-Path $script:BackupDir "ars0n-pre-update.dump"
         Write-Info "Backing up PostgreSQL database to $dumpPath..."
-        $prevPref = $ErrorActionPreference
-        $ErrorActionPreference = "Continue"
-        docker exec ars0n-framework-v2-db-1 pg_dump -U postgres -d ars0n > $dumpPath
-        $dumpExit = $LASTEXITCODE
-        $ErrorActionPreference = $prevPref
-        if ($dumpExit -ne 0) {
-            Write-Err "Database pg_dump failed (exit code $dumpExit). Aborting update before stopping containers."
+        if (-not (Invoke-RunningDatabaseDump -DestPath $dumpPath)) {
+            Write-Err "Database pg_dump failed. Aborting update before stopping containers."
             exit 1
         }
         Write-Info "Database backup completed."
