@@ -50,7 +50,7 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack 
         /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
         /opt/yarn-v1.22.22 /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
-COPY keeper.mjs keeperLib.mjs ./
+COPY keeper.mjs keeperLib.mjs egressProxy.mjs ./
 
 # Resolve the entry module's full import graph at build time (puppeteer + ./keeperLib.mjs) WITHOUT
 # running the loop (the argv guard in keeper.mjs keeps main() from firing under a bare import). This

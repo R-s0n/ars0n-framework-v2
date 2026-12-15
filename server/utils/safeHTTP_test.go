@@ -153,3 +153,25 @@ func TestDecompressGzipLimitedStopsBomb(t *testing.T) {
 		t.Fatalf("expected ErrDecompressedLimitExceeded from LimitedStreamReader, got: %v", err)
 	}
 }
+
+func TestTargetEgressDialContextBlocksIMDSAlwaysAndRFC1918InPublicMode(t *testing.T) {
+	// 1. Even in local mode with ARS0N_ALLOW_PRIVATE_TARGETS=true, cloud IMDS is ALWAYS blocked.
+	t.Setenv("ARS0N_PUBLIC_MODE", "false")
+	t.Setenv("ARS0N_ALLOW_PRIVATE_TARGETS", "true")
+	dial := TargetEgressDialContext(&net.Dialer{Timeout: time.Second})
+	for _, imds := range []string{"169.254.169.254:80", "169.254.170.2:80", "[fd00:ec2::254]:80", "metadata.google.internal:80"} {
+		if _, err := dial(context.Background(), "tcp", imds); !errors.Is(err, ErrBlockedDestination) {
+			t.Errorf("expected cloud IMDS %s blocked even in local mode, got: %v", imds, err)
+		}
+	}
+
+	// 2. In public mode without private target opt-in, loopback and RFC1918 are blocked.
+	t.Setenv("ARS0N_PUBLIC_MODE", "true")
+	t.Setenv("ARS0N_ALLOW_PRIVATE_TARGETS", "false")
+	pubDial := TargetEgressDialContext(&net.Dialer{Timeout: time.Second})
+	for _, priv := range []string{"127.0.0.1:8080", "10.0.0.5:80", "192.168.1.1:443", "172.16.0.10:80", "localhost:8443"} {
+		if _, err := pubDial(context.Background(), "tcp", priv); !errors.Is(err, ErrBlockedDestination) {
+			t.Errorf("expected private/loopback %s blocked in public mode, got: %v", priv, err)
+		}
+	}
+}

@@ -660,7 +660,10 @@ func TestOOBWebhook(w http.ResponseWriter, r *http.Request) {
 		probeReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, probeURL, nil)
 		if err == nil {
 			probeReq.Header.Set("User-Agent", "Ars0n-Framework-Webhook-Check/2.0")
-			probeClient := &http.Client{Timeout: 10 * time.Second}
+			probeClient := &http.Client{
+				Timeout:   10 * time.Second,
+				Transport: WrapTransportWithEgressGuard(nil),
+			}
 			resp, probeErr := probeClient.Do(probeReq)
 			if probeErr != nil {
 				canaryNote = "Results inbox is readable, but the live canary GET to the listener failed: " + probeErr.Error()

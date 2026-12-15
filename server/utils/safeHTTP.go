@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -172,6 +173,105 @@ func SafeDialContext(dialer *net.Dialer) func(ctx context.Context, network, addr
 		}
 		return nil, lastErr
 	}
+}
+
+// IsCloudMetadataAddr reports whether addr targets a cloud instance metadata endpoint
+// (AWS/GCP/Azure/DigitalOcean 169.254.169.254, AWS ECS 169.254.170.2, AWS IPv6 IMDS fd00:ec2::254).
+func IsCloudMetadataAddr(addr netip.Addr) bool {
+	if !addr.IsValid() {
+		return true
+	}
+	a := addr.Unmap()
+	if a == netip.MustParseAddr("169.254.169.254") ||
+		a == netip.MustParseAddr("169.254.170.2") ||
+		a == netip.MustParseAddr("fd00:ec2::254") {
+		return true
+	}
+	return false
+}
+
+func isCloudMetadataHostname(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	return h == "metadata.google.internal" ||
+		h == "metadata.goog" ||
+		h == "metadata" ||
+		h == "instance-data"
+}
+
+func allowPrivateTargets() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("ARS0N_ALLOW_PRIVATE_TARGETS")))
+	return v == "true" || v == "1" || v == "yes"
+}
+
+// TargetEgressDialContext enforces SSRF egress protection for control-plane target HTTP clients:
+//   - Cloud IMDS endpoints (169.254.169.254, 169.254.170.2, fd00:ec2::254, metadata.google.internal)
+//     are ALWAYS blocked unconditionally (even in local mode or with ARS0N_ALLOW_PRIVATE_TARGETS=true).
+//   - In ARS0N_PUBLIC_MODE=true (unless ARS0N_ALLOW_PRIVATE_TARGETS=true), delegates to SafeDialContext
+//     to block loopback, RFC1918 private, link-local, CGNAT, and DNS rebinding to internal hosts.
+//   - In local dev / lab mode (non-public or ARS0N_ALLOW_PRIVATE_TARGETS=true), pins DNS and blocks
+//     only cloud metadata while still allowing localhost/RFC1918 test labs.
+func TargetEgressDialContext(dialer *net.Dialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	if dialer == nil {
+		dialer = &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	}
+	strictDial := SafeDialContext(dialer)
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if IsPublicMode() && !allowPrivateTargets() {
+			return strictDial(ctx, network, addr)
+		}
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid address %q: %w", addr, err)
+		}
+		if isCloudMetadataHostname(host) {
+			return nil, fmt.Errorf("%w: cloud metadata host %q is blocked", ErrBlockedDestination, host)
+		}
+		cleanHost := strings.ToLower(strings.TrimSuffix(host, "."))
+		if ipAddr, parseErr := netip.ParseAddr(cleanHost); parseErr == nil {
+			if IsCloudMetadataAddr(ipAddr) {
+				return nil, fmt.Errorf("%w: cloud metadata IP %s is blocked", ErrBlockedDestination, ipAddr)
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(ipAddr.Unmap().String(), port))
+		}
+		ips, err := net.DefaultResolver.LookupIPAddr(ctx, cleanHost)
+		if err != nil {
+			return nil, err
+		}
+		if len(ips) == 0 {
+			return nil, fmt.Errorf("no IP addresses resolved for %q", host)
+		}
+		for _, ipAddr := range ips {
+			if a, ok := netip.AddrFromSlice(ipAddr.IP); ok && IsCloudMetadataAddr(a) {
+				return nil, fmt.Errorf("%w: host %q resolved to cloud metadata IP %s", ErrBlockedDestination, host, ipAddr.IP)
+			}
+		}
+		var lastErr error
+		for _, ipAddr := range ips {
+			conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ipAddr.IP.String(), port))
+			if dialErr == nil {
+				return conn, nil
+			}
+			lastErr = dialErr
+		}
+		return nil, lastErr
+	}
+}
+
+// WrapTransportWithEgressGuard returns a cloned *http.Transport with TargetEgressDialContext wired
+// whenever base is nil or an *http.Transport without an explicit DialContext. Custom mock
+// RoundTrippers (used in unit tests) pass through untouched.
+func WrapTransportWithEgressGuard(base http.RoundTripper) http.RoundTripper {
+	if base == nil {
+		tr := http.DefaultTransport.(*http.Transport).Clone()
+		tr.DialContext = TargetEgressDialContext(&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second})
+		return tr
+	}
+	if tr, ok := base.(*http.Transport); ok && tr.DialContext == nil {
+		cloned := tr.Clone()
+		cloned.DialContext = TargetEgressDialContext(&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second})
+		return cloned
+	}
+	return base
 }
 
 // NewSafeHTTPClient builds an HTTP client that blocks SSRF to loopback, RFC 1918, link-local,
