@@ -31,8 +31,6 @@ import {
   Form,
   Dropdown,
 } from 'react-bootstrap';
-import 'bootstrap/dist/css/bootstrap.min.css';
-import 'bootstrap-icons/font/bootstrap-icons.css';
 import initiateAmassScan from './utils/initiateAmassScan';
 import monitorScanStatus from './utils/monitorScanStatus';
 import validateInput from './utils/validateInput.js';
@@ -8019,6 +8017,7 @@ function App() {
         onTeamAdminClick={() => setShowTeamAdminModal(true)}
         isGlobalScanRunning={isWildfireRunning || isSlowburnRunning}
       />
+      <main>
 
       <ToastContainer 
         position="bottom-center"
@@ -8642,7 +8641,7 @@ function App() {
                           >
                             <div className="btn-content">
                               {isConsolidatingNetworkRanges ? (
-                                <div className="spinner"></div>
+                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
                               ) : 'Consolidate'}
                             </div>
                           </Button>
@@ -8664,7 +8663,7 @@ function App() {
                           >
                             <div className="btn-content">
                               {isIPPortScanning ? (
-                                <div className="spinner"></div>
+                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
                               ) : 'IP/Port Scan'}
                             </div>
                           </Button>
@@ -8680,7 +8679,7 @@ function App() {
                           >
                             <div className="btn-content">
                               {isCompanyMetaDataScanning || mostRecentCompanyMetaDataScanStatus === "pending" || mostRecentCompanyMetaDataScanStatus === "running" ? (
-                                <div className="spinner"></div>
+                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
                               ) : 'Gather Metadata'}
                             </div>
                           </Button>
@@ -8699,7 +8698,7 @@ function App() {
                 </Row>
                 <h4 className="text-secondary mb-3 fs-5">Root Domain Discovery (No API Key)</h4>
                 <HelpMeLearn section="companyRootDomainDiscovery" />
-                <Row className="row-cols-3 g-3 mb-4">
+                <Row className="row-cols-1 row-cols-md-2 row-cols-lg-3 g-3 mb-4">
                   {[
                     { 
                       name: 'Google Dorking', 
@@ -8817,7 +8816,7 @@ function App() {
                                 >
                                   <div className="btn-content">
                                     {tool.isScanning || tool.status === "pending" ? (
-                                      <div className="spinner"></div>
+                                      <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
                                     ) : 'Scan'}
                                   </div>
                                 </Button>
@@ -8848,7 +8847,7 @@ function App() {
                   </Button>
                 </div>
                 <HelpMeLearn section="companyRootDomainDiscoveryAPI" />
-                <Row className="row-cols-4 g-3 mb-4">
+                <Row className="row-cols-1 row-cols-md-2 row-cols-xl-4 g-3 mb-4">
                   {[
                     { 
                       name: 'SecurityTrails', 
@@ -8991,7 +8990,7 @@ function App() {
                               >
                                 <div className="btn-content">
                                   {tool.isScanning ? (
-                                    <div className="spinner"></div>
+                                    <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
                                   ) : (
                                     'Scan'
                                   )}
@@ -9065,7 +9064,7 @@ function App() {
                           >
                             <div className="btn-content">
                               {isConsolidatingCompanyDomains ? (
-                                <div className="spinner"></div>
+                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
                               ) : 'Consolidate'}
                             </div>
                           </Button>
@@ -9077,7 +9076,7 @@ function App() {
                           >
                             <div className="btn-content">
                               {isInvestigateScanning ? (
-                                <div className="spinner"></div>
+                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
                               ) : 'Investigate'}
                             </div>
                           </Button>
@@ -9105,7 +9104,7 @@ function App() {
                 
                 <h4 className="text-secondary mb-3 fs-5">Cloud Asset Enumeration (DNS)</h4>
                 <HelpMeLearn section="companySubdomainEnumeration" />
-                <Row className="row-cols-2 g-3 mb-4">
+                <Row className="row-cols-1 row-cols-md-2 g-3 mb-4">
                   <Col>
                     <Card className="shadow-sm h-100 text-center" style={{ minHeight: '300px' }}>
                       <Card.Body className="d-flex flex-column">
@@ -9212,7 +9211,7 @@ function App() {
 
                 <h4 className="text-secondary mb-3 fs-5">Cloud Asset Enumeration (Brute-Force & Crawl)</h4>
                 <HelpMeLearn section="companyBruteForceCrawl" />
-                <Row className="row-cols-2 g-3 mb-4">
+                <Row className="row-cols-1 row-cols-md-2 g-3 mb-4">
                   <Col>
                     <Card className="shadow-sm h-100 text-center" style={{ minHeight: '300px' }}>
                       <Card.Body className="d-flex flex-column">
@@ -9344,7 +9343,7 @@ function App() {
                         Comprehensive attack surface management and analysis for your company's digital footprint across all discovered assets, domains, and cloud resources.
                       </Card.Text>
                       <div className="text-danger mb-4">
-                        <div className="row row-cols-6">
+                        <div className="row row-cols-2 row-cols-md-3 row-cols-xl-6 g-2">
                           <div className="col">
                             <div className="text-danger fw-bold fs-4">{attackSurfaceASNsCount}</div>
                             <div className="text-muted small card-metric-label">Autonomous System Numbers (ASNs)</div>
@@ -9379,7 +9378,7 @@ function App() {
                           disabled={isConsolidatingAttackSurface}
                         >
                           {isConsolidatingAttackSurface ? (
-                            <div className="spinner"></div>
+                            <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
                           ) : (
                             'Consolidate'
                           )}
@@ -9398,7 +9397,7 @@ function App() {
                           disabled={isInvestigatingFQDNs}
                         >
                           {isInvestigatingFQDNs ? (
-                            <div className="spinner"></div>
+                            <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
                           ) : (
                             'Investigate'
                           )}
@@ -9426,7 +9425,7 @@ function App() {
                           Comprehensive vulnerability scanning across your entire company attack surface using Nuclei templates to identify security issues and potential bug bounty targets.
                         </Card.Text>
                         <div className="text-danger mb-4">
-                          <div className="row row-cols-5">
+                          <div className="row row-cols-2 row-cols-md-3 row-cols-xl-5 g-2">
                             <div className="col">
                               <div className="text-danger fw-bold fs-4">{getNucleiSelectedTargetsCount()}</div>
                               <div className="text-muted small card-metric-label">Selected Targets</div>
@@ -9553,14 +9552,14 @@ function App() {
                             </Row>
                           </div>
                         </div>
-                        <div className="d-flex justify-content-between w-100 mt-3 gap-2">
-                          <Button variant="outline-danger" className="flex-fill" onClick={() => setWildcardConfigTool({ key: 'amass', name: 'Amass' })}>&nbsp;&nbsp;&nbsp;Configure&nbsp;&nbsp;&nbsp;</Button>
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenScanHistoryModal}>&nbsp;&nbsp;&nbsp;Scan History&nbsp;&nbsp;&nbsp;</Button>
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenRawResultsModal}>&nbsp;&nbsp;&nbsp;Raw Results&nbsp;&nbsp;&nbsp;</Button>
+                        <div className="d-flex flex-wrap justify-content-between w-100 mt-3 gap-2">
+                          <Button variant="outline-danger" className="flex-fill" onClick={() => setWildcardConfigTool({ key: 'amass', name: 'Amass' })}>Configure</Button>
+                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenScanHistoryModal}>Scan History</Button>
+                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenRawResultsModal}>Raw Results</Button>
                           <Button variant="outline-danger" className="flex-fill" onClick={handleOpenInfraModal}>Infrastructure</Button>
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenDNSRecordsModal}>&nbsp;&nbsp;&nbsp;DNS Records&nbsp;&nbsp;&nbsp;</Button>
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenSubdomainsModal}>&nbsp;&nbsp;&nbsp;Subdomains&nbsp;&nbsp;&nbsp;</Button>
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenCloudDomainsModal}>&nbsp;&nbsp;Cloud Domains&nbsp;&nbsp;</Button>
+                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenDNSRecordsModal}>DNS Records</Button>
+                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenSubdomainsModal}>Subdomains</Button>
+                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenCloudDomainsModal}>Cloud Domains</Button>
                           <Button
                             variant="outline-danger"
                             className="flex-fill"
@@ -9569,7 +9568,7 @@ function App() {
                           >
                             <div className="btn-content">
                               {isScanning || mostRecentAmassScanStatus === "pending" ? (
-                                <div className="spinner"></div>
+                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
                               ) : 'Scan'}
                             </div>
                           </Button>
@@ -9580,7 +9579,7 @@ function App() {
                 </Row>
                 <h4 className="text-secondary mb-3 fs-5">Subdomain Scraping</h4>
                 <HelpMeLearn section="subdomainScraping" />
-                <Row className="row-cols-5 g-3 mb-4">
+                <Row className="row-cols-2 row-cols-md-3 row-cols-xl-5 g-3 mb-4">
                   {[
                     { name: 'Passive OSINT',
                       link: 'https://sidxparab.gitbook.io/subdomain-enumeration-guide/passive-enumeration/passive-sources',
@@ -9714,7 +9713,7 @@ function App() {
                               >
                                 <div className="btn-content">
                                   {tool.isScanning || tool.status === "pending"
-                                    ? <div className="spinner"></div>
+                                    ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
                                     : <i className="bi bi-play-fill"></i>}
                                 </div>
                               </Button>
@@ -9766,7 +9765,7 @@ function App() {
                           >
                             <div className="btn-content">
                               {isConsolidating ? (
-                                <div className="spinner"></div>
+                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
                               ) : 'Consolidate'}
                             </div>
                           </Button>
@@ -9793,7 +9792,7 @@ function App() {
                           >
                             <div className="btn-content">
                               {isHttpxScanning || mostRecentHttpxScanStatus === "pending" ? (
-                                <div className="spinner"></div>
+                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
                               ) : 'HTTPX Scan'}
                             </div>
                           </Button>
@@ -9868,7 +9867,7 @@ function App() {
                             >
                               <div className="btn-content">
                                 {tool.isScanning || tool.status === "pending" ? (
-                                  <div className="spinner"></div>
+                                  <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
                                 ) : 'Scan'}
                               </div>
                             </Button>
@@ -9917,7 +9916,7 @@ function App() {
                           >
                             <div className="btn-content">
                               {isConsolidating ? (
-                                <div className="spinner"></div>
+                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
                               ) : 'Consolidate'}
                             </div>
                           </Button>
@@ -9944,7 +9943,7 @@ function App() {
                           >
                             <div className="btn-content">
                               {isHttpxScanning || mostRecentHttpxScanStatus === "pending" ? (
-                                <div className="spinner"></div>
+                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
                               ) : 'HTTPX Scan'}
                             </div>
                           </Button>
@@ -10017,7 +10016,7 @@ function App() {
                             >
                               <div className="btn-content">
                                 {tool.isScanning || tool.status === "pending" ? (
-                                  <div className="spinner"></div>
+                                  <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
                                 ) : 'Scan'}
                               </div>
                             </Button>
@@ -10066,7 +10065,7 @@ function App() {
                           >
                             <div className="btn-content">
                               {isConsolidating ? (
-                                <div className="spinner"></div>
+                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
                               ) : 'Consolidate'}
                             </div>
                           </Button>
@@ -10093,7 +10092,7 @@ function App() {
                           >
                             <div className="btn-content">
                               {isHttpxScanning || mostRecentHttpxScanStatus === "pending" ? (
-                                <div className="spinner"></div>
+                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
                               ) : 'HTTPX Scan'}
                             </div>
                           </Button>
@@ -10366,12 +10365,12 @@ function App() {
                               <div className="btn-content">
                                 {mostRecentMetaDataScanStatus === "cancelling" ? (
                                   <>
-                                    <div className="spinner"></div>
+                                    <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
                                     <span style={{ marginLeft: '8px' }}>Cancelling...</span>
                                   </>
                                 ) : (isMetaDataScanning || mostRecentMetaDataScanStatus === "pending" || mostRecentMetaDataScanStatus === "running") ? (
                                   <>
-                                    <div className="spinner"></div>
+                                    <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
                                     <span style={{ marginLeft: '8px' }}>Cancel Scan</span>
                                   </>
                                 ) : 'Gather Metadata'}
@@ -10419,7 +10418,7 @@ function App() {
                           Scan your live web servers for vulnerabilities using Nuclei templates. Configure individual templates, categories, and advanced settings for targeted security testing.
                         </Card.Text>
                         <div className="text-danger mb-4">
-                          <div className="row row-cols-4">
+                          <div className="row row-cols-2 row-cols-md-4 g-2">
                             <div className="col">
                               <div className="text-danger fw-bold fs-4">{getWildcardNucleiSelectedTargetsCount()}</div>
                               <div className="text-muted small card-metric-label">Selected Targets</div>
@@ -13444,6 +13443,7 @@ function App() {
           />
         </Suspense>
       )}
+      </main>
     </Container>
   );
 }

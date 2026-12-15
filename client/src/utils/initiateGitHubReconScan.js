@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 const initiateGitHubReconScan = async (
   activeTarget,
   monitorGitHubReconScanStatus,
@@ -48,6 +49,7 @@ const initiateGitHubReconScan = async (
 
     return data;
   } catch (error) {
+    notifyScanError('Git Hub Recon scan', error);
     console.error('[GITHUB-RECON] Error initiating GitHub Recon scan:', error);
     setIsGitHubReconScanning(false);
   }

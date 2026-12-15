@@ -622,7 +622,7 @@ const Chip = ({ text, why, tone }) => (
     title={why || undefined}
     style={{
       display: 'inline-block',
-      fontSize: '0.68rem',
+      fontSize: '0.75rem',
       lineHeight: 1.5,
       padding: '0 0.45em',
       borderRadius: '0.25rem',
@@ -645,14 +645,14 @@ const Figure = ({ id, n, label, tone, why }) => (
     title={why || undefined}
   >
     <div className="fw-bold" style={{ fontSize: '1.35rem', color: tone, lineHeight: 1.15 }}>{fmt(n)}</div>
-    <div style={{ fontSize: '0.68rem', color: MUTED }}>{label}</div>
+    <div style={{ fontSize: '0.75rem', color: MUTED }}>{label}</div>
   </div>
 );
 
 const GroupLabel = ({ text }) => (
   <div
     className="mb-1"
-    style={{ fontSize: '0.64rem', textTransform: 'uppercase', letterSpacing: '0.06em', color: QUIET }}
+    style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.06em', color: QUIET }}
   >
     {text}
   </div>
@@ -866,7 +866,7 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
               </div>
             )}
             {status && status.hasRun && (
-              <div className="mt-1" style={{ fontSize: '0.68rem', color: QUIET }}>
+              <div className="mt-1" style={{ fontSize: '0.75rem', color: QUIET }}>
                 {`run ${status.runId}`}
                 {status.createdAt ? `, started ${status.createdAt}` : ''}
                 {status.error ? ` · the run recorded: ${status.error}` : ''}
@@ -1203,7 +1203,7 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
                                         {entry.pair.slotKey || '(no slot)'}
                                       </code>
                                       {entry.row.Arm && (
-                                        <span style={{ fontSize: '0.68rem', color: MUTED }}>
+                                        <span style={{ fontSize: '0.75rem', color: MUTED }}>
                                           {`arm ${entry.row.Arm}`}
                                         </span>
                                       )}
@@ -1228,7 +1228,7 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
                                     <div style={{ fontSize: '0.72rem', color: '#e9ecef' }}>
                                       {reasonText(entry.row)}
                                     </div>
-                                    <div style={{ fontSize: '0.66rem', color: MUTED }}>
+                                    <div style={{ fontSize: '0.75rem', color: MUTED }}>
                                       {`vector ${entry.pair.vectorId || 'unrecorded'}`}
                                       {v.Oracle ? ` · oracle ${v.Oracle}` : ''}
                                       {v.Grade ? ` · grade ${v.Grade}` : ''}

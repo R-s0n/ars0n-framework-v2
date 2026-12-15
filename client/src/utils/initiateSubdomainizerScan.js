@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 const initiateSubdomainizerScan = async (
   activeTarget,
   monitorSubdomainizerScanStatus,
@@ -52,6 +53,7 @@ const initiateSubdomainizerScan = async (
 
     return data;
   } catch (error) {
+    notifyScanError('Subdomainizer scan', error);
     console.error('Error initiating Subdomainizer scan:', error);
     setIsSubdomainizerScanning(false);
     setMostRecentSubdomainizerScan(null);

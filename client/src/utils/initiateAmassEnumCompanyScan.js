@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 import monitorAmassEnumCompanyScanStatus from './monitorAmassEnumCompanyScanStatus.js';
 
 export const initiateAmassEnumCompanyScan = async (activeTarget, domains, setIsScanning, setAmassEnumCompanyScans, setMostRecentAmassEnumCompanyScan, setMostRecentAmassEnumCompanyScanStatus, setAmassEnumCompanyCloudDomains = null) => {
@@ -35,6 +36,7 @@ export const initiateAmassEnumCompanyScan = async (activeTarget, domains, setIsS
     );
 
   } catch (error) {
+    notifyScanError('Amass Enum Company scan', error);
     console.error('Error initiating Amass Enum Company scan:', error);
     setIsScanning(false);
   }

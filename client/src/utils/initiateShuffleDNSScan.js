@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 const initiateShuffleDNSScan = async (
   activeTarget,
   monitorShuffleDNSScanStatus,
@@ -52,6 +53,7 @@ const initiateShuffleDNSScan = async (
 
     return data;
   } catch (error) {
+    notifyScanError('Shuffle DNS scan', error);
     console.error('Error initiating ShuffleDNS scan:', error);
     setIsShuffleDNSScanning(false);
     setMostRecentShuffleDNSScan(null);

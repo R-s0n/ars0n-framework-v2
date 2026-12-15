@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 import { monitorActiveScan } from './monitorGoSpiderURLScanStatus.js';
 
 export const initiateGoSpiderURLScan = async (
@@ -43,6 +44,7 @@ export const initiateGoSpiderURLScan = async (
     );
 
   } catch (error) {
+    notifyScanError('Go Spider URL scan', error);
     console.error('[GOSPIDER-URL] Error initiating GoSpider URL scan:', error);
     setIsGoSpiderURLScanning(false);
   }

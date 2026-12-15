@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 const initiateInvestigateScan = async (
   activeTarget,
   monitorInvestigateScanStatus,
@@ -44,6 +45,7 @@ const initiateInvestigateScan = async (
     );
 
   } catch (error) {
+    notifyScanError('Investigate scan', error);
     console.error('Error initiating investigate scan:', error);
     setIsInvestigateScanning(false);
   }

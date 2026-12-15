@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 const initiateGauScan = async (
   activeTarget,
   monitorGauScanStatus,
@@ -54,6 +55,7 @@ const initiateGauScan = async (
 
     return data;
   } catch (error) {
+    notifyScanError('Gau scan', error);
     console.error('Error initiating GAU scan:', error);
     setIsGauScanning(false);
   }

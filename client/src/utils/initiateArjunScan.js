@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 export const monitorActiveScan = async (
   scanId,
   setIsArjunScanning,
@@ -53,6 +54,7 @@ export const monitorActiveScan = async (
       );
     }
   } catch (error) {
+    notifyScanError('Arjun scan', error);
     console.error('[ARJUN] Error monitoring active scan:', error);
     setIsArjunScanning(false);
   }

@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 const initiateShodanCompanyScan = async (
   activeTarget,
   monitorShodanCompanyScanStatus,
@@ -48,6 +49,7 @@ const initiateShodanCompanyScan = async (
 
     return data;
   } catch (error) {
+    notifyScanError('Shodan Company scan', error);
     console.error('[SHODAN-COMPANY] Error initiating Shodan Company scan:', error);
     setIsShodanCompanyScanning(false);
   }

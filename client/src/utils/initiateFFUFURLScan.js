@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 import { monitorActiveScan } from './monitorFFUFURLScanStatus.js';
 
 export const initiateFFUFURLScan = async (
@@ -46,6 +47,7 @@ export const initiateFFUFURLScan = async (
     );
 
   } catch (error) {
+    notifyScanError('FFUFURL scan', error);
     console.error('[FFUF-URL] Error initiating FFUF URL scan:', error);
     setIsFFUFURLScanning(false);
   }

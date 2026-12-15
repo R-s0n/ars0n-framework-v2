@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 const initiateGoSpiderScan = async (
   activeTarget,
   monitorGoSpiderScanStatus,
@@ -52,6 +53,7 @@ const initiateGoSpiderScan = async (
 
     return data;
   } catch (error) {
+    notifyScanError('Go Spider scan', error);
     console.error('Error initiating GoSpider scan:', error);
     setIsGoSpiderScanning(false);
     setMostRecentGoSpiderScan(null);

@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 import { monitorActiveScan } from './monitorWaybackURLsScanStatus.js';
 
 export const initiateWaybackURLsScan = async (
@@ -43,6 +44,7 @@ export const initiateWaybackURLsScan = async (
     );
 
   } catch (error) {
+    notifyScanError('Wayback URLs scan', error);
     console.error('[WAYBACKURLS] Error initiating WaybackURLs scan:', error);
     setIsWaybackURLsScanning(false);
   }

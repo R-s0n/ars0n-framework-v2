@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 import { monitorDNSxCompanyScanStatus } from './monitorDNSxCompanyScanStatus';
 
 export const initiateDNSxCompanyScan = async (activeTarget, domains, setIsScanning, setDNSxCompanyScans, setMostRecentDNSxCompanyScan, setMostRecentDNSxCompanyScanStatus, setDNSxCompanyDNSRecords = null) => {
@@ -34,6 +35,7 @@ export const initiateDNSxCompanyScan = async (activeTarget, domains, setIsScanni
       throw new Error(`HTTP error! status: ${response.status}`);
     }
   } catch (error) {
+    notifyScanError('DNSx Company scan', error);
     console.error('Error initiating DNSx Company scan:', error);
     setIsScanning(false);
     // You might want to show an error notification here

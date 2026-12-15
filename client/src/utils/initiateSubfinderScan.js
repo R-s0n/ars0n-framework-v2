@@ -1,3 +1,4 @@
+import { notifyScanError } from './apiClient';
 const initiateSubfinderScan = async (
   activeTarget,
   monitorSubfinderScanStatus,
@@ -52,6 +53,7 @@ const initiateSubfinderScan = async (
 
     return data;
   } catch (error) {
+    notifyScanError('Subfinder scan', error);
     console.error('Error initiating Subfinder scan:', error);
     setIsSubfinderScanning(false);
     setMostRecentSubfinderScan(null);
