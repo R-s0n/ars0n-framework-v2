@@ -63,4 +63,6 @@ RUN python -m pip uninstall -y pip
 # when the process runs from the repository root. Anywhere else it dies on a missing wordlist part
 # way through rather than at startup.
 WORKDIR /opt/SQLiDetector
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["python", "/opt/SQLiDetector/sqlidetector.py"]

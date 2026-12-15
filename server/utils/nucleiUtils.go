@@ -323,8 +323,9 @@ func executeNucleiScan(targets []string, templates []string, severities []string
 	// and /output.jsonl did exactly that, silently, and still returned success. Mirrors the per-scan
 	// path fix already applied to ffuf. The token is the unique temp-file base name.
 	scanToken := strings.TrimSuffix(filepath.Base(tempFile.Name()), filepath.Ext(tempFile.Name()))
-	containerTargets := "/" + scanToken + ".txt"
-	containerOutput := "/" + scanToken + ".jsonl"
+	containerTargets := "/tmp/" + scanToken + ".txt"
+	containerOutput := "/tmp/" + scanToken + ".jsonl"
+	containerCustomDir := "/tmp/custom_templates_" + scanToken
 
 	copyCmd := exec.Command(
 		"docker", "cp",
@@ -482,7 +483,7 @@ func executeNucleiScan(targets []string, templates []string, severities []string
 	}
 
 	if len(uploadedTemplates) > 0 {
-		mkdirCmd := exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "mkdir", "-p", "/custom_templates")
+		mkdirCmd := exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "mkdir", "-p", containerCustomDir)
 		if err := mkdirCmd.Run(); err != nil {
 			return nucleiCommand, fmt.Errorf("failed to create custom templates directory: %v", err)
 		}
@@ -512,7 +513,7 @@ func executeNucleiScan(targets []string, templates []string, severities []string
 				}
 				tempTemplateFile.Close()
 
-				templatePath := fmt.Sprintf("/custom_templates/custom_%d.yaml", i)
+				templatePath := fmt.Sprintf("%s/custom_%d.yaml", containerCustomDir, i)
 				copyTemplateCmd := exec.Command("docker", "cp", tempTemplateFile.Name(), "ars0n-framework-v2-nuclei-1:"+templatePath)
 				if err := copyTemplateCmd.Run(); err != nil {
 					log.Printf("[WARN] Failed to copy custom template %d to container: %v", i, err)
@@ -522,7 +523,7 @@ func executeNucleiScan(targets []string, templates []string, severities []string
 			}
 		}
 
-		args = append(args, "-t", "/custom_templates")
+		args = append(args, "-t", containerCustomDir)
 	}
 
 	// The ONE place the per-target Wildcard settings meet this command line. Everything above came
@@ -624,7 +625,7 @@ func executeNucleiScan(targets []string, templates []string, severities []string
 		log.Printf("[DEBUG] Output file does not exist: %v", err)
 	}
 
-	cleanupCmd := exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-f", containerTargets, containerOutput)
+	cleanupCmd := exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-rf", containerTargets, containerOutput, containerCustomDir)
 	cleanupCmd.Run()
 
 	return nucleiCommand, nil

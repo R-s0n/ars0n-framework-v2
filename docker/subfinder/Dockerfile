@@ -40,4 +40,6 @@ FROM ${ARS0N_BASE_ALPINE}
 COPY --from=build /out/subfinder /usr/local/bin/subfinder
 RUN subfinder -version
 
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["subfinder"]

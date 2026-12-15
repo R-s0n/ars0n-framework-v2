@@ -72,5 +72,11 @@ COPY --from=build /out-revision /etc/smugglex-revision
 RUN smugglex --version \
     && smugglex --help | grep -q 'h2-downgrade' \
     && smugglex --help | grep -q '^TLS:' \
-    && smugglex --help > /etc/smugglex-help.txt
+    && smugglex --help > /etc/smugglex-help.txt \
+    && groupadd -g 1000 -r ars0n \
+    && useradd -u 1000 -g 1000 -r -m -d /home/ars0n -s /usr/sbin/nologin ars0n \
+    && chown -R 1000:1000 /home/ars0n
+
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["smugglex"]

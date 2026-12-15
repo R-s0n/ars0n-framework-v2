@@ -35,4 +35,6 @@ COPY --from=build /go/bin/httpx /usr/local/bin/httpx
 WORKDIR /app
 RUN mkdir -p /data && chmod 777 /data
 
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["httpx"]

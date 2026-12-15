@@ -88,6 +88,14 @@ if ! docker pull "caffix/amass:v4.2.0@sha256:b11100806a4fd31990103a92d296cd5b7dd
   echo "!!! Warning: could not pre-pull caffix/amass:v4.2.0 (will pull on first Amass scan)." >&2
 fi
 
+if [ -z "${DOCKER_SOCK_GID:-}" ] && [ -S /var/run/docker.sock ]; then
+  sock_gid="$(stat -c '%g' /var/run/docker.sock 2>/dev/null || stat -f '%g' /var/run/docker.sock 2>/dev/null || true)"
+  if [ -n "$sock_gid" ]; then
+    export DOCKER_SOCK_GID="$sock_gid"
+    echo ">>> Detected /var/run/docker.sock GID=${DOCKER_SOCK_GID} for non-root docker-broker"
+  fi
+fi
+
 echo ">>> All images built. Starting the stack..."
 compose up -d
 echo ">>> Done. Check status with: docker compose ps"

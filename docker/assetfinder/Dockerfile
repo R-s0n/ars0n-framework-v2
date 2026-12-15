@@ -25,4 +25,6 @@ FROM ${ARS0N_BASE_ALPINE}
 # /usr/local/bin is on PATH, so the API's `docker exec <container> assetfinder ...` resolves the binary.
 COPY --from=build /go/bin/assetfinder /usr/local/bin/assetfinder
 
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["/usr/local/bin/assetfinder"]

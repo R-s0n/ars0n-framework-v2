@@ -14,4 +14,8 @@ RUN apt-get update \
     && test ! -e /usr/share/ca-certificates/mozilla/Comodo_AAA_Services_root.crt \
     && test -s /etc/ssl/certs/ca-certificates.crt \
     && ! grep -qF 'MIICTjCCAdOgAwIBAgIKPPYHqWhwDtqLhDAKBggqhkjOPQQDAzBrMQswCQYDVQQG' /etc/ssl/certs/ca-certificates.crt \
-    && ! ls /usr/share/ca-certificates/mozilla | grep -qiE 'AAA_Certificate|emSign_(ECC_)?Root_(CA|TLS|CS)_.*G3'
+    && ! ls /usr/share/ca-certificates/mozilla | grep -qiE 'AAA_Certificate|emSign_(ECC_)?Root_(CA|TLS|CS)_.*G3' \
+    && groupadd -g 1000 -r ars0n \
+    && useradd -u 1000 -g 1000 -r -m -d /home/ars0n -s /usr/sbin/nologin ars0n \
+    && mkdir -p /home/ars0n/.config /home/ars0n/.cache \
+    && chown -R 1000:1000 /home/ars0n

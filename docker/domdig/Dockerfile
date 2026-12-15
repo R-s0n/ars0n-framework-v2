@@ -28,4 +28,9 @@ COPY package.json package-lock.json .npmrc /app/
 RUN npm ci --omit=dev --ignore-scripts \
     && node -e "const p=require('puppeteer').executablePath();console.log('chrome at',p);if(p!=='/usr/bin/chromium')process.exit(1)"
 
+RUN chown -R node:node /app
+
+ENV HOME=/home/node
+USER node
+
 ENTRYPOINT ["node", "/app/domdig.js"]

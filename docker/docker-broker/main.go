@@ -222,7 +222,9 @@ func handleCopy(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_data_b64"})
 			return
 		}
-		if werr := os.WriteFile(tmpFile, raw, 0600); werr != nil {
+		// Use 0644 on the staged file (inside the 0700 tmpDir) so non-root scanner containers
+		// can read files copied via `docker cp` regardless of container UID.
+		if werr := os.WriteFile(tmpFile, raw, 0644); werr != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "write_failed"})
 			return
 		}

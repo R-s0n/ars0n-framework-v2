@@ -35,5 +35,9 @@ COPY keeper.mjs keeperLib.mjs egressProxy.mjs ./
 # forgotten in the COPY line - the exact regression that would otherwise ship a crash-looping image.
 RUN node -e "import('/app/keeper.mjs').then(()=>console.log('keeper import graph resolves')).catch(e=>{console.error(e);process.exit(1)})"
 
-# The keeper launches Chromium with --no-sandbox, so running as root in the container is fine.
+RUN mkdir -p /run/session-keeper && chown -R node:node /app /run/session-keeper
+
+ENV HOME=/home/node
+USER node
+
 ENTRYPOINT ["node", "/app/keeper.mjs"]

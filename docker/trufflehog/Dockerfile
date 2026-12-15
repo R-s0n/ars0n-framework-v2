@@ -50,4 +50,6 @@ RUN apt-get update \
     && curl --version > /dev/null
 COPY --from=build /out/trufflehog /usr/local/bin/trufflehog
 WORKDIR /tmp
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["trufflehog"]

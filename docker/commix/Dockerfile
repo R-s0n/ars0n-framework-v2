@@ -46,4 +46,6 @@ RUN python -m pip uninstall -y pip
 
 # commix reads its payload and CGI lists by path relative to its own package, so it runs from there.
 WORKDIR /opt/commix
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["python", "/opt/commix/commix.py"]

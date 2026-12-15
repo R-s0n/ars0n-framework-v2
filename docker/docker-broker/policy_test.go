@@ -28,7 +28,7 @@ func TestValidateDockerCommandAllowsScannerExecAndPinnedRun(t *testing.T) {
 		}
 		if vc.Subcommand == "run" {
 			joined := strings.Join(vc.Args, " ")
-			if !strings.Contains(joined, "--cap-drop=ALL") || !strings.Contains(joined, "no-new-privileges:true") {
+			if !strings.Contains(joined, "--cap-drop=ALL") || !strings.Contains(joined, "no-new-privileges:true") || !strings.Contains(joined, "--user=1000:1000") {
 				t.Errorf("expected hardening flags injected into run args: %v", vc.Args)
 			}
 		}
@@ -46,6 +46,7 @@ func TestValidateDockerCommandBlocksEscapesAndControlPlaneTargets(t *testing.T) 
 		// Control plane exec attempts
 		{"exec", "ars0n-framework-v2-api-1", "sh"},
 		{"exec", "ars0n-framework-v2-db-1", "psql"},
+		{"exec", "ars0n-framework-v2-db-init-1", "sh"},
 		{"exec", "ars0n-framework-v2-docker-broker-1", "sh"},
 		{"exec", "ars0n-framework-v2-mcp-server-1", "sh"},
 		{"exec", "ars0n-framework-v2-session-keeper-1", "sh"},

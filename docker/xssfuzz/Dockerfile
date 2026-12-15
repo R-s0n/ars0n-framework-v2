@@ -85,4 +85,6 @@ RUN python -m pip uninstall -y pip
 # when the process runs from the repository root. Running it from anywhere else fails on a missing
 # wordlist partway through instead of at startup.
 WORKDIR /app
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["python", "/app/xssFuzz.py"]

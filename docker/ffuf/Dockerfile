@@ -31,6 +31,8 @@ FROM ${ARS0N_BASE_ALPINE}
 # /usr/local/bin is on PATH, so the API's `docker exec <container> ffuf ...` resolves the binary.
 COPY --from=build /go/bin/ffuf /usr/local/bin/ffuf
 WORKDIR /app
-RUN mkdir -p /wordlists
+RUN mkdir -p /app/wordlists /run/ffuf && chown 1000:1000 /run/ffuf
+ENV HOME=/home/ars0n
+USER ars0n
 # The container idles; the compose entrypoint override (sleep infinity) keeps it up for `docker exec`.
 ENTRYPOINT ["sleep", "infinity"]

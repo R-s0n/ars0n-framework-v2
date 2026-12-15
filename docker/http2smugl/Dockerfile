@@ -35,4 +35,6 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # the build if the trust store still holds a root of the 2026-10 eMudhra/emSign compromise.
 FROM ${ARS0N_BASE_DEBIAN}
 COPY --from=build /out/http2smugl /usr/local/bin/http2smugl
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["http2smugl"]

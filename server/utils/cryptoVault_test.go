@@ -86,15 +86,21 @@ func TestValidatePublicModeSecurityPosture(t *testing.T) {
 	if err := ValidatePublicModeSecurityPosture("postgres://postgres:postgres@db:5432/ars0n"); err == nil {
 		t.Errorf("expected public mode to refuse default postgres password in DATABASE_URL")
 	}
+	if err := ValidatePublicModeSecurityPosture("postgres://postgres:strong-random-db-pass-987654@db:5432/ars0n"); err == nil {
+		t.Errorf("expected public mode to refuse postgres superuser username in DATABASE_URL")
+	}
+	if err := ValidatePublicModeSecurityPosture("postgres://ars0n_app:ars0n_app_dev@db:5432/ars0n"); err == nil {
+		t.Errorf("expected public mode to refuse dev fallback password in DATABASE_URL")
+	}
 
 	t.Setenv("DB_PASSWORD", "postgres")
-	if err := ValidatePublicModeSecurityPosture("postgres://ars0n:strong-random-db-pass@db:5432/ars0n"); err == nil {
+	if err := ValidatePublicModeSecurityPosture("postgres://ars0n_app:strong-random-db-pass@db:5432/ars0n"); err == nil {
 		t.Errorf("expected public mode to refuse DB_PASSWORD=postgres")
 	}
 
-	// External KEK + strong DB password must pass.
+	// External KEK + least-privilege role + strong DB password must pass.
 	t.Setenv("DB_PASSWORD", "strong-random-db-pass-987654")
-	if err := ValidatePublicModeSecurityPosture("postgres://ars0n:strong-random-db-pass-987654@db:5432/ars0n"); err != nil {
+	if err := ValidatePublicModeSecurityPosture("postgres://ars0n_app:strong-random-db-pass-987654@db:5432/ars0n"); err != nil {
 		t.Errorf("expected valid public mode config to pass, got: %v", err)
 	}
 }

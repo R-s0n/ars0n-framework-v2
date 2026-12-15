@@ -39,4 +39,6 @@ FROM ${ARS0N_BASE_ALPINE}
 COPY --from=build /out/dnsx /usr/local/bin/dnsx
 RUN dnsx -version
 
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["dnsx"]

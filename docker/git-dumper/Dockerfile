@@ -22,7 +22,7 @@ RUN python -m pip install --no-cache-dir --no-deps --require-hashes --only-binar
     && pip install --no-cache-dir --no-deps --require-hashes --only-binary=:all: -r /opt/pylock/requirements.txt \
     && pip uninstall -y setuptools wheel packaging \
     && python /opt/pylock/harden_sanitize.py \
-    && git config --global --add safe.directory '*' \
+    && git config --system --add safe.directory '*' \
     && git-dumper --help > /dev/null
 
 # Build gate. Fails if any CA bundle in the image (Debian's, certifi's, pip's vendored copy) still
@@ -43,10 +43,12 @@ sys.exit('supply-chain gate failed: %s' % bad if bad else None)"
 # with it.
 RUN python -m pip uninstall -y pip
 
-ENV GIT_CONFIG_COUNT=4 \
+ENV HOME=/home/ars0n \
+    GIT_CONFIG_COUNT=4 \
     GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false \
     GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null \
     GIT_CONFIG_KEY_2=protocol.allow GIT_CONFIG_VALUE_2=never \
     GIT_CONFIG_KEY_3=log.showSignature GIT_CONFIG_VALUE_3=false
 WORKDIR /tmp
+USER ars0n
 ENTRYPOINT ["git-dumper"]

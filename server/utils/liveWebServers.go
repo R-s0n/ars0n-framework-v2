@@ -10,8 +10,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
+	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
@@ -243,26 +242,26 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 		domainsToScan = []string{domain}
 	}
 
-	tempDir := filepath.Join("/tmp", fmt.Sprintf("httpx-%s", scanID))
-	if err := os.MkdirAll(tempDir, 0755); err != nil {
-		log.Printf("[ERROR] Failed to create temp directory: %v", err)
+	containerDir := fmt.Sprintf("/tmp/httpx-%s", scanID)
+	containerDomainsFile := containerDir + "/domains.txt"
+	containerOutputFile := containerDir + "/httpx-output.json"
+
+	if out, err := exec.Command("docker", "exec", "ars0n-framework-v2-httpx-1", "mkdir", "-p", containerDir).CombinedOutput(); err != nil {
+		log.Printf("[ERROR] Failed to create temp directory in httpx container: %v (%s)", err, string(out))
 		UpdateHttpxScanStatus(scanID, "error", "", fmt.Sprintf("Failed to create temp directory: %v", err), "", time.Since(startTime).String())
 		return
 	}
-	log.Printf("[DEBUG] Created temporary directory: %s", tempDir)
 	defer func() {
-		log.Printf("[DEBUG] Cleaning up temporary directory: %s", tempDir)
-		os.RemoveAll(tempDir)
+		log.Printf("[DEBUG] Cleaning up httpx container directory: %s", containerDir)
+		exec.Command("docker", "exec", "ars0n-framework-v2-httpx-1", "rm", "-rf", containerDir).Run()
 	}()
 
-	domainsFile := filepath.Join(tempDir, "domains.txt")
-	outputFile := filepath.Join(tempDir, "httpx-output.json")
-	if err := os.WriteFile(domainsFile, []byte(strings.Join(domainsToScan, "\n")), 0644); err != nil {
-		log.Printf("[ERROR] Failed to write domains file: %v", err)
+	if err := writeContainerFile(context.Background(), "ars0n-framework-v2-httpx-1", containerDomainsFile, strings.Join(domainsToScan, "\n")+"\n"); err != nil {
+		log.Printf("[ERROR] Failed to write domains file into httpx container: %v", err)
 		UpdateHttpxScanStatus(scanID, "error", "", fmt.Sprintf("Failed to write domains file: %v", err), "", time.Since(startTime).String())
 		return
 	}
-	log.Printf("[DEBUG] Wrote %d domains to file: %s", len(domainsToScan), domainsFile)
+	log.Printf("[DEBUG] Wrote %d domains to httpx container file: %s", len(domainsToScan), containerDomainsFile)
 
 	ports := append([]int(nil), defaultHttpxPorts...)
 	timeout := 10
@@ -302,7 +301,7 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 		"ars0n-framework-v2-httpx-1",
 		"httpx",
 		"-duc", // runner-owned: no update check (phone-home) on any scan
-		"-l", filepath.Join("/tmp", fmt.Sprintf("httpx-%s", scanID), "domains.txt"),
+		"-l", containerDomainsFile,
 		"-json",
 		"-no-color",
 		"-timeout", fmt.Sprintf("%d", timeout),
@@ -542,7 +541,7 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 		dockerCmd = append(dockerCmd, "-H", customHeader)
 	}
 
-	dockerCmd = append(dockerCmd, "-o", filepath.Join("/tmp", fmt.Sprintf("httpx-%s", scanID), "httpx-output.json"))
+	dockerCmd = append(dockerCmd, "-o", containerOutputFile)
 	dockerCmd = tagDiscoveryDockerArgs(dockerCmd, scanID)
 
 	if discoveryScanCancelled("httpx", scanID) {
@@ -575,9 +574,9 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 		return
 	}
 
-	// Read the output file
-	log.Printf("[DEBUG] Reading output file: %s", outputFile)
-	result, err := os.ReadFile(outputFile)
+	// Read the output file directly from the isolated httpx container
+	log.Printf("[DEBUG] Reading httpx container output file: %s", containerOutputFile)
+	result, err := exec.Command("docker", "exec", "ars0n-framework-v2-httpx-1", "cat", containerOutputFile).Output()
 	if err != nil {
 		log.Printf("[ERROR] Failed to read output file: %v", err)
 		UpdateHttpxScanStatus(scanID, "error", "", fmt.Sprintf("Failed to read output file: %v", err), strings.Join(dockerCmd, " "), execTime)

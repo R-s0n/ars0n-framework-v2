@@ -42,7 +42,9 @@ RUN python /opt/jwt_tool/jwt_tool.py \
 # patch did not apply.
 RUN sed -i 's|^proxy = .*|proxy = False|' /root/.jwt_tool/jwtconf.ini \
     && grep -qx 'proxy = False' /root/.jwt_tool/jwtconf.ini \
-    && ! grep -q '127.0.0.1:8080' /root/.jwt_tool/jwtconf.ini
+    && ! grep -q '127.0.0.1:8080' /root/.jwt_tool/jwtconf.ini \
+    && cp -a /root/.jwt_tool /home/ars0n/.jwt_tool \
+    && chown -R 1000:1000 /home/ars0n/.jwt_tool
 
 # Build gate. Fails if any CA bundle in the image (Debian's, certifi's, pip's vendored copy) still
 # trusts the compromised emSign ECC Root CA - G3, matched by DER sha256 so labels and line wrapping
@@ -62,5 +64,7 @@ sys.exit('supply-chain gate failed: %s' % bad if bad else None)"
 # with it.
 RUN python -m pip uninstall -y pip
 
+ENV HOME=/home/ars0n
 WORKDIR /opt/jwt_tool
+USER ars0n
 ENTRYPOINT ["python", "/opt/jwt_tool/jwt_tool.py"]

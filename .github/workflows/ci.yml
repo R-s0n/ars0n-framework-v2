@@ -169,6 +169,8 @@ jobs:
           ARS0N_MASTER_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
           ARS0N_BROKER_TOKEN=ci-validation-broker-token-1234 \
           DB_PASSWORD=ci-validation-db-password \
+          DB_APP_PASSWORD=ci-validation-app-password \
+          DB_MCP_RO_PASSWORD=ci-validation-mcp-password \
           docker compose -f docker-compose.yml -f docker-compose.prod.yml config --quiet
           grep -Eq 'image:[[:space:]]*postgres:18\.' docker-compose.yml
       - name: Validate nginx/nginx.conf against pinned nginx image

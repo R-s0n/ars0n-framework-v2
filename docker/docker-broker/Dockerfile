@@ -17,5 +17,8 @@ RUN for i in 1 2 3 4 5; do apk add --no-cache docker-cli && break; [ "$i" = 5 ] 
 WORKDIR /app
 COPY --from=build /out/docker-broker /app/docker-broker
 
+ENV HOME=/home/ars0n
+USER ars0n
+
 EXPOSE 23750
 CMD ["/app/docker-broker"]

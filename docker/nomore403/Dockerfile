@@ -41,4 +41,6 @@ RUN apt-get update \
 COPY --from=build /out/nomore403 /usr/local/bin/nomore403
 COPY --from=build /src /opt/nomore403
 WORKDIR /opt/nomore403
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["nomore403"]

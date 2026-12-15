@@ -24,4 +24,6 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM ${ARS0N_BASE_DEBIAN}
 COPY --from=build /out/mantra /usr/local/bin/mantra
 WORKDIR /tmp
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["mantra"]

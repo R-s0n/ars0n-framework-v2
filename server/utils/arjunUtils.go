@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -348,14 +349,15 @@ func runArjunGroup(ctx context.Context, scanID, scopeTargetID string, config Arj
 	safeLabel := strings.NewReplacer(" ", "_", "(", "", ")", "").Replace(g.Label)
 	urlsFile := fmt.Sprintf("/tmp/arjun_urls_%s_%s.txt", scanID, safeLabel)
 	outputFile := fmt.Sprintf("/tmp/arjun_output_%s_%s.json", scanID, safeLabel)
-	defer os.Remove(urlsFile)
-	defer os.Remove(outputFile)
+	defer func() {
+		exec.Command("docker", "exec", "ars0n-framework-v2-arjun-1", "rm", "-f", urlsFile, outputFile).Run()
+	}()
 
 	urls := make([]string, 0, len(g.Targets))
 	for _, t := range g.Targets {
 		urls = append(urls, t.URL)
 	}
-	if err := os.WriteFile(urlsFile, []byte(strings.Join(urls, "\n")+"\n"), 0644); err != nil {
+	if err := writeContainerFile(ctx, "ars0n-framework-v2-arjun-1", urlsFile, strings.Join(urls, "\n")+"\n"); err != nil {
 		res.Failed, res.Detail = true, fmt.Sprintf("could not write URL list: %v", err)
 		return res, "", "", 0
 	}
@@ -379,7 +381,8 @@ func runArjunGroup(ctx context.Context, scanID, scopeTargetID string, config Arj
 		return res, string(output), cmdStr, 0
 	}
 
-	found := parseArjunOutput(ctx, outputFile, scanID, scopeTargetID, g)
+	reportBytes, _ := exec.CommandContext(ctx, "docker", "exec", "ars0n-framework-v2-arjun-1", "cat", outputFile).Output()
+	found := parseArjunOutputBytes(ctx, reportBytes, scanID, scopeTargetID, g)
 	res.Found = found
 	return res, string(output), cmdStr, found
 }
@@ -456,6 +459,15 @@ func parseArjunOutput(ctx context.Context, outputFile, scanID, scopeTargetID str
 
 	data, err := os.ReadFile(outputFile)
 	if err != nil || len(data) == 0 {
+		return 0
+	}
+	return parseArjunOutputBytes(ctx, data, scanID, scopeTargetID, g)
+}
+
+func parseArjunOutputBytes(ctx context.Context, data []byte, scanID, scopeTargetID string,
+	g VerbGroup) int {
+
+	if len(data) == 0 {
 		return 0
 	}
 

@@ -23,10 +23,23 @@ ARS0N_DOMAIN=ars0n.example.com
 ARS0N_MASTER_KEY=$(openssl rand -hex 32)
 ARS0N_BROKER_TOKEN=$(openssl rand -hex 32)
 DB_PASSWORD=$(openssl rand -hex 24)
+DB_APP_PASSWORD=$(openssl rand -hex 24)
+DB_MCP_RO_PASSWORD=$(openssl rand -hex 24)
+DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock)
 # Optional: set a known first-run setup token instead of reading the generated one from docker logs
 # ARS0N_BOOTSTRAP_TOKEN=$(openssl rand -hex 24)
 EOF
 chmod 600 .env
+```
+
+On boot, the one-shot `db-init` container provisions two least-privilege PostgreSQL roles automatically (on both fresh and upgraded volumes):
+- `ars0n_app` (non-superuser application owner used exclusively by `api`)
+- `ars0n_mcp_ro` (non-superuser read-only role with `default_transaction_read_only = on` and `SELECT` granted strictly on the 60 allowlisted recon/scan tables; zero access to `users`, `api_tokens`, `api_keys`, `framework_secrets`, `user_settings`, or captured session credentials)
+
+Ensure the host `./wordlists` directory is writable by UID `1000` (the non-root `ars0n` user running `api`):
+
+```bash
+chown -R 1000:1000 ./wordlists
 ```
 
 > **Back up `ARS0N_MASTER_KEY` securely.** All stored API keys, TOTP secrets, and encrypted session credentials in PostgreSQL are encrypted with this key. Losing `ARS0N_MASTER_KEY` makes encrypted vault rows unreadable.
@@ -97,23 +110,19 @@ aws ec2 modify-instance-metadata-options \
 
 ### 2. Block Cloud Metadata & Private Subnets in `DOCKER-USER`
 
-Host firewalls like `ufw` do not filter Docker bridge traffic unless you add rules to the `DOCKER-USER` chain. Block cloud metadata endpoints (`169.254.169.254/32`, `fd00:ec2::254/128`) and your VPC private ranges from leaving `scanner-net` and `keeper-egress-net`:
+Host firewalls like `ufw` do not filter Docker bridge traffic unless you add rules to the `DOCKER-USER` chain. `docker-compose.yml` assigns fixed Linux bridge names (`br-ars0n-scan` for `scanner-net` and `br-ars0n-keep` for `keeper-egress-net`) so rules survive `docker compose down/up`.
+
+Run the included idempotent firewall script (and install the systemd unit so rules persist across VPS reboots):
 
 ```bash
-# Find the Linux bridge interfaces for scanner-net and keeper-egress-net
-docker network inspect ars0n-framework-v2_scanner-net -f 'br-{{slice .Id 0 12}}'
-docker network inspect ars0n-framework-v2_keeper-egress-net -f 'br-{{slice .Id 0 12}}'
-
-# Replace br-XXXXXXXXXXXX with the actual bridge name(s) from above
-sudo iptables -I DOCKER-USER -i br-XXXXXXXXXXXX -d 169.254.169.254/32 -j DROP
-sudo iptables -I DOCKER-USER -i br-XXXXXXXXXXXX -d 100.100.100.200/32 -j DROP
-# Optional: also block private RFC1918 destinations if you only scan public internet targets
-sudo iptables -I DOCKER-USER -i br-XXXXXXXXXXXX -d 10.0.0.0/8 -j DROP
-sudo iptables -I DOCKER-USER -i br-XXXXXXXXXXXX -d 172.16.0.0/12 -j DROP
-sudo iptables -I DOCKER-USER -i br-XXXXXXXXXXXX -d 192.168.0.0/16 -j DROP
+chmod +x scripts/setup-egress-firewall.sh
+sudo ./scripts/setup-egress-firewall.sh --install-systemd
 ```
 
-Persist your `iptables` rules across reboots using `iptables-persistent` (`netfilter-persistent save`) or your distribution's `nftables` configuration.
+This creates a dedicated `ARS0N-EGRESS` chain jumped from `DOCKER-USER` that blocks `169.254.0.0/16` (cloud IMDS/link-local), `100.100.100.200/32`, `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `fe80::/10`, `fd00:ec2::254/128`, and `fc00::/7` from leaving `br-ars0n-scan` and `br-ars0n-keep`, while preserving intra-bridge access to the canary `oracle:8000` and public internet scanning.
+
+- For private lab scanning (where you only want cloud IMDS blocked): pass `--imds-only`.
+- Verify rules are active at any time: `sudo ./scripts/setup-egress-firewall.sh --check`.
 
 ## Step 5: Verify Deployment Health
 

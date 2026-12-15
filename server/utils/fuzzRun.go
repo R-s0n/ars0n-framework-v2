@@ -201,9 +201,8 @@ func executeFuzzFlow(runID, scopeTargetID, flowID string, steps []FuzzStep) {
 	started := time.Now()
 	scope := LoadScanScope(scopeTargetID)
 
-	dir := "/tmp/fuzz/" + runID
-	// Unique per run. The tool containers share one /tmp volume, so a fixed filename lets a
-	// concurrent scan overwrite this one's request and the run silently fuzzes the wrong thing.
+	dir := "/run/ffuf/" + runID
+	// Unique per run on the dedicated api<->ffuf IPC volume (never shared with other scanners).
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		finishFuzzRun(ctx, runID, "error", 0, 0, started, err.Error())
 		return

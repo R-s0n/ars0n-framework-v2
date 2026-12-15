@@ -41,7 +41,12 @@ COPY --from=build /out/main /app/main
 COPY --from=build /out/docker-shim /usr/local/bin/docker
 RUN chmod 0755 /usr/local/bin/docker && docker --version
 
-RUN mkdir -p /app/temp && chmod -R 777 /app/temp
+RUN mkdir -p /app/temp /run/session-keeper /run/ffuf \
+    && chown 1000:1000 /app/temp /run/session-keeper /run/ffuf \
+    && chmod 0700 /app/temp
+
+ENV HOME=/home/ars0n
+USER ars0n
 
 EXPOSE 8443
 

@@ -18,4 +18,10 @@ RUN apt-get update \
     && test ! -e /usr/share/ca-certificates/mozilla/Comodo_AAA_Services_root.crt \
     && ! ls /etc/ssl/certs | grep -q 'emSign_ECC_Root_CA_-_G3' \
     && test -s /etc/ssl/certs/ca-certificates.crt \
-    && ! grep -qF 'MIICTjCCAdOgAwIBAgIKPPYHqWhwDtqLhDAKBggqhkjOPQQDAzBrMQswCQYDVQQG' /etc/ssl/certs/ca-certificates.crt
+    && ! grep -qF 'MIICTjCCAdOgAwIBAgIKPPYHqWhwDtqLhDAKBggqhkjOPQQDAzBrMQswCQYDVQQG' /etc/ssl/certs/ca-certificates.crt \
+    && groupadd -g 1000 -r ars0n \
+    && useradd -u 1000 -g 1000 -r -m -d /home/ars0n -s /usr/sbin/nologin ars0n \
+    && mkdir -p /home/ars0n/.config /home/ars0n/.cache /home/ars0n/.local/share /home/ars0n/.pki/nssdb \
+    && chown -R 1000:1000 /home/ars0n
+
+ENV PYTHONDONTWRITEBYTECODE=1

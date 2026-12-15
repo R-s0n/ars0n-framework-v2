@@ -3,9 +3,8 @@ const { AsyncLocalStorage } = require('async_hooks');
 
 const authStorage = new AsyncLocalStorage();
 
-// Tables that direct MCP SQL queries must NEVER read or write.
-// Auth verification inside security.js passes { internalAuth: true } to bypass this guard ONLY for
-// its own fixed parameterized token lookup.
+// Tables that direct MCP SQL queries must NEVER read or write (defense-in-depth alongside
+// PostgreSQL least-privilege role ars0n_mcp_ro which has zero grants on these tables).
 const FORBIDDEN_SQL_TABLES = [
   'users',
   'auth_sessions',
@@ -13,11 +12,16 @@ const FORBIDDEN_SQL_TABLES = [
   'invite_tokens',
   'api_tokens',
   'extension_pair_codes',
+  'user_preferences',
   'security_audit_log',
   'api_keys',
   'ai_api_keys',
   'oob_webhook_settings',
   'framework_secrets',
+  'user_settings',
+  'session_tokens',
+  'session_keepers',
+  'session_refresh_runs',
 ];
 
 const FORBIDDEN_SQL_PATTERNS = FORBIDDEN_SQL_TABLES.map((t) => ({
@@ -246,9 +250,54 @@ function isUntrustedReconTool(toolName) {
   return UNTRUSTED_RECON_TOOLS.has(toolName);
 }
 
+// Verifies an incoming Bearer token or checks setup posture via the Go API over control-net
+// so mcp-server never needs SELECT/UPDATE access to users or api_tokens in PostgreSQL.
+async function fetchApiAuthStatus(bearerToken, env = process.env) {
+  const apiUrl = String(env.API_URL || 'http://api:8443').replace(/\/+$/, '');
+  const headers = { Accept: 'application/json' };
+  if (bearerToken) {
+    headers.Authorization = `Bearer ${bearerToken}`;
+  }
+  const res = await fetch(`${apiUrl}/auth/status`, {
+    method: 'GET',
+    headers,
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!res.ok) {
+    throw new Error(`API auth status returned HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+// Startup guardrail: in ARS0N_PUBLIC_MODE=true, refuse booting MCP with superuser postgres
+// or dev fallback database credentials.
+function validateMcpDatabasePosture(env = process.env) {
+  const publicMode = ['true', '1', 'yes'].includes(String(env.ARS0N_PUBLIC_MODE || '').trim().toLowerCase());
+  if (!publicMode) return;
+  const rawUrl = String(env.DATABASE_URL || '').trim();
+  if (!rawUrl) {
+    throw new Error('ARS0N_PUBLIC_MODE=true requires DATABASE_URL configured with least-privilege ars0n_mcp_ro credentials');
+  }
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('ARS0N_PUBLIC_MODE=true requires a valid DATABASE_URL');
+  }
+  const user = decodeURIComponent(parsed.username || '').toLowerCase();
+  const pass = decodeURIComponent(parsed.password || '');
+  if (!user || user === 'postgres') {
+    throw new Error('ARS0N_PUBLIC_MODE=true refuses connecting MCP server as postgres superuser; use ars0n_mcp_ro');
+  }
+  if (!pass || pass === 'postgres' || pass === 'ars0n_mcp_ro_dev' || pass === 'ars0n_app_dev') {
+    throw new Error('ARS0N_PUBLIC_MODE=true refuses default or empty DATABASE_URL password for MCP server');
+  }
+}
+
 // Authenticates an incoming HTTP request to /mcp, /sse, or /messages.
 // NEVER reads ?token= from URL query parameters.
-async function authenticateHttpRequest(req, dbQuery, env = process.env) {
+// verifyAuthStatus defaults to querying Go API GET /auth/status over control-net.
+async function authenticateHttpRequest(req, verifyAuthStatus, env = process.env) {
   // Reject query-string tokens loudly so operators notice misconfigured clients immediately.
   if (req && req.query && req.query.token) {
     return {
@@ -284,44 +333,37 @@ async function authenticateHttpRequest(req, dbQuery, env = process.env) {
     };
   }
 
-  // 2. Check personal scoped ars0n_mcp_... tokens in PostgreSQL api_tokens.
-  if (bearer && typeof dbQuery === 'function') {
+  const statusFetcher = typeof verifyAuthStatus === 'function' ? verifyAuthStatus : fetchApiAuthStatus;
+
+  // 2. Verify personal scoped ars0n_mcp_... tokens through the Go API (/auth/status).
+  //    Go API runs under ars0n_app, checks api_tokens + users, and updates last_used_at.
+  if (bearer) {
     try {
-      const res = await dbQuery(
-        `SELECT t.id::text AS token_id, u.id::text AS user_id, u.email, u.display_name,
-                u.role, u.disabled_at, t.client_type, t.scopes
-           FROM api_tokens t
-           JOIN users u ON u.id = t.user_id
-          WHERE t.token_hash = $1
-            AND t.client_type = 'mcp'
-            AND t.revoked_at IS NULL
-            AND (t.expires_at IS NULL OR t.expires_at > NOW())`,
-        [sha256Hex(bearer)],
-        { internalAuth: true }
-      );
-      if (res && res.rows && res.rows.length === 1) {
-        const row = res.rows[0];
-        if (!row.disabled_at) {
-          dbQuery('UPDATE api_tokens SET last_used_at = NOW() WHERE id = $1', [row.token_id], { internalAuth: true })
-            .catch(() => {});
-          return {
-            ok: true,
-            principal: {
-              userId: row.user_id,
-              email: row.email,
-              displayName: row.display_name || row.email,
-              role: row.role,
-              isAdmin: row.role === 'admin',
-              scopes: Array.isArray(row.scopes) ? row.scopes : ['mcp:read'],
-              tokenId: row.token_id,
-              rawBearer: bearer,
-              authMethod: 'api_token',
-            },
-          };
-        }
+      const data = await statusFetcher(bearer, env);
+      if (
+        data &&
+        data.authenticated === true &&
+        data.user &&
+        data.token &&
+        data.token.client_type === 'mcp'
+      ) {
+        return {
+          ok: true,
+          principal: {
+            userId: String(data.user.id),
+            email: String(data.user.email || ''),
+            displayName: String(data.user.display_name || data.user.email || ''),
+            role: String(data.user.role || 'member'),
+            isAdmin: data.user.role === 'admin',
+            scopes: Array.isArray(data.token.scopes) ? data.token.scopes : ['mcp:read'],
+            tokenId: String(data.token.id || ''),
+            rawBearer: bearer,
+            authMethod: 'api_token',
+          },
+        };
       }
-    } catch (err) {
-      // Fail closed if token verification DB lookup fails.
+    } catch (_err) {
+      // Fail closed if token verification API lookup fails.
       return {
         ok: false,
         status: 401,
@@ -337,7 +379,7 @@ async function authenticateHttpRequest(req, dbQuery, env = process.env) {
     };
   }
 
-  // 3. No Bearer token supplied: check fail-closed policy.
+  // 3. No Bearer token supplied: fail closed.
   if (publicMode || requireAuthEnv || staticToken) {
     return {
       ok: false,
@@ -347,28 +389,23 @@ async function authenticateHttpRequest(req, dbQuery, env = process.env) {
     };
   }
 
-  // Unified Auth Everywhere: once any user account exists in Postgres, require a Bearer token even on localhost.
-  if (typeof dbQuery === 'function') {
-    try {
-      const cnt = await dbQuery('SELECT COUNT(*)::int AS c FROM users', [], { internalAuth: true });
-      const userCount = cnt && cnt.rows && cnt.rows[0] ? Number(cnt.rows[0].c) : 0;
-      if (userCount > 0) {
-        return {
-          ok: false,
-          status: 401,
-          error: 'unauthorized',
-          message: 'Operator accounts are configured. Mint a scoped MCP token under Account Security or sign in with OAuth 2.1.',
-        };
-      }
-    } catch {
-      // Fail closed if DB check errors.
+  try {
+    const data = await statusFetcher('', env);
+    if (data && data.setup_required === false) {
       return {
         ok: false,
         status: 401,
         error: 'unauthorized',
-        message: 'Authentication required.',
+        message: 'Operator accounts are configured. Mint a scoped MCP token under Account Security or sign in with OAuth 2.1.',
       };
     }
+  } catch {
+    return {
+      ok: false,
+      status: 401,
+      error: 'unauthorized',
+      message: 'Authentication required.',
+    };
   }
 
   return {
@@ -393,8 +430,7 @@ async function assertTargetAccessForPrincipal(principal, targetId, dbQuery, requ
          LEFT JOIN scope_target_members m
            ON m.scope_target_id = st.id AND m.user_id = $2
         WHERE st.id = $1`,
-      [targetId, principal.userId],
-      { internalAuth: true }
+      [targetId, principal.userId]
     );
     if (!res || !res.rows || res.rows.length === 0) {
       return { allowed: true }; // Let downstream handler return canonical not-found.
@@ -443,6 +479,8 @@ module.exports = {
   checkToolCapability,
   isUntrustedReconTool,
   UNTRUSTED_RECON_BOUNDARY,
+  fetchApiAuthStatus,
+  validateMcpDatabasePosture,
   authenticateHttpRequest,
   assertTargetAccessForPrincipal,
   FORBIDDEN_SQL_TABLES,

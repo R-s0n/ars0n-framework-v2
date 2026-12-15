@@ -49,4 +49,6 @@ sys.exit('supply-chain gate failed: %s' % bad if bad else None)"
 # with it.
 RUN python -m pip uninstall -y pip
 
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["python", "/opt/LFIHunt/scanner.py"]

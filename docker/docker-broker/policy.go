@@ -18,6 +18,7 @@ var (
 	blockedControlContainers = map[string]bool{
 		"ars0n-framework-v2-api-1":            true,
 		"ars0n-framework-v2-db-1":             true,
+		"ars0n-framework-v2-db-init-1":        true,
 		"ars0n-framework-v2-nginx-1":          true,
 		"ars0n-framework-v2-client-1":         true,
 		"ars0n-framework-v2-mcp-server-1":     true,
@@ -217,6 +218,8 @@ func validateRun(rest []string) (*ValidatedCommand, error) {
 	// Enforce mandatory container hardening on every ephemeral scanner run.
 	out := []string{
 		"run",
+		"--user=1000:1000",
+		"-e", "HOME=/tmp",
 		"--cap-drop=ALL",
 		"--security-opt=no-new-privileges:true",
 		"--pids-limit=256",

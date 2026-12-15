@@ -53,4 +53,6 @@ RUN python -m pip uninstall -y pip
 # The API runs `python3 linkfinder.py` relative to this directory.
 WORKDIR /app/LinkFinder
 
+ENV HOME=/home/ars0n
+USER ars0n
 ENTRYPOINT ["python3", "linkfinder.py"]

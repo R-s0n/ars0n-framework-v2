@@ -70,4 +70,6 @@ RUN python -m pip uninstall -y pip
 # Set the working directory to where the scripts are
 WORKDIR /app
 
+ENV HOME=/home/ars0n
+USER ars0n
 CMD ["sleep", "infinity"]
