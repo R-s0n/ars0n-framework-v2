@@ -1,0 +1,66 @@
+name: Bug Report
+description: Report a reproducible bug in Ars0n Framework v2
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug! For install/Docker Q&A or feature ideas, please use [GitHub Discussions](https://github.com/R-s0n/ars0n-framework-v2/discussions) instead.
+        **Never paste live target cookies, API keys, or security vulnerabilities in public issues.**
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Component
+      options:
+        - Go API / Database (server/)
+        - Web UI (client/)
+        - Docker Compose / Build / Broker
+        - MCP Server (docker/mcp-server/)
+        - Session Keeper (docker/session-keeper/)
+        - Chrome Extension (extension/)
+        - Specific Scanner Container (docker/<tool>/)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Ars0n Framework Version / Commit
+      placeholder: "e.g. v2.0.0-rc.1 or output of git rev-parse --short HEAD"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: OS, Architecture & Docker Version
+      placeholder: "e.g. Ubuntu 24.04 x86_64, Docker 29.0.1, Compose v2.40"
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Create a Wildcard target...
+        2. Start scan...
+        3. Observe error...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. Actual Behavior
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized Logs & `node scripts/doctor.mjs` Output
+      description: Redact any target credentials, tokens, or private domains before pasting.
+      render: text
