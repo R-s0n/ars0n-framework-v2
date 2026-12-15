@@ -1,0 +1,275 @@
+package migrations
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"ars0n-framework-v2-server/utils"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+func TestLoadEmbeddedMigrationsAreValidAndSequential(t *testing.T) {
+	list, err := Load()
+	if err != nil {
+		t.Fatalf("Load() failed: %v", err)
+	}
+	if len(list) < 2 {
+		t.Fatalf("expected at least 2 migrations (baseline + FK cleanup), got %d", len(list))
+	}
+
+	for i, m := range list {
+		if m.Version != i+1 {
+			t.Errorf("migration %d (%s) has version %d, want contiguous %d", i, m.Filename, m.Version, i+1)
+		}
+		if len(m.Checksum) != 64 {
+			t.Errorf("migration %s checksum len = %d, want 64 hex chars", m.Filename, len(m.Checksum))
+		}
+		if strings.ContainsAny(m.SQL, "\u2013\u2014") {
+			t.Errorf("migration %s contains forbidden em/en dash", m.Filename)
+		}
+		upper := strings.ToUpper(m.SQL)
+		if strings.Contains(upper, "CONCURRENTLY") {
+			t.Errorf("migration %s uses CONCURRENTLY, which cannot execute inside a migration transaction", m.Filename)
+		}
+		if strings.Contains(upper, "VACUUM ") {
+			t.Errorf("migration %s uses VACUUM, which cannot execute inside a migration transaction", m.Filename)
+		}
+	}
+}
+
+func TestBaselineIncludesAll188TablesAndNucleiDefaults(t *testing.T) {
+	list, err := Load()
+	if err != nil {
+		t.Fatalf("Load() failed: %v", err)
+	}
+	baseline := list[0]
+	if baseline.Version != 1 || baseline.Name != "v2_0_baseline" {
+		t.Fatalf("first migration = %04d_%s, want 0001_v2_0_baseline", baseline.Version, baseline.Name)
+	}
+
+	re := regexp.MustCompile(`(?i)CREATE TABLE IF NOT EXISTS\s+([a-z_][a-z0-9_]*)`)
+	tables := map[string]bool{}
+	for _, m := range re.FindAllStringSubmatch(baseline.SQL, -1) {
+		tables[strings.ToLower(m[1])] = true
+	}
+	if len(tables) != 188 {
+		t.Errorf("baseline table count = %d, want 188", len(tables))
+	}
+
+	mustHave := []string{
+		"scope_targets", "nuclei_configs",
+		// 4 previously lazy-only tables
+		"ctl_company_scans", "flow_threat_links", "metabigor_asn_data", "metabigor_ip_intelligence",
+		// Feature-boot tables
+		"triage_runs", "triage_bodies", "request_flows", "detected_flow_names",
+		"replay_request_versions", "replay_variant_meta", "session_refresh_runs", "flow_detection_config",
+	}
+	for _, tbl := range mustHave {
+		if !tables[tbl] {
+			t.Errorf("baseline is missing required table %q", tbl)
+		}
+	}
+
+	// Ensure nuclei_configs defaults in 0001 stay locked to utils.DefaultNucleiTemplates/Severities.
+	wantTmpl := utils.PostgresArrayLiteral(utils.DefaultNucleiTemplates)
+	wantSev := utils.PostgresArrayLiteral(utils.DefaultNucleiSeverities)
+	if !strings.Contains(baseline.SQL, wantTmpl) {
+		t.Errorf("baseline does not contain DefaultNucleiTemplates literal %s", wantTmpl)
+	}
+	if !strings.Contains(baseline.SQL, wantSev) {
+		t.Errorf("baseline does not contain DefaultNucleiSeverities literal %s", wantSev)
+	}
+}
+
+func TestMigration0002CoversAllEightForeignKeys(t *testing.T) {
+	list, err := Load()
+	if err != nil {
+		t.Fatalf("Load() failed: %v", err)
+	}
+	m2 := list[1]
+	if m2.Version != 2 || m2.Name != "fk_integrity_cleanup" {
+		t.Fatalf("second migration = %04d_%s, want 0002_fk_integrity_cleanup", m2.Version, m2.Name)
+	}
+	expected := []struct {
+		child  string
+		parent string
+	}{
+		{"dns_records", "amass_scans"},
+		{"ips", "amass_scans"},
+		{"subdomains", "amass_scans"},
+		{"asns", "amass_scans"},
+		{"subnets", "amass_scans"},
+		{"metabigor_asn_data", "metabigor_company_scans"},
+		{"metabigor_ip_intelligence", "metabigor_company_scans"},
+		{"endpoint_validation_queue", "endpoint_validation_scans"},
+	}
+	for _, tc := range expected {
+		delToken := "DELETE FROM " + tc.child
+		fkToken := "ADD CONSTRAINT fk_" + tc.child + "_scan_id\n\t\t\tFOREIGN KEY (scan_id) REFERENCES " + tc.parent + "(scan_id) ON DELETE CASCADE"
+		delIdx := strings.Index(m2.SQL, delToken)
+		fkIdx := strings.Index(m2.SQL, fkToken)
+		if delIdx < 0 {
+			t.Errorf("0002 missing orphan sweep for %s", tc.child)
+		}
+		if fkIdx < 0 {
+			t.Errorf("0002 missing cascading FK for %s referencing %s(scan_id)", tc.child, tc.parent)
+		}
+		if delIdx >= 0 && fkIdx >= 0 && delIdx > fkIdx {
+			t.Errorf("0002 sweeps %s after adding FK instead of before", tc.child)
+		}
+	}
+}
+
+func TestLoadFromFSRejectsMalformedAndDuplicateFiles(t *testing.T) {
+	badName := fstest.MapFS{"bad_name.sql": {Data: []byte("SELECT 1;")}}
+	if _, err := loadFromFS(badName); err == nil {
+		t.Error("expected malformed filename to be rejected")
+	}
+
+	dupVer := fstest.MapFS{
+		"0001_first.sql":  {Data: []byte("SELECT 1;")},
+		"0001_second.sql": {Data: []byte("SELECT 2;")},
+	}
+	if _, err := loadFromFS(dupVer); err == nil {
+		t.Error("expected duplicate version number to be rejected")
+	}
+
+	emptySQL := fstest.MapFS{"0001_empty.sql": {Data: []byte("   \n  ")}}
+	if _, err := loadFromFS(emptySQL); err == nil {
+		t.Error("expected empty migration file to be rejected")
+	}
+}
+
+// --- Fake connRunner / txRunner / pgx.Rows for unit-testing Apply orchestration ---
+
+type fakeAppliedRows struct {
+	items []struct {
+		ver int
+		sum string
+	}
+	idx int
+}
+
+func (r *fakeAppliedRows) Close()                                       {}
+func (r *fakeAppliedRows) Err() error                                   { return nil }
+func (r *fakeAppliedRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
+func (r *fakeAppliedRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+func (r *fakeAppliedRows) Next() bool {
+	if r.idx >= len(r.items) {
+		return false
+	}
+	r.idx++
+	return true
+}
+func (r *fakeAppliedRows) Scan(dest ...any) error {
+	cur := r.items[r.idx-1]
+	*(dest[0].(*int)) = cur.ver
+	*(dest[1].(*string)) = cur.sum
+	return nil
+}
+func (r *fakeAppliedRows) Values() ([]any, error) { return nil, nil }
+func (r *fakeAppliedRows) RawValues() [][]byte    { return nil }
+func (r *fakeAppliedRows) Conn() *pgx.Conn        { return nil }
+
+type fakeTx struct {
+	execs      []string
+	failOn     string
+	committed  bool
+	rolledBack bool
+}
+
+func (f *fakeTx) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+	f.execs = append(f.execs, sql)
+	if f.failOn != "" && strings.Contains(sql, f.failOn) {
+		return pgconn.CommandTag{}, errors.New("simulated migration error")
+	}
+	return pgconn.CommandTag{}, nil
+}
+func (f *fakeTx) Commit(context.Context) error   { f.committed = true; return nil }
+func (f *fakeTx) Rollback(context.Context) error { f.rolledBack = true; return nil }
+
+type fakeConn struct {
+	locked   bool
+	unlocked bool
+	released bool
+	applied  []struct {
+		ver int
+		sum string
+	}
+	txs    []*fakeTx
+	failOn string
+}
+
+func (c *fakeConn) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+	if strings.Contains(sql, "pg_advisory_lock") {
+		c.locked = true
+	}
+	if strings.Contains(sql, "pg_advisory_unlock") {
+		c.unlocked = true
+	}
+	return pgconn.CommandTag{}, nil
+}
+func (c *fakeConn) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+	return &fakeAppliedRows{items: c.applied}, nil
+}
+func (c *fakeConn) Begin(context.Context) (txRunner, error) {
+	tx := &fakeTx{failOn: c.failOn}
+	c.txs = append(c.txs, tx)
+	return tx, nil
+}
+func (c *fakeConn) Release() { c.released = true }
+
+func TestApplyWithConnSkipsAppliedAndCommitsPendingUnderLock(t *testing.T) {
+	m1 := Migration{Version: 1, Name: "first", Filename: "0001_first.sql", Checksum: "aaa", SQL: "SELECT 1;"}
+	m2 := Migration{Version: 2, Name: "second", Filename: "0002_second.sql", Checksum: "bbb", SQL: "SELECT 2;"}
+
+	fc := &fakeConn{
+		applied: []struct {
+			ver int
+			sum string
+		}{{ver: 1, sum: "aaa"}},
+	}
+	summary, err := applyWithConn(context.Background(), fc, []Migration{m1, m2})
+	if err != nil {
+		t.Fatalf("applyWithConn returned error: %v", err)
+	}
+	if !fc.locked || !fc.unlocked || !fc.released {
+		t.Fatalf("lock lifecycle broken: locked=%v unlocked=%v released=%v", fc.locked, fc.unlocked, fc.released)
+	}
+	if summary.AlreadyApplied != 1 {
+		t.Errorf("AlreadyApplied = %d, want 1", summary.AlreadyApplied)
+	}
+	if len(summary.NewlyApplied) != 1 || summary.NewlyApplied[0] != 2 {
+		t.Errorf("NewlyApplied = %v, want [2]", summary.NewlyApplied)
+	}
+	if len(fc.txs) != 1 || !fc.txs[0].committed || fc.txs[0].rolledBack {
+		t.Fatalf("expected 1 committed tx, got %d", len(fc.txs))
+	}
+}
+
+func TestApplyWithConnRollsBackAndUnlocksOnFailure(t *testing.T) {
+	m1 := Migration{Version: 1, Name: "ok", Filename: "0001_ok.sql", Checksum: "aaa", SQL: "SELECT 1;"}
+	m2 := Migration{Version: 2, Name: "boom", Filename: "0002_boom.sql", Checksum: "bbb", SQL: "FAIL_HERE;"}
+
+	fc := &fakeConn{failOn: "FAIL_HERE"}
+	summary, err := applyWithConn(context.Background(), fc, []Migration{m1, m2})
+	if err == nil {
+		t.Fatal("expected error from failing migration 0002")
+	}
+	if !fc.locked || !fc.unlocked || !fc.released {
+		t.Fatalf("lock lifecycle must always release on failure: locked=%v unlocked=%v released=%v", fc.locked, fc.unlocked, fc.released)
+	}
+	if len(summary.NewlyApplied) != 1 || summary.NewlyApplied[0] != 1 {
+		t.Errorf("NewlyApplied = %v, want [1]", summary.NewlyApplied)
+	}
+	if len(fc.txs) != 2 || !fc.txs[0].committed || !fc.txs[1].rolledBack || fc.txs[1].committed {
+		t.Fatalf("tx rollback state wrong: tx0.committed=%v tx1.rolledBack=%v tx1.committed=%v",
+			fc.txs[0].committed, fc.txs[1].rolledBack, fc.txs[1].committed)
+	}
+}

@@ -93,30 +93,6 @@ func RunMetabigorCompanyScan(w http.ResponseWriter, r *http.Request) {
 	scanID := uuid.New().String()
 	log.Printf("[METABIGOR-COMPANY] [INFO] Generated new scan ID: %s", scanID)
 
-	createTableQuery := `
-		CREATE TABLE IF NOT EXISTS metabigor_company_scans (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			scan_id UUID NOT NULL UNIQUE,
-			company_name TEXT NOT NULL,
-			status VARCHAR(50) NOT NULL,
-			result TEXT,
-			error TEXT,
-			stdout TEXT,
-			stderr TEXT,
-			command TEXT,
-			execution_time TEXT,
-			created_at TIMESTAMP DEFAULT NOW(),
-			scope_target_id UUID REFERENCES scope_targets(id) ON DELETE CASCADE,
-			auto_scan_session_id UUID REFERENCES auto_scan_sessions(id) ON DELETE SET NULL
-		);`
-	_, err = dbPool.Exec(context.Background(), createTableQuery)
-	if err != nil {
-		log.Printf("[METABIGOR-COMPANY] [ERROR] Failed to create metabigor_company_scans table: %v", err)
-		http.Error(w, "Failed to create scan table.", http.StatusInternalServerError)
-		return
-	}
-	log.Printf("[METABIGOR-COMPANY] [INFO] Ensured metabigor_company_scans table exists")
-
 	var insertQuery string
 	var args []interface{}
 	if payload.AutoScanSessionID != nil && *payload.AutoScanSessionID != "" {
@@ -261,60 +237,7 @@ func ExecuteMetabigorCompanyScan(scanID, companyName string) {
 }
 
 func createMetabigorTables() {
-	// Create network ranges table
-	networkTableQuery := `
-		CREATE TABLE IF NOT EXISTS metabigor_network_ranges (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			scan_id UUID NOT NULL,
-			cidr_block VARCHAR(50),
-			asn VARCHAR(20),
-			organization TEXT,
-			country VARCHAR(10),
-			scan_type VARCHAR(20),
-			created_at TIMESTAMP DEFAULT NOW()
-		);`
-
-	_, err := dbPool.Exec(context.Background(), networkTableQuery)
-	if err != nil {
-		log.Printf("[METABIGOR] [ERROR] Failed to create metabigor_network_ranges table: %v", err)
-	}
-
-	// Create ASN data table
-	asnTableQuery := `
-		CREATE TABLE IF NOT EXISTS metabigor_asn_data (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			scan_id UUID NOT NULL,
-			asn_number VARCHAR(20),
-			organization TEXT,
-			country VARCHAR(10),
-			scan_type VARCHAR(20),
-			created_at TIMESTAMP DEFAULT NOW()
-		);`
-
-	_, err = dbPool.Exec(context.Background(), asnTableQuery)
-	if err != nil {
-		log.Printf("[METABIGOR] [ERROR] Failed to create metabigor_asn_data table: %v", err)
-	}
-
-	// Create IP intelligence table
-	ipIntelTableQuery := `
-		CREATE TABLE IF NOT EXISTS metabigor_ip_intelligence (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			scan_id UUID NOT NULL,
-			ip_address INET,
-			asn VARCHAR(20),
-			organization TEXT,
-			country VARCHAR(10),
-			city VARCHAR(100),
-			open_ports INTEGER[],
-			services TEXT[],
-			created_at TIMESTAMP DEFAULT NOW()
-		);`
-
-	_, err = dbPool.Exec(context.Background(), ipIntelTableQuery)
-	if err != nil {
-		log.Printf("[METABIGOR] [ERROR] Failed to create metabigor_ip_intelligence table: %v", err)
-	}
+	// Schema is created upfront by server/migrations/0001_v2_0_baseline.sql and 0002_fk_integrity_cleanup.sql.
 }
 
 // ParseAndStoreMetabigorResults keeps every range metabigor returned, which is what the netd and asn
@@ -523,30 +446,6 @@ func GetMetabigorCompanyScansForScopeTarget(w http.ResponseWriter, r *http.Reque
 	if scopeTargetID == "" {
 		log.Printf("[METABIGOR-COMPANY] [ERROR] No scope target ID provided")
 		http.Error(w, "No scope target ID provided", http.StatusBadRequest)
-		return
-	}
-
-	// Ensure the table exists before trying to query it
-	createTableQuery := `
-		CREATE TABLE IF NOT EXISTS metabigor_company_scans (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			scan_id UUID NOT NULL UNIQUE,
-			company_name TEXT NOT NULL,
-			status VARCHAR(50) NOT NULL,
-			result TEXT,
-			error TEXT,
-			stdout TEXT,
-			stderr TEXT,
-			command TEXT,
-			execution_time TEXT,
-			created_at TIMESTAMP DEFAULT NOW(),
-			scope_target_id UUID REFERENCES scope_targets(id) ON DELETE CASCADE,
-			auto_scan_session_id UUID REFERENCES auto_scan_sessions(id) ON DELETE SET NULL
-		);`
-	_, err := dbPool.Exec(context.Background(), createTableQuery)
-	if err != nil {
-		log.Printf("[METABIGOR-COMPANY] [ERROR] Failed to create metabigor_company_scans table: %v", err)
-		http.Error(w, "Failed to create scan table.", http.StatusInternalServerError)
 		return
 	}
 

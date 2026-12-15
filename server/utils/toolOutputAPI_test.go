@@ -169,12 +169,13 @@ func TestScanIDIsBoundNotInterpolated(t *testing.T) {
 // nothing" for every run in it, which is the exact lie this file exists to stop, so the registry is
 // checked against the schema rather than trusted.
 func TestRegisteredTablesAllCarryTheFullOutputColumnSet(t *testing.T) {
-	// database.go holds most of the schema, but not all of it: ctl_company_scans is created lazily by
-	// companyDomainUtils.go, so a test that read only database.go would call a real table missing.
+	// Scan embedded SQL migrations (authoritative schema source) as well as any local Go DDL.
+	migrationsFiles, _ := filepath.Glob(filepath.Join("..", "migrations", "*.sql"))
 	sources, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Skipf("cannot list the package: %v", err)
 	}
+	sources = append(migrationsFiles, sources...)
 	sources = append(sources, filepath.Join("..", "database.go"))
 
 	blockRE := regexp.MustCompile(`(?s)CREATE TABLE IF NOT EXISTS (\w+) \((.*?)\);`)

@@ -92,27 +92,6 @@ func main() {
 
 	createTables()
 
-	// The Request Flow Builder ships its DDL as an exported var next to its handlers rather than in
-	// createTables. Applied here, at boot, rather than lazily from the handlers: every builder route
-	// touches request_flows or request_flow_steps, so without this the whole feature is a set of
-	// registered routes that 500. Idempotent (CREATE TABLE IF NOT EXISTS), and non-fatal, because a
-	// DDL failure should cost one feature rather than the whole API.
-	if err := utils.EnsureRequestFlowBuilderSchema(context.Background()); err != nil {
-		log.Printf("[REQUEST-FLOW-BUILDER] Schema could not be applied, builder routes will fail: %v", err)
-	}
-
-	// Names for detected flows, same arrangement and same reasoning. Non-fatal: without the table the
-	// flow list still works and simply shows every flow under its derived label.
-	if err := utils.EnsureDetectedFlowNamesSchema(context.Background()); err != nil {
-		log.Printf("[FLOW-NAME] Schema could not be applied, flows will show derived labels only: %v", err)
-	}
-
-	// The remaining per-feature tables that were created lazily on first use (replay request-version
-	// tree and variant metadata, session auto-refresh run log, flow-detection config). Applied at boot
-	// for the same reason as the two above, and because a .rs0n restore into a fresh framework used to
-	// silently skip these tables' rows when the table did not exist yet. Each is guarded by sync.Once.
-	utils.EnsureFeatureSchemas()
-
 	// Pick up any auto scan the previous process was running. Must come after createTables, whose
 	// sweep clears the scan rows belonging to whichever step was mid-flight.
 	utils.ResumeInterruptedAutoScans()
@@ -133,6 +112,10 @@ func main() {
 	// keeper's self-reported health back into the row. A no-op when no keeper rows exist. See
 	// sessionKeeper.go.
 	utils.StartSessionKeeperLoop(15 * time.Second)
+
+	// Periodic database retention & orphan blob GC (manual_crawl_body_blobs, aged triage_bodies,
+	// terminal endpoint_validation_queue rows, and aged discovery tool stdout/stderr).
+	utils.StartDatabaseRetentionLoop(context.Background(), 10*time.Minute, 24*time.Hour)
 
 	// Hand the embedded knowledge base to the handlers, rooted so their paths start at methodology/
 	// rather than at knowledge-base/. Logged with a count because a zero means the embed stopped
@@ -812,6 +795,7 @@ func main() {
 	r.HandleFunc("/threat-model/{threat_id}/test-status", utils.SetThreatModelTestStatus).Methods("PATCH", "OPTIONS")
 
 	r.HandleFunc("/health", utils.HealthCheck).Methods("GET", "OPTIONS")
+	r.HandleFunc("/api/maintenance/prune", utils.HandleRunMaintenancePrune).Methods("POST", "OPTIONS")
 	r.HandleFunc("/manual-crawl/start", utils.StartManualCrawl).Methods("POST", "OPTIONS")
 	r.HandleFunc("/manual-crawl/capture", utils.CaptureManualCrawlRequest).Methods("POST", "OPTIONS")
 	r.HandleFunc("/manual-crawl/capture/batch", utils.CaptureManualCrawlBatch).Methods("POST", "OPTIONS")
@@ -1557,16 +1541,6 @@ func updateAutoScanState(w http.ResponseWriter, r *http.Request) {
 				current_step = $2, 
 				updated_at = NOW()
 		`, targetID, requestData.CurrentStep)
-
-		// Try to add the missing columns
-		_, alterErr := dbPool.Exec(context.Background(), `
-			ALTER TABLE auto_scan_state 
-			ADD COLUMN IF NOT EXISTS is_paused BOOLEAN DEFAULT false,
-			ADD COLUMN IF NOT EXISTS is_cancelled BOOLEAN DEFAULT false;
-		`)
-		if alterErr != nil {
-			log.Printf("Error adding missing columns: %v", alterErr)
-		}
 	}
 
 	if execErr != nil {
@@ -1585,47 +1559,6 @@ func updateAutoScanState(w http.ResponseWriter, r *http.Request) {
 		"is_cancelled":    requestData.IsCancelled,
 	})
 }
-
-// The createTables function is already defined in database.go
-// func createTables() {
-// 	// Create the tables if they don't exist
-// 	_, err := dbPool.Exec(context.Background(), `
-// 		CREATE TABLE IF NOT EXISTS scope_targets (
-// 			id SERIAL PRIMARY KEY,
-// 			type VARCHAR(255) NOT NULL,
-// 			mode VARCHAR(255) NOT NULL,
-// 			scope_target VARCHAR(255) NOT NULL,
-// 			active BOOLEAN DEFAULT false,
-// 			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-// 		);
-
-// 		CREATE TABLE IF NOT EXISTS user_settings (
-// 			id SERIAL PRIMARY KEY,
-// 			amass_rate_limit INTEGER DEFAULT 10,
-// 			httpx_rate_limit INTEGER DEFAULT 150,
-// 			subfinder_rate_limit INTEGER DEFAULT 20,
-// 			gau_rate_limit INTEGER DEFAULT 10,
-// 			sublist3r_rate_limit INTEGER DEFAULT 10,
-// 			assetfinder_rate_limit INTEGER DEFAULT 10,
-// 			ctl_rate_limit INTEGER DEFAULT 10,
-// 			shuffledns_rate_limit INTEGER DEFAULT 10,
-// 			cewl_rate_limit INTEGER DEFAULT 10,
-// 			gospider_rate_limit INTEGER DEFAULT 5,
-// 			subdomainizer_rate_limit INTEGER DEFAULT 5,
-// 			nuclei_screenshot_rate_limit INTEGER DEFAULT 20,
-// 			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-// 			updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-// 		);
-
-// 		-- Insert default settings if none exist
-// 		INSERT INTO user_settings (id)
-// 		SELECT 1
-// 		WHERE NOT EXISTS (SELECT 1 FROM user_settings WHERE id = 1);
-// 	`)
-// 	if err != nil {
-// 		log.Fatalf("Error creating tables: %v", err)
-// 	}
-// }
 
 func getAutoScanConfig(w http.ResponseWriter, r *http.Request) {
 	row := dbPool.QueryRow(context.Background(), `
@@ -3924,24 +3857,6 @@ func getKatanaCompanyConfig(w http.ResponseWriter, r *http.Request) {
 
 	log.Printf("[INFO] Getting Katana Company config for scope target ID: %s", scopeTargetID)
 
-	createTableQuery := `
-		CREATE TABLE IF NOT EXISTS katana_company_configs (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			scope_target_id UUID NOT NULL UNIQUE REFERENCES scope_targets(id) ON DELETE CASCADE,
-			selected_domains JSONB NOT NULL DEFAULT '[]',
-			include_wildcard_results BOOLEAN DEFAULT FALSE,
-			selected_wildcard_domains JSONB DEFAULT '[]',
-			selected_live_web_servers JSONB DEFAULT '[]',
-			created_at TIMESTAMP DEFAULT NOW(),
-			updated_at TIMESTAMP DEFAULT NOW()
-		);`
-	_, err := dbPool.Exec(context.Background(), createTableQuery)
-	if err != nil {
-		log.Printf("[ERROR] Failed to create katana_company_configs table: %v", err)
-		http.Error(w, "Failed to create config table.", http.StatusInternalServerError)
-		return
-	}
-
 	var config struct {
 		ID                      string    `json:"id"`
 		ScopeTargetID           string    `json:"scope_target_id"`
@@ -3956,7 +3871,7 @@ func getKatanaCompanyConfig(w http.ResponseWriter, r *http.Request) {
 	query := `SELECT id, scope_target_id, selected_domains, include_wildcard_results, selected_wildcard_domains, selected_live_web_servers, created_at, updated_at FROM katana_company_configs WHERE scope_target_id = $1`
 
 	var selectedDomainsJSON, selectedWildcardDomainsJSON, selectedLiveWebServersJSON string
-	err = dbPool.QueryRow(context.Background(), query, scopeTargetID).Scan(
+	err := dbPool.QueryRow(context.Background(), query, scopeTargetID).Scan(
 		&config.ID,
 		&config.ScopeTargetID,
 		&selectedDomainsJSON,

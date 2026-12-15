@@ -44,10 +44,29 @@ var AuthSessionSchema = []string{
 	 END $$;`,
 
 	// --- auth_flows ---
-	// magic_link joins the category list. A CHECK cannot be widened in place, so drop and recreate.
-	`ALTER TABLE auth_flows DROP CONSTRAINT IF EXISTS auth_flows_category_check;`,
-	`ALTER TABLE auth_flows ADD CONSTRAINT auth_flows_category_check
-	   CHECK (category IN ('register','login','mfa_otp','magic_link','reset'));`,
+	// magic_link joins the category list. Guard with pg_constraint check to avoid unconditional boot locks.
+	`DO $$
+	 BEGIN
+	   IF EXISTS (
+	     SELECT 1 FROM pg_constraint
+	     WHERE conname = 'auth_flows_category_check'
+	       AND conrelid = 'auth_flows'::regclass
+	   ) THEN
+	     IF NOT EXISTS (
+	       SELECT 1 FROM pg_constraint
+	       WHERE conname = 'auth_flows_category_check'
+	         AND conrelid = 'auth_flows'::regclass
+	         AND pg_get_constraintdef(oid) LIKE '%''magic_link''%'
+	     ) THEN
+	       ALTER TABLE auth_flows DROP CONSTRAINT auth_flows_category_check;
+	       ALTER TABLE auth_flows ADD CONSTRAINT auth_flows_category_check
+	         CHECK (category IN ('register','login','mfa_otp','magic_link','reset'));
+	     END IF;
+	   ELSE
+	     ALTER TABLE auth_flows ADD CONSTRAINT auth_flows_category_check
+	       CHECK (category IN ('register','login','mfa_otp','magic_link','reset'));
+	   END IF;
+	 END $$;`,
 	// How the flow was produced (recorded via the extension vs manual), and the creation/refresh axis
 	// (orthogonal to category): a flow the detector builds from a silent-refresh capture is 'refresh',
 	// everything else stays 'creation'. See docs/OAUTH_REFRESH_DESIGN.md.
@@ -68,10 +87,29 @@ var AuthSessionSchema = []string{
 	// cross-account IDOR) never seed each other's Cognito cookies into the same headless profile.
 	// '' means unassigned; the keeper's "adopt" tags a target's untagged cookies to one account.
 	`ALTER TABLE session_tokens ADD COLUMN IF NOT EXISTS keeper_name VARCHAR(128) NOT NULL DEFAULT ''`,
-	// token_role gains 'refresh'. Drop-and-recreate widens an existing two-value constraint to three.
-	`ALTER TABLE session_tokens DROP CONSTRAINT IF EXISTS session_tokens_token_role_check;`,
-	`ALTER TABLE session_tokens ADD CONSTRAINT session_tokens_token_role_check
-	   CHECK (token_role IN ('credential','companion','refresh'));`,
+	// token_role gains 'refresh'. Guarded to avoid unconditional drop/add locks on converged DBs.
+	`DO $$
+	 BEGIN
+	   IF EXISTS (
+	     SELECT 1 FROM pg_constraint
+	     WHERE conname = 'session_tokens_token_role_check'
+	       AND conrelid = 'session_tokens'::regclass
+	   ) THEN
+	     IF NOT EXISTS (
+	       SELECT 1 FROM pg_constraint
+	       WHERE conname = 'session_tokens_token_role_check'
+	         AND conrelid = 'session_tokens'::regclass
+	         AND pg_get_constraintdef(oid) LIKE '%''refresh''%'
+	     ) THEN
+	       ALTER TABLE session_tokens DROP CONSTRAINT session_tokens_token_role_check;
+	       ALTER TABLE session_tokens ADD CONSTRAINT session_tokens_token_role_check
+	         CHECK (token_role IN ('credential','companion','refresh'));
+	     END IF;
+	   ELSE
+	     ALTER TABLE session_tokens ADD CONSTRAINT session_tokens_token_role_check
+	       CHECK (token_role IN ('credential','companion','refresh'));
+	   END IF;
+	 END $$;`,
 	// OAuth access/refresh-token model (docs/OAUTH_REFRESH_DESIGN.md). All nullable and additive.
 	// refresh_token_id is the first token->token link; refresh_flow_id is the headless refresh flow;
 	// refresh_strategy/transport/material_key describe how (and whether) the session renews.
@@ -157,12 +195,29 @@ var AuthSessionSchema = []string{
 	   ADD COLUMN IF NOT EXISTS login_password_enc BYTEA,
 	   ADD COLUMN IF NOT EXISTS consecutive_login_failures INTEGER NOT NULL DEFAULT 0,
 	   ADD COLUMN IF NOT EXISTS last_login_attempt_at TIMESTAMP;`,
-	// 'logging_in' joins the status set. Drop-and-recreate widens the inline CHECK on existing DBs; the
-	// CREATE TABLE above already lists it for fresh DBs. Same drop-and-recreate pattern as the
-	// session_tokens_token_role_check widen earlier in this file.
-	`ALTER TABLE session_keepers DROP CONSTRAINT IF EXISTS session_keepers_status_check;`,
-	`ALTER TABLE session_keepers ADD CONSTRAINT session_keepers_status_check
-	   CHECK (status IN ('pending','seeding','live','logging_in','needs_recapture','stopped','error'));`,
+	// 'logging_in' joins the status set. Guarded to avoid unconditional drop/add locks on converged DBs.
+	`DO $$
+	 BEGIN
+	   IF EXISTS (
+	     SELECT 1 FROM pg_constraint
+	     WHERE conname = 'session_keepers_status_check'
+	       AND conrelid = 'session_keepers'::regclass
+	   ) THEN
+	     IF NOT EXISTS (
+	       SELECT 1 FROM pg_constraint
+	       WHERE conname = 'session_keepers_status_check'
+	         AND conrelid = 'session_keepers'::regclass
+	         AND pg_get_constraintdef(oid) LIKE '%''needs_recapture''%'
+	     ) THEN
+	       ALTER TABLE session_keepers DROP CONSTRAINT session_keepers_status_check;
+	       ALTER TABLE session_keepers ADD CONSTRAINT session_keepers_status_check
+	         CHECK (status IN ('pending','seeding','live','logging_in','needs_recapture','stopped','error'));
+	     END IF;
+	   ELSE
+	     ALTER TABLE session_keepers ADD CONSTRAINT session_keepers_status_check
+	       CHECK (status IN ('pending','seeding','live','logging_in','needs_recapture','stopped','error'));
+	   END IF;
+	 END $$;`,
 }
 
 // EnsureAuthSessionSchema applies AuthSessionSchema. It is idempotent. The test harness calls it so a

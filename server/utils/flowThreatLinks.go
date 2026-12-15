@@ -198,11 +198,6 @@ func GetFlowThreatLinks(w http.ResponseWriter, r *http.Request) {
 	scopeTargetID := mux.Vars(r)["scope_target_id"]
 	ctx := r.Context()
 
-	if err := EnsureFlowThreatLinkSchema(ctx); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
-	}
-
 	rows, err := dbPool.Query(ctx, `
 		SELECT l.id::text, l.threat_id::text, l.flow_id, l.flow_kind, l.note,
 		       COALESCE(t.mechanism,''), COALESCE(t.category,''), COALESCE(t.one_sentence,'')
@@ -278,11 +273,6 @@ func SetFlowThreatLink(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	scopeTargetID := mux.Vars(r)["scope_target_id"]
 	ctx := r.Context()
-
-	if err := EnsureFlowThreatLinkSchema(ctx); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
-	}
 
 	var payload struct {
 		ThreatID string `json:"threat_id"`
