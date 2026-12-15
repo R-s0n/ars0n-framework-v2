@@ -2,15 +2,16 @@
   "manifest_version": 3,
   "name": "Ars0n Framework - Manual Crawling",
   "version": "2.0.0",
+  "version_name": "2.0.0-rc.1",
   "description": "Capture HTTP traffic during manual exploration for the Ars0n Framework v2",
   "minimum_chrome_version": "111",
   "permissions": [
     "tabs",
     "storage",
     "alarms",
-    "activeTab",
-    "webNavigation",
-    "webRequest",
+    "webRequest"
+  ],
+  "optional_permissions": [
     "debugger"
   ],
   "host_permissions": [

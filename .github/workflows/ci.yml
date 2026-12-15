@@ -152,11 +152,12 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
-      - name: Verify generated attack catalog and knowledge index are up to date
+      - name: Verify generated attack catalog, knowledge index, and VERSION sync
         run: |
           set -euo pipefail
           node scripts/gen-attack-catalog.mjs --check
           node scripts/gen-knowledge-index.mjs --check
+          node scripts/bump-version.mjs --check
       - name: Verify docker-compose manifests and PostgreSQL 18 pin
         run: |
           set -euo pipefail

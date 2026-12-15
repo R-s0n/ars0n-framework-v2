@@ -18,6 +18,7 @@ node_modules/
 # runs `npm run build`), so nothing here is worth versioning.
 /build
 client/build/
+/dist/
 
 # Runtime state, not source.
 #

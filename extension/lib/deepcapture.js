@@ -33,6 +33,9 @@ export function configureDeepCapture(options) {
 
 function bindListeners() {
   if (listenersBound) return;
+  if (typeof chrome === 'undefined' || !chrome.debugger || !chrome.debugger.onEvent) {
+    return;
+  }
   listenersBound = true;
 
   chrome.debugger.onEvent.addListener(handleDebuggerEvent);
@@ -48,6 +51,10 @@ export function getAttachedTabs() {
 }
 
 export async function attachToTab(tabId) {
+  if (typeof chrome === 'undefined' || !chrome.debugger) {
+    return { ok: false, error: 'Debugger permission not granted. Enable Deep Capture in the popup to grant it.' };
+  }
+  bindListeners();
   if (attached.has(tabId)) return { ok: true };
 
   try {

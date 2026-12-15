@@ -35,7 +35,7 @@ var (
 	dbPool       *pgxpool.Pool
 	shuttingDown atomic.Bool
 	// appVersion and appCommit may be overridden via -ldflags at build time.
-	appVersion = "2.0.0-rc1"
+	appVersion = "2.0.0-rc.1"
 	appCommit  = "dev"
 )
 
