@@ -1,8 +1,21 @@
+const crypto = require('crypto');
 const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { SSEServerTransport } = require('@modelcontextprotocol/sdk/server/sse.js');
+const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
 const { hostHeaderValidation } = require('@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js');
 const express = require('express');
-const { getPool } = require('./db');
+const { getPool, query } = require('./db');
+const {
+  runWithPrincipal,
+  getCurrentPrincipal,
+  checkToolCapability,
+  isWriteToolCall,
+  isUntrustedReconTool,
+  UNTRUSTED_RECON_BOUNDARY,
+  authenticateHttpRequest,
+  assertTargetAccessForPrincipal,
+} = require('./security');
+const { registerOAuthRoutes } = require('./oauth');
 
 // Existing query tools
 const { listTargetsSchema, listTargets, getTargetSummarySchema, getTargetSummary, getScanStatusSchema, getScanStatus } = require('./tools/targets');
@@ -225,6 +238,9 @@ async function attachGuidance(toolName, params, extra, envelope, goalInfo) {
   // Guidance and the heartbeat go FIRST. A caller that reads the head of a five hundred line result
   // should still see them; appended, they are the thing most likely to be scrolled past or clipped.
   const head = {};
+  if (isUntrustedReconTool(toolName)) {
+    head._security_boundary = UNTRUSTED_RECON_BOUNDARY;
+  }
   if (payload) head.guidance = payload;
   if (heartbeat) head.keep_hunting = heartbeat;
   // Role hint rides every eligible result like the heartbeat, derived from the tool's guidance step.
@@ -279,15 +295,21 @@ const GATE_MODE = (() => {
 // gate must never block reading a scan you already ran). Everything not listed - recon, reads,
 // replay_request, manage_goals, the session tools - is never gated.
 const ALWAYS_HUNT = new Set(['run_scan', 'run_url_workflow', 'run_wildcard_workflow',
-  'run_company_workflow', 'start_auto_scan', 'run_endpoint_scan', 'run_waf_probe']);
+  'run_company_workflow', 'start_auto_scan', 'run_endpoint_scan', 'run_waf_probe',
+  'enrich_company_assets']);
 const ACTION_HUNT = new Set(['manage_fuzz', 'manage_param_enum', 'manage_xss', 'manage_sqli',
   'manage_cmdi', 'manage_redirect', 'manage_lfi', 'manage_cache', 'manage_smuggling',
   'manage_access_bypass', 'manage_graphql', 'manage_sensitive_leak', 'manage_exposed_git',
-  'manage_misc']);
+  'manage_misc', 'manage_flow_detection', 'manage_wildcard_tools', 'manage_company_tools']);
 
 function isHuntAction(toolName, params) {
   if (ALWAYS_HUNT.has(toolName)) return true;
-  return ACTION_HUNT.has(toolName) && params && params.action === 'run';
+  const action = params && typeof params.action === 'string' ? params.action : '';
+  if (ACTION_HUNT.has(toolName) && action === 'run') return true;
+  if (toolName === 'manage_detected_flows' && action === 'run' && params.dry_run === false) return true;
+  if (toolName === 'manage_flow_builder' && (action === 'replay' || action === 'replay_step')) return true;
+  if (toolName === 'manage_attack_vectors' && (action === 'investigate' || action === 'run_reflection_probe')) return true;
+  return false;
 }
 
 // The refusal a hard gate returns INSTEAD of running the tool. NON-isError on purpose: it is not a
@@ -347,10 +369,33 @@ function _resetGoalCache() { goalCache.clear(); }
 // with no active goal, and only by returning a non-error pointer instead of running them.
 function teach(toolName, handler) {
   return async (params, extra) => {
+    const targetId = params && (params.target_id || params.targetId || params.scope_target_id);
+    const principal = getCurrentPrincipal();
+
+    // 1. Enforce scoped Bearer token capability profile (mcp:read / mcp:hunt / mcp:secrets)
+    if (principal) {
+      const cap = checkToolCapability(principal, toolName, params);
+      if (!cap.allowed) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: JSON.stringify({ error: cap.error, message: cap.message }, null, 2) }],
+        };
+      }
+      // 2. Enforce per-scope-target collaboration ACL for non-admin users before direct DB queries or API calls.
+      if (targetId) {
+        const acl = await assertTargetAccessForPrincipal(principal, targetId, query, isWriteToolCall(toolName, params));
+        if (!acl.allowed) {
+          return {
+            isError: true,
+            content: [{ type: 'text', text: JSON.stringify({ error: acl.error, message: acl.message, target_id: targetId }, null, 2) }],
+          };
+        }
+      }
+    }
+
     // The per-target goal layer. Fetch the active goal once (reused by the gate and the goal line).
     // Fail-open on a read error: a goals-check glitch must not block real testing, and the soft
     // reminder still rides. undefined goalInfo means the layer is off or there is no target in scope.
-    const targetId = params && (params.target_id || params.targetId || params.scope_target_id);
     let goalInfo;
     if (GATE_MODE !== 'off' && targetId) {
       // A goals mutation must be seen at once, so manage_goals bypasses and clears the cache.
@@ -1339,15 +1384,18 @@ OWNED FLAGS ARE NOT OPTIONS. Pass owned_flags true to option_reference; the reas
   return server;
 }
 
-// Returns true when the request is allowed. Auth is only enforced if MCP_AUTH_TOKEN is set; the
-// token may be supplied as `Authorization: Bearer <token>` or as a `?token=` query param (the
-// latter for EventSource/SSE clients that can't send custom headers).
-function authorized(req) {
-  if (!AUTH_TOKEN) return true;
-  const header = req.headers['authorization'] || '';
-  const bearer = header.startsWith('Bearer ') ? header.slice(7) : '';
-  const token = bearer || req.query.token || '';
-  return token === AUTH_TOKEN;
+function sendAuthChallenge(req, res, authResult) {
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '127.0.0.1:3001').split(',')[0].trim();
+  const origin = String(process.env.MCP_PUBLIC_URL || `${proto}://${host}`).replace(/\/+$/, '');
+  res.setHeader(
+    'WWW-Authenticate',
+    `Bearer realm="ars0n-mcp", resource_metadata="${origin}/.well-known/oauth-protected-resource"`
+  );
+  res.status(authResult.status || 401).json({
+    error: authResult.error || 'unauthorized',
+    message: authResult.message || 'Authentication required',
+  });
 }
 
 async function main() {
@@ -1361,48 +1409,143 @@ async function main() {
   }
 
   const app = express();
-  // Before every route, /health included. No body-parser middleware (express.json, urlencoded, raw)
-  // on purpose: SSEServerTransport reads the body itself, and body-parser's inflate path is where
-  // GHSA-27r3-jxmh-p828 lives.
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    next();
+  });
+  // Before every route, /health included. No global body-parser middleware on transport routes:
+  // StreamableHTTPServerTransport and SSEServerTransport parse their own request bodies cleanly.
   app.use(hostHeaderValidation(ALLOWED_HOSTS));
 
-  // Prime toolCount so /health is correct before the first SSE connection creates a server.
+  // OAuth 2.1 Protected Resource Metadata, Discovery, Dynamic Client Registration, and PKCE endpoints
+  registerOAuthRoutes(app);
+
+  // Prime toolCount so /health is correct before the first client connection creates a server.
   createServer();
 
-  const transports = new Map();
+  // Streamable HTTP sessions (/mcp): sessionId -> { transport, server, userId }
+  const streamableSessions = new Map();
+  // Legacy SSE sessions (/sse + /messages): sessionId -> { transport, userId }
+  const sseTransports = new Map();
+  const enableLegacySSE = String(process.env.MCP_ENABLE_LEGACY_SSE || 'true').toLowerCase() !== 'false';
 
-  app.get('/sse', async (req, res) => {
-    if (!authorized(req)) {
-      res.status(401).json({ error: 'Unauthorized' });
+  async function handleStreamableMCP(req, res) {
+    const authResult = await authenticateHttpRequest(req, query, process.env);
+    if (!authResult.ok) {
+      sendAuthChallenge(req, res, authResult);
       return;
     }
-    const server = createServer();
-    const transport = new SSEServerTransport('/messages', res);
-    transports.set(transport.sessionId, transport);
+    const principal = authResult.principal;
+    const sessionId = req.headers['mcp-session-id'];
 
-    res.on('close', () => {
-      transports.delete(transport.sessionId);
+    if (sessionId) {
+      const existing = streamableSessions.get(String(sessionId));
+      if (!existing) {
+        res.status(404).json({ error: 'session_not_found', message: 'MCP session not found or expired' });
+        return;
+      }
+      // Bind every sessionId strictly to the authenticated userId that created it.
+      if (existing.userId !== principal.userId) {
+        res.status(403).json({ error: 'session_owner_mismatch', message: 'Session belongs to a different user' });
+        return;
+      }
+      await runWithPrincipal(principal, () => existing.transport.handleRequest(req, res));
+      if (req.method === 'DELETE') {
+        streamableSessions.delete(String(sessionId));
+      }
+      return;
+    }
+
+    if (req.method !== 'POST') {
+      res.status(400).json({ error: 'missing_session_id', message: 'Mcp-Session-Id header is required' });
+      return;
+    }
+
+    const server = createServer();
+    let createdSessionId = null;
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: () => crypto.randomUUID(),
+      onsessioninitialized: (sid) => {
+        createdSessionId = sid;
+        streamableSessions.set(sid, { transport, server, userId: principal.userId });
+      },
+    });
+    transport.onclose = () => {
+      if (createdSessionId) streamableSessions.delete(createdSessionId);
+    };
+    await server.connect(transport);
+    await runWithPrincipal(principal, () => transport.handleRequest(req, res));
+  }
+
+  app.post('/mcp', (req, res) => {
+    handleStreamableMCP(req, res).catch((err) => {
+      console.error('[MCP] POST /mcp error:', err);
+      if (!res.headersSent) res.status(500).json({ error: 'internal_error' });
+    });
+  });
+
+  app.get('/mcp', (req, res) => {
+    handleStreamableMCP(req, res).catch((err) => {
+      console.error('[MCP] GET /mcp error:', err);
+      if (!res.headersSent) res.status(500).json({ error: 'internal_error' });
+    });
+  });
+
+  app.delete('/mcp', (req, res) => {
+    handleStreamableMCP(req, res).catch((err) => {
+      console.error('[MCP] DELETE /mcp error:', err);
+      if (!res.headersSent) res.status(500).json({ error: 'internal_error' });
+    });
+  });
+
+  if (enableLegacySSE) {
+    app.get('/sse', async (req, res) => {
+      const authResult = await authenticateHttpRequest(req, query, process.env);
+      if (!authResult.ok) {
+        sendAuthChallenge(req, res, authResult);
+        return;
+      }
+      const principal = authResult.principal;
+      const server = createServer();
+      const transport = new SSEServerTransport('/messages', res);
+      sseTransports.set(transport.sessionId, { transport, userId: principal.userId });
+
+      res.on('close', () => {
+        sseTransports.delete(transport.sessionId);
+      });
+
+      await runWithPrincipal(principal, () => server.connect(transport));
     });
 
-    await server.connect(transport);
-  });
-
-  app.post('/messages', async (req, res) => {
-    if (!authorized(req)) {
-      res.status(401).json({ error: 'Unauthorized' });
-      return;
-    }
-    const sessionId = req.query.sessionId;
-    const transport = transports.get(sessionId);
-    if (!transport) {
-      res.status(404).json({ error: 'Session not found' });
-      return;
-    }
-    await transport.handlePostMessage(req, res);
-  });
+    app.post('/messages', async (req, res) => {
+      const authResult = await authenticateHttpRequest(req, query, process.env);
+      if (!authResult.ok) {
+        sendAuthChallenge(req, res, authResult);
+        return;
+      }
+      const principal = authResult.principal;
+      const sessionId = req.query.sessionId;
+      const entry = sseTransports.get(sessionId);
+      if (!entry) {
+        res.status(404).json({ error: 'Session not found' });
+        return;
+      }
+      if (entry.userId !== principal.userId) {
+        res.status(403).json({ error: 'session_owner_mismatch', message: 'Session belongs to a different user' });
+        return;
+      }
+      await runWithPrincipal(principal, () => entry.transport.handlePostMessage(req, res));
+    });
+  }
 
   app.get('/health', (_req, res) => {
-    res.json({ status: 'ok', version: pkg.version, tools: toolCount });
+    res.json({
+      status: 'ok',
+      version: pkg.version,
+      tools: toolCount,
+      transports: enableLegacySSE ? ['streamable-http', 'legacy-sse'] : ['streamable-http'],
+    });
   });
 
   // Express 5 hands listen errors (EADDRINUSE and the like) to this callback instead of throwing.
@@ -1413,12 +1556,13 @@ async function main() {
     }
     console.log(`[MCP] Ars0n Framework MCP server v${pkg.version} running on port ${PORT}`);
     console.log(`[MCP] ${toolCount} tools available`);
-    console.log(`[MCP] SSE endpoint: http://0.0.0.0:${PORT}/sse`);
+    console.log(`[MCP] Streamable HTTP endpoint: http://0.0.0.0:${PORT}/mcp`);
+    if (enableLegacySSE) {
+      console.log(`[MCP] Legacy SSE endpoint: http://0.0.0.0:${PORT}/sse`);
+    }
+    console.log(`[MCP] OAuth 2.1 metadata: http://0.0.0.0:${PORT}/.well-known/oauth-protected-resource`);
     console.log(`[MCP] Health check: http://0.0.0.0:${PORT}/health`);
     console.log(`[MCP] Accepted Host names (MCP_ALLOWED_HOSTS): ${ALLOWED_HOSTS.join(', ')}`);
-    if (!AUTH_TOKEN) {
-      console.warn('[MCP] WARNING: MCP_AUTH_TOKEN is not set - /sse and /messages are unauthenticated');
-    }
   });
 }
 
@@ -1430,4 +1574,4 @@ if (require.main === module) {
   main().catch(console.error);
 }
 
-module.exports = { createServer, attachGuidance, teach, _resetGoalCache };
+module.exports = { createServer, attachGuidance, teach, _resetGoalCache, isHuntAction };

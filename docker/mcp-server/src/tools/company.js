@@ -97,7 +97,7 @@ async function manageCompanyDomains(params) {
       return apiDelete(`/api/company-domains/${params.target_id}/${t}/all`);
 
     case 'consolidate':
-      return apiGet(`/consolidate-company-domains/${params.target_id}`);
+      return apiPost(`/consolidate-company-domains/${params.target_id}`, {});
 
     default:
       return { error: `unknown action: ${params.action}` };

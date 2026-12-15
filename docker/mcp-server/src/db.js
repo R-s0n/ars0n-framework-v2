@@ -1,4 +1,5 @@
 const { Pool } = require('pg');
+const { assertSqlAllowed } = require('./security');
 
 let pool;
 
@@ -20,7 +21,10 @@ function getPool() {
   return pool;
 }
 
-async function query(text, params) {
+async function query(text, params, options) {
+  if (!(options && options.internalAuth === true)) {
+    assertSqlAllowed(text);
+  }
   const client = await getPool().connect();
   try {
     return await client.query(text, params);
