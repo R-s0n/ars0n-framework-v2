@@ -2001,6 +2001,10 @@ func GetCompanyMetaDataResults(w http.ResponseWriter, r *http.Request) {
 
 	// Get all target URLs for this scope target that were created during/after the Company metadata scan
 	// This will include the metadata results from the live web servers
+	screenshotExpr := "COALESCE((SELECT encode(s.data, 'base64') FROM target_url_screenshots s WHERE s.target_url_id = target_urls.id), screenshot, '')"
+	if r.URL.Query().Get("screenshot") == "false" {
+		screenshotExpr = "''"
+	}
 	query := `
 		SELECT 
 			id, 
@@ -2032,7 +2036,8 @@ func GetCompanyMetaDataResults(w http.ResponseWriter, r *http.Request) {
 			dns_srv_records,
 			roi_score,
 			created_at,
-			screenshot
+			` + screenshotExpr + ` AS screenshot,
+			(EXISTS (SELECT 1 FROM target_url_screenshots s WHERE s.target_url_id = target_urls.id) OR (screenshot IS NOT NULL AND screenshot != '')) AS has_screenshot
 		FROM target_urls 
 		WHERE scope_target_id = $1 
 		AND url IN (
@@ -2040,7 +2045,7 @@ func GetCompanyMetaDataResults(w http.ResponseWriter, r *http.Request) {
 		)
 		ORDER BY roi_score DESC, created_at DESC`
 
-	rows, err := dbPool.Query(context.Background(), query, scopeTargetID, ipPortScanID)
+	rows, err := dbPool.Query(r.Context(), query, scopeTargetID, ipPortScanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get Company metadata results: %v", err)
 		http.Error(w, "Failed to get Company metadata results", http.StatusInternalServerError)
@@ -2081,6 +2086,7 @@ func GetCompanyMetaDataResults(w http.ResponseWriter, r *http.Request) {
 			roiScore            float64
 			createdAt           time.Time
 			screenshot          sql.NullString
+			hasScreenshot       bool
 		)
 
 		err := rows.Scan(
@@ -2090,7 +2096,7 @@ func GetCompanyMetaDataResults(w http.ResponseWriter, r *http.Request) {
 			&hasMismatchedSSL, &hasRevokedSSL, &hasSelfSignedSSL, &hasUntrustedRootSSL,
 			&dnsARecords, &dnsAAAARecords, &dnsCNAMERecords, &dnsMXRecords,
 			&dnsTXTRecords, &dnsNSRecords, &dnsPTRRecords, &dnsSRVRecords,
-			&roiScore, &createdAt, &screenshot,
+			&roiScore, &createdAt, &screenshot, &hasScreenshot,
 		)
 		if err != nil {
 			log.Printf("[ERROR] Failed to scan Company metadata result row: %v", err)
@@ -2128,6 +2134,7 @@ func GetCompanyMetaDataResults(w http.ResponseWriter, r *http.Request) {
 			"roi_score":              roiScore,
 			"created_at":             createdAt.Format(time.RFC3339),
 			"screenshot":             nullStringToString(screenshot),
+			"has_screenshot":         hasScreenshot,
 		}
 
 		targetURLs = append(targetURLs, targetURL)

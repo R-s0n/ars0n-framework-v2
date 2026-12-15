@@ -96,17 +96,40 @@ async function getTargetSummary(params) {
   // "nothing ran", "nothing exists" and "nothing was asked" at the same time.
   const unreadable = [];
   let lastActivity = null;
-  for (const table of SCAN_TABLES_BY_TYPE[t.type] || []) {
+  const tables = SCAN_TABLES_BY_TYPE[t.type] || [];
+  for (const table of tables) {
+    summary.scan_counts[table.replace(/_scans$|_runs$/, '')] = 0;
+  }
+  if (tables.length > 0) {
+    const unionSql = tables
+      .map(
+        (table) =>
+          `SELECT '${table}'::text AS tbl, COUNT(*)::bigint AS count, MAX(created_at) AS last_run FROM ${table} WHERE scope_target_id = $1`
+      )
+      .join('\nUNION ALL\n');
     try {
-      const res = await query(
-        `SELECT COUNT(*) AS count, MAX(created_at) AS last_run FROM ${table} WHERE scope_target_id = $1`,
-        [params.target_id]
-      );
-      summary.scan_counts[table.replace(/_scans$|_runs$/, '')] = parseInt(res.rows[0]?.count || '0', 10);
-      const last = res.rows[0]?.last_run;
-      if (last && (!lastActivity || new Date(last) > new Date(lastActivity))) lastActivity = last;
-    } catch (err) {
-      unreadable.push({ table, error: String(err.message || err) });
+      const res = await query(unionSql, [params.target_id]);
+      for (const row of res.rows) {
+        const key = row.tbl.replace(/_scans$|_runs$/, '');
+        summary.scan_counts[key] = parseInt(row.count || '0', 10);
+        const last = row.last_run;
+        if (last && (!lastActivity || new Date(last) > new Date(lastActivity))) lastActivity = last;
+      }
+    } catch {
+      // Fallback per-table if any single table is missing or unreadable in an older DB.
+      for (const table of tables) {
+        try {
+          const res = await query(
+            `SELECT COUNT(*) AS count, MAX(created_at) AS last_run FROM ${table} WHERE scope_target_id = $1`,
+            [params.target_id]
+          );
+          summary.scan_counts[table.replace(/_scans$|_runs$/, '')] = parseInt(res.rows[0]?.count || '0', 10);
+          const last = res.rows[0]?.last_run;
+          if (last && (!lastActivity || new Date(last) > new Date(lastActivity))) lastActivity = last;
+        } catch (err) {
+          unreadable.push({ table, error: String(err.message || err) });
+        }
+      }
     }
   }
   if (unreadable.length > 0) summary.unreadable_scan_tables = unreadable;
@@ -136,17 +159,38 @@ async function getScanStatus(params) {
 
   const statuses = {};
 
-  for (const table of scanTables) {
-    try {
-      const res = await query(
-        `SELECT scan_id, status, created_at, execution_time FROM ${table} WHERE scope_target_id = $1 ORDER BY created_at DESC LIMIT 3`,
-        [params.target_id]
-      );
-      if (res.rows.length > 0) {
-        statuses[table.replace('_scans', '').replace('_', '-')] = res.rows;
+  const unionSql = scanTables
+    .map(
+      (table) =>
+        `(SELECT '${table}'::text AS tbl, scan_id, status, created_at, execution_time FROM ${table} WHERE scope_target_id = $1 ORDER BY created_at DESC LIMIT 3)`
+    )
+    .join('\nUNION ALL\n');
+
+  try {
+    const res = await query(unionSql, [params.target_id]);
+    for (const row of res.rows) {
+      const key = row.tbl.replace('_scans', '').replace('_', '-');
+      if (!statuses[key]) statuses[key] = [];
+      statuses[key].push({
+        scan_id: row.scan_id,
+        status: row.status,
+        created_at: row.created_at,
+        execution_time: row.execution_time,
+      });
+    }
+  } catch {
+    for (const table of scanTables) {
+      try {
+        const res = await query(
+          `SELECT scan_id, status, created_at, execution_time FROM ${table} WHERE scope_target_id = $1 ORDER BY created_at DESC LIMIT 3`,
+          [params.target_id]
+        );
+        if (res.rows.length > 0) {
+          statuses[table.replace('_scans', '').replace('_', '-')] = res.rows;
+        }
+      } catch {
+        // Table may not exist
       }
-    } catch {
-      // Table may not exist
     }
   }
 

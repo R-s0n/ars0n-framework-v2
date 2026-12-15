@@ -1,7 +1,6 @@
 package utils
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -126,9 +125,9 @@ func toolOutputSubjectExpr(src discoveryToolOutputSource) string {
 // discoveryOutputSelect builds one arm of the UNION for a single tool.
 //
 // The table and column names come only from discoveryToolOutputSources, which is a compile-time
-// literal, so nothing a caller sends is ever interpolated. The scan id is bound as $1 and compared
-// as text rather than cast to uuid, because a malformed id should be "no such run" rather than a 500
-// from the driver.
+// literal, so nothing a caller sends is ever interpolated. The handler validates scanID as a UUID
+// before executing the query so $1 can compare directly as uuid and hit the scan_id index on every
+// arm instead of forcing 37 sequential scans via scan_id::text.
 func discoveryOutputSelect(key string, src discoveryToolOutputSource) string {
 	return fmt.Sprintf(`SELECT '%s'::text AS tool, '%s'::text AS source_table,
 		scan_id::text AS scan_id, COALESCE(status, '') AS status,
@@ -137,7 +136,7 @@ func discoveryOutputSelect(key string, src discoveryToolOutputSource) string {
 		COALESCE(error, '') AS error, COALESCE(result, '') AS result,
 		COALESCE(execution_time, '') AS execution_time, created_at,
 		COALESCE(scope_target_id::text, '') AS scope_target_id
-		FROM %s WHERE scan_id::text = $1`, key, src.Table, toolOutputSubjectExpr(src), src.Table)
+		FROM %s WHERE scan_id = $1::uuid`, key, src.Table, toolOutputSubjectExpr(src), src.Table)
 }
 
 // discoveryRunsSelect builds one arm of the recent-runs UNION.
@@ -415,7 +414,7 @@ func ListDiscoveryToolRuns(w http.ResponseWriter, r *http.Request) {
 	query := strings.Join(arms, "\nUNION ALL\n") +
 		fmt.Sprintf("\nORDER BY created_at DESC LIMIT %d", limit)
 
-	rows, err := dbPool.Query(context.Background(), query, scopeTargetID)
+	rows, err := dbPool.Query(r.Context(), query, scopeTargetID)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "query_failed", err.Error())
 		return
@@ -495,6 +494,12 @@ func GetDiscoveryToolOutput(w http.ResponseWriter, r *http.Request) {
 		keys = []string{toolKey}
 	}
 
+	if _, err := uuid.Parse(scanID); err != nil {
+		writeJSONError(w, http.StatusNotFound, "unknown_run",
+			"No stored run with scan id "+scanID+" in "+strings.Join(keys, ", ")+".")
+		return
+	}
+
 	arms := make([]string, 0, len(keys))
 	for _, key := range keys {
 		arms = append(arms, discoveryOutputSelect(key, discoveryToolOutputSources[key]))
@@ -507,7 +512,7 @@ func GetDiscoveryToolOutput(w http.ResponseWriter, r *http.Request) {
 		scopeTargetID                             string
 		createdAt                                 *time.Time
 	)
-	if err := dbPool.QueryRow(context.Background(), query, scanID).Scan(&tool, &table, &id, &status,
+	if err := dbPool.QueryRow(r.Context(), query, scanID).Scan(&tool, &table, &id, &status,
 		&subject, &command, &stdout, &stderr, &errText, &result, &execTime, &createdAt,
 		&scopeTargetID); err != nil {
 		writeJSONError(w, http.StatusNotFound, "unknown_run",

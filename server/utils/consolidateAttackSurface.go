@@ -1251,7 +1251,12 @@ func consolidateLiveWebServers(scopeTargetID string) (int, error) {
 				END as technologies,
 				tu.content_length::bigint as content_length,
 				NULL::double precision as response_time_ms,
-				tu.screenshot as screenshot_path,
+				CASE
+					WHEN EXISTS (SELECT 1 FROM target_url_screenshots s WHERE s.target_url_id = tu.id)
+					  OR (tu.screenshot IS NOT NULL AND tu.screenshot != '')
+					THEN '/api/target-urls/' || tu.id::text || '/screenshot'
+					ELSE NULL
+				END as screenshot_path,
 				NULL::jsonb as ssl_info,
 				NULL::jsonb as http_response_headers,
 				NULL::jsonb as findings_json
@@ -1303,7 +1308,12 @@ func consolidateLiveWebServers(scopeTargetID string) (int, error) {
 				END as technologies,
 				tu.content_length::bigint as content_length,
 				NULL::double precision as response_time_ms,
-				tu.screenshot as screenshot_path,
+				CASE
+					WHEN EXISTS (SELECT 1 FROM target_url_screenshots s WHERE s.target_url_id = tu.id)
+					  OR (tu.screenshot IS NOT NULL AND tu.screenshot != '')
+					THEN '/api/target-urls/' || tu.id::text || '/screenshot'
+					ELSE NULL
+				END as screenshot_path,
 				NULL::jsonb as ssl_info,
 				NULL::jsonb as http_response_headers,
 				NULL::jsonb as findings_json

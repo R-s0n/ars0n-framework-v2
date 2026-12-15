@@ -1,8 +1,12 @@
 package utils
 
 import (
+	"context"
+	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestComputeImportableTablesAndBuildBundleInsertSQL(t *testing.T) {
@@ -144,5 +148,84 @@ func TestBuildLegacyV1UpsertSQLRejectsInjection(t *testing.T) {
 		"nonexistent": "val",
 	}); err == nil {
 		t.Fatal("expected unknown column to be rejected")
+	}
+}
+
+func TestTopologicalSortTablesOrdersParentsBeforeChildrenAndIgnoresSelfFK(t *testing.T) {
+	schema := &bundleSchema{
+		childFKs: map[string][]fkEdge{
+			"fuzz_findings":         {{childCol: "run_id", parentTable: "fuzz_runs", parentCol: "id"}},
+			"fuzz_finding_evidence": {{childCol: "finding_id", parentTable: "fuzz_findings", parentCol: "id"}},
+			"replay_request_versions": {
+				{childCol: "parent_version_id", parentTable: "replay_request_versions", parentCol: "id"},
+				{childCol: "capture_id", parentTable: "manual_crawl_captures", parentCol: "id"},
+			},
+		},
+	}
+	input := []string{"fuzz_finding_evidence", "replay_request_versions", "fuzz_findings", "fuzz_runs", "manual_crawl_captures"}
+	got := topologicalSortTables(schema, input)
+	pos := map[string]int{}
+	for i, name := range got {
+		pos[name] = i
+	}
+	if pos["fuzz_runs"] >= pos["fuzz_findings"] {
+		t.Errorf("expected fuzz_runs before fuzz_findings, got %v", got)
+	}
+	if pos["fuzz_findings"] >= pos["fuzz_finding_evidence"] {
+		t.Errorf("expected fuzz_findings before fuzz_finding_evidence, got %v", got)
+	}
+	if pos["manual_crawl_captures"] >= pos["replay_request_versions"] {
+		t.Errorf("expected manual_crawl_captures before replay_request_versions, got %v", got)
+	}
+}
+
+func TestSchemaResilientInsertOmitsMissingNotNullDefaultColumns(t *testing.T) {
+	schema := &bundleSchema{
+		allTables:        map[string]bool{"httpx_scans": true},
+		perTarget:        map[string]bool{"httpx_scans": true},
+		importableTables: map[string]bool{"httpx_scans": true},
+		pk:               map[string][]string{"httpx_scans": {"id"}},
+		// Live schema has newer column "new_not_null_col" that was NOT in an older bundle row.
+		columns: map[string][]string{"httpx_scans": {"id", "scope_target_id", "status", "new_not_null_col"}},
+	}
+	oldRow := json.RawMessage(`{"id":"1","scope_target_id":"st-1","status":"success","dropped_legacy_col":"x"}`)
+	cols, ok := extractRowPresentColumns(schema, "httpx_scans", oldRow, nil)
+	if !ok {
+		t.Fatal("extractRowPresentColumns failed")
+	}
+	sqlText, known, err := buildBundleInsertSQLForColumns(schema, "httpx_scans", cols)
+	if err != nil || !known {
+		t.Fatalf("buildBundleInsertSQLForColumns failed: known=%v err=%v", known, err)
+	}
+	if strings.Contains(sqlText, "new_not_null_col") {
+		t.Errorf("omitted live column must not be listed in INSERT/UPDATE so Postgres applies DEFAULT: %s", sqlText)
+	}
+	if strings.Contains(sqlText, "dropped_legacy_col") {
+		t.Errorf("dropped legacy column must not be listed in INSERT/UPDATE: %s", sqlText)
+	}
+	if !strings.Contains(sqlText, `INSERT INTO "httpx_scans" ("id", "scope_target_id", "status")`) {
+		t.Errorf("unexpected column-intersected INSERT SQL: %s", sqlText)
+	}
+}
+
+func TestTryEnableReplicaRoleFallsBackCleanlyForNonSuperuser(t *testing.T) {
+	var seen []string
+	tx := &bundleFakeTx{exec: func(sql string, _ []byte) (pgconn.CommandTag, error) {
+		seen = append(seen, sql)
+		if strings.Contains(sql, "session_replication_role") {
+			return pgconn.CommandTag{}, &pgconn.PgError{Code: "42501", Message: "permission denied to set parameter \"session_replication_role\""}
+		}
+		return pgconn.CommandTag{}, nil
+	}}
+	replicaMode, err := tryEnableReplicaRole(context.Background(), tx)
+	if err != nil {
+		t.Fatalf("non-superuser should fall back without error, got: %v", err)
+	}
+	if replicaMode {
+		t.Fatal("expected replicaMode=false for non-superuser role")
+	}
+	joined := strings.Join(seen, " | ")
+	if !strings.Contains(joined, "SAVEPOINT bundle_replica_sp") || !strings.Contains(joined, "ROLLBACK TO SAVEPOINT bundle_replica_sp") {
+		t.Errorf("expected SAVEPOINT + ROLLBACK TO SAVEPOINT sequence, got: %s", joined)
 	}
 }

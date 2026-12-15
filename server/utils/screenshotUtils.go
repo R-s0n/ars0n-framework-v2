@@ -525,20 +525,63 @@ func UpdateTargetURLFromScreenshot(scopeTargetID, url, screenshot string) error 
 
 	log.Printf("[DEBUG] Found existing target URL with ID: %s", existingID)
 
-	// Update the screenshot
-	result, err := dbPool.Exec(context.Background(),
-		`UPDATE target_urls SET 
-			screenshot = $1,
-			updated_at = NOW()
-		WHERE id = $2`,
-		screenshot, existingID)
-
+	// Decode base64 screenshot into raw bytes and store in target_url_screenshots (BYTEA)
+	// while clearing target_urls.screenshot to eliminate base64 TOAST bloat on target_urls.
+	contentType := "image/png"
+	b64 := strings.TrimSpace(screenshot)
+	if idx := strings.Index(b64, "base64,"); idx != -1 {
+		prefix := b64[:idx]
+		if strings.HasPrefix(prefix, "data:") {
+			if semi := strings.Index(prefix, ";"); semi > len("data:") {
+				contentType = strings.TrimSpace(prefix[len("data:"):semi])
+			}
+		}
+		b64 = b64[idx+len("base64,"):]
+	}
+	imgBytes, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(strings.ReplaceAll(b64, "\n", ""), "\r", ""))
 	if err != nil {
-		log.Printf("[ERROR] Failed to update target URL screenshot: %v", err)
-		return fmt.Errorf("failed to update target URL screenshot: %v", err)
+		log.Printf("[ERROR] Failed to decode base64 screenshot for URL %s: %v", url, err)
+		return fmt.Errorf("failed to decode base64 screenshot: %w", err)
+	}
+	if len(imgBytes) == 0 {
+		return fmt.Errorf("screenshot data is empty for %s", url)
+	}
+
+	tx, err := dbPool.Begin(context.Background())
+	if err != nil {
+		return fmt.Errorf("failed to start screenshot transaction: %w", err)
+	}
+	defer tx.Rollback(context.Background())
+
+	if _, err := tx.Exec(context.Background(),
+		`INSERT INTO target_url_screenshots (target_url_id, content_type, data, byte_size, updated_at)
+		 VALUES ($1, $2, $3, $4, NOW())
+		 ON CONFLICT (target_url_id) DO UPDATE SET
+			content_type = EXCLUDED.content_type,
+			data = EXCLUDED.data,
+			byte_size = EXCLUDED.byte_size,
+			updated_at = NOW()`,
+		existingID, contentType, imgBytes, len(imgBytes)); err != nil {
+		log.Printf("[ERROR] Failed to upsert target_url_screenshots: %v", err)
+		return fmt.Errorf("failed to upsert target URL screenshot: %w", err)
+	}
+
+	result, err := tx.Exec(context.Background(),
+		`UPDATE target_urls SET
+			screenshot = NULL,
+			updated_at = NOW()
+		WHERE id = $1`,
+		existingID)
+	if err != nil {
+		log.Printf("[ERROR] Failed to update target_urls timestamp: %v", err)
+		return fmt.Errorf("failed to update target URL timestamp: %w", err)
+	}
+
+	if err := tx.Commit(context.Background()); err != nil {
+		return fmt.Errorf("failed to commit target URL screenshot: %w", err)
 	}
 
 	rowsAffected := result.RowsAffected()
-	log.Printf("[DEBUG] Successfully updated screenshot for URL: %s (rows affected: %d)", url, rowsAffected)
+	log.Printf("[DEBUG] Successfully stored %d-byte screenshot for URL: %s (rows affected: %d)", len(imgBytes), url, rowsAffected)
 	return nil
 }

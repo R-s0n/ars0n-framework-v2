@@ -515,33 +515,60 @@ async function getScopeStats(params) {
   ];
 
   stats.tools = {};
-  for (const table of scanTables) {
-    try {
-      // NOTE: execution_time is stored as a Go duration STRING (e.g. "26m40.5s"), not a number,
-      // so SQL AVG(execution_time) throws "function avg(text) does not exist" - which was silently
-      // swallowed and left stats.tools empty. We report counts + last_run instead.
-      const res = await query(`
+  const unionSql = scanTables
+    .map(
+      (table) => `
         SELECT
-          COUNT(*) as total,
-          COUNT(CASE WHEN status = 'success' THEN 1 END) as success,
-          COUNT(CASE WHEN status = 'running' THEN 1 END) as running,
-          COUNT(CASE WHEN status = 'failed' THEN 1 END) as failed,
-          MAX(created_at) as last_run
-        FROM ${table} WHERE scope_target_id = $1`,
-        [params.target_id]
-      );
-      const row = res.rows[0];
-      if (parseInt(row.total) > 0) {
-        const toolName = table.replace('_scans', '');
+          '${table}'::text AS tbl,
+          COUNT(*)::bigint AS total,
+          COUNT(CASE WHEN status = 'success' THEN 1 END)::bigint AS success,
+          COUNT(CASE WHEN status = 'running' THEN 1 END)::bigint AS running,
+          COUNT(CASE WHEN status = 'failed' THEN 1 END)::bigint AS failed,
+          MAX(created_at) AS last_run
+        FROM ${table} WHERE scope_target_id = $1`
+    )
+    .join('\nUNION ALL\n');
+
+  try {
+    const res = await query(unionSql, [params.target_id]);
+    for (const row of res.rows) {
+      if (parseInt(row.total, 10) > 0) {
+        const toolName = row.tbl.replace('_scans', '');
         stats.tools[toolName] = {
-          total_scans: parseInt(row.total),
-          successful: parseInt(row.success),
-          running: parseInt(row.running),
-          failed: parseInt(row.failed),
+          total_scans: parseInt(row.total, 10),
+          successful: parseInt(row.success, 10),
+          running: parseInt(row.running, 10),
+          failed: parseInt(row.failed, 10),
           last_run: row.last_run,
         };
       }
-    } catch {}
+    }
+  } catch {
+    for (const table of scanTables) {
+      try {
+        const res = await query(`
+          SELECT
+            COUNT(*) as total,
+            COUNT(CASE WHEN status = 'success' THEN 1 END) as success,
+            COUNT(CASE WHEN status = 'running' THEN 1 END) as running,
+            COUNT(CASE WHEN status = 'failed' THEN 1 END) as failed,
+            MAX(created_at) as last_run
+          FROM ${table} WHERE scope_target_id = $1`,
+          [params.target_id]
+        );
+        const row = res.rows[0];
+        if (parseInt(row.total) > 0) {
+          const toolName = table.replace('_scans', '');
+          stats.tools[toolName] = {
+            total_scans: parseInt(row.total),
+            successful: parseInt(row.success),
+            running: parseInt(row.running),
+            failed: parseInt(row.failed),
+            last_run: row.last_run,
+          };
+        }
+      } catch {}
+    }
   }
 
   // Unique technology count

@@ -337,6 +337,9 @@ const manageDatabaseBundleSchema = z.object({
     'A relative path is resolved under /app/exports (env MCP_EXPORT_DIR), the directory the server can write.'),
   as_base64: z.boolean().optional().describe(
     'export: also return the bundle bytes base64 encoded. Bundles are large; prefer file_path.'),
+  redact_secrets: z.boolean().optional().describe(
+    'export: strip session tokens, keeper credentials, auth headers, cookies, and JWTs (default true). ' +
+    'Set false explicitly only when you intentionally want credentials in the exported bundle.'),
 });
 
 async function manageDatabaseBundle(params) {
@@ -353,10 +356,12 @@ async function manageDatabaseBundle(params) {
       }
       if (!ids.length) return { error: 'Nothing to export' };
       // Binary .rs0n: raw fetch, never apiPost (its res.text() parse would corrupt the gzip bytes).
+      const exportBody = { scope_target_ids: ids };
+      if (params.redact_secrets !== undefined) exportBody.redact_secrets = params.redact_secrets;
       const res = await fetch(`${API_BASE()}/api/database-export`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scope_target_ids: ids }),
+        body: JSON.stringify(exportBody),
       });
       if (!res.ok) return { error: `export failed (${res.status}): ${(await res.text()).slice(0, 300)}` };
       const buf = Buffer.from(await res.arrayBuffer());
@@ -416,6 +421,8 @@ const exportScanDataSchema = z.object({
       'A relative path is resolved under /app/exports (env MCP_EXPORT_DIR), the directory the server can write.'),
   as_base64: z.boolean().optional()
     .describe('Also return the ZIP bytes base64. Large; prefer file_path, or the query_* tools to read rows.'),
+  redact_secrets: z.boolean().optional()
+    .describe('Strip session tokens, keeper credentials, auth headers, cookies, and JWTs (default true).'),
 });
 
 async function exportScanData(params) {
@@ -423,6 +430,7 @@ async function exportScanData(params) {
   if (params.scope_target_ids && params.scope_target_ids.length) body.scope_target_ids = params.scope_target_ids;
   if (params.target_id) body.scope_target_id = params.target_id;
   if (params.curated_only) body.curated_only = true;
+  if (params.redact_secrets !== undefined) body.redact_secrets = params.redact_secrets;
 
   // This route answers with a ZIP archive, not JSON. Handled directly rather than through apiPost,
   // because the shared parser would coerce the binary into {message: "PK..."} and hand

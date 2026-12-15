@@ -1258,7 +1258,7 @@ func parseTargetURLPagination(r *http.Request) (string, []interface{}) {
 // thumbnail link and fetch the actual screenshot / full detail per-row on demand (G1.2).
 // This is the list payload for the perf-sensitive screens (audit §1.2). args[0] is the
 // scope_target_id; any further args are the LIMIT/OFFSET values from parseTargetURLPagination.
-func getLeanTargetURLsForScopeTarget(w http.ResponseWriter, pagination string, args []interface{}) {
+func getLeanTargetURLsForScopeTarget(ctx context.Context, w http.ResponseWriter, pagination string, args []interface{}) {
 	query := `
 		SELECT
 			id,
@@ -1277,12 +1277,12 @@ func getLeanTargetURLsForScopeTarget(w http.ResponseWriter, pagination string, a
 			has_untrusted_root_ssl,
 			roi_score,
 			created_at,
-			(screenshot IS NOT NULL AND screenshot != '') AS has_screenshot
+			(EXISTS (SELECT 1 FROM target_url_screenshots s WHERE s.target_url_id = target_urls.id) OR (screenshot IS NOT NULL AND screenshot != '')) AS has_screenshot
 		FROM target_urls
 		WHERE scope_target_id = $1
 		ORDER BY roi_score DESC, created_at DESC` + pagination
 
-	rows, err := dbPool.Query(context.Background(), query, args...)
+	rows, err := dbPool.Query(ctx, query, args...)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get lean target URLs: %v", err)
 		http.Error(w, "Failed to get target URLs", http.StatusInternalServerError)
@@ -1372,7 +1372,7 @@ func GetTargetURLsForScopeTarget(w http.ResponseWriter, r *http.Request) {
 	pagination, extraArgs := parseTargetURLPagination(r)
 	args := append([]interface{}{scopeTargetID}, extraArgs...)
 	if r.URL.Query().Get("lean") == "true" {
-		getLeanTargetURLsForScopeTarget(w, pagination, args)
+		getLeanTargetURLsForScopeTarget(r.Context(), w, pagination, args)
 		return
 	}
 
@@ -1382,7 +1382,7 @@ func GetTargetURLsForScopeTarget(w http.ResponseWriter, r *http.Request) {
 	// GET /target-urls/{id}/screenshot instead); `?response=false` drops the raw HTTP body
 	// (unused by the MetaData screen). Both default to the original full payload. A
 	// has_screenshot boolean is always added so the UI knows whether to request the image.
-	screenshotExpr := "screenshot"
+	screenshotExpr := "COALESCE((SELECT encode(s.data, 'base64') FROM target_url_screenshots s WHERE s.target_url_id = target_urls.id), screenshot, '')"
 	if r.URL.Query().Get("screenshot") == "false" {
 		screenshotExpr = "''"
 	}
@@ -1423,12 +1423,12 @@ func GetTargetURLsForScopeTarget(w http.ResponseWriter, r *http.Request) {
 			roi_score,
 			created_at,
 			` + screenshotExpr + ` AS screenshot,
-			(screenshot IS NOT NULL AND screenshot != '') AS has_screenshot
+			(EXISTS (SELECT 1 FROM target_url_screenshots s WHERE s.target_url_id = target_urls.id) OR (screenshot IS NOT NULL AND screenshot != '')) AS has_screenshot
 		FROM target_urls
 		WHERE scope_target_id = $1
 		ORDER BY roi_score DESC, created_at DESC` + pagination
 
-	rows, err := dbPool.Query(context.Background(), query, args...)
+	rows, err := dbPool.Query(r.Context(), query, args...)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get target URLs: %v", err)
 		http.Error(w, "Failed to get target URLs", http.StatusInternalServerError)
@@ -1572,7 +1572,8 @@ func GetTargetURLByID(w http.ResponseWriter, r *http.Request) {
 			http_response_headers, has_deprecated_tls, has_expired_ssl, has_mismatched_ssl,
 			has_revoked_ssl, has_self_signed_ssl, has_untrusted_root_ssl, dns_a_records,
 			dns_aaaa_records, dns_cname_records, dns_mx_records, dns_txt_records,
-			dns_ns_records, dns_ptr_records, dns_srv_records, roi_score, created_at, screenshot
+			dns_ns_records, dns_ptr_records, dns_srv_records, roi_score, created_at,
+			COALESCE((SELECT encode(s.data, 'base64') FROM target_url_screenshots s WHERE s.target_url_id = target_urls.id), screenshot, '') AS screenshot
 		FROM target_urls
 		WHERE id = $1`
 
@@ -1609,7 +1610,7 @@ func GetTargetURLByID(w http.ResponseWriter, r *http.Request) {
 		screenshot          sql.NullString
 	)
 
-	err := dbPool.QueryRow(context.Background(), query, id).Scan(
+	err := dbPool.QueryRow(r.Context(), query, id).Scan(
 		&urlID, &url, &scopeTargetID, &statusCode, &title, &webServer, &technologies,
 		&contentLength, &findingsJSON, &katanaResults, &ffufResults, &httpResponse,
 		&httpResponseHeaders, &hasDeprecatedTLS, &hasExpiredSSL, &hasMismatchedSSL,
@@ -1664,9 +1665,8 @@ func GetTargetURLByID(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(targetURL)
 }
 
-// GetTargetURLScreenshot serves a single target URL's screenshot as a binary PNG, decoded
-// from the base64 stored in the DB, so the UI can lazy-load it via <img src=…> instead of
-// shipping every screenshot inline (G1.2 / audit §1.4).
+// GetTargetURLScreenshot serves a single target URL's screenshot as raw binary bytes
+// directly from target_url_screenshots (BYTEA), with fallback to legacy target_urls.screenshot base64.
 func GetTargetURLScreenshot(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	id := vars["id"]
@@ -1675,8 +1675,28 @@ func GetTargetURLScreenshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var contentType string
+	var imgData []byte
+	err := dbPool.QueryRow(r.Context(),
+		`SELECT content_type, data FROM target_url_screenshots WHERE target_url_id = $1`, id).Scan(&contentType, &imgData)
+	if err == nil && len(imgData) > 0 {
+		if strings.TrimSpace(contentType) == "" {
+			contentType = "image/png"
+		}
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Cache-Control", "private, max-age=300")
+		w.Write(imgData)
+		return
+	}
+	if err != nil && err != pgx.ErrNoRows {
+		log.Printf("[ERROR] Failed to query target_url_screenshots for %s: %v", id, err)
+		http.Error(w, "Failed to get screenshot", http.StatusInternalServerError)
+		return
+	}
+
+	// Fallback for any legacy row not yet migrated out of target_urls.screenshot.
 	var screenshot sql.NullString
-	err := dbPool.QueryRow(context.Background(),
+	err = dbPool.QueryRow(r.Context(),
 		`SELECT screenshot FROM target_urls WHERE id = $1`, id).Scan(&screenshot)
 	if err == pgx.ErrNoRows {
 		http.Error(w, "Target URL not found", http.StatusNotFound)
@@ -1697,7 +1717,7 @@ func GetTargetURLScreenshot(w http.ResponseWriter, r *http.Request) {
 	if idx := strings.Index(b64, "base64,"); idx != -1 {
 		b64 = b64[idx+len("base64,"):]
 	}
-	imgData, err := base64.StdEncoding.DecodeString(b64)
+	imgData, err = base64.StdEncoding.DecodeString(b64)
 	if err != nil {
 		log.Printf("[ERROR] Failed to decode screenshot for target URL %s: %v", id, err)
 		http.Error(w, "Invalid screenshot data", http.StatusInternalServerError)
