@@ -1,6 +1,6 @@
 import { Modal, Button, Form, Spinner, Alert, Card, Tabs, Tab, Table, Badge, InputGroup, ButtonGroup } from 'react-bootstrap';
+import { FaArrowLeft, FaPlug, FaCheckCircle, FaExclamationTriangle, FaSearch, FaRandom, FaList, FaKey, FaTimes } from '../components/ui/icons';
 import { useState, useMemo } from 'react';
-import { FaArrowLeft, FaPlug, FaCheckCircle, FaExclamationTriangle, FaSearch, FaRandom, FaList, FaKey, FaTimes } from 'react-icons/fa';
 
 function APIIntegrationModal({ show, handleClose, onSuccess, showBackButton, onBackClick }) {
   const [activeTab, setActiveTab] = useState('hackerone');

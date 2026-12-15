@@ -1,26 +1,26 @@
 import { useState, useEffect, useCallback } from 'react';
+import { FaTicketAlt, FaChevronLeft, FaChevronRight, FaCalendarAlt, FaClock, FaUsers, FaVideo, FaSearchPlus, FaTimes } from '../components/ui/icons';
 import { Modal, Button, Carousel, Form } from 'react-bootstrap';
-import { FaTicketAlt, FaChevronLeft, FaChevronRight, FaCalendarAlt, FaClock, FaUsers, FaVideo, FaSearchPlus, FaTimes } from 'react-icons/fa';
 
 const SLIDES = [
   {
-    image: '/images/bblp/1.png',
+    image: '/images/bblp/1.avif',
     alt: 'Bug Bounty Launch Pad - Overview',
   },
   {
-    image: '/images/bblp/2.png',
+    image: '/images/bblp/2.avif',
     alt: 'Day 1 - Programs & Tools, Recon Methodology',
   },
   {
-    image: '/images/bblp/3.png',
+    image: '/images/bblp/3.avif',
     alt: 'Day 1 - Live Recon Session, Automated Testing Strategies',
   },
   {
-    image: '/images/bblp/4.png',
+    image: '/images/bblp/4.avif',
     alt: 'Day 2 - Manual Testing Strategies',
   },
   {
-    image: '/images/bblp/5.png',
+    image: '/images/bblp/5.avif',
     alt: 'Day 2 - Continued Learning & Next Steps',
   },
 ];

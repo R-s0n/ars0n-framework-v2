@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
+import { MdCopyAll } from '../components/ui/icons';
 import { Modal, Button, Tab, Tabs, Table, Badge, Spinner, Alert, Accordion, Form, Row, Col, Pagination, OverlayTrigger, Tooltip } from 'react-bootstrap';
-import { MdCopyAll } from 'react-icons/md';
 import VirtualizedList from '../components/VirtualizedList';
 import useDebounce from '../hooks/useDebounce';
 import { showToast } from '../components/ui';

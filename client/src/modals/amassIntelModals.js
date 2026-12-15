@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { MdCopyAll } from '../components/ui/icons';
 import { Modal, Table, Nav, Row, Col } from 'react-bootstrap';
-import { MdCopyAll } from 'react-icons/md';
 
 export const AmassIntelResultsModal = ({ 
   showAmassIntelResultsModal, 

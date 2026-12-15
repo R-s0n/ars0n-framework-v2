@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
+import { FaCheck, FaTimes } from '../components/ui/icons';
 import { Modal, Table, Button, Spinner, Alert, Row, Col, Form, InputGroup, Tab, Tabs } from 'react-bootstrap';
-import { FaCheck, FaTimes } from 'react-icons/fa';
 import {
   useCompanyToolSettings,
   CompanyToolSettingsPane,

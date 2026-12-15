@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { FaSearch, FaUpload, FaTrash } from '../components/ui/icons';
 import { Modal, Button, Spinner, Alert, Row, Col, Form, Badge, Tab, Tabs, Table, InputGroup, Accordion } from 'react-bootstrap';
-import { FaSearch, FaUpload, FaTrash } from 'react-icons/fa';
 import { DEFAULT_NUCLEI_TEMPLATES, DEFAULT_NUCLEI_SEVERITIES } from '../utils/nucleiDefaults';
 
 const NucleiConfigModal = ({ 

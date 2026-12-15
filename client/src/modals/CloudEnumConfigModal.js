@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
+import { FaTrash, FaPlus, FaUpload, FaCogs } from '../components/ui/icons';
 import { Modal, Button, Spinner, Alert, Row, Col, Form, Badge } from 'react-bootstrap';
-import { FaTrash, FaPlus, FaUpload, FaCogs } from 'react-icons/fa';
 
 const CloudEnumConfigModal = ({ 
   show, 
