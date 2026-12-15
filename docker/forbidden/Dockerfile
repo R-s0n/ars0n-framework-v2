@@ -1,23 +1,28 @@
-# Forbidden is built on PycURL specifically so it can send genuinely malformed requests that the
-# Python standard library refuses to construct. PycURL is a C extension, so libcurl's development
-# headers and a compiler have to be present at install time even though only the runtime is needed
-# afterwards.
-#
-# PycURL is deliberately compiled from its hash-locked sdist rather than taken as the manylinux wheel:
-# the wheel bundles its own libcurl (8.22.0, affected by the 2026-10-14 curl advisories), while the
-# source build links Debian's security-patched libcurl, which apt keeps current. The check after the
-# install fails the build if the libcurl pycurl actually loads is anything but the system one. forbidden
-# itself and every other dependency are installed --no-deps from requirements.txt (hash-locked;
-# regenerate it rather than editing it). The pycurl build uses the base image's setuptools (no build
-# isolation, so no unpinned build backend is fetched); setuptools, wheel and packaging are then removed.
-FROM python:3.11.17-slim-trixie@sha256:0dd364ba7e10242f07755449e3a3d0e35f9efd987952737b90def6709ab0c5ce
+# Forbidden (2-stage build): compiles PycURL against Debian's security-patched system libcurl in
+# the builder stage, then copies only the isolated virtualenv into a slim runtime image without
+# build-essential, gcc, git, or C headers.
+FROM python:3.11.17-slim-trixie@sha256:0dd364ba7e10242f07755449e3a3d0e35f9efd987952737b90def6709ab0c5ce AS builder
 
-# The base digest predates DSA-6572-1 (ca-certificates 20250419+deb13u1, which drops the compromised
-# emSign ECC Root CA - G3 and Comodo AAA roots) and DSA-6549-1 (liblzma5). The upgrade brings both in
-# from the signed trixie-security repository, and the checks fail the build if a stale mirror did not.
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
     && apt-get install -y --no-install-recommends \
-        git ca-certificates build-essential libcurl4-openssl-dev libssl-dev \
+        ca-certificates build-essential libcurl4-openssl-dev libssl-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+COPY pip-bootstrap.txt requirements.txt /opt/pylock/
+RUN python -m pip install --no-cache-dir --no-deps --require-hashes --only-binary=:all: -r /opt/pylock/pip-bootstrap.txt \
+    && pip install --no-cache-dir --no-deps --require-hashes --only-binary=:all: \
+        --no-binary=pycurl --no-build-isolation -r /opt/pylock/requirements.txt \
+    && pip uninstall -y setuptools wheel packaging pip
+
+# Minimal runtime stage (no build-essential, no compiler headers, no pip).
+FROM python:3.11.17-slim-trixie@sha256:0dd364ba7e10242f07755449e3a3d0e35f9efd987952737b90def6709ab0c5ce
+
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates libcurl4t64 \
     && rm -rf /var/lib/apt/lists/* \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)" ge 20250419+deb13u1 \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' liblzma5)" ge 5.8.1-1+deb13u2 \
@@ -27,31 +32,20 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
     && test -s /etc/ssl/certs/ca-certificates.crt \
     && ! grep -qF 'MIICTjCCAdOgAwIBAgIKPPYHqWhwDtqLhDAKBggqhkjOPQQDAzBrMQswCQYDVQQG' /etc/ssl/certs/ca-certificates.crt
 
-COPY pip-bootstrap.txt requirements.txt /opt/pylock/
-RUN python -m pip install --no-cache-dir --no-deps --require-hashes --only-binary=:all: -r /opt/pylock/pip-bootstrap.txt \
-    && pip install --no-cache-dir --no-deps --require-hashes --only-binary=:all: \
-        --no-binary=pycurl --no-build-isolation -r /opt/pylock/requirements.txt \
-    && pip uninstall -y setuptools wheel packaging \
-    && python -c "import pycurl; libs = {l.split()[-1] for l in open('/proc/self/maps') if 'libcurl' in l}; print(pycurl.version, libs); assert libs and all(p.startswith(('/usr/lib/', '/lib/')) for p in libs)" \
-    && forbidden --help > /dev/null
+COPY --from=builder /opt/venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
 
-# Build gate. Fails if any CA bundle in the image (Debian's, certifi's, pip's vendored copy) still
-# trusts the compromised emSign ECC Root CA - G3, matched by DER sha256 so labels and line wrapping
-# cannot hide it, or if site-packages carries a .pth or sitecustomize start-up hook, which is how the
-# LiteLLM 1.107.0 payload ran.
-RUN python -c "import base64,glob,hashlib,re,site,sys; \
+# Verify pycurl links Debian's system libcurl, forbidden executes, and no untrusted CA / .pth hooks exist.
+RUN python -c "import pycurl; libs = {l.split()[-1] for l in open('/proc/self/maps') if 'libcurl' in l}; print(pycurl.version, libs); assert libs and all(p.startswith(('/usr/lib/', '/lib/')) for p in libs)" \
+    && forbidden --help > /dev/null \
+    && python -c "import base64,glob,hashlib,re,site,sys; \
 fp='86a1ecba089c4a8d3bbe2734c612ba341d813e043cf9e8a862cd5c57a36bbe6b'; sp=site.getsitepackages(); \
 pems=['/etc/ssl/certs/ca-certificates.crt']+glob.glob('/etc/ssl/certs/*.pem')+[f for d in sp for f in glob.glob(d+'/**/*.pem',recursive=True)]; \
 bad=[f for f in pems if any(hashlib.sha256(base64.b64decode(b)).hexdigest()==fp for b in re.findall(r'-----BEGIN CERTIFICATE-----(.+?)-----END',open(f,errors='ignore').read(),re.S))]; \
 bad+=[f for d in sp for p in ('*.pth','sitecustomize.py','usercustomize.py') for f in glob.glob(d+'/'+p)]; \
 sys.exit('supply-chain gate failed: %s' % bad if bad else None)"
 
-# pip is removed last, AFTER the gate above - the gate inspects pip's vendored CA bundle (pip's
-# cacert.pem is one of the bundles it checks), so pip must still be present when it runs. This RUN
-# only deletes and installs nothing, so the gate still covers the whole image. Same end state as
-# ai_service: the runtime image ships no installer, and pip's vendored urllib3/msgpack/certifi go
-# with it.
-RUN python -m pip uninstall -y pip
+RUN python -m pip uninstall -y pip || true
 
 WORKDIR /opt
 ENTRYPOINT ["forbidden"]

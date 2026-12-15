@@ -1,0 +1,135 @@
+name: Release Multi-Arch Images (GHCR)
+
+# Builds and publishes signed linux/amd64 + linux/arm64 container images to GHCR
+# so operators can install Ars0n Framework v2 in 2-5 minutes with:
+#   docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
+#   docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d
+#
+# Triggered automatically on release tags (v*) or manually via workflow_dispatch.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Image tag to publish (e.g. v2.0.0-rc.1 or latest)'
+        required: true
+        default: 'latest'
+      services:
+        description: 'Comma-separated subset of services (leave empty for all 56 buildable services)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: release-images-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan Service Matrix
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.discover.outputs.matrix }}
+      tag: ${{ steps.discover.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: discover
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ github.event.inputs.tag }}"
+          if [ -z "$TAG" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+          FILTER="${{ github.event.inputs.services }}"
+          MATRIX=$(node -e '
+            const { execFileSync } = require("node:child_process");
+            const cfg = JSON.parse(execFileSync("docker", ["compose", "config", "--format", "json"], { encoding: "utf8" }));
+            const filter = (process.env.FILTER || "").split(",").map(s => s.trim()).filter(Boolean);
+            const items = [];
+            for (const [name, svc] of Object.entries(cfg.services || {})) {
+              if (!svc.build) continue;
+              if (filter.length > 0 && !filter.includes(name)) continue;
+              const context = typeof svc.build === "string" ? svc.build : (svc.build.context || ".");
+              const dockerfile = typeof svc.build === "string" ? "Dockerfile" : (svc.build.dockerfile || "Dockerfile");
+              const relCtx = context.replace(process.cwd(), ".").replace(/^\/+/, "./");
+              const relDf = dockerfile.startsWith("/") ? dockerfile.replace(process.cwd() + "/", "") : (relCtx.replace(/\/$/, "") + "/" + dockerfile);
+              items.push({
+                service: name,
+                image_name: name.toLowerCase().replace(/_/g, "-"),
+                context: relCtx,
+                dockerfile: relDf
+              });
+            }
+            console.log(JSON.stringify({ include: items }));
+          ' FILTER="$FILTER")
+          echo "matrix=${MATRIX}" >> "$GITHUB_OUTPUT"
+
+  build-and-push:
+    name: Build ${{ matrix.service }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push multi-arch image
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          sbom: true
+          provenance: mode=max
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/ars0n-framework-v2-${{ matrix.image_name }}:${{ needs.plan.outputs.tag }}
+            ghcr.io/${{ github.repository_owner }}/ars0n-framework-v2-${{ matrix.image_name }}:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.licenses=GPL-3.0-only
+            org.opencontainers.image.version=${{ needs.plan.outputs.tag }}
+
+      - name: Install Cosign for keyless signing
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign published image digest with keyless Cosign
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/ars0n-framework-v2-${{ matrix.image_name }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          cosign sign --yes "${IMAGE}@${DIGEST}"

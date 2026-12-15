@@ -1,0 +1,116 @@
+# Optional Resource Profiles Overlay for Ars0n Framework v2.
+#
+# Core services (nginx, api, db, client, docker-broker, mcp-server, session-keeper, oracle)
+# ALWAYS start without any --profile flag. Add profiles to start scanner tiers:
+#
+#   Core UI/API/MCP only (8 containers, low RAM):
+#     docker compose -f docker-compose.yml -f docker-compose.profiles.yml up -d
+#
+#   Core + Recon scanners (subfinder, httpx, nuclei, katana, ffuf, waf-probe, etc.):
+#     docker compose -f docker-compose.yml -f docker-compose.profiles.yml --profile recon up -d
+#
+#   Core + Active Vector scanners (dalfox, sqlmap, commix, sstimap, etc.):
+#     docker compose -f docker-compose.yml -f docker-compose.profiles.yml --profile vectors up -d
+#
+#   Full stack (all 58 services):
+#     docker compose -f docker-compose.yml -f docker-compose.profiles.yml --profile full up -d
+
+services:
+  assetfinder:
+    profiles: [recon, full]
+  metabigor:
+    profiles: [recon, full]
+  subfinder:
+    profiles: [recon, full]
+  shuffledns:
+    profiles: [recon, full]
+  cewl:
+    profiles: [recon, full]
+  gospider:
+    profiles: [recon, full]
+  subdomainizer:
+    profiles: [recon, full]
+  nuclei:
+    profiles: [recon, full]
+  katana:
+    profiles: [recon, full]
+  httpx:
+    profiles: [recon, full]
+  dnsx:
+    profiles: [recon, full]
+  ffuf:
+    profiles: [recon, full]
+  waf-probe:
+    profiles: [recon, full]
+  github-recon:
+    profiles: [recon, full]
+  cloud_enum:
+    profiles: [recon, full]
+  linkfinder:
+    profiles: [recon, full]
+  waybackurls:
+    profiles: [recon, full]
+  arjun:
+    profiles: [recon, full]
+  x8:
+    profiles: [recon, full]
+  dalfox:
+    profiles: [vectors, full]
+  domdig:
+    profiles: [vectors, full]
+  xssfuzz:
+    profiles: [vectors, full]
+  sqlmap:
+    profiles: [vectors, full]
+  ghauri:
+    profiles: [vectors, full]
+  sqlidetector:
+    profiles: [vectors, full]
+  wcvs:
+    profiles: [vectors, full]
+  cacheboom:
+    profiles: [vectors, full]
+  commix:
+    profiles: [vectors, full]
+  sstimap:
+    profiles: [vectors, full]
+  tinja:
+    profiles: [vectors, full]
+  recollapse:
+    profiles: [vectors, full]
+  ssrfmap:
+    profiles: [vectors, full]
+  lfimap:
+    profiles: [vectors, full]
+  lfihunt:
+    profiles: [vectors, full]
+  smugglex:
+    profiles: [vectors, full]
+  http2smugl:
+    profiles: [vectors, full]
+  nomore403:
+    profiles: [vectors, full]
+  forbidden:
+    profiles: [vectors, full]
+  graphql-cop:
+    profiles: [vectors, full]
+  clairvoyance:
+    profiles: [vectors, full]
+  graphw00f:
+    profiles: [vectors, full]
+  git-dumper:
+    profiles: [vectors, full]
+  gittools:
+    profiles: [vectors, full]
+  snallygaster:
+    profiles: [vectors, full]
+  mantra:
+    profiles: [vectors, full]
+  trufflehog:
+    profiles: [vectors, full]
+  upload-bypass:
+    profiles: [vectors, full]
+  jwt-tool:
+    profiles: [vectors, full]
+  pphack:
+    profiles: [vectors, full]
