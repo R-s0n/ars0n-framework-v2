@@ -1,5 +1,6 @@
 const { z } = require('zod');
 const { query } = require('../db');
+const { getCurrentPrincipal } = require('../security');
 const { limitResults } = require('../utils/truncate');
 const { countStore, notApplicable, storeApplies } = require('../utils/scopeStores');
 
@@ -9,9 +10,16 @@ const listTargetsSchema = z.object({
 });
 
 async function listTargets(params) {
+  const principal = getCurrentPrincipal();
   let sql = 'SELECT id, type, mode, scope_target, active, created_at FROM scope_targets WHERE 1=1';
   const values = [];
   let idx = 1;
+
+  if (principal && !principal.isAdmin && principal.userId) {
+    sql += ` AND (COALESCE(visibility, 'workspace') = 'workspace' OR created_by::text = $${idx} OR EXISTS (SELECT 1 FROM scope_target_members m WHERE m.scope_target_id = scope_targets.id AND m.user_id::text = $${idx}))`;
+    values.push(principal.userId);
+    idx += 1;
+  }
 
   if (params.type) {
     sql += ` AND type = $${idx++}`;

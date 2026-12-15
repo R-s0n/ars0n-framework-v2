@@ -51,7 +51,7 @@ async function runWildcardWorkflow(params) {
         }
         results.subdomain_discovery = scanResults;
       } else if (phase === 'consolidation') {
-        const res = await apiGet(`/consolidate-subdomains/${params.target_id}`);
+        const res = await apiPost(`/consolidate-subdomains/${params.target_id}`, {});
         results.consolidation = res;
       } else if (phase === 'httpx') {
         const res = await apiPost('/httpx/run', { fqdn });
@@ -122,7 +122,7 @@ async function runCompanyWorkflow(params) {
         } catch (err) { scanResults.metabigor = { status: 'error', error: err.message }; }
         results.network_discovery = scanResults;
       } else if (phase === 'consolidate_ranges') {
-        results.consolidate_ranges = await apiGet(`/consolidate-network-ranges/${params.target_id}`);
+        results.consolidate_ranges = await apiPost(`/consolidate-network-ranges/${params.target_id}`, {});
       } else if (phase === 'ip_port_scan') {
         const res = await apiPost('/ip-port-scan/run', { scope_target_id: params.target_id });
         results.ip_port_scan = { status: 'started', ...res };
@@ -142,7 +142,7 @@ async function runCompanyWorkflow(params) {
         } catch (err) { scanResults.cloud_enum = { status: 'error', error: err.message }; }
         results.domain_discovery = scanResults;
       } else if (phase === 'consolidate_domains') {
-        results.consolidate_domains = await apiGet(`/consolidate-company-domains/${params.target_id}`);
+        results.consolidate_domains = await apiPost(`/consolidate-company-domains/${params.target_id}`, {});
       } else if (phase === 'httpx') {
         const res = await apiPost('/httpx/run', { scope_target_id: params.target_id });
         results.httpx = { status: 'started', ...res };
@@ -293,7 +293,7 @@ async function consolidateData(params) {
   const path = paths[params.type];
   if (!path) return { error: `Unknown consolidation type: ${params.type}` };
 
-  const res = await apiGet(path);
+  const res = await apiPost(path, {});
   return { type: params.type, result: res };
 }
 

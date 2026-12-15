@@ -1,7 +1,15 @@
 const { z } = require('zod');
 const fs = require('fs');
 const path = require('path');
-const { apiGet, apiPost } = require('../api');
+const { apiGet, apiPost, getAuthHeaders, timeoutSignal } = require('../api');
+
+function rawFetchHeaders(extra = {}) {
+  return typeof getAuthHeaders === 'function' ? getAuthHeaders(extra) : { ...extra };
+}
+
+function rawFetchSignal(ms = 120000) {
+  return typeof timeoutSignal === 'function' ? timeoutSignal(ms) : undefined;
+}
 const { query } = require('../db');
 const { limitResults, clampLimit } = require('../utils/truncate');
 
@@ -305,7 +313,9 @@ async function getTargetUrlScreenshot(params) {
   // look at it. MetaData Reconnaissance captures these and they are frequently the fastest way to
   // tell a parked domain from a login page from an admin panel.
   const res = await fetch(
-    `${process.env.API_URL || 'http://api:8443'}/api/target-urls/${params.url_id}/screenshot`);
+    `${process.env.API_URL || 'http://api:8443'}/api/target-urls/${params.url_id}/screenshot`,
+    { headers: rawFetchHeaders(), signal: rawFetchSignal(30000) }
+  );
   if (!res.ok) {
     return { error: `No screenshot for ${params.url_id} (HTTP ${res.status})` };
   }
@@ -360,8 +370,9 @@ async function manageDatabaseBundle(params) {
       if (params.redact_secrets !== undefined) exportBody.redact_secrets = params.redact_secrets;
       const res = await fetch(`${API_BASE()}/api/database-export`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: rawFetchHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(exportBody),
+        signal: rawFetchSignal(300000),
       });
       if (!res.ok) return { error: `export failed (${res.status}): ${(await res.text()).slice(0, 300)}` };
       const buf = Buffer.from(await res.arrayBuffer());
@@ -437,8 +448,9 @@ async function exportScanData(params) {
   // back a corrupted string that looks like a result.
   const res = await fetch(`${process.env.API_URL || 'http://api:8443'}/api/export-data`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: rawFetchHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(body),
+    signal: rawFetchSignal(300000),
   });
   if (!res.ok) {
     return { error: `export failed (${res.status}): ${(await res.text()).slice(0, 300)}` };

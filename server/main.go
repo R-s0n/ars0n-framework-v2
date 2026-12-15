@@ -1559,6 +1559,22 @@ func updateMcpConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	port := getIntSetting(config, "port", 3001)
+	if port < 1024 || port > 65535 {
+		http.Error(w, "port must be between 1024 and 65535", http.StatusBadRequest)
+		return
+	}
+	maxResults := getIntSetting(config, "max_results", 50)
+	if maxResults < 1 || maxResults > 500 {
+		http.Error(w, "max_results must be between 1 and 500", http.StatusBadRequest)
+		return
+	}
+	truncLen := getIntSetting(config, "result_truncation_length", 3000)
+	if truncLen < 500 || truncLen > 100000 {
+		http.Error(w, "result_truncation_length must be between 500 and 100000", http.StatusBadRequest)
+		return
+	}
+
 	_, err = dbPool.Exec(context.Background(), `
 		UPDATE mcp_server_config SET
 			enabled = $1,
@@ -1569,15 +1585,20 @@ func updateMcpConfig(w http.ResponseWriter, r *http.Request) {
 		WHERE id = (SELECT id FROM mcp_server_config LIMIT 1)
 	`,
 		enabled,
-		getIntSetting(config, "port", 3001),
-		getIntSetting(config, "max_results", 50),
-		getIntSetting(config, "result_truncation_length", 3000),
+		port,
+		maxResults,
+		truncLen,
 	)
 
 	if err != nil {
 		log.Printf("Error updating MCP config: %v", err)
 		http.Error(w, "Failed to update MCP config", http.StatusInternalServerError)
 		return
+	}
+	if u := utils.AuthUserFromContext(r.Context()); u != nil {
+		utils.RecordSecurityAudit(r.Context(), u.ID, "mcp_config_updated", "mcp_server_config", "global", utils.ClientIPFromRequest(r), map[string]interface{}{
+			"enabled": enabled, "port": port, "max_results": maxResults, "result_truncation_length": truncLen,
+		})
 	}
 
 	getMcpConfig(w, r)
