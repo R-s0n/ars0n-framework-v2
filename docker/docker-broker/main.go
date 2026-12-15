@@ -73,6 +73,39 @@ func verifyContainerHasScanLabel(ctx context.Context, containerID string) error 
 	return nil
 }
 
+// ensureScannerContainerRunning checks whether an allowlisted scanner container is running and
+// starts it automatically if stopped (for example after a host reboot or light-profile startup).
+func ensureScannerContainerRunning(ctx context.Context, container string) error {
+	if container == "" || !isAllowedScannerContainer(container) {
+		return nil
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(checkCtx, "docker", "inspect", "--format", "{{.State.Running}}", container).Output()
+	if err != nil {
+		return nil // Let the subsequent docker exec/cp surface the exact daemon error.
+	}
+	if strings.TrimSpace(string(out)) == "true" {
+		return nil
+	}
+	log.Printf("[BROKER] Auto-starting stopped scanner container %s", container)
+	startCtx, startCancel := context.WithTimeout(ctx, 20*time.Second)
+	defer startCancel()
+	if startOut, serr := exec.CommandContext(startCtx, "docker", "start", container).CombinedOutput(); serr != nil {
+		return errors.New("failed auto-starting scanner container " + container + ": " + strings.TrimSpace(string(startOut)))
+	}
+	// Briefly confirm running state before exec so sleep-infinity entrypoint is ready.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		st, ierr := exec.CommandContext(startCtx, "docker", "inspect", "--format", "{{.State.Running}}", container).Output()
+		if ierr == nil && strings.TrimSpace(string(st)) == "true" {
+			return nil
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	return nil
+}
+
 func handleExec(w http.ResponseWriter, r *http.Request) {
 	if !checkAuth(r) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
@@ -100,6 +133,12 @@ func handleExec(w http.ResponseWriter, r *http.Request) {
 			log.Printf("[BROKER][DENY] label check failed for %s: %v", cid, lerr)
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "policy_denied", "message": lerr.Error()})
 			return
+		}
+	}
+
+	if vc.TargetContainer != "" {
+		if aerr := ensureScannerContainerRunning(r.Context(), vc.TargetContainer); aerr != nil {
+			log.Printf("[BROKER][WARN] %v", aerr)
 		}
 	}
 
@@ -162,6 +201,10 @@ func handleCopy(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[BROKER][DENY] cp %s:%s -> %v", req.Container, req.ContainerPath, err)
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "policy_denied", "message": err.Error()})
 		return
+	}
+
+	if aerr := ensureScannerContainerRunning(r.Context(), req.Container); aerr != nil {
+		log.Printf("[BROKER][WARN] %v", aerr)
 	}
 
 	tmpDir, err := os.MkdirTemp("", "broker-cp-*")

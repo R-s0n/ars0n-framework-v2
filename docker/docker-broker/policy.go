@@ -37,9 +37,10 @@ var (
 // ValidatedCommand holds the sanitized docker argv ready to execute plus any runtime checks needed
 // (e.g. verifying an ephemeral container ID carries label ars0n.scan_id before removal).
 type ValidatedCommand struct {
-	Subcommand             string
-	Args                   []string
-	RequireScanLabelOnIDs  []string
+	Subcommand            string
+	Args                  []string
+	TargetContainer       string
+	RequireScanLabelOnIDs []string
 }
 
 func isAllowedScannerContainer(name string) bool {
@@ -154,7 +155,7 @@ func validateExec(rest []string) (*ValidatedCommand, error) {
 		return nil, errors.New("docker exec missing command to run")
 	}
 	out = append(out, rest[i:]...)
-	return &ValidatedCommand{Subcommand: "exec", Args: out}, nil
+	return &ValidatedCommand{Subcommand: "exec", Args: out, TargetContainer: container}, nil
 }
 
 func validateRun(rest []string) (*ValidatedCommand, error) {

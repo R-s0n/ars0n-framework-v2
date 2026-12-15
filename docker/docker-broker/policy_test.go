@@ -32,6 +32,9 @@ func TestValidateDockerCommandAllowsScannerExecAndPinnedRun(t *testing.T) {
 				t.Errorf("expected hardening flags injected into run args: %v", vc.Args)
 			}
 		}
+		if vc.Subcommand == "exec" && vc.TargetContainer == "" {
+			t.Errorf("expected TargetContainer populated for exec args %v", args)
+		}
 		if vc.Subcommand == "rm" && len(vc.RequireScanLabelOnIDs) != 1 {
 			t.Errorf("expected RequireScanLabelOnIDs for rm, got %v", vc.RequireScanLabelOnIDs)
 		}

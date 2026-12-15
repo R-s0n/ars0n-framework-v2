@@ -1,0 +1,121 @@
+# Pre-Built Multi-Arch GHCR Overlay for Ars0n Framework v2.
+#
+# Usage (2-5 min pull instead of local source builds):
+#   docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
+#   docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d
+#
+# Pin a specific release tag with ARS0N_IMAGE_TAG=v2.0.0-rc.1 (default: latest).
+
+services:
+  nginx:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-nginx:${ARS0N_IMAGE_TAG:-latest}
+  docker-broker:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-docker-broker:${ARS0N_IMAGE_TAG:-latest}
+  api:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-api:${ARS0N_IMAGE_TAG:-latest}
+  client:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-client:${ARS0N_IMAGE_TAG:-latest}
+  mcp-server:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-mcp-server:${ARS0N_IMAGE_TAG:-latest}
+  assetfinder:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-assetfinder:${ARS0N_IMAGE_TAG:-latest}
+  metabigor:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-metabigor:${ARS0N_IMAGE_TAG:-latest}
+  subfinder:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-subfinder:${ARS0N_IMAGE_TAG:-latest}
+  shuffledns:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-shuffledns:${ARS0N_IMAGE_TAG:-latest}
+  cewl:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-cewl:${ARS0N_IMAGE_TAG:-latest}
+  gospider:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-gospider:${ARS0N_IMAGE_TAG:-latest}
+  subdomainizer:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-subdomainizer:${ARS0N_IMAGE_TAG:-latest}
+  nuclei:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-nuclei:${ARS0N_IMAGE_TAG:-latest}
+  session-keeper:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-session-keeper:${ARS0N_IMAGE_TAG:-latest}
+  katana:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-katana:${ARS0N_IMAGE_TAG:-latest}
+  httpx:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-httpx:${ARS0N_IMAGE_TAG:-latest}
+  dnsx:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-dnsx:${ARS0N_IMAGE_TAG:-latest}
+  ffuf:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-ffuf:${ARS0N_IMAGE_TAG:-latest}
+  waf-probe:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-waf-probe:${ARS0N_IMAGE_TAG:-latest}
+  github-recon:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-github-recon:${ARS0N_IMAGE_TAG:-latest}
+  cloud_enum:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-cloud-enum:${ARS0N_IMAGE_TAG:-latest}
+  linkfinder:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-linkfinder:${ARS0N_IMAGE_TAG:-latest}
+  waybackurls:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-waybackurls:${ARS0N_IMAGE_TAG:-latest}
+  arjun:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-arjun:${ARS0N_IMAGE_TAG:-latest}
+  x8:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-x8:${ARS0N_IMAGE_TAG:-latest}
+  dalfox:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-dalfox:${ARS0N_IMAGE_TAG:-latest}
+  domdig:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-domdig:${ARS0N_IMAGE_TAG:-latest}
+  xssfuzz:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-xssfuzz:${ARS0N_IMAGE_TAG:-latest}
+  sqlmap:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-sqlmap:${ARS0N_IMAGE_TAG:-latest}
+  ghauri:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-ghauri:${ARS0N_IMAGE_TAG:-latest}
+  sqlidetector:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-sqlidetector:${ARS0N_IMAGE_TAG:-latest}
+  wcvs:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-wcvs:${ARS0N_IMAGE_TAG:-latest}
+  cacheboom:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-cacheboom:${ARS0N_IMAGE_TAG:-latest}
+  commix:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-commix:${ARS0N_IMAGE_TAG:-latest}
+  sstimap:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-sstimap:${ARS0N_IMAGE_TAG:-latest}
+  tinja:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-tinja:${ARS0N_IMAGE_TAG:-latest}
+  recollapse:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-recollapse:${ARS0N_IMAGE_TAG:-latest}
+  ssrfmap:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-ssrfmap:${ARS0N_IMAGE_TAG:-latest}
+  lfimap:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-lfimap:${ARS0N_IMAGE_TAG:-latest}
+  lfihunt:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-lfihunt:${ARS0N_IMAGE_TAG:-latest}
+  smugglex:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-smugglex:${ARS0N_IMAGE_TAG:-latest}
+  http2smugl:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-http2smugl:${ARS0N_IMAGE_TAG:-latest}
+  nomore403:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-nomore403:${ARS0N_IMAGE_TAG:-latest}
+  forbidden:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-forbidden:${ARS0N_IMAGE_TAG:-latest}
+  graphql-cop:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-graphql-cop:${ARS0N_IMAGE_TAG:-latest}
+  clairvoyance:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-clairvoyance:${ARS0N_IMAGE_TAG:-latest}
+  graphw00f:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-graphw00f:${ARS0N_IMAGE_TAG:-latest}
+  git-dumper:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-git-dumper:${ARS0N_IMAGE_TAG:-latest}
+  gittools:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-gittools:${ARS0N_IMAGE_TAG:-latest}
+  snallygaster:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-snallygaster:${ARS0N_IMAGE_TAG:-latest}
+  mantra:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-mantra:${ARS0N_IMAGE_TAG:-latest}
+  trufflehog:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-trufflehog:${ARS0N_IMAGE_TAG:-latest}
+  upload-bypass:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-upload-bypass:${ARS0N_IMAGE_TAG:-latest}
+  jwt-tool:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-jwt-tool:${ARS0N_IMAGE_TAG:-latest}
+  pphack:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-pphack:${ARS0N_IMAGE_TAG:-latest}
+  oracle:
+    image: ${ARS0N_REGISTRY:-ghcr.io/r-s0n}/ars0n-framework-v2-oracle:${ARS0N_IMAGE_TAG:-latest}

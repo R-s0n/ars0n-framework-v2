@@ -349,6 +349,7 @@ services:
     volumes:
       - temp_data:/tmp
     entrypoint: ["sleep", "infinity"]
+    shm_size: '1gb'
     restart: unless-stopped
     cap_drop:
       - ALL
@@ -1074,6 +1075,7 @@ services:
       - ./wordlists:/app/wordlists:ro
       - temp_data:/tmp
     entrypoint: ["sleep", "infinity"]
+    shm_size: '1gb'
     restart: "no"
     cap_drop:
       - ALL

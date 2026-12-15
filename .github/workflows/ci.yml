@@ -58,6 +58,24 @@ jobs:
           go build ./...
           go test -race -count=1 ./...
 
+  go-docker-broker:
+    name: Go Docker Broker (vet, build, test -race)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c # v6.1.0
+        with:
+          go-version-file: docker/docker-broker/go.mod
+      - name: Go vet, build, and test
+        working-directory: docker/docker-broker
+        run: |
+          go vet ./...
+          go build ./...
+          go test -race -count=1 ./...
+
   client:
     name: React Client (Vitest + Vite build)
     runs-on: ubuntu-latest
@@ -97,7 +115,7 @@ jobs:
           npm test
       - name: Run Session Keeper unit tests
         working-directory: docker/session-keeper
-        run: node --test keeperLib.test.mjs
+        run: node --test keeperLib.test.mjs egressProxy.test.mjs
       - name: Run Chrome Extension unit tests
         working-directory: extension
         run: |
@@ -109,6 +127,7 @@ jobs:
           node lib/state.test.mjs
           node lib/deepcapture.test.mjs
           node lib/captureStages.test.mjs
+          node lib/auth.test.mjs
 
   python-waf-probe:
     name: WAF Probe Python Unittest Suite
@@ -138,10 +157,17 @@ jobs:
           set -euo pipefail
           node scripts/gen-attack-catalog.mjs --check
           node scripts/gen-knowledge-index.mjs --check
-      - name: Verify docker-compose.yml syntax and PostgreSQL 18 pin
+      - name: Verify docker-compose manifests and PostgreSQL 18 pin
         run: |
           set -euo pipefail
           docker compose config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.ghcr.yml config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.profiles.yml --profile full config --quiet
+          ARS0N_DOMAIN=example.com \
+          ARS0N_MASTER_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+          ARS0N_BROKER_TOKEN=ci-validation-broker-token-1234 \
+          DB_PASSWORD=ci-validation-db-password \
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml config --quiet
           grep -Eq 'image:[[:space:]]*postgres:18\.' docker-compose.yml
       - name: Validate nginx/nginx.conf against pinned nginx image
         run: |
