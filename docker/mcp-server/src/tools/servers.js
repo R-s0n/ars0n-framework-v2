@@ -60,12 +60,14 @@ const queryTargetUrlsSchema = z.object({
 });
 
 async function queryTargetUrls(params) {
-  // target_urls stores the screenshot inline as base64 in `screenshot` (there is no
-  // screenshot_path column). Returning a boolean keeps the list lean; the full image is fetched
-  // on demand via the API's GET /api/target-urls/{id}/screenshot.
+  // Screenshots live in target_url_screenshots (BYTEA) with fallback to legacy target_urls.screenshot.
+  // Returning a boolean keeps the list lean; the full image is fetched on demand via
+  // GET /api/target-urls/{id}/screenshot.
   let sql = `SELECT id, url, status_code, title, technologies, content_length,
     has_deprecated_tls, has_expired_ssl, has_mismatched_ssl, has_revoked_ssl, has_self_signed_ssl,
-    roi_score, (screenshot IS NOT NULL AND screenshot != '') AS has_screenshot, created_at
+    roi_score,
+    (EXISTS (SELECT 1 FROM target_url_screenshots s WHERE s.target_url_id = target_urls.id) OR (screenshot IS NOT NULL AND screenshot != '')) AS has_screenshot,
+    created_at
     FROM target_urls WHERE scope_target_id = $1`;
   const values = [params.target_id];
   let idx = 2;

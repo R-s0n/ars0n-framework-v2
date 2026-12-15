@@ -8,6 +8,13 @@ function getPool() {
       connectionString: process.env.DATABASE_URL || 'postgres://postgres:postgres@db:5432/ars0n',
       max: 10,
       idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 10000,
+      query_timeout: 30000,
+      statement_timeout: 30000,
+      keepAlive: true,
+    });
+    pool.on('error', (err) => {
+      console.error('[MCP-DB] Idle pool client error:', err.message);
     });
   }
   return pool;

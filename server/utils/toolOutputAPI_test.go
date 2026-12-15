@@ -1,11 +1,16 @@
 package utils
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/gorilla/mux"
 )
 
 // The LinkFinder incident in one assertion, and it originally asserted the WRONG answer.
@@ -142,20 +147,35 @@ func TestEveryToolProjectsTheSameColumnsSoTheUnionHolds(t *testing.T) {
 }
 
 // The scan id is the only caller-controlled value in these queries and it must stay a bind
-// parameter. Comparing as text rather than casting to uuid is deliberate: a malformed id is "no such
-// run", not a 500 from the driver, and a 500 here reads as "the framework is broken".
+// parameter. The handler validates scanID with uuid.Parse before running the query (returning 404
+// "unknown_run" on malformed IDs), so the SQL compares scan_id = $1::uuid and hits the scan_id
+// B-tree index across all 37 arms instead of forcing sequential scans via scan_id::text.
 func TestScanIDIsBoundNotInterpolated(t *testing.T) {
 	sql := discoveryOutputSelect("linkfinder_url", discoveryToolOutputSources["linkfinder_url"])
-	if !strings.Contains(sql, "scan_id::text = $1") {
-		t.Fatalf("the scan id is not bound as text: %s", sql)
+	if !strings.Contains(sql, "scan_id = $1::uuid") {
+		t.Fatalf("the scan id is not bound as uuid: %s", sql)
 	}
-	if strings.Contains(sql, "scan_id = $1") && !strings.Contains(sql, "scan_id::text = $1") {
-		t.Fatalf("a raw uuid comparison turns a typo into a driver error: %s", sql)
+	if strings.Contains(sql, "scan_id::text =") {
+		t.Fatalf("casting the indexed scan_id column to text defeats the index on every arm: %s", sql)
 	}
 
-	// The listing goes the other way on purpose. Its id is validated by the handler before the query
-	// is built, so it can compare as a uuid and use the per-table index. Casting the COLUMN to text
-	// on all thirty seven arms would turn every one of them into a sequential scan.
+	// Verify malformed scan IDs still answer 404 unknown_run before touching the DB.
+	req := httptest.NewRequest(http.MethodGet, "/tool-output/run/any/not-a-uuid", nil)
+	req = mux.SetURLVars(req, map[string]string{"tool": "any", "scan_id": "not-a-uuid"})
+	rec := httptest.NewRecorder()
+	GetDiscoveryToolOutput(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("malformed scan_id returned HTTP %d, want 404", rec.Code)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("response is not JSON: %v", err)
+	}
+	if payload["error"] != "unknown_run" {
+		t.Fatalf("malformed scan_id error = %v, want unknown_run", payload["error"])
+	}
+
+	// The listing also validates its UUID up front so it can use the per-table index.
 	runs := discoveryRunsSelect("linkfinder_url", discoveryToolOutputSources["linkfinder_url"])
 	if !strings.Contains(runs, "scope_target_id = $1") {
 		t.Fatalf("the listing does not bind the target id: %s", runs)

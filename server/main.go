@@ -69,7 +69,19 @@ func main() {
 		}
 	}
 	poolCfg.MaxConns = int32(maxConns)
-	log.Printf("Postgres pool MaxConns set to %d (override with MCP_DB_MAX_CONNS)", maxConns)
+	poolCfg.MinConns = 4
+	if poolCfg.MinConns > poolCfg.MaxConns {
+		poolCfg.MinConns = poolCfg.MaxConns
+	}
+	poolCfg.MaxConnLifetime = 30 * time.Minute
+	poolCfg.MaxConnIdleTime = 10 * time.Minute
+	poolCfg.HealthCheckPeriod = 30 * time.Second
+	poolCfg.ConnConfig.ConnectTimeout = 10 * time.Second
+	if poolCfg.ConnConfig.RuntimeParams == nil {
+		poolCfg.ConnConfig.RuntimeParams = map[string]string{}
+	}
+	poolCfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = "60000"
+	log.Printf("Postgres pool configured: MaxConns=%d MinConns=%d (override MaxConns with MCP_DB_MAX_CONNS)", poolCfg.MaxConns, poolCfg.MinConns)
 
 	var err error
 	for i := 0; i < 10; i++ {

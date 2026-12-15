@@ -20,6 +20,9 @@ import (
 
 type DatabaseExportRequest struct {
 	ScopeTargetIDs []string `json:"scope_target_ids"`
+	// RedactSecrets defaults to true when omitted so session tokens, keeper credentials,
+	// custom engagement headers, auth headers, cookies, and JWTs are scrubbed from exports.
+	RedactSecrets *bool `json:"redact_secrets,omitempty"`
 }
 
 type DatabaseImportRequest struct {
@@ -43,6 +46,7 @@ type ExportMetadata struct {
 	ScopeTargets   []string  `json:"scope_targets"`
 	TotalRecords   int       `json:"total_records"`
 	TablesExported []string  `json:"tables_exported"`
+	Redacted       bool      `json:"redacted,omitempty"`
 }
 
 var exportTableQueries = map[string]string{
@@ -498,45 +502,38 @@ func HandleDatabaseExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	log.Printf("[INFO] Database export request for %d scope targets", len(req.ScopeTargetIDs))
+	redact := shouldRedactSecrets(req.RedactSecrets)
+	log.Printf("[INFO] Database export request for %d scope targets (redact_secrets=%v)", len(req.ScopeTargetIDs), redact)
 
-	// v2 generic engine: schema-driven, covers every per-target table and its FK-reachable children.
-	// See dbBundle.go. The legacy exportDatabaseData/exportTableQueries path is retained only so old
-	// callers and the v1 import test data still compile; nothing calls it now.
-	bundle, err := exportBundle(r.Context(), req.ScopeTargetIDs)
+	// Preflight schema + scope_targets before writing HTTP 200 streaming headers so errors return
+	// clean HTTP status codes. Rows then stream one by one straight into gzip.NewWriter(w) in
+	// topological parent-first order with O(1) memory instead of triple-buffering in RAM.
+	prep, err := prepareBundleExport(r.Context(), req.ScopeTargetIDs, redact)
 	if err != nil {
-		log.Printf("[ERROR] Failed to export database data: %v", err)
+		log.Printf("[ERROR] Failed to prepare database export: %v", err)
 		http.Error(w, fmt.Sprintf("Failed to export data: %v", err), http.StatusInternalServerError)
 		return
 	}
 
-	jsonData, err := json.Marshal(bundle)
-	if err != nil {
-		log.Printf("[ERROR] Failed to marshal export data: %v", err)
-		http.Error(w, "Failed to marshal export data", http.StatusInternalServerError)
-		return
-	}
-
-	var compressedData bytes.Buffer
-	gzipWriter := gzip.NewWriter(&compressedData)
-	if _, err := gzipWriter.Write(jsonData); err != nil {
-		log.Printf("[ERROR] Failed to compress data: %v", err)
-		http.Error(w, "Failed to compress data", http.StatusInternalServerError)
-		return
-	}
-	gzipWriter.Close()
-
 	filename := fmt.Sprintf("rs0n-export-%s.rs0n", time.Now().Format("2006-01-02-15-04-05"))
-
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s", filename))
-	w.Header().Set("Content-Length", fmt.Sprintf("%d", compressedData.Len()))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 
-	if _, err := w.Write(compressedData.Bytes()); err != nil {
-		log.Printf("[ERROR] Failed to write response: %v", err)
+	gzipWriter := gzip.NewWriter(w)
+	meta, err := streamBundleExport(r.Context(), gzipWriter, prep)
+	if err != nil {
+		_ = gzipWriter.Close()
+		log.Printf("[ERROR] Failed while streaming database export %s: %v", filename, err)
+		return
+	}
+	if err := gzipWriter.Close(); err != nil {
+		log.Printf("[ERROR] Failed to finalize gzip stream for %s: %v", filename, err)
+		return
 	}
 
-	log.Printf("[INFO] Database export completed successfully. File: %s, Size: %d bytes", filename, compressedData.Len())
+	log.Printf("[INFO] Database export completed successfully. File: %s, Tables: %d, Records: %d, Redacted: %v",
+		filename, len(meta.TablesExported), meta.TotalRecords, meta.Redacted)
 }
 
 func HandleDatabaseImport(w http.ResponseWriter, r *http.Request) {

@@ -126,6 +126,59 @@ func TestMigration0002CoversAllEightForeignKeys(t *testing.T) {
 	}
 }
 
+func TestMigration0003IndexesCoverHotTablesAndTrigrams(t *testing.T) {
+	list, err := Load()
+	if err != nil {
+		t.Fatalf("Load() failed: %v", err)
+	}
+	if len(list) < 3 {
+		t.Fatalf("expected at least 3 migrations, got %d", len(list))
+	}
+	m3 := list[2]
+	if m3.Version != 3 || m3.Name != "performance_indexes" {
+		t.Fatalf("third migration = %04d_%s, want 0003_performance_indexes", m3.Version, m3.Name)
+	}
+	if !strings.Contains(m3.SQL, "CREATE EXTENSION IF NOT EXISTS pg_trgm;") {
+		t.Errorf("0003 missing pg_trgm extension")
+	}
+	for _, want := range []string{
+		"idx_auto_scan_sessions_target_started",
+		"idx_subdomains_scan_subdomain",
+		"idx_vector_reflection_probes_vector_status_probed",
+		"idx_manual_crawl_captures_url_trgm",
+		"idx_target_urls_url_trgm",
+		"idx_consolidated_subdomains_subdomain_trgm",
+	} {
+		if !strings.Contains(m3.SQL, want) {
+			t.Errorf("0003 missing expected index %s", want)
+		}
+	}
+}
+
+func TestMigration0004CreatesByteaScreenshotTableAndBackfill(t *testing.T) {
+	list, err := Load()
+	if err != nil {
+		t.Fatalf("Load() failed: %v", err)
+	}
+	if len(list) < 4 {
+		t.Fatalf("expected at least 4 migrations, got %d", len(list))
+	}
+	m4 := list[3]
+	if m4.Version != 4 || m4.Name != "target_url_screenshots" {
+		t.Fatalf("fourth migration = %04d_%s, want 0004_target_url_screenshots", m4.Version, m4.Name)
+	}
+	for _, want := range []string{
+		"CREATE TABLE IF NOT EXISTS target_url_screenshots",
+		"data BYTEA NOT NULL",
+		"REFERENCES target_urls(id) ON DELETE CASCADE",
+		"UPDATE consolidated_attack_surface_assets",
+	} {
+		if !strings.Contains(m4.SQL, want) {
+			t.Errorf("0004 missing expected clause %q", want)
+		}
+	}
+}
+
 func TestLoadFromFSRejectsMalformedAndDuplicateFiles(t *testing.T) {
 	badName := fstest.MapFS{"bad_name.sql": {Data: []byte("SELECT 1;")}}
 	if _, err := loadFromFS(badName); err == nil {

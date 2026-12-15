@@ -1,16 +1,20 @@
 package utils
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Generic, schema-driven database bundle export/import (the .rs0n whole-target snapshot).
@@ -266,13 +270,381 @@ func collectBundleSchema(ctx context.Context) (*bundleSchema, error) {
 	return s, nil
 }
 
+// topologicalSortTables orders tables so parent tables precede child tables according to schema.childFKs.
+// Self-referential FK edges (parent == child) are ignored for ordering and handled separately when
+// importing under live FK enforcement. Ties are broken alphabetically for deterministic output.
+func topologicalSortTables(s *bundleSchema, tables []string) []string {
+	if len(tables) <= 1 || s == nil {
+		out := append([]string(nil), tables...)
+		sort.Strings(out)
+		return out
+	}
+	inSet := make(map[string]bool, len(tables))
+	for _, t := range tables {
+		inSet[t] = true
+	}
+
+	inDegree := make(map[string]int, len(inSet))
+	childrenOf := make(map[string][]string, len(inSet))
+	for t := range inSet {
+		inDegree[t] = 0
+	}
+	for child := range inSet {
+		seenParents := map[string]bool{}
+		for _, e := range s.childFKs[child] {
+			parent := e.parentTable
+			if parent == child || !inSet[parent] || seenParents[parent] {
+				continue
+			}
+			seenParents[parent] = true
+			childrenOf[parent] = append(childrenOf[parent], child)
+			inDegree[child]++
+		}
+	}
+
+	ready := make([]string, 0, len(inSet))
+	for t, deg := range inDegree {
+		if deg == 0 {
+			ready = append(ready, t)
+		}
+	}
+	sort.Strings(ready)
+
+	ordered := make([]string, 0, len(inSet))
+	for len(ready) > 0 {
+		cur := ready[0]
+		ready = ready[1:]
+		ordered = append(ordered, cur)
+		for _, child := range childrenOf[cur] {
+			inDegree[child]--
+			if inDegree[child] == 0 {
+				ready = append(ready, child)
+			}
+		}
+		sort.Strings(ready)
+	}
+
+	// Append any remaining tables (only possible if a multi-table FK cycle exists) deterministically.
+	if len(ordered) < len(inSet) {
+		placed := make(map[string]bool, len(ordered))
+		for _, t := range ordered {
+			placed[t] = true
+		}
+		var rest []string
+		for t := range inSet {
+			if !placed[t] {
+				rest = append(rest, t)
+			}
+		}
+		sort.Strings(rest)
+		ordered = append(ordered, rest...)
+	}
+	return ordered
+}
+
+// planExportTables computes every exportable table (excluding scope_targets and content-addressed
+// manual_crawl_body_blobs, which is streamed last) in topological parent-first order.
+func planExportTables(s *bundleSchema) []string {
+	candidates := make([]string, 0, len(s.importableTables))
+	for t := range s.importableTables {
+		if t == "scope_targets" || t == "manual_crawl_body_blobs" {
+			continue
+		}
+		candidates = append(candidates, t)
+	}
+	return topologicalSortTables(s, candidates)
+}
+
+// selfFKColumns returns the column names on table that reference the same table via a foreign key.
+func selfFKColumns(s *bundleSchema, table string) map[string]bool {
+	if s == nil {
+		return nil
+	}
+	var out map[string]bool
+	for _, e := range s.childFKs[table] {
+		if e.parentTable == table {
+			if out == nil {
+				out = map[string]bool{}
+			}
+			out[e.childCol] = true
+		}
+	}
+	return out
+}
+
 // ---------------------------------------------------------------------------
 // Export
 // ---------------------------------------------------------------------------
 
-// exportBundle produces the whole-target snapshot for the given scope targets. It is the v2 engine
-// behind HandleDatabaseExport.
+// preparedBundleExport holds validated export preflight state so HTTP handlers can validate inputs
+// and query scope_targets BEFORE committing HTTP 200 streaming headers.
+type preparedBundleExport struct {
+	schema         *bundleSchema
+	scopeTargetIDs []string
+	scopeTargets   []json.RawMessage
+	targetNames    []string
+	orderedTables  []string
+	redactSecrets  bool
+}
+
+func prepareBundleExport(ctx context.Context, scopeTargetIDs []string, redactSecrets bool) (*preparedBundleExport, error) {
+	if len(scopeTargetIDs) == 0 {
+		return nil, fmt.Errorf("no scope targets specified")
+	}
+	schema, err := collectBundleSchema(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	rows, err := dbPool.Query(ctx, `SELECT to_jsonb(t)::text FROM "scope_targets" t WHERE id = ANY($1)`, scopeTargetIDs)
+	if err != nil {
+		return nil, fmt.Errorf("export scope_targets: %w", err)
+	}
+	defer rows.Close()
+
+	var stRows []json.RawMessage
+	var names []string
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, fmt.Errorf("scan scope_targets: %w", err)
+		}
+		cp := make([]byte, len(raw))
+		copy(cp, raw)
+		stRows = append(stRows, cp)
+		var m map[string]interface{}
+		if json.Unmarshal(cp, &m) == nil {
+			if n, ok := m["scope_target"].(string); ok {
+				names = append(names, n)
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate scope_targets: %w", err)
+	}
+
+	return &preparedBundleExport{
+		schema:         schema,
+		scopeTargetIDs: scopeTargetIDs,
+		scopeTargets:   stRows,
+		targetNames:    names,
+		orderedTables:  planExportTables(schema),
+		redactSecrets:  redactSecrets,
+	}, nil
+}
+
+// streamBundleExport writes a v2.0 JSON bundle directly to w (typically a gzip.Writer wrapping an
+// http.ResponseWriter) one row at a time in topological parent-first order. Peak RAM stays O(1)
+// with respect to blob/row payload size: only lightweight FK target key values and capture sha256
+// hashes are retained in memory while streaming.
+func streamBundleExport(ctx context.Context, w io.Writer, prep *preparedBundleExport) (ExportMetadata, error) {
+	meta := ExportMetadata{
+		ExportedAt:     time.Now().UTC(),
+		Version:        bundleFormatVersion,
+		ScopeTargetIDs: prep.scopeTargetIDs,
+		ScopeTargets:   prep.targetNames,
+		Redacted:       prep.redactSecrets,
+	}
+
+	schema := prep.schema
+	exportedVals := map[string]map[string]map[string]bool{}
+	blobShas := map[string]bool{}
+
+	recordRefVals := func(table string, raw json.RawMessage) {
+		wanted := schema.refCols[table]
+		needBlobs := table == "manual_crawl_captures"
+		if len(wanted) == 0 && !needBlobs {
+			return
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		var m map[string]interface{}
+		if err := dec.Decode(&m); err != nil {
+			return
+		}
+		for col := range wanted {
+			if v, ok := m[col]; ok && v != nil {
+				if exportedVals[table] == nil {
+					exportedVals[table] = map[string]map[string]bool{}
+				}
+				if exportedVals[table][col] == nil {
+					exportedVals[table][col] = map[string]bool{}
+				}
+				exportedVals[table][col][fmt.Sprintf("%v", v)] = true
+			}
+		}
+		if needBlobs {
+			if s, ok := m["response_body_sha256"].(string); ok && s != "" {
+				blobShas[s] = true
+			}
+			collectSha256(m["storage_originals"], blobShas)
+		}
+	}
+
+	// Write front header: export_metadata MUST come first so peekBundleVersion reads version in O(1).
+	metaBytes, err := json.Marshal(meta)
+	if err != nil {
+		return meta, fmt.Errorf("marshal export_metadata: %w", err)
+	}
+	if _, err := io.WriteString(w, `{"export_metadata":`); err != nil {
+		return meta, err
+	}
+	if _, err := w.Write(metaBytes); err != nil {
+		return meta, err
+	}
+
+	// Write scope_targets array.
+	if _, err := io.WriteString(w, `,"scope_targets":[`); err != nil {
+		return meta, err
+	}
+	for i, raw := range prep.scopeTargets {
+		recordRefVals("scope_targets", raw)
+		outRow := raw
+		if prep.redactSecrets {
+			outRow = redactRowForExport("scope_targets", raw)
+		}
+		if i > 0 {
+			if _, err := io.WriteString(w, ","); err != nil {
+				return meta, err
+			}
+		}
+		if _, err := w.Write(outRow); err != nil {
+			return meta, err
+		}
+	}
+	if _, err := io.WriteString(w, `],"table_data":{`); err != nil {
+		return meta, err
+	}
+
+	totalRecords := len(prep.scopeTargets)
+	var tablesExported []string
+	firstTable := true
+
+	streamTable := func(table, where string, args ...interface{}) error {
+		qt, err := quoteIdent(table)
+		if err != nil {
+			return err
+		}
+		sqlStr := fmt.Sprintf("SELECT to_jsonb(t)::text FROM %s t", qt)
+		if where != "" {
+			sqlStr += " WHERE " + where
+		}
+		rows, err := dbPool.Query(ctx, sqlStr, args...)
+		if err != nil {
+			log.Printf("[BUNDLE] stream export skip %s: %v", table, err)
+			return nil
+		}
+		defer rows.Close()
+
+		tableOpened := false
+		rowCount := 0
+		for rows.Next() {
+			var raw []byte
+			if err := rows.Scan(&raw); err != nil {
+				return err
+			}
+			recordRefVals(table, raw)
+			outRow := json.RawMessage(raw)
+			if prep.redactSecrets {
+				outRow = redactRowForExport(table, outRow)
+			}
+			if !tableOpened {
+				if !firstTable {
+					if _, err := io.WriteString(w, ","); err != nil {
+						return err
+					}
+				}
+				keyBytes, _ := json.Marshal(table)
+				if _, err := w.Write(keyBytes); err != nil {
+					return err
+				}
+				if _, err := io.WriteString(w, ":["); err != nil {
+					return err
+				}
+				tableOpened = true
+				firstTable = false
+			} else {
+				if _, err := io.WriteString(w, ","); err != nil {
+					return err
+				}
+			}
+			if _, err := w.Write(outRow); err != nil {
+				return err
+			}
+			rowCount++
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if tableOpened {
+			if _, err := io.WriteString(w, "]"); err != nil {
+				return err
+			}
+			tablesExported = append(tablesExported, table)
+			totalRecords += rowCount
+		}
+		return nil
+	}
+
+	for _, table := range prep.orderedTables {
+		if schema.perTarget[table] {
+			if err := streamTable(table, "scope_target_id = ANY($1)", prep.scopeTargetIDs); err != nil {
+				return meta, fmt.Errorf("stream %s: %w", table, err)
+			}
+			continue
+		}
+		edges := schema.childFKs[table]
+		if len(edges) == 0 {
+			continue
+		}
+		var conds []string
+		var args []interface{}
+		for _, e := range edges {
+			if e.parentTable == table {
+				continue
+			}
+			vals := exportedVals[e.parentTable][e.parentCol]
+			if len(vals) == 0 {
+				continue
+			}
+			qc, err := quoteIdent(e.childCol)
+			if err != nil {
+				continue
+			}
+			args = append(args, setToSlice(vals))
+			conds = append(conds, fmt.Sprintf("%s = ANY($%d)", qc, len(args)))
+		}
+		if len(conds) == 0 {
+			continue
+		}
+		if err := streamTable(table, strings.Join(conds, " OR "), args...); err != nil {
+			return meta, fmt.Errorf("stream child %s: %w", table, err)
+		}
+	}
+
+	if schema.allTables["manual_crawl_body_blobs"] && len(blobShas) > 0 {
+		if err := streamTable("manual_crawl_body_blobs", "sha256 = ANY($1)", setToSlice(blobShas)); err != nil {
+			return meta, fmt.Errorf("stream manual_crawl_body_blobs: %w", err)
+		}
+	}
+
+	if _, err := io.WriteString(w, "}}"); err != nil {
+		return meta, err
+	}
+
+	meta.TotalRecords = totalRecords
+	meta.TablesExported = tablesExported
+	return meta, nil
+}
+
+// exportBundle produces a redacted in-memory whole-target snapshot (used by CSV export and internal
+// callers that need random access across tables).
 func exportBundle(ctx context.Context, scopeTargetIDs []string) (*bundleFile, error) {
+	return exportBundleWithOptions(ctx, scopeTargetIDs, true)
+}
+
+// exportBundleWithOptions produces a whole-target snapshot with optional secret redaction.
+func exportBundleWithOptions(ctx context.Context, scopeTargetIDs []string, redactSecrets bool) (*bundleFile, error) {
 	if len(scopeTargetIDs) == 0 {
 		return nil, fmt.Errorf("no scope targets specified")
 	}
@@ -320,6 +692,17 @@ func exportBundle(ctx context.Context, scopeTargetIDs []string) (*bundleFile, er
 		}
 	}
 
+	redactSlice := func(table string, raws []json.RawMessage) []json.RawMessage {
+		if !redactSecrets || len(raws) == 0 {
+			return raws
+		}
+		res := make([]json.RawMessage, len(raws))
+		for i, raw := range raws {
+			res[i] = redactRowForExport(table, raw)
+		}
+		return res
+	}
+
 	selectWhere := func(table, where string, args ...interface{}) ([]json.RawMessage, error) {
 		qt, err := quoteIdent(table)
 		if err != nil {
@@ -352,74 +735,66 @@ func exportBundle(ctx context.Context, scopeTargetIDs []string) (*bundleFile, er
 	if err != nil {
 		return nil, fmt.Errorf("export scope_targets: %w", err)
 	}
-	out.ScopeTargets = stRows
 	remember("scope_targets", stRows)
+	out.ScopeTargets = redactSlice("scope_targets", stRows)
 
 	var tablesExported []string
 	total := len(stRows)
 
-	// Round 1: every per-target table.
-	for table := range schema.perTarget {
-		raws, err := selectWhere(table, "scope_target_id = ANY($1)", scopeTargetIDs)
-		if err != nil {
-			log.Printf("[BUNDLE] export skip %s: %v", table, err)
+	// Export in topological parent-first order across all per-target and child tables.
+	ordered := planExportTables(schema)
+	for _, table := range ordered {
+		if schema.perTarget[table] {
+			raws, err := selectWhere(table, "scope_target_id = ANY($1)", scopeTargetIDs)
+			if err != nil {
+				log.Printf("[BUNDLE] export skip %s: %v", table, err)
+				continue
+			}
+			if len(raws) > 0 {
+				remember(table, raws)
+				out.TableData[table] = redactSlice(table, raws)
+				tablesExported = append(tablesExported, table)
+				total += len(raws)
+			}
 			continue
 		}
-		if len(raws) > 0 {
-			out.TableData[table] = raws
-			remember(table, raws)
-			tablesExported = append(tablesExported, table)
-			total += len(raws)
+		edges := schema.childFKs[table]
+		if len(edges) == 0 {
+			continue
 		}
-	}
-
-	// Round 2: fixpoint over child tables (no scope_target_id) reachable by FK from anything exported.
-	for pass := 0; pass < 20; pass++ {
-		changed := false
-		for table := range schema.allTables {
-			if schema.perTarget[table] || table == "scope_targets" {
+		var conds []string
+		var args []interface{}
+		for _, e := range edges {
+			if e.parentTable == table {
 				continue
 			}
-			edges := schema.childFKs[table]
-			if len(edges) == 0 {
+			vals := exportedVals[e.parentTable][e.parentCol]
+			if len(vals) == 0 {
 				continue
 			}
-			var conds []string
-			var args []interface{}
-			for _, e := range edges {
-				vals := exportedVals[e.parentTable][e.parentCol]
-				if len(vals) == 0 {
-					continue
-				}
-				qc, err := quoteIdent(e.childCol)
-				if err != nil {
-					continue
-				}
-				args = append(args, setToSlice(vals))
-				conds = append(conds, fmt.Sprintf("%s = ANY($%d)", qc, len(args)))
-			}
-			if len(conds) == 0 {
-				continue
-			}
-			raws, err := selectWhere(table, strings.Join(conds, " OR "), args...)
+			qc, err := quoteIdent(e.childCol)
 			if err != nil {
-				log.Printf("[BUNDLE] export child skip %s: %v", table, err)
 				continue
 			}
-			// Keep only rows not already stored (a child reachable by two paths, or re-seen next pass).
-			fresh := dedupeNewRows(raws, schema.pk[table], rowKeys[table])
-			if len(fresh) > 0 {
-				out.TableData[table] = append(out.TableData[table], fresh...)
-				remember(table, fresh)
-				if !bundleContains(tablesExported, table) {
-					tablesExported = append(tablesExported, table)
-				}
-				total += len(fresh)
-				changed = true
-			}
+			args = append(args, setToSlice(vals))
+			conds = append(conds, fmt.Sprintf("%s = ANY($%d)", qc, len(args)))
 		}
-		if !changed {
-			break
+		if len(conds) == 0 {
+			continue
+		}
+		raws, err := selectWhere(table, strings.Join(conds, " OR "), args...)
+		if err != nil {
+			log.Printf("[BUNDLE] export child skip %s: %v", table, err)
+			continue
+		}
+		fresh := dedupeNewRows(raws, schema.pk[table], rowKeys[table])
+		if len(fresh) > 0 {
+			remember(table, fresh)
+			out.TableData[table] = append(out.TableData[table], redactSlice(table, fresh)...)
+			if !bundleContains(tablesExported, table) {
+				tablesExported = append(tablesExported, table)
+			}
+			total += len(fresh)
 		}
 	}
 
@@ -445,12 +820,13 @@ func exportBundle(ctx context.Context, scopeTargetIDs []string) (*bundleFile, er
 	}
 
 	out.ExportMetadata = ExportMetadata{
-		ExportedAt:     time.Now(),
+		ExportedAt:     time.Now().UTC(),
 		Version:        bundleFormatVersion,
 		ScopeTargetIDs: scopeTargetIDs,
 		ScopeTargets:   names,
 		TotalRecords:   total,
 		TablesExported: tablesExported,
+		Redacted:       redactSecrets,
 	}
 	return out, nil
 }
@@ -524,8 +900,36 @@ func collectSha256(v interface{}, out map[string]bool) {
 // Import
 // ---------------------------------------------------------------------------
 
-// importBundle loads a v2 snapshot. FK triggers are off for the load (the snapshot is consistent), so
-// table order does not matter and self-referential / cyclic tables load without a topological sort.
+// tryEnableReplicaRole enables session_replication_role='replica' inside a savepoint when the DB
+// user has superuser privilege, and falls back gracefully to live FK enforcement on non-superuser
+// roles (managed Postgres / least-privilege local roles) without aborting the transaction.
+func tryEnableReplicaRole(ctx context.Context, tx pgx.Tx) (bool, error) {
+	const sp = "bundle_replica_sp"
+	if _, err := tx.Exec(ctx, "SAVEPOINT "+sp); err != nil {
+		return false, fmt.Errorf("savepoint replica role: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "SET LOCAL session_replication_role = 'replica'"); err != nil {
+		var pgErr *pgconn.PgError
+		isPerm := (errors.As(err, &pgErr) && pgErr.Code == "42501") ||
+			strings.Contains(strings.ToLower(err.Error()), "permission denied") ||
+			strings.Contains(strings.ToLower(err.Error()), "must be superuser")
+		if _, rbErr := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT "+sp); rbErr != nil {
+			return false, fmt.Errorf("rollback replica role savepoint: %w", rbErr)
+		}
+		_, _ = tx.Exec(ctx, "RELEASE SAVEPOINT "+sp)
+		if isPerm {
+			log.Printf("[BUNDLE] import: DB role cannot set session_replication_role='replica'; loading in topological order with live FK enforcement")
+			return false, nil
+		}
+		return false, fmt.Errorf("disable fk triggers: %w", err)
+	}
+	_, _ = tx.Exec(ctx, "RELEASE SAVEPOINT "+sp)
+	return true, nil
+}
+
+// importBundle loads a v2 snapshot in topological parent-first order. Superuser roles use
+// session_replication_role='replica'; non-superuser roles load cleanly with live FK enforcement and
+// two-pass self-referential FK updates.
 func importBundle(ctx context.Context, bundle *bundleFile) (imported int, tables int, failed int, skipped int, err error) {
 	schema, err := collectBundleSchema(ctx)
 	if err != nil {
@@ -544,17 +948,16 @@ func importBundle(ctx context.Context, bundle *bundleFile) (imported int, tables
 	}
 	defer tx.Rollback(ctx)
 
-	// SET LOCAL: scoped to this transaction, so the pooled connection can never leak replica mode to a
-	// later query even if we forget to reset it.
-	if _, err := tx.Exec(ctx, "SET LOCAL session_replication_role = 'replica'"); err != nil {
-		return 0, 0, 0, 0, fmt.Errorf("disable fk triggers: %w", err)
+	replicaMode, err := tryEnableReplicaRole(ctx, tx)
+	if err != nil {
+		return 0, 0, 0, 0, err
 	}
 
 	// scope_targets first, and a failure here is FATAL. It is the parent every per-target table
 	// hangs off, so committing child rows against a scope_targets that only partly loaded would
 	// leave them orphaned; a root that did not fully land aborts the whole restore rather than
 	// commit an inconsistent graph.
-	if n, fail, skip, terr := importBundleTable(ctx, tx, schema, "scope_targets", bundle.ScopeTargets); terr != nil {
+	if n, fail, skip, terr := importBundleTableWithMode(ctx, tx, schema, "scope_targets", bundle.ScopeTargets, replicaMode); terr != nil {
 		return 0, 0, 0, 0, fmt.Errorf("import scope_targets: %w", terr)
 	} else if fail > 0 {
 		return 0, 0, 0, 0, fmt.Errorf("import scope_targets: %d row(s) could not be loaded, so the restore was aborted to avoid orphaned child rows", fail)
@@ -563,11 +966,16 @@ func importBundle(ctx context.Context, bundle *bundleFile) (imported int, tables
 		skipped += skip
 	}
 
-	for table, raws := range bundle.TableData {
+	tableList := make([]string, 0, len(bundle.TableData))
+	for table := range bundle.TableData {
 		if table == "scope_targets" {
 			continue
 		}
-		n, fail, skip, terr := importBundleTable(ctx, tx, schema, table, raws)
+		tableList = append(tableList, table)
+	}
+	for _, table := range topologicalSortTables(schema, tableList) {
+		raws := bundle.TableData[table]
+		n, fail, skip, terr := importBundleTableWithMode(ctx, tx, schema, table, raws, replicaMode)
 		imported += n
 		failed += fail
 		skipped += skip
@@ -596,11 +1004,20 @@ const (
 	bundleMaxBatchBytes = 32 << 20
 )
 
-// buildBundleInsertSQL builds one table's upsert statement, keyed on its real primary key. It is
-// extracted so the buffered path (importBundleTable) and the streaming path (streamImportTable)
-// share exactly one statement shape and can never drift. known is false for a table that is not in
-// the per-target importable allowlist (unknown, global, secret, or denied), which the caller skips.
+// buildBundleInsertSQL builds one table's full-schema upsert statement, keyed on its real primary key.
 func buildBundleInsertSQL(schema *bundleSchema, table string) (sqlText string, known bool, err error) {
+	if schema == nil || !schema.importableTables[table] || isBundleDeniedTable(table) {
+		return "", false, nil
+	}
+	return buildBundleInsertSQLForColumns(schema, table, schema.columns[table])
+}
+
+// buildBundleInsertSQLForColumns builds a schema-resilient upsert statement targeting ONLY the
+// intersection of `cols` and the live table columns in `schema.columns[table]`. Omitting absent
+// columns from the INSERT column list lets PostgreSQL apply SQL DEFAULTs when importing an older
+// bundle into a newer schema that added NOT NULL DEFAULT columns, while jsonb_populate_record keeps
+// exact native type conversion (uuid, bytea, jsonb, arrays, timestamps) for every included column.
+func buildBundleInsertSQLForColumns(schema *bundleSchema, table string, cols []string) (sqlText string, known bool, err error) {
 	if schema == nil || !schema.importableTables[table] || isBundleDeniedTable(table) {
 		return "", false, nil
 	}
@@ -608,13 +1025,45 @@ func buildBundleInsertSQL(schema *bundleSchema, table string) (sqlText string, k
 	if err != nil {
 		return "", false, err
 	}
+
+	wanted := make(map[string]bool, len(cols))
+	for _, c := range cols {
+		wanted[c] = true
+	}
+	selected := make([]string, 0, len(cols))
+	for _, c := range schema.columns[table] {
+		if wanted[c] {
+			selected = append(selected, c)
+		}
+	}
+	if len(selected) == 0 {
+		return "", true, nil
+	}
+
+	quotedCols := make([]string, 0, len(selected))
+	selectExprs := make([]string, 0, len(selected))
+	selectedSet := make(map[string]bool, len(selected))
+	for _, c := range selected {
+		qc, qerr := quoteIdent(c)
+		if qerr != nil {
+			return "", false, qerr
+		}
+		quotedCols = append(quotedCols, qc)
+		selectExprs = append(selectExprs, "r."+qc)
+		selectedSet[c] = true
+	}
+
 	pkCols := schema.pk[table]
+	allPKPresent := len(pkCols) > 0
+	for _, pk := range pkCols {
+		if !selectedSet[pk] {
+			allPKPresent = false
+			break
+		}
+	}
 
 	var conflict string
-	if len(pkCols) == 0 {
-		// No PK (should not happen post-skip-list): plain insert, no upsert.
-		conflict = ""
-	} else {
+	if allPKPresent {
 		quotedPK := make([]string, 0, len(pkCols))
 		pkSet := map[string]bool{}
 		for _, c := range pkCols {
@@ -626,7 +1075,7 @@ func buildBundleInsertSQL(schema *bundleSchema, table string) (sqlText string, k
 			pkSet[c] = true
 		}
 		var sets []string
-		for _, c := range schema.columns[table] {
+		for _, c := range selected {
 			if pkSet[c] {
 				continue
 			}
@@ -637,7 +1086,6 @@ func buildBundleInsertSQL(schema *bundleSchema, table string) (sqlText string, k
 			sets = append(sets, fmt.Sprintf("%s = EXCLUDED.%s", qc, qc))
 		}
 		if len(sets) == 0 {
-			// Every column is part of the PK: nothing to update, just avoid duplicate-key errors.
 			conflict = fmt.Sprintf("ON CONFLICT (%s) DO NOTHING", strings.Join(quotedPK, ", "))
 		} else {
 			conflict = fmt.Sprintf("ON CONFLICT (%s) DO UPDATE SET %s",
@@ -646,36 +1094,147 @@ func buildBundleInsertSQL(schema *bundleSchema, table string) (sqlText string, k
 	}
 
 	return fmt.Sprintf(
-		"INSERT INTO %s SELECT (jsonb_populate_record(NULL::%s, elem)).* "+
-			"FROM jsonb_array_elements($1::jsonb) elem %s", qt, qt, conflict), true, nil
+		"INSERT INTO %s (%s) SELECT %s FROM jsonb_array_elements($1::jsonb) elem "+
+			"CROSS JOIN LATERAL jsonb_populate_record(NULL::%s, elem) r %s",
+		qt,
+		strings.Join(quotedCols, ", "),
+		strings.Join(selectExprs, ", "),
+		qt,
+		conflict,
+	), true, nil
 }
 
-// importBundleTable upserts every row of one table in a single statement, keyed on the table's real
-// primary key. Wrapped in a savepoint so a table that fails leaves the rest of the import intact.
+// buildBundleSelfFKUpdateSQL builds the Pass-2 UPDATE statement that restores self-referential FK
+// columns after all rows of a table have been inserted under live FK enforcement.
+func buildBundleSelfFKUpdateSQL(schema *bundleSchema, table string, selfCols []string) (string, error) {
+	qt, err := quoteIdent(table)
+	if err != nil {
+		return "", err
+	}
+	pkCols := schema.pk[table]
+	if len(pkCols) == 0 || len(selfCols) == 0 {
+		return "", nil
+	}
+	var setParts, whereParts []string
+	for _, c := range selfCols {
+		qc, qerr := quoteIdent(c)
+		if qerr != nil {
+			return "", qerr
+		}
+		setParts = append(setParts, fmt.Sprintf("%s = r.%s", qc, qc))
+	}
+	for _, pk := range pkCols {
+		qpk, qerr := quoteIdent(pk)
+		if qerr != nil {
+			return "", qerr
+		}
+		whereParts = append(whereParts, fmt.Sprintf("t.%s = r.%s", qpk, qpk))
+	}
+	return fmt.Sprintf(
+		"UPDATE %s t SET %s FROM jsonb_array_elements($1::jsonb) elem "+
+			"CROSS JOIN LATERAL jsonb_populate_record(NULL::%s, elem) r WHERE %s",
+		qt,
+		strings.Join(setParts, ", "),
+		qt,
+		strings.Join(whereParts, " AND "),
+	), nil
+}
+
+// extractRowPresentColumns returns the intersection of JSON keys present in raw and schema.columns[table],
+// minus any columns in excludeCols, preserving live schema column order.
+func extractRowPresentColumns(schema *bundleSchema, table string, raw json.RawMessage, excludeCols map[string]bool) ([]string, bool) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, false
+	}
+	cols := make([]string, 0, len(m))
+	for _, c := range schema.columns[table] {
+		if excludeCols != nil && excludeCols[c] {
+			continue
+		}
+		if _, ok := m[c]; ok {
+			cols = append(cols, c)
+		}
+	}
+	return cols, true
+}
+
+// importBundleBatchSchemaAware partitions a batch by its present live-column signature (almost always
+// a single group) and runs buildBundleInsertSQLForColumns + importBundleBatch so omitted NOT NULL
+// DEFAULT columns use Postgres defaults rather than explicit NULLs.
+func importBundleBatchSchemaAware(ctx context.Context, tx pgx.Tx, schema *bundleSchema, table string, batch []json.RawMessage, excludeCols map[string]bool) (imported int, failed int, fatal error) {
+	if len(batch) == 0 {
+		return 0, 0, nil
+	}
+	type colGroup struct {
+		cols []string
+		rows []json.RawMessage
+	}
+	order := make([]string, 0, 1)
+	groups := make(map[string]*colGroup, 1)
+
+	for _, raw := range batch {
+		cols, ok := extractRowPresentColumns(schema, table, raw, excludeCols)
+		if !ok || len(cols) == 0 {
+			failed++
+			continue
+		}
+		sig := strings.Join(cols, "\x00")
+		g, exists := groups[sig]
+		if !exists {
+			g = &colGroup{cols: cols}
+			groups[sig] = g
+			order = append(order, sig)
+		}
+		g.rows = append(g.rows, raw)
+	}
+
+	for _, sig := range order {
+		g := groups[sig]
+		sqlText, known, berr := buildBundleInsertSQLForColumns(schema, table, g.cols)
+		if berr != nil {
+			return imported, failed, berr
+		}
+		if !known || sqlText == "" {
+			continue
+		}
+		imp, fail, ferr := importBundleBatch(ctx, tx, sqlText, table, g.rows)
+		imported += imp
+		failed += fail
+		if ferr != nil {
+			return imported, failed, ferr
+		}
+	}
+	return imported, failed, nil
+}
+
+// importBundleTable upserts every row of one table assuming replica mode (kept for internal callers).
 func importBundleTable(ctx context.Context, tx pgx.Tx, schema *bundleSchema, table string, raws []json.RawMessage) (imported int, failed int, skipped int, err error) {
+	return importBundleTableWithMode(ctx, tx, schema, table, raws, true)
+}
+
+// importBundleTableWithMode upserts every row of one table in byte-bounded batches using schema-aware
+// column intersection. When replicaMode is false and the table carries self-referential FK columns,
+// Pass 1 omits self-FK columns and Pass 2 updates them after all rows are present.
+func importBundleTableWithMode(ctx context.Context, tx pgx.Tx, schema *bundleSchema, table string, raws []json.RawMessage, replicaMode bool) (imported int, failed int, skipped int, err error) {
 	if len(raws) == 0 {
 		return 0, 0, 0, nil
 	}
-	sql, known, err := buildBundleInsertSQL(schema, table)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	if !known {
-		// The target does not allow importing this table (unknown in this schema, or a disallowed
-		// instance-global/secret table). Its rows are COUNTED as skipped, never silently dropped.
+	if schema == nil || !schema.importableTables[table] || isBundleDeniedTable(table) {
 		log.Printf("[BUNDLE] import: table %q is not importable (unknown or disallowed), skipping %d rows", table, len(raws))
 		return 0, 0, len(raws), nil
 	}
 
-	// BATCHED BY BOTH ROW COUNT AND SERIALISED BYTE SIZE. The whole table as one jsonb parameter
-	// blows past Postgres's 256 MB jsonb field limit on a big table, and a fixed 1000-row batch does
-	// the same on a bytea-heavy one (triage_bodies, manual_crawl_body_blobs, triage_verdicts) where
-	// to_jsonb renders each blob as a hex string twice its byte size. Capping the batch at a few MB
-	// of JSON keeps it under that limit; a batch that fails anyway (one row larger than the cap, or
-	// any other exec error) is retried ROW BY ROW so a single oversized row is isolated and the rest
-	// of the batch still loads. Rows that cannot be loaded even on their own are COUNTED into failed
-	// and surfaced, never silently dropped: that is the difference between a restore that lost data
-	// and one that reported success while losing it.
+	var excludeSelf map[string]bool
+	var selfColsSorted []string
+	if !replicaMode {
+		excludeSelf = selfFKColumns(schema, table)
+		for c := range excludeSelf {
+			selfColsSorted = append(selfColsSorted, c)
+		}
+		sort.Strings(selfColsSorted)
+	}
+
 	total := 0
 	for i := 0; i < len(raws); {
 		end := i
@@ -688,16 +1247,41 @@ func importBundleTable(ctx context.Context, tx pgx.Tx, schema *bundleSchema, tab
 			batchBytes += rb
 			end++
 		}
-		imp, fail, ferr := importBundleBatch(ctx, tx, sql, table, raws[i:end])
+		imp, fail, ferr := importBundleBatchSchemaAware(ctx, tx, schema, table, raws[i:end], excludeSelf)
 		total += imp
 		failed += fail
 		if ferr != nil {
-			// A transaction-level failure (a savepoint the connection would not create or roll back)
-			// means the transaction can no longer commit, so there is nothing to gain by grinding on.
 			return total, failed, 0, ferr
 		}
 		i = end
 	}
+
+	// Pass 2: link self-referential FK columns once every row of this table exists.
+	if !replicaMode && len(selfColsSorted) > 0 {
+		updSQL, uerr := buildBundleSelfFKUpdateSQL(schema, table, selfColsSorted)
+		if uerr != nil {
+			return total, failed, 0, uerr
+		}
+		if updSQL != "" {
+			for i := 0; i < len(raws); {
+				end := i
+				batchBytes := 0
+				for end < len(raws) && end-i < bundleMaxBatchRows {
+					rb := len(raws[end])
+					if end > i && batchBytes+rb > bundleMaxBatchBytes {
+						break
+					}
+					batchBytes += rb
+					end++
+				}
+				if _, _, ferr := importBundleBatch(ctx, tx, updSQL, table+"(self-fk)", raws[i:end]); ferr != nil {
+					return total, failed, 0, ferr
+				}
+				i = end
+			}
+		}
+	}
+
 	if failed > 0 {
 		log.Printf("[BUNDLE] imported %d/%d rows into %s (%d row(s) could not be loaded)", total, len(raws), table, failed)
 	} else {
@@ -783,9 +1367,13 @@ func importBundleStreamV2(ctx context.Context, jsonStream io.Reader) (scopeTarge
 		return 0, 0, 0, 0, 0, err
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, "SET LOCAL session_replication_role = 'replica'"); err != nil {
-		return 0, 0, 0, 0, 0, fmt.Errorf("disable fk triggers: %w", err)
+	replicaMode, err := tryEnableReplicaRole(ctx, tx)
+	if err != nil {
+		return 0, 0, 0, 0, 0, err
 	}
+
+	seenTables := map[string]bool{}
+	deferred := map[string][]json.RawMessage{}
 
 	dec := json.NewDecoder(jsonStream)
 	if t, terr := dec.Token(); terr != nil || t != json.Delim('{') {
@@ -803,13 +1391,14 @@ func importBundleStreamV2(ctx context.Context, jsonStream io.Reader) (scopeTarge
 			if derr := dec.Decode(&rows); derr != nil {
 				return 0, 0, 0, 0, 0, fmt.Errorf("decode scope_targets: %w", derr)
 			}
-			n, fail, skip, ferr := importBundleTable(ctx, tx, schema, "scope_targets", rows)
+			n, fail, skip, ferr := importBundleTableWithMode(ctx, tx, schema, "scope_targets", rows, replicaMode)
 			if ferr != nil {
 				return 0, 0, 0, 0, 0, fmt.Errorf("import scope_targets: %w", ferr)
 			}
 			if fail > 0 {
 				return 0, 0, 0, 0, 0, fmt.Errorf("import scope_targets: %d row(s) could not be loaded, so the restore was aborted to avoid orphaned child rows", fail)
 			}
+			seenTables["scope_targets"] = true
 			scopeTargets = n
 			records += n
 			skipped += skip
@@ -823,6 +1412,33 @@ func importBundleStreamV2(ctx context.Context, jsonStream io.Reader) (scopeTarge
 					return 0, 0, 0, 0, 0, terr
 				}
 				table, _ := tnTok.(string)
+
+				// Under live FK enforcement (non-superuser role), if a legacy alphabetically-ordered
+				// bundle places a child table ahead of an unseen parent table (or carries self-FKs),
+				// defer that table for topological replay right before commit. New bundles exported
+				// in topological order stream with zero deferral.
+				shouldDefer := false
+				if !replicaMode && schema.importableTables[table] && !isBundleDeniedTable(table) {
+					if len(selfFKColumns(schema, table)) > 0 {
+						shouldDefer = true
+					} else {
+						for _, e := range schema.childFKs[table] {
+							if e.parentTable != table && schema.importableTables[e.parentTable] && !seenTables[e.parentTable] {
+								shouldDefer = true
+								break
+							}
+						}
+					}
+				}
+				if shouldDefer {
+					var rows []json.RawMessage
+					if derr := dec.Decode(&rows); derr != nil {
+						return 0, 0, 0, 0, 0, fmt.Errorf("decode deferred %s: %w", table, derr)
+					}
+					deferred[table] = append(deferred[table], rows...)
+					continue
+				}
+
 				n, fail, skip, ferr := streamImportTable(ctx, tx, schema, table, dec)
 				records += n
 				failed += fail
@@ -830,6 +1446,7 @@ func importBundleStreamV2(ctx context.Context, jsonStream io.Reader) (scopeTarge
 				if ferr != nil {
 					return 0, 0, 0, 0, 0, fmt.Errorf("import %s: %w", table, ferr)
 				}
+				seenTables[table] = true
 				if n > 0 {
 					tables++
 				}
@@ -846,6 +1463,25 @@ func importBundleStreamV2(ctx context.Context, jsonStream io.Reader) (scopeTarge
 		}
 	}
 
+	if len(deferred) > 0 {
+		defNames := make([]string, 0, len(deferred))
+		for t := range deferred {
+			defNames = append(defNames, t)
+		}
+		for _, table := range topologicalSortTables(schema, defNames) {
+			n, fail, skip, ferr := importBundleTableWithMode(ctx, tx, schema, table, deferred[table], replicaMode)
+			records += n
+			failed += fail
+			skipped += skip
+			if ferr != nil {
+				return 0, 0, 0, 0, 0, fmt.Errorf("import deferred %s: %w", table, ferr)
+			}
+			if n > 0 {
+				tables++
+			}
+		}
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return 0, 0, 0, 0, 0, fmt.Errorf("commit: %w", err)
 	}
@@ -853,18 +1489,13 @@ func importBundleStreamV2(ctx context.Context, jsonStream io.Reader) (scopeTarge
 }
 
 // streamImportTable reads one table's JSON array element by element from the decoder and imports it
-// in byte-bounded batches, so a table of any size costs one batch of memory. The decoder is
-// positioned just after the table's key on entry and just after the array's closing ] on return.
-// It reuses importBundleBatch, so the oversized-row isolation and failed-row accounting match the
-// buffered path exactly.
+// in byte-bounded batches using schema-aware column intersection, so a table of any size costs one
+// batch of memory and omitted NOT NULL DEFAULT columns stay intact across schema upgrades.
 func streamImportTable(ctx context.Context, tx pgx.Tx, schema *bundleSchema, table string, dec *json.Decoder) (imported int, failed int, skipped int, fatal error) {
 	if t, terr := dec.Token(); terr != nil || t != json.Delim('[') {
 		return 0, 0, 0, fmt.Errorf("table %s is not a JSON array", table)
 	}
-	sqlText, known, berr := buildBundleInsertSQL(schema, table)
-	if berr != nil {
-		return 0, 0, 0, berr
-	}
+	known := schema != nil && schema.importableTables[table] && !isBundleDeniedTable(table)
 
 	batch := make([]json.RawMessage, 0, 256)
 	batchBytes := 0
@@ -872,7 +1503,7 @@ func streamImportTable(ctx context.Context, tx pgx.Tx, schema *bundleSchema, tab
 		if len(batch) == 0 {
 			return nil
 		}
-		imp, fail, ferr := importBundleBatch(ctx, tx, sqlText, table, batch)
+		imp, fail, ferr := importBundleBatchSchemaAware(ctx, tx, schema, table, batch, nil)
 		imported += imp
 		failed += fail
 		batch = batch[:0]

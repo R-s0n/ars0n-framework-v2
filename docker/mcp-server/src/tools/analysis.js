@@ -28,19 +28,34 @@ async function findHighValueTargets(params) {
 
   const interestingTechKeywords = ['jenkins', 'grafana', 'kibana', 'swagger', 'graphql', 'wordpress', 'jira', 'confluence', 'gitlab', 'phpmyadmin', 'adminer', 'tomcat', 'weblogic', 'struts'];
   const techResults = [];
-  for (const tech of interestingTechKeywords) {
-    try {
-      const res = await query(
-        `SELECT url, title, technologies FROM target_urls
-         WHERE scope_target_id = $1 AND array_to_string(technologies, ',') ILIKE $2 LIMIT 5`,
-        [params.target_id, `%${tech}%`]
-      );
-      if (res.rows.length > 0) {
-        techResults.push({ technology: tech, urls: res.rows });
-      }
-    } catch {
-      // Skip
+  try {
+    const res = await query(
+      `SELECT kw.tech AS technology, u.url, u.title, u.technologies
+       FROM unnest($2::text[]) WITH ORDINALITY AS kw(tech, ord)
+       JOIN LATERAL (
+         SELECT url, title, technologies
+         FROM target_urls
+         WHERE scope_target_id = $1
+           AND array_to_string(technologies, ',') ILIKE '%' || kw.tech || '%'
+         LIMIT 5
+       ) u ON true
+       ORDER BY kw.ord`,
+      [params.target_id, interestingTechKeywords]
+    );
+    const byTech = new Map();
+    for (const row of res.rows) {
+      if (!byTech.has(row.technology)) byTech.set(row.technology, []);
+      byTech.get(row.technology).push({
+        url: row.url,
+        title: row.title,
+        technologies: row.technologies,
+      });
     }
+    for (const [technology, urls] of byTech.entries()) {
+      techResults.push({ technology, urls });
+    }
+  } catch {
+    // Skip if target_urls is unavailable
   }
 
   return {
