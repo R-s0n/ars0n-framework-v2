@@ -28,7 +28,7 @@ Browser / Chrome Extension / MCP Client
             +------------------+------------------+
             |                                     |
             v                                     v
-   [ 49 Scanner Containers ]            [ session-keeper ]
+   [ 50 Scanner Containers ]            [ session-keeper ]
          (scanner-net)                   (keeper-egress-net)
 ```
 
@@ -40,7 +40,7 @@ Browser / Chrome Extension / MCP Client
 | --- | --- | --- | --- |
 | `edge-net` | `false` | `nginx` (or `caddy` in prod), `client`, `api`, `mcp-server` | Ingress routing from browser, extension, and remote MCP clients. |
 | `control-net` | `true` | `api`, `db`, `docker-broker`, `mcp-server`, `oracle` | Private control plane with no direct outbound internet route. Shields PostgreSQL and the Docker Execution Broker from all scanners and browsers. |
-| `scanner-net` | `false` | 49 scanner tool containers + `oracle` | Outbound target scanning. Scanners can reach the internet and the deliberately vulnerable `oracle` canary, but cannot reach `db`, `api`, `docker-broker`, or `mcp-server`. |
+| `scanner-net` | `false` | 50 scanner tool containers + `oracle` | Outbound target scanning. Scanners can reach the internet and the deliberately vulnerable `oracle` canary, but cannot reach `db`, `api`, `docker-broker`, or `mcp-server`. |
 | `keeper-egress-net` | `false` | `session-keeper` | Isolated egress network for the durable headless Chromium browser. `session-keeper` exchanges desired state and harvested tokens with `api` only through the shared `session_keeper_ipc` volume (`/run/session-keeper`). |
 
 ## Docker Execution Broker
@@ -91,4 +91,4 @@ The React 19 + Vite frontend compiles into a static bundle served by a non-root 
 
 ## Supply-Chain Hardening
 
-Every Dockerfile in the repository (56/56) pins base images by immutable `@sha256:` digest, rejects piped `curl | sh` installers, removes the untrusted `emSign ECC Root CA - G3` certificate, and runs under `cap_drop: [ALL]`, `no-new-privileges:true`, and explicit `pids_limit`. All GitHub Actions workflows pin actions to 40-character commit SHAs. Run `node scripts/supply-chain/release-audit.mjs` locally at any time to verify all invariants.
+Every Dockerfile in the repository (62/62, including the 5 shared internal bases under `docker/_bases/`) pins external base images by immutable `@sha256:` digest, rejects piped `curl | sh` installers, removes the untrusted `emSign ECC Root CA - G3` certificate, and runs under `cap_drop: [ALL]`, `no-new-privileges:true`, and explicit `pids_limit`. All GitHub Actions workflows pin actions to 40-character commit SHAs. Run `node scripts/supply-chain/release-audit.mjs` locally at any time to verify all invariants.

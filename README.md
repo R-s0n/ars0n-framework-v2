@@ -149,13 +149,13 @@ My hope is that this modular framework will act as a canvas to help share what I
 
 ## Download and Install
 
-This framework consists of 57 isolated Docker containers orchestrated via Docker Compose. You can install using **prebuilt GHCR multi-arch images** (fastest, 2-5 minutes once a `v2.x` release tag is published) or **build from source** locally using the sequential build scripts.
+This framework consists of 58 isolated Docker containers orchestrated via Docker Compose. You can install using **prebuilt GHCR multi-arch images** (fastest, 2-5 minutes once a `v2.x` release tag is published) or **build from source** locally using the sequential build scripts.
 
 *HINT: If you get a Docker error, the problem is usually with Docker configuration or resources, not the framework. Run `node scripts/doctor.mjs` to diagnose common issues automatically.*
 
 ### Option A: Fast Install via Prebuilt GHCR Images (2-5 Minutes)
 
-For published `v2.x` releases (`linux/amd64` and `linux/arm64`), pull the signed prebuilt container images instead of compiling all 56 buildable images locally:
+For published `v2.x` releases (`linux/amd64` and `linux/arm64`), pull the signed prebuilt container images instead of compiling all 57 buildable images locally:
 
 ```bash
 git clone https://github.com/R-s0n/ars0n-framework-v2.git
@@ -178,7 +178,7 @@ docker compose -f docker-compose.yml -f docker-compose.profiles.yml --profile re
 # Core + Active Vector scanners (dalfox, sqlmap, commix, sstimap, etc.)
 docker compose -f docker-compose.yml -f docker-compose.profiles.yml --profile vectors up -d
 
-# Full stack (all 57 containers)
+# Full stack (all 58 containers)
 docker compose -f docker-compose.yml -f docker-compose.profiles.yml --profile full up -d
 ```
 
@@ -204,7 +204,7 @@ cd ars0n-framework-v2
 chmod +x build.sh && ./build.sh
 ```
 
-> **Always build with `build.ps1` or `build.sh`, never raw `docker compose up -d --build`.** A cold parallel build compiles ~56 images at once, and Docker 29's containerd image store races when two builds export at the same time (`image "...": already exists` or `failed to prepare extraction snapshot ... parent snapshot does not exist`); heavy parallel compiles can also hit BuildKit `context deadline exceeded`. These are concurrency races, not hardware limits, and `COMPOSE_PARALLEL_LIMIT` does not throttle builds. The build scripts compile one service at a time, retry transient failures, and clear corrupted build caches automatically. Cached layers make subsequent runs fast.
+> **Always build with `build.ps1` or `build.sh`, never raw `docker compose up -d --build`.** A cold parallel build compiles ~57 images at once, and Docker 29's containerd image store races when two builds export at the same time (`image "...": already exists` or `failed to prepare extraction snapshot ... parent snapshot does not exist`); heavy parallel compiles can also hit BuildKit `context deadline exceeded`. These are concurrency races, not hardware limits, and `COMPOSE_PARALLEL_LIMIT` does not throttle builds. The build scripts compile the 5 shared internal base images (`docker/_bases/`) first and then build each service one at a time, retrying transient failures without pruning your host's global build cache. Cached layers make subsequent runs fast.
 
 ### First-Run Admin Account Setup (`/setup`)
 
@@ -431,7 +431,7 @@ A: Yes. Ars0n Framework v2 is free and open-source software under **GPL-3.0** wi
 A: Yes. Use `docker-compose.prod.yml` with Caddy for automatic Let's Encrypt HTTPS, external `ARS0N_MASTER_KEY`, strong credentials, and authenticated remote MCP. See [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md).
 
 **Q: Why does building from source take longer than pulling GHCR images?**  
-A: Building from source compiles 56 images locally (including ~17 Go/Rust/Python tool builds) one at a time for reliability, which takes 30-60 minutes on a cold cache. Using `docker-compose.ghcr.yml` pulls prebuilt multi-arch images in 2-5 minutes.
+A: Building from source compiles 5 shared base images plus 57 service images locally one at a time for reliability, which takes 25-45 minutes on a cold cache. Using `docker-compose.ghcr.yml` pulls prebuilt multi-arch images (sharing deduplicated Chromium, Python, Alpine, and Debian base layers) in 2-5 minutes.
 
 **Q: Do I need API keys to use the framework?**  
 A: Many recon and active testing tools work out of the box without API keys. Adding API keys under **Settings -> API Keys** (encrypted at rest with AES-256-GCM) unlocks additional passive discovery sources.

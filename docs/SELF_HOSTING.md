@@ -6,7 +6,7 @@ Ars0n Framework v2 can run on your local workstation (`http://localhost`) or on 
 
 - **VPS / Host:** Linux x86_64 or arm64 with Docker Engine and Docker Compose v2 (`docker compose version`).
 - **Resources:**
-  - Full stack (all 57 containers): 16 GB RAM, 4+ vCPU, 60+ GB SSD recommended.
+  - Full stack (all 58 containers): 16 GB RAM, 4+ vCPU, 60+ GB SSD recommended.
   - Lightweight profile (`core` or `core + recon`): 4-8 GB RAM, 2+ vCPU, 25+ GB SSD.
 - **DNS:** An `A` (and optionally `AAAA`) DNS record pointing your chosen subdomain (for example `ars0n.example.com`) to your VPS public IP address.
 - **Inbound Ports:** TCP `80`, TCP `443`, and UDP `443` (HTTP/3) open to Caddy for Let's Encrypt TLS issuance and HTTPS traffic. Keep all other ports (including PostgreSQL `5432`, API `8443`, Broker `23750`, and MCP `3001`) closed on your cloud firewall.

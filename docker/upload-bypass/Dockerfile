@@ -4,7 +4,8 @@
 # guessing.
 # Base pinned by its multi-arch index digest (linux/amd64 + linux/arm64, built 2026-10-06). Python 3.11
 # is supported until 2027-10.
-FROM python:3.11.17-slim-trixie@sha256:0dd364ba7e10242f07755449e3a3d0e35f9efd987952737b90def6709ab0c5ce
+ARG ARS0N_BASE_PYTHON311=ars0n-base-python311:v2
+FROM ${ARS0N_BASE_PYTHON311}
 
 # Supply chain: everything fetched at build time is pinned. ca-certificates and liblzma5 come from
 # trixie-security (the base predates the removal of the compromised emSign ECC Root CA - G3). pip is
@@ -17,11 +18,7 @@ FROM python:3.11.17-slim-trixie@sha256:0dd364ba7e10242f07755449e3a3d0e35f9efd987
 # install fails the build instead of silently producing a different image.
 ARG UPLOAD_BYPASS_COMMIT=ec90bc074292a448814624905b2f27dc2ad1888c
 COPY pip-bootstrap.txt requirements.txt /opt/lock/
-RUN apt-get update \
-    && apt-get install -y --only-upgrade --no-install-recommends ca-certificates liblzma5 \
-    && apt-get install -y --no-install-recommends git \
-    && rm -rf /var/lib/apt/lists/* \
-    && python -m pip install --no-cache-dir --no-deps --require-hashes --only-binary=:all: -r /opt/lock/pip-bootstrap.txt \
+RUN python -m pip install --no-cache-dir --no-deps --require-hashes --only-binary=:all: -r /opt/lock/pip-bootstrap.txt \
     && pip install --no-cache-dir --no-deps --require-hashes --only-binary=:all: -r /opt/lock/requirements.txt \
     && pip uninstall -y setuptools wheel packaging \
     && git init -q /opt/upload_bypass \

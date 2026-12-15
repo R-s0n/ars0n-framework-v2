@@ -16,18 +16,48 @@
 # throttles container create/start/pull, NOT the build phase (verified on Compose v2.40 / Docker 29).
 # Serial, one `docker compose build <svc>` per service, is the only mechanism that actually works.
 #
-# Cached images are instant, so re-running this after a partial build only compiles what is missing.
-# Each service gets up to 3 attempts; the first two are plain retries (for a transient registry/proxy
-# hiccup), and the final attempt clears the build cache and rebuilds --no-cache so a corrupted or
-# wedged cache is recovered rather than retried against. On success the stack is started with
-# `docker compose up -d`.
+# Shared base images under docker/_bases/ are built FIRST so all downstream Python, Chromium, Alpine,
+# and Debian tool containers reuse one deduplicated base layer (saving gigabytes of disk space and
+# avoiding redundant apt-get/apk upgrades). Cached images are instant, so re-running this after a
+# partial build only compiles what is missing. Each image gets up to 3 attempts; the final attempt
+# rebuilds that single image with --no-cache without pruning the host's global Docker build cache.
 #
 # Usage:  ./build.sh
 set -eu
 
 compose() { docker compose "$@"; }
 
-echo ">>> Building images sequentially (this avoids the parallel-build races; cached layers are instant)"
+build_base() {
+  tag="$1"
+  ctx="$2"
+  attempt=1
+  max=3
+  while true; do
+    if [ "$attempt" -ge "$max" ]; then
+      printf '>>> [%s] build attempt %d (rebuilding --no-cache)\n' "$tag" "$attempt"
+      if docker build --no-cache -t "$tag" "$ctx"; then
+        break
+      fi
+      echo "!!! [$tag] failed after $attempt attempts. See the error above." >&2
+      exit 1
+    fi
+    printf '>>> [%s] build attempt %d\n' "$tag" "$attempt"
+    if docker build -t "$tag" "$ctx"; then
+      break
+    fi
+    attempt=$((attempt + 1))
+    sleep 8
+  done
+}
+
+echo ">>> Building 5 shared internal base images sequentially..."
+build_base "ars0n-base-alpine:v2" "docker/_bases/alpine"
+build_base "ars0n-base-debian:v2" "docker/_bases/debian"
+build_base "ars0n-base-chromium:v2" "docker/_bases/chromium"
+build_base "ars0n-base-node-chromium:v2" "docker/_bases/node-chromium"
+build_base "ars0n-base-python311:v2" "docker/_bases/python311"
+
+echo ">>> Building service images sequentially (avoids parallel-build races; cached layers are instant)..."
 for svc in $(compose config --services); do
   attempt=1
   max=3
@@ -52,6 +82,11 @@ for svc in $(compose config --services); do
     sleep 8
   done
 done
+
+echo ">>> Pre-pulling pinned multi-arch OWASP Amass image..."
+if ! docker pull "caffix/amass:v4.2.0@sha256:b11100806a4fd31990103a92d296cd5b7dd5442502e3cf51aceeeaa397305d08"; then
+  echo "!!! Warning: could not pre-pull caffix/amass:v4.2.0 (will pull on first Amass scan)." >&2
+fi
 
 echo ">>> All images built. Starting the stack..."
 compose up -d

@@ -12,16 +12,48 @@
 # Building ONE service at a time removes both. There is no Docker/Compose setting that bounds the
 # parallel build here -- COMPOSE_PARALLEL_LIMIT throttles container create/start/pull, NOT the build
 # phase (verified on Compose v2.40 / Docker 29); serial builds are the only mechanism that works.
-# Cached images are instant, so re-running this after a partial build only compiles what is missing.
-# Each service gets up to 3 attempts; the first two are plain retries (transient registry hiccup), and
-# the final attempt clears the build cache and rebuilds --no-cache so a corrupted or wedged cache is
-# recovered rather than retried against. On success the stack is started.
+#
+# Shared base images under docker/_bases/ are built FIRST so all downstream Python, Chromium, Alpine,
+# and Debian tool containers reuse one deduplicated base layer (saving gigabytes of disk space and
+# avoiding redundant apt-get/apk upgrades). Cached images are instant, so re-running this after a
+# partial build only compiles what is missing. Each image gets up to 3 attempts; the final attempt
+# rebuilds that single image with --no-cache without pruning your host's global Docker build cache.
 #
 # Usage:  .\build.ps1
 #
-# Note: $ErrorActionPreference is deliberately NOT 'Stop' because `docker compose build` writes its
-# progress to stderr, which PowerShell 5.1 would otherwise treat as a terminating error. Success is
-# judged by $LASTEXITCODE instead.
+# Note: $ErrorActionPreference is deliberately NOT 'Stop' because `docker build` / `docker compose
+# build` writes progress to stderr, which PowerShell 5.1 would otherwise treat as a terminating
+# error. Success is judged by $LASTEXITCODE instead.
+
+$ErrorActionPreference = 'Continue'
+
+$bases = @(
+    @{ Tag = "ars0n-base-alpine:v2";        Context = "docker/_bases/alpine" },
+    @{ Tag = "ars0n-base-debian:v2";        Context = "docker/_bases/debian" },
+    @{ Tag = "ars0n-base-chromium:v2";      Context = "docker/_bases/chromium" },
+    @{ Tag = "ars0n-base-node-chromium:v2"; Context = "docker/_bases/node-chromium" },
+    @{ Tag = "ars0n-base-python311:v2";     Context = "docker/_bases/python311" }
+)
+
+Write-Host ">>> Building 5 shared internal base images sequentially..."
+foreach ($b in $bases) {
+    $attempt = 1
+    $max = 3
+    while ($true) {
+        if ($attempt -ge $max) {
+            Write-Host (">>> [{0}] build attempt {1} (rebuilding --no-cache)" -f $b.Tag, $attempt)
+            docker build --no-cache -t $b.Tag $b.Context
+            if ($LASTEXITCODE -eq 0) { break }
+            Write-Host ("!!! [{0}] failed after {1} attempts. See the error above." -f $b.Tag, $attempt)
+            exit 1
+        }
+        Write-Host (">>> [{0}] build attempt {1}" -f $b.Tag, $attempt)
+        docker build -t $b.Tag $b.Context
+        if ($LASTEXITCODE -eq 0) { break }
+        $attempt++
+        Start-Sleep -Seconds 8
+    }
+}
 
 $services = docker compose config --services
 if ($LASTEXITCODE -ne 0) {
@@ -29,7 +61,7 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
-Write-Host ">>> Building images sequentially (avoids the parallel-build races; cached layers are instant)"
+Write-Host ">>> Building service images sequentially (avoids parallel-build races; cached layers are instant)..."
 foreach ($svc in $services) {
     $attempt = 1
     $max = 3
@@ -51,6 +83,12 @@ foreach ($svc in $services) {
         $attempt++
         Start-Sleep -Seconds 8
     }
+}
+
+Write-Host ">>> Pre-pulling pinned multi-arch OWASP Amass image..."
+docker pull "caffix/amass:v4.2.0@sha256:b11100806a4fd31990103a92d296cd5b7dd5442502e3cf51aceeeaa397305d08"
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "!!! Warning: could not pre-pull caffix/amass:v4.2.0 (will pull on first Amass scan)."
 }
 
 Write-Host ">>> All images built. Starting the stack..."

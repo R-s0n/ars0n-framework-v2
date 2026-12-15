@@ -1,5 +1,5 @@
 # ─────────────────────────────────────────────────────────────────────────────────────────────────
-# BUILD THIS STACK WITH  ./build.sh  (Mac/Linux)  OR  .\build.ps1  (Windows) — NOT `docker compose up -d --build`.
+# BUILD THIS STACK WITH  ./build.sh  (Mac/Linux)  OR  .\build.ps1  (Windows) - NOT `docker compose up -d --build`.
 #
 # This stack has ~57 locally-built services (~17 compile Go/Rust/Python from source, with no shared
 # base image). A cold `docker compose up --build` compiles them ALL in parallel, which on Docker
@@ -10,7 +10,7 @@
 #     ("image ... already exists" / "failed to prepare extraction snapshot ... parent snapshot does
 #     not exist"), which also leaves the build cache corrupted.
 # There is NO Compose or daemon setting that throttles the parallel build on Docker 29
-# (COMPOSE_PARALLEL_LIMIT bounds container create/start/pull, NOT the build phase — verified on
+# (COMPOSE_PARALLEL_LIMIT bounds container create/start/pull, NOT the build phase - verified on
 # Compose v2.40). Building one service at a time (what the scripts do) is the only reliable fix;
 # the scripts also retry transient failures and clear a corrupted build cache.
 # FUTURE WORK: a shared base image / prebuilt GHCR images to remove the duplicate-compile load.
@@ -473,6 +473,21 @@ services:
   waybackurls:
     container_name: ars0n-framework-v2-waybackurls-1
     build: ./docker/waybackurls
+    depends_on:
+      - api
+    entrypoint: ["sleep", "infinity"]
+    restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    networks:
+      - scanner-net
+
+  gau:
+    container_name: ars0n-framework-v2-gau-1
+    build: ./docker/gau
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]

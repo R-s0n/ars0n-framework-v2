@@ -40,7 +40,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && git -C /src checkout -q --detach FETCH_HEAD \
     && test "$(git -C /src rev-parse HEAD)" = "$SMUGGLEX_COMMIT"
 COPY Cargo.lock /src/Cargo.lock
-RUN cd /src \
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/src/target \
+    cd /src \
     && cargo build --release --locked \
     && install -m 0755 target/release/smugglex /out-smugglex \
     && git -C /src rev-parse HEAD > /out-revision

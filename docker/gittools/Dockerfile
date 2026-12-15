@@ -9,22 +9,15 @@
 # config. The GIT_CONFIG_* variables below are applied by git at command-line precedence, so they beat
 # anything in that config, for Dumper/Extractor's git ls-tree / cat-file and for the framework's
 # manifest commands (git log, rev-list) that docker exec runs here afterwards.
-FROM python:3.11.17-slim-trixie@sha256:0dd364ba7e10242f07755449e3a3d0e35f9efd987952737b90def6709ab0c5ce
+ARG ARS0N_BASE_PYTHON311=ars0n-base-python311:v2
+FROM ${ARS0N_BASE_PYTHON311}
 
 # The base digest predates DSA-6572-1 (ca-certificates 20250419+deb13u1, which drops the compromised
 # emSign ECC Root CA - G3 and Comodo AAA roots) and DSA-6549-1 (liblzma5). The upgrade brings both in
 # from the signed trixie-security repository, and the checks fail the build if a stale mirror did not.
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
-    && apt-get install -y --no-install-recommends \
-        git ca-certificates curl wget \
-    && rm -rf /var/lib/apt/lists/* \
-    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)" ge 20250419+deb13u1 \
-    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' liblzma5)" ge 5.8.1-1+deb13u2 \
-    && test ! -e /usr/share/ca-certificates/mozilla/emSign_ECC_Root_CA_-_G3.crt \
-    && test ! -e /usr/share/ca-certificates/mozilla/Comodo_AAA_Services_root.crt \
-    && ! ls /etc/ssl/certs | grep -q 'emSign_ECC_Root_CA_-_G3' \
-    && test -s /etc/ssl/certs/ca-certificates.crt \
-    && ! grep -qF 'MIICTjCCAdOgAwIBAgIKPPYHqWhwDtqLhDAKBggqhkjOPQQDAzBrMQswCQYDVQQG' /etc/ssl/certs/ca-certificates.crt
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl wget \
+    && rm -rf /var/lib/apt/lists/*
 
 # Nothing is pip installed, but the base image's pip 24.0 carries advisories and a CA bundle that
 # trusts emSign ECC Root CA - G3, so it is replaced with the hash-pinned one rather than left in the

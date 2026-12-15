@@ -5,6 +5,11 @@ name: Release Multi-Arch Images (GHCR)
 #   docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
 #   docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d
 #
+# Stage 1 (build-bases) publishes the 5 shared internal base images (alpine, debian,
+# chromium, node-chromium, python311) and exports their immutable @sha256: digests.
+# Stage 2 (build-and-push) builds all services against those exact base digests so
+# GHCR pulls download Chromium, Python, Alpine, and Debian base layers only once.
+#
 # Triggered automatically on release tags (v*) or manually via workflow_dispatch.
 
 on:
@@ -18,7 +23,7 @@ on:
         required: true
         default: 'latest'
       services:
-        description: 'Comma-separated subset of services (leave empty for all 56 buildable services)'
+        description: 'Comma-separated subset of services (leave empty for all buildable services)'
         required: false
         default: ''
 
@@ -80,9 +85,148 @@ jobs:
           ')
           echo "matrix=${MATRIX}" >> "$GITHUB_OUTPUT"
 
+  build-bases:
+    name: Build Shared Multi-Arch Base Images
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      alpine_ref: ${{ steps.refs.outputs.alpine_ref }}
+      debian_ref: ${{ steps.refs.outputs.debian_ref }}
+      chromium_ref: ${{ steps.refs.outputs.chromium_ref }}
+      node_chromium_ref: ${{ steps.refs.outputs.node_chromium_ref }}
+      python311_ref: ${{ steps.refs.outputs.python311_ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & push base-alpine
+        id: alpine
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ./docker/_bases/alpine
+          file: ./docker/_bases/alpine/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          sbom: true
+          provenance: mode=max
+          cache-from: type=gha,scope=base-alpine
+          cache-to: type=gha,mode=max,scope=base-alpine
+          tags: |
+            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-base-alpine:${{ needs.plan.outputs.tag }}
+            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-base-alpine:latest
+
+      - name: Build & push base-debian
+        id: debian
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ./docker/_bases/debian
+          file: ./docker/_bases/debian/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          sbom: true
+          provenance: mode=max
+          cache-from: type=gha,scope=base-debian
+          cache-to: type=gha,mode=max,scope=base-debian
+          tags: |
+            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-base-debian:${{ needs.plan.outputs.tag }}
+            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-base-debian:latest
+
+      - name: Build & push base-chromium
+        id: chromium
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ./docker/_bases/chromium
+          file: ./docker/_bases/chromium/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          sbom: true
+          provenance: mode=max
+          cache-from: type=gha,scope=base-chromium
+          cache-to: type=gha,mode=max,scope=base-chromium
+          tags: |
+            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-base-chromium:${{ needs.plan.outputs.tag }}
+            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-base-chromium:latest
+
+      - name: Build & push base-node-chromium
+        id: node_chromium
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ./docker/_bases/node-chromium
+          file: ./docker/_bases/node-chromium/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          sbom: true
+          provenance: mode=max
+          cache-from: type=gha,scope=base-node-chromium
+          cache-to: type=gha,mode=max,scope=base-node-chromium
+          tags: |
+            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-base-node-chromium:${{ needs.plan.outputs.tag }}
+            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-base-node-chromium:latest
+
+      - name: Build & push base-python311
+        id: python311
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ./docker/_bases/python311
+          file: ./docker/_bases/python311/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          sbom: true
+          provenance: mode=max
+          cache-from: type=gha,scope=base-python311
+          cache-to: type=gha,mode=max,scope=base-python311
+          tags: |
+            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-base-python311:${{ needs.plan.outputs.tag }}
+            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-base-python311:latest
+
+      - name: Install Cosign for keyless signing
+        uses: sigstore/cosign-installer@f713795cb21599bc4e5c4b58cbad1da852d7eeb9 # v3
+
+      - name: Export immutable base digests and sign with Cosign
+        id: refs
+        env:
+          OWNER: ${{ needs.plan.outputs.owner }}
+          ALPINE_DIGEST: ${{ steps.alpine.outputs.digest }}
+          DEBIAN_DIGEST: ${{ steps.debian.outputs.digest }}
+          CHROMIUM_DIGEST: ${{ steps.chromium.outputs.digest }}
+          NODE_CHROMIUM_DIGEST: ${{ steps.node_chromium.outputs.digest }}
+          PYTHON311_DIGEST: ${{ steps.python311.outputs.digest }}
+        run: |
+          set -euo pipefail
+          ALPINE_REF="ghcr.io/${OWNER}/ars0n-framework-v2-base-alpine@${ALPINE_DIGEST}"
+          DEBIAN_REF="ghcr.io/${OWNER}/ars0n-framework-v2-base-debian@${DEBIAN_DIGEST}"
+          CHROMIUM_REF="ghcr.io/${OWNER}/ars0n-framework-v2-base-chromium@${CHROMIUM_DIGEST}"
+          NODE_CHROMIUM_REF="ghcr.io/${OWNER}/ars0n-framework-v2-base-node-chromium@${NODE_CHROMIUM_DIGEST}"
+          PYTHON311_REF="ghcr.io/${OWNER}/ars0n-framework-v2-base-python311@${PYTHON311_DIGEST}"
+
+          for REF in "$ALPINE_REF" "$DEBIAN_REF" "$CHROMIUM_REF" "$NODE_CHROMIUM_REF" "$PYTHON311_REF"; do
+            cosign sign --yes "$REF"
+          done
+
+          echo "alpine_ref=${ALPINE_REF}" >> "$GITHUB_OUTPUT"
+          echo "debian_ref=${DEBIAN_REF}" >> "$GITHUB_OUTPUT"
+          echo "chromium_ref=${CHROMIUM_REF}" >> "$GITHUB_OUTPUT"
+          echo "node_chromium_ref=${NODE_CHROMIUM_REF}" >> "$GITHUB_OUTPUT"
+          echo "python311_ref=${PYTHON311_REF}" >> "$GITHUB_OUTPUT"
+
   build-and-push:
     name: Build ${{ matrix.service }}
-    needs: plan
+    needs: [plan, build-bases]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -119,6 +263,12 @@ jobs:
           provenance: mode=max
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+          build-args: |
+            ARS0N_BASE_ALPINE=${{ needs.build-bases.outputs.alpine_ref }}
+            ARS0N_BASE_DEBIAN=${{ needs.build-bases.outputs.debian_ref }}
+            ARS0N_BASE_CHROMIUM=${{ needs.build-bases.outputs.chromium_ref }}
+            ARS0N_BASE_NODE_CHROMIUM=${{ needs.build-bases.outputs.node_chromium_ref }}
+            ARS0N_BASE_PYTHON311=${{ needs.build-bases.outputs.python311_ref }}
           tags: |
             ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-${{ matrix.image_name }}:${{ needs.plan.outputs.tag }}
             ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-${{ matrix.image_name }}:latest

@@ -50,6 +50,8 @@ services:
     profiles: [recon, full]
   waybackurls:
     profiles: [recon, full]
+  gau:
+    profiles: [recon, full]
   arjun:
     profiles: [recon, full]
   x8:

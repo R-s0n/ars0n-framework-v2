@@ -1759,12 +1759,9 @@ func init() {
 		},
 		WildcardTool{
 			Key: "gau", Name: "GAU", Step: 4, Phase: "Subdomain discovery",
-			Image: "sxcurity/gau@sha256:e5ad95a6fce296e671b83039d84fc0629afd320cc05ac91972ce83b4ac18b862", Binary: "gau",
+			Container: "ars0n-framework-v2-gau-1", Binary: "gau",
 			Invocation: "server/utils/subdomainScrapingUtils.go ExecuteAndParseGauScan",
-			// PINNED BY DIGEST, not by tag, and that is forced rather than chosen: the sxcurity/gau
-			// repository publishes exactly ONE tag, "latest", so there is no version tag to pin to.
-			// The digest is the only stable handle. Layers dated 2024-10-28.
-			Version: "gau 2.2.4 (image PINNED by digest sha256:e5ad95a6...; the repo has no version tags)",
+			Version:    "gau 2.2.4 (native multi-arch source build, commit 5d4e127)",
 			Groups:     gauWildcardGroups, Options: gauWildcardOptions, OwnedFlags: gauWildcardOwned,
 			Notes: "MEASURED VOCABULARY: every option was run against the real container and the output lines counted, " +
 				"because gau's --help describes intent rather than behaviour.\n\n" +

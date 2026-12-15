@@ -11,6 +11,7 @@
 # go.mod and go.sum next to this file are upstream's at the pinned commit plus three `go get` bumps
 # (x/net v0.60.0, goldmark v1.7.17, klauspost/compress v1.18.7). -mod=readonly fails the build rather
 # than re-resolving anything, and every module is checked against go.sum and the Go checksum DB.
+ARG ARS0N_BASE_ALPINE=ars0n-base-alpine:v2
 FROM golang:1.26.10-trixie@sha256:fd9a91f0ece5664556f4851d06dce5e5b505a71166dffd385a03ba9d200b6983 AS build
 ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOPROXY=https://proxy.golang.org CGO_ENABLED=0
 # v1.3.1. The tag is created LOCALLY on the asserted commit only so `go build` stamps the real
@@ -25,17 +26,16 @@ RUN git init -q /src \
     && git -C /src tag "$DNSX_VERSION"
 COPY go.mod go.sum /src/
 WORKDIR /src
-RUN go mod download && go mod verify \
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go mod download && go mod verify \
     && go build -trimpath -o /out/dnsx ./cmd/dnsx
 
 # Alpine, as upstream ships it; the binary is static. `apk upgrade` pulls current signed fixes,
 # including the ca-certificates release that drops the compromised emSign ECC Root CA - G3. The build
 # fails if that root is still trusted or the bundle is missing (matched by the certificate's first
 # base64 line; the bundle has no names, so grepping the CA name could never fail).
-FROM alpine:3.24.2@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
-RUN apk upgrade --no-cache \
-    && test -s /etc/ssl/certs/ca-certificates.crt \
-    && ! grep -qF 'MIICTjCCAdOgAwIBAgIKPPYHqWhwDtqLhDAKBggqhkjOPQQDAzBrMQswCQYDVQQG' /etc/ssl/certs/ca-certificates.crt
+FROM ${ARS0N_BASE_ALPINE}
 COPY --from=build /out/dnsx /usr/local/bin/dnsx
 RUN dnsx -version
 
