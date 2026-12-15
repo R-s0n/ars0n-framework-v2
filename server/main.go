@@ -14,9 +14,13 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"ars0n-framework-v2-server/utils"
@@ -27,7 +31,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-var dbPool *pgxpool.Pool
+var (
+	dbPool       *pgxpool.Pool
+	shuttingDown atomic.Bool
+	// appVersion and appCommit may be overridden via -ldflags at build time.
+	appVersion = "2.0.0-rc1"
+	appCommit  = "dev"
+)
 
 // The vendored bug bounty knowledge base, 27 markdown files and 1.4 MB, carried inside the binary so
 // the api container needs no volume for it. The directive lives here rather than next to the
@@ -114,20 +124,25 @@ func main() {
 	// merges operator-owned state onto the surviving row before retiring a duplicate.
 	utils.BackfillEndpointKeys()
 
+	// Root lifecycle context cancelled on SIGINT/SIGTERM so background loops and HTTP draining
+	// shut down cleanly when the container stops.
+	appCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stopSignals()
+
 	// Unattended session-token renewal. Ticks every minute but only ever acts on a token the operator
 	// has opted in (auto_refresh) whose flow is a pure replay and which is near expiry, so with nothing
 	// opted in it is a no-op. Started here, after the DB is up, because it queries session_tokens.
-	utils.StartSessionAutoRefreshLoop(time.Minute)
+	utils.StartSessionAutoRefreshLoopWithContext(appCtx, time.Minute)
 
 	// Durable headless session keepers. The sweep reconciles each enabled keeper's desired state onto
 	// the shared temp_data volume, stores the bearers the keeper container harvests, and folds the
 	// keeper's self-reported health back into the row. A no-op when no keeper rows exist. See
 	// sessionKeeper.go.
-	utils.StartSessionKeeperLoop(15 * time.Second)
+	utils.StartSessionKeeperLoopWithContext(appCtx, 15*time.Second)
 
 	// Periodic database retention & orphan blob GC (manual_crawl_body_blobs, aged triage_bodies,
 	// terminal endpoint_validation_queue rows, and aged discovery tool stdout/stderr).
-	utils.StartDatabaseRetentionLoop(context.Background(), 10*time.Minute, 24*time.Hour)
+	utils.StartDatabaseRetentionLoop(appCtx, 10*time.Minute, 24*time.Hour)
 
 	// Hand the embedded knowledge base to the handlers, rooted so their paths start at methodology/
 	// rather than at knowledge-base/. Logged with a count because a zero means the embed stopped
@@ -807,6 +822,36 @@ func main() {
 	r.HandleFunc("/threat-model/{threat_id}/test-status", utils.SetThreatModelTestStatus).Methods("PATCH", "OPTIONS")
 
 	r.HandleFunc("/health", utils.HealthCheck).Methods("GET", "OPTIONS")
+	r.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+	}).Methods("GET", "OPTIONS")
+	r.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if shuttingDown.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": "draining"})
+			return
+		}
+		pingCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		if dbPool == nil || dbPool.Ping(pingCtx) != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": "db_unavailable"})
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ready"})
+	}).Methods("GET", "OPTIONS")
+	r.HandleFunc("/version", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"version":    appVersion,
+			"commit":     appCommit,
+			"go_version": runtime.Version(),
+		})
+	}).Methods("GET", "OPTIONS")
 	r.HandleFunc("/api/maintenance/prune", utils.HandleRunMaintenancePrune).Methods("POST", "OPTIONS")
 	r.HandleFunc("/manual-crawl/start", utils.StartManualCrawl).Methods("POST", "OPTIONS")
 	r.HandleFunc("/manual-crawl/capture", utils.CaptureManualCrawlRequest).Methods("POST", "OPTIONS")
@@ -1089,8 +1134,41 @@ func main() {
 	r.HandleFunc("/endpoint-scan/{scope_target_id}/cancel/{run_id}", utils.CancelEndpointScan).Methods("POST", "OPTIONS")
 	r.HandleFunc("/endpoint-scan/{scope_target_id}/results", utils.GetEndpointScanResults).Methods("GET", "OPTIONS")
 
-	log.Println("API server started on :8443")
-	http.ListenAndServe(":8443", r)
+	// Configured HTTP server with Slowloris protection (ReadHeaderTimeout + MaxHeaderBytes) and
+	// idle connection bounds, without a short global WriteTimeout that would cut off large streaming
+	// .rs0n exports.
+	srv := &http.Server{
+		Addr:              ":8443",
+		Handler:           r,
+		ReadHeaderTimeout: 15 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		log.Println("API server started on :8443")
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+
+	select {
+	case err := <-errCh:
+		if err != nil {
+			log.Fatalf("API server listen error: %v", err)
+		}
+	case <-appCtx.Done():
+		shuttingDown.Store(true)
+		log.Println("Shutdown signal received; draining in-flight HTTP requests (15s timeout)...")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			log.Printf("[WARN] Graceful HTTP shutdown error: %v", err)
+		}
+		log.Println("API server stopped cleanly")
+	}
 }
 
 func corsMiddleware(next http.Handler) http.Handler {
@@ -3326,17 +3404,28 @@ func populateBurpsuite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = utils.PopulateBurpsuite(requestBody.URLs)
+	result, err := utils.PopulateBurpsuiteWithContext(r.Context(), requestBody.URLs)
+	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
 		log.Printf("[ERROR] Failed to populate Burpsuite: %v", err)
-		http.Error(w, fmt.Sprintf("Failed to populate Burpsuite: %v", err), http.StatusInternalServerError)
+		w.WriteHeader(http.StatusBadGateway)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"status":  "error",
+			"error":   err.Error(),
+			"result":  result,
+		})
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{
-		"status":  "success",
-		"message": fmt.Sprintf("Successfully populated Burpsuite with %d URLs", len(requestBody.URLs)),
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":    "success",
+		"message":   fmt.Sprintf("Populated Burpsuite: %d succeeded, %d failed, %d skipped", result.Succeeded, result.Failed, result.Skipped),
+		"succeeded": result.Succeeded,
+		"failed":    result.Failed,
+		"skipped":   result.Skipped,
+		"attempted": result.Attempted,
+		"truncated": result.Truncated,
+		"errors":    result.Errors,
 	})
 }
 
@@ -3701,7 +3790,9 @@ func buildWordlistFromDomains(w http.ResponseWriter, r *http.Request) {
 
 	log.Printf("[BUILD-WORDLIST] Extracted %d unique words from domains", len(domainWordsList))
 
-	baseBytes, err := exec.Command("docker", "exec", containerName, "cat", "/app/rs0nfuzz.txt").Output()
+	catCtx, catCancel := context.WithTimeout(r.Context(), 30*time.Second)
+	baseBytes, err := exec.CommandContext(catCtx, "docker", "exec", containerName, "cat", "/app/rs0nfuzz.txt").Output()
+	catCancel()
 	var mergedContent string
 	var totalWords int
 	if err != nil {
@@ -4034,9 +4125,15 @@ func saveHttpxConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	applyToAllWildcards := false
+	if v, ok := config["apply_to_all_wildcards"].(bool); ok {
+		applyToAllWildcards = v
+		delete(config, "apply_to_all_wildcards")
+	}
+
 	configJSON, _ := json.Marshal(config)
 
-	_, err := dbPool.Exec(context.Background(), `
+	_, err := dbPool.Exec(r.Context(), `
 		INSERT INTO httpx_configs (scope_target_id, config, created_at)
 		VALUES ($1::uuid, $2, NOW())
 		ON CONFLICT (scope_target_id)
@@ -4048,27 +4145,31 @@ func saveHttpxConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var scopeType string
-	typeErr := dbPool.QueryRow(context.Background(),
-		`SELECT type FROM scope_targets WHERE id = $1::uuid`, scopeTargetID).Scan(&scopeType)
+	// Only propagate to other wildcard targets when explicitly requested so editing one target's
+	// HTTPX settings never silently clobbers unrelated engagements.
+	if applyToAllWildcards {
+		var scopeType string
+		typeErr := dbPool.QueryRow(r.Context(),
+			`SELECT type FROM scope_targets WHERE id = $1::uuid`, scopeTargetID).Scan(&scopeType)
 
-	if typeErr == nil && scopeType == "Wildcard" {
-		rows, queryErr := dbPool.Query(context.Background(),
-			`SELECT id FROM scope_targets WHERE type = 'Wildcard' AND id != $1::uuid`, scopeTargetID)
-		if queryErr == nil {
-			defer rows.Close()
-			for rows.Next() {
-				var otherID string
-				if rows.Scan(&otherID) == nil {
-					_, _ = dbPool.Exec(context.Background(), `
-						INSERT INTO httpx_configs (scope_target_id, config, created_at)
-						VALUES ($1::uuid, $2, NOW())
-						ON CONFLICT (scope_target_id)
-						DO UPDATE SET config = EXCLUDED.config, created_at = NOW()
-					`, otherID, configJSON)
+		if typeErr == nil && scopeType == "Wildcard" {
+			rows, queryErr := dbPool.Query(r.Context(),
+				`SELECT id FROM scope_targets WHERE type = 'Wildcard' AND id != $1::uuid`, scopeTargetID)
+			if queryErr == nil {
+				defer rows.Close()
+				for rows.Next() {
+					var otherID string
+					if rows.Scan(&otherID) == nil {
+						_, _ = dbPool.Exec(r.Context(), `
+							INSERT INTO httpx_configs (scope_target_id, config, created_at)
+							VALUES ($1::uuid, $2, NOW())
+							ON CONFLICT (scope_target_id)
+							DO UPDATE SET config = EXCLUDED.config, created_at = NOW()
+						`, otherID, configJSON)
+					}
 				}
+				log.Printf("[INFO] Propagated HTTPX config to all wildcard targets (opt-in)")
 			}
-			log.Printf("[INFO] Propagated HTTPX config to all wildcard targets")
 		}
 	}
 
@@ -4211,16 +4312,17 @@ func saveNucleiConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var config struct {
-		Targets           []string               `json:"targets"`
-		Templates         []string               `json:"templates"`
-		Severities        []string               `json:"severities"`
-		UploadedTemplates []interface{}          `json:"uploaded_templates"`
-		CreatedAt         string                 `json:"created_at"`
-		TargetMode        string                 `json:"target_mode"`
-		TemplateIDs       []string               `json:"template_ids"`
-		ExcludeIDs        []string               `json:"exclude_ids"`
-		ExcludeTags       []string               `json:"exclude_tags"`
-		AdvancedConfig    map[string]interface{} `json:"advanced_config"`
+		Targets             []string               `json:"targets"`
+		Templates           []string               `json:"templates"`
+		Severities          []string               `json:"severities"`
+		UploadedTemplates   []interface{}          `json:"uploaded_templates"`
+		CreatedAt           string                 `json:"created_at"`
+		TargetMode          string                 `json:"target_mode"`
+		TemplateIDs         []string               `json:"template_ids"`
+		ExcludeIDs          []string               `json:"exclude_ids"`
+		ExcludeTags         []string               `json:"exclude_tags"`
+		AdvancedConfig      map[string]interface{} `json:"advanced_config"`
+		ApplyToAllWildcards bool                   `json:"apply_to_all_wildcards"`
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&config); err != nil {
@@ -4267,40 +4369,43 @@ func saveNucleiConfig(w http.ResponseWriter, r *http.Request) {
 
 	log.Printf("[INFO] Successfully saved Nuclei config for scope target %s", scopeTargetID)
 
-	var scopeType string
-	typeErr := dbPool.QueryRow(context.Background(),
-		`SELECT type FROM scope_targets WHERE id = $1::uuid`, scopeTargetID).Scan(&scopeType)
+	// Only propagate to other wildcard targets when explicitly opted in via apply_to_all_wildcards.
+	if config.ApplyToAllWildcards {
+		var scopeType string
+		typeErr := dbPool.QueryRow(r.Context(),
+			`SELECT type FROM scope_targets WHERE id = $1::uuid`, scopeTargetID).Scan(&scopeType)
 
-	if typeErr == nil && scopeType == "Wildcard" {
-		rows, queryErr := dbPool.Query(context.Background(),
-			`SELECT id FROM scope_targets WHERE type = 'Wildcard' AND id != $1::uuid`, scopeTargetID)
-		if queryErr == nil {
-			defer rows.Close()
-			for rows.Next() {
-				var otherID string
-				if rows.Scan(&otherID) == nil {
-					_, _ = dbPool.Exec(context.Background(), `
-						INSERT INTO nuclei_configs (scope_target_id, targets, templates, severities, uploaded_templates,
-							target_mode, template_ids, exclude_ids, exclude_tags, advanced_config, created_at)
-						VALUES ($1::uuid, 
-							COALESCE((SELECT targets FROM nuclei_configs WHERE scope_target_id = $1::uuid), '{}'),
-							$2, $3, $4, $5, $6, $7, $8, $9, NOW())
-						ON CONFLICT (scope_target_id)
-						DO UPDATE SET
-							templates = EXCLUDED.templates,
-							severities = EXCLUDED.severities,
-							uploaded_templates = EXCLUDED.uploaded_templates,
-							target_mode = EXCLUDED.target_mode,
-							template_ids = EXCLUDED.template_ids,
-							exclude_ids = EXCLUDED.exclude_ids,
-							exclude_tags = EXCLUDED.exclude_tags,
-							advanced_config = EXCLUDED.advanced_config,
-							created_at = NOW()
-					`, otherID, config.Templates, config.Severities, uploadedTemplatesJSON,
-						config.TargetMode, config.TemplateIDs, config.ExcludeIDs, config.ExcludeTags, advancedConfigJSON)
+		if typeErr == nil && scopeType == "Wildcard" {
+			rows, queryErr := dbPool.Query(r.Context(),
+				`SELECT id FROM scope_targets WHERE type = 'Wildcard' AND id != $1::uuid`, scopeTargetID)
+			if queryErr == nil {
+				defer rows.Close()
+				for rows.Next() {
+					var otherID string
+					if rows.Scan(&otherID) == nil {
+						_, _ = dbPool.Exec(r.Context(), `
+							INSERT INTO nuclei_configs (scope_target_id, targets, templates, severities, uploaded_templates,
+								target_mode, template_ids, exclude_ids, exclude_tags, advanced_config, created_at)
+							VALUES ($1::uuid, 
+								COALESCE((SELECT targets FROM nuclei_configs WHERE scope_target_id = $1::uuid), '{}'),
+								$2, $3, $4, $5, $6, $7, $8, $9, NOW())
+							ON CONFLICT (scope_target_id)
+							DO UPDATE SET
+								templates = EXCLUDED.templates,
+								severities = EXCLUDED.severities,
+								uploaded_templates = EXCLUDED.uploaded_templates,
+								target_mode = EXCLUDED.target_mode,
+								template_ids = EXCLUDED.template_ids,
+								exclude_ids = EXCLUDED.exclude_ids,
+								exclude_tags = EXCLUDED.exclude_tags,
+								advanced_config = EXCLUDED.advanced_config,
+								created_at = NOW()
+						`, otherID, config.Templates, config.Severities, uploadedTemplatesJSON,
+							config.TargetMode, config.TemplateIDs, config.ExcludeIDs, config.ExcludeTags, advancedConfigJSON)
+					}
 				}
+				log.Printf("[INFO] Propagated Nuclei config settings to all wildcard targets (opt-in)")
 			}
-			log.Printf("[INFO] Propagated Nuclei config settings to all wildcard targets")
 		}
 	}
 
@@ -4580,8 +4685,10 @@ func listNucleiTemplates(w http.ResponseWriter, r *http.Request) {
 
 	log.Printf("[INFO] Fetching Nuclei template list from container")
 
-	cmd := exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "nuclei", "-tl")
+	tlCtx, tlCancel := context.WithTimeout(r.Context(), 60*time.Second)
+	cmd := exec.CommandContext(tlCtx, "docker", "exec", "ars0n-framework-v2-nuclei-1", "nuclei", "-tl")
 	output, err := cmd.Output()
+	tlCancel()
 	if err != nil {
 		log.Printf("[ERROR] Failed to list Nuclei templates: %v", err)
 		http.Error(w, "Failed to list templates", http.StatusInternalServerError)

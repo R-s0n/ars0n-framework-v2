@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os/exec"
 	"regexp"
 	"strings"
 	"time"
@@ -619,10 +618,13 @@ func ExecuteAndParseAmassScan(scanID, domain string) {
 		log.Printf("[WARN] Amass Wildcard configuration for scope target %s: %s", scopeTargetID, note)
 	}
 
-	// Labelled with the scan id so a cancel can find this run's ephemeral container and nothing else.
-	cmd := exec.Command("docker", tagDiscoveryDockerArgs(args, scanID)...)
+	// Labelled with the scan id so a cancel or timeout stops this run's ephemeral container.
+	runCtx, runCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(60*time.Minute))
+	defer runCancel()
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, append([]string{"docker"}, tagDiscoveryDockerArgs(args, scanID)...))
 
 	if discoveryScanCancelled("amass", scanID) {
+		stopWatch()
 		return
 	}
 	log.Printf("[INFO] Executing command: %s", cmd.String())
@@ -632,6 +634,7 @@ func ExecuteAndParseAmassScan(scanID, domain string) {
 	cmd.Stderr = &stderr
 
 	err := cmd.Run()
+	stopWatch()
 	execTime := time.Since(startTime).String()
 
 	if err != nil {

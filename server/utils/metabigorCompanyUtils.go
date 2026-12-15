@@ -978,12 +978,15 @@ func DeleteAllMetabigorNetworkRanges(w http.ResponseWriter, r *http.Request) {
 // shell here at all: argv is passed as a slice and the subject goes down stdin, which is what the
 // `echo |` was faking. Nothing in argv is caller-controlled.
 func metabigorStdin(subject string, args ...string) (string, error) {
-	argv := append([]string{"exec", "-i", "ars0n-framework-v2-metabigor-1"}, args...)
-	cmd := exec.Command("/usr/bin/docker", argv...)
+	argv := append([]string{"/usr/bin/docker", "exec", "-i", "ars0n-framework-v2-metabigor-1"}, args...)
+	runCtx, runCancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer runCancel()
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, "metabigor-"+uuid.New().String(), argv)
 	// The trailing newline matters: metabigor reads stdin line by line and a subject with no newline
 	// is never delivered.
 	cmd.Stdin = strings.NewReader(subject + "\n")
 	out, err := cmd.CombinedOutput()
+	stopWatch()
 	return string(out), err
 }
 

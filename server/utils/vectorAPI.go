@@ -439,7 +439,7 @@ func CancelVectorScan(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 
 	var scanID string
-	if err := dbPool.QueryRow(context.Background(), `
+	if err := dbPool.QueryRow(r.Context(), `
 		UPDATE vector_scans SET cancel_requested = TRUE
 		WHERE id = (
 			SELECT id FROM vector_scans
@@ -451,11 +451,20 @@ func CancelVectorScan(w http.ResponseWriter, r *http.Request) {
 			"There is no running "+vars["tool"]+" scan on this target to cancel.")
 		return
 	}
-	json.NewEncoder(w).Encode(map[string]string{
-		"scan_id": scanID,
-		"status":  "cancelling",
-		"note": "The run stops after the vector it is currently on. Everything it did not reach is " +
-			"recorded as untested rather than clean.",
+	killed := 0
+	if tool, ok := VectorToolByKey(vars["tool"]); ok && tool.Container != "" {
+		kctx, kcancel := context.WithTimeout(context.Background(), 20*time.Second)
+		if n, kerr := KillTaggedProcess(kctx, tool.Container, scanID); kerr == nil {
+			killed = n
+		}
+		kcancel()
+	}
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"scan_id":          scanID,
+		"status":           "cancelling",
+		"killed_processes": killed,
+		"note": "Cancel flag set and any active container process tagged with this scan was signalled. " +
+			"Findings already stored are preserved and remaining vectors are marked untested.",
 	})
 }
 

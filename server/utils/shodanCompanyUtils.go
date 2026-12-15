@@ -492,11 +492,11 @@ func isValidDomain(domain string) bool {
 	return hasLetter
 }
 
-func UpdateShodanCompanyScanStatus(scanID, status, result, stderr, command, execTime string) {
+func UpdateShodanCompanyScanStatus(scanID, status, result, errText, command, execTime string) {
 	log.Printf("[SHODAN-COMPANY] [INFO] Updating scan status for scan ID %s to: %s", scanID, status)
 
-	query := `UPDATE shodan_company_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	query := `UPDATE shodan_company_scans SET status = $1, result = $2, error = $3, stderr = $4, command = $5, execution_time = $6 WHERE scan_id = $7`
+	_, err := dbPool.Exec(context.Background(), query, status, result, errText, errText, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[SHODAN-COMPANY] [ERROR] Failed to update scan status for scan ID %s: %v", scanID, err)
 	} else {

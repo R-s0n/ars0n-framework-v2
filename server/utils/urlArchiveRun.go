@@ -5,10 +5,11 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // Running an archive tool across every host an operator selected.
@@ -63,13 +64,14 @@ func runArchiveHosts(
 		start := time.Now()
 
 		ctx, cancel := context.WithTimeout(context.Background(), perHostTimeout)
-		cmd := exec.CommandContext(ctx, cmdArgs[0], cmdArgs[1:]...)
+		cmd, stopWatch := NewTaggedDockerCommand(ctx, "archive-"+uuid.New().String(), cmdArgs)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
 		log.Printf("[INFO] Archive query for %s: %s", target.Host, strings.Join(cmdArgs, " "))
 		err := cmd.Run()
 		timedOut := ctx.Err() == context.DeadlineExceeded
+		stopWatch()
 		cancel()
 
 		onHost(target, archiveHostRun{

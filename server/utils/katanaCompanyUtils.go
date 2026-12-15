@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os/exec"
 	"regexp"
 	"strings"
 	"time"
@@ -174,7 +173,8 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 			companyLogNotes("KATANA-COMPANY", notes)
 			settingsRecorded = true
 		}
-		cmd := exec.Command(argv[0], argv[1:]...)
+		runCtx, runCancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
 
 		commandsExecuted = append(commandsExecuted, cmd.String())
 		log.Printf("[KATANA-COMPANY] [INFO] Executing command: %s", cmd.String())
@@ -184,6 +184,8 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 		cmd.Stderr = &stderr
 
 		err := cmd.Run()
+		stopWatch()
+		runCancel()
 		if err != nil {
 			// Fails open at the domain level: the domain is skipped and the scan is still finalised as a
 			// success, so a run in which every domain failed is stored identically to a run that found

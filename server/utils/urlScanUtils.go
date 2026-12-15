@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -1612,12 +1611,13 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 
 		// The container fetches over the network, so a hung asset must not hold the scan open.
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		cmd := exec.CommandContext(ctx, dockerCmd[0], dockerCmd[1:]...)
+		cmd, stopWatch := NewTaggedDockerCommand(ctx, scanID, dockerCmd)
 
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
 		err := cmd.Run()
+		stopWatch()
 		cancel()
 
 		fmt.Fprintf(&transcript, "$ %s\n%s%s\n", strings.Join(dockerCmd, " "), stdout.String(), stderr.String())

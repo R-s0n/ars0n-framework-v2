@@ -9,7 +9,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"os/exec"
 	"regexp"
 	"sort"
 	"strings"
@@ -573,15 +572,19 @@ func ExecuteAndParseAssetfinderScan(scanID, domain string) {
 	log.Printf("[INFO] Starting Assetfinder scan for domain %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
 
-	cmd := exec.Command("docker", tagDiscoveryDockerArgs([]string{
+	runCtx, runCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(30*time.Minute))
+	defer runCancel()
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, tagDiscoveryDockerArgs([]string{
+		"docker",
 		"exec",
 		"ars0n-framework-v2-assetfinder-1",
 		"assetfinder",
 		"--subs-only",
 		domain,
-	}, scanID)...)
+	}, scanID))
 
 	if discoveryScanCancelled("assetfinder", scanID) {
+		stopWatch()
 		return
 	}
 	log.Printf("[INFO] Executing command: %s", cmd.String())
@@ -591,6 +594,7 @@ func ExecuteAndParseAssetfinderScan(scanID, domain string) {
 	cmd.Stderr = &stderr
 
 	err := cmd.Run()
+	stopWatch()
 	execTime := time.Since(startTime).String()
 
 	if err != nil {
@@ -845,7 +849,8 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 		return
 	}
 	// Note: GAU does not support custom headers or user agent
-	cmd := exec.Command(dockerCmd[0], dockerCmd[1:]...)
+	gauCtx, gauCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(45*time.Minute))
+	cmd, stopGau := NewTaggedDockerCommand(gauCtx, scanID, dockerCmd)
 
 	log.Printf("[INFO] Executing command: %s", strings.Join(dockerCmd, " "))
 
@@ -854,6 +859,8 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 	cmd.Stderr = &stderr
 
 	err := cmd.Run()
+	stopGau()
+	gauCancel()
 	execTime := time.Since(startTime).String()
 
 	if err != nil {
@@ -914,10 +921,13 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 
 		stdout.Reset()
 		stderr.Reset()
-		cmd = exec.Command(dockerCmd[0], dockerCmd[1:]...)
+		retryCtx, retryCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(45*time.Minute))
+		cmd, stopRetry := NewTaggedDockerCommand(retryCtx, scanID, dockerCmd)
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
 		err = cmd.Run()
+		stopRetry()
+		retryCancel()
 
 		if err == nil {
 			result = stdout.String()
@@ -1648,9 +1658,12 @@ func ExecuteAndParseSubfinderScan(scanID, domain string) {
 		log.Printf("[WARN] Subfinder Wildcard configuration for scope target %s: %s", scopeTargetID, note)
 	}
 
-	cmd := exec.Command("docker", tagDiscoveryDockerArgs(args, scanID)...)
+	runCtx, runCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(45*time.Minute))
+	defer runCancel()
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, append([]string{"docker"}, tagDiscoveryDockerArgs(args, scanID)...))
 
 	if discoveryScanCancelled("subfinder", scanID) {
+		stopWatch()
 		return
 	}
 	log.Printf("[INFO] Executing command: %s", cmd.String())
@@ -1660,6 +1673,7 @@ func ExecuteAndParseSubfinderScan(scanID, domain string) {
 	cmd.Stderr = &stderr
 
 	err := cmd.Run()
+	stopWatch()
 	execTime := time.Since(startTime).String()
 
 	if err != nil {

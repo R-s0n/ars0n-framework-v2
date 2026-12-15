@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -261,23 +262,42 @@ func ExecuteAndParseCloudEnumScan(scanID, companyName string) {
 	}
 
 	log.Printf("[CLOUD-ENUM] [DEBUG] Executing command: %v", storedCommand)
-	cmd := exec.Command(command[0], command[1:]...)
+	runCtx, runCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(45*time.Minute))
+	defer runCancel()
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, command)
 
-	stdout, err := cmd.CombinedOutput()
+	var stdoutBuf, stderrBuf bytes.Buffer
+	cmd.Stdout = &stdoutBuf
+	cmd.Stderr = &stderrBuf
+
+	err = cmd.Run()
+	stopWatch()
+	stdoutStr := stdoutBuf.String()
+	stderrStr := stderrBuf.String()
+
 	if err != nil {
 		log.Printf("[CLOUD-ENUM] [ERROR] Failed to execute cloud_enum: %v", err)
-		UpdateCloudEnumScanStatus(scanID, "error", "", fmt.Sprintf("Failed to execute cloud_enum: %v", err), storedCommand, time.Since(startTime).String())
+		errMsg := fmt.Sprintf("Failed to execute cloud_enum: %v", err)
+		if runCtx.Err() == context.DeadlineExceeded {
+			errMsg = fmt.Sprintf("cloud_enum timed out after %s", ScanWallClockTimeout(45*time.Minute))
+		}
+		updateCloudEnumScanStatusFull(scanID, "error", "", errMsg, stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
 		return
 	}
 
-	log.Printf("[CLOUD-ENUM] [DEBUG] Command stdout: %s", string(stdout))
+	log.Printf("[CLOUD-ENUM] [DEBUG] Command stdout length: %d bytes, stderr length: %d bytes", len(stdoutStr), len(stderrStr))
 
-	catCommand := []string{"docker", "exec", containerName, "cat", logFile}
-	catCmd := exec.Command(catCommand[0], catCommand[1:]...)
+	combinedLog := stdoutStr + "\n" + stderrStr
+	rateLimited := strings.Contains(combinedLog, "AWS RATE LIMITING DETECTED") ||
+		strings.Contains(combinedLog, "Skipping S3 HTTP enumeration")
+
+	catCtx, catCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	catCmd := exec.CommandContext(catCtx, "docker", "exec", containerName, "cat", logFile)
 	resultOutput, err := catCmd.Output()
+	catCancel()
 	if err != nil {
 		log.Printf("[CLOUD-ENUM] [ERROR] Failed to read results file: %v", err)
-		UpdateCloudEnumScanStatus(scanID, "error", "", fmt.Sprintf("Failed to read results file: %v", err), storedCommand, time.Since(startTime).String())
+		updateCloudEnumScanStatusFull(scanID, "error", "", fmt.Sprintf("Failed to read results file: %v", err), stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
 		return
 	}
 
@@ -303,24 +323,43 @@ func ExecuteAndParseCloudEnumScan(scanID, companyName string) {
 	resultJSON, err := json.Marshal(cloudEnumResults)
 	if err != nil {
 		log.Printf("[CLOUD-ENUM] [ERROR] Failed to marshal results: %v", err)
-		UpdateCloudEnumScanStatus(scanID, "error", "", fmt.Sprintf("Failed to marshal results: %v", err), storedCommand, time.Since(startTime).String())
+		updateCloudEnumScanStatusFull(scanID, "error", "", fmt.Sprintf("Failed to marshal results: %v", err), stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
 		return
 	}
 
-	log.Printf("[CLOUD-ENUM] [DEBUG] Processed %d cloud resources", len(cloudEnumResults))
-	UpdateCloudEnumScanStatus(scanID, "success", string(resultJSON), "", storedCommand, time.Since(startTime).String())
+	log.Printf("[CLOUD-ENUM] [DEBUG] Processed %d cloud resources (rateLimited=%v)", len(cloudEnumResults), rateLimited)
+	if rateLimited {
+		rateNote := "AWS S3 HTTP rate limiting detected during cloud_enum; S3 enumeration was skipped or partial."
+		if stderrStr != "" {
+			stderrStr = rateNote + "\n" + stderrStr
+		} else {
+			stderrStr = rateNote
+		}
+		if len(cloudEnumResults) == 0 {
+			updateCloudEnumScanStatusFull(scanID, "error", string(resultJSON), rateNote, stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
+			return
+		}
+		updateCloudEnumScanStatusFull(scanID, "success", string(resultJSON), rateNote, stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
+		return
+	}
+
+	updateCloudEnumScanStatusFull(scanID, "success", string(resultJSON), "", stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
 	log.Printf("[CLOUD-ENUM] [INFO] Cloud Enum scan completed and results stored successfully for company %s", companyName)
 }
 
-func UpdateCloudEnumScanStatus(scanID, status, result, stderr, command, execTime string) {
-	log.Printf("[CLOUD-ENUM] [INFO] Updating Cloud Enum scan status for scan ID %s to %s", scanID, status)
-	query := `UPDATE cloud_enum_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
+func UpdateCloudEnumScanStatus(scanID, status, result, errText, command, execTime string) {
+	updateCloudEnumScanStatusFull(scanID, status, result, errText, "", "", command, execTime)
+}
 
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+func updateCloudEnumScanStatusFull(scanID, status, result, errText, stdout, stderr, command, execTime string) {
+	log.Printf("[CLOUD-ENUM] [INFO] Updating Cloud Enum scan status for scan ID %s to %s", scanID, status)
+	query := `UPDATE cloud_enum_scans SET status = $1, result = $2, error = $3, stdout = $4, stderr = $5, command = $6, execution_time = $7 WHERE scan_id = $8`
+
+	_, err := dbPool.Exec(context.Background(), query, status, result, errText, stdout, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[CLOUD-ENUM] [ERROR] Failed to update Cloud Enum scan status for scan ID %s: %v", scanID, err)
 		log.Printf("[CLOUD-ENUM] [ERROR] Update attempted with: status=%s, result_length=%d, error_length=%d, command_length=%d, execTime=%s",
-			status, len(result), len(stderr), len(command), execTime)
+			status, len(result), len(errText), len(command), execTime)
 	} else {
 		log.Printf("[CLOUD-ENUM] [INFO] Successfully updated Cloud Enum scan status to %s for scan ID %s", status, scanID)
 	}

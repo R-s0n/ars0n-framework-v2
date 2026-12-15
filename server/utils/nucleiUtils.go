@@ -541,7 +541,8 @@ func executeNucleiScan(targets []string, templates []string, severities []string
 	if len(templateNotes) > 0 {
 		nucleiCommand += "\n# " + strings.Join(templateNotes, "\n# ")
 	}
-	dockerCmd := exec.Command("docker", dockerArgs...)
+	runCtx, runCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(90*time.Minute))
+	dockerCmd, stopNuclei := NewTaggedDockerCommand(runCtx, scanToken, append([]string{"docker"}, dockerArgs...))
 
 	stdoutWriter := &capturingLogWriter{prefix: "[NUCLEI]"}
 	stderrWriter := &logWriter{prefix: "[NUCLEI-ERR]"}
@@ -550,14 +551,23 @@ func executeNucleiScan(targets []string, templates []string, severities []string
 	dockerCmd.Stderr = stderrWriter
 
 	if err = dockerCmd.Start(); err != nil {
+		stopNuclei()
+		runCancel()
 		log.Printf("[ERROR] Failed to start Nuclei command: %v", err)
 		return nucleiCommand, fmt.Errorf("failed to start nuclei: %v", err)
 	}
 
 	log.Printf("[INFO] Nuclei scan started, streaming output...")
 
-	if err = dockerCmd.Wait(); err != nil {
+	err = dockerCmd.Wait()
+	timedOut := runCtx.Err() == context.DeadlineExceeded
+	stopNuclei()
+	runCancel()
+	if err != nil {
 		log.Printf("[ERROR] Nuclei command failed: %v", err)
+		if timedOut {
+			return nucleiCommand, fmt.Errorf("nuclei scan timed out after %s", ScanWallClockTimeout(90*time.Minute))
+		}
 		if len(templateNotes) > 0 {
 			// Measured: when every uploaded template is an unsigned javascript one, nuclei exits 1 with
 			// "no templates provided for scan", so the reason belongs on the error.

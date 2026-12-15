@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/jackc/pgx/v5"
 )
 
 type AttackSurfaceAsset struct {
@@ -145,12 +146,22 @@ func ConsolidateAttackSurface(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	log.Printf("[ATTACK SURFACE] Starting consolidation for scope target: %s", scopeTargetID)
+	log.Printf("[ATTACK SURFACE] Starting transactional consolidation for scope target: %s", scopeTargetID)
 	startTime := time.Now()
+	ctx := r.Context()
 
-	// Clear existing data
+	tx, err := dbPool.Begin(ctx)
+	if err != nil {
+		log.Printf("Error starting attack surface consolidation transaction: %v", err)
+		http.Error(w, "Failed to start consolidation transaction", http.StatusInternalServerError)
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	// Clear existing data inside the transaction so any downstream failure rolls back cleanly
+	// without wiping the operator's prior consolidated attack surface.
 	log.Printf("[ATTACK SURFACE] Clearing existing attack surface data...")
-	err := clearExistingAttackSurfaceData(scopeTargetID)
+	err = clearExistingAttackSurfaceData(ctx, tx, scopeTargetID)
 	if err != nil {
 		log.Printf("Error clearing existing attack surface data: %v", err)
 		http.Error(w, "Failed to clear existing data", http.StatusInternalServerError)
@@ -160,7 +171,7 @@ func ConsolidateAttackSurface(w http.ResponseWriter, r *http.Request) {
 
 	// Consolidate each asset type
 	log.Printf("[ATTACK SURFACE] Consolidating ASNs...")
-	asns, err := consolidateASNs(scopeTargetID)
+	asns, err := consolidateASNs(ctx, tx, scopeTargetID)
 	if err != nil {
 		log.Printf("Error consolidating ASNs: %v", err)
 		http.Error(w, "Failed to consolidate ASNs", http.StatusInternalServerError)
@@ -169,7 +180,7 @@ func ConsolidateAttackSurface(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[ATTACK SURFACE] Consolidated %d ASNs", asns)
 
 	log.Printf("[ATTACK SURFACE] Consolidating network ranges...")
-	networkRanges, err := consolidateNetworkRanges(scopeTargetID)
+	networkRanges, err := consolidateNetworkRanges(ctx, tx, scopeTargetID)
 	if err != nil {
 		log.Printf("Error consolidating network ranges: %v", err)
 		http.Error(w, "Failed to consolidate network ranges", http.StatusInternalServerError)
@@ -178,7 +189,7 @@ func ConsolidateAttackSurface(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[ATTACK SURFACE] Consolidated %d network ranges", networkRanges)
 
 	log.Printf("[ATTACK SURFACE] Consolidating IP addresses...")
-	ipAddresses, err := consolidateIPAddresses(scopeTargetID)
+	ipAddresses, err := consolidateIPAddresses(ctx, tx, scopeTargetID)
 	if err != nil {
 		log.Printf("Error consolidating IP addresses: %v", err)
 		http.Error(w, "Failed to consolidate IP addresses", http.StatusInternalServerError)
@@ -187,7 +198,7 @@ func ConsolidateAttackSurface(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[ATTACK SURFACE] Consolidated %d IP addresses", ipAddresses)
 
 	log.Printf("[ATTACK SURFACE] Consolidating live web servers...")
-	liveWebServers, err := consolidateLiveWebServers(scopeTargetID)
+	liveWebServers, err := consolidateLiveWebServers(ctx, tx, scopeTargetID)
 	if err != nil {
 		log.Printf("Error consolidating live web servers: %v", err)
 		http.Error(w, "Failed to consolidate live web servers", http.StatusInternalServerError)
@@ -197,7 +208,7 @@ func ConsolidateAttackSurface(w http.ResponseWriter, r *http.Request) {
 
 	// Consolidate FQDNs (before cloud assets so we can parse them for cloud domains)
 	log.Printf("[ATTACK SURFACE] Consolidating FQDNs...")
-	fqdns, err := consolidateFQDNs(scopeTargetID)
+	fqdns, err := consolidateFQDNs(ctx, tx, scopeTargetID)
 	if err != nil {
 		log.Printf("Error consolidating FQDNs: %v", err)
 		http.Error(w, "Failed to consolidate FQDNs", http.StatusInternalServerError)
@@ -206,7 +217,7 @@ func ConsolidateAttackSurface(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[ATTACK SURFACE] Consolidated %d FQDNs", fqdns)
 
 	log.Printf("[ATTACK SURFACE] Consolidating cloud assets...")
-	cloudAssets, err := consolidateCloudAssets(scopeTargetID)
+	cloudAssets, err := consolidateCloudAssets(ctx, tx, scopeTargetID)
 	if err != nil {
 		log.Printf("Error consolidating cloud assets: %v", err)
 		http.Error(w, "Failed to consolidate cloud assets", http.StatusInternalServerError)
@@ -216,13 +227,19 @@ func ConsolidateAttackSurface(w http.ResponseWriter, r *http.Request) {
 
 	// Create comprehensive relationships between assets
 	log.Printf("[ATTACK SURFACE] Creating comprehensive asset relationships...")
-	relationshipCount, err := createComprehensiveAssetRelationships(scopeTargetID)
+	relationshipCount, err := createComprehensiveAssetRelationships(ctx, tx, scopeTargetID)
 	if err != nil {
 		log.Printf("Error creating asset relationships: %v", err)
 		http.Error(w, "Failed to create asset relationships", http.StatusInternalServerError)
 		return
 	}
 	log.Printf("[ATTACK SURFACE] Created %d asset relationships", relationshipCount)
+
+	if err := tx.Commit(ctx); err != nil {
+		log.Printf("Error committing attack surface consolidation transaction: %v", err)
+		http.Error(w, "Failed to commit consolidated attack surface", http.StatusInternalServerError)
+		return
+	}
 
 	// Fetch all consolidated assets
 	log.Printf("[ATTACK SURFACE] Fetching consolidated assets...")
@@ -373,7 +390,7 @@ func GetAttackSurfaceAssetCounts(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(counts)
 }
 
-func clearExistingAttackSurfaceData(scopeTargetID string) error {
+func clearExistingAttackSurfaceData(ctx context.Context, tx pgx.Tx, scopeTargetID string) error {
 	queries := []string{
 		"DELETE FROM consolidated_attack_surface_metadata WHERE asset_id IN (SELECT id FROM consolidated_attack_surface_assets WHERE scope_target_id = $1::uuid)",
 		"DELETE FROM consolidated_attack_surface_dns_records WHERE asset_id IN (SELECT id FROM consolidated_attack_surface_assets WHERE scope_target_id = $1::uuid)",
@@ -382,7 +399,7 @@ func clearExistingAttackSurfaceData(scopeTargetID string) error {
 	}
 
 	for _, query := range queries {
-		_, err := dbPool.Exec(context.Background(), query, scopeTargetID)
+		_, err := tx.Exec(ctx, query, scopeTargetID)
 		if err != nil {
 			return fmt.Errorf("failed to execute query %s: %v", query, err)
 		}
@@ -391,7 +408,7 @@ func clearExistingAttackSurfaceData(scopeTargetID string) error {
 	return nil
 }
 
-func consolidateASNs(scopeTargetID string) (int, error) {
+func consolidateASNs(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int, error) {
 	log.Printf("[ASN CONSOLIDATION] Starting ASN consolidation for scope target: %s", scopeTargetID)
 
 	// Helper function to normalize ASN format
@@ -610,7 +627,7 @@ func consolidateASNs(scopeTargetID string) (int, error) {
 			last_updated = NOW()
 	`
 
-	result, err := dbPool.Exec(context.Background(), insertQuery, scopeTargetID)
+	result, err := tx.Exec(ctx, insertQuery, scopeTargetID)
 	if err != nil {
 		log.Printf("[ASN CONSOLIDATION] Error inserting consolidated ASNs: %v", err)
 		return 0, err
@@ -623,7 +640,7 @@ func consolidateASNs(scopeTargetID string) (int, error) {
 	return insertedCount, nil
 }
 
-func consolidateNetworkRanges(scopeTargetID string) (int, error) {
+func consolidateNetworkRanges(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int, error) {
 	log.Printf("[NETWORK RANGE CONSOLIDATION] Starting network range consolidation for scope target: %s", scopeTargetID)
 
 	query := `
@@ -737,7 +754,7 @@ func consolidateNetworkRanges(scopeTargetID string) (int, error) {
 			last_updated = NOW()
 	`
 
-	result, err := dbPool.Exec(context.Background(), query, scopeTargetID)
+	result, err := tx.Exec(ctx, query, scopeTargetID)
 	if err != nil {
 		log.Printf("[NETWORK RANGE CONSOLIDATION] Error inserting consolidated network ranges: %v", err)
 		return 0, err
@@ -750,7 +767,7 @@ func consolidateNetworkRanges(scopeTargetID string) (int, error) {
 	return insertedCount, nil
 }
 
-func consolidateIPAddresses(scopeTargetID string) (int, error) {
+func consolidateIPAddresses(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int, error) {
 	log.Printf("[IP CONSOLIDATION] Starting IP address consolidation for scope target: %s", scopeTargetID)
 
 	// First, let's check what data we have
@@ -976,7 +993,7 @@ func consolidateIPAddresses(scopeTargetID string) (int, error) {
 			last_updated = NOW()
 	`
 
-	result, err := dbPool.Exec(context.Background(), query, scopeTargetID)
+	result, err := tx.Exec(ctx, query, scopeTargetID)
 	if err != nil {
 		log.Printf("[IP CONSOLIDATION] Error inserting consolidated IP addresses: %v", err)
 		return 0, err
@@ -989,7 +1006,7 @@ func consolidateIPAddresses(scopeTargetID string) (int, error) {
 	return insertedCount, nil
 }
 
-func consolidateLiveWebServers(scopeTargetID string) (int, error) {
+func consolidateLiveWebServers(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int, error) {
 	log.Printf("[LIVE WEB SERVER CONSOLIDATION] Starting live web server consolidation for scope target: %s", scopeTargetID)
 
 	// Debug query to check data availability
@@ -1476,7 +1493,7 @@ func consolidateLiveWebServers(scopeTargetID string) (int, error) {
 			last_updated = NOW()
 	`
 
-	result, err := dbPool.Exec(context.Background(), consolidatedQuery, scopeTargetID)
+	result, err := tx.Exec(ctx, consolidatedQuery, scopeTargetID)
 	if err != nil {
 		log.Printf("[LIVE WEB SERVER CONSOLIDATION] Error inserting consolidated live web servers: %v", err)
 		return 0, err
@@ -1488,7 +1505,7 @@ func consolidateLiveWebServers(scopeTargetID string) (int, error) {
 	return insertedCount, nil
 }
 
-func consolidateCloudAssets(scopeTargetID string) (int, error) {
+func consolidateCloudAssets(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int, error) {
 	log.Printf("[CLOUD ASSET CONSOLIDATION] Starting cloud asset consolidation for scope target: %s", scopeTargetID)
 
 	// Debug query to check cloud asset data availability
@@ -1629,8 +1646,35 @@ func consolidateCloudAssets(scopeTargetID string) (int, error) {
 			
 			UNION ALL
 			
-			-- 2. Cloud Enum results (AWS)
-			SELECT 
+			-- 2. Cloud Enum results (stored as JSON array of {platform, target, msg, access} objects,
+			-- plus fallback for legacy object shape {aws: [...], gcp: [...], azure: [...]})
+			SELECT
+				elem->>'target' as asset_identifier,
+				CASE
+					WHEN (elem->>'target') ~ '^https?://' THEN split_part(regexp_replace(elem->>'target', '^https?://', ''), '/', 1)
+					ELSE elem->>'target'
+				END as domain_name,
+				CASE
+					WHEN (elem->>'target') ~ '^https?://' THEN elem->>'target'
+					ELSE NULL
+				END as url_value,
+				CASE
+					WHEN LOWER(COALESCE(elem->>'platform', '')) IN ('aws', 'amazon') THEN 'aws'
+					WHEN LOWER(COALESCE(elem->>'platform', '')) IN ('gcp', 'google') THEN 'gcp'
+					WHEN LOWER(COALESCE(elem->>'platform', '')) IN ('azure', 'microsoft') THEN 'azure'
+					ELSE COALESCE(NULLIF(LOWER(elem->>'platform'), ''), 'unknown')
+				END as cloud_provider,
+				COALESCE(NULLIF(elem->>'msg', ''), 'cloud_enum') as service_type,
+				NULL as region_value
+			FROM cloud_enum_scans,
+				LATERAL jsonb_array_elements(result::jsonb) elem
+			WHERE scope_target_id = $1::uuid AND status = 'success' AND result IS NOT NULL AND result <> ''
+				AND jsonb_typeof(result::jsonb) = 'array'
+				AND COALESCE(elem->>'target', '') <> ''
+
+			UNION ALL
+
+			SELECT
 				jsonb_array_elements_text(result::jsonb->'aws') as asset_identifier,
 				jsonb_array_elements_text(result::jsonb->'aws') as domain_name,
 				NULL as url_value,
@@ -1638,13 +1682,12 @@ func consolidateCloudAssets(scopeTargetID string) (int, error) {
 				'domain' as service_type,
 				NULL as region_value
 			FROM cloud_enum_scans
-			WHERE scope_target_id = $1::uuid AND status = 'success' AND result IS NOT NULL
-				AND result::jsonb ? 'aws'
-			
+			WHERE scope_target_id = $1::uuid AND status = 'success' AND result IS NOT NULL AND result <> ''
+				AND jsonb_typeof(result::jsonb) = 'object' AND result::jsonb ? 'aws'
+
 			UNION ALL
-			
-			-- 3. Cloud Enum results (GCP)
-			SELECT 
+
+			SELECT
 				jsonb_array_elements_text(result::jsonb->'gcp') as asset_identifier,
 				jsonb_array_elements_text(result::jsonb->'gcp') as domain_name,
 				NULL as url_value,
@@ -1652,13 +1695,12 @@ func consolidateCloudAssets(scopeTargetID string) (int, error) {
 				'domain' as service_type,
 				NULL as region_value
 			FROM cloud_enum_scans
-			WHERE scope_target_id = $1::uuid AND status = 'success' AND result IS NOT NULL
-				AND result::jsonb ? 'gcp'
-			
+			WHERE scope_target_id = $1::uuid AND status = 'success' AND result IS NOT NULL AND result <> ''
+				AND jsonb_typeof(result::jsonb) = 'object' AND result::jsonb ? 'gcp'
+
 			UNION ALL
-			
-			-- 4. Cloud Enum results (Azure)
-			SELECT 
+
+			SELECT
 				jsonb_array_elements_text(result::jsonb->'azure') as asset_identifier,
 				jsonb_array_elements_text(result::jsonb->'azure') as domain_name,
 				NULL as url_value,
@@ -1666,8 +1708,8 @@ func consolidateCloudAssets(scopeTargetID string) (int, error) {
 				'domain' as service_type,
 				NULL as region_value
 			FROM cloud_enum_scans
-			WHERE scope_target_id = $1::uuid AND status = 'success' AND result IS NOT NULL
-				AND result::jsonb ? 'azure'
+			WHERE scope_target_id = $1::uuid AND status = 'success' AND result IS NOT NULL AND result <> ''
+				AND jsonb_typeof(result::jsonb) = 'object' AND result::jsonb ? 'azure'
 			
 			UNION ALL
 			
@@ -1719,10 +1761,22 @@ func consolidateCloudAssets(scopeTargetID string) (int, error) {
 				NULL as region_value
 			FROM (
 				SELECT DISTINCT
+					CASE
+						WHEN jsonb_typeof(elem) = 'string' THEN elem #>> '{}'
+						ELSE COALESCE(elem->>'domain', elem->>'hostname', elem->>'url', elem->>'name')
+					END as cloud_asset
+				FROM github_recon_scans,
+					LATERAL jsonb_array_elements(result::jsonb->'domains') elem
+				WHERE scope_target_id = $1::uuid AND status = 'success'
+					AND result IS NOT NULL AND result <> '' AND jsonb_typeof(result::jsonb->'domains') = 'array'
+
+				UNION ALL
+
+				SELECT DISTINCT
 					jsonb_array_elements_text(result::jsonb->'cloud_assets') as cloud_asset
 				FROM github_recon_scans
 				WHERE scope_target_id = $1::uuid AND status = 'success' 
-				AND result IS NOT NULL AND result::jsonb ? 'cloud_assets'
+					AND result IS NOT NULL AND result <> '' AND jsonb_typeof(result::jsonb->'cloud_assets') = 'array'
 				
 				UNION ALL
 				
@@ -1730,7 +1784,7 @@ func consolidateCloudAssets(scopeTargetID string) (int, error) {
 					jsonb_array_elements_text(result::jsonb->'urls') as cloud_asset
 				FROM github_recon_scans
 				WHERE scope_target_id = $1::uuid AND status = 'success' 
-				AND result IS NOT NULL AND result::jsonb ? 'urls'
+					AND result IS NOT NULL AND result <> '' AND jsonb_typeof(result::jsonb->'urls') = 'array'
 			) github_cloud_data
 			WHERE cloud_asset IS NOT NULL AND cloud_asset != ''
 				AND (
@@ -1759,10 +1813,22 @@ func consolidateCloudAssets(scopeTargetID string) (int, error) {
 				NULL as region_value
 			FROM (
 				SELECT DISTINCT
+					CASE
+						WHEN jsonb_typeof(elem) = 'string' THEN elem #>> '{}'
+						ELSE COALESCE(elem->>'hostname', elem->>'domain', elem->>'name')
+					END as cloud_domain
+				FROM securitytrails_company_scans,
+					LATERAL jsonb_array_elements(result::jsonb->'domains') elem
+				WHERE scope_target_id = $1::uuid AND status = 'success'
+					AND result IS NOT NULL AND result <> '' AND jsonb_typeof(result::jsonb->'domains') = 'array'
+
+				UNION ALL
+
+				SELECT DISTINCT
 					jsonb_array_elements_text(result::jsonb->'subdomains') as cloud_domain
 				FROM securitytrails_company_scans
 				WHERE scope_target_id = $1::uuid AND status = 'success' 
-				AND result IS NOT NULL AND result::jsonb ? 'subdomains'
+					AND result IS NOT NULL AND result <> '' AND jsonb_typeof(result::jsonb->'subdomains') = 'array'
 			) security_trails_cloud_data
 			WHERE cloud_domain IS NOT NULL AND cloud_domain != ''
 				AND (
@@ -1996,7 +2062,7 @@ func consolidateCloudAssets(scopeTargetID string) (int, error) {
 			last_updated = NOW()
 	`
 
-	result, err := dbPool.Exec(context.Background(), consolidatedQuery, scopeTargetID)
+	result, err := tx.Exec(ctx, consolidatedQuery, scopeTargetID)
 	if err != nil {
 		log.Printf("[CLOUD ASSET CONSOLIDATION] Error inserting consolidated cloud assets: %v", err)
 		return 0, err
@@ -2011,7 +2077,7 @@ func consolidateCloudAssets(scopeTargetID string) (int, error) {
 	return insertedCount, nil
 }
 
-func consolidateFQDNs(scopeTargetID string) (int, error) {
+func consolidateFQDNs(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int, error) {
 	log.Printf("[FQDN CONSOLIDATION] Starting FQDN consolidation for scope target: %s", scopeTargetID)
 
 	// Debug query to check FQDN data availability
@@ -2676,39 +2742,71 @@ func consolidateFQDNs(scopeTargetID string) (int, error) {
 				NULL::TIMESTAMP as last_ssl_scan,
 				NULL::TIMESTAMP as last_whois_scan
 			FROM (
-				-- Security Trails company scan domains
+				-- Security Trails company scan domains (actual schema: domains: [{hostname:...}] or strings, plus subdomains fallback)
+				SELECT DISTINCT
+					CASE
+						WHEN jsonb_typeof(elem) = 'string' THEN elem #>> '{}'
+						ELSE COALESCE(elem->>'hostname', elem->>'domain', elem->>'name')
+					END as domain_result
+				FROM securitytrails_company_scans,
+					LATERAL jsonb_array_elements(result::jsonb->'domains') elem
+				WHERE scope_target_id = $1::uuid AND status = 'success'
+					AND result IS NOT NULL AND result <> '' AND jsonb_typeof(result::jsonb->'domains') = 'array'
+
+				UNION ALL
+
 				SELECT DISTINCT
 					jsonb_array_elements_text(result::jsonb->'subdomains') as domain_result
 				FROM securitytrails_company_scans
 				WHERE scope_target_id = $1::uuid AND status = 'success' 
-				AND result IS NOT NULL AND result::jsonb ? 'subdomains'
+					AND result IS NOT NULL AND result <> '' AND jsonb_typeof(result::jsonb->'subdomains') = 'array'
 				
 				UNION ALL
 				
-				-- GitHub Recon domains
+				-- GitHub Recon domains (actual schema: domains: [{domain:...}] or strings)
+				SELECT DISTINCT
+					CASE
+						WHEN jsonb_typeof(elem) = 'string' THEN elem #>> '{}'
+						ELSE COALESCE(elem->>'domain', elem->>'hostname', elem->>'name')
+					END as domain_result
+				FROM github_recon_scans,
+					LATERAL jsonb_array_elements(result::jsonb->'domains') elem
+				WHERE scope_target_id = $1::uuid AND status = 'success' 
+					AND result IS NOT NULL AND result <> '' AND jsonb_typeof(result::jsonb->'domains') = 'array'
+				
+				UNION ALL
+				
+				-- Shodan company scan domains (actual schema: domains: [...], plus hostnames fallback)
 				SELECT DISTINCT
 					jsonb_array_elements_text(result::jsonb->'domains') as domain_result
-				FROM github_recon_scans
+				FROM shodan_company_scans
 				WHERE scope_target_id = $1::uuid AND status = 'success' 
-				AND result IS NOT NULL AND result::jsonb ? 'domains'
-				
+					AND result IS NOT NULL AND result <> '' AND jsonb_typeof(result::jsonb->'domains') = 'array'
+
 				UNION ALL
-				
-				-- Shodan company scan domains
+
 				SELECT DISTINCT
 					jsonb_array_elements_text(result::jsonb->'hostnames') as domain_result
 				FROM shodan_company_scans
 				WHERE scope_target_id = $1::uuid AND status = 'success' 
-				AND result IS NOT NULL AND result::jsonb ? 'hostnames'
+					AND result IS NOT NULL AND result <> '' AND jsonb_typeof(result::jsonb->'hostnames') = 'array'
 				
 				UNION ALL
 				
-				-- Censys company scan domains
+				-- Censys company scan domains (actual schema: domains: [...], plus names fallback)
+				SELECT DISTINCT
+					jsonb_array_elements_text(result::jsonb->'domains') as domain_result
+				FROM censys_company_scans
+				WHERE scope_target_id = $1::uuid AND status = 'success' 
+					AND result IS NOT NULL AND result <> '' AND jsonb_typeof(result::jsonb->'domains') = 'array'
+
+				UNION ALL
+
 				SELECT DISTINCT
 					jsonb_array_elements_text(result::jsonb->'names') as domain_result
 				FROM censys_company_scans
 				WHERE scope_target_id = $1::uuid AND status = 'success' 
-				AND result IS NOT NULL AND result::jsonb ? 'names'
+					AND result IS NOT NULL AND result <> '' AND jsonb_typeof(result::jsonb->'names') = 'array'
 			) company_domains
 			WHERE domain_result IS NOT NULL 
 			AND domain_result != ''
@@ -2826,7 +2924,7 @@ func consolidateFQDNs(scopeTargetID string) (int, error) {
 			last_updated = NOW()
 	`
 
-	result, err := dbPool.Exec(context.Background(), consolidatedQuery, scopeTargetID)
+	result, err := tx.Exec(ctx, consolidatedQuery, scopeTargetID)
 	if err != nil {
 		log.Printf("[FQDN CONSOLIDATION] Error inserting consolidated FQDNs: %v", err)
 		return 0, err
@@ -2842,7 +2940,7 @@ func consolidateFQDNs(scopeTargetID string) (int, error) {
 		AND asset_identifier IS NOT NULL
 	`
 	var cloudAssetCount int
-	err = dbPool.QueryRow(context.Background(), cloudFilteredQuery, scopeTargetID).Scan(&cloudAssetCount)
+	err = tx.QueryRow(ctx, cloudFilteredQuery, scopeTargetID).Scan(&cloudAssetCount)
 	if err != nil {
 		log.Printf("[FQDN CONSOLIDATION] Error counting cloud assets: %v", err)
 	} else {
@@ -2936,7 +3034,7 @@ func createAssetRelationships(scopeTargetID string) (int, error) {
 	return totalRelationships, nil
 }
 
-func createComprehensiveAssetRelationships(scopeTargetID string) (int, error) {
+func createComprehensiveAssetRelationships(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int, error) {
 	log.Printf("[RELATIONSHIP MAPPING] Starting comprehensive relationship mapping for scope target: %s", scopeTargetID)
 	totalRelationships := 0
 
@@ -2946,7 +3044,7 @@ func createComprehensiveAssetRelationships(scopeTargetID string) (int, error) {
 		WHERE parent_asset_id IN (SELECT id FROM consolidated_attack_surface_assets WHERE scope_target_id = $1::uuid)
 		OR child_asset_id IN (SELECT id FROM consolidated_attack_surface_assets WHERE scope_target_id = $1::uuid)`
 
-	_, err := dbPool.Exec(context.Background(), clearQuery, scopeTargetID)
+	_, err := tx.Exec(ctx, clearQuery, scopeTargetID)
 	if err != nil {
 		return 0, fmt.Errorf("failed to clear existing relationships: %v", err)
 	}
@@ -2970,7 +3068,7 @@ func createComprehensiveAssetRelationships(scopeTargetID string) (int, error) {
 		ON CONFLICT (parent_asset_id, child_asset_id, relationship_type) DO NOTHING
 	`
 
-	networkToASNResult, err := dbPool.Exec(context.Background(), networkToASNQuery, scopeTargetID)
+	networkToASNResult, err := tx.Exec(ctx, networkToASNQuery, scopeTargetID)
 	if err != nil {
 		log.Printf("[RELATIONSHIP MAPPING] Error creating Network Range -> ASN relationships: %v", err)
 		return totalRelationships, err
@@ -3000,7 +3098,7 @@ func createComprehensiveAssetRelationships(scopeTargetID string) (int, error) {
 		ON CONFLICT (parent_asset_id, child_asset_id, relationship_type) DO NOTHING
 	`
 
-	ipToNetworkResult, err := dbPool.Exec(context.Background(), ipToNetworkQuery, scopeTargetID)
+	ipToNetworkResult, err := tx.Exec(ctx, ipToNetworkQuery, scopeTargetID)
 	if err != nil {
 		log.Printf("[RELATIONSHIP MAPPING] Error creating IP Address -> Network Range relationships: %v", err)
 		return totalRelationships, err
@@ -3028,7 +3126,7 @@ func createComprehensiveAssetRelationships(scopeTargetID string) (int, error) {
 		ON CONFLICT (parent_asset_id, child_asset_id, relationship_type) DO NOTHING
 	`
 
-	fqdnToIPResult, err := dbPool.Exec(context.Background(), fqdnToIPQuery, scopeTargetID)
+	fqdnToIPResult, err := tx.Exec(ctx, fqdnToIPQuery, scopeTargetID)
 	if err != nil {
 		log.Printf("[RELATIONSHIP MAPPING] Error creating FQDN -> IP Address relationships: %v", err)
 		return totalRelationships, err
@@ -3059,7 +3157,7 @@ func createComprehensiveAssetRelationships(scopeTargetID string) (int, error) {
 		ON CONFLICT (parent_asset_id, child_asset_id, relationship_type) DO NOTHING
 	`
 
-	cloudToFQDNResult, err := dbPool.Exec(context.Background(), cloudToFQDNQuery, scopeTargetID)
+	cloudToFQDNResult, err := tx.Exec(ctx, cloudToFQDNQuery, scopeTargetID)
 	if err != nil {
 		log.Printf("[RELATIONSHIP MAPPING] Error creating Cloud Asset -> FQDN relationships: %v", err)
 		return totalRelationships, err
@@ -3087,7 +3185,7 @@ func createComprehensiveAssetRelationships(scopeTargetID string) (int, error) {
 		ON CONFLICT (parent_asset_id, child_asset_id, relationship_type) DO NOTHING
 	`
 
-	liveWebServerToFQDNResult, err := dbPool.Exec(context.Background(), liveWebServerToFQDNQuery, scopeTargetID)
+	liveWebServerToFQDNResult, err := tx.Exec(ctx, liveWebServerToFQDNQuery, scopeTargetID)
 	if err != nil {
 		log.Printf("[RELATIONSHIP MAPPING] Error creating Live Web Server -> FQDN relationships: %v", err)
 		return totalRelationships, err
@@ -3115,7 +3213,7 @@ func createComprehensiveAssetRelationships(scopeTargetID string) (int, error) {
 		ON CONFLICT (parent_asset_id, child_asset_id, relationship_type) DO NOTHING
 	`
 
-	liveWebServerToIPResult, err := dbPool.Exec(context.Background(), liveWebServerToIPQuery, scopeTargetID)
+	liveWebServerToIPResult, err := tx.Exec(ctx, liveWebServerToIPQuery, scopeTargetID)
 	if err != nil {
 		log.Printf("[RELATIONSHIP MAPPING] Error creating Live Web Server -> IP Address relationships: %v", err)
 		return totalRelationships, err
@@ -3147,7 +3245,7 @@ func createComprehensiveAssetRelationships(scopeTargetID string) (int, error) {
 		ON CONFLICT (parent_asset_id, child_asset_id, relationship_type) DO NOTHING
 	`
 
-	liveWebServerToCloudResult, err := dbPool.Exec(context.Background(), liveWebServerToCloudQuery, scopeTargetID)
+	liveWebServerToCloudResult, err := tx.Exec(ctx, liveWebServerToCloudQuery, scopeTargetID)
 	if err != nil {
 		log.Printf("[RELATIONSHIP MAPPING] Error creating Live Web Server -> Cloud Asset relationships: %v", err)
 		return totalRelationships, err

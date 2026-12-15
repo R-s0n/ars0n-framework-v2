@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -549,13 +548,16 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 	if discoveryScanCancelled("httpx", scanID) {
 		return
 	}
-	cmd := exec.Command(dockerCmd[0], dockerCmd[1:]...)
+	runCtx, runCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(60*time.Minute))
+	defer runCancel()
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, dockerCmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
 	log.Printf("[DEBUG] Running command: %s", strings.Join(dockerCmd, " "))
 	err = cmd.Run()
+	stopWatch()
 	execTime := time.Since(startTime).String()
 
 	if err != nil {
@@ -1156,13 +1158,21 @@ func UpdateTargetURLFromHttpx(scopeTargetID string, httpxData map[string]interfa
 		url, scopeTargetID).Scan(&existingID, &isNoLongerLive)
 
 	if err == pgx.ErrNoRows {
+		// Compute an initial server-side ROI score immediately on insert (instead of hardcoded 50).
+		initialScore := CalculateROIScore(ROITargetInput{
+			URL:          url,
+			StatusCode:   statusCode,
+			Title:        title,
+			WebServer:    webServer,
+			Technologies: technologies,
+		})
 		// Insert new target URL
 		_, err = dbPool.Exec(context.Background(),
 			`INSERT INTO target_urls (
 				url, status_code, title, web_server, technologies, 
 				content_length, scope_target_id, newly_discovered, no_longer_live,
 				findings_json, roi_score
-			) VALUES ($1, $2, $3, $4, $5::text[], $6, $7, true, false, $8::jsonb, 50)`,
+			) VALUES ($1, $2, $3, $4, $5::text[], $6, $7, true, false, $8::jsonb, $9)`,
 			url,
 			statusCode,
 			title,
@@ -1170,10 +1180,11 @@ func UpdateTargetURLFromHttpx(scopeTargetID string, httpxData map[string]interfa
 			technologies,
 			contentLength,
 			scopeTargetID,
-			findingsJSONBytes)
+			findingsJSONBytes,
+			initialScore)
 
 		if err == nil {
-			log.Printf("[STATUS_CODE] URL: %s | Status: %d | Inserted from HTTPX", url, statusCode)
+			log.Printf("[STATUS_CODE] URL: %s | Status: %d | ROI: %d | Inserted from HTTPX", url, statusCode, initialScore)
 		}
 	} else if err == nil {
 		// Update existing target URL
@@ -1201,7 +1212,11 @@ func UpdateTargetURLFromHttpx(scopeTargetID string, httpxData map[string]interfa
 			existingID)
 
 		if err == nil {
-			log.Printf("[STATUS_CODE] URL: %s | Status: %d | Updated from HTTPX", url, statusCode)
+			if newScore, rerr := CalculateAndPersistROIScore(context.Background(), existingID); rerr == nil {
+				log.Printf("[STATUS_CODE] URL: %s | Status: %d | ROI: %d | Updated from HTTPX", url, statusCode, newScore)
+			} else {
+				log.Printf("[STATUS_CODE] URL: %s | Status: %d | Updated from HTTPX", url, statusCode)
+			}
 		}
 	} else {
 		return err
@@ -1833,6 +1848,20 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 		}
 	}
 
+	extractDomainFromEntry := func(entry interface{}) string {
+		switch v := entry.(type) {
+		case string:
+			return strings.TrimSpace(v)
+		case map[string]interface{}:
+			for _, key := range []string{"domain", "hostname", "name"} {
+				if s, ok := v[key].(string); ok && strings.TrimSpace(s) != "" {
+					return strings.TrimSpace(s)
+				}
+			}
+		}
+		return ""
+	}
+
 	// 4. Get domains from SecurityTrails Company scans (most recent only)
 	log.Printf("[INFO] Fetching SecurityTrails Company domains...")
 	stRows, err := tx.Query(context.Background(),
@@ -1851,12 +1880,9 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 				if err := json.Unmarshal([]byte(result), &resultData); err == nil {
 					if domains, ok := resultData["domains"].([]interface{}); ok {
 						for _, d := range domains {
-							if domain, ok := d.(string); ok {
-								domain = strings.TrimSpace(domain)
-								if domain != "" {
-									if _, exists := domainMap[domain]; !exists {
-										domainMap[domain] = "securitytrails_company"
-									}
+							if domain := extractDomainFromEntry(d); domain != "" {
+								if _, exists := domainMap[domain]; !exists {
+									domainMap[domain] = "securitytrails_company"
 								}
 							}
 						}
@@ -1884,12 +1910,9 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 				if err := json.Unmarshal([]byte(result), &resultData); err == nil {
 					if domains, ok := resultData["domains"].([]interface{}); ok {
 						for _, d := range domains {
-							if domain, ok := d.(string); ok {
-								domain = strings.TrimSpace(domain)
-								if domain != "" {
-									if _, exists := domainMap[domain]; !exists {
-										domainMap[domain] = "censys_company"
-									}
+							if domain := extractDomainFromEntry(d); domain != "" {
+								if _, exists := domainMap[domain]; !exists {
+									domainMap[domain] = "censys_company"
 								}
 							}
 						}
@@ -1917,12 +1940,9 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 				if err := json.Unmarshal([]byte(result), &resultData); err == nil {
 					if domains, ok := resultData["domains"].([]interface{}); ok {
 						for _, d := range domains {
-							if domain, ok := d.(string); ok {
-								domain = strings.TrimSpace(domain)
-								if domain != "" {
-									if _, exists := domainMap[domain]; !exists {
-										domainMap[domain] = "github_recon"
-									}
+							if domain := extractDomainFromEntry(d); domain != "" {
+								if _, exists := domainMap[domain]; !exists {
+									domainMap[domain] = "github_recon"
 								}
 							}
 						}

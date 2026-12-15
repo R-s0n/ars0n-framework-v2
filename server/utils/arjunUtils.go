@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -366,9 +365,10 @@ func runArjunGroup(ctx context.Context, scanID, scopeTargetID string, config Arj
 
 	runCtx, cancel := context.WithTimeout(ctx, arjunGroupTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx,
-		"docker", append([]string{"exec", "ars0n-framework-v2-arjun-1", "arjun"}, args...)...)
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID,
+		append([]string{"docker", "exec", "ars0n-framework-v2-arjun-1", "arjun"}, args...))
 	output, err := cmd.CombinedOutput()
+	stopWatch()
 
 	if err != nil {
 		res.Failed = true

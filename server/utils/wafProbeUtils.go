@@ -606,7 +606,7 @@ func ExecuteAndParseWAFProbeScan(scanID, targetURL, scopeTargetID string, cfgJSO
 	// The schema has well over a hundred knobs, so the config goes in on stdin rather than argv.
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd, stopWatch := NewTaggedDockerCommand(ctx, scanID, append([]string{"docker"}, args...))
 	cmd.Stdin = bytes.NewReader(cfgJSON)
 	cmdStr := "docker " + strings.Join(args, " ") + "  (config on stdin)"
 	log.Printf("[PROBE] Executing: %s (timeout %s)", cmdStr, timeout)
@@ -615,6 +615,7 @@ func ExecuteAndParseWAFProbeScan(scanID, targetURL, scopeTargetID string, cfgJSO
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
+	stopWatch()
 	execTime := time.Since(start).String()
 	out, errOut := stdout.String(), stderr.String()
 

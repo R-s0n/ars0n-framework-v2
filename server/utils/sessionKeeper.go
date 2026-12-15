@@ -635,6 +635,11 @@ func keeperGeneration(d keeperDesired) string {
 // StartSessionKeeperLoop runs the reconcile + harvest + status sweep on a ticker, mirroring
 // StartSessionAutoRefreshLoop. It is a convenience loop: every error is logged, never fatal.
 func StartSessionKeeperLoop(interval time.Duration) {
+	StartSessionKeeperLoopWithContext(context.Background(), interval)
+}
+
+// StartSessionKeeperLoopWithContext runs the keeper sweep until ctx is cancelled.
+func StartSessionKeeperLoopWithContext(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = 15 * time.Second
 	}
@@ -644,8 +649,14 @@ func StartSessionKeeperLoop(interval time.Duration) {
 	go func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
-		for range ticker.C {
-			sweepSessionKeepers()
+		for {
+			select {
+			case <-ctx.Done():
+				log.Println("[SESSION-KEEPER] Shutdown signal received; stopping keeper loop")
+				return
+			case <-ticker.C:
+				sweepSessionKeepers()
+			}
 		}
 	}()
 }

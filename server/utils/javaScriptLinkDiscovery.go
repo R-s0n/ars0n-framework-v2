@@ -362,7 +362,8 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 			settingsRecorded = true
 		}
 		argv = tagDiscoveryDockerArgs(argv, scanID)
-		cmd := exec.Command(argv[0], argv[1:]...)
+		urlCtx, urlCancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		cmd, stopWatch := NewTaggedDockerCommand(urlCtx, scanID, argv)
 
 		commands = append(commands, cmd.String())
 		log.Printf("[DEBUG] Executing command: %s", cmd.String())
@@ -372,6 +373,8 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 		cmd.Stderr = &stderr
 
 		err := cmd.Run()
+		stopWatch()
+		urlCancel()
 		scanDuration := time.Since(scanStartTime)
 		log.Printf("[DEBUG] GoSpider scan for %s completed in %s", httpxResult.URL, scanDuration)
 
@@ -962,7 +965,8 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 			settingsRecorded = true
 		}
 		argv = tagDiscoveryDockerArgs(argv, scanID)
-		cmd := exec.Command(argv[0], argv[1:]...)
+		subCtx, subCancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		cmd, stopWatch := NewTaggedDockerCommand(subCtx, scanID, argv)
 
 		commands = append(commands, cmd.String())
 		log.Printf("[INFO] Executing command: %s", cmd.String())
@@ -972,6 +976,8 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 		cmd.Stderr = &stderr
 
 		err := cmd.Run()
+		stopWatch()
+		subCancel()
 		if err != nil {
 			log.Printf("[WARN] Subdomainizer scan failed for %s: %v", httpxResult.URL, err)
 			log.Printf("[WARN] stderr output: %s", stderr.String())
