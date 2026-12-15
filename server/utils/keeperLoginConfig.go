@@ -145,21 +145,31 @@ func openWithKey(key, blob []byte) (string, error) {
 	return string(pt), nil
 }
 
+const keeperCredV2Prefix = "v2:"
+
 func encryptCredential(ctx context.Context, plaintext string) ([]byte, error) {
 	if plaintext == "" {
 		return nil, nil
 	}
-	key, err := frameworkCredKey(ctx)
+	sealed, err := EncryptSecretBytes("session_keepers:login_password", []byte(plaintext))
 	if err != nil {
 		return nil, err
 	}
-	return sealWithKey(key, plaintext)
+	return append([]byte(keeperCredV2Prefix), sealed...), nil
 }
 
 func decryptCredential(ctx context.Context, blob []byte) (string, error) {
 	if len(blob) == 0 {
 		return "", nil
 	}
+	if len(blob) > len(keeperCredV2Prefix) && string(blob[:len(keeperCredV2Prefix)]) == keeperCredV2Prefix {
+		pt, err := DecryptSecretBytes("session_keepers:login_password", blob[len(keeperCredV2Prefix):])
+		if err != nil {
+			return "", fmt.Errorf("stored credential could not be decrypted (wrong master key or tampering)")
+		}
+		return string(pt), nil
+	}
+	// Legacy pre-Phase-2A keeper password sealed with framework_secrets DB key.
 	key, err := frameworkCredKey(ctx)
 	if err != nil {
 		return "", err

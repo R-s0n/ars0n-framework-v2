@@ -114,6 +114,16 @@ func main() {
 
 	createTables()
 
+	if err := utils.InitMasterKEK(); err != nil {
+		log.Fatalf("[SECURITY] Master KEK initialization failed: %v", err)
+	}
+	if err := utils.ValidatePublicModeSecurityPosture(connStr); err != nil {
+		log.Fatalf("[SECURITY] Startup blocked by public-mode security posture check: %v", err)
+	}
+	if err := utils.InitAuthBootstrap(context.Background()); err != nil {
+		log.Printf("[WARN] Auth bootstrap initialization warning: %v", err)
+	}
+
 	// Pick up any auto scan the previous process was running. Must come after createTables, whose
 	// sweep clears the scan rows belonging to whichever step was mid-flight.
 	utils.ResumeInterruptedAutoScans()
@@ -155,16 +165,94 @@ func main() {
 		log.Printf("[KNOWLEDGE-BASE] %d documents embedded", utils.SetKnowledgeBaseFS(kbFS))
 	}
 
+	r := buildRouter()
+
+	// Configured HTTP server with Slowloris protection (ReadHeaderTimeout + MaxHeaderBytes) and
+	// idle connection bounds, without a short global WriteTimeout that would cut off large streaming
+	// .rs0n exports.
+	srv := &http.Server{
+		Addr:              ":8443",
+		Handler:           r,
+		ReadHeaderTimeout: 15 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		log.Println("API server started on :8443")
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+
+	select {
+	case err := <-errCh:
+		if err != nil {
+			log.Fatalf("API server listen error: %v", err)
+		}
+	case <-appCtx.Done():
+		shuttingDown.Store(true)
+		log.Println("Shutdown signal received; draining in-flight HTTP requests (15s timeout)...")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			log.Printf("[WARN] Graceful HTTP shutdown error: %v", err)
+		}
+		log.Println("API server stopped cleanly")
+	}
+}
+
+func buildRouter() *mux.Router {
 	r := mux.NewRouter()
 
-	// Apply CORS middleware first
+	// Apply strict CORS first (handles OPTIONS preflight), then fail-closed Auth & RBAC on every route.
 	r.Use(corsMiddleware)
+	r.Use(authAndRBACMiddleware)
+
+	// --- Authentication, Passkeys, MFA, Invites, Scoped Tokens, Admin & Collaboration RBAC ---
+	r.HandleFunc("/auth/status", utils.HandleAuthStatus).Methods("GET", "OPTIONS")
+	r.HandleFunc("/auth/setup", utils.HandleAuthSetup).Methods("POST", "OPTIONS")
+	r.HandleFunc("/auth/login", utils.HandleAuthLogin).Methods("POST", "OPTIONS")
+	r.HandleFunc("/auth/logout", utils.HandleAuthLogout).Methods("POST", "OPTIONS")
+	r.HandleFunc("/auth/accept-invite", utils.HandleAcceptInvite).Methods("POST", "OPTIONS")
+	r.HandleFunc("/auth/sessions", utils.HandleListAuthSessions).Methods("GET", "OPTIONS")
+	r.HandleFunc("/auth/sessions/{id}", utils.HandleRevokeAuthSession).Methods("DELETE", "OPTIONS")
+	r.HandleFunc("/auth/password", utils.HandleChangePassword).Methods("POST", "OPTIONS")
+	r.HandleFunc("/auth/mfa/enroll", utils.HandleMFAEnroll).Methods("POST", "OPTIONS")
+	r.HandleFunc("/auth/mfa/verify", utils.HandleMFAVerify).Methods("POST", "OPTIONS")
+	r.HandleFunc("/auth/mfa/recovery-codes", utils.HandleMFARegenerateRecovery).Methods("POST", "OPTIONS")
+	r.HandleFunc("/auth/tokens", utils.HandleListAPITokens).Methods("GET", "OPTIONS")
+	r.HandleFunc("/auth/tokens", utils.HandleCreateAPIToken).Methods("POST", "OPTIONS")
+	r.HandleFunc("/auth/tokens/{id}", utils.HandleRevokeAPIToken).Methods("DELETE", "OPTIONS")
+	r.HandleFunc("/auth/extension/pair-code", utils.HandleCreateExtensionPairCode).Methods("POST", "OPTIONS")
+	r.HandleFunc("/auth/extension/exchange", utils.HandleExchangeExtensionPairCode).Methods("POST", "OPTIONS")
+	r.HandleFunc("/auth/webauthn/register/begin", utils.HandleWebAuthnRegisterBegin).Methods("POST", "OPTIONS")
+	r.HandleFunc("/auth/webauthn/register/finish", utils.HandleWebAuthnRegisterFinish).Methods("POST", "OPTIONS")
+	r.HandleFunc("/auth/webauthn/login/begin", utils.HandleWebAuthnLoginBegin).Methods("POST", "OPTIONS")
+	r.HandleFunc("/auth/webauthn/login/finish", utils.HandleWebAuthnLoginFinish).Methods("POST", "OPTIONS")
+	r.HandleFunc("/auth/webauthn/credentials", utils.HandleListWebAuthnCredentials).Methods("GET", "OPTIONS")
+	r.HandleFunc("/auth/webauthn/credentials/{id}", utils.HandleDeleteWebAuthnCredential).Methods("DELETE", "OPTIONS")
+	r.HandleFunc("/user/preferences", utils.HandleGetUserPreferences).Methods("GET", "OPTIONS")
+	r.HandleFunc("/user/preferences", utils.HandleUpdateUserPreferences).Methods("PUT", "OPTIONS")
+	r.HandleFunc("/users/collaborators", utils.HandleListWorkspaceUsers).Methods("GET", "OPTIONS")
+	r.HandleFunc("/admin/users", utils.HandleAdminListUsers).Methods("GET", "OPTIONS")
+	r.HandleFunc("/admin/users/{id}", utils.HandleAdminUpdateUser).Methods("PATCH", "OPTIONS")
+	r.HandleFunc("/admin/invites", utils.HandleAdminListInvites).Methods("GET", "OPTIONS")
+	r.HandleFunc("/admin/invites", utils.HandleAdminCreateInvite).Methods("POST", "OPTIONS")
+	r.HandleFunc("/admin/invites/{id}", utils.HandleAdminDeleteInvite).Methods("DELETE", "OPTIONS")
+	r.HandleFunc("/admin/audit-log", utils.HandleAdminAuditLog).Methods("GET", "OPTIONS")
 
 	// Define routes
 	r.HandleFunc("/scopetarget/add", utils.CreateScopeTarget).Methods("POST", "OPTIONS")
 	r.HandleFunc("/scopetarget/read", utils.ReadScopeTarget).Methods("GET", "OPTIONS")
 	r.HandleFunc("/scopetarget/delete/{id}", utils.DeleteScopeTarget).Methods("DELETE", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/activate", utils.ActivateScopeTarget).Methods("POST", "OPTIONS")
+	r.HandleFunc("/scopetarget/{id}/access", utils.HandleGetScopeTargetAccess).Methods("GET", "OPTIONS")
+	r.HandleFunc("/scopetarget/{id}/access", utils.HandleUpdateScopeTargetAccess).Methods("PUT", "OPTIONS")
+	r.HandleFunc("/scopetarget/{id}/members", utils.HandleUpsertScopeTargetMember).Methods("POST", "OPTIONS")
+	r.HandleFunc("/scopetarget/{id}/members/{user_id}", utils.HandleDeleteScopeTargetMember).Methods("DELETE", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/scans/amass", utils.GetAmassScansForScopeTarget).Methods("GET", "OPTIONS")
 	r.HandleFunc("/amass/run", utils.RunAmassScan).Methods("POST", "OPTIONS")
 	r.HandleFunc("/amass/{scanID}", utils.GetAmassScanStatus).Methods("GET", "OPTIONS")
@@ -218,7 +306,7 @@ func main() {
 	r.HandleFunc("/subfinder/run", utils.RunSubfinderScan).Methods("POST", "OPTIONS")
 	r.HandleFunc("/subfinder/{scan_id}", utils.GetSubfinderScanStatus).Methods("GET", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/scans/subfinder", utils.GetSubfinderScansForScopeTarget).Methods("GET", "OPTIONS")
-	r.HandleFunc("/consolidate-subdomains/{id}", utils.HandleConsolidateSubdomains).Methods("GET", "OPTIONS")
+	r.HandleFunc("/consolidate-subdomains/{id}", utils.HandleConsolidateSubdomains).Methods("POST", "GET", "OPTIONS")
 	r.HandleFunc("/consolidated-subdomains/{id}", utils.GetConsolidatedSubdomains).Methods("GET", "OPTIONS")
 	// Stop a running Wildcard discovery scan (amass, the passive scrapers, httpx, the brute forcers,
 	// the JS link tools), or remove a finished one so the next subdomain merge cannot pick it up.
@@ -393,9 +481,9 @@ func main() {
 	r.HandleFunc("/misc/{scope_target_id}/upload-candidates", utils.GetUploadCandidates).Methods("GET", "OPTIONS")
 	r.HandleFunc("/misc/{scope_target_id}/found-jwts", utils.GetFoundJWTs).Methods("GET", "OPTIONS")
 
-	r.HandleFunc("/consolidate-company-domains/{id}", utils.HandleConsolidateCompanyDomains).Methods("GET", "OPTIONS")
+	r.HandleFunc("/consolidate-company-domains/{id}", utils.HandleConsolidateCompanyDomains).Methods("POST", "GET", "OPTIONS")
 	r.HandleFunc("/consolidated-company-domains/{id}", utils.GetConsolidatedCompanyDomains).Methods("GET", "OPTIONS")
-	r.HandleFunc("/consolidate-network-ranges/{id}", utils.HandleConsolidateNetworkRanges).Methods("GET", "OPTIONS")
+	r.HandleFunc("/consolidate-network-ranges/{id}", utils.HandleConsolidateNetworkRanges).Methods("POST", "GET", "OPTIONS")
 	r.HandleFunc("/consolidated-network-ranges/{id}", utils.GetConsolidatedNetworkRanges).Methods("GET", "OPTIONS")
 	r.HandleFunc("/consolidate-attack-surface/{scope_target_id}", utils.ConsolidateAttackSurface).Methods("POST", "OPTIONS")
 	r.HandleFunc("/investigate-fqdns/{scope_target_id}", utils.InvestigateFQDNs).Methods("POST", "OPTIONS")
@@ -1134,51 +1222,55 @@ func main() {
 	r.HandleFunc("/endpoint-scan/{scope_target_id}/cancel/{run_id}", utils.CancelEndpointScan).Methods("POST", "OPTIONS")
 	r.HandleFunc("/endpoint-scan/{scope_target_id}/results", utils.GetEndpointScanResults).Methods("GET", "OPTIONS")
 
-	// Configured HTTP server with Slowloris protection (ReadHeaderTimeout + MaxHeaderBytes) and
-	// idle connection bounds, without a short global WriteTimeout that would cut off large streaming
-	// .rs0n exports.
-	srv := &http.Server{
-		Addr:              ":8443",
-		Handler:           r,
-		ReadHeaderTimeout: 15 * time.Second,
-		IdleTimeout:       120 * time.Second,
-		MaxHeaderBytes:    1 << 20,
-	}
+	return r
+}
 
-	errCh := make(chan error, 1)
-	go func() {
-		log.Println("API server started on :8443")
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
-		}
-		close(errCh)
-	}()
-
-	select {
-	case err := <-errCh:
-		if err != nil {
-			log.Fatalf("API server listen error: %v", err)
-		}
-	case <-appCtx.Done():
-		shuttingDown.Store(true)
-		log.Println("Shutdown signal received; draining in-flight HTTP requests (15s timeout)...")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		if err := srv.Shutdown(shutdownCtx); err != nil {
-			log.Printf("[WARN] Graceful HTTP shutdown error: %v", err)
-		}
-		log.Println("API server stopped cleanly")
+func isAllowedExtensionOrigin(origin string) bool {
+	low := strings.ToLower(strings.TrimSpace(origin))
+	if !strings.HasPrefix(low, "chrome-extension://") {
+		return false
 	}
+	allowList := strings.TrimSpace(os.Getenv("ARS0N_EXTENSION_IDS"))
+	if allowList == "" {
+		return true
+	}
+	extID := strings.TrimPrefix(low, "chrome-extension://")
+	extID = strings.TrimSuffix(extID, "/")
+	for _, item := range strings.Split(allowList, ",") {
+		if strings.EqualFold(strings.TrimSpace(item), extID) {
+			return true
+		}
+	}
+	return false
 }
 
 func corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Accept, Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, X-HackerOne-API-Key")
+		w.Header().Add("Vary", "Origin")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
 
-		if r.Method == "OPTIONS" {
-			w.WriteHeader(http.StatusOK)
+		origin := strings.TrimSpace(r.Header.Get("Origin"))
+		if origin != "" {
+			if utils.IsAllowedRequestOrigin(r, origin) {
+				w.Header().Set("Access-Control-Allow-Origin", origin)
+				w.Header().Set("Access-Control-Allow-Credentials", "true")
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Headers", "Accept, Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, X-HackerOne-API-Key")
+			} else if isAllowedExtensionOrigin(origin) {
+				// Extension origins authenticate exclusively via scoped Authorization: Bearer tokens, never cookies.
+				w.Header().Set("Access-Control-Allow-Origin", origin)
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Headers", "Accept, Content-Type, Content-Length, Accept-Encoding, Authorization")
+			}
+		}
+
+		if r.Method == http.MethodOptions {
+			if origin != "" && w.Header().Get("Access-Control-Allow-Origin") == "" {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 
@@ -1316,7 +1408,17 @@ func updateUserSettings(w http.ResponseWriter, r *http.Request) {
 	// Preserve the stored burp_api_key when the field is omitted or still holds the masked sentinel.
 	burpKeyParam := maskedSecretPlaceholder
 	if _, provided := settings["burp_api_key"]; provided {
-		burpKeyParam = getStringSetting(settings, "burp_api_key", "")
+		rawKey := getStringSetting(settings, "burp_api_key", "")
+		if rawKey != "" && rawKey != maskedSecretPlaceholder {
+			encKey, encErr := utils.EncryptSecretString("user_settings", "global", "burp_api_key", rawKey)
+			if encErr != nil {
+				http.Error(w, "Failed to encrypt Burp API key", http.StatusInternalServerError)
+				return
+			}
+			burpKeyParam = encKey
+		} else {
+			burpKeyParam = rawKey
+		}
 	}
 
 	// Update settings in the database
@@ -2392,13 +2494,19 @@ func getAPIKeys(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
+		decKeyValue, derr := utils.DecryptSecretString("api_keys", id, "api_key_value", apiKeyValue)
+		if derr != nil {
+			log.Printf("Error decrypting API key row %s: %v", id, derr)
+			continue
+		}
+
 		// Parse the key_values JSON
 		var keyValues struct {
 			APIKey    string `json:"api_key"`
 			AppID     string `json:"app_id"`
 			AppSecret string `json:"app_secret"`
 		}
-		if err := json.Unmarshal([]byte(apiKeyValue), &keyValues); err != nil {
+		if err := json.Unmarshal([]byte(decKeyValue), &keyValues); err != nil {
 			log.Printf("Error parsing key values: %v", err)
 			continue
 		}
@@ -2482,7 +2590,7 @@ func createAPIKey(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Convert key_values to JSON string
+	// Convert key_values to JSON string and encrypt at rest with row-bound AAD
 	keyValuesJSON, err := json.Marshal(request.KeyValues)
 	if err != nil {
 		log.Printf("[ERROR] Failed to marshal key values: %v", err)
@@ -2490,13 +2598,21 @@ func createAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	rowID := uuid.New().String()
+	encKeyValue, encErr := utils.EncryptSecretString("api_keys", rowID, "api_key_value", string(keyValuesJSON))
+	if encErr != nil {
+		log.Printf("[ERROR] Failed to encrypt API key: %v", encErr)
+		http.Error(w, "Failed to encrypt API key", http.StatusInternalServerError)
+		return
+	}
+
 	log.Printf("[DEBUG] Storing API key in database: tool=%s key_name=%s", request.ToolName, request.KeyName)
 
 	// Try to insert the API key
 	_, err = dbPool.Exec(context.Background(), `
-		INSERT INTO api_keys (tool_name, api_key_name, api_key_value)
-		VALUES ($1, $2, $3)
-	`, request.ToolName, request.KeyName, string(keyValuesJSON))
+		INSERT INTO api_keys (id, tool_name, api_key_name, api_key_value)
+		VALUES ($1, $2, $3, $4)
+	`, rowID, request.ToolName, request.KeyName, encKeyValue)
 
 	if err != nil {
 		// Check if this is a unique constraint violation
@@ -2535,11 +2651,18 @@ func updateAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	encKeyValue, encErr := utils.EncryptSecretString("api_keys", id, "api_key_value", request.APIKeyValue)
+	if encErr != nil {
+		log.Printf("Error encrypting API key: %v", encErr)
+		http.Error(w, "Failed to encrypt API key", http.StatusInternalServerError)
+		return
+	}
+
 	result, err := dbPool.Exec(context.Background(), `
 		UPDATE api_keys 
 		SET api_key_name = $1, api_key_value = $2, updated_at = NOW()
 		WHERE id = $3
-	`, request.APIKeyName, request.APIKeyValue, id)
+	`, request.APIKeyName, encKeyValue, id)
 
 	if err != nil {
 		log.Printf("Error updating API key: %v", err)
@@ -2605,9 +2728,15 @@ func getAiAPIKeys(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
+		decJSON, derr := utils.DecryptSecretString("ai_api_keys", id, "key_values", keyValuesJSON)
+		if derr != nil {
+			log.Printf("Error decrypting AI key row %s: %v", id, derr)
+			continue
+		}
+
 		// Parse the key_values JSON
 		var keyValues map[string]interface{}
-		if err := json.Unmarshal([]byte(keyValuesJSON), &keyValues); err != nil {
+		if err := json.Unmarshal([]byte(decJSON), &keyValues); err != nil {
 			log.Printf("Error parsing AI key values: %v", err)
 			continue
 		}
@@ -2672,11 +2801,19 @@ func createAiAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Convert key_values to JSON string
+	// Convert key_values to JSON string and encrypt at rest with row-bound AAD
 	keyValuesJSON, err := json.Marshal(request.KeyValues)
 	if err != nil {
 		log.Printf("[ERROR] Failed to marshal AI key values: %v", err)
 		http.Error(w, "Failed to process key values", http.StatusInternalServerError)
+		return
+	}
+
+	rowID := uuid.New().String()
+	encKeyValues, encErr := utils.EncryptSecretString("ai_api_keys", rowID, "key_values", string(keyValuesJSON))
+	if encErr != nil {
+		log.Printf("[ERROR] Failed to encrypt AI key values: %v", encErr)
+		http.Error(w, "Failed to encrypt AI API key", http.StatusInternalServerError)
 		return
 	}
 
@@ -2687,9 +2824,9 @@ func createAiAPIKey(w http.ResponseWriter, r *http.Request) {
 
 	// Try to insert the AI API key
 	_, err = dbPool.Exec(context.Background(), `
-		INSERT INTO ai_api_keys (provider, api_key_name, key_values)
-		VALUES ($1, $2, $3)
-	`, request.Provider, request.KeyName, string(keyValuesJSON))
+		INSERT INTO ai_api_keys (id, provider, api_key_name, key_values)
+		VALUES ($1, $2, $3, $4)
+	`, rowID, request.Provider, request.KeyName, encKeyValues)
 
 	if err != nil {
 		// Check if this is a unique constraint violation
@@ -2722,10 +2859,16 @@ func updateAiAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Convert key_values to JSON string
+	// Convert key_values to JSON string and encrypt at rest
 	keyValuesJSON, err := json.Marshal(request.KeyValues)
 	if err != nil {
 		http.Error(w, "Failed to process key values", http.StatusInternalServerError)
+		return
+	}
+
+	encKeyValues, encErr := utils.EncryptSecretString("ai_api_keys", id, "key_values", string(keyValuesJSON))
+	if encErr != nil {
+		http.Error(w, "Failed to encrypt AI key values", http.StatusInternalServerError)
 		return
 	}
 
@@ -2733,7 +2876,7 @@ func updateAiAPIKey(w http.ResponseWriter, r *http.Request) {
 		UPDATE ai_api_keys 
 		SET api_key_name = $1, key_values = $2, updated_at = NOW()
 		WHERE id = $3
-	`, request.APIKeyName, string(keyValuesJSON), id)
+	`, request.APIKeyName, encKeyValues, id)
 
 	if err != nil {
 		log.Printf("Error updating AI API key: %v", err)
@@ -3389,6 +3532,10 @@ func getLiveWebServersCount(w http.ResponseWriter, r *http.Request) {
 }
 
 func populateBurpsuite(w http.ResponseWriter, r *http.Request) {
+	if utils.IsPublicMode() && strings.ToLower(strings.TrimSpace(os.Getenv("ARS0N_ENABLE_LOCAL_BURP"))) != "true" {
+		utils.WriteError(w, http.StatusForbidden, "local_burp_disabled", "Burp Suite local bridge is disabled when ARS0N_PUBLIC_MODE=true unless ARS0N_ENABLE_LOCAL_BURP=true")
+		return
+	}
 	var requestBody struct {
 		URLs []string `json:"urls"`
 	}

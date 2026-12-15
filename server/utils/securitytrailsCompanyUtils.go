@@ -114,14 +114,14 @@ func ExecuteSecurityTrailsCompanyScan(scanID, companyName string) {
 	startTime := time.Now()
 
 	// Get SecurityTrails API key from database
-	var apiKeyJSON string
+	var keyRowID, rawKeyValue string
 	err := dbPool.QueryRow(context.Background(), `
-		SELECT api_key_value 
+		SELECT id, api_key_value 
 		FROM api_keys 
 		WHERE tool_name = 'SecurityTrails' 
 		ORDER BY created_at DESC 
 		LIMIT 1
-	`).Scan(&apiKeyJSON)
+	`).Scan(&keyRowID, &rawKeyValue)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] No SecurityTrails API key found in database")
@@ -130,6 +130,12 @@ func ExecuteSecurityTrailsCompanyScan(scanID, companyName string) {
 			log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] Failed to get SecurityTrails API key: %v", err)
 			UpdateSecurityTrailsCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Failed to get SecurityTrails API key: %v", err), "", time.Since(startTime).String())
 		}
+		return
+	}
+	apiKeyJSON, derr := DecryptSecretString("api_keys", keyRowID, "api_key_value", rawKeyValue)
+	if derr != nil {
+		log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] Failed to decrypt SecurityTrails API key: %v", derr)
+		UpdateSecurityTrailsCompanyScanStatus(scanID, "error", "", "Failed to decrypt SecurityTrails API key.", "", time.Since(startTime).String())
 		return
 	}
 

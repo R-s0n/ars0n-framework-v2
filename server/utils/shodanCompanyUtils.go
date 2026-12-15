@@ -124,15 +124,14 @@ func ExecuteShodanCompanyScan(scanID, companyName string) {
 
 	UpdateShodanCompanyScanStatus(scanID, "running", "", "", "", "")
 
-	var apiKey string
+	var keyRowID, rawKeyValue string
 	err := dbPool.QueryRow(context.Background(), `
-		SELECT 
-			(api_key_value::json->>'api_key')::text as api_key_value
+		SELECT id, api_key_value
 		FROM api_keys 
 		WHERE tool_name = 'Shodan' 
 		ORDER BY created_at DESC 
 		LIMIT 1
-	`).Scan(&apiKey)
+	`).Scan(&keyRowID, &rawKeyValue)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			log.Printf("[SHODAN-COMPANY] [ERROR] No Shodan API credentials found in database")
@@ -143,6 +142,21 @@ func ExecuteShodanCompanyScan(scanID, companyName string) {
 		}
 		return
 	}
+	decKeyValue, derr := DecryptSecretString("api_keys", keyRowID, "api_key_value", rawKeyValue)
+	if derr != nil {
+		log.Printf("[SHODAN-COMPANY] [ERROR] Failed to decrypt Shodan API credentials: %v", derr)
+		UpdateShodanCompanyScanStatus(scanID, "error", "", "Failed to decrypt Shodan API credentials.", "", time.Since(startTime).String())
+		return
+	}
+	var shodanCreds struct {
+		APIKey string `json:"api_key"`
+	}
+	if jerr := json.Unmarshal([]byte(decKeyValue), &shodanCreds); jerr != nil {
+		log.Printf("[SHODAN-COMPANY] [ERROR] Failed to parse Shodan API credentials JSON: %v", jerr)
+		UpdateShodanCompanyScanStatus(scanID, "error", "", "Failed to parse Shodan API credentials JSON.", "", time.Since(startTime).String())
+		return
+	}
+	apiKey := shodanCreds.APIKey
 
 	if apiKey == "" {
 		log.Printf("[SHODAN-COMPANY] [ERROR] Shodan API key is empty")

@@ -90,9 +90,9 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 	startTime := time.Now()
 
 	// Get GitHub API key from database
-	var apiKeyJSON string
+	var keyRowID, rawKeyValue string
 	err := dbPool.QueryRow(context.Background(),
-		`SELECT api_key_value FROM api_keys WHERE tool_name = 'GitHub' LIMIT 1`).Scan(&apiKeyJSON)
+		`SELECT id, api_key_value FROM api_keys WHERE tool_name = 'GitHub' ORDER BY created_at DESC LIMIT 1`).Scan(&keyRowID, &rawKeyValue)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			log.Printf("[GITHUB-RECON] [ERROR] No GitHub API key found in database")
@@ -101,6 +101,12 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 		}
 		log.Printf("[GITHUB-RECON] [ERROR] Failed to get GitHub API key: %v", err)
 		UpdateGitHubReconScanStatus(scanID, "error", "", "", fmt.Sprintf("Failed to get GitHub API key: %v", err), "", time.Since(startTime).String())
+		return
+	}
+	apiKeyJSON, derr := DecryptSecretString("api_keys", keyRowID, "api_key_value", rawKeyValue)
+	if derr != nil {
+		log.Printf("[GITHUB-RECON] [ERROR] Failed to decrypt GitHub API key: %v", derr)
+		UpdateGitHubReconScanStatus(scanID, "error", "", "", "Failed to decrypt GitHub API key", "", time.Since(startTime).String())
 		return
 	}
 

@@ -17,12 +17,18 @@ func shouldRedactSecrets(flag *bool) bool {
 var (
 	// HTTP header lines carrying auth credentials or session cookies.
 	reSensitiveHeaderLine = regexp.MustCompile(`(?im)^([ \t]*(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|x-csrf-token|x-xsrf-token|x-session-token|api-key)[ \t]*:[ \t]*)(.+)$`)
-	// CLI flags carrying auth headers or cookies in stored tool commands.
-	reSensitiveCLIFlag = regexp.MustCompile(`(?i)(-(?:H|-header|b|-cookie)\s+["']?(?:authorization|proxy-authorization|cookie|x-api-key|x-auth-token)\s*:\s*)([^"'\r\n]+)`)
+	// CLI flags carrying auth headers, cookies, or credentials in stored tool commands.
+	reSensitiveCLIFlag = regexp.MustCompile(`(?i)(-(?:H|-header|b|-cookie|-auth|-token|-api-key)\s+["']?(?:(?:authorization|proxy-authorization|cookie|x-api-key|x-auth-token)\s*:\s*)?)([^"'\r\n]+)`)
 	// Raw Bearer tokens and JWTs embedded in strings, commands, or request/response blobs.
 	reBearerToken = regexp.MustCompile(`(?i)\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}`)
 	reJWTToken    = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`)
 )
+
+// RedactCommandSecrets scrubs CLI auth flags (-H, --cookie, --auth, --token), Bearer tokens, and
+// JWTs from a command string before persisting it to a scan status table or log.
+func RedactCommandSecrets(cmd string) string {
+	return scrubSecretString(cmd)
+}
 
 // sensitiveJSONKey returns true when a JSON map key name indicates a secret, credential,
 // cookie, or authorization header value.
