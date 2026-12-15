@@ -1,8 +1,16 @@
 import { Modal, Button, Form, Card, Row, Col } from 'react-bootstrap';
-import { FaArrowLeft } from '../components/ui/icons';
 import { useEffect } from 'react';
 
-function AddScopeTargetModal({ show, handleClose, selections, handleSelect, handleFormSubmit, errorMessage, showBackButton, onBackClick }) {
+function AddScopeTargetModal({
+  show,
+  handleClose,
+  selections,
+  handleSelect,
+  handleFormSubmit,
+  errorMessage,
+  showBackButton,
+  onBackClick,
+}) {
   useEffect(() => {
     if (show) {
       const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
@@ -10,7 +18,6 @@ function AddScopeTargetModal({ show, handleClose, selections, handleSelect, hand
     } else {
       document.body.style.paddingRight = '';
     }
-
     return () => {
       document.body.style.paddingRight = '';
     };
@@ -23,7 +30,7 @@ function AddScopeTargetModal({ show, handleClose, selections, handleSelect, hand
       case 'Wildcard':
         return 'Example: *.google.com';
       case 'URL':
-        return 'Example: https://hackme.google.com';
+        return 'Example: https://app.example.com';
       default:
         return 'Choose your scope target...';
     }
@@ -39,18 +46,18 @@ function AddScopeTargetModal({ show, handleClose, selections, handleSelect, hand
     {
       type: 'Company',
       description: 'Any asset owned by an organization',
-      disabled: false
+      disabled: false,
     },
     {
       type: 'Wildcard',
       description: 'Any subdomain under the root domain',
-      disabled: false
+      disabled: false,
     },
     {
       type: 'URL',
       description: 'Any attack vector targeting a single domain',
-      disabled: false
-    }
+      disabled: false,
+    },
   ];
 
   return (
@@ -64,67 +71,75 @@ function AddScopeTargetModal({ show, handleClose, selections, handleSelect, hand
       centered
       data-bs-theme="dark"
     >
-      <Modal.Header closeButton className="flex-column align-items-center">
-        <img
-          src="/images/logo.avif"
-          alt="Logo"
-          style={{ width: '100px', height: '100px', marginBottom: '10px' }}
-          centered
-        />
-        <div>
-          {errorMessage && (
-            <p className="text-danger m-0" style={{ fontSize: '0.9rem' }}>
-              {errorMessage}
-            </p>
-          )}
+      <Modal.Header closeButton>
+        <div className="d-flex align-items-center gap-3">
+          <img
+            src="/images/logo.avif"
+            alt="Ars0n Framework"
+            style={{ width: '36px', height: '36px', objectFit: 'contain' }}
+          />
+          <div>
+            <Modal.Title className="fs-5 mb-0">Add Scope Target</Modal.Title>
+            <div className="af-modal-subtitle">Select a workflow type and enter your scope</div>
+          </div>
         </div>
-        <Modal.Title className="w-100 text-center text-secondary-emphasis">
-          Ars0n Framework v2 <span style={{ fontSize: '0.7rem' }}>beta</span>
-        </Modal.Title>
       </Modal.Header>
       <Modal.Body>
-        <Row className="g-3 mb-3">
-          {targetTypes.map((target) => (
-            <Col xs={12} key={target.type}>
-              <Card
-                className={`h-100 ${selections.type === target.type ? 'border-danger' : ''}`}
-                onClick={() => !target.disabled && handleSelect('type', target.type)}
-                style={{ 
-                  cursor: target.disabled ? 'not-allowed' : 'pointer',
-                  opacity: target.disabled ? 0.5 : 1
-                }}
-              >
-                <Card.Body className="d-flex align-items-center">
-                  <img
-                    src={`/images/${target.type}.png`}
-                    alt={target.type}
-                    style={{ width: '50px', height: '50px', marginRight: '15px' }}
-                  />
-                  <div>
-                    <h5 className="mb-1">{target.type}</h5>
-                    <p className="mb-0 text-muted small">{target.description}</p>
-                  </div>
-                </Card.Body>
-              </Card>
-            </Col>
-          ))}
+        {errorMessage && (
+          <div className="alert alert-danger py-2 small mb-3" role="alert">
+            {errorMessage}
+          </div>
+        )}
+        <Row className="g-2 mb-3">
+          {targetTypes.map((target) => {
+            const isSelected = selections.type === target.type;
+            return (
+              <Col xs={12} key={target.type}>
+                <Card
+                  onClick={() => !target.disabled && handleSelect('type', target.type)}
+                  style={{
+                    cursor: target.disabled ? 'not-allowed' : 'pointer',
+                    opacity: target.disabled ? 0.5 : 1,
+                    backgroundColor: isSelected ? 'var(--af-target-card-bg)' : 'var(--af-surface-canvas)',
+                    borderColor: isSelected ? 'rgba(255, 92, 92, 0.55)' : 'var(--af-border-hairline)',
+                  }}
+                >
+                  <Card.Body className="d-flex align-items-center py-2 px-3">
+                    <img
+                      src={`/images/${target.type}.png`}
+                      alt={target.type}
+                      style={{ width: '38px', height: '38px', marginRight: '14px' }}
+                    />
+                    <div>
+                      <div className="fw-semibold">{target.type}</div>
+                      <div className="small" style={{ color: 'var(--af-text-secondary)' }}>
+                        {target.description}
+                      </div>
+                    </div>
+                  </Card.Body>
+                </Card>
+              </Col>
+            );
+          })}
         </Row>
-        <h5 className="text-secondary">Scope Target</h5>
-        <Form.Control
-          type="text"
-          className="custom-input mb-3"
-          placeholder={getPlaceholder()}
-          value={selections.inputText}
-          onChange={(e) => handleSelect('inputText', e.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              event.preventDefault();
-              handleFormSubmit();
-            }
-          }}
-        />
+        <Form.Group className="mb-3" controlId="scopeTargetInput">
+          <Form.Label className="small fw-medium mb-1">Scope Target</Form.Label>
+          <Form.Control
+            type="text"
+            className="custom-input"
+            placeholder={getPlaceholder()}
+            value={selections.inputText}
+            onChange={(e) => handleSelect('inputText', e.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                handleFormSubmit();
+              }
+            }}
+          />
+        </Form.Group>
         <Form.Group controlId="scopeTargetVisibility">
-          <Form.Label className="small text-secondary mb-1">Collaboration Visibility</Form.Label>
+          <Form.Label className="small fw-medium mb-1">Collaboration Visibility</Form.Label>
           <Form.Select
             size="sm"
             value={selections.visibility || 'workspace'}
@@ -135,19 +150,23 @@ function AddScopeTargetModal({ show, handleClose, selections, handleSelect, hand
           </Form.Select>
         </Form.Group>
       </Modal.Body>
-      <Modal.Footer className="d-flex justify-content-between">
-        {showBackButton && (
-          <Button
-            variant="outline-danger"
-            onClick={onBackClick}
-          >
-            <FaArrowLeft className="me-1" />
-            Back
+      <Modal.Footer className="justify-content-between">
+        <div>
+          {showBackButton && (
+            <Button variant="secondary" className="af-btn-secondary" onClick={onBackClick}>
+              <i className="bi bi-arrow-left me-1" aria-hidden="true" />
+              Back
+            </Button>
+          )}
+        </div>
+        <div className="d-flex gap-2 ms-auto">
+          <Button variant="secondary" className="af-btn-secondary" onClick={handleClose}>
+            Cancel
           </Button>
-        )}
-        <Button variant="danger" onClick={handleSubmit} className={showBackButton ? '' : 'ms-auto'}>
-          Let's Hack!
-        </Button>
+          <Button variant="light" className="af-btn-primary" onClick={handleSubmit}>
+            Add Scope Target
+          </Button>
+        </div>
       </Modal.Footer>
     </Modal>
   );

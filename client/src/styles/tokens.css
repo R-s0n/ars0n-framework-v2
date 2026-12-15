@@ -1,63 +1,230 @@
 /* ============================================================================
- * Ars0n Framework v2 - Semantic Design Tokens & Centralized Component Styles
+ * Ars0n Framework v2 - Tactical Ars0n Design Tokens (app-skeleton Direction A)
  *
- * Replaces 21 unscoped inline <style> blocks and 2 module-level style injections
- * with a single coherent dark-mode token architecture and scoped utility classes.
+ * Aligns Ars0n Framework v2 with the rs0n family surface ladder
+ * (#202020 -> #272727 -> #303030 -> #363636), self-hosted Inter Variable +
+ * JetBrains Mono Variable typography, tabular numerals, hairline borders,
+ * surgical brand red, centered card metrics, evenly distributed card buttons,
+ * and standardized modal/table/filter chrome.
  * ============================================================================ */
 
-:root {
+:root,
+[data-bs-theme="dark"] {
   color-scheme: dark;
 
-  /* Tier 1 & 2: Surfaces */
-  --af-bg-canvas: #141414;
-  --af-bg-body: #202020;
-  --af-bg-surface: #1b1b1b;
-  --af-bg-elevated: #232323;
-  --af-bg-hover: #2b3035;
-  --af-bg-input: #343a40;
+  /* --------------------------------------------------------------------------
+   * 1. Surface Ladder (exact app-skeleton Direction A)
+   * -------------------------------------------------------------------------- */
+  --af-surface-canvas: #202020;
+  --af-surface-panel: #272727;
+  --af-surface-raised: #303030;
+  --af-surface-overlay: #363636;
+  --af-surface-sunken: #181818;
 
-  /* Brand & Semantic Accents */
-  --af-accent: #dc3545;
-  --af-accent-strong: #d10000;
-  --af-accent-soft: #ff6b6b;
-  --af-accent-ring: rgba(220, 53, 69, 0.25);
-  --af-accent-subtle: rgba(220, 53, 69, 0.14);
-  --af-accent-row-hover: rgba(220, 53, 69, 0.08);
-  --af-success: #20c997;
-  --af-warning: #ffc107;
-  --af-info: #0dcaf0;
+  /* Back-compat aliases for legacy --af-bg-* consumers */
+  --af-bg-canvas: var(--af-surface-sunken);
+  --af-bg-body: var(--af-surface-canvas);
+  --af-bg-surface: var(--af-surface-panel);
+  --af-bg-elevated: var(--af-surface-raised);
+  --af-bg-hover: var(--af-surface-overlay);
+  --af-bg-input: var(--af-surface-canvas);
 
-  /* Borders */
-  --af-border-subtle: rgba(255, 255, 255, 0.08);
+  /* --------------------------------------------------------------------------
+   * 2. Borders (flat hairlines + WCAG AA overlay control border step-up)
+   * -------------------------------------------------------------------------- */
+  --af-border-hairline: rgba(255, 255, 255, 0.08);
+  --af-border-subtle: #4a4a4a;
+  --af-border-control: #707070;
+  --af-border-overlay-control: #a6a6a6;
   --af-border-default: rgba(255, 255, 255, 0.14);
-  --af-border-input: #495057;
+  --af-border-input: var(--af-border-control);
+  --af-backdrop: rgba(0, 0, 0, 0.62);
 
-  /* Text Hierarchy */
-  --af-text-primary: #f8f9fa;
-  --af-text-secondary: #dee2e6;
-  --af-text-muted: #adb5bd;
-  --af-text-subtle: #8c959f;
+  /* --------------------------------------------------------------------------
+   * 3. Text Hierarchy
+   * -------------------------------------------------------------------------- */
+  --af-text: #f2f2f2;
+  --af-text-primary: #f2f2f2;
+  --af-text-secondary: #a6a6a6;
+  --af-text-tertiary: #949494;
+  --af-text-muted: #a6a6a6;
+  --af-text-subtle: #949494;
+  --af-text-dim: #6b6b6b;
 
-  /* Typography Scale (enforces >= 0.75rem legibility floor) */
-  --af-font-ui: 'Quantico', monospace;
+  /* --------------------------------------------------------------------------
+   * 4. Action Tiers (Tactical Ars0n / Attempt B)
+   * -------------------------------------------------------------------------- */
+  /* Neutral high-contrast modal/form primary CTA */
+  --af-primary-bg: #f2f2f2;
+  --af-primary-bg-hover: #ffffff;
+  --af-primary-fg: #202020;
+
+  /* Subtle crimson-tinted Scan CTA on workflow cards */
+  --af-scan-bg: #2a1f1f;
+  --af-scan-bg-hover: #3a2323;
+  --af-scan-fg: #ffb4b4;
+  --af-scan-border: rgba(255, 92, 92, 0.48);
+
+  /* Toned-down crimson Cancel button for active running scans */
+  --af-cancel-bg: #3b2020;
+  --af-cancel-bg-hover: #4a2626;
+  --af-cancel-fg: #ffb4b4;
+  --af-cancel-border: rgba(255, 92, 92, 0.45);
+
+  /* Final destructive delete confirm (ConfirmModal only) */
+  --af-danger-solid-bg: #9e1c1c;
+  --af-danger-solid-hover: #b52222;
+  --af-danger-solid-fg: #ffffff;
+
+  /* Active Target Banner (Tactical Ars0n) */
+  --af-target-card-bg: #2a1f1f;
+  --af-target-card-border: rgba(255, 92, 92, 0.34);
+  --af-running-rail: #ff5c5c;
+
+  /* Surgical Brand Red & Semantic Tones */
+  --af-red: #cd0000;
+  --af-red-tint: #ff5c5c;
+  --af-red-panel: #2a1f1f;
+  --af-accent: #ff5c5c;
+  --af-accent-strong: #cd0000;
+  --af-accent-soft: #ffb4b4;
+  --af-accent-ring: rgba(242, 242, 242, 0.25);
+  --af-accent-subtle: rgba(255, 92, 92, 0.14);
+  --af-accent-row-hover: rgba(255, 255, 255, 0.04);
+
+  --af-danger-bg: #3b2020;
+  --af-danger-text: #ffb4b4;
+  --af-danger-icon: #ff5c5c;
+  --af-warning-bg: #382d17;
+  --af-warning-text: #f5d08a;
+  --af-warning-icon: #f0b54a;
+  --af-success-bg: #1b3326;
+  --af-success-text: #a6e3c2;
+  --af-success-icon: #5cc98f;
+  --af-info-bg: #1f2a38;
+  --af-info-text: #c4d8f5;
+  --af-info-icon: #8fb8f0;
+
+  --af-success: #5cc98f;
+  --af-warning: #f0b54a;
+  --af-info: #8fb8f0;
+
+  /* Severity palette */
+  --af-sev-critical: #ff5c5c;
+  --af-sev-high: #ff9150;
+  --af-sev-medium: #f2c94c;
+  --af-sev-low: #6cb6ff;
+  --af-sev-info: #a6a6a6;
+
+  /* --------------------------------------------------------------------------
+   * 5. Typography, Radii, Shadows, Scrollbars
+   * -------------------------------------------------------------------------- */
+  --af-font-ui: 'Inter Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --af-font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --af-text-xs: 0.75rem;
   --af-text-sm: 0.85rem;
-  --af-text-base: 0.95rem;
+  --af-text-base: 0.925rem;
   --af-text-lg: 1.125rem;
 
-  /* Radii & Focus */
-  --af-radius-sm: 0.25rem;
-  --af-radius-md: 0.5rem;
-  --af-radius-lg: 0.75rem;
-  --af-scrollbar-thumb: #6c757d;
-  --af-scrollbar-thumb-hover: #8c959f;
+  --af-radius-xs: 4px;
+  --af-radius-sm: 6px;
+  --af-radius-md: 8px;
+  --af-radius-lg: 12px;
+  --af-radius-pill: 999px;
+  --af-shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.42);
+  --af-focus-ring: #f2f2f2;
+
+  --af-scrollbar-thumb: #565656;
+  --af-scrollbar-thumb-hover: #707070;
   --af-scrollbar-track: transparent;
 
-  accent-color: var(--af-accent);
+  /* --------------------------------------------------------------------------
+   * 6. Bootstrap 5.3 Variable Bridge
+   * -------------------------------------------------------------------------- */
+  --bs-font-sans-serif: var(--af-font-ui);
+  --bs-font-monospace: var(--af-font-mono);
+  --bs-body-font-family: var(--af-font-ui);
+  --bs-body-font-size: 0.9rem;
+  --bs-body-line-height: 1.5;
+  --bs-body-bg: var(--af-surface-canvas);
+  --bs-body-bg-rgb: 32, 32, 32;
+  --bs-body-color: var(--af-text);
+  --bs-body-color-rgb: 242, 242, 242;
+  --bs-emphasis-color: #ffffff;
+  --bs-secondary-color: var(--af-text-secondary);
+  --bs-secondary-color-rgb: 166, 166, 166;
+  --bs-tertiary-color: var(--af-text-tertiary);
+  --bs-secondary-bg: var(--af-surface-panel);
+  --bs-secondary-bg-rgb: 39, 39, 39;
+  --bs-tertiary-bg: var(--af-surface-raised);
+  --bs-tertiary-bg-rgb: 48, 48, 48;
+  --bs-dark: #272727;
+  --bs-dark-rgb: 39, 39, 39;
+  --bs-danger: #ff5c5c;
+  --bs-danger-rgb: 255, 92, 92;
+  --bs-success: #5cc98f;
+  --bs-warning: #f0b54a;
+  --bs-info: #8fb8f0;
+  --bs-border-color: var(--af-border-hairline);
+  --bs-border-color-translucent: var(--af-border-hairline);
+  --bs-border-radius: var(--af-radius-md);
+  --bs-border-radius-sm: var(--af-radius-sm);
+  --bs-border-radius-lg: var(--af-radius-lg);
+  --bs-card-bg: var(--af-surface-panel);
+  --bs-card-border-color: var(--af-border-hairline);
+  --bs-modal-bg: var(--af-surface-panel);
+  --bs-modal-border-color: var(--af-border-subtle);
+  --bs-modal-header-border-color: var(--af-border-hairline);
+  --bs-modal-footer-border-color: var(--af-border-hairline);
+  --bs-table-bg: transparent;
+  --bs-table-color: var(--af-text);
+  --bs-table-border-color: var(--af-border-hairline);
+  --bs-table-hover-bg: rgba(255, 255, 255, 0.04);
+  --bs-table-striped-bg: rgba(255, 255, 255, 0.02);
+  --bs-link-color: #8fb8f0;
+  --bs-link-hover-color: #c4d8f5;
+
+  accent-color: var(--af-red-tint);
   scrollbar-color: var(--af-scrollbar-thumb) var(--af-scrollbar-track);
 }
 
-/* Standard thin scrollbars with clean legacy WebKit fallback only where unsupported */
+/* ============================================================================
+ * Base Document & Typography
+ * ============================================================================ */
+html,
+body {
+  background-color: var(--af-surface-canvas);
+  color: var(--af-text);
+  font-family: var(--af-font-ui);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+table,
+time,
+.af-num,
+.af-mono,
+.card-metric,
+.st-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.af-mono,
+code,
+pre,
+kbd,
+samp {
+  font-family: var(--af-font-mono);
+}
+
+:focus-visible {
+  outline: 2px solid var(--af-focus-ring);
+  outline-offset: 2px;
+}
+
+/* ============================================================================
+ * Thin Scrollbars
+ * ============================================================================ */
 html,
 .modal-body,
 .table-responsive,
@@ -95,49 +262,614 @@ html,
   }
 }
 
-/* Consistent dark-theme checkboxes, switches, pills, and custom inputs */
+/* ============================================================================
+ * Standardized Cards, Active Target Banner & Section Headers
+ * ============================================================================ */
+.card {
+  background-color: var(--af-surface-panel) !important;
+  border: 1px solid var(--af-border-hairline);
+  border-radius: var(--af-radius-lg);
+  color: var(--af-text);
+  transition: border-color 150ms ease-out;
+}
+
+.card:hover {
+  border-color: var(--af-border-subtle);
+}
+
+/* Quiet legacy Bootstrap red card outlines into subtle hairlines */
+.card.border-danger {
+  border-color: var(--af-border-subtle) !important;
+}
+
+.card-title {
+  color: var(--af-text);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+/* Keep card titles crisp white even on untouched legacy cards */
+.card-title.text-danger,
+.modal-title.text-danger {
+  color: var(--af-text) !important;
+}
+
+.af-tool-card {
+  background-color: var(--af-surface-panel) !important;
+  border: 1px solid var(--af-border-hairline);
+  border-radius: var(--af-radius-lg);
+  transition: border-color 150ms ease-out, box-shadow 150ms ease-out;
+}
+
+.af-tool-card:hover {
+  border-color: var(--af-border-subtle);
+}
+
+.af-tool-card.af-card-running,
+.card.af-card-running {
+  box-shadow: inset 3px 0 0 var(--af-running-rail);
+  border-color: rgba(255, 92, 92, 0.34);
+}
+
+/* Tactical Ars0n Active Scope Target Banner */
+.af-scope-card {
+  background-color: var(--af-target-card-bg) !important;
+  border: 1px solid var(--af-target-card-border) !important;
+  border-radius: var(--af-radius-lg);
+}
+
+.af-scope-card:hover {
+  border-color: rgba(255, 92, 92, 0.5) !important;
+}
+
+/* Section Headers with Tactical Monospace Index Chips (01..09) */
+.af-section-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--af-text);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.af-section-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--af-font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: var(--af-radius-xs);
+  background-color: var(--af-surface-raised);
+  border: 1px solid var(--af-border-hairline);
+  color: var(--af-text-secondary);
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+}
+
+/* ============================================================================
+ * Centered Card Metrics & Evenly Distributed Action Rows
+ * ============================================================================ */
+.af-metric-well {
+  background-color: var(--af-surface-canvas);
+  border: 1px solid var(--af-border-hairline);
+  border-radius: var(--af-radius-md);
+  padding: 10px 12px;
+}
+
+.af-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  gap: 10px;
+  background-color: var(--af-surface-canvas);
+  border: 1px solid var(--af-border-hairline);
+  border-radius: var(--af-radius-md);
+  padding: 10px 12px;
+}
+
+.af-metric-cell,
+.card-metric {
+  text-align: center;
+}
+
+.af-metric-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.af-metric-val {
+  font-family: var(--af-font-mono);
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--af-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.af-metric-val.is-zero {
+  color: var(--af-text-tertiary);
+}
+
+.af-metric-val.is-critical {
+  color: var(--af-sev-critical);
+}
+
+.af-metric-val.is-success {
+  color: var(--af-success-text);
+}
+
+.af-metric-val.is-warning {
+  color: var(--af-warning-text);
+}
+
+.af-metric-label {
+  font-size: 0.75rem;
+  color: var(--af-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* Evenly distributed button bar across all card widths */
+.af-card-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  align-items: stretch;
+  width: 100%;
+}
+
+.af-card-actions > .btn,
+.af-card-actions > button {
+  flex: 1 1 0 !important;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+@media (max-width: 576px) {
+  .af-card-actions {
+    flex-wrap: wrap;
+  }
+}
+
+/* ============================================================================
+ * Standardized Button Hierarchy (Quiet Secondary + Tactical Scan + Toned Cancel)
+ * ============================================================================ */
+.btn {
+  font-family: var(--af-font-ui);
+  font-weight: 500;
+  border-radius: var(--af-radius-md);
+  transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
+}
+
+.btn-sm {
+  border-radius: var(--af-radius-sm);
+  font-size: 0.82rem;
+}
+
+/* Neutral near-white primary CTA (modal submit / save / primary actions) */
+.af-btn-primary,
+.btn.af-btn-primary {
+  background-color: var(--af-primary-bg);
+  border-color: transparent;
+  color: var(--af-primary-fg);
+  font-weight: 600;
+}
+
+.af-btn-primary:hover,
+.btn.af-btn-primary:hover,
+.af-btn-primary:focus-visible,
+.btn.af-btn-primary:focus-visible {
+  background-color: var(--af-primary-bg-hover);
+  border-color: transparent;
+  color: var(--af-primary-fg);
+}
+
+.af-btn-primary:disabled,
+.btn.af-btn-primary:disabled {
+  background-color: var(--af-surface-raised);
+  border-color: var(--af-border-subtle);
+  color: var(--af-text-tertiary);
+  opacity: 0.85;
+}
+
+/* Tactical Ars0n Card Scan CTA (anchored far right on workflow cards) */
+.af-btn-scan,
+.btn.af-btn-scan {
+  background-color: var(--af-scan-bg);
+  border-color: var(--af-scan-border);
+  color: var(--af-scan-fg);
+  font-weight: 600;
+}
+
+.af-btn-scan:hover,
+.btn.af-btn-scan:hover,
+.af-btn-scan:focus-visible,
+.btn.af-btn-scan:focus-visible {
+  background-color: var(--af-scan-bg-hover);
+  border-color: var(--af-red-tint);
+  color: #ffffff;
+}
+
+.af-btn-scan:disabled,
+.btn.af-btn-scan:disabled {
+  background-color: var(--af-surface-raised);
+  border-color: var(--af-border-subtle);
+  color: var(--af-text-tertiary);
+  opacity: 0.85;
+}
+
+/* Toned-down crimson Cancel CTA for running scans (replaces harsh solid red) */
+.af-btn-cancel-scan,
+.btn.af-btn-cancel-scan,
+.btn-danger {
+  background-color: var(--af-cancel-bg);
+  border-color: var(--af-cancel-border);
+  color: var(--af-cancel-fg);
+  font-weight: 600;
+}
+
+.af-btn-cancel-scan:hover,
+.btn.af-btn-cancel-scan:hover,
+.btn-danger:hover,
+.btn-danger:focus-visible {
+  background-color: var(--af-cancel-bg-hover);
+  border-color: var(--af-danger-icon);
+  color: #ffffff;
+}
+
+.btn-danger:disabled,
+.af-btn-cancel-scan:disabled {
+  background-color: var(--af-surface-raised);
+  border-color: var(--af-border-subtle);
+  color: var(--af-text-tertiary);
+  opacity: 0.8;
+}
+
+/* Final irreversible destructive confirm (ConfirmModal delete confirm only) */
+.af-btn-danger-solid,
+.btn.af-btn-danger-solid {
+  background-color: var(--af-danger-solid-bg);
+  border-color: rgba(255, 92, 92, 0.35);
+  color: var(--af-danger-solid-fg);
+  font-weight: 600;
+}
+
+.af-btn-danger-solid:hover,
+.btn.af-btn-danger-solid:hover {
+  background-color: var(--af-danger-solid-hover);
+  border-color: var(--af-red-tint);
+  color: #ffffff;
+}
+
+/* Unified Quiet Secondary (upgrades all legacy outline-danger / secondary buttons) */
+.af-btn-secondary,
+.btn-outline-danger,
+.btn-secondary,
+.btn-outline-secondary,
+.btn-outline-light {
+  background-color: var(--af-surface-raised);
+  border-color: var(--af-border-control);
+  color: var(--af-text);
+}
+
+.af-btn-secondary:hover,
+.af-btn-secondary:focus-visible,
+.btn-outline-danger:hover,
+.btn-outline-danger:focus-visible,
+.btn-secondary:hover,
+.btn-secondary:focus-visible,
+.btn-outline-secondary:hover,
+.btn-outline-secondary:focus-visible,
+.btn-outline-light:hover,
+.btn-outline-light:focus-visible {
+  background-color: var(--af-surface-overlay);
+  border-color: var(--af-text-secondary);
+  color: #ffffff;
+}
+
+.btn-outline-danger:active,
+.btn-outline-danger.active,
+.btn-secondary:active,
+.btn-outline-secondary:active {
+  background-color: #3e3e3e !important;
+  border-color: var(--af-text) !important;
+  color: #ffffff !important;
+}
+
+.af-btn-secondary:disabled,
+.btn-outline-danger:disabled,
+.btn-secondary:disabled,
+.btn-outline-secondary:disabled {
+  background-color: var(--af-surface-raised);
+  border-color: var(--af-border-subtle);
+  color: var(--af-text-tertiary);
+  opacity: 0.65;
+}
+
+/* Ghost Button (toolbar icons, reset, clear filters, row actions) */
+.af-btn-ghost,
+.btn.af-btn-ghost {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--af-text-secondary);
+}
+
+.af-btn-ghost:hover,
+.btn.af-btn-ghost:hover {
+  background-color: var(--af-surface-raised);
+  border-color: transparent;
+  color: var(--af-text);
+}
+
+.af-btn-icon {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: var(--af-radius-md);
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--af-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+
+.af-btn-icon:hover {
+  background-color: var(--af-surface-raised);
+  color: var(--af-text);
+}
+
+.af-btn-icon.is-active {
+  color: var(--af-red-tint);
+  background-color: rgba(255, 92, 92, 0.12);
+}
+
+/* ============================================================================
+ * Semantic Status Pills, Severity Badges, Status Codes & Tags
+ * ============================================================================ */
+.af-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: var(--af-radius-pill);
+  background-color: var(--af-surface-raised);
+  border: 1px solid var(--af-border-hairline);
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--af-text);
+  white-space: nowrap;
+  line-height: 1.3;
+}
+
+.af-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background-color: var(--af-text-tertiary);
+  flex: none;
+}
+
+.af-pill.is-success .af-pill-dot { background-color: var(--af-success-icon); }
+.af-pill.is-running .af-pill-dot { background-color: var(--af-info-icon); }
+.af-pill.is-warning .af-pill-dot { background-color: var(--af-warning-icon); }
+.af-pill.is-danger .af-pill-dot { background-color: var(--af-danger-icon); }
+.af-pill.is-muted { color: var(--af-text-secondary); }
+
+.af-sev {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--af-radius-sm);
+  background-color: var(--af-surface-canvas);
+  border: 1px solid currentColor;
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.af-sev.critical { color: var(--af-sev-critical); }
+.af-sev.high { color: var(--af-sev-high); }
+.af-sev.medium { color: var(--af-sev-medium); }
+.af-sev.low { color: var(--af-sev-low); }
+.af-sev.info { color: var(--af-sev-info); }
+
+.af-status-code {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: var(--af-radius-xs);
+  font-family: var(--af-font-mono);
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.af-status-code.s2 { background-color: var(--af-success-bg); color: var(--af-success-text); }
+.af-status-code.s3 { background-color: var(--af-info-bg); color: var(--af-info-text); }
+.af-status-code.s4 { background-color: var(--af-warning-bg); color: var(--af-warning-text); }
+.af-status-code.s5 { background-color: var(--af-danger-bg); color: var(--af-danger-text); }
+
+.af-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--af-radius-sm);
+  background-color: var(--af-surface-raised);
+  border: 1px solid var(--af-border-hairline);
+  font-size: 0.74rem;
+  color: var(--af-text-secondary);
+  white-space: nowrap;
+}
+
+/* Quiet semantic alerts */
+.alert-danger {
+  background-color: var(--af-danger-bg);
+  border-color: rgba(255, 92, 92, 0.35);
+  color: var(--af-danger-text);
+}
+
+.alert-warning {
+  background-color: var(--af-warning-bg);
+  border-color: rgba(240, 181, 74, 0.35);
+  color: var(--af-warning-text);
+}
+
+.alert-success {
+  background-color: var(--af-success-bg);
+  border-color: rgba(92, 201, 143, 0.35);
+  color: var(--af-success-text);
+}
+
+.alert-info {
+  background-color: var(--af-info-bg);
+  border-color: rgba(143, 184, 240, 0.35);
+  color: var(--af-info-text);
+}
+
+/* ============================================================================
+ * Form Controls & Overlay Border Step-Up (WCAG AA)
+ * ============================================================================ */
+.form-control,
+.form-select,
+.custom-input {
+  background-color: var(--af-surface-canvas);
+  border: 1px solid var(--af-border-control);
+  color: var(--af-text);
+  border-radius: var(--af-radius-md);
+}
+
+.form-control:focus,
+.form-select:focus,
+.custom-input:focus {
+  background-color: var(--af-surface-canvas);
+  color: var(--af-text);
+  border-color: var(--af-focus-ring);
+  box-shadow: 0 0 0 0.15rem rgba(242, 242, 242, 0.18);
+}
+
+.form-control::placeholder,
+.custom-input::placeholder {
+  color: var(--af-text-tertiary);
+  opacity: 1;
+}
+
+.input-group-text {
+  background-color: var(--af-surface-raised);
+  border-color: var(--af-border-control);
+  color: var(--af-text-secondary);
+}
+
+/* WCAG AA overlay step-up inside modals (#707070 -> #a6a6a6 on #272727/#363636) */
+.modal-content .form-control,
+.modal-content .form-select,
+.modal-content .custom-input {
+  border-color: var(--af-border-overlay-control);
+}
+
+.modal-content .input-group-text {
+  border-color: var(--af-border-overlay-control);
+}
+
+.form-check-input {
+  background-color: var(--af-surface-canvas);
+  border-color: var(--af-border-overlay-control);
+}
+
 .form-check-input:checked,
 .form-switch .form-check-input:checked {
-  background-color: var(--af-accent);
-  border-color: var(--af-accent);
+  background-color: var(--af-red-tint);
+  border-color: var(--af-red-tint);
 }
 
 .form-check-input:focus,
 .form-switch .form-check-input:focus {
-  border-color: var(--af-accent);
-  box-shadow: 0 0 0 0.25rem var(--af-accent-ring);
+  border-color: var(--af-focus-ring);
+  box-shadow: 0 0 0 0.2rem rgba(242, 242, 242, 0.2);
 }
 
-.custom-input {
-  background-color: var(--af-bg-input);
-  border: 1px solid var(--af-border-input);
-  color: var(--af-text-primary);
+/* ============================================================================
+ * Standardized Modals (Archetypes 1-8 Chrome)
+ * ============================================================================ */
+.modal-backdrop.show {
+  opacity: 0.68;
 }
 
-.custom-input:focus {
-  background-color: var(--af-bg-input);
-  color: var(--af-text-primary);
-  border-color: var(--af-accent);
-  box-shadow: 0 0 0 0.2rem var(--af-accent-ring);
+.modal-content {
+  background-color: var(--af-surface-panel) !important;
+  border: 1px solid var(--af-border-subtle);
+  border-radius: var(--af-radius-lg);
+  box-shadow: var(--af-shadow-overlay);
+  color: var(--af-text);
 }
 
-.custom-input::placeholder {
-  color: var(--af-text-subtle);
+.modal-header {
+  background-color: var(--af-surface-overlay) !important;
+  border-bottom: 1px solid var(--af-border-hairline) !important;
+  padding: 14px 20px;
+  gap: 12px;
+  border-top-left-radius: calc(var(--af-radius-lg) - 1px);
+  border-top-right-radius: calc(var(--af-radius-lg) - 1px);
 }
 
-/* Scoped nav-pills styling for SettingsModal & ToolsModal */
-.af-settings-pills .nav-link.active {
-  background-color: var(--af-accent);
-  color: #fff;
+.modal-header .modal-title {
+  font-size: 1.05rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--af-text);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
-.af-settings-pills .nav-link:not(.active) {
-  color: var(--af-accent);
+.modal-header .btn-close {
+  border-radius: var(--af-radius-pill);
+  padding: 0.55rem;
+  opacity: 0.72;
+  transition: background-color 150ms ease-out, opacity 150ms ease-out;
 }
 
-.af-settings-pills .nav-link:hover:not(.active) {
-  color: var(--af-accent);
-  background-color: var(--af-accent-row-hover);
+.modal-header .btn-close:hover {
+  background-color: var(--af-surface-raised);
+  opacity: 1;
+}
+
+.modal-body {
+  background-color: var(--af-surface-panel) !important;
+  color: var(--af-text);
+  overscroll-behavior: contain;
+  padding: 18px 20px;
+}
+
+.modal-footer {
+  background-color: var(--af-surface-panel) !important;
+  border-top: 1px solid var(--af-border-hairline) !important;
+  padding: 12px 20px;
+  gap: 8px;
+  border-bottom-left-radius: calc(var(--af-radius-lg) - 1px);
+  border-bottom-right-radius: calc(var(--af-radius-lg) - 1px);
+}
+
+.af-modal-subtitle {
+  font-size: 0.8rem;
+  color: var(--af-text-secondary);
+  font-weight: 400;
 }
 
 /* Modal sizing utilities (use via dialogClassName="modal-90w") */
@@ -158,6 +890,14 @@ html,
 .af-fullscreen-modal .modal-content {
   height: 100vh;
   border-radius: 0;
+  border: 0;
+}
+
+.modal-dialog.modal-fullscreen .modal-header,
+.af-fullscreen-modal .modal-header,
+.modal-dialog.modal-fullscreen .modal-footer,
+.af-fullscreen-modal .modal-footer {
+  border-radius: 0;
 }
 
 .modal-dialog.modal-fullscreen .modal-body,
@@ -166,16 +906,207 @@ html,
   flex: 1;
 }
 
-/* Scoped tabs for fullscreen attack surface modals */
+/* ============================================================================
+ * FilterBar & Bulk Selection Bar
+ * ============================================================================ */
+.af-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background-color: var(--af-surface-canvas);
+  border: 1px solid var(--af-border-hairline);
+  border-radius: var(--af-radius-md);
+  margin-bottom: 12px;
+}
+
+.af-filter-search {
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+
+.af-filter-count {
+  font-family: var(--af-font-mono);
+  font-size: 0.78rem;
+  color: var(--af-text-secondary);
+  white-space: nowrap;
+  padding: 3px 9px;
+  border-radius: var(--af-radius-pill);
+  background-color: var(--af-surface-raised);
+  border: 1px solid var(--af-border-hairline);
+}
+
+.af-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.af-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--af-radius-pill);
+  background-color: var(--af-surface-raised);
+  border: 1px solid var(--af-border-hairline);
+  color: var(--af-text-secondary);
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 150ms ease-out, color 150ms ease-out, border-color 150ms ease-out;
+}
+
+.af-chip:hover {
+  background-color: var(--af-surface-overlay);
+  color: var(--af-text);
+}
+
+.af-chip[aria-pressed="true"],
+.af-chip.is-active {
+  background-color: var(--af-surface-overlay);
+  border-color: var(--af-border-overlay-control);
+  color: #ffffff;
+}
+
+.af-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border-radius: var(--af-radius-md);
+  background-color: var(--af-red-panel);
+  border: 1px solid var(--af-target-card-border);
+  font-size: 0.84rem;
+}
+
+/* ============================================================================
+ * Standardized Data Tables & Accessible Sortable Headers
+ * ============================================================================ */
+.af-table-wrap {
+  border: 1px solid var(--af-border-hairline);
+  border-radius: var(--af-radius-md);
+  background-color: var(--af-surface-canvas);
+  overflow: auto;
+}
+
+.table {
+  --bs-table-bg: transparent;
+  --bs-table-color: var(--af-text);
+  --bs-table-border-color: var(--af-border-hairline);
+  --bs-table-hover-bg: rgba(255, 255, 255, 0.04);
+  margin-bottom: 0;
+  font-size: 0.85rem;
+}
+
+.table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background-color: var(--af-surface-raised);
+  color: var(--af-text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--af-border-subtle);
+  padding: 0.6rem 0.75rem;
+  white-space: nowrap;
+}
+
+.table tbody td {
+  padding: 0.55rem 0.75rem;
+  border-bottom: 1px solid var(--af-border-hairline);
+  vertical-align: middle;
+}
+
+.af-sort-btn {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  color: inherit;
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+
+.af-sort-btn:hover {
+  color: var(--af-text);
+}
+
+.af-sort-btn[data-active="true"] {
+  color: var(--af-text);
+}
+
+.af-sort-icon {
+  font-size: 0.75rem;
+  opacity: 0.55;
+}
+
+.af-sort-btn[data-active="true"] .af-sort-icon {
+  opacity: 1;
+  color: var(--af-red-tint);
+}
+
+/* ============================================================================
+ * Navigation Pills, Tabs & Scoped Settings Nav (2px #ff5c5c active rail)
+ * ============================================================================ */
+.af-settings-pills .nav-link {
+  border-radius: var(--af-radius-sm);
+  color: var(--af-text-secondary);
+  font-weight: 500;
+  padding: 0.5rem 0.75rem;
+  transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+
+.af-settings-pills .nav-link:hover:not(.active) {
+  color: var(--af-text);
+  background-color: var(--af-surface-raised);
+}
+
+.af-settings-pills .nav-link.active {
+  background-color: var(--af-surface-raised);
+  color: var(--af-text);
+  box-shadow: inset 2px 0 0 var(--af-red-tint);
+}
+
+/* Scoped tabs for fullscreen & modal workbenches */
+.af-fullscreen-tabs.nav-tabs,
+.modal-body .nav-tabs {
+  border-bottom: 1px solid var(--af-border-hairline);
+}
+
 .af-fullscreen-tabs.nav-tabs {
   display: flex;
   width: 100%;
-  border-bottom: 1px solid var(--af-border-input);
 }
 
 .af-fullscreen-tabs.nav-tabs .nav-item {
   flex: 1;
   text-align: center;
+}
+
+.af-fullscreen-tabs.nav-tabs .nav-link,
+.modal-body .nav-tabs .nav-link {
+  color: var(--af-text-secondary);
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  font-weight: 500;
+  transition: color 150ms ease-out, border-color 150ms ease-out;
 }
 
 .af-fullscreen-tabs.nav-tabs .nav-link {
@@ -184,29 +1115,26 @@ html,
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--af-text-muted);
-  border: none;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  transition: color 0.15s ease, border-color 0.15s ease;
 }
 
-.af-fullscreen-tabs.nav-tabs .nav-link:hover {
-  color: var(--af-text-primary);
-  border-bottom-color: var(--af-text-subtle);
+.af-fullscreen-tabs.nav-tabs .nav-link:hover,
+.modal-body .nav-tabs .nav-link:hover {
+  color: var(--af-text);
+  border-bottom-color: var(--af-border-subtle);
 }
 
-.af-fullscreen-tabs.nav-tabs .nav-link.active {
-  color: var(--af-accent);
-  border-bottom-color: var(--af-accent);
+.af-fullscreen-tabs.nav-tabs .nav-link.active,
+.modal-body .nav-tabs .nav-link.active {
+  color: var(--af-text);
+  border-bottom-color: var(--af-red-tint);
   background: transparent;
 }
 
-/* Scoped styles for ManualCrawlResultsModal (never clobbers global accordions) */
+/* Scoped styles for ManualCrawlResultsModal */
 .mc-results-modal .accordion-button,
 .mc-results-modal .accordion-button:not(.collapsed) {
-  background-color: var(--af-bg-input);
-  color: var(--af-text-primary);
+  background-color: var(--af-surface-raised);
+  color: var(--af-text);
 }
 
 .mc-results-modal .accordion-button:focus {
@@ -215,49 +1143,51 @@ html,
 
 .mc-results-modal .list-group-item-action:hover,
 .mc-results-modal .list-group-item-action:focus {
-  background-color: #3a3a3a;
+  background-color: var(--af-surface-overlay);
 }
 
 .mc-results-modal .nav-tabs {
-  border-bottom: 1px solid var(--af-border-input);
+  border-bottom: 1px solid var(--af-border-hairline);
 }
 
 .mc-results-modal .nav-tabs .nav-link {
-  color: var(--af-text-muted);
+  color: var(--af-text-secondary);
   background-color: transparent;
   border: none;
 }
 
 .mc-results-modal .nav-tabs .nav-link:hover {
-  color: var(--af-text-primary);
+  color: var(--af-text);
 }
 
 .mc-results-modal .nav-tabs .nav-link.active {
-  color: var(--af-accent);
+  color: var(--af-text);
   background-color: transparent;
-  border-bottom: 2px solid var(--af-accent);
+  border-bottom: 2px solid var(--af-red-tint);
 }
 
-/* Table row hover, selection, and animations */
+/* ============================================================================
+ * Table Row States & Active Scope Target Picker
+ * ============================================================================ */
 .af-row-selected,
 .table > tbody > tr.af-row-selected > * {
-  background-color: #2a1a1a;
+  background-color: var(--af-red-panel);
 }
 
 .srp-version-row:hover,
 .srp-hop-row:hover,
 .rfb-row:hover,
 .rfl-flow-row:hover {
-  background-color: var(--af-bg-hover);
+  background-color: var(--af-surface-raised);
 }
 
 .srp-version-row .btn-link:hover {
-  color: var(--af-accent);
+  color: var(--af-red-tint);
 }
 
 .sortable-header:hover {
-  background-color: rgba(220, 53, 69, 0.2);
-  transition: background-color 0.15s ease-in-out;
+  background-color: rgba(255, 255, 255, 0.06);
+  transition: background-color 150ms ease-out;
 }
 
 .af-attack-surface-table tbody tr {
@@ -271,7 +1201,7 @@ html,
 @keyframes afSlideIn {
   from {
     opacity: 0;
-    transform: translateY(-10px);
+    transform: translateY(-8px);
   }
   to {
     opacity: 1;
@@ -283,7 +1213,6 @@ html,
   animation: afSlideIn 0.25s ease;
 }
 
-/* Active Scope Target Picker table & segmented controls */
 .st-table {
   width: 100%;
   border-collapse: separate;
@@ -294,14 +1223,14 @@ html,
   position: sticky;
   top: 0;
   z-index: 2;
-  background: var(--af-bg-surface);
-  border-bottom: 1px solid var(--af-border-default);
+  background: var(--af-surface-raised);
+  border-bottom: 1px solid var(--af-border-subtle);
   padding: 0.6rem 0.75rem;
   font-size: var(--af-text-xs);
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  font-weight: 600;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--af-text-muted);
+  color: var(--af-text-secondary);
   white-space: nowrap;
   user-select: none;
 }
@@ -311,34 +1240,35 @@ html,
 }
 
 .st-table th.sortable:hover {
-  color: var(--af-text-primary);
+  color: var(--af-text);
 }
 
 .st-table td {
   padding: 0.6rem 0.75rem;
-  border-bottom: 1px solid var(--af-border-subtle);
+  border-bottom: 1px solid var(--af-border-hairline);
   vertical-align: middle;
 }
 
 .st-row {
   cursor: pointer;
-  transition: background-color 0.12s ease;
+  transition: background-color 120ms ease;
 }
 
 .st-row:hover {
-  background-color: var(--af-accent-row-hover);
+  background-color: rgba(255, 255, 255, 0.04);
 }
 
 .st-row.st-active {
-  background-color: var(--af-accent-subtle);
+  background-color: var(--af-red-panel);
 }
 
 .st-row.st-active td:first-child {
-  box-shadow: inset 3px 0 0 var(--af-accent);
+  box-shadow: inset 3px 0 0 var(--af-red-tint);
 }
 
 .st-num {
   text-align: right;
+  font-family: var(--af-font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -346,8 +1276,9 @@ html,
   display: flex;
   gap: 0.35rem;
   padding: 0.3rem;
-  background: rgba(255, 255, 255, 0.04);
-  border-radius: 0.6rem;
+  background: var(--af-surface-canvas);
+  border: 1px solid var(--af-border-hairline);
+  border-radius: var(--af-radius-md);
 }
 
 .st-seg button {
@@ -358,54 +1289,59 @@ html,
   gap: 0.45rem;
   padding: 0.5rem;
   border: 0;
-  border-radius: 0.45rem;
+  border-radius: var(--af-radius-sm);
   background: transparent;
-  color: var(--af-text-muted);
+  color: var(--af-text-secondary);
   font-size: var(--af-text-sm);
-  font-weight: 600;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  font-weight: 500;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 .st-seg button:hover {
-  color: var(--af-text-primary);
-  background: rgba(255, 255, 255, 0.06);
+  color: var(--af-text);
+  background: var(--af-surface-raised);
 }
 
 .st-seg button.active {
-  background: var(--af-accent);
-  color: #fff;
+  background: var(--af-surface-raised);
+  color: var(--af-text);
+  box-shadow: inset 0 -2px 0 var(--af-red-tint);
 }
 
 .st-seg .st-seg-count {
   font-size: var(--af-text-xs);
-  padding: 0.05rem 0.4rem;
-  border-radius: 0.6rem;
-  background: rgba(0, 0, 0, 0.25);
+  font-family: var(--af-font-mono);
+  padding: 0.05rem 0.45rem;
+  border-radius: var(--af-radius-pill);
+  background: var(--af-surface-canvas);
+  color: var(--af-text-secondary);
   font-variant-numeric: tabular-nums;
 }
 
 .st-pill {
   font-size: var(--af-text-xs);
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  padding: 0.1rem 0.4rem;
-  border-radius: var(--af-radius-sm);
-  background: var(--af-accent);
-  color: #fff;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 0.15rem 0.5rem;
+  border-radius: var(--af-radius-pill);
+  background: var(--af-danger-bg);
+  border: 1px solid rgba(255, 92, 92, 0.38);
+  color: var(--af-danger-text);
 }
 
-/* Status pulsing text (Auto-Scan active step) */
+/* ============================================================================
+ * Status Pulsing Text & Global Stacked Toast Region
+ * ============================================================================ */
 @keyframes afFlash {
   0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
+  50% { opacity: 0.55; }
 }
 
 .flashing-text {
-  animation: afFlash 1s linear infinite;
-  font-weight: bold;
+  animation: afFlash 1.2s ease-in-out infinite;
+  font-weight: 600;
 }
 
-/* Global Stacked Toast Region (top-right, accessible, responsive down to 320px) */
 .af-toast-region {
   position: fixed;
   top: 1rem;
@@ -425,10 +1361,10 @@ html,
   gap: 0.65rem;
   padding: 0.75rem 0.9rem;
   border-radius: var(--af-radius-md);
-  border: 1px solid var(--af-border-default);
-  background-color: var(--af-bg-elevated);
-  color: var(--af-text-primary);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--af-border-subtle);
+  background-color: var(--af-surface-overlay);
+  color: var(--af-text);
+  box-shadow: var(--af-shadow-overlay);
   font-size: var(--af-text-sm);
   line-height: 1.4;
   word-break: break-word;
@@ -436,21 +1372,22 @@ html,
 }
 
 .af-toast-card.af-toast-danger {
-  background-color: var(--af-accent);
-  border-color: #f17a85;
-  color: #111111;
+  background-color: var(--af-danger-bg);
+  border-color: rgba(255, 92, 92, 0.45);
+  border-left: 3px solid var(--af-danger-icon);
+  color: var(--af-danger-text);
 }
 
 .af-toast-card.af-toast-success {
-  border-left: 4px solid var(--af-success);
+  border-left: 3px solid var(--af-success-icon);
 }
 
 .af-toast-card.af-toast-warning {
-  border-left: 4px solid var(--af-warning);
+  border-left: 3px solid var(--af-warning-icon);
 }
 
 .af-toast-card.af-toast-info {
-  border-left: 4px solid var(--af-info);
+  border-left: 3px solid var(--af-info-icon);
 }
 
 .af-toast-close {
@@ -471,25 +1408,13 @@ html,
   opacity: 1;
   outline: 2px solid currentColor;
   outline-offset: 2px;
-  border-radius: 2px;
+  border-radius: var(--af-radius-xs);
 }
 
-/* Focus visibility for keyboard users across icon buttons */
 .af-header-icon-btn:focus-visible {
-  outline: 2px solid var(--af-accent);
+  outline: 2px solid var(--af-focus-ring);
   outline-offset: 2px;
   border-radius: var(--af-radius-sm);
-}
-
-/* Tool Card unified surface */
-.af-tool-card {
-  background-color: var(--af-bg-surface);
-  border: 1px solid var(--af-border-subtle);
-  transition: border-color 0.15s ease;
-}
-
-.af-tool-card:hover {
-  border-color: var(--af-border-default);
 }
 
 @media (prefers-reduced-motion: reduce) {

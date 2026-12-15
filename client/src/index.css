@@ -1,11 +1,7 @@
-:root {
-  --bs-font-sans-serif: 'Quantico', monospace; 
-  --bs-body-font-family: var(--bs-font-sans-serif);
-}
-
-body {
-  font-family: var(--bs-body-font-family) !important;
-}
+/* ============================================================================
+ * Ars0n Framework v2 - Component & Workspace Styles
+ * Built on the Tactical Ars0n / app-skeleton tokens defined in styles/tokens.css
+ * ============================================================================ */
 
 .btn.flex-fill {
   flex: 1 1 0 !important;
@@ -16,14 +12,15 @@ body {
   min-width: 0;
 }
 
+/* Quiet scan spinner (neutral light arc on dark surface) */
 .spinner {
-  width: 20px;
-  height: 20px;
-  border: 2px solid rgba(255, 0, 0, 0.3);
+  width: 16px;
+  height: 16px;
+  border: 2px solid rgba(242, 242, 242, 0.24);
   border-radius: 50%;
-  border-top-color: #ff0000;
+  border-top-color: var(--af-text);
   display: inline-block;
-  animation: spin 1s linear infinite;
+  animation: spin 0.9s linear infinite;
 }
 
 @keyframes spin {
@@ -33,99 +30,94 @@ body {
 }
 
 .btn-content {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
 }
 
-.btn, .card, .modal, .form-control {
-  font-family: 'Quantico', sans-serif !important;
+/* Help Me Learn & General Accordions (flat surface, quiet hairline) */
+.accordion {
+  --bs-accordion-bg: var(--af-surface-panel);
+  --bs-accordion-color: var(--af-text-secondary);
+  --bs-accordion-border-color: var(--af-border-hairline);
+  --bs-accordion-border-radius: var(--af-radius-md);
+  --bs-accordion-btn-bg: var(--af-surface-panel);
+  --bs-accordion-btn-color: var(--af-text-secondary);
+  --bs-accordion-active-bg: var(--af-surface-raised);
+  --bs-accordion-active-color: var(--af-text);
+  --bs-accordion-btn-focus-box-shadow: 0 0 0 0.15rem rgba(242, 242, 242, 0.18);
 }
 
-.custom-input:focus {
-  border-color: red !important;
-  box-shadow: 0 0 0 0.25rem rgba(255, 0, 0, 0.25) !important;
+.accordion-button {
+  font-size: 0.85rem;
+  font-weight: 500;
+  padding: 0.6rem 0.95rem;
 }
 
-body {
-  background-color: #202020; 
-}
-
-.modal-header .btn-close {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-}
-
-.accordion-button:focus {
-  box-shadow: 0 0 0 0.15rem rgba(255, 0, 0, 0.3); 
+.accordion-button:hover {
+  color: var(--af-text);
 }
 
 .accordion-button:not(.collapsed) {
-  background-color: #232323; 
-  color: #d10000;
-  box-shadow: 0 0 0 0.15rem rgba(255, 0, 0, 0.3); 
+  background-color: var(--af-surface-raised);
+  color: var(--af-text);
+  box-shadow: inset 0 -1px 0 var(--af-border-hairline);
 }
 
+.accordion-button:focus,
 .accordion-button:focus:not(.collapsed) {
-  box-shadow: 0 0 0 0.2rem rgba(255, 0, 0, 0.5); 
+  box-shadow: 0 0 0 0.15rem rgba(242, 242, 242, 0.2);
 }
 
 .blinking {
-  animation: blinker 2s linear infinite;
+  animation: blinker 2s ease-in-out infinite;
 }
 
 @keyframes blinker {
   50% {
-    opacity: 0;
+    opacity: 0.35;
   }
 }
 
+/* Clean custom checkboxes (replaces legacy neon-red glowing checkboxes) */
 .custom-checkbox .form-check-input {
-  appearance: none; /* Remove default styling */
-  width: 20px;
-  height: 20px;
-  border: 2px solid red;
-  border-radius: 5px;
-  background-color: transparent;
-  transition: all 0.3s ease;
-  outline: none;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--af-border-overlay-control);
+  border-radius: var(--af-radius-xs);
+  background-color: var(--af-surface-canvas);
+  transition: background-color 150ms ease-out, border-color 150ms ease-out;
   cursor: pointer;
-  box-shadow: 0 0 10px rgba(255, 0, 0, 0.5);
 }
 
 .custom-checkbox .form-check-input:checked {
-  background-color: red;
-  border-color: red;
-  box-shadow: 0 0 20px rgba(255, 0, 0, 0.8), 0 0 10px rgba(255, 255, 255, 0.5);
+  background-color: var(--af-red-tint);
+  border-color: var(--af-red-tint);
 }
 
 .custom-checkbox .form-check-input:hover {
-  box-shadow: 0 0 15px rgba(255, 0, 0, 0.7);
+  border-color: var(--af-text);
 }
 
 .custom-checkbox .form-check-label {
-  margin-left: 10px;
-  font-size: 16px;
-  color: red;
-  text-shadow: 0 0 5px rgba(255, 0, 0, 0.7);
-  transition: color 0.3s ease;
+  margin-left: 8px;
+  font-size: 0.9rem;
+  color: var(--af-text-secondary);
+  transition: color 150ms ease-out;
 }
 
 .custom-checkbox .form-check-input:checked + .form-check-label {
-  color: #fff;
-  text-shadow: 0 0 10px rgba(255, 255, 255, 0.8);
+  color: var(--af-text);
 }
 
 .copy-button:hover {
-  opacity: 0.7;
+  opacity: 0.78;
 }
 
 .scan-id-container {
-  display: flex;
-  align-items: center;
   display: inline;
+  align-items: center;
 }
 
 .copy-button {
@@ -134,40 +126,38 @@ body {
   margin-left: 4px;
 }
 
-/* Toast Styling */
+/* Legacy Toast Styling aligned to Tactical Ars0n tokens */
 .toast-container {
   transition: all 0.3s ease-in-out;
 }
 
 .custom-toast {
-  background: rgba(33, 33, 33, 0.95) !important;
-  border: 1px solid rgba(255, 0, 0, 0.2) !important;
-  border-radius: 8px !important;
-  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3) !important;
-  backdrop-filter: blur(10px);
-  animation: toastSlideUp 0.3s ease-out forwards;
+  background: var(--af-surface-overlay) !important;
+  border: 1px solid var(--af-border-subtle) !important;
+  border-radius: var(--af-radius-md) !important;
+  box-shadow: var(--af-shadow-overlay) !important;
+  animation: toastSlideUp 0.25s ease-out forwards;
 }
 
 .custom-toast .toast-header {
-  background: rgba(33, 33, 33, 0.95) !important;
-  border-bottom: 1px solid rgba(255, 0, 0, 0.2) !important;
-  border-radius: 8px 8px 0 0 !important;
-  padding: 0.75rem 1rem;
+  background: var(--af-surface-overlay) !important;
+  border-bottom: 1px solid var(--af-border-hairline) !important;
+  border-radius: var(--af-radius-md) var(--af-radius-md) 0 0 !important;
+  padding: 0.65rem 0.95rem;
 }
 
 .custom-toast .toast-body {
-  padding: 0.75rem 1rem;
-  font-size: 0.9rem;
-  letter-spacing: 0.3px;
+  padding: 0.65rem 0.95rem;
+  font-size: 0.875rem;
 }
 
 .custom-toast.hide {
-  animation: toastSlideDown 0.3s ease-in forwards;
+  animation: toastSlideDown 0.25s ease-in forwards;
 }
 
 @keyframes toastSlideUp {
   from {
-    transform: translateY(100px);
+    transform: translateY(48px);
     opacity: 0;
   }
   to {
@@ -182,44 +172,34 @@ body {
     opacity: 1;
   }
   to {
-    transform: translateY(100px);
+    transform: translateY(48px);
     opacity: 0;
   }
 }
 
-/* Success icon animation */
 .success-icon {
   display: inline-block;
-  animation: successPop 0.3s ease-out;
+  animation: successPop 0.25s ease-out;
 }
 
 @keyframes successPop {
-  0% {
-    transform: scale(0);
-  }
-  70% {
-    transform: scale(1.2);
-  }
-  100% {
-    transform: scale(1);
-  }
+  0% { transform: scale(0.5); }
+  70% { transform: scale(1.12); }
+  100% { transform: scale(1); }
 }
 
-/* A validated threat is one the operator actually landed, and it should read as a win the moment the
-   section loads rather than being something you find by reading badges. The glow breathes instead of
-   flashing: a hard blink on a list that can hold dozens of entries stops being triumphant and starts
-   being an irritation you want to scroll past. */
+/* ------------------------------------------------------------------ validated threat
+   A validated threat is one the operator actually landed, so it should read as a win
+   immediately rather than being buried in badges. */
 .threat-validated {
-  border: 2px solid #20c997 !important;
-  border-radius: 0.375rem;
-  background: linear-gradient(180deg, rgba(32, 201, 151, 0.14) 0%, rgba(32, 201, 151, 0.05) 100%);
+  border: 2px solid var(--af-success-icon) !important;
+  border-radius: var(--af-radius-md);
+  background: linear-gradient(180deg, rgba(92, 201, 143, 0.14) 0%, rgba(92, 201, 143, 0.04) 100%);
   animation: threatValidatedGlow 2.4s ease-in-out infinite;
   position: relative;
   overflow: hidden;
 }
 
-/* The accordion header and body carry Bootstrap's own dark backgrounds, which would sit on top of the
-   gradient above and hide it entirely. Clearing them lets the win colour through the whole item. */
 .threat-validated .accordion-item,
 .threat-validated .accordion-header,
 .threat-validated .accordion-button,
@@ -228,16 +208,16 @@ body {
   background-color: transparent !important;
 }
 
-/* Bootstrap gives the open accordion button its own box-shadow and a blue focus ring; both fight the
-   glow. The collapsed arrow is also near-invisible against green, so it gets recoloured. */
 .threat-validated .accordion-button:not(.collapsed) {
   box-shadow: none !important;
-  color: #20c997 !important;
+  color: var(--af-success-text) !important;
 }
+
 .threat-validated .accordion-button:focus {
   box-shadow: none !important;
   border-color: transparent !important;
 }
+
 .threat-validated .accordion-button::after {
   filter: brightness(0) saturate(100%) invert(72%) sepia(45%) saturate(600%) hue-rotate(115deg);
 }
@@ -245,32 +225,25 @@ body {
 @keyframes threatValidatedGlow {
   0%, 100% {
     box-shadow:
-      0 0 6px 1px rgba(32, 201, 151, 0.45),
-      inset 0 0 10px rgba(32, 201, 151, 0.10);
+      0 0 6px 1px rgba(92, 201, 143, 0.4),
+      inset 0 0 10px rgba(92, 201, 143, 0.08);
   }
   50% {
     box-shadow:
-      0 0 22px 5px rgba(32, 201, 151, 0.85),
-      inset 0 0 18px rgba(32, 201, 151, 0.22);
+      0 0 20px 4px rgba(92, 201, 143, 0.72),
+      inset 0 0 16px rgba(92, 201, 143, 0.18);
   }
 }
 
-/* The expanded body is prose that has to be read, and neither the gradient wash nor the moving sweep
-   belongs behind running text. The content gets its own opaque panel lifted above both, so the glow
-   frames the item rather than competing with the words inside it. */
 .threat-validated .threat-body-panel {
   position: relative;
   z-index: 1;
-  background-color: #16191c;
-  border: 1px solid rgba(32, 201, 151, 0.3);
-  border-radius: 0.375rem;
+  background-color: var(--af-surface-sunken);
+  border: 1px solid rgba(92, 201, 143, 0.3);
+  border-radius: var(--af-radius-sm);
   padding: 1rem;
 }
 
-/* A sweep of light that crosses the item once every cycle, timed to the glow. This is the part that
-   makes it read as celebratory rather than merely coloured. It is pointer-events: none so it can
-   never intercept a click on the accordion header underneath, and z-index 0 keeps it behind the
-   body panel above. */
 .threat-validated::after {
   content: '';
   position: absolute;
@@ -282,7 +255,7 @@ body {
   background: linear-gradient(
     100deg,
     rgba(255, 255, 255, 0) 0%,
-    rgba(32, 201, 151, 0.28) 50%,
+    rgba(92, 201, 143, 0.24) 50%,
     rgba(255, 255, 255, 0) 100%
   );
   transform: skewX(-18deg);
@@ -291,22 +264,16 @@ body {
 }
 
 @keyframes threatValidatedSweep {
-  0%, 62% {
-    left: -60%;
-  }
-  100% {
-    left: 130%;
-  }
+  0%, 62% { left: -60%; }
+  100% { left: 130%; }
 }
 
-/* Anyone who has asked not to see motion gets the colour and the border and none of the movement.
-   The win still reads; it just stops moving. */
 @media (prefers-reduced-motion: reduce) {
   .threat-validated {
     animation: none;
     box-shadow:
-      0 0 16px 3px rgba(32, 201, 151, 0.7),
-      inset 0 0 14px rgba(32, 201, 151, 0.18);
+      0 0 14px 2px rgba(92, 201, 143, 0.55),
+      inset 0 0 12px rgba(92, 201, 143, 0.14);
   }
   .threat-validated::after {
     animation: none;
@@ -314,25 +281,9 @@ body {
   }
 }
 
-/* "Show Animation" turned off. The win still has to be recognisable at a glance, so the 2px #20c997
-   border stays and does the whole job on its own; everything that moves or halos goes.
-
-   COMPOUND SELECTOR ON PURPOSE. `.threat-static` alone would tie with `.threat-validated` at (0,1,0)
-   and win only by being declared later, which is the kind of dependency that breaks the next time
-   somebody reorders this file. `.threat-validated.threat-static` is (0,2,0) and wins wherever it sits.
-
-   It also beats the prefers-reduced-motion block above, which is the right precedence: that block
-   substitutes a FROZEN HALO rather than removing the glow, and an operator who has explicitly asked
-   for no animation should get the plain outline rather than a stationary one.
-
-   The class is composed in App.js rather than replacing `threat-validated`, because two other places
-   branch on that class being present: the inline 1px border for the quiet states, and the
-   threat-body-panel wrapper behind the prose. */
 .threat-validated.threat-static {
   animation: none;
   box-shadow: none;
-  /* The gradient tint goes too. "Just a green outline" means the border carries the meaning; leaving
-     a green wash behind would be the same signal at lower contrast rather than a quieter card. */
   background: transparent;
 }
 
@@ -341,36 +292,28 @@ body {
   display: none;
 }
 
-/* Scrollbar styling is defined once in src/styles/tokens.css with @supports fallback. */
-
 /* ------------------------------------------------------------------ card metrics
-   One shape for every number on every workflow card.
+   Centered numbers & single-line labels inside bottom-pinned metric blocks. */
+.card-metric {
+  text-align: center;
+}
 
-   Two rules, both of which existed only by accident before:
-
-   1. The metric block lives inside the card's bottom-pinned region, so the gap between a label and
-      the buttons is identical on every card. Previously the metrics sat after the description, so a
-      card with a three-line description pushed its numbers down relative to the card beside it and
-      the row looked ragged.
-
-   2. A LABEL IS ALWAYS ONE LINE. A wrapped label changes the card's height, which moves the buttons,
-      which is the same raggedness by another route. Labels shrink to fit rather than wrap. */
 .card-metric .text-muted,
 .card-metric-label {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  color: var(--af-text-secondary) !important;
+  font-size: 0.78rem;
 }
 
-/* Long labels ("Eligible Attack Vectors", "Targets Configured") in a narrow column would otherwise
-   wrap. Stepping the size down at narrow widths keeps them on one line without shrinking the ones
-   that already fit. */
 @media (max-width: 1400px) {
   .card-metric .text-muted,
   .card-metric-label {
-    font-size: 0.75rem;
+    font-size: 0.74rem;
   }
 }
+
 @media (max-width: 1200px) {
   .card-metric .text-muted,
   .card-metric-label {
@@ -379,14 +322,7 @@ body {
 }
 
 /* ------------------------------------------------------------------ scrape tool buttons
-   Config / Scan / Results on the Subdomain Scraping cards, all three as icons.
-
-   These sit five-across (row-cols-5), which leaves roughly 65px per button and about 41px of that
-   for content once Bootstrap's .btn padding is taken. That is not enough for the word "Results" at
-   a readable size, which is why all three are glyphs.
-
-   flex: 1 1 0 rather than flex-fill, because flex-fill distributes by CONTENT and the three glyphs
-   have different natural widths. A zero basis makes them exactly equal thirds. */
+   Config / Results / Scan on 5-across Subdomain Scraping cards (equal thirds). */
 .btn-scrape {
   flex: 1 1 0;
   min-width: 0;
@@ -394,20 +330,12 @@ body {
   padding-right: 0.25rem;
 }
 
-/* One size for all three glyphs, so the row reads as a set rather than three unrelated marks.
-   Fixed rather than responsive: an icon that shrinks with the viewport stops being legible long
-   before it stops fitting. */
 .btn-scrape .bi {
   font-size: 1.05rem;
   vertical-align: -0.08em;
 }
 
-/* ------------------------------------------------------------------ knowledge base
-   The Knowledge Base book button now lives natively inside Ars0nFrameworkHeader. */
-
-/* The modal is fullscreen, so the body is the only thing that scrolls and it must not scroll as a
-   whole: the file list and the document scroll independently or the tree walks off the top of the
-   screen the moment you open a long report. */
+/* ------------------------------------------------------------------ knowledge base */
 .kb-body {
   overflow: hidden;
   display: flex;
@@ -427,8 +355,8 @@ body {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-right: 1px solid #343a40;
-  background-color: #1b1b1b;
+  border-right: 1px solid var(--af-border-hairline);
+  background-color: var(--af-surface-canvas);
 }
 
 .kb-sidebar-scroll {
@@ -438,17 +366,16 @@ body {
 }
 
 .kb-group-label {
-  font-size: 0.75rem;
+  font-size: 0.72rem;
+  font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #adb5bd;
+  color: var(--af-text-secondary);
   padding: 0.35rem 0;
-  border-bottom: 1px solid #2e2e2e;
+  border-bottom: 1px solid var(--af-border-hairline);
   margin-bottom: 0.25rem;
 }
 
-/* A <button> rather than a <div> with an onClick, so the whole tree is reachable from the keyboard
-   without inventing roles and tabindexes. */
 .kb-file {
   display: flex;
   align-items: baseline;
@@ -457,22 +384,22 @@ body {
   text-align: left;
   background: none;
   border: none;
-  border-radius: 0.25rem;
-  color: #dee2e6;
-  padding: 0.3rem 0.5rem;
+  border-radius: var(--af-radius-sm);
+  color: var(--af-text-secondary);
+  padding: 0.35rem 0.55rem;
   font-size: 0.85rem;
-  line-height: 1.3;
+  line-height: 1.35;
 }
 
 .kb-file:hover {
-  background-color: #2a2a2a;
-  color: #fff;
+  background-color: var(--af-surface-raised);
+  color: var(--af-text);
 }
 
 .kb-file-active {
-  background-color: #2f1616;
-  color: #ff6b6b;
-  box-shadow: inset 2px 0 0 #d10000;
+  background-color: var(--af-red-panel);
+  color: var(--af-danger-text);
+  box-shadow: inset 2px 0 0 var(--af-red-tint);
 }
 
 .kb-file-title {
@@ -480,12 +407,11 @@ body {
   min-width: 0;
 }
 
-/* The size is on every row on purpose. One of these files is 607 KB and the operator deserves to
-   know that before clicking it, not after the browser stalls laying it out. */
 .kb-file-size {
   flex: 0 0 auto;
+  font-family: var(--af-font-mono);
   font-size: 0.7rem;
-  color: #6c757d;
+  color: var(--af-text-tertiary);
 }
 
 .kb-hits {
@@ -500,22 +426,21 @@ body {
   text-align: left;
   background: none;
   border: none;
-  border-left: 2px solid #343a40;
-  border-radius: 0 0.25rem 0.25rem 0;
-  color: #dee2e6;
+  border-left: 2px solid var(--af-border-subtle);
+  border-radius: 0 var(--af-radius-xs) var(--af-radius-xs) 0;
+  color: var(--af-text-secondary);
   padding: 0.35rem 0.5rem;
 }
 
 .kb-hit:hover {
-  background-color: #2a2a2a;
-  border-left-color: #d10000;
+  background-color: var(--af-surface-raised);
+  border-left-color: var(--af-red-tint);
+  color: var(--af-text);
 }
 
-/* Three lines maximum. A matched line in the report corpus carries a title, a link, a program and a
-   bounty, and letting one hit run to eight lines would push every other hit off the screen. */
 .kb-hit-text {
   font-size: 0.8rem;
-  line-height: 1.3;
+  line-height: 1.35;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -524,8 +449,9 @@ body {
 }
 
 .kb-hit-meta {
+  font-family: var(--af-font-mono);
   font-size: 0.7rem;
-  color: #6c757d;
+  color: var(--af-text-tertiary);
   margin-top: 0.15rem;
   white-space: nowrap;
   overflow: hidden;
@@ -533,7 +459,7 @@ body {
 }
 
 .kb-hit-heading {
-  color: #ff6b6b;
+  color: var(--af-danger-text);
 }
 
 .kb-doc {
@@ -541,15 +467,16 @@ body {
   min-width: 0;
   overflow-y: auto;
   padding: 0 1.5rem 4rem;
+  background-color: var(--af-surface-panel);
 }
 
 .kb-doc-head {
   position: sticky;
   top: 0;
   z-index: 1;
-  background-color: #212529;
+  background-color: var(--af-surface-panel);
   padding: 0.75rem 0;
-  border-bottom: 1px solid #343a40;
+  border-bottom: 1px solid var(--af-border-hairline);
   margin-bottom: 1rem;
 }
 
@@ -557,24 +484,19 @@ body {
   max-width: 34rem;
   margin: 6rem auto;
   text-align: center;
-  color: #adb5bd;
+  color: var(--af-text-secondary);
 }
 
 .kb-empty .bi {
   font-size: 3rem;
-  color: #3d3d3d;
+  color: var(--af-border-subtle);
   display: block;
   margin-bottom: 1rem;
 }
 
-/* ----- the rendered markdown
-
-   Long form prose read at a screen's width is unreadable, so the measure is capped. Everything else
-   here exists because Bootstrap's dark theme leaves raw h1..h6, pre, code and blockquote looking
-   nothing like the rest of the app. */
 .kb-markdown {
   max-width: 62rem;
-  color: #dee2e6;
+  color: var(--af-text);
   font-size: 0.92rem;
   line-height: 1.65;
   word-wrap: break-word;
@@ -586,18 +508,20 @@ body {
 .kb-markdown h4,
 .kb-markdown h5,
 .kb-markdown h6 {
-  color: #ff6b6b;
+  color: var(--af-text);
+  font-weight: 600;
+  letter-spacing: -0.015em;
   margin-top: 1.75rem;
   margin-bottom: 0.6rem;
   line-height: 1.25;
 }
 
-.kb-markdown h1 { font-size: 1.6rem; border-bottom: 1px solid #343a40; padding-bottom: 0.4rem; }
-.kb-markdown h2 { font-size: 1.3rem; border-bottom: 1px solid #2e2e2e; padding-bottom: 0.3rem; }
-.kb-markdown h3 { font-size: 1.1rem; }
+.kb-markdown h1 { font-size: 1.55rem; border-bottom: 1px solid var(--af-border-hairline); padding-bottom: 0.4rem; }
+.kb-markdown h2 { font-size: 1.28rem; border-bottom: 1px solid var(--af-border-hairline); padding-bottom: 0.3rem; }
+.kb-markdown h3 { font-size: 1.08rem; }
 .kb-markdown h4,
 .kb-markdown h5,
-.kb-markdown h6 { font-size: 0.95rem; color: #ffa8a8; }
+.kb-markdown h6 { font-size: 0.95rem; color: var(--af-danger-text); }
 
 .kb-markdown p { margin-bottom: 0.85rem; }
 
@@ -607,58 +531,56 @@ body {
   padding-left: 1.4rem;
 }
 
-.kb-markdown li { margin-bottom: 0.2rem; }
+.kb-markdown li { margin-bottom: 0.25rem; }
 
-.kb-markdown a { color: #6ea8fe; text-decoration: none; }
+.kb-markdown a { color: var(--af-info-icon); text-decoration: none; }
 .kb-markdown a:hover { text-decoration: underline; }
 
 .kb-markdown code {
-  background-color: #2b2b2b;
-  color: #ffc9c9;
-  padding: 0.1rem 0.3rem;
-  border-radius: 0.2rem;
-  font-size: 0.85em;
+  background-color: var(--af-surface-raised);
+  color: var(--af-danger-text);
+  padding: 0.1rem 0.35rem;
+  border-radius: var(--af-radius-xs);
+  font-size: 0.84em;
 }
 
 .kb-markdown pre {
-  background-color: #161616;
-  border: 1px solid #343a40;
-  border-radius: 0.3rem;
-  padding: 0.75rem 1rem;
+  background-color: var(--af-surface-sunken);
+  border: 1px solid var(--af-border-hairline);
+  border-radius: var(--af-radius-md);
+  padding: 0.8rem 1rem;
   overflow-x: auto;
   margin-bottom: 0.85rem;
 }
 
 .kb-markdown pre code {
   background: none;
-  color: #dee2e6;
+  color: var(--af-text);
   padding: 0;
 }
 
 .kb-markdown blockquote {
-  border-left: 3px solid #d10000;
+  border-left: 3px solid var(--af-red-tint);
   padding: 0.25rem 0 0.25rem 1rem;
   margin: 0 0 0.85rem;
-  color: #adb5bd;
+  color: var(--af-text-secondary);
 }
 
 .kb-markdown blockquote p:last-child { margin-bottom: 0; }
 
 .kb-markdown hr {
   border: 0;
-  border-top: 1px solid #343a40;
+  border-top: 1px solid var(--af-border-hairline);
   margin: 1.5rem 0;
   opacity: 1;
 }
 
-.kb-markdown strong { color: #fff; }
+.kb-markdown strong { color: #ffffff; }
 
-/* The block a search hit landed on. In a file of 4702 near identical lines, scrolling to the right
-   place is not enough on its own: without this the reader still has to find the line by eye. */
 .kb-hit-flash {
-  background-color: rgba(209, 0, 0, 0.22) !important;
-  box-shadow: 0 0 0 4px rgba(209, 0, 0, 0.22);
-  border-radius: 0.2rem;
+  background-color: rgba(255, 92, 92, 0.22) !important;
+  box-shadow: 0 0 0 4px rgba(255, 92, 92, 0.22);
+  border-radius: var(--af-radius-xs);
   transition: background-color 0.4s ease, box-shadow 0.4s ease;
 }
 
@@ -673,37 +595,19 @@ body {
 }
 
 /* ------------------------------------------------------------------ live XSS candidate
-   An insertion point that has a reflection on it, so the operator can see where to aim without
-   opening anything.
-
-   Red already means "this point has vectors" on this card, so a second red says nothing. The glow
-   is the second channel: steady red is "51 path vectors exist", glowing red is "one of them takes a
-   payload and gives it back". Those are different facts and the second one is the only one that
-   changes what you do next.
-
-   ONE COLOUR. There used to be a second, amber channel for a reflection that renders nowhere, on
-   the theory that high, chain and low are three different pieces of news. They are, and the place
-   that news belongs is the row, where the grade is written out in words next to the evidence. On
-   the card it was two shades of glow on a number, which is a distinction nobody can read at a
-   glance and which made the screen look broken. The grades are unchanged in the data; they have
-   simply stopped driving two colours here.
-
-   text-shadow rather than a background or a border: the number stays the same size and in the same
-   place, so a row of metrics does not reflow when a probe finishes. */
+   Steady accent signals vectors exist; subtle pulse signals active reflection. */
 @keyframes metric-candidate-pulse {
-  0%, 100% { text-shadow: 0 0 6px rgba(220, 53, 69, 0.75), 0 0 14px rgba(220, 53, 69, 0.35); }
-  50%      { text-shadow: 0 0 10px rgba(220, 53, 69, 1),   0 0 22px rgba(220, 53, 69, 0.6); }
+  0%, 100% { text-shadow: 0 0 6px rgba(255, 92, 92, 0.7), 0 0 14px rgba(255, 92, 92, 0.3); }
+  50%      { text-shadow: 0 0 10px rgba(255, 92, 92, 0.95), 0 0 20px rgba(255, 92, 92, 0.52); }
 }
 
 .card-metric-candidate {
   animation: metric-candidate-pulse 1.8s ease-in-out infinite;
 }
 
-/* Reduced motion still needs the signal, it just must not move. The steady shadow is the midpoint
-   of the animation above, so a metric reads identically to a paused pulse. */
 @media (prefers-reduced-motion: reduce) {
   .card-metric-candidate {
     animation: none;
-    text-shadow: 0 0 8px rgba(220, 53, 69, 0.9), 0 0 18px rgba(220, 53, 69, 0.5);
+    text-shadow: 0 0 8px rgba(255, 92, 92, 0.85), 0 0 16px rgba(255, 92, 92, 0.45);
   }
 }

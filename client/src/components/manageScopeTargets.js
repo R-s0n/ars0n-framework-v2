@@ -2,6 +2,8 @@ import { Row, Col, Button, Card, Alert, Spinner, ProgressBar } from 'react-boots
 import { useState, useEffect, useRef, memo, useMemo } from 'react';
 import AutoScanConfigModal from '../modals/autoScanConfigModal';
 import { getHttpxResultsCount } from '../utils/miscUtils';
+import { formatCount } from '../utils/formatters';
+import { StatusPill } from './ui';
 
 const ManageScopeTargets = memo(function ManageScopeTargets({ 
   handleOpen, 
@@ -453,224 +455,242 @@ const ManageScopeTargets = memo(function ManageScopeTargets({
 
   return (
     <>
-      <Row className="mb-3">
+      <Row className="align-items-center mb-3 g-2">
         <Col>
-          <h3 className="text-secondary">Active Scope Target</h3>
+          <h3 className="mb-0 fs-5 fw-semibold" style={{ color: 'var(--af-text-secondary)' }}>
+            Active Scope Target
+          </h3>
         </Col>
-        <Col className="text-end">
-          <Button 
-            variant="outline-danger" 
+        <Col xs="auto" className="d-flex align-items-center gap-2 flex-wrap">
+          <Button
+            variant="secondary"
+            className="af-btn-secondary"
+            onClick={handleActiveModalOpen}
+            disabled={isAutoScanning}
+          >
+            Select Active Target
+          </Button>
+          <Button
+            variant="light"
+            className="af-btn-primary"
             onClick={handleOpen}
             disabled={isAutoScanning}
           >
             Add Scope Target
           </Button>
-          <Button 
-            variant="outline-danger" 
-            onClick={handleActiveModalOpen} 
-            className="ms-2"
-            disabled={isAutoScanning}
-          >
-            Select Active Target
-          </Button>
         </Col>
       </Row>
-      <Row className="mb-3">
+      <Row className="mb-4">
         <Col>
           {activeTarget && (
-            <Card variant="outline-danger">
-              <Card.Body>
-                <Card.Text className="d-flex justify-content-between text-danger">
-                  <span style={{ fontSize: '22px' }}>
-                    <strong>{activeTarget.scope_target}</strong>
+            <Card className="af-scope-card">
+              <Card.Body className="p-3 p-md-4">
+                <div className="d-flex justify-content-between align-items-center gap-3 flex-wrap mb-2">
+                  <div className="d-flex align-items-center gap-2 flex-wrap">
+                    <span className="fw-semibold" style={{ fontSize: '1.35rem', color: '#ffffff', letterSpacing: '-0.02em' }}>
+                      {activeTarget.scope_target}
+                    </span>
+                    <span className="af-tag">{activeTarget.type}</span>
                     {activeTarget.type === 'URL' && (
-                      <i
-                        role="button"
-                        className="bi bi-box-arrow-up-right text-danger ms-2"
+                      <button
+                        type="button"
+                        className="af-btn-icon"
                         title="Open URL in a new tab"
-                        style={{ cursor: 'pointer', fontSize: '18px' }}
+                        aria-label="Open URL in a new tab"
                         onClick={() => window.open(activeTarget.scope_target, '_blank', 'noopener,noreferrer')}
+                      >
+                        <i className="bi bi-box-arrow-up-right" style={{ fontSize: '1rem' }} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="d-flex align-items-center gap-2">
+                    {activeTarget.type === 'Wildcard' && (
+                      <StatusPill
+                        status={displayStatus}
+                        label={
+                          displayStatus === 'running'
+                            ? `Running ${formatStepName(autoScanCurrentStep)}`
+                            : (displayStatus === 'paused' ? 'Paused' : undefined)
+                        }
                       />
                     )}
-                  </span>
-                  <span>
-                    <img src={getTypeIcon(activeTarget.type)} alt={activeTarget.type} style={{ width: '30px' }} />
-                  </span>
-                </Card.Text>
-                
+                    <img src={getTypeIcon(activeTarget.type)} alt={activeTarget.type} style={{ width: '28px' }} />
+                  </div>
+                </div>
+
                 {/* Only show auto scan UI for Wildcard targets */}
                 {activeTarget.type === 'Wildcard' && (
                   <>
-                    {/* Auto Scan Status Section */}
-                    <div className="mb-3">
-                      <div className="d-flex justify-content-between align-items-center mb-1 w-100">
-                        <div className="d-flex flex-column">
-                          <div className="d-flex align-items-center mb-1">
-                            <span className={`fw-bold text-${displayStatus === 'running' ? 'danger' : displayStatus === 'completed' ? 'success' : 'secondary'}`}>
-                              Auto Scan Status: {displayStatus === 'running' ? 'Running' : displayStatus === 'completed' ? 'Completed' : 'Idle'}
+                    {/* Auto Scan Telemetry Well */}
+                    <div className="af-metric-well mt-3 mb-3">
+                      <Row className="g-3 align-items-center">
+                        <Col xs={12} md={6}>
+                          <div className="d-flex justify-content-between py-1 small">
+                            <span style={{ color: 'var(--af-text-secondary)' }}>Auto Scan Status</span>
+                            <span className="fw-semibold af-mono d-inline-flex align-items-center gap-2">
+                              {displayStatus === 'running' && <Spinner animation="border" size="sm" />}
+                              {displayStatus === 'running'
+                                ? 'Running'
+                                : displayStatus === 'completed'
+                                  ? 'Completed'
+                                  : displayStatus === 'paused'
+                                    ? 'Paused'
+                                    : 'Idle'}
                             </span>
-                            {displayStatus === 'running' && <Spinner animation="border" size="sm" variant="danger" className="ms-2" />}
                           </div>
-                          <div className="mb-1">
-                            <span className="text-white-50">Start Time: </span>
-                            <span className="text-white">{scanStartTime ? new Date(scanStartTime).toLocaleTimeString() : '--:--:-- --'}</span>
+                          <div className="d-flex justify-content-between py-1 small">
+                            <span style={{ color: 'var(--af-text-secondary)' }}>Start Time</span>
+                            <span className="af-mono">
+                              {scanStartTime ? new Date(scanStartTime).toLocaleTimeString() : '-'}
+                            </span>
                           </div>
-                          {isAutoScanning ? (
-                            <div className="mb-1">
-                              <span className="text-white-50">Elapsed: </span>
-                              <span className="text-white">{elapsed || '0m 00s'}</span>
-                            </div>
-                          ) : (
-                            <div className="mb-1">
-                              <span className="text-white-50">Duration: </span>
-                              <span className="text-white">{finalDuration || (scanEndTime ? '0m 00s' : '--')}</span>
-                            </div>
-                          )}
-                        </div>
-                        <div className="text-end" style={{ minWidth: 180 }}>
-                          <div className={
-                            isAutoScanPaused && 
-                            consolidatedSubdomains.length > (autoScanConfig?.maxConsolidatedSubdomains ?? 2500) 
-                              ? "text-danger mb-2 flashing-text" 
-                              : "text-white-50 mb-2"
-                          }>
-                            Consolidated Subdomains: {consolidatedSubdomains.length} / {autoScanConfig?.maxConsolidatedSubdomains ?? 2500}
+                          <div className="d-flex justify-content-between py-1 small">
+                            <span style={{ color: 'var(--af-text-secondary)' }}>
+                              {isAutoScanning ? 'Elapsed' : 'Duration'}
+                            </span>
+                            <span className="af-mono">
+                              {isAutoScanning
+                                ? (elapsed || '0m 00s')
+                                : (finalDuration || (scanEndTime ? '0m 00s' : '-'))}
+                            </span>
                           </div>
-                          <div className={
-                            isAutoScanPaused && 
-                            getHttpxResultsCount(mostRecentHttpxScan) > (autoScanConfig?.maxLiveWebServers ?? 500) 
-                              ? "text-danger mb-2 flashing-text" 
-                              : "text-white-50 mb-2"
-                          }>
-                            Live Web Servers: {getHttpxResultsCount(mostRecentHttpxScan)} / {autoScanConfig?.maxLiveWebServers ?? 500}
+                        </Col>
+                        <Col xs={12} md={6}>
+                          <div
+                            className={`d-flex justify-content-between py-1 small ${
+                              isAutoScanPaused &&
+                              consolidatedSubdomains.length > (autoScanConfig?.maxConsolidatedSubdomains ?? 2500)
+                                ? 'text-danger flashing-text'
+                                : ''
+                            }`.trim()}
+                          >
+                            <span style={{ color: 'var(--af-text-secondary)' }}>Consolidated Subdomains</span>
+                            <span className="af-mono fw-semibold">
+                              {formatCount(consolidatedSubdomains.length)} / {formatCount(autoScanConfig?.maxConsolidatedSubdomains ?? 2500)}
+                            </span>
                           </div>
-                        </div>
-                      </div>
-                      
-                      {/* Auto Scan Status - Always shown */}
-                      <div className="mt-3">
-                        <div className="d-flex justify-content-between align-items-center mb-2">
-                          <div className="text-white-50 small">
-                            {displayStatus === 'running' ? (
-                              <>
-                                <span className="text-danger">●</span> Running {formatStepName(autoScanCurrentStep)}
-                              </>
-                            ) : displayStatus === 'completed' ? (
-                              <>
-                                <span className="text-success">●</span> Scan completed
-                              </>
-                            ) : displayStatus === 'paused' ? (
-                              <>
-                                <span className="text-warning">●</span> Scan paused {
-                                  (isAutoScanPaused && 
-                                   ((consolidatedSubdomains.length > (autoScanConfig?.maxConsolidatedSubdomains ?? 2500)) || 
-                                    (getHttpxResultsCount(mostRecentHttpxScan) > (autoScanConfig?.maxLiveWebServers ?? 500)))) ? 
-                                    <span className="text-warning ms-2">(Limits exceeded)</span> : 
-                                    null
-                                }
-                              </>
-                            ) : (
-                              <>
-                                <span className="text-secondary">●</span> Ready to scan
-                              </>
-                            )}
+                          <div
+                            className={`d-flex justify-content-between py-1 small ${
+                              isAutoScanPaused &&
+                              getHttpxResultsCount(mostRecentHttpxScan) > (autoScanConfig?.maxLiveWebServers ?? 500)
+                                ? 'text-danger flashing-text'
+                                : ''
+                            }`.trim()}
+                          >
+                            <span style={{ color: 'var(--af-text-secondary)' }}>Live Web Servers</span>
+                            <span className="af-mono fw-semibold">
+                              {formatCount(getHttpxResultsCount(mostRecentHttpxScan))} / {formatCount(autoScanConfig?.maxLiveWebServers ?? 500)}
+                            </span>
                           </div>
-                          <div className="text-white-50 small">
-                            {scanEndTime && (
-                              <>
-                                Duration: {finalDuration}
-                              </>
-                            )}
+                          <div className="d-flex justify-content-between py-1 small">
+                            <span style={{ color: 'var(--af-text-secondary)' }}>Current Step</span>
+                            <span className="af-mono">
+                              {displayStatus === 'running'
+                                ? formatStepName(autoScanCurrentStep)
+                                : displayStatus === 'completed'
+                                  ? 'Completed'
+                                  : displayStatus === 'paused'
+                                    ? (isAutoScanPaused &&
+                                      ((consolidatedSubdomains.length > (autoScanConfig?.maxConsolidatedSubdomains ?? 2500)) ||
+                                        (getHttpxResultsCount(mostRecentHttpxScan) > (autoScanConfig?.maxLiveWebServers ?? 500)))
+                                        ? 'Paused (Limits exceeded)'
+                                        : 'Paused')
+                                    : 'Ready to scan'}
+                            </span>
                           </div>
-                        </div>
+                        </Col>
+                      </Row>
 
-                        {/* Progress Bar - Always shown */}
-                        <div className="mt-2">
-                          <div className="d-flex justify-content-between mb-1">
-                            <span className="text-white-50 small">Progress</span>
-                            <span className="text-white small">
-                              {displayStatus === 'idle' ? '0' : currentProgress}%
-                            </span>
-                          </div>
-                          <ProgressBar 
-                            now={currentProgress} 
-                            variant="danger" 
-                            className="bg-dark" 
-                            style={{ height: '8px' }}
-                          />
+                      {/* Progress Bar */}
+                      <div className="mt-2 pt-2" style={{ borderTop: '1px solid var(--af-border-hairline)' }}>
+                        <div className="d-flex justify-content-between mb-1 small">
+                          <span style={{ color: 'var(--af-text-secondary)' }}>Progress</span>
+                          <span className="af-mono">
+                            {displayStatus === 'idle' ? '0' : currentProgress}%
+                          </span>
                         </div>
+                        <ProgressBar
+                          now={currentProgress}
+                          variant="danger"
+                          style={{ height: '7px', backgroundColor: 'var(--af-surface-raised)' }}
+                        />
                       </div>
                     </div>
-                    <div className="d-flex justify-content-between gap-2 mt-3">
-                      <Button 
-                        variant="outline-danger" 
-                        className="flex-fill" 
+
+                    {/* Evenly distributed 5-button row with Auto Scan anchored far right */}
+                    <div className="af-card-actions mt-3">
+                      <Button
+                        variant="secondary"
+                        className="af-btn-secondary"
                         onClick={onOpenAutoScanHistory}
                         disabled={activeTarget?.type !== 'Wildcard'}
                       >
-                        Scan History
+                        History
                       </Button>
-                      <Button 
-                        variant="outline-danger" 
-                        className="flex-fill" 
+                      <Button
+                        variant="secondary"
+                        className="af-btn-secondary"
                         onClick={handleConfigure}
                         disabled={activeTarget?.type !== 'Wildcard'}
                       >
                         Configure
                       </Button>
-                      <Button 
-                        variant="outline-danger" 
-                        className="flex-fill" 
-                        onClick={onAutoScan}
-                        disabled={isAutoScanning || activeTarget?.type !== 'Wildcard'}
-                      >
-                        <div className="btn-content">
-                          {isAutoScanning ? (
-                            <Spinner animation="border" size="sm" variant="danger" />
-                          ) : 'Auto Scan'}
-                        </div>
-                      </Button>
                       {isAutoScanPaused ? (
-                        <Button 
-                          variant="outline-danger" 
-                          className="flex-fill" 
+                        <Button
+                          variant="secondary"
+                          className="af-btn-secondary"
                           onClick={handlePause}
                           disabled={!isAutoScanning || isResuming}
                         >
                           {isResuming ? (
-                            <div className="btn-content">
-                              <span className="me-1">Resuming</span>
+                            <span className="btn-content">
+                              <span>Resuming</span>
                               <Spinner animation="border" size="sm" />
-                            </div>
+                            </span>
                           ) : 'Resume'}
                         </Button>
                       ) : (
-                        <Button 
-                          variant="outline-danger" 
-                          className="flex-fill" 
+                        <Button
+                          variant="secondary"
+                          className="af-btn-secondary"
                           onClick={handlePause}
                           disabled={!isAutoScanning || isAutoScanCancelling}
                         >
                           {isAutoScanPausing ? (
-                            <div className="btn-content">
-                              <span className="me-1">Pausing</span>
+                            <span className="btn-content">
+                              <span>Pausing</span>
                               <Spinner animation="border" size="sm" />
-                            </div>
+                            </span>
                           ) : 'Pause'}
                         </Button>
                       )}
-                      <Button 
-                        variant="outline-danger" 
-                        className="flex-fill" 
+                      <Button
+                        variant="secondary"
+                        className={isAutoScanning && !isAutoScanPaused ? 'af-btn-cancel-scan' : 'af-btn-secondary'}
                         onClick={handleCancel}
                         disabled={!isAutoScanning || isAutoScanPaused}
                       >
                         {isAutoScanCancelling ? (
-                          <div className="btn-content">
-                            <span className="me-1">Cancelling</span>
+                          <span className="btn-content">
+                            <span>Cancelling</span>
                             <Spinner animation="border" size="sm" />
-                          </div>
+                          </span>
                         ) : 'Cancel'}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        className="af-btn-scan"
+                        onClick={onAutoScan}
+                        disabled={isAutoScanning || activeTarget?.type !== 'Wildcard'}
+                      >
+                        <span className="btn-content">
+                          {isAutoScanning ? (
+                            <>
+                              <Spinner animation="border" size="sm" />
+                              <span>Scanning</span>
+                            </>
+                          ) : 'Auto Scan'}
+                        </span>
                       </Button>
                     </div>
                   </>

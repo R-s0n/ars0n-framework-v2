@@ -63,6 +63,7 @@ export function ConfirmProvider({ children }) {
   }, [ask]);
 
   const value = useMemo(() => ({ confirm: ask }), [ask]);
+  const isDestructive = (request?.variant || 'danger') === 'danger';
 
   return (
     <ConfirmContext.Provider value={value}>
@@ -75,19 +76,28 @@ export function ConfirmProvider({ children }) {
         aria-labelledby={titleId}
       >
         <Modal.Header closeButton>
-          <Modal.Title id={titleId} className="text-danger fs-5">
+          <Modal.Title id={titleId} className="fs-5">
             {request?.title || 'Confirm Action'}
           </Modal.Title>
         </Modal.Header>
-        <Modal.Body className="text-light" style={{ whiteSpace: 'pre-line' }}>
+        <Modal.Body style={{ whiteSpace: 'pre-line' }}>
           {request?.message}
         </Modal.Body>
         <Modal.Footer>
           {/* Place initial focus on the safe Cancel action per accessible dialog guidance */}
-          <Button variant="outline-secondary" autoFocus onClick={() => settle(false)}>
+          <Button
+            variant="secondary"
+            className="af-btn-secondary"
+            autoFocus
+            onClick={() => settle(false)}
+          >
             {request?.cancelLabel || 'Cancel'}
           </Button>
-          <Button variant={request?.variant || 'danger'} onClick={() => settle(true)}>
+          <Button
+            variant={request?.variant || 'danger'}
+            className={isDestructive ? 'af-btn-danger-solid' : 'af-btn-primary'}
+            onClick={() => settle(true)}
+          >
             {request?.confirmLabel || 'Confirm'}
           </Button>
         </Modal.Footer>

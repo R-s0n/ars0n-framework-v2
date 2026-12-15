@@ -1,76 +1,77 @@
-import React from 'react';
-import { MdCopyAll } from '../components/ui/icons';
-import { Modal, Table, Button } from 'react-bootstrap';
+import React, { useMemo } from 'react';
+import { Button } from 'react-bootstrap';
+import { AppModal, DataTable } from '../components/ui';
 import { copyToClipboard } from '../utils/miscUtils';
+import { formatCount } from '../utils/formatters';
 
 export const UniqueSubdomainsModal = ({
-    showUniqueSubdomainsModal,
-    handleCloseUniqueSubdomainsModal,
-    consolidatedSubdomains,
-    setShowToast
+  showUniqueSubdomainsModal,
+  handleCloseUniqueSubdomainsModal,
+  consolidatedSubdomains = [],
+  setShowToast,
 }) => {
-    const handleCopyAll = async () => {
-        const text = consolidatedSubdomains.join('\n');
-        const success = await copyToClipboard(text);
-        if (success) {
-            setShowToast(true);
-            setTimeout(() => setShowToast(false), 3000);
-        }
-    };
+  const safeList = Array.isArray(consolidatedSubdomains) ? consolidatedSubdomains : [];
 
-    const handleCopySubdomain = async (subdomain) => {
-        const success = await copyToClipboard(subdomain);
-        if (success) {
-            setShowToast(true);
-            setTimeout(() => setShowToast(false), 3000);
-        }
-    };
+  const handleCopySubdomain = async (subdomain) => {
+    const success = await copyToClipboard(subdomain);
+    if (success && setShowToast) {
+      setShowToast(true);
+      setTimeout(() => setShowToast(false), 3000);
+    }
+  };
 
-    return (
-        <Modal data-bs-theme="dark" show={showUniqueSubdomainsModal} onHide={handleCloseUniqueSubdomainsModal} size="lg">
-            <Modal.Header closeButton>
-                <Modal.Title className="text-danger">
-                    Unique Subdomains ({consolidatedSubdomains.length})
-                    <Button 
-                        variant="outline-danger" 
-                        size="sm" 
-                        className="ms-3"
-                        onClick={handleCopyAll}
-                        title="Copy all subdomains"
-                    >
-                        <MdCopyAll /> Copy All
-                    </Button>
-                </Modal.Title>
-            </Modal.Header>
-            <Modal.Body>
-                <Table striped bordered hover>
-                    <thead>
-                        <tr>
-                            <th>#</th>
-                            <th>Subdomain</th>
-                            <th>Action</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {consolidatedSubdomains.map((subdomain, index) => (
-                            <tr key={index}>
-                                <td>{index + 1}</td>
-                                <td>{subdomain}</td>
-                                <td>
-                                    <Button 
-                                        variant="outline-danger" 
-                                        size="sm"
-                                        onClick={() => handleCopySubdomain(subdomain)}
-                                        title="Copy subdomain"
-                                    >
-                                        <MdCopyAll />
-                                    </Button>
-                                </td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </Table>
-            </Modal.Body>
-        </Modal>
-    );
-}; 
+  const rows = useMemo(
+    () => safeList.map((subdomain, idx) => ({ id: idx + 1, subdomain })),
+    [safeList]
+  );
+
+  const columns = useMemo(() => [
+    { key: 'id', label: '#', sortable: true, width: '68px', cellClassName: 'af-mono text-secondary' },
+    { key: 'subdomain', label: 'Subdomain', sortable: true, cellClassName: 'af-mono' },
+    {
+      key: 'action',
+      label: 'Copy',
+      width: '72px',
+      exportable: false,
+      copyable: false,
+      cellClassName: 'text-end',
+      render: (row) => (
+        <Button
+          variant="secondary"
+          size="sm"
+          className="af-btn-ghost py-0 px-2"
+          onClick={() => handleCopySubdomain(row.subdomain)}
+          title={`Copy ${row.subdomain}`}
+          aria-label={`Copy ${row.subdomain}`}
+        >
+          <i className="bi bi-clipboard" aria-hidden="true" />
+        </Button>
+      ),
+    },
+  ], []);
+
+  return (
+    <AppModal
+      show={showUniqueSubdomainsModal}
+      onHide={handleCloseUniqueSubdomainsModal}
+      title="Unique Subdomains"
+      badge={<span className="af-tag af-num">{formatCount(rows.length)}</span>}
+      size="xl"
+      showDefaultClose
+    >
+      <DataTable
+        columns={columns}
+        rows={rows}
+        searchable
+        searchPlaceholder="Filter unique subdomains... (use -term to exclude)"
+        copyable
+        copyAccessor={(r) => r.subdomain}
+        exportable
+        exportFilename="unique-subdomains.csv"
+        initialSort={{ key: 'subdomain', dir: 'asc' }}
+        emptyTitle="No consolidated subdomains"
+        emptyDescription="Run subdomain enumeration tools and click Consolidate to populate this list."
+      />
+    </AppModal>
+  );
+};

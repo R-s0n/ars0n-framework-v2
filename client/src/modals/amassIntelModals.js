@@ -1,12 +1,13 @@
-import React, { useState, useEffect } from 'react';
-import { MdCopyAll } from '../components/ui/icons';
-import { Modal, Table, Nav, Row, Col } from 'react-bootstrap';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Nav, Button, Alert } from 'react-bootstrap';
+import { AppModal, DataTable, StatusPill, LoadingState, EmptyState, ErrorBanner } from '../components/ui';
+import { formatCount, formatDuration, formatEmpty } from '../utils/formatters';
 
-export const AmassIntelResultsModal = ({ 
-  showAmassIntelResultsModal, 
-  handleCloseAmassIntelResultsModal, 
+export const AmassIntelResultsModal = ({
+  showAmassIntelResultsModal,
+  handleCloseAmassIntelResultsModal,
   amassIntelResults,
-  setShowToast 
+  setShowToast,
 }) => {
   const [activeTab, setActiveTab] = useState('networks');
   const [networkRanges, setNetworkRanges] = useState([]);
@@ -15,7 +16,7 @@ export const AmassIntelResultsModal = ({
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    if (showAmassIntelResultsModal && amassIntelResults && amassIntelResults.scan_id) {
+    if (showAmassIntelResultsModal && amassIntelResults?.scan_id) {
       fetchAmassIntelData(amassIntelResults.scan_id);
     } else if (showAmassIntelResultsModal && amassIntelResults) {
       if (amassIntelResults.status === 'error') {
@@ -35,32 +36,20 @@ export const AmassIntelResultsModal = ({
     setAsnData([]);
 
     try {
-      const networkResponse = await fetch(
-        `/api/amass-intel/${scanId}/networks`
-      );
-      
+      const [networkResponse, asnResponse] = await Promise.all([
+        fetch(`/api/amass-intel/${scanId}/networks`),
+        fetch(`/api/amass-intel/${scanId}/asn`),
+      ]);
       if (networkResponse.ok) {
         const networkData = await networkResponse.json();
         setNetworkRanges(Array.isArray(networkData) ? networkData : []);
-      } else {
-        console.warn('Failed to fetch network ranges:', networkResponse.status);
-        setNetworkRanges([]);
       }
-
-      const asnResponse = await fetch(
-        `/api/amass-intel/${scanId}/asn`
-      );
-      
       if (asnResponse.ok) {
         const asnDataResult = await asnResponse.json();
         setAsnData(Array.isArray(asnDataResult) ? asnDataResult : []);
-      } else {
-        console.warn('Failed to fetch ASN data:', asnResponse.status);
-        setAsnData([]);
       }
-
-    } catch (error) {
-      console.error('Error fetching Amass Intel data:', error);
+    } catch (err) {
+      console.error('Error fetching Amass Intel data:', err);
       setError('Failed to fetch scan results. Please try again.');
     } finally {
       setLoading(false);
@@ -70,330 +59,255 @@ export const AmassIntelResultsModal = ({
   const handleCopyText = async (text) => {
     try {
       await navigator.clipboard.writeText(text);
-      setShowToast(true);
-      setTimeout(() => setShowToast(false), 3000);
+      if (setShowToast) {
+        setShowToast(true);
+        setTimeout(() => setShowToast(false), 3000);
+      }
     } catch (err) {
       console.error('Failed to copy text:', err);
     }
   };
 
-  const getResultCount = () => {
-    if (!amassIntelResults || amassIntelResults.status === 'error') return 0;
-    return networkRanges.length + asnData.length;
-  };
+  const networkColumns = useMemo(() => [
+    { key: 'cidr_block', label: 'CIDR Block', sortable: true, cellClassName: 'af-mono' },
+    { key: 'asn', label: 'ASN', sortable: true, accessor: (r) => formatEmpty(r.asn), cellClassName: 'af-mono' },
+    { key: 'organization', label: 'Organization', sortable: true, accessor: (r) => formatEmpty(r.organization) },
+    { key: 'description', label: 'Description', sortable: true, accessor: (r) => formatEmpty(r.description) },
+    {
+      key: 'country',
+      label: 'Country',
+      sortable: true,
+      width: '100px',
+      accessor: (r) => formatEmpty(r.country),
+      render: (r) => (r.country ? <span className="af-tag">{r.country}</span> : <span className="text-secondary">-</span>),
+    },
+    {
+      key: 'actions',
+      label: 'Copy',
+      width: '72px',
+      exportable: false,
+      copyable: false,
+      cellClassName: 'text-end',
+      render: (r) => (
+        <Button
+          variant="secondary"
+          size="sm"
+          className="af-btn-ghost py-0 px-2"
+          onClick={() => handleCopyText(r.cidr_block)}
+          title={`Copy ${r.cidr_block}`}
+          aria-label={`Copy ${r.cidr_block}`}
+        >
+          <i className="bi bi-clipboard" aria-hidden="true" />
+        </Button>
+      ),
+    },
+  ], []);
 
-  const getExecutionTime = () => {
-    if (!amassIntelResults || !amassIntelResults.execution_time) return 'N/A';
-    return amassIntelResults.execution_time;
-  };
-
-  const getScanStatus = () => {
-    if (!amassIntelResults) return 'Unknown';
-    return amassIntelResults.status || 'Unknown';
-  };
-
-  const formatDate = (dateString) => {
-    if (!dateString) return 'N/A';
-    try {
-      return new Date(dateString).toLocaleString();
-    } catch (error) {
-      return 'Invalid Date';
-    }
-  };
-
-  const renderContent = () => {
-    if (amassIntelResults && amassIntelResults.status === 'error') {
-      return (
-        <div className="text-center py-5">
-          <div className="text-danger mb-3">
-            <i className="bi bi-exclamation-triangle" style={{ fontSize: '3rem' }}></i>
-          </div>
-          <h5 className="text-danger mb-3">Scan Failed</h5>
-          <p className="text-muted mb-3">
-            The Amass Intel scan encountered an error and could not complete successfully.
-          </p>
-          {amassIntelResults.stderr && (
-            <div className="alert alert-danger small text-start mt-3">
-              <strong>Error Details:</strong><br />
-              {amassIntelResults.stderr}
-            </div>
-          )}
-        </div>
-      );
-    }
-
-    if (loading) {
-      return (
-        <div className="text-center py-5">
-          <div className="spinner-border text-danger mb-3" role="status">
-            <span className="visually-hidden">Loading...</span>
-          </div>
-          <p className="text-muted">Loading scan results...</p>
-        </div>
-      );
-    }
-
-    if (error) {
-      return (
-        <div className="text-center py-5">
-          <div className="text-warning mb-3">
-            <i className="bi bi-exclamation-triangle" style={{ fontSize: '3rem' }}></i>
-          </div>
-          <h5 className="text-warning mb-3">Error</h5>
-          <p className="text-muted">{error}</p>
-        </div>
-      );
-    }
-
-    if (networkRanges.length === 0 && asnData.length === 0) {
-      return (
-        <div className="text-center py-5">
-          <div className="text-muted mb-3">
-            <i className="bi bi-cloud" style={{ fontSize: '3rem' }}></i>
-          </div>
-          <h5 className="text-muted mb-3">No Network Ranges Found</h5>
-          <p className="text-muted">
-            The scan completed successfully but found no network ranges or ASN data. This typically indicates:
-          </p>
-          <ul className="list-unstyled text-muted small">
-            <li>• <strong>Cloud-First Infrastructure:</strong> Company likely uses cloud providers (AWS, Azure, GCP)</li>
-            <li>• <strong>No Direct ASN Ownership:</strong> Infrastructure hosted under cloud provider ASNs</li>
-            <li>• <strong>Modern Architecture:</strong> Serverless, containerized, or fully managed services</li>
-            <li>• <strong>Attack Surface:</strong> Focus on web applications, APIs, and cloud services instead</li>
-          </ul>
-          <div className="alert alert-info mt-3">
-            <small>
-              <i className="bi bi-info-circle me-2"></i>
-              <strong>Recommendation:</strong> Consider using subdomain enumeration, cloud asset discovery, or web application testing tools for cloud-native targets.
-            </small>
-          </div>
-        </div>
-      );
-    }
-
-    return (
-      <>
-        <Nav variant="tabs" className="mb-3">
-          <Nav.Item>
-            <Nav.Link 
-              active={activeTab === 'networks'} 
-              onClick={() => setActiveTab('networks')}
-              className={activeTab === 'networks' ? 'text-danger' : 'text-white'}
-            >
-              Network Ranges ({networkRanges.length})
-            </Nav.Link>
-          </Nav.Item>
-          <Nav.Item>
-            <Nav.Link 
-              active={activeTab === 'asn'} 
-              onClick={() => setActiveTab('asn')}
-              className={activeTab === 'asn' ? 'text-danger' : 'text-white'}
-            >
-              ASN Data ({asnData.length})
-            </Nav.Link>
-          </Nav.Item>
-        </Nav>
-
-        {activeTab === 'networks' && (
-          <div style={{ maxHeight: '400px', overflowY: 'auto' }}>
-            {networkRanges.length > 0 ? (
-              <Table striped bordered hover variant="dark" className="mb-0">
-                <thead>
-                  <tr>
-                    <th>CIDR Block</th>
-                    <th>ASN</th>
-                    <th>Organization</th>
-                    <th>Description</th>
-                    <th>Country</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {networkRanges.map((network) => (
-                    <tr key={network.id}>
-                      <td className="font-monospace">{network.cidr_block}</td>
-                      <td className="font-monospace">{network.asn || 'N/A'}</td>
-                      <td>{network.organization || 'N/A'}</td>
-                      <td>{network.description || 'N/A'}</td>
-                      <td>
-                        {network.country ? (
-                          <span className="badge bg-secondary">{network.country}</span>
-                        ) : 'N/A'}
-                      </td>
-                      <td>
-                        <button 
-                          onClick={() => handleCopyText(network.cidr_block)}
-                          className="btn btn-sm btn-outline-danger"
-                          title="Copy CIDR block"
-                        >
-                          <MdCopyAll size={14} />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
-            ) : (
-              <div className="text-center py-4">
-                <p className="text-muted">No network ranges found.</p>
-              </div>
-            )}
-          </div>
-        )}
-
-        {activeTab === 'asn' && (
-          <div style={{ maxHeight: '400px', overflowY: 'auto' }}>
-            {asnData.length > 0 ? (
-              <Table striped bordered hover variant="dark" className="mb-0">
-                <thead>
-                  <tr>
-                    <th>ASN Number</th>
-                    <th>Organization</th>
-                    <th>Description</th>
-                    <th>Country</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {asnData.map((asn, index) => (
-                    <tr key={index}>
-                      <td className="font-monospace">AS{asn.asn_number}</td>
-                      <td>{asn.organization || 'N/A'}</td>
-                      <td>{asn.description || 'N/A'}</td>
-                      <td>
-                        {asn.country ? (
-                          <span className="badge bg-secondary">{asn.country}</span>
-                        ) : 'N/A'}
-                      </td>
-                      <td>
-                        <button 
-                          onClick={() => handleCopyText(`AS${asn.asn_number}`)}
-                          className="btn btn-sm btn-outline-danger"
-                          title="Copy ASN"
-                        >
-                          <MdCopyAll size={14} />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
-            ) : (
-              <div className="text-center py-4">
-                <p className="text-muted">No ASN data found.</p>
-              </div>
-            )}
-          </div>
-        )}
-      </>
-    );
-  };
+  const asnColumns = useMemo(() => [
+    {
+      key: 'asn_number',
+      label: 'ASN Number',
+      sortable: true,
+      accessor: (r) => `AS${r.asn_number}`,
+      cellClassName: 'af-mono',
+    },
+    { key: 'organization', label: 'Organization', sortable: true, accessor: (r) => formatEmpty(r.organization) },
+    { key: 'description', label: 'Description', sortable: true, accessor: (r) => formatEmpty(r.description) },
+    {
+      key: 'country',
+      label: 'Country',
+      sortable: true,
+      width: '100px',
+      accessor: (r) => formatEmpty(r.country),
+      render: (r) => (r.country ? <span className="af-tag">{r.country}</span> : <span className="text-secondary">-</span>),
+    },
+    {
+      key: 'actions',
+      label: 'Copy',
+      width: '72px',
+      exportable: false,
+      copyable: false,
+      cellClassName: 'text-end',
+      render: (r) => (
+        <Button
+          variant="secondary"
+          size="sm"
+          className="af-btn-ghost py-0 px-2"
+          onClick={() => handleCopyText(`AS${r.asn_number}`)}
+          title={`Copy AS${r.asn_number}`}
+          aria-label={`Copy AS${r.asn_number}`}
+        >
+          <i className="bi bi-clipboard" aria-hidden="true" />
+        </Button>
+      ),
+    },
+  ], []);
 
   return (
-    <Modal 
-      data-bs-theme="dark" 
-      show={showAmassIntelResultsModal} 
-      onHide={handleCloseAmassIntelResultsModal} 
-      size="xl"
-      dialogClassName="modal-90w"
+    <AppModal
+      show={showAmassIntelResultsModal}
+      onHide={handleCloseAmassIntelResultsModal}
+      title="Amass Intel Results"
+      subtitle={amassIntelResults?.company_name ? `Company: ${amassIntelResults.company_name}` : null}
+      badge={amassIntelResults && <StatusPill status={amassIntelResults.status} />}
+      wide
+      showDefaultClose
     >
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">
-          Amass Intel Results - Network Ranges
-          {amassIntelResults && (
-            <span className="text-white fs-6 ms-3">
-              Company: {amassIntelResults.company_name}
-            </span>
-          )}
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        {amassIntelResults && (
-          <Row className="mb-3">
-            <Col md={3}>
-              <small className="text-white-50">Status:</small>
-              <div className={`text-${getScanStatus() === 'success' ? 'success' : getScanStatus() === 'error' ? 'danger' : 'warning'}`}>
-                {getScanStatus()}
-              </div>
-            </Col>
-            <Col md={3}>
-              <small className="text-white-50">Execution Time:</small>
-              <div className="text-white">{getExecutionTime()}</div>
-            </Col>
-            <Col md={3}>
-              <small className="text-white-50">Network Ranges:</small>
-              <div className="text-danger fw-bold">{networkRanges.length}</div>
-            </Col>
-            <Col md={3}>
-              <small className="text-white-50">ASN Records:</small>
-              <div className="text-info fw-bold">{asnData.length}</div>
-            </Col>
-          </Row>
-        )}
+      {amassIntelResults && (
+        <div className="af-metric-grid mb-3">
+          <div className="af-metric-cell">
+            <div className="af-metric-val" style={{ fontSize: '1rem' }}>
+              <StatusPill status={amassIntelResults.status} />
+            </div>
+            <div className="af-metric-label">Status</div>
+          </div>
+          <div className="af-metric-cell">
+            <div className="af-metric-val" style={{ fontSize: '1.05rem' }}>
+              {formatDuration(amassIntelResults.execution_time)}
+            </div>
+            <div className="af-metric-label">Execution Time</div>
+          </div>
+          <div className="af-metric-cell">
+            <div className={`af-metric-val ${networkRanges.length > 0 ? '' : 'is-zero'}`}>
+              {formatCount(networkRanges.length)}
+            </div>
+            <div className="af-metric-label">Network Ranges</div>
+          </div>
+          <div className="af-metric-cell">
+            <div className={`af-metric-val ${asnData.length > 0 ? '' : 'is-zero'}`}>
+              {formatCount(asnData.length)}
+            </div>
+            <div className="af-metric-label">ASN Records</div>
+          </div>
+        </div>
+      )}
 
-        {renderContent()}
-      </Modal.Body>
-    </Modal>
+      {amassIntelResults?.status === 'error' ? (
+        <ErrorBanner error={amassIntelResults.stderr || 'The Amass Intel scan encountered an error.'} />
+      ) : loading ? (
+        <LoadingState message="Loading Amass Intel results..." />
+      ) : error ? (
+        <ErrorBanner error={error} />
+      ) : networkRanges.length === 0 && asnData.length === 0 ? (
+        <div>
+          <EmptyState
+            icon="bi-cloud"
+            title="No Network Ranges Found"
+            description="This company may use cloud-hosted infrastructure without direct ASN ownership. Consider focusing on root domain and cloud asset enumeration."
+          />
+          <Alert variant="info" className="small mb-0">
+            <i className="bi bi-info-circle me-2" aria-hidden="true" />
+            <strong>Tip:</strong> Cloud-first organizations commonly host services under AWS, Azure, or GCP ASNs rather than owning dedicated netblocks.
+          </Alert>
+        </div>
+      ) : (
+        <>
+          <Nav variant="tabs" className="mb-3">
+            <Nav.Item>
+              <Nav.Link active={activeTab === 'networks'} onClick={() => setActiveTab('networks')}>
+                Network Ranges ({formatCount(networkRanges.length)})
+              </Nav.Link>
+            </Nav.Item>
+            <Nav.Item>
+              <Nav.Link active={activeTab === 'asn'} onClick={() => setActiveTab('asn')}>
+                ASN Data ({formatCount(asnData.length)})
+              </Nav.Link>
+            </Nav.Item>
+          </Nav>
+
+          {activeTab === 'networks' && (
+            <DataTable
+              columns={networkColumns}
+              rows={networkRanges}
+              rowKey={(r, i) => r.id ?? `${r.cidr_block}-${i}`}
+              searchable
+              searchPlaceholder="Filter CIDR blocks, ASNs, orgs, or countries... (use -term to exclude)"
+              copyable
+              copyAccessor={(r) => r.cidr_block}
+              exportable
+              exportFilename="amass-intel-networks.csv"
+              initialSort={{ key: 'cidr_block', dir: 'asc' }}
+              emptyTitle="No network ranges found"
+            />
+          )}
+
+          {activeTab === 'asn' && (
+            <DataTable
+              columns={asnColumns}
+              rows={asnData}
+              rowKey={(r, i) => r.id ?? `${r.asn_number}-${i}`}
+              searchable
+              searchPlaceholder="Filter ASN numbers, orgs, or countries... (use -term to exclude)"
+              copyable
+              copyAccessor={(r) => `AS${r.asn_number}`}
+              exportable
+              exportFilename="amass-intel-asns.csv"
+              initialSort={{ key: 'asn_number', dir: 'asc' }}
+              emptyTitle="No ASN data found"
+            />
+          )}
+        </>
+      )}
+    </AppModal>
   );
 };
 
-export const AmassIntelHistoryModal = ({ 
-  showAmassIntelHistoryModal, 
-  handleCloseAmassIntelHistoryModal, 
-  amassIntelScans 
+export const AmassIntelHistoryModal = ({
+  showAmassIntelHistoryModal,
+  handleCloseAmassIntelHistoryModal,
+  amassIntelScans = [],
 }) => {
-  const formatDate = (dateString) => {
-    return new Date(dateString).toLocaleString();
-  };
+  const rows = useMemo(() => (Array.isArray(amassIntelScans) ? amassIntelScans : []), [amassIntelScans]);
 
-  const getStatusBadge = (status) => {
-    const statusColors = {
-      'success': 'success',
-      'running': 'primary',
-      'pending': 'warning',
-      'error': 'danger'
-    };
-    return <span className={`badge bg-${statusColors[status] || 'secondary'}`}>{status}</span>;
-  };
+  const columns = useMemo(() => [
+    { key: 'company_name', label: 'Company Name', sortable: true, accessor: (r) => formatEmpty(r.company_name) },
+    {
+      key: 'status',
+      label: 'Status',
+      sortable: true,
+      width: '140px',
+      render: (r) => <StatusPill status={r.status} />,
+    },
+    {
+      key: 'execution_time',
+      label: 'Execution Time',
+      sortable: true,
+      width: '150px',
+      accessor: (r) => formatDuration(r.execution_time),
+      cellClassName: 'af-mono text-secondary',
+    },
+    {
+      key: 'created_at',
+      label: 'Created At',
+      sortable: true,
+      sortValue: (r) => (r.created_at ? new Date(r.created_at).getTime() : 0),
+      render: (r) => (r.created_at ? new Date(r.created_at).toLocaleString() : '-'),
+      cellClassName: 'af-mono text-secondary',
+    },
+  ], []);
 
   return (
-    <Modal 
-      show={showAmassIntelHistoryModal} 
-      onHide={handleCloseAmassIntelHistoryModal} 
+    <AppModal
+      show={showAmassIntelHistoryModal}
+      onHide={handleCloseAmassIntelHistoryModal}
+      title="Amass Intel Scan History"
+      subtitle="Network & ASN discovery runs"
+      badge={<span className="af-tag af-num">{formatCount(rows.length)}</span>}
       size="xl"
-      className="text-white"
+      showDefaultClose
     >
-      <Modal.Header closeButton className="bg-dark border-danger">
-        <Modal.Title className="text-danger">Amass Intel Scan History - Network Discovery</Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="bg-dark">
-        {amassIntelScans && amassIntelScans.length > 0 ? (
-          <Table striped bordered hover variant="dark" className="mb-0">
-            <thead>
-              <tr>
-                <th>Company Name</th>
-                <th>Status</th>
-                <th>Execution Time</th>
-                <th>Created At</th>
-              </tr>
-            </thead>
-            <tbody>
-              {amassIntelScans.map((scan, index) => (
-                <tr key={index}>
-                  <td>{scan.company_name}</td>
-                  <td>{getStatusBadge(scan.status)}</td>
-                  <td>{scan.execution_time || 'N/A'}</td>
-                  <td>{formatDate(scan.created_at)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        ) : (
-          <div className="text-center py-4">
-            <p className="text-muted">No Amass Intel scans found.</p>
-          </div>
-        )}
-      </Modal.Body>
-    </Modal>
+      <DataTable
+        columns={columns}
+        rows={rows}
+        rowKey={(r, i) => r.scan_id ?? r.id ?? i}
+        searchable
+        searchPlaceholder="Filter scan history..."
+        exportable
+        exportFilename="amass-intel-history.csv"
+        initialSort={{ key: 'created_at', dir: 'desc' }}
+        emptyTitle="No Amass Intel scans found"
+        emptyDescription="Run an Amass Intel scan to see scan history here."
+      />
+    </AppModal>
   );
-}; 
+};

@@ -168,8 +168,8 @@ const BODYLESS_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 // place rather than send them to the docs.
 const SKIP_REASONS = {
   exclusion: 'Excluded by a safety rule',
-  write_op: 'Held back as a likely write — turn on "Replay recorded writes" to include',
-  infrastructure: 'Edge infrastructure or analytics beacon — turn on "Include infrastructure" to include',
+  write_op: 'Held back as a likely write - turn on "Replay recorded writes" to include',
+  infrastructure: 'Edge infrastructure or analytics beacon - turn on "Include infrastructure" to include',
   method: 'Verb not selected for this run',
   over_budget: 'Past the request budget',
   unusable_url: 'Row does not parse to an http(s) URL',
@@ -2768,17 +2768,18 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
           </>
         ) : (
           <>
+            <Button variant="secondary" className="af-btn-secondary" onClick={attemptClose}>Close</Button>
             <Button
-              variant="danger"
+              variant="light"
+              className="af-btn-primary"
               disabled={Boolean(saveBlockedReason) || saving}
               onClick={save}
               title={saveBlockedReason || 'Store this configuration against this target.'}
             >
               {saving
                 ? <><Spinner animation="border" size="sm" className="me-2" />Saving</>
-                : <><i className="bi bi-save me-2" />Save configuration</>}
+                : <><i className="bi bi-save me-2" aria-hidden="true" />Save configuration</>}
             </Button>
-            <Button variant="secondary" onClick={attemptClose}>Close</Button>
           </>
         )}
       </Modal.Footer>

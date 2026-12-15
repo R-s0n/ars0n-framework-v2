@@ -1,46 +1,53 @@
 import { useMemo } from 'react';
-import { Modal, Table } from 'react-bootstrap';
+import { AppModal, DataTable } from '../components/ui';
+import { formatCount } from '../utils/formatters';
 
 export const Sublist3rResultsModal = ({
   showSublist3rResultsModal,
   handleCloseSublist3rResultsModal,
-  sublist3rResults
+  sublist3rResults,
 }) => {
-  const parseSublist3rResults = (results) => {
-    if (!results || !results.result) return [];
+  const rows = useMemo(() => {
+    if (!sublist3rResults?.result) return [];
     try {
-      return results.result.split('\n')
-        .filter(line => line.trim())
-        .map(line => line.trim());
+      return sublist3rResults.result
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((subdomain, idx) => ({ id: idx + 1, subdomain }));
     } catch (error) {
       console.error('Error parsing Sublist3r results:', error);
       return [];
     }
-  };
+  }, [sublist3rResults]);
 
-  const parsedResults = useMemo(() => sublist3rResults ? parseSublist3rResults(sublist3rResults) : [], [sublist3rResults]);
+  const columns = useMemo(() => [
+    { key: 'id', label: '#', sortable: true, width: '68px', cellClassName: 'af-mono text-secondary' },
+    { key: 'subdomain', label: 'Subdomain', sortable: true, cellClassName: 'af-mono' },
+  ], []);
 
   return (
-    <Modal data-bs-theme="dark" show={showSublist3rResultsModal} onHide={handleCloseSublist3rResultsModal} size="xl">
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">Sublist3r Results</Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        <Table striped bordered hover>
-          <thead>
-            <tr>
-              <th>Subdomain</th>
-            </tr>
-          </thead>
-          <tbody>
-            {parsedResults.map((subdomain, index) => (
-              <tr key={index}>
-                <td>{subdomain}</td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      </Modal.Body>
-    </Modal>
+    <AppModal
+      show={showSublist3rResultsModal}
+      onHide={handleCloseSublist3rResultsModal}
+      title="Passive OSINT Results"
+      badge={<span className="af-tag af-num">{formatCount(rows.length)}</span>}
+      size="xl"
+      showDefaultClose
+    >
+      <DataTable
+        columns={columns}
+        rows={rows}
+        searchable
+        searchPlaceholder="Filter subdomains... (use -term to exclude)"
+        copyable
+        copyAccessor={(r) => r.subdomain}
+        exportable
+        exportFilename="passive-osint-subdomains.csv"
+        initialSort={{ key: 'subdomain', dir: 'asc' }}
+        emptyTitle="No subdomains found"
+        emptyDescription="Run Passive OSINT to gather subdomains from free keyless sources."
+      />
+    </AppModal>
   );
-}; 
+};

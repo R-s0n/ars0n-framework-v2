@@ -1,153 +1,203 @@
-import { useState, useEffect } from 'react';
-import { Modal, Form, ListGroup, Button } from 'react-bootstrap';
+import { useState, useEffect, useMemo } from 'react';
+import { Form, InputGroup } from 'react-bootstrap';
+import { AppModal, DataTable, EmptyState } from '../components/ui';
+import { formatCount, matchesQuery } from '../utils/formatters';
 
 const DNSRecordsModal = ({ showDNSRecordsModal, handleCloseDNSRecordsModal, dnsRecords = [] }) => {
-  const [filterOptions, setFilterOptions] = useState({});
-  const [filteredRecords, setFilteredRecords] = useState([]);
+  const safeRecords = useMemo(() => (Array.isArray(dnsRecords) ? dnsRecords : []), [dnsRecords]);
+  const [selectedTypes, setSelectedTypes] = useState(new Set());
+
+  const recordTypes = useMemo(
+    () => Array.from(new Set(safeRecords.map((r) => r?.type).filter(Boolean))).sort(),
+    [safeRecords]
+  );
 
   useEffect(() => {
-    try {
-      const records = Array.isArray(dnsRecords) ? dnsRecords : [];
-      const initialFilterOptions = records.reduce((acc, record) => {
-        acc[record.type] = true;
-        return acc;
-      }, {});
-      setFilterOptions(initialFilterOptions);
-      setFilteredRecords(records);
-    } catch {
-      setFilterOptions({});
-      setFilteredRecords([]);
-    }
+    setSelectedTypes(new Set());
   }, [dnsRecords]);
 
-  const handleFilterChange = (recordType) => {
-    const updatedFilterOptions = {
-      ...filterOptions,
-      [recordType]: !filterOptions[recordType],
-    };
-
-    setFilterOptions(updatedFilterOptions);
-
-    const updatedFilteredRecords = dnsRecords.filter(
-      (record) => updatedFilterOptions[record.type]
-    );
-    setFilteredRecords(updatedFilteredRecords);
+  const toggleType = (type) => {
+    setSelectedTypes((prev) => {
+      const next = new Set(prev);
+      if (next.has(type)) next.delete(type);
+      else next.add(type);
+      return next;
+    });
   };
 
+  const filteredRecords = useMemo(() => {
+    if (selectedTypes.size === 0) return safeRecords;
+    return safeRecords.filter((r) => r && selectedTypes.has(r.type));
+  }, [safeRecords, selectedTypes]);
+
+  const chips = useMemo(
+    () => recordTypes.map((type) => ({
+      key: type,
+      label: type,
+      count: safeRecords.filter((r) => r?.type === type).length,
+      active: selectedTypes.has(type),
+      onClick: () => toggleType(type),
+    })),
+    [recordTypes, safeRecords, selectedTypes]
+  );
+
+  const columns = useMemo(() => [
+    {
+      key: 'type',
+      label: 'Type',
+      sortable: true,
+      width: '100px',
+      render: (r) => <span className="af-tag af-mono">{r.type || '-'}</span>,
+    },
+    { key: 'record', label: 'Record', sortable: true, cellClassName: 'af-mono text-break' },
+  ], []);
+
   return (
-    <Modal data-bs-theme="dark" show={showDNSRecordsModal} onHide={handleCloseDNSRecordsModal} size="lg">
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">DNS Records</Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        <Form className="d-flex justify-content-between flex-wrap">
-          {Array.isArray(dnsRecords) && dnsRecords.length > 0 ? (
-            Array.from(new Set(dnsRecords.map((record) => record.type))).map((recordType) => (
-              <Form.Check
-                className="text-danger custom-checkbox"
-                key={recordType}
-                type="checkbox"
-                label={recordType}
-                checked={filterOptions[recordType] || false}
-                onChange={() => handleFilterChange(recordType)}
-              />
-            ))
-          ) : (
-            <p>No DNS records available</p>
-          )}
-        </Form>
-        <ListGroup className="mt-3">
-          {filteredRecords.map((record) => (
-            <ListGroup.Item key={record.id}>{record.record}</ListGroup.Item>
-          ))}
-        </ListGroup>
-      </Modal.Body>
-    </Modal>
+    <AppModal
+      show={showDNSRecordsModal}
+      onHide={handleCloseDNSRecordsModal}
+      title="DNS Records"
+      badge={<span className="af-tag af-num">{formatCount(safeRecords.length)}</span>}
+      size="xl"
+      showDefaultClose
+    >
+      <DataTable
+        columns={columns}
+        rows={filteredRecords}
+        rowKey={(r, i) => r.id ?? i}
+        searchable
+        searchPlaceholder="Filter DNS records... (use -term to exclude)"
+        chips={chips}
+        hasExternalFilters={selectedTypes.size > 0}
+        onClearExternalFilters={() => setSelectedTypes(new Set())}
+        copyable
+        copyAccessor={(r) => r.record}
+        exportable
+        exportFilename="amass-dns-records.csv"
+        initialSort={{ key: 'type', dir: 'asc' }}
+        emptyTitle="No DNS records available"
+        emptyDescription="Run an Amass Enum scan to collect DNS records for this target."
+      />
+    </AppModal>
   );
 };
 
 const SubdomainsModal = ({ showSubdomainsModal, handleCloseSubdomainsModal, subdomains = [] }) => {
-  const subs = Array.isArray(subdomains) ? subdomains : [];
+  const rows = useMemo(() => {
+    const subs = Array.isArray(subdomains) ? subdomains : [];
+    return subs.map((subdomain, idx) => ({ id: idx + 1, subdomain }));
+  }, [subdomains]);
+
+  const columns = useMemo(() => [
+    { key: 'id', label: '#', sortable: true, width: '68px', cellClassName: 'af-mono text-secondary' },
+    { key: 'subdomain', label: 'Subdomain', sortable: true, cellClassName: 'af-mono' },
+  ], []);
+
   return (
-    <Modal data-bs-theme="dark" show={showSubdomainsModal} onHide={handleCloseSubdomainsModal} size="lg">
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">Subdomains</Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        <ListGroup className="mt-3">
-          {subs.map((subdomain, index) => (
-            <ListGroup.Item key={index}>{subdomain}</ListGroup.Item>
-          ))}
-        </ListGroup>
-      </Modal.Body>
-    </Modal>
+    <AppModal
+      show={showSubdomainsModal}
+      onHide={handleCloseSubdomainsModal}
+      title="Amass Subdomains"
+      badge={<span className="af-tag af-num">{formatCount(rows.length)}</span>}
+      size="xl"
+      showDefaultClose
+    >
+      <DataTable
+        columns={columns}
+        rows={rows}
+        searchable
+        searchPlaceholder="Filter subdomains... (use -term to exclude)"
+        copyable
+        copyAccessor={(r) => r.subdomain}
+        exportable
+        exportFilename="amass-subdomains.csv"
+        initialSort={{ key: 'subdomain', dir: 'asc' }}
+        emptyTitle="No subdomains discovered"
+        emptyDescription="Run an Amass Enum scan to populate discovered subdomains."
+      />
+    </AppModal>
   );
 };
 
 const CloudDomainsModal = ({ showCloudDomainsModal, handleCloseCloudDomainsModal, cloudDomains = [] }) => {
-  const [filterOptions, setFilterOptions] = useState({});
-  const [filteredDomains, setFilteredDomains] = useState([]);
+  const safeDomains = useMemo(
+    () => (Array.isArray(cloudDomains) ? cloudDomains.filter(Boolean) : []),
+    [cloudDomains]
+  );
+  const [selectedTypes, setSelectedTypes] = useState(new Set());
+
+  const cloudTypes = useMemo(
+    () => Array.from(new Set(safeDomains.map((d) => d.type).filter(Boolean))).sort(),
+    [safeDomains]
+  );
 
   useEffect(() => {
-    try {
-      const domains = Array.isArray(cloudDomains) ? cloudDomains : [];
-      const initialFilterOptions = domains.reduce((acc, domain) => {
-        if (domain && domain.type) {
-          acc[domain.type] = true;
-        }
-        return acc;
-      }, {});
-      setFilterOptions(initialFilterOptions);
-      setFilteredDomains(domains);
-    } catch (error) {
-      console.error('Error processing cloud domains:', error);
-      setFilterOptions({});
-      setFilteredDomains([]);
-    }
+    setSelectedTypes(new Set());
   }, [cloudDomains]);
 
-  const handleFilterChange = (cloudType) => {
-    const updatedFilterOptions = {
-      ...filterOptions,
-      [cloudType]: !filterOptions[cloudType],
-    };
-
-    setFilterOptions(updatedFilterOptions);
-
-    const updatedFilteredDomains = (Array.isArray(cloudDomains) ? cloudDomains : []).filter(
-      (domain) => domain && domain.type && updatedFilterOptions[domain.type]
-    );
-    setFilteredDomains(updatedFilteredDomains);
+  const toggleType = (type) => {
+    setSelectedTypes((prev) => {
+      const next = new Set(prev);
+      if (next.has(type)) next.delete(type);
+      else next.add(type);
+      return next;
+    });
   };
 
-  return (
-    <Modal data-bs-theme="dark" show={showCloudDomainsModal} onHide={handleCloseCloudDomainsModal} size="lg">
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">Cloud Domains</Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        <Form className="d-flex flex-wrap gap-5 justify-content-center px-3">
-          {Array.from(new Set((Array.isArray(cloudDomains) ? cloudDomains : [])
-            .filter(domain => domain && domain.type)
-            .map((domain) => domain.type))).map((cloudType) => (
-            <Form.Check
-              className="text-primary custom-checkbox"
-              key={cloudType}
-              type="checkbox"
-              label={cloudType}
-              checked={filterOptions[cloudType] || false}
-              onChange={() => handleFilterChange(cloudType)}
-            />
-          ))}
-        </Form>
+  const filteredDomains = useMemo(() => {
+    if (selectedTypes.size === 0) return safeDomains;
+    return safeDomains.filter((d) => selectedTypes.has(d.type));
+  }, [safeDomains, selectedTypes]);
 
-        <ListGroup className="mt-3">
-          {(Array.isArray(filteredDomains) ? filteredDomains : []).map((domain, index) => (
-            <ListGroup.Item key={index}>{domain && domain.name}</ListGroup.Item>
-          ))}
-        </ListGroup>
-      </Modal.Body>
-    </Modal>
+  const chips = useMemo(
+    () => cloudTypes.map((type) => ({
+      key: type,
+      label: type,
+      count: safeDomains.filter((d) => d.type === type).length,
+      active: selectedTypes.has(type),
+      onClick: () => toggleType(type),
+    })),
+    [cloudTypes, safeDomains, selectedTypes]
+  );
+
+  const columns = useMemo(() => [
+    {
+      key: 'type',
+      label: 'Provider',
+      sortable: true,
+      width: '140px',
+      render: (r) => <span className="af-tag">{r.type || '-'}</span>,
+    },
+    { key: 'name', label: 'Cloud Domain', sortable: true, cellClassName: 'af-mono text-break' },
+  ], []);
+
+  return (
+    <AppModal
+      show={showCloudDomainsModal}
+      onHide={handleCloseCloudDomainsModal}
+      title="Cloud Domains"
+      badge={<span className="af-tag af-num">{formatCount(safeDomains.length)}</span>}
+      size="xl"
+      showDefaultClose
+    >
+      <DataTable
+        columns={columns}
+        rows={filteredDomains}
+        rowKey={(r, i) => r.id ?? `${r.type}-${r.name}-${i}`}
+        searchable
+        searchPlaceholder="Filter cloud domains... (use -term to exclude)"
+        chips={chips}
+        hasExternalFilters={selectedTypes.size > 0}
+        onClearExternalFilters={() => setSelectedTypes(new Set())}
+        copyable
+        copyAccessor={(r) => r.name}
+        exportable
+        exportFilename="amass-cloud-domains.csv"
+        initialSort={{ key: 'name', dir: 'asc' }}
+        emptyTitle="No cloud domains discovered"
+        emptyDescription="Run an Amass Enum scan to identify cloud-hosted subdomains."
+      />
+    </AppModal>
   );
 };
 
@@ -156,8 +206,9 @@ const InfrastructureMapModal = ({ showInfraModal, handleCloseInfraModal, scanId 
     asns: [],
     serviceProviders: [],
     subnets: [],
-    dnsRecords: []
+    dnsRecords: [],
   });
+  const [filterQuery, setFilterQuery] = useState('');
 
   useEffect(() => {
     if (scanId && scanId !== 'No scans available') {
@@ -165,7 +216,7 @@ const InfrastructureMapModal = ({ showInfraModal, handleCloseInfraModal, scanId 
         fetch(`/api/amass/${scanId}/asn`),
         fetch(`/api/amass/${scanId}/sp`),
         fetch(`/api/amass/${scanId}/subnet`),
-        fetch(`/api/amass/${scanId}/dns`)
+        fetch(`/api/amass/${scanId}/dns`),
       ])
         .then(async ([asnRes, spRes, subnetRes, dnsRes]) => {
           try {
@@ -173,19 +224,17 @@ const InfrastructureMapModal = ({ showInfraModal, handleCloseInfraModal, scanId 
               asnRes.json(),
               spRes.json(),
               subnetRes.json(),
-              dnsRes.json()
+              dnsRes.json(),
             ]);
 
-            // Ensure arrays and add null checks
             const safeAsns = Array.isArray(asns) ? asns : [];
             const safeServiceProviders = Array.isArray(serviceProviders) ? serviceProviders : [];
             const safeSubnets = Array.isArray(subnets) ? subnets : [];
             const safeDnsRecords = Array.isArray(dnsRecords) ? dnsRecords : [];
 
-            // Remove duplicate ASNs based on ASN number
             const uniqueAsns = [...new Map(safeAsns
-              .filter(item => item && item.raw_data)
-              .map(item => {
+              .filter((item) => item && item.raw_data)
+              .map((item) => {
                 const match = item.raw_data.match(/^\d+/);
                 const asnNumber = match ? match[0] : null;
                 return asnNumber ? [asnNumber, item] : null;
@@ -193,30 +242,20 @@ const InfrastructureMapModal = ({ showInfraModal, handleCloseInfraModal, scanId 
               .filter(Boolean))
               .values()];
 
-            setInfraData({ 
-              asns: uniqueAsns, 
-              serviceProviders: safeServiceProviders, 
-              subnets: safeSubnets, 
-              dnsRecords: safeDnsRecords 
+            setInfraData({
+              asns: uniqueAsns,
+              serviceProviders: safeServiceProviders,
+              subnets: safeSubnets,
+              dnsRecords: safeDnsRecords,
             });
           } catch (error) {
             console.error('Error processing infrastructure data:', error);
-            setInfraData({
-              asns: [],
-              serviceProviders: [],
-              subnets: [],
-              dnsRecords: []
-            });
+            setInfraData({ asns: [], serviceProviders: [], subnets: [], dnsRecords: [] });
           }
         })
-        .catch(error => {
+        .catch((error) => {
           console.error('Error fetching infrastructure data:', error);
-          setInfraData({
-            asns: [],
-            serviceProviders: [],
-            subnets: [],
-            dnsRecords: []
-          });
+          setInfraData({ asns: [], serviceProviders: [], subnets: [], dnsRecords: [] });
         });
     }
   }, [scanId]);
@@ -228,10 +267,9 @@ const InfrastructureMapModal = ({ showInfraModal, handleCloseInfraModal, scanId 
       if (!match) return [];
       const asnNumber = match[0];
       return (Array.isArray(infraData.subnets) ? infraData.subnets : [])
-        .filter(subnet => subnet && subnet.raw_data && 
+        .filter((subnet) => subnet && subnet.raw_data &&
           subnet.raw_data.includes(`${asnNumber} (ASN) --> announces`));
-    } catch (error) {
-      console.error('Error getting subnets for ASN:', error);
+    } catch {
       return [];
     }
   };
@@ -243,20 +281,16 @@ const InfrastructureMapModal = ({ showInfraModal, handleCloseInfraModal, scanId 
       if (!match) return [];
       const subnetCidr = match[1];
       return (Array.isArray(infraData.dnsRecords) ? infraData.dnsRecords : [])
-        .filter(record => {
+        .filter((record) => {
           if (!record || !record.record) return false;
           const ipMatch = record.record.match(/\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b/);
           if (!ipMatch) return false;
-          
           const ip = ipMatch[0];
           const [subnetBase, mask] = subnetCidr.split('/');
           if (!subnetBase || !mask) return false;
-          
-          // Simple IP matching - could be enhanced with proper subnet calculation
           return ip.startsWith(subnetBase.split('.').slice(0, mask >= 24 ? 3 : 2).join('.'));
         });
-    } catch (error) {
-      console.error('Error getting DNS records for subnet:', error);
+    } catch {
       return [];
     }
   };
@@ -264,7 +298,7 @@ const InfrastructureMapModal = ({ showInfraModal, handleCloseInfraModal, scanId 
   const getUnassociatedDnsRecords = () => {
     try {
       const allSubnets = (Array.isArray(infraData.subnets) ? infraData.subnets : [])
-        .map(subnet => {
+        .map((subnet) => {
           if (!subnet || !subnet.raw_data) return null;
           const match = subnet.raw_data.match(/([0-9a-f:./]+)\s+\(Netblock\)/i);
           return match ? match[1] : null;
@@ -272,109 +306,138 @@ const InfrastructureMapModal = ({ showInfraModal, handleCloseInfraModal, scanId 
         .filter(Boolean);
 
       return (Array.isArray(infraData.dnsRecords) ? infraData.dnsRecords : [])
-        .filter(record => {
-          if (!record || !record.record) return true; // Include records without valid data
+        .filter((record) => {
+          if (!record || !record.record) return true;
           const ipMatch = record.record.match(/\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b/);
-          if (!ipMatch) return true; // Include records without IPs
-          
+          if (!ipMatch) return true;
           const ip = ipMatch[0];
-          return !allSubnets.some(subnetCidr => {
+          return !allSubnets.some((subnetCidr) => {
             if (!subnetCidr) return false;
             const [subnetBase, mask] = subnetCidr.split('/');
             if (!subnetBase || !mask) return false;
             return ip.startsWith(subnetBase.split('.').slice(0, mask >= 24 ? 3 : 2).join('.'));
           });
         });
-    } catch (error) {
-      console.error('Error getting unassociated DNS records:', error);
+    } catch {
       return [];
     }
   };
 
+  const filteredAsns = useMemo(() => {
+    const q = filterQuery.trim();
+    if (!q) return infraData.asns;
+    return infraData.asns.filter((asn) => {
+      if (matchesQuery(asn?.raw_data || '', q)) return true;
+      return getSubnetsForAsn(asn).some((subnet) => (
+        matchesQuery(subnet?.raw_data || '', q) ||
+        getDnsRecordsForSubnet(subnet).some((r) => matchesQuery(r?.record || '', q))
+      ));
+    });
+  }, [infraData, filterQuery]);
+
+  const unassociated = useMemo(() => {
+    const list = getUnassociatedDnsRecords();
+    if (!filterQuery.trim()) return list;
+    return list.filter((r) => matchesQuery(r?.record || '', filterQuery));
+  }, [infraData, filterQuery]);
+
+  const renderRecordItem = (record, key) => {
+    const host = record?.record ? record.record.split(' ')[0] : '';
+    return (
+      <li key={key} className="py-1" style={{ paddingLeft: '36px', color: 'var(--af-text-secondary)' }}>
+        <span>{record.record}</span>
+        {host && (
+          <span className="ms-2">
+            <a
+              href={`https://${host}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: 'var(--af-info-icon)', textDecoration: 'none' }}
+            >
+              https://{host}
+            </a>
+          </span>
+        )}
+      </li>
+    );
+  };
+
   return (
-    <Modal 
-      data-bs-theme="dark" 
-      show={showInfraModal} 
-      onHide={handleCloseInfraModal} 
-      size="xl" 
-      fullscreen={true}
+    <AppModal
+      show={showInfraModal}
+      onHide={handleCloseInfraModal}
+      title="Infrastructure Map"
+      subtitle="ASN -> Netblock -> DNS Record hierarchy"
+      badge={<span className="af-tag af-num">{formatCount(infraData.asns.length)} ASNs</span>}
+      fullscreen
+      showDefaultClose
     >
-      <Modal.Header closeButton>
-        <Modal.Title style={{ color: '#FF4500' }}>Infrastructure Map</Modal.Title>
-      </Modal.Header>
-      <Modal.Body style={{ backgroundColor: '#1a1a1a' }}>
-        <div style={{ padding: '20px', overflowY: 'auto', height: 'calc(100vh - 120px)', fontFamily: 'monospace' }}>
-          {(Array.isArray(infraData.asns) ? infraData.asns : []).map((asn, i) => (
-            <div key={i} className="mb-4">
-              <ul style={{ listStyleType: "none", padding: "0", margin: "0" }}>
-                <li>
-                  <span style={{ color: '#FF4500' }}>{asn && asn.raw_data}</span>
-                  <ul style={{ listStyleType: "none", padding: "0", margin: "0" }}>
-                    {getSubnetsForAsn(asn).map((subnet, j) => (
-                      <li key={j} style={{ paddingLeft: "100px", color: '#FFD700' }}>
-                        {subnet.raw_data}
-                        <ul style={{ listStyleType: "none", padding: "0", margin: "0" }}>
-                          {getDnsRecordsForSubnet(subnet).map((record, k) => (
-                            <li key={k} style={{ paddingLeft: "100px", color: '#FF8C00' }}>
-                              {record.record}
-                              {record.record && record.record.split(" ")[0] && (
-                                <span style={{ marginLeft: '10px', color: '#FF6B6B' }}>
-                                  --- LINK: <a 
-                                    href={`https://${record.record.split(" ")[0]}`} 
-                                    target="_blank" 
-                                    rel="noreferrer"
-                                    style={{ color: '#FFA07A', textDecoration: 'none' }}
-                                  >
-                                    {`https://${record.record.split(" ")[0]}`}
-                                  </a>
-                                </span>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      </li>
-                    ))}
-                  </ul>
-                </li>
+      <div className="af-filter-bar mb-3">
+        <InputGroup size="sm" className="af-filter-search">
+          <InputGroup.Text>
+            <i className="bi bi-search" aria-hidden="true" />
+          </InputGroup.Text>
+          <Form.Control
+            type="search"
+            placeholder="Filter ASNs, netblocks, or DNS records... (use -term to exclude)"
+            aria-label="Filter infrastructure map"
+            value={filterQuery}
+            onChange={(e) => setFilterQuery(e.target.value)}
+          />
+        </InputGroup>
+        <span className="af-filter-count ms-auto">
+          {formatCount(filteredAsns.length)} ASNs | {formatCount(infraData.subnets.length)} Subnets | {formatCount(infraData.dnsRecords.length)} DNS Records
+        </span>
+      </div>
+
+      {filteredAsns.length === 0 && unassociated.length === 0 ? (
+        <EmptyState
+          title="No infrastructure data available"
+          description="Run an Amass Enum scan to map ASNs, subnets, and associated DNS records."
+        />
+      ) : (
+        <div
+          className="af-mono p-3"
+          style={{
+            backgroundColor: 'var(--af-surface-canvas)',
+            border: '1px solid var(--af-border-hairline)',
+            borderRadius: 'var(--af-radius-md)',
+            fontSize: '0.84rem',
+            lineHeight: 1.6,
+          }}
+        >
+          {filteredAsns.map((asn, i) => (
+            <div key={i} className="mb-3 pb-3" style={{ borderBottom: '1px solid var(--af-border-hairline)' }}>
+              <div className="fw-semibold" style={{ color: 'var(--af-red-tint)' }}>
+                <i className="bi bi-diagram-3 me-2" aria-hidden="true" />
+                {asn && asn.raw_data}
+              </div>
+              <ul style={{ listStyleType: 'none', padding: 0, margin: '4px 0 0 0' }}>
+                {getSubnetsForAsn(asn).map((subnet, j) => (
+                  <li key={j} style={{ paddingLeft: '28px', marginTop: '6px' }}>
+                    <div style={{ color: 'var(--af-warning-text)' }}>{subnet.raw_data}</div>
+                    <ul style={{ listStyleType: 'none', padding: 0, margin: '2px 0 0 0' }}>
+                      {getDnsRecordsForSubnet(subnet).map((record, k) => renderRecordItem(record, k))}
+                    </ul>
+                  </li>
+                ))}
               </ul>
             </div>
           ))}
-          {getUnassociatedDnsRecords().length > 0 && (
-            <div className="mb-4">
-              <ul style={{ listStyleType: "none", padding: "0", margin: "0" }}>
-                <li>
-                  <span style={{ color: '#FF4500' }}>Unknown ASN</span>
-                  <ul style={{ listStyleType: "none", padding: "0", margin: "0" }}>
-                    <li style={{ paddingLeft: "100px", color: '#FFD700' }}>
-                      Unknown Subnet
-                      <ul style={{ listStyleType: "none", padding: "0", margin: "0" }}>
-                        {getUnassociatedDnsRecords().map((record, k) => (
-                          <li key={k} style={{ paddingLeft: "100px", color: '#FF8C00' }}>
-                            {record.record}
-                            {record.record && record.record.split(" ")[0] && (
-                              <span style={{ marginLeft: '10px', color: '#FF6B6B' }}>
-                                --- LINK: <a 
-                                  href={`https://${record.record.split(" ")[0]}`} 
-                                  target="_blank" 
-                                  rel="noreferrer"
-                                  style={{ color: '#FFA07A', textDecoration: 'none' }}
-                                >
-                                  {`https://${record.record.split(" ")[0]}`}
-                                </a>
-                              </span>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                    </li>
-                  </ul>
-                </li>
+          {unassociated.length > 0 && (
+            <div className="mb-2">
+              <div className="fw-semibold" style={{ color: 'var(--af-text)' }}>
+                <i className="bi bi-question-circle me-2" aria-hidden="true" />
+                Unassociated DNS Records ({formatCount(unassociated.length)})
+              </div>
+              <ul style={{ listStyleType: 'none', padding: 0, margin: '4px 0 0 0' }}>
+                {unassociated.map((record, k) => renderRecordItem(record, k))}
               </ul>
             </div>
           )}
         </div>
-      </Modal.Body>
-    </Modal>
+      )}
+    </AppModal>
   );
 };
 

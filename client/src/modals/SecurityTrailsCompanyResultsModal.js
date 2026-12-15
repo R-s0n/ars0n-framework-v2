@@ -1,247 +1,194 @@
-import React from 'react';
-import { Modal, Table, Button } from 'react-bootstrap';
-import { copyToClipboard } from '../utils/miscUtils';
+import React, { useMemo } from 'react';
+import { AppModal, DataTable, StatusPill, EmptyState, ErrorBanner } from '../components/ui';
+import { formatCount, formatDuration, formatEmpty } from '../utils/formatters';
 
-export const SecurityTrailsCompanyResultsModal = ({ 
-  show, 
-  handleClose, 
+export const SecurityTrailsCompanyResultsModal = ({
+  show,
+  handleClose,
   scan,
-  setShowToast 
 }) => {
-  const formatResults = (results) => {
-    if (!results?.result) return [];
+  const rows = useMemo(() => {
+    if (!scan?.result) return [];
     try {
-      const parsed = JSON.parse(results.result);
-      return parsed.domains || [];
-    } catch (error) {
+      const parsed = JSON.parse(scan.result);
+      const domains = Array.isArray(parsed?.domains) ? parsed.domains : [];
+      return domains.map((domain, idx) => ({
+        id: idx + 1,
+        hostname: typeof domain === 'string' ? domain : domain.hostname || '-',
+        hostProvider: Array.isArray(domain?.host_provider) ? domain.host_provider.join(', ') : '-',
+        createdDate: domain?.whois?.created_date || null,
+        expiresDate: domain?.whois?.expires_date || null,
+        registrar: domain?.whois?.registrar || '-',
+      }));
+    } catch {
       return [];
     }
-  };
+  }, [scan]);
 
-  const handleCopy = async () => {
-    if (scan?.result) {
-      try {
-        const parsed = JSON.parse(scan.result);
-        const domains = parsed.domains.map(d => d.hostname).join('\n');
-        const success = await copyToClipboard(domains);
-        if (success && setShowToast) {
-          setShowToast(true);
-          setTimeout(() => setShowToast(false), 3000);
-        }
-      } catch (error) {
-        console.error('Error copying results:', error);
-      }
-    }
-  };
+  const columns = useMemo(() => [
+    { key: 'id', label: '#', sortable: true, width: '64px', cellClassName: 'af-mono text-secondary' },
+    { key: 'hostname', label: 'Domain', sortable: true, cellClassName: 'af-mono' },
+    { key: 'hostProvider', label: 'Host Provider', sortable: true, accessor: (r) => formatEmpty(r.hostProvider) },
+    {
+      key: 'createdDate',
+      label: 'Created',
+      sortable: true,
+      sortValue: (r) => (r.createdDate ? new Date(r.createdDate).getTime() : 0),
+      render: (r) => (r.createdDate ? new Date(r.createdDate).toLocaleDateString() : '-'),
+      cellClassName: 'af-mono text-secondary',
+    },
+    {
+      key: 'expiresDate',
+      label: 'Expires',
+      sortable: true,
+      sortValue: (r) => (r.expiresDate ? new Date(r.expiresDate).getTime() : 0),
+      render: (r) => (r.expiresDate ? new Date(r.expiresDate).toLocaleDateString() : '-'),
+      cellClassName: 'af-mono text-secondary',
+    },
+    { key: 'registrar', label: 'Registrar', sortable: true, accessor: (r) => formatEmpty(r.registrar) },
+  ], []);
 
-  const results = formatResults(scan);
+  const friendlyError = scan?.error
+    ? (scan.error.includes('rate limit exceeded')
+      ? 'SecurityTrails API rate limit exceeded. Try again later or check your API plan.'
+      : scan.error)
+    : null;
 
   return (
-    <Modal 
-      data-bs-theme="dark" 
-      show={show} 
-      onHide={handleClose} 
-      size="xl"
+    <AppModal
+      show={show}
+      onHide={handleClose}
+      title="SecurityTrails Company Results"
+      subtitle={scan?.company_name ? `Company: ${scan.company_name}` : null}
+      badge={<span className="af-tag af-num">{formatCount(rows.length)} domains</span>}
+      wide
+      showDefaultClose
     >
-      <Modal.Header closeButton>
-        <Modal.Title className='text-danger'>
-          SecurityTrails Company Results - {results.length} Domains Found
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        {scan ? (
-          <>
-            <div className="mb-3">
-              <Table striped bordered hover variant="dark" size="sm">
-                <thead>
-                  <tr>
-                    <th>Scan Details</th>
-                    <th>Value</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td><strong>Company Name</strong></td>
-                    <td>{scan.company_name || 'N/A'}</td>
-                  </tr>
-                  <tr>
-                    <td><strong>Status</strong></td>
-                    <td>
-                      <span className={`badge ${
-                        scan.status === 'success' ? 'bg-success' : 
-                        scan.status === 'error' ? 'bg-danger' : 
-                        'bg-warning'
-                      }`}>
-                        {scan.status}
-                      </span>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td><strong>Execution Time</strong></td>
-                    <td>{scan.execution_time || 'N/A'}</td>
-                  </tr>
-                  <tr>
-                    <td><strong>Scan ID</strong></td>
-                    <td style={{ fontFamily: 'monospace', fontSize: '0.9em' }}>
-                      {scan.scan_id || 'N/A'}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td><strong>Created At</strong></td>
-                    <td>{scan.created_at ? new Date(scan.created_at).toLocaleString() : 'N/A'}</td>
-                  </tr>
-                </tbody>
-              </Table>
+      {scan ? (
+        <>
+          <div className="af-metric-grid mb-3">
+            <div className="af-metric-cell">
+              <div className="af-metric-val" style={{ fontSize: '1rem' }}><StatusPill status={scan.status} /></div>
+              <div className="af-metric-label">Status</div>
             </div>
-
-            {scan.error && (
-              <div className="alert alert-danger mb-3">
-                <h6 className="mb-2">Error</h6>
-                {scan.error.includes('rate limit exceeded') ? (
-                  <>
-                    <p className="mb-2">SecurityTrails API rate limit has been exceeded.</p>
-                    <p className="mb-0 small">Please upgrade your SecurityTrails plan or try again later.</p>
-                  </>
-                ) : (
-                  <p className="mb-0">{scan.error}</p>
-                )}
+            <div className="af-metric-cell">
+              <div className={`af-metric-val ${rows.length > 0 ? '' : 'is-zero'}`}>{formatCount(rows.length)}</div>
+              <div className="af-metric-label">Domains Found</div>
+            </div>
+            <div className="af-metric-cell">
+              <div className="af-metric-val" style={{ fontSize: '1.05rem' }}>{formatDuration(scan.execution_time)}</div>
+              <div className="af-metric-label">Execution Time</div>
+            </div>
+            <div className="af-metric-cell">
+              <div className="af-metric-val" style={{ fontSize: '0.88rem' }}>
+                {scan.created_at ? new Date(scan.created_at).toLocaleString() : '-'}
               </div>
-            )}
-
-            {results.length > 0 ? (
-              <>
-                <div className="d-flex justify-content-between align-items-center mb-3">
-                  <h6 className="text-danger mb-0">Domains ({results.length})</h6>
-                  <Button variant="outline-danger" size="sm" onClick={handleCopy}>
-                    Copy All Domains
-                  </Button>
-                </div>
-                <div style={{ maxHeight: '400px', overflowY: 'auto' }}>
-                  <Table striped bordered hover variant="dark" size="sm">
-                    <thead>
-                      <tr>
-                        <th>#</th>
-                        <th>Domain</th>
-                        <th>Host Provider</th>
-                        <th>Created Date</th>
-                        <th>Expires Date</th>
-                        <th>Registrar</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {results.map((domain, index) => (
-                        <tr key={index}>
-                          <td>{index + 1}</td>
-                          <td style={{ fontFamily: 'monospace' }}>{domain.hostname}</td>
-                          <td>{domain.host_provider?.join(', ') || 'N/A'}</td>
-                          <td>{domain.whois?.created_date ? new Date(domain.whois.created_date).toLocaleDateString() : 'N/A'}</td>
-                          <td>{domain.whois?.expires_date ? new Date(domain.whois.expires_date).toLocaleDateString() : 'N/A'}</td>
-                          <td>{domain.whois?.registrar || 'N/A'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </Table>
-                </div>
-              </>
-            ) : (
-              <div className="text-center text-muted py-4">
-                <i className="bi bi-search fs-1"></i>
-                <p className="mt-2">No domains found</p>
-                {scan.status === 'success' && (
-                  <small>The scan completed successfully but no domains were discovered for this company.</small>
-                )}
-              </div>
-            )}
-          </>
-        ) : (
-          <div className="text-center text-muted py-4">
-            <i className="bi bi-exclamation-triangle fs-1"></i>
-            <p className="mt-2">No scan results available</p>
-            <small>Please run a SecurityTrails Company scan first.</small>
+              <div className="af-metric-label">Created At</div>
+            </div>
           </div>
-        )}
-      </Modal.Body>
-      <Modal.Footer>
-        <Button variant="secondary" onClick={handleClose}>
-          Close
-        </Button>
-      </Modal.Footer>
-    </Modal>
+
+          {friendlyError && <ErrorBanner error={friendlyError} />}
+
+          <DataTable
+            columns={columns}
+            rows={rows}
+            searchable
+            searchPlaceholder="Filter domains, providers, or registrars... (use -term to exclude)"
+            copyable
+            copyAccessor={(r) => r.hostname}
+            exportable
+            exportFilename="securitytrails-company-domains.csv"
+            initialSort={{ key: 'hostname', dir: 'asc' }}
+            emptyTitle="No domains found"
+            emptyDescription="No domains were discovered for this company."
+          />
+        </>
+      ) : (
+        <EmptyState
+          title="No scan results available"
+          description="Run a SecurityTrails Company scan to populate results."
+        />
+      )}
+    </AppModal>
   );
 };
 
-export const SecurityTrailsCompanyHistoryModal = ({ 
-  show, 
-  handleClose, 
-  scans 
+export const SecurityTrailsCompanyHistoryModal = ({
+  show,
+  handleClose,
+  scans = [],
 }) => {
-  const getDomainCount = (scan) => {
-    if (!scan?.result) return 0;
-    try {
-      const parsed = JSON.parse(scan.result);
-      return parsed.domains?.length || 0;
-    } catch (error) {
-      return 0;
-    }
-  };
+  const rows = useMemo(() => {
+    const list = Array.isArray(scans) ? scans : [];
+    return list.map((scan, idx) => {
+      let count = 0;
+      if (scan?.result) {
+        try {
+          count = JSON.parse(scan.result)?.domains?.length || 0;
+        } catch {
+          count = 0;
+        }
+      }
+      return { ...scan, id: scan.scan_id ?? idx, domainCount: count };
+    });
+  }, [scans]);
+
+  const columns = useMemo(() => [
+    { key: 'company_name', label: 'Company Name', sortable: true, accessor: (r) => formatEmpty(r.company_name) },
+    {
+      key: 'status',
+      label: 'Status',
+      sortable: true,
+      width: '140px',
+      render: (r) => <StatusPill status={r.status} />,
+    },
+    {
+      key: 'domainCount',
+      label: 'Domains',
+      sortable: true,
+      width: '110px',
+      cellClassName: 'af-mono',
+      render: (r) => formatCount(r.domainCount),
+    },
+    {
+      key: 'execution_time',
+      label: 'Execution Time',
+      sortable: true,
+      width: '140px',
+      accessor: (r) => formatDuration(r.execution_time),
+      cellClassName: 'af-mono text-secondary',
+    },
+    {
+      key: 'created_at',
+      label: 'Created At',
+      sortable: true,
+      sortValue: (r) => (r.created_at ? new Date(r.created_at).getTime() : 0),
+      render: (r) => (r.created_at ? new Date(r.created_at).toLocaleString() : '-'),
+      cellClassName: 'af-mono text-secondary',
+    },
+    { key: 'scan_id', label: 'Scan ID', sortable: true, accessor: (r) => formatEmpty(r.scan_id), cellClassName: 'af-mono small text-secondary' },
+  ], []);
 
   return (
-    <Modal 
-      data-bs-theme="dark" 
-      show={show} 
-      onHide={handleClose} 
+    <AppModal
+      show={show}
+      onHide={handleClose}
+      title="SecurityTrails Company Scan History"
+      badge={<span className="af-tag af-num">{formatCount(rows.length)}</span>}
       size="xl"
+      showDefaultClose
     >
-      <Modal.Header closeButton>
-        <Modal.Title className='text-danger'>SecurityTrails Company Scan History</Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        {scans && scans.length > 0 ? (
-          <Table striped bordered hover variant="dark">
-            <thead>
-              <tr>
-                <th>Company Name</th>
-                <th>Status</th>
-                <th>Domains Found</th>
-                <th>Execution Time</th>
-                <th>Created At</th>
-                <th>Scan ID</th>
-              </tr>
-            </thead>
-            <tbody>
-              {scans.map((scan) => (
-                <tr key={scan.scan_id}>
-                  <td>{scan.company_name || 'N/A'}</td>
-                  <td>
-                    <span className={`badge ${
-                      scan.status === 'success' ? 'bg-success' : 
-                      scan.status === 'error' ? 'bg-danger' : 
-                      'bg-warning'
-                    }`}>
-                      {scan.status}
-                    </span>
-                  </td>
-                  <td>{getDomainCount(scan)}</td>
-                  <td>{scan.execution_time || 'N/A'}</td>
-                  <td>{scan.created_at ? new Date(scan.created_at).toLocaleString() : 'N/A'}</td>
-                  <td style={{ fontFamily: 'monospace', fontSize: '0.9em' }}>{scan.scan_id || 'N/A'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        ) : (
-          <div className="text-center text-muted py-4">
-            <i className="bi bi-clock-history fs-1"></i>
-            <p className="mt-2">No scan history available</p>
-            <small>Run a SecurityTrails Company scan to see results here.</small>
-          </div>
-        )}
-      </Modal.Body>
-      <Modal.Footer>
-        <Button variant="secondary" onClick={handleClose}>
-          Close
-        </Button>
-      </Modal.Footer>
-    </Modal>
+      <DataTable
+        columns={columns}
+        rows={rows}
+        searchable
+        searchPlaceholder="Filter SecurityTrails scan history..."
+        exportable
+        exportFilename="securitytrails-company-history.csv"
+        initialSort={{ key: 'created_at', dir: 'desc' }}
+        emptyTitle="No scan history available"
+        emptyDescription="Run a SecurityTrails Company scan to see scan history here."
+      />
+    </AppModal>
   );
-}; 
+};

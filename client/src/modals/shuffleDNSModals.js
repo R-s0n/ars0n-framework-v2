@@ -1,46 +1,53 @@
 import { useMemo } from 'react';
-import { Modal, Table } from 'react-bootstrap';
+import { AppModal, DataTable } from '../components/ui';
+import { formatCount } from '../utils/formatters';
 
 export const ShuffleDNSResultsModal = ({
   showShuffleDNSResultsModal,
   handleCloseShuffleDNSResultsModal,
-  shuffleDNSResults
+  shuffleDNSResults,
 }) => {
-  const parseShuffleDNSResults = (results) => {
-    if (!results || !results.result) return [];
+  const rows = useMemo(() => {
+    if (!shuffleDNSResults?.result) return [];
     try {
-      return results.result.split('\n')
-        .filter(line => line.trim())
-        .map(line => line.trim());
+      return shuffleDNSResults.result
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((subdomain, idx) => ({ id: idx + 1, subdomain }));
     } catch (error) {
       console.error('Error parsing ShuffleDNS results:', error);
       return [];
     }
-  };
+  }, [shuffleDNSResults]);
 
-  const parsedResults = useMemo(() => shuffleDNSResults ? parseShuffleDNSResults(shuffleDNSResults) : [], [shuffleDNSResults]);
+  const columns = useMemo(() => [
+    { key: 'id', label: '#', sortable: true, width: '68px', cellClassName: 'af-mono text-secondary' },
+    { key: 'subdomain', label: 'Subdomain', sortable: true, cellClassName: 'af-mono' },
+  ], []);
 
   return (
-    <Modal data-bs-theme="dark" show={showShuffleDNSResultsModal} onHide={handleCloseShuffleDNSResultsModal} size="xl">
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">ShuffleDNS Results</Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        <Table striped bordered hover>
-          <thead>
-            <tr>
-              <th>Subdomain</th>
-            </tr>
-          </thead>
-          <tbody>
-            {parsedResults.map((subdomain, index) => (
-              <tr key={index}>
-                <td>{subdomain}</td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      </Modal.Body>
-    </Modal>
+    <AppModal
+      show={showShuffleDNSResultsModal}
+      onHide={handleCloseShuffleDNSResultsModal}
+      title="ShuffleDNS Results"
+      badge={<span className="af-tag af-num">{formatCount(rows.length)}</span>}
+      size="xl"
+      showDefaultClose
+    >
+      <DataTable
+        columns={columns}
+        rows={rows}
+        searchable
+        searchPlaceholder="Filter subdomains... (use -term to exclude)"
+        copyable
+        copyAccessor={(r) => r.subdomain}
+        exportable
+        exportFilename="shuffledns-subdomains.csv"
+        initialSort={{ key: 'subdomain', dir: 'asc' }}
+        emptyTitle="No subdomains found"
+        emptyDescription="Run a ShuffleDNS brute-force scan to resolve subdomains."
+      />
+    </AppModal>
   );
-}; 
+};
