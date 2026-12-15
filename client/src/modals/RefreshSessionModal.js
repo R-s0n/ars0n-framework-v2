@@ -463,7 +463,7 @@ const RefreshSessionModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
     setBulk('');
     await fetchTokens();
     setNotice(`Replayed ${eligible.length} flow(s), ${ok} produced a new token value.`
-      + (needsInputCount > 0 ? ` ${needsInputCount} need a code – refresh those individually.` : '')
+      + (needsInputCount > 0 ? ` ${needsInputCount} need a code - refresh those individually.` : '')
       + (skipped > 0 ? ` ${skipped} skipped with no flow linked.` : ''));
   };
 

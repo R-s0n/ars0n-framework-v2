@@ -453,11 +453,11 @@ const LiveWebServersResultsModal = ({ show, onHide, activeTarget, consolidatedNe
   };
 
   return (
-    <Modal show={show} onHide={onHide} size="xl" dialogClassName="modal-90w">
-      <Modal.Header closeButton className="bg-dark text-white">
+    <Modal data-bs-theme="dark" show={show} onHide={onHide} size="xl" dialogClassName="modal-90w">
+      <Modal.Header closeButton>
         <Modal.Title>Live Web Servers Results</Modal.Title>
       </Modal.Header>
-      <Modal.Body className="bg-dark text-white">
+      <Modal.Body>
         {activeTab === 'live-web-servers' && liveWebServers.length > 0 && (
           <div className="d-flex gap-2 mb-3">
             <Button 

@@ -1,299 +1,273 @@
-import React from 'react';
-import { Modal, Table, Button, Badge } from 'react-bootstrap';
-import { copyToClipboard } from '../utils/miscUtils';
+import React, { useMemo, useState } from 'react';
+import { AppModal, DataTable, StatusPill, EmptyState, ErrorBanner } from '../components/ui';
+import { formatCount, formatDuration, formatEmpty } from '../utils/formatters';
+
+function parseCloudEnumAssets(result) {
+  if (!result) return [];
+  try {
+    const parsed = JSON.parse(result);
+    if (Array.isArray(parsed)) {
+      return parsed.filter((asset) => asset && asset.platform && asset.target);
+    }
+  } catch {
+    // Fallback for newline-delimited JSON payloads
+    const out = [];
+    String(result)
+      .split('\n')
+      .filter((line) => line.trim())
+      .forEach((line) => {
+        try {
+          const item = JSON.parse(line);
+          if (item && item.platform && item.target) out.push(item);
+        } catch {
+          // Ignore non-JSON lines
+        }
+      });
+    return out;
+  }
+  return [];
+}
+
+function getAccessTone(access) {
+  const lower = String(access || '').toLowerCase();
+  if (lower === 'public') return 'danger';
+  if (lower === 'protected') return 'warning';
+  if (lower === 'private') return 'success';
+  return 'muted';
+}
 
 export const CloudEnumResultsModal = ({
   showCloudEnumResultsModal,
   handleCloseCloudEnumResultsModal,
   cloudEnumResults,
-  setShowToast
 }) => {
-  const formatResults = (results) => {
-    if (!results?.result) return [];
-    
-    try {
-      // Backend stores results as JSON array string, not newline-delimited JSON
-      const cloudAssets = JSON.parse(results.result);
-      
-      // Ensure it's an array and filter valid entries
-      if (Array.isArray(cloudAssets)) {
-        return cloudAssets.filter(asset => asset.platform && asset.target);
-      }
-      
-      return [];
-    } catch (error) {
-      console.error('Error parsing cloud_enum results:', error);
-      console.log('Raw result data:', results.result);
-      return [];
-    }
-  };
+  const [platformFilter, setPlatformFilter] = useState('all');
+  const [accessFilter, setAccessFilter] = useState('all');
 
-  const handleCopy = async () => {
-    if (cloudEnumResults?.result) {
-      const success = await copyToClipboard(cloudEnumResults.result);
-      if (success && setShowToast) {
-        setShowToast(true);
-        setTimeout(() => setShowToast(false), 3000);
-      }
-    }
-  };
+  const allAssets = useMemo(
+    () => parseCloudEnumAssets(cloudEnumResults?.result).map((asset, idx) => ({
+      id: idx + 1,
+      platform: String(asset.platform || '').toUpperCase(),
+      msg: asset.msg || '-',
+      target: asset.target || '',
+      access: asset.access || 'Unknown',
+    })),
+    [cloudEnumResults]
+  );
 
-  const results = formatResults(cloudEnumResults);
-  
-  // Group results by platform
-  const groupedResults = results.reduce((acc, asset) => {
-    const platform = asset.platform.toUpperCase();
-    if (!acc[platform]) acc[platform] = [];
-    acc[platform].push(asset);
-    return acc;
-  }, {});
+  const platforms = useMemo(
+    () => Array.from(new Set(allAssets.map((a) => a.platform).filter(Boolean))).sort(),
+    [allAssets]
+  );
 
-  const getPlatformColor = (platform) => {
-    switch (platform.toLowerCase()) {
-      case 'aws': return 'warning';
-      case 'azure': return 'info';
-      case 'gcp': return 'success';
-      default: return 'secondary';
-    }
-  };
+  const accesses = useMemo(
+    () => Array.from(new Set(allAssets.map((a) => a.access).filter(Boolean))).sort(),
+    [allAssets]
+  );
 
-  const getAccessColor = (access) => {
-    switch (access?.toLowerCase()) {
-      case 'public': return 'danger';
-      case 'protected': return 'warning';
-      case 'private': return 'success';
-      default: return 'secondary';
+  const filteredAssets = useMemo(
+    () => allAssets.filter((a) => (
+      (platformFilter === 'all' || a.platform === platformFilter) &&
+      (accessFilter === 'all' || a.access === accessFilter)
+    )),
+    [allAssets, platformFilter, accessFilter]
+  );
+
+  const facets = useMemo(() => {
+    const list = [];
+    if (platforms.length > 0) {
+      list.push({
+        key: 'platform',
+        label: 'Filter by platform',
+        value: platformFilter,
+        onChange: setPlatformFilter,
+        options: [
+          { value: 'all', label: 'All Platforms' },
+          ...platforms.map((p) => ({ value: p, label: p })),
+        ],
+      });
     }
-  };
+    if (accesses.length > 0) {
+      list.push({
+        key: 'access',
+        label: 'Filter by access level',
+        value: accessFilter,
+        onChange: setAccessFilter,
+        options: [
+          { value: 'all', label: 'All Access Levels' },
+          ...accesses.map((a) => ({ value: a, label: a })),
+        ],
+      });
+    }
+    return list;
+  }, [platforms, accesses, platformFilter, accessFilter]);
+
+  const columns = useMemo(() => [
+    {
+      key: 'platform',
+      label: 'Platform',
+      sortable: true,
+      width: '105px',
+      render: (r) => <span className="af-tag af-mono">{r.platform}</span>,
+    },
+    { key: 'msg', label: 'Asset Type', sortable: true, accessor: (r) => formatEmpty(r.msg) },
+    {
+      key: 'target',
+      label: 'Target',
+      sortable: true,
+      cellClassName: 'af-mono text-break',
+      render: (r) => (
+        <a href={r.target} target="_blank" rel="noopener noreferrer" className="text-decoration-none">
+          {r.target}
+        </a>
+      ),
+    },
+    {
+      key: 'access',
+      label: 'Access',
+      sortable: true,
+      width: '130px',
+      render: (r) => <StatusPill label={r.access} tone={getAccessTone(r.access)} />,
+    },
+  ], []);
 
   return (
-    <Modal
-      data-bs-theme="dark"
+    <AppModal
       show={showCloudEnumResultsModal}
       onHide={handleCloseCloudEnumResultsModal}
-      size="xl"
+      title="Cloud Enum Results"
+      subtitle={cloudEnumResults?.company_name ? `Company: ${cloudEnumResults.company_name}` : null}
+      badge={<span className="af-tag af-num">{formatCount(allAssets.length)} assets</span>}
+      wide
+      showDefaultClose
     >
-      <Modal.Header closeButton>
-        <Modal.Title className='text-danger'>
-          Cloud Enum Results - {results.length} Assets Found
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        {cloudEnumResults ? (
-          <>
-            <div className="mb-3">
-              <Table striped bordered hover variant="dark" size="sm">
-                <thead>
-                  <tr>
-                    <th>Scan Details</th>
-                    <th>Value</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td><strong>Company Name</strong></td>
-                    <td>{cloudEnumResults.company_name || 'N/A'}</td>
-                  </tr>
-                  <tr>
-                    <td><strong>Status</strong></td>
-                    <td>
-                      <span className={`badge ${
-                        cloudEnumResults.status === 'success' ? 'bg-success' :
-                        cloudEnumResults.status === 'error' ? 'bg-danger' :
-                        'bg-warning'
-                      }`}>
-                        {cloudEnumResults.status}
-                      </span>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td><strong>Execution Time</strong></td>
-                    <td>{cloudEnumResults.execution_time || 'N/A'}</td>
-                  </tr>
-                  <tr>
-                    <td><strong>Scan ID</strong></td>
-                    <td style={{ fontFamily: 'monospace', fontSize: '0.9em' }}>
-                      {cloudEnumResults.scan_id || 'N/A'}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td><strong>Created At</strong></td>
-                    <td>{cloudEnumResults.created_at ? new Date(cloudEnumResults.created_at).toLocaleString() : 'N/A'}</td>
-                  </tr>
-                </tbody>
-              </Table>
+      {cloudEnumResults ? (
+        <>
+          <div className="af-metric-grid mb-3">
+            <div className="af-metric-cell">
+              <div className="af-metric-val" style={{ fontSize: '1rem' }}><StatusPill status={cloudEnumResults.status} /></div>
+              <div className="af-metric-label">Status</div>
             </div>
-
-            {cloudEnumResults.status === 'error' && cloudEnumResults.error && (
-              <div className="mb-3">
-                <h6 className="text-danger">Error Details:</h6>
-                <pre className="bg-dark text-danger p-2 rounded" style={{ fontSize: '0.9em' }}>
-                  {cloudEnumResults.error}
-                </pre>
+            <div className="af-metric-cell">
+              <div className={`af-metric-val ${allAssets.length > 0 ? '' : 'is-zero'}`}>{formatCount(allAssets.length)}</div>
+              <div className="af-metric-label">Cloud Assets</div>
+            </div>
+            <div className="af-metric-cell">
+              <div className="af-metric-val" style={{ fontSize: '1.05rem' }}>{formatDuration(cloudEnumResults.execution_time)}</div>
+              <div className="af-metric-label">Execution Time</div>
+            </div>
+            <div className="af-metric-cell">
+              <div className="af-metric-val" style={{ fontSize: '0.88rem' }}>
+                {cloudEnumResults.created_at ? new Date(cloudEnumResults.created_at).toLocaleString() : '-'}
               </div>
-            )}
-
-            {results.length > 0 ? (
-              <>
-                <div className="d-flex justify-content-between align-items-center mb-3">
-                  <h6 className="text-danger mb-0">Cloud Assets ({results.length})</h6>
-                  <Button variant="outline-danger" size="sm" onClick={handleCopy}>
-                    Copy All Results
-                  </Button>
-                </div>
-                
-                {Object.keys(groupedResults).map(platform => (
-                  <div key={platform} className="mb-4">
-                    <div className="d-flex align-items-center mb-2">
-                      <Badge bg={getPlatformColor(platform)} className="me-2">
-                        {platform}
-                      </Badge>
-                      <span className="text-muted">({groupedResults[platform].length} assets)</span>
-                    </div>
-                    
-                    <div style={{ maxHeight: '300px', overflowY: 'auto' }}>
-                      <Table striped bordered hover variant="dark" size="sm">
-                        <thead>
-                          <tr>
-                            <th>#</th>
-                            <th>Asset Type</th>
-                            <th>Target</th>
-                            <th>Access</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {groupedResults[platform].map((asset, index) => (
-                            <tr key={index}>
-                              <td>{index + 1}</td>
-                              <td>{asset.msg || 'N/A'}</td>
-                              <td style={{ fontFamily: 'monospace', fontSize: '0.9em' }}>
-                                <a href={asset.target} target="_blank" rel="noopener noreferrer" className="text-info">
-                                  {asset.target}
-                                </a>
-                              </td>
-                              <td>
-                                <Badge bg={getAccessColor(asset.access)}>
-                                  {asset.access || 'Unknown'}
-                                </Badge>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </Table>
-                    </div>
-                  </div>
-                ))}
-              </>
-            ) : (
-              <div className="text-center text-muted py-4">
-                <i className="bi bi-cloud fs-1"></i>
-                <p className="mt-2">No cloud assets found</p>
-                {cloudEnumResults.status === 'success' && (
-                  <small>The scan completed successfully but no cloud assets were discovered for this company.</small>
-                )}
-              </div>
-            )}
-          </>
-        ) : (
-          <div className="text-center text-muted py-4">
-            <i className="bi bi-exclamation-triangle fs-1"></i>
-            <p className="mt-2">No scan results available</p>
-            <small>Please run a Cloud Enum scan first.</small>
+              <div className="af-metric-label">Created At</div>
+            </div>
           </div>
-        )}
-      </Modal.Body>
-      <Modal.Footer>
-        <Button variant="secondary" onClick={handleCloseCloudEnumResultsModal}>
-          Close
-        </Button>
-      </Modal.Footer>
-    </Modal>
+
+          {cloudEnumResults.status === 'error' && cloudEnumResults.error && (
+            <ErrorBanner error={cloudEnumResults.error} />
+          )}
+
+          <DataTable
+            columns={columns}
+            rows={filteredAssets}
+            searchable
+            searchPlaceholder="Filter targets, asset types, or providers... (use -term to exclude)"
+            facets={facets}
+            hasExternalFilters={platformFilter !== 'all' || accessFilter !== 'all'}
+            onClearExternalFilters={() => {
+              setPlatformFilter('all');
+              setAccessFilter('all');
+            }}
+            copyable
+            copyAccessor={(r) => r.target}
+            exportable
+            exportFilename="cloud-enum-assets.csv"
+            initialSort={{ key: 'platform', dir: 'asc' }}
+            emptyTitle="No cloud assets found"
+            emptyDescription="No public cloud resources were discovered for this target."
+          />
+        </>
+      ) : (
+        <EmptyState
+          title="No scan results available"
+          description="Run a Cloud Enum scan to discover public AWS, Azure, and GCP assets."
+        />
+      )}
+    </AppModal>
   );
 };
 
 export const CloudEnumHistoryModal = ({
   showCloudEnumHistoryModal,
   handleCloseCloudEnumHistoryModal,
-  cloudEnumScans
+  cloudEnumScans = [],
 }) => {
-  const getAssetCount = (result) => {
-    if (!result) return 0;
-    try {
-      const lines = result.split('\n').filter(line => line.trim());
-      let count = 0;
-      lines.forEach(line => {
-        try {
-          const parsed = JSON.parse(line);
-          if (parsed.platform && parsed.target) count++;
-        } catch (e) {
-          // Skip non-JSON lines
-        }
-      });
-      return count;
-    } catch (error) {
-      return 0;
-    }
-  };
+  const rows = useMemo(() => {
+    const list = Array.isArray(cloudEnumScans) ? cloudEnumScans : [];
+    return list.map((scan, idx) => ({
+      ...scan,
+      id: scan.scan_id ?? idx,
+      assetCount: parseCloudEnumAssets(scan.result).length,
+    }));
+  }, [cloudEnumScans]);
+
+  const columns = useMemo(() => [
+    { key: 'company_name', label: 'Company Name', sortable: true, accessor: (r) => formatEmpty(r.company_name) },
+    {
+      key: 'status',
+      label: 'Status',
+      sortable: true,
+      width: '140px',
+      render: (r) => <StatusPill status={r.status} />,
+    },
+    {
+      key: 'assetCount',
+      label: 'Assets Found',
+      sortable: true,
+      width: '130px',
+      cellClassName: 'af-mono',
+      render: (r) => formatCount(r.assetCount),
+    },
+    {
+      key: 'execution_time',
+      label: 'Execution Time',
+      sortable: true,
+      width: '140px',
+      accessor: (r) => formatDuration(r.execution_time),
+      cellClassName: 'af-mono text-secondary',
+    },
+    {
+      key: 'created_at',
+      label: 'Created At',
+      sortable: true,
+      sortValue: (r) => (r.created_at ? new Date(r.created_at).getTime() : 0),
+      render: (r) => (r.created_at ? new Date(r.created_at).toLocaleString() : '-'),
+      cellClassName: 'af-mono text-secondary',
+    },
+    { key: 'scan_id', label: 'Scan ID', sortable: true, accessor: (r) => formatEmpty(r.scan_id), cellClassName: 'af-mono small text-secondary' },
+  ], []);
 
   return (
-    <Modal
-      data-bs-theme="dark"
+    <AppModal
       show={showCloudEnumHistoryModal}
       onHide={handleCloseCloudEnumHistoryModal}
+      title="Cloud Enum Scan History"
+      badge={<span className="af-tag af-num">{formatCount(rows.length)}</span>}
       size="xl"
+      showDefaultClose
     >
-      <Modal.Header closeButton>
-        <Modal.Title className='text-danger'>Cloud Enum Scan History</Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        {cloudEnumScans && cloudEnumScans.length > 0 ? (
-          <Table striped bordered hover variant="dark">
-            <thead>
-              <tr>
-                <th>Company Name</th>
-                <th>Status</th>
-                <th>Assets Found</th>
-                <th>Execution Time</th>
-                <th>Created At</th>
-                <th>Scan ID</th>
-              </tr>
-            </thead>
-            <tbody>
-              {cloudEnumScans.map((scan, index) => (
-                <tr key={index}>
-                  <td>{scan.company_name || 'N/A'}</td>
-                  <td>
-                    <span className={`badge ${
-                      scan.status === 'success' ? 'bg-success' :
-                      scan.status === 'error' ? 'bg-danger' :
-                      'bg-warning'
-                    }`}>
-                      {scan.status}
-                    </span>
-                  </td>
-                  <td>{getAssetCount(scan.result)}</td>
-                  <td>{scan.execution_time || 'N/A'}</td>
-                  <td>{scan.created_at ? new Date(scan.created_at).toLocaleString() : 'N/A'}</td>
-                  <td style={{ fontFamily: 'monospace', fontSize: '0.8em' }}>
-                    {scan.scan_id || 'N/A'}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        ) : (
-          <div className="text-center text-muted py-4">
-            <i className="bi bi-clock-history fs-1"></i>
-            <p className="mt-2">No scan history available</p>
-            <small>Cloud Enum scans will appear here once they're completed.</small>
-          </div>
-        )}
-      </Modal.Body>
-      <Modal.Footer>
-        <Button variant="secondary" onClick={handleCloseCloudEnumHistoryModal}>
-          Close
-        </Button>
-      </Modal.Footer>
-    </Modal>
+      <DataTable
+        columns={columns}
+        rows={rows}
+        searchable
+        searchPlaceholder="Filter Cloud Enum scan history..."
+        exportable
+        exportFilename="cloud-enum-history.csv"
+        initialSort={{ key: 'created_at', dir: 'desc' }}
+        emptyTitle="No scan history available"
+        emptyDescription="Cloud Enum scans will appear here once completed."
+      />
+    </AppModal>
   );
-}; 
+};

@@ -3,8 +3,13 @@ import { Alert, Spinner, Button } from 'react-bootstrap';
 
 export function LoadingState({ message = 'Loading...', className = 'py-4' }) {
   return (
-    <div className={`text-center text-white-50 ${className}`} role="status" aria-live="polite">
-      <Spinner animation="border" variant="danger" size="sm" className="me-2" />
+    <div
+      className={`text-center ${className}`}
+      style={{ color: 'var(--af-text-secondary)' }}
+      role="status"
+      aria-live="polite"
+    >
+      <Spinner animation="border" size="sm" className="me-2" />
       <span>{message}</span>
     </div>
   );
@@ -18,10 +23,16 @@ export function EmptyState({
   className = 'py-4',
 }) {
   return (
-    <div className={`text-center text-white-50 ${className}`}>
-      <i className={`bi ${icon} d-block mb-2`} style={{ fontSize: '2rem', opacity: 0.55 }} aria-hidden="true" />
-      <div className="fw-semibold text-light mb-1">{title}</div>
-      {description && <div className="small text-white-50 mb-3">{description}</div>}
+    <div className={`text-center ${className}`} style={{ color: 'var(--af-text-secondary)' }}>
+      <i
+        className={`bi ${icon} d-block mb-2`}
+        style={{ fontSize: '2rem', color: 'var(--af-text-tertiary)' }}
+        aria-hidden="true"
+      />
+      <div className="fw-semibold mb-1" style={{ color: 'var(--af-text)' }}>
+        {title}
+      </div>
+      {description && <div className="small mb-3">{description}</div>}
       {action}
     </div>
   );
@@ -38,7 +49,7 @@ export function ErrorBanner({ error, onRetry = null, onDismiss = null, className
           {text}
         </span>
         {onRetry && (
-          <Button variant="outline-light" size="sm" onClick={onRetry}>
+          <Button variant="secondary" className="af-btn-secondary" size="sm" onClick={onRetry}>
             Retry
           </Button>
         )}

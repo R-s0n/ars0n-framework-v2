@@ -14,6 +14,10 @@ import {
   ErrorBanner,
   ToolCard,
   DataTable,
+  FilterBar,
+  StatusPill,
+  SeverityBadge,
+  HttpStatusCode,
 } from './index';
 
 function ToastTester() {
@@ -131,5 +135,53 @@ describe('Shared UI Primitives (Phase 3B)', () => {
     expect(screen.getByText('Subfinder')).toBeInTheDocument();
     expect(screen.getByText('a.example.com')).toBeInTheDocument();
     expect(screen.getByText('Details')).toBeInTheDocument();
+  });
+
+  test('DataTable supports -term filtering, accessible button sorting, and StatusPill/SeverityBadge render', () => {
+    render(
+      <div>
+        <StatusPill status="success" />
+        <SeverityBadge severity="critical" count={4} />
+        <HttpStatusCode code={200} />
+        <FilterBar
+          searchValue=""
+          onSearchChange={() => {}}
+          totalCount={10}
+          filteredCount={3}
+        />
+        <DataTable
+          searchable
+          copyable
+          exportable
+          columns={[
+            { key: 'host', label: 'Host', sortable: true },
+            { key: 'code', label: 'Status', sortable: true },
+          ]}
+          rows={[
+            { id: 1, host: 'api.staging.example.com', code: 403 },
+            { id: 2, host: 'api.prod.example.com', code: 200 },
+            { id: 3, host: 'cdn.example.com', code: 200 },
+          ]}
+        />
+      </div>
+    );
+
+    expect(screen.getByText('Completed')).toBeInTheDocument();
+    expect(screen.getByText('Critical')).toBeInTheDocument();
+    expect(screen.getByText('Showing 3 of 10')).toBeInTheDocument();
+
+    const searchInputs = screen.getAllByRole('searchbox');
+    const tableSearch = searchInputs[searchInputs.length - 1];
+    fireEvent.change(tableSearch, { target: { value: 'api -staging' } });
+
+    expect(screen.getByText('api.prod.example.com')).toBeInTheDocument();
+    expect(screen.queryByText('api.staging.example.com')).not.toBeInTheDocument();
+    expect(screen.getByText('Showing 1 of 3')).toBeInTheDocument();
+
+    const hostSortBtn = screen.getByRole('button', { name: 'Host' });
+    fireEvent.click(hostSortBtn);
+    expect(hostSortBtn.closest('th')).toHaveAttribute('aria-sort', 'ascending');
+    fireEvent.click(hostSortBtn);
+    expect(hostSortBtn.closest('th')).toHaveAttribute('aria-sort', 'descending');
   });
 });

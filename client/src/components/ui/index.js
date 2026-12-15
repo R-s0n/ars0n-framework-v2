@@ -5,3 +5,6 @@ export { default as AppModal } from './AppModal';
 export { LoadingState, EmptyState, ErrorBanner } from './StateBlocks';
 export { default as ToolCard } from './ToolCard';
 export { default as DataTable } from './DataTable';
+export { default as FilterBar } from './FilterBar';
+export { default as StatusPill } from './StatusPill';
+export { default as SeverityBadge, HttpStatusCode } from './SeverityBadge';

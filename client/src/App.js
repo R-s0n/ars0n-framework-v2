@@ -6,7 +6,8 @@ import { cancelAllScanPolls } from './utils/scanPolling.js';
 import { DEFAULT_NUCLEI_TEMPLATES, DEFAULT_NUCLEI_SEVERITIES } from './utils/nucleiDefaults';
 import { getHttpxResultsCount, calculateEstimatedScanTime } from './utils/scanMetrics.js';
 import Ars0nFrameworkHeader from './components/ars0nFrameworkHeader.js';
-import { confirmDialog } from './components/ui';
+import { confirmDialog, StatusPill } from './components/ui';
+import { formatCount } from './utils/formatters';
 import ManageScopeTargets from './components/manageScopeTargets.js';
 import ThreatFlowLinks, { linkWriteAction } from './components/ThreatFlowLinks.js';
 import ThreatNotes from './components/ThreatNotes.js';
@@ -584,80 +585,92 @@ function countURLToolEndpoints(scan) {
 
 // One card for every tool in both URL-discovery rows. `onConfig` is optional: the archive tools
 // have nothing to configure because they never talk to the target.
-const URLToolCard = ({ tool }) => (
-  <Col className="mb-3">
-    <Card className="shadow-sm h-100 text-center" style={{ minHeight: '250px' }}>
-      <Card.Body className="d-flex flex-column">
-        <Card.Title className="text-danger mb-3">
-          <a href={tool.link} className="text-danger text-decoration-none"
-             target="_blank" rel="noopener noreferrer">
-            {tool.name}
-          </a>
-        </Card.Title>
-        <Card.Text className="text-white small fst-italic">
-          {tool.description}
-        </Card.Text>
-        {/* Everything below the description is pinned to the bottom of the card, so the metric sits
-            the SAME distance above the buttons on every card regardless of how long the description
-            is. Metrics outside this block drift with the text above them. */}
-        <div className="mt-auto">
-          {/* An optional second metric, rendered to the LEFT of the result count. Tools that do not
-              set one keep the single centred metric they had, so this cannot shift the cards that
-              were not asked to change. Row/Col with card-metric-label is the same shape the
-              multi-metric cards elsewhere use, so the label wrapping rules apply here too. */}
-          {tool.secondaryLabel ? (
-            <Row className="text-center align-items-start mb-3">
-              <Col className="card-metric">
-                <div className="text-danger fw-bold fs-4">{tool.secondaryCount}</div>
-                <div className="text-muted small card-metric-label">{tool.secondaryLabel}</div>
-              </Col>
-              <Col className="card-metric">
-                <div className="text-danger fw-bold fs-4">{tool.resultCount || 0}</div>
-                <div className="text-muted small card-metric-label">{tool.resultLabel}</div>
-              </Col>
-            </Row>
-          ) : (
-            <div className="card-metric mb-3">
-              <div className="text-danger fw-bold fs-4">{tool.resultCount || 0}</div>
-              <div className="text-muted small card-metric-label">{tool.resultLabel}</div>
-            </div>
-          )}
-          <div className="d-flex justify-content-center gap-2">
-            {tool.onConfig && (
-              <Button variant="outline-danger" className="flex-fill" onClick={tool.onConfig}
-                      disabled={!tool.isActive || tool.isScanning}>
-                Config
-              </Button>
-            )}
-            <Button variant="outline-danger" className="flex-fill" onClick={tool.onScan}
-                    disabled={!tool.isActive || tool.isScanning}>
-              <div className="btn-content">
-                {tool.isScanning ? <Spinner animation="border" size="sm" /> : 'Scan'}
+const URLToolCard = ({ tool }) => {
+  const count = tool.resultCount || 0;
+  const secondaryZero = !tool.secondaryCount || tool.secondaryCount === '-' || tool.secondaryCount === '0';
+  return (
+    <Col className="mb-3">
+      <Card
+        className={`h-100 text-center af-tool-card ${tool.isScanning ? 'af-card-running' : ''}`.trim()}
+        style={{ minHeight: '250px' }}
+      >
+        <Card.Body className="d-flex flex-column">
+          <Card.Title className="mb-2 fs-6">
+            <a
+              href={tool.link}
+              className="text-decoration-none"
+              style={{ color: 'var(--af-text)' }}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {tool.name}
+            </a>
+          </Card.Title>
+          <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
+            {tool.description}
+          </Card.Text>
+          <div className="mt-auto">
+            <div className="af-metric-grid mb-3 card-metric">
+              {tool.secondaryLabel && (
+                <div className="af-metric-cell">
+                  <div className={`af-metric-val ${secondaryZero ? 'is-zero' : ''}`.trim()}>
+                    {tool.secondaryCount}
+                  </div>
+                  <div className="af-metric-label card-metric-label" title={tool.secondaryLabel}>
+                    {tool.secondaryLabel}
+                  </div>
+                </div>
+              )}
+              <div className="af-metric-cell">
+                <div className={`af-metric-val ${count > 0 ? '' : 'is-zero'}`.trim()}>
+                  {formatCount(count)}
+                </div>
+                <div className="af-metric-label card-metric-label" title={tool.resultLabel}>
+                  {tool.resultLabel}
+                </div>
               </div>
-            </Button>
-            <Button variant="outline-danger" className="flex-fill" onClick={tool.onResults}
-                    disabled={!(tool.resultCount > 0) && (!tool.status || tool.status !== 'success')}>
-              Results
-            </Button>
+            </div>
+            <div className="af-card-actions">
+              {tool.onConfig && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="af-btn-secondary"
+                  onClick={tool.onConfig}
+                  disabled={!tool.isActive || tool.isScanning}
+                >
+                  Config
+                </Button>
+              )}
+              <Button
+                variant="secondary"
+                size="sm"
+                className="af-btn-secondary"
+                onClick={tool.onResults}
+                disabled={!(tool.resultCount > 0) && (!tool.status || tool.status !== 'success')}
+              >
+                Results
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="af-btn-scan"
+                onClick={tool.onScan}
+                disabled={!tool.isActive || tool.isScanning}
+              >
+                <span className="btn-content">
+                  {tool.isScanning ? <Spinner animation="border" size="sm" /> : 'Scan'}
+                </span>
+              </Button>
+            </div>
           </div>
-        </div>
-      </Card.Body>
-    </Card>
-  </Col>
-);
+        </Card.Body>
+      </Card>
+    </Col>
+  );
+};
 
 // One number in the Request Flow Replay card's metrics row.
-//
-// It exists because of the one thing a card cannot do by hand: TELL A ZERO FROM A FAILED COUNT. Both
-// render as a single grey glyph and the operator reads the first one, so "no flows detected" and
-// "the flow count could not be read" become the same statement on screen. The server never sends a
-// value it could not compute - a failed metric arrives with no value at all - and this renders that
-// absence as `n/a` in warning colour with the reason in the tooltip, which is a different thing to
-// look at than a grey 0.
-//
-// Everything else is the shape the Consolidate Attack Vectors card uses: fw-bold fs-4 over a
-// text-muted small card-metric-label, greyed to text-secondary at zero because a zero here is the
-// reason a button below will do nothing.
 const FlowCardMetric = ({ metric, label, sub, sub2, title }) => {
   const value = metric && metric.available ? metric.value : null;
   const missing = value === null || value === undefined;
@@ -667,24 +680,18 @@ const FlowCardMetric = ({ metric, label, sub, sub2, title }) => {
       : 'This number has not been read yet.')
     : [title, metric.note].filter(Boolean).join(' ') || undefined;
   return (
-    <Col title={tip}>
-      <div className={`fw-bold fs-4 ${missing ? 'text-warning' : (value > 0 ? 'text-danger' : 'text-secondary')}`}>
-        {missing ? 'n/a' : value.toLocaleString()}
+    <div className="af-metric-cell" title={tip}>
+      <div className={`af-metric-val ${missing ? 'is-warning' : (value > 0 ? '' : 'is-zero')}`.trim()}>
+        {missing ? 'n/a' : formatCount(value)}
       </div>
-      <div className="text-muted small card-metric-label">{label}</div>
-      {/* The second line carries the denominator or the split. Same treatment the WAF probe card's
-          "will break scans" note uses, so it cannot change the card's height enough to move the
-          buttons out of line with the cards beside it. */}
+      <div className="af-metric-label card-metric-label" title={label}>{label}</div>
       {!missing && sub && (
-        <div className="text-muted" style={{ fontSize: '0.68rem' }}>{sub}</div>
+        <div className="af-mono" style={{ fontSize: '0.68rem', color: 'var(--af-text-tertiary)' }}>{sub}</div>
       )}
-      {/* Third line, and only when there IS a difference to explain. Present on every card it would
-          be noise; present when the headline is a fortieth of the total it is the answer to the
-          question the operator is about to ask. */}
       {!missing && sub2 && (
-        <div className="text-muted" style={{ fontSize: '0.62rem' }}>{sub2}</div>
+        <div className="af-mono" style={{ fontSize: '0.64rem', color: 'var(--af-text-tertiary)' }}>{sub2}</div>
       )}
-    </Col>
+    </div>
   );
 };
 
@@ -8300,17 +8307,17 @@ function App() {
         ctlResults={mostRecentCTLScan}
       /></Suspense>)}
 
-      <Modal show={showCTLApiErrorModal} onHide={() => setShowCTLApiErrorModal(false)} centered>
-        <Modal.Header closeButton className="bg-dark border-secondary">
+      <Modal data-bs-theme="dark" show={showCTLApiErrorModal} onHide={() => setShowCTLApiErrorModal(false)} centered>
+        <Modal.Header closeButton>
           <Modal.Title className="d-flex align-items-center gap-2">
-            <i className="bi bi-exclamation-triangle-fill" style={{ color: '#ff9800' }} />
-            <span className="text-white">CTL Scan - API Issue</span>
+            <i className="bi bi-exclamation-triangle-fill" style={{ color: 'var(--af-warning-icon)' }} aria-hidden="true" />
+            <span>CTL Scan - API Issue</span>
           </Modal.Title>
         </Modal.Header>
-        <Modal.Body className="bg-dark text-white">
+        <Modal.Body>
           <p>
             The CTL (Certificate Transparency Log) scan works by making an HTTP request to{' '}
-            <a href="https://crt.sh" target="_blank" rel="noopener noreferrer" className="text-danger">crt.sh</a>,
+            <a href="https://crt.sh" target="_blank" rel="noopener noreferrer">crt.sh</a>,
             a public API that indexes SSL/TLS certificates from Certificate Transparency logs.
           </p>
           <p>
@@ -8336,8 +8343,8 @@ function App() {
             The crt.sh API is a free community resource and occasionally struggles under heavy load.
           </p>
         </Modal.Body>
-        <Modal.Footer className="bg-dark border-secondary">
-          <Button variant="outline-danger" onClick={() => setShowCTLApiErrorModal(false)}>Got it</Button>
+        <Modal.Footer>
+          <Button variant="light" className="af-btn-primary" onClick={() => setShowCTLApiErrorModal(false)}>Got it</Button>
         </Modal.Footer>
       </Modal>
 
@@ -8486,10 +8493,10 @@ function App() {
           <div>
             {activeTarget.type === 'Company' && (
               <div className="mb-4">
-                <h3 className="text-danger mb-3">Company</h3>
-                <h4 className="text-secondary mb-3 fs-5">ASN (On-Prem) Network Ranges</h4>
+                <h3 className="fw-semibold mb-3" style={{ color: 'var(--af-text)', letterSpacing: '-0.02em' }}>Company</h3>
+                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">01</span>ASN (On-Prem) Network Ranges</h4>
                 <HelpMeLearn section="companyNetworkRanges" />
-                <Row className="mb-4">
+                <Row className="mb-4 g-3">
                   {[
                     {
                       name: 'Amass Intel',
@@ -8534,62 +8541,42 @@ function App() {
                     }
                   ].map((tool, index) => (
                     <Col md={6} key={index}>
-                      <Card className="shadow-sm h-100 text-center" style={{ minHeight: '250px' }}>
+                      <Card className={`h-100 text-center af-tool-card ${tool.isScanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '250px' }}>
                         <Card.Body className="d-flex flex-column">
-                          <Card.Title className="text-danger mb-3">
-                            <a href={tool.link} className="text-danger text-decoration-none">
+                          <Card.Title className="mb-2 fs-6">
+                            <a href={tool.link} className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
                               {tool.name}
                             </a>
                           </Card.Title>
-                          <Card.Text className="text-white small fst-italic">
+                          <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                             {tool.description}
                           </Card.Text>
                           <div className="mt-auto">
-                            <div className="card-metric mb-3">
-                              <div className="text-danger fw-bold fs-4">{tool.resultCount || 0}</div>
-                              <div className="text-muted small card-metric-label">{tool.resultLabel}</div>
+                            <div className="af-metric-grid mb-3 card-metric">
+                              <div className="af-metric-cell">
+                                <div className={`af-metric-val ${(tool.resultCount || 0) > 0 ? '' : 'is-zero'}`.trim()}>
+                                  {formatCount(tool.resultCount || 0)}
+                                </div>
+                                <div className="af-metric-label card-metric-label">{tool.resultLabel}</div>
+                              </div>
                             </div>
-                            <div className="d-flex justify-content-between gap-2">
-                              <Button
-                                variant="outline-danger"
-                                className="flex-fill"
-                                onClick={tool.onHistory}
-                              >
-                                History
-                              </Button>
-                              {/* Between History and Scan, as asked. The modal is generic: it draws
-                                  whatever the server's Company tool registry describes for this key,
-                                  so no option, flag or default is named in this file. */}
+                            <div className="af-card-actions">
+                              <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onHistory}>History</Button>
                               {tool.configTool && (
-                                <Button
-                                  variant="outline-danger"
-                                  className="flex-fill"
-                                  onClick={() => setCompanyConfigTool(tool.configTool)}
-                                >
-                                  Config
-                                </Button>
+                                <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={() => setCompanyConfigTool(tool.configTool)}>Config</Button>
                               )}
+                              <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onResults}>Results</Button>
                               <Button
-                                variant="outline-danger"
-                                className="flex-fill"
+                                variant="secondary"
+                                size="sm"
+                                className="af-btn-scan"
                                 onClick={tool.onScan}
                                 disabled={!tool.isActive || tool.disabled || tool.isScanning}
                                 title={tool.disabledMessage}
                               >
-                                <div className="btn-content">
-                                  {tool.isScanning ? (
-                                    <Spinner animation="border" size="sm" />
-                                  ) : (
-                                    'Scan'
-                                  )}
-                                </div>
-                              </Button>
-                              <Button 
-                                variant="outline-danger" 
-                                className="flex-fill" 
-                                onClick={tool.onResults}
-                              >
-                                Results
+                                <span className="btn-content">
+                                  {tool.isScanning ? <Spinner animation="border" size="sm" /> : 'Scan'}
+                                </span>
                               </Button>
                             </div>
                           </div>
@@ -8599,104 +8586,75 @@ function App() {
                   ))}
                 </Row>
                 
-                <h4 className="text-secondary mb-3 fs-5">Discover Live Web Servers (On-Prem)</h4>
+                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">02</span>Discover Live Web Servers (On-Prem)</h4>
                 <HelpMeLearn section="companyLiveWebServers" />
                 <Row className="mb-4">
                   <Col>
-                    <Card className="shadow-sm h-100 text-center" style={{ minHeight: '200px' }}>
+                    <Card className={`h-100 text-center af-tool-card ${isIPPortScanning || isCompanyMetaDataScanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
                       <Card.Body className="d-flex flex-column">
-                        <Card.Title className="text-danger fs-4 mb-3">Discover Live Web Servers (On-Prem)</Card.Title>
-                        <Card.Text className="text-white small fst-italic mb-4">
+                        <Card.Title className="fs-5 mb-2">Discover Live Web Servers (On-Prem)</Card.Title>
+                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                           Process discovered network ranges to identify live IP addresses and perform port scanning to discover active web servers within the organization's infrastructure.
                         </Card.Text>
-                        <div className="text-danger mb-4">
-                          <div className="row">
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{consolidatedNetworkRangesCount}</div>
-                              <div className="text-muted small card-metric-label">Network Ranges</div>
+                        <div className="mt-auto">
+                          <div className="af-metric-grid mb-3 card-metric">
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${consolidatedNetworkRangesCount > 0 ? '' : 'is-zero'}`.trim()}>
+                                {formatCount(consolidatedNetworkRangesCount)}
+                              </div>
+                              <div className="af-metric-label card-metric-label">Network Ranges</div>
                             </div>
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{calculateEstimatedScanTime(consolidatedNetworkRanges)}</div>
-                              <div className="text-muted small card-metric-label">Est. Scan Time</div>
+                            <div className="af-metric-cell">
+                              <div className="af-metric-val">
+                                {calculateEstimatedScanTime(consolidatedNetworkRanges)}
+                              </div>
+                              <div className="af-metric-label card-metric-label">Est. Scan Time</div>
                             </div>
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{mostRecentIPPortScan?.live_web_servers_found || 0}</div>
-                              <div className="text-muted small card-metric-label">Live Web Servers</div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${(mostRecentIPPortScan?.live_web_servers_found || 0) > 0 ? '' : 'is-zero'}`.trim()}>
+                                {formatCount(mostRecentIPPortScan?.live_web_servers_found || 0)}
+                              </div>
+                              <div className="af-metric-label card-metric-label">Live Web Servers</div>
                             </div>
                           </div>
-                        </div>
-                        <div className="d-flex justify-content-between mt-auto gap-2">
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill" 
-                            onClick={handleTrimNetworkRanges}
-                          >
-                            Trim Network Ranges
-                          </Button>
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill" 
-                            onClick={handleConsolidateNetworkRanges}
-                            disabled={isConsolidatingNetworkRanges}
-                          >
-                            <div className="btn-content">
-                              {isConsolidatingNetworkRanges ? (
-                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                              ) : 'Consolidate'}
-                            </div>
-                          </Button>
-                          {/* The scanner's own configuration: which ranges and addresses the next
-                              scan reaches, plus host discovery, port scanning, the web service probe
-                              and concurrency. Every field on it comes from the server's registry. */}
-                          <Button
-                            variant="outline-danger"
-                            className="flex-fill"
-                            onClick={() => setShowIPPortScanConfigModal(true)}
-                          >
-                            Configure
-                          </Button>
-                          <Button
-                            variant="outline-danger"
-                            className="flex-fill"
-                            onClick={handleDiscoverLiveIPs}
-                            disabled={isIPPortScanning}
-                          >
-                            <div className="btn-content">
-                              {isIPPortScanning ? (
-                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                              ) : 'IP/Port Scan'}
-                            </div>
-                          </Button>
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill"
-                            onClick={handlePortScanning}
-                            disabled={isCompanyMetaDataScanning || 
-                                     mostRecentCompanyMetaDataScanStatus === "pending" || 
-                                     mostRecentCompanyMetaDataScanStatus === "running" ||
-                                     !mostRecentIPPortScan?.live_web_servers_found ||
-                                     mostRecentIPPortScan?.live_web_servers_found === 0}
-                          >
-                            <div className="btn-content">
-                              {isCompanyMetaDataScanning || mostRecentCompanyMetaDataScanStatus === "pending" || mostRecentCompanyMetaDataScanStatus === "running" ? (
-                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                              ) : 'Gather Metadata'}
-                            </div>
-                          </Button>
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill"
-                            onClick={handleLiveWebServersResults}
-                            disabled={!mostRecentIPPortScan || !mostRecentIPPortScan.scan_id}
-                          >
-                            Results
-                          </Button>
+                          <div className="af-card-actions">
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleTrimNetworkRanges}>Trim Network Ranges</Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleConsolidateNetworkRanges} disabled={isConsolidatingNetworkRanges}>
+                              <span className="btn-content">
+                                {isConsolidatingNetworkRanges ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Consolidate'}
+                              </span>
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={() => setShowIPPortScanConfigModal(true)}>Configure</Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleLiveWebServersResults} disabled={!mostRecentIPPortScan || !mostRecentIPPortScan.scan_id}>Results</Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className="af-btn-secondary"
+                              onClick={handlePortScanning}
+                              disabled={isCompanyMetaDataScanning ||
+                                       mostRecentCompanyMetaDataScanStatus === "pending" ||
+                                       mostRecentCompanyMetaDataScanStatus === "running" ||
+                                       !mostRecentIPPortScan?.live_web_servers_found ||
+                                       mostRecentIPPortScan?.live_web_servers_found === 0}
+                            >
+                              <span className="btn-content">
+                                {isCompanyMetaDataScanning || mostRecentCompanyMetaDataScanStatus === "pending" || mostRecentCompanyMetaDataScanStatus === "running" ? (
+                                  <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
+                                ) : 'Gather Metadata'}
+                              </span>
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-scan" onClick={handleDiscoverLiveIPs} disabled={isIPPortScanning}>
+                              <span className="btn-content">
+                                {isIPPortScanning ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'IP/Port Scan'}
+                              </span>
+                            </Button>
+                          </div>
                         </div>
                       </Card.Body>
                     </Card>
                   </Col>
                 </Row>
-                <h4 className="text-secondary mb-3 fs-5">Root Domain Discovery (No API Key)</h4>
+                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">03</span>Root Domain Discovery (No API Key)</h4>
                 <HelpMeLearn section="companyRootDomainDiscovery" />
                 <Row className="row-cols-1 row-cols-md-2 row-cols-lg-3 g-3 mb-4">
                   {[
@@ -8742,90 +8700,54 @@ function App() {
                     }
                   ].map((tool, index) => (
                     <Col key={index}>
-                      <Card className="shadow-sm h-100 text-center" style={{ minHeight: '250px' }}>
+                      <Card className={`h-100 text-center af-tool-card ${tool.isScanning || tool.status === 'pending' ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '250px' }}>
                         <Card.Body className="d-flex flex-column">
-                          <Card.Title className="text-danger mb-3 d-flex align-items-center justify-content-center gap-2">
-                            <a href={tool.link} className="text-danger text-decoration-none">
+                          <Card.Title className="mb-2 fs-6 d-flex align-items-center justify-content-center gap-2">
+                            <a href={tool.link} className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
                               {tool.name}
                             </a>
                             {tool.apiError && (
                               <i
                                 className="bi bi-exclamation-triangle-fill"
-                                style={{ color: '#ff9800', cursor: 'pointer', fontSize: '1.1rem' }}
+                                style={{ color: 'var(--af-warning-icon)', cursor: 'pointer', fontSize: '1rem' }}
                                 title="API error - click for details"
                                 onClick={(e) => { e.stopPropagation(); tool.onApiError(); }}
                               />
                             )}
                           </Card.Title>
-                          <Card.Text className="text-white small fst-italic">
+                          <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                             {tool.description}
                           </Card.Text>
                           <div className="mt-auto">
-                            <div className="card-metric mb-3">
-                              <div className="text-danger fw-bold fs-4">{tool.resultCount || 0}</div>
-                              <div className="text-muted small card-metric-label">Domains</div>
-                            </div>
-                            {tool.isGoogleDorking ? (
-                              <div className="d-flex justify-content-between gap-2">
-                                <Button
-                                  variant="outline-danger"
-                                  className="flex-fill"
-                                  onClick={tool.onManual}
-                                >
-                                  Manual
-                                </Button>
-                                <Button 
-                                  variant="outline-danger" 
-                                  className="flex-fill" 
-                                  onClick={tool.onResults}
-                                >
-                                  Results
-                                </Button>
+                            <div className="af-metric-grid mb-3 card-metric">
+                              <div className="af-metric-cell">
+                                <div className={`af-metric-val ${(tool.resultCount || 0) > 0 ? '' : 'is-zero'}`.trim()}>
+                                  {formatCount(tool.resultCount || 0)}
+                                </div>
+                                <div className="af-metric-label card-metric-label">Domains</div>
                               </div>
-                            ) : tool.isReverseWhois ? (
-                              <div className="d-flex justify-content-between gap-2">
-                                <Button
-                                  variant="outline-danger"
-                                  className="flex-fill"
-                                  onClick={tool.onManual}
-                                >
-                                  Manual
-                                </Button>
-                                <Button 
-                                  variant="outline-danger" 
-                                  className="flex-fill" 
-                                  onClick={tool.onResults}
-                                >
-                                  Results
-                                </Button>
+                            </div>
+                            {tool.isGoogleDorking || tool.isReverseWhois ? (
+                              <div className="af-card-actions">
+                                <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onResults}>Results</Button>
+                                <Button variant="secondary" size="sm" className="af-btn-scan" onClick={tool.onManual}>Manual</Button>
                               </div>
                             ) : (
-                              <div className="d-flex justify-content-between gap-2">
-                                <Button 
-                                  variant="outline-danger" 
-                                  className="flex-fill" 
-                                  onClick={tool.onHistory}
-                                >
-                                  History
-                                </Button>
+                              <div className="af-card-actions">
+                                <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onHistory}>History</Button>
+                                <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onResults}>Results</Button>
                                 <Button
-                                  variant="outline-danger"
-                                  className="flex-fill"
+                                  variant="secondary"
+                                  size="sm"
+                                  className="af-btn-scan"
                                   onClick={tool.onScan}
                                   disabled={tool.isScanning || tool.status === "pending"}
                                 >
-                                  <div className="btn-content">
+                                  <span className="btn-content">
                                     {tool.isScanning || tool.status === "pending" ? (
                                       <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
                                     ) : 'Scan'}
-                                  </div>
-                                </Button>
-                                <Button 
-                                  variant="outline-danger" 
-                                  className="flex-fill" 
-                                  onClick={tool.onResults}
-                                >
-                                  Results
+                                  </span>
                                 </Button>
                               </div>
                             )}
@@ -8835,11 +8757,12 @@ function App() {
                     </Col>
                   ))}
                 </Row>
-                
-                <div className="d-flex justify-content-between align-items-center mb-3">
-                  <h4 className="text-secondary fs-5 mb-0">Root Domain Discovery (API Key)</h4>
-                  <Button 
-                    variant="outline-danger" 
+
+                <div className="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+                  <h4 className="af-section-heading fs-5 mb-0"><span className="af-section-index">04</span>Root Domain Discovery (API Key)</h4>
+                  <Button
+                    variant="secondary"
+                    className="af-btn-secondary"
                     size="sm"
                     onClick={() => setShowAPIKeysConfigModal(true)}
                   >
@@ -8953,55 +8876,44 @@ function App() {
                     },
                   ].map((tool, index) => (
                     <Col key={index}>
-                      <Card className="shadow-sm h-100 text-center position-relative" style={{ minHeight: '250px' }}>
+                      <Card className={`h-100 text-center position-relative af-tool-card ${tool.isScanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '250px' }}>
                         {(tool.name === 'Shodan CLI / API' || tool.name === 'Censys') && (
-                          <div className="position-absolute" style={{ top: '10px', right: '10px', zIndex: 1 }}>
-                            <i className="bi bi-currency-dollar text-danger" style={{ fontSize: '1.2rem' }} title="Requires paid API key"></i>
+                          <div className="position-absolute" style={{ top: '12px', right: '12px', zIndex: 1 }}>
+                            <i className="bi bi-currency-dollar" style={{ fontSize: '1.05rem', color: 'var(--af-warning-icon)' }} title="Requires paid API key" />
                           </div>
                         )}
                         <Card.Body className="d-flex flex-column">
-                          <Card.Title className="text-danger mb-3">
-                            <a href={tool.link} className="text-danger text-decoration-none">
+                          <Card.Title className="mb-2 fs-6">
+                            <a href={tool.link} className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
                               {tool.name}
                             </a>
                           </Card.Title>
-                          <Card.Text className="text-white small fst-italic">
+                          <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                             {tool.description}
                           </Card.Text>
                           <div className="mt-auto">
-                            <div className="card-metric mb-3">
-                              <div className="text-danger fw-bold fs-4">{tool.resultCount || 0}</div>
-                              <div className="text-muted small card-metric-label">Domains</div>
+                            <div className="af-metric-grid mb-3 card-metric">
+                              <div className="af-metric-cell">
+                                <div className={`af-metric-val ${(tool.resultCount || 0) > 0 ? '' : 'is-zero'}`.trim()}>
+                                  {formatCount(tool.resultCount || 0)}
+                                </div>
+                                <div className="af-metric-label card-metric-label">Domains</div>
+                              </div>
                             </div>
-                            <div className="d-flex justify-content-between gap-2">
-                              <Button 
-                                variant="outline-danger" 
-                                className="flex-fill" 
-                                onClick={tool.onHistory}
-                              >
-                                History
-                              </Button>
+                            <div className="af-card-actions">
+                              <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onHistory}>History</Button>
+                              <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onResults}>Results</Button>
                               <Button
-                                variant="outline-danger"
-                                className="flex-fill"
+                                variant="secondary"
+                                size="sm"
+                                className="af-btn-scan"
                                 onClick={tool.onScan}
                                 disabled={!tool.isActive || tool.disabled || tool.isScanning}
                                 title={tool.disabledMessage}
                               >
-                                <div className="btn-content">
-                                  {tool.isScanning ? (
-                                    <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                                  ) : (
-                                    'Scan'
-                                  )}
-                                </div>
-                              </Button>
-                              <Button 
-                                variant="outline-danger" 
-                                className="flex-fill" 
-                                onClick={tool.onResults}
-                              >
-                                Results
+                                <span className="btn-content">
+                                  {tool.isScanning ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Scan'}
+                                </span>
                               </Button>
                             </div>
                           </div>
@@ -9011,468 +8923,381 @@ function App() {
                   ))}
                 </Row>
                 
-                <h4 className="text-secondary mb-3 fs-5">Consolidate Root Domains</h4>
+                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">05</span>Consolidate Root Domains</h4>
                 <HelpMeLearn section="companyConsolidateRootDomains" />
                 <Row className="mb-4">
                   <Col>
-                    <Card className="shadow-sm h-100 text-center" style={{ minHeight: '200px' }}>
+                    <Card className={`h-100 text-center af-tool-card ${isConsolidatingCompanyDomains || isInvestigateScanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
                       <Card.Body className="d-flex flex-column">
-                        <Card.Title className="text-danger fs-4 mb-3">Consolidate Root Domains</Card.Title>
-                        <Card.Text className="text-white small fst-italic mb-4">
+                        <Card.Title className="fs-5 mb-2">Consolidate Root Domains</Card.Title>
+                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                           Each tool has discovered root domains for the company. Consolidate them into a single list of unique domains and then add them as Wildcard targets for subdomain enumeration.
                         </Card.Text>
-                        <div className="text-danger mb-4">
-                          <div className="row">
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{consolidatedCompanyDomainsCount}</div>
-                              <div className="text-muted small card-metric-label">Unique Root Domains</div>
-                            </div>
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{
-                                scopeTargets.filter(target => {
-                                  if (target.type !== 'Wildcard' || !target.scope_target) return false;
-                                  
-                                  // Remove *. prefix if present to get the base domain
-                                  const baseDomain = target.scope_target.startsWith('*.') 
-                                    ? target.scope_target.substring(2) 
-                                    : target.scope_target;
-                                  
-                                  // Check if this domain exists in consolidated company domains
-                                  return consolidatedCompanyDomains.some(item => {
-                                    const domain = typeof item === 'string' ? item : item.domain;
-                                    return domain && domain.toLowerCase() === baseDomain.toLowerCase();
-                                  });
-                                }).length
-                              }</div>
-                              <div className="text-muted small card-metric-label">Wildcard Targets Created</div>
-                            </div>
+                        <div className="mt-auto">
+                          {(() => {
+                            const createdWildcards = scopeTargets.filter(target => {
+                              if (target.type !== 'Wildcard' || !target.scope_target) return false;
+                              const baseDomain = target.scope_target.startsWith('*.')
+                                ? target.scope_target.substring(2)
+                                : target.scope_target;
+                              return consolidatedCompanyDomains.some(item => {
+                                const domain = typeof item === 'string' ? item : item.domain;
+                                return domain && domain.toLowerCase() === baseDomain.toLowerCase();
+                              });
+                            }).length;
+                            return (
+                              <div className="af-metric-grid mb-3 card-metric">
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${consolidatedCompanyDomainsCount > 0 ? '' : 'is-zero'}`.trim()}>
+                                    {formatCount(consolidatedCompanyDomainsCount)}
+                                  </div>
+                                  <div className="af-metric-label card-metric-label">Unique Root Domains</div>
+                                </div>
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${createdWildcards > 0 ? '' : 'is-zero'}`.trim()}>
+                                    {formatCount(createdWildcards)}
+                                  </div>
+                                  <div className="af-metric-label card-metric-label">Wildcard Targets Created</div>
+                                </div>
+                              </div>
+                            );
+                          })()}
+                          <div className="af-card-actions">
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenTrimRootDomainsModal}>Trim Root Domains</Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleInvestigateRootDomains} disabled={consolidatedCompanyDomainsCount === 0 || isInvestigateScanning}>
+                              <span className="btn-content">
+                                {isInvestigateScanning ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Investigate'}
+                              </span>
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleValidateRootDomains} disabled={true}>Validate</Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenAddWildcardTargetsModal} disabled={consolidatedCompanyDomainsCount === 0}>Add Wildcard Target</Button>
+                            <Button variant="secondary" size="sm" className="af-btn-scan" onClick={handleConsolidateCompanyDomains} disabled={isConsolidatingCompanyDomains}>
+                              <span className="btn-content">
+                                {isConsolidatingCompanyDomains ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Consolidate'}
+                              </span>
+                            </Button>
                           </div>
-                        </div>
-                        <div className="d-flex justify-content-between mt-auto gap-2">
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill" 
-                            onClick={handleOpenTrimRootDomainsModal}
-                          >
-                            Trim Root Domains
-                          </Button>
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill" 
-                            onClick={handleConsolidateCompanyDomains}
-                            disabled={isConsolidatingCompanyDomains}
-                          >
-                            <div className="btn-content">
-                              {isConsolidatingCompanyDomains ? (
-                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                              ) : 'Consolidate'}
-                            </div>
-                          </Button>
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill"
-                            onClick={handleInvestigateRootDomains}
-                            disabled={consolidatedCompanyDomainsCount === 0 || isInvestigateScanning}
-                          >
-                            <div className="btn-content">
-                              {isInvestigateScanning ? (
-                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                              ) : 'Investigate'}
-                            </div>
-                          </Button>
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill"
-                            onClick={handleValidateRootDomains}
-                            disabled={true}
-                          >
-                            Validate
-                          </Button>
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill"
-                            onClick={handleOpenAddWildcardTargetsModal}
-                            disabled={consolidatedCompanyDomainsCount === 0}
-                          >
-                            Add Wildcard Target
-                          </Button>
                         </div>
                       </Card.Body>
                     </Card>
                   </Col>
                 </Row>
                 
-                <h4 className="text-secondary mb-3 fs-5">Cloud Asset Enumeration (DNS)</h4>
+                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">06</span>Cloud Asset Enumeration (DNS)</h4>
                 <HelpMeLearn section="companySubdomainEnumeration" />
                 <Row className="row-cols-1 row-cols-md-2 g-3 mb-4">
                   <Col>
-                    <Card className="shadow-sm h-100 text-center" style={{ minHeight: '300px' }}>
+                    <Card className={`h-100 text-center af-tool-card ${isAmassEnumCompanyScanning || mostRecentAmassEnumCompanyScanStatus === "pending" || mostRecentAmassEnumCompanyScanStatus === "running" ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '280px' }}>
                       <Card.Body className="d-flex flex-column">
-                        <Card.Title className="text-danger fs-4 mb-3">
-                          <a href="https://github.com/OWASP/Amass" className="text-danger text-decoration-none">
+                        <Card.Title className="fs-5 mb-2">
+                          <a href="https://github.com/OWASP/Amass" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
                             Amass Enum
                           </a>
                         </Card.Title>
-                        <Card.Text className="text-white small fst-italic mb-4">
+                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                           Advanced DNS enumeration and cloud asset discovery using multiple techniques including DNS brute-forcing, reverse DNS, and certificate transparency.
                         </Card.Text>
-                        <div className="text-danger mb-4">
-                          <div className="row">
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{amassEnumScannedDomainsCount}</div>
-                              <div className="text-muted small card-metric-label">Company Domains Scanned</div>
+                        <div className="mt-auto">
+                          <div className="af-metric-grid mb-3 card-metric">
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${amassEnumScannedDomainsCount > 0 ? '' : 'is-zero'}`.trim()}>
+                                {formatCount(amassEnumScannedDomainsCount)}
+                              </div>
+                              <div className="af-metric-label card-metric-label">Company Domains Scanned</div>
                             </div>
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{amassEnumCompanyCloudDomains?.length || 0}</div>
-                              <div className="text-muted small card-metric-label">Cloud Assets Discovered</div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${(amassEnumCompanyCloudDomains?.length || 0) > 0 ? '' : 'is-zero'}`.trim()}>
+                                {formatCount(amassEnumCompanyCloudDomains?.length || 0)}
+                              </div>
+                              <div className="af-metric-label card-metric-label">Cloud Assets Discovered</div>
                             </div>
                           </div>
-                        </div>
-                        <div className="d-flex justify-content-between mt-auto gap-2">
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenAmassEnumConfigModal}>Config</Button>
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenAmassEnumCompanyHistoryModal}>History</Button>
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill"
-                            onClick={startAmassEnumCompanyScan}
-                            disabled={isAmassEnumCompanyScanning || mostRecentAmassEnumCompanyScanStatus === "pending" || mostRecentAmassEnumCompanyScanStatus === "running"}
-                          >
-                            <div className="btn-content">
-                              {isAmassEnumCompanyScanning || mostRecentAmassEnumCompanyScanStatus === "pending" || mostRecentAmassEnumCompanyScanStatus === "running" ? (
-                                <Spinner animation="border" size="sm" />
-                              ) : (
-                                'Scan'
-                              )}
-                            </div>
-                          </Button>
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill" 
-                            onClick={handleOpenAmassEnumCompanyResultsModal}
-                          >
-                            Results
-                          </Button>
+                          <div className="af-card-actions">
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenAmassEnumCompanyHistoryModal}>History</Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenAmassEnumConfigModal}>Config</Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenAmassEnumCompanyResultsModal}>Results</Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className="af-btn-scan"
+                              onClick={startAmassEnumCompanyScan}
+                              disabled={isAmassEnumCompanyScanning || mostRecentAmassEnumCompanyScanStatus === "pending" || mostRecentAmassEnumCompanyScanStatus === "running"}
+                            >
+                              <span className="btn-content">
+                                {isAmassEnumCompanyScanning || mostRecentAmassEnumCompanyScanStatus === "pending" || mostRecentAmassEnumCompanyScanStatus === "running" ? (
+                                  <Spinner animation="border" size="sm" />
+                                ) : 'Scan'}
+                              </span>
+                            </Button>
+                          </div>
                         </div>
                       </Card.Body>
                     </Card>
                   </Col>
                   <Col>
-                    <Card className="shadow-sm h-100 text-center" style={{ minHeight: '300px' }}>
+                    <Card className={`h-100 text-center af-tool-card ${isDNSxCompanyScanning || mostRecentDNSxCompanyScanStatus === "pending" || mostRecentDNSxCompanyScanStatus === "running" ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '280px' }}>
                       <Card.Body className="d-flex flex-column">
-                        <Card.Title className="text-danger fs-4 mb-3">
-                          <a href="https://github.com/projectdiscovery/dnsx" className="text-danger text-decoration-none">
+                        <Card.Title className="fs-5 mb-2">
+                          <a href="https://github.com/projectdiscovery/dnsx" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
                             DNSx
                           </a>
                         </Card.Title>
-                        <Card.Text className="text-white small fst-italic mb-4">
+                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                           Fast and multi-purpose DNS toolkit for running multiple DNS queries and comprehensive DNS record discovery through advanced resolution techniques.
                         </Card.Text>
-                        <div className="text-danger mb-4">
-                          <div className="row">
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{dnsxScannedDomainsCount}</div>
-                              <div className="text-muted small card-metric-label">Company Domains Scanned</div>
+                        <div className="mt-auto">
+                          <div className="af-metric-grid mb-3 card-metric">
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${dnsxScannedDomainsCount > 0 ? '' : 'is-zero'}`.trim()}>
+                                {formatCount(dnsxScannedDomainsCount)}
+                              </div>
+                              <div className="af-metric-label card-metric-label">Company Domains Scanned</div>
                             </div>
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{dnsxCompanyDnsRecords?.length || 0}</div>
-                              <div className="text-muted small card-metric-label">DNS Records Discovered</div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${(dnsxCompanyDnsRecords?.length || 0) > 0 ? '' : 'is-zero'}`.trim()}>
+                                {formatCount(dnsxCompanyDnsRecords?.length || 0)}
+                              </div>
+                              <div className="af-metric-label card-metric-label">DNS Records Discovered</div>
                             </div>
                           </div>
-                        </div>
-                        <div className="d-flex justify-content-between mt-auto gap-2">
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenDNSxConfigModal}>Config</Button>
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenDNSxCompanyHistoryModal}>History</Button>
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill"
-                            onClick={startDNSxCompanyScan}
-                            disabled={isDNSxCompanyScanning || mostRecentDNSxCompanyScanStatus === "pending" || mostRecentDNSxCompanyScanStatus === "running"}
-                          >
-                            <div className="btn-content">
-                              {isDNSxCompanyScanning || mostRecentDNSxCompanyScanStatus === "pending" || mostRecentDNSxCompanyScanStatus === "running" ? (
-                                <Spinner animation="border" size="sm" />
-                              ) : (
-                                'Scan'
-                              )}
-                            </div>
-                          </Button>
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill" 
-                            onClick={handleOpenDNSxCompanyResultsModal}
-                          >
-                            Results
-                          </Button>
+                          <div className="af-card-actions">
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenDNSxCompanyHistoryModal}>History</Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenDNSxConfigModal}>Config</Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenDNSxCompanyResultsModal}>Results</Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className="af-btn-scan"
+                              onClick={startDNSxCompanyScan}
+                              disabled={isDNSxCompanyScanning || mostRecentDNSxCompanyScanStatus === "pending" || mostRecentDNSxCompanyScanStatus === "running"}
+                            >
+                              <span className="btn-content">
+                                {isDNSxCompanyScanning || mostRecentDNSxCompanyScanStatus === "pending" || mostRecentDNSxCompanyScanStatus === "running" ? (
+                                  <Spinner animation="border" size="sm" />
+                                ) : 'Scan'}
+                              </span>
+                            </Button>
+                          </div>
                         </div>
                       </Card.Body>
                     </Card>
                   </Col>
                 </Row>
 
-                <h4 className="text-secondary mb-3 fs-5">Cloud Asset Enumeration (Brute-Force & Crawl)</h4>
+                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">07</span>Cloud Asset Enumeration (Brute-Force & Crawl)</h4>
                 <HelpMeLearn section="companyBruteForceCrawl" />
                 <Row className="row-cols-1 row-cols-md-2 g-3 mb-4">
                   <Col>
-                    <Card className="shadow-sm h-100 text-center" style={{ minHeight: '300px' }}>
+                    <Card className={`h-100 text-center af-tool-card ${isCloudEnumScanning || mostRecentCloudEnumScanStatus === "pending" || mostRecentCloudEnumScanStatus === "running" ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '280px' }}>
                       <Card.Body className="d-flex flex-column">
-                        <Card.Title className="text-danger fs-4 mb-3">
-                          <a href="https://github.com/initstring/cloud_enum" className="text-danger text-decoration-none">
+                        <Card.Title className="fs-5 mb-2">
+                          <a href="https://github.com/initstring/cloud_enum" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
                             Cloud Enum
                           </a>
                         </Card.Title>
-                        <Card.Text className="text-white small fst-italic mb-4">
+                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                           Multi-cloud OSINT tool for enumerating public resources in AWS, Azure, and Google Cloud through brute-force techniques.
                         </Card.Text>
-                        <div className="text-danger mb-4">
-                          <div className="text-danger fw-bold fs-4">{(() => {
-                            if (!mostRecentCloudEnumScan?.result) return 0;
-                            try {
-                              // Backend stores results as JSON array string, not newline-delimited JSON
-                              const cloudAssets = JSON.parse(mostRecentCloudEnumScan.result);
-                              if (Array.isArray(cloudAssets)) {
-                                return cloudAssets.filter(asset => asset.platform && asset.target).length;
+                        <div className="mt-auto">
+                          {(() => {
+                            let cloudCount = 0;
+                            if (mostRecentCloudEnumScan?.result) {
+                              try {
+                                const cloudAssets = JSON.parse(mostRecentCloudEnumScan.result);
+                                if (Array.isArray(cloudAssets)) {
+                                  cloudCount = cloudAssets.filter(asset => asset.platform && asset.target).length;
+                                }
+                              } catch {
+                                cloudCount = 0;
                               }
-                              return 0;
-                            } catch (error) {
-                              return 0;
                             }
-                          })()}</div>
-                          <div className="text-muted small card-metric-label">Cloud Assets Discovered</div>
-                        </div>
-                        <div className="d-flex justify-content-between mt-auto gap-2">
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill"
-                            onClick={handleOpenCloudEnumConfigModal}
-                          >
-                            Config
-                          </Button>
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill"
-                            onClick={handleOpenCloudEnumHistoryModal}
-                          >
-                            History
-                          </Button>
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill"
-                            onClick={startCloudEnumScan}
-                            disabled={isCloudEnumScanning || mostRecentCloudEnumScanStatus === "pending" || mostRecentCloudEnumScanStatus === "running"}
-                          >
-                            {isCloudEnumScanning || mostRecentCloudEnumScanStatus === "pending" || mostRecentCloudEnumScanStatus === "running" ? (
-                              <Spinner animation="border" size="sm" />
-                            ) : (
-                              'Scan'
-                            )}
-                          </Button>
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill"
-                            onClick={handleOpenCloudEnumResultsModal}
-                          >
-                            Results
-                          </Button>
+                            return (
+                              <div className="af-metric-grid mb-3 card-metric">
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${cloudCount > 0 ? '' : 'is-zero'}`.trim()}>
+                                    {formatCount(cloudCount)}
+                                  </div>
+                                  <div className="af-metric-label card-metric-label">Cloud Assets Discovered</div>
+                                </div>
+                              </div>
+                            );
+                          })()}
+                          <div className="af-card-actions">
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenCloudEnumHistoryModal}>History</Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenCloudEnumConfigModal}>Config</Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenCloudEnumResultsModal}>Results</Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className="af-btn-scan"
+                              onClick={startCloudEnumScan}
+                              disabled={isCloudEnumScanning || mostRecentCloudEnumScanStatus === "pending" || mostRecentCloudEnumScanStatus === "running"}
+                            >
+                              {isCloudEnumScanning || mostRecentCloudEnumScanStatus === "pending" || mostRecentCloudEnumScanStatus === "running" ? (
+                                <Spinner animation="border" size="sm" />
+                              ) : 'Scan'}
+                            </Button>
+                          </div>
                         </div>
                       </Card.Body>
                     </Card>
                   </Col>
                   <Col>
-                    <Card className="shadow-sm h-100 text-center" style={{ minHeight: '300px' }}>
+                    <Card className={`h-100 text-center af-tool-card ${isKatanaCompanyScanning || mostRecentKatanaCompanyScanStatus === "pending" || mostRecentKatanaCompanyScanStatus === "running" ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '280px' }}>
                       <Card.Body className="d-flex flex-column">
-                        <Card.Title className="text-danger fs-4 mb-3">
-                          <a href="https://github.com/projectdiscovery/katana" className="text-danger text-decoration-none">
+                        <Card.Title className="fs-5 mb-2">
+                          <a href="https://github.com/projectdiscovery/katana" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
                             Katana
                           </a>
                         </Card.Title>
-                        <Card.Text className="text-white small fst-italic mb-4">
+                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                           Next-generation crawling and spidering framework designed for comprehensive web asset discovery and enumeration through intelligent crawling techniques.
                         </Card.Text>
-                        <div className="text-danger mb-4">
-                          <div className="text-danger fw-bold fs-4">{katanaCompanyCloudAssets ? katanaCompanyCloudAssets.length : 0}</div>
-                          <div className="text-muted small card-metric-label">Cloud Assets Discovered</div>
-                        </div>
-                        <div className="d-flex justify-content-between mt-auto gap-2">
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill"
-                            onClick={handleOpenKatanaCompanyConfigModal}
-                          >
-                            Config
-                          </Button>
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill"
-                            onClick={handleOpenKatanaCompanyHistoryModal}
-                          >
-                            History
-                          </Button>
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill"
-                            onClick={startKatanaCompanyScan}
-                            disabled={isKatanaCompanyScanning || mostRecentKatanaCompanyScanStatus === "pending" || mostRecentKatanaCompanyScanStatus === "running"}
-                          >
-                            {isKatanaCompanyScanning || mostRecentKatanaCompanyScanStatus === "pending" || mostRecentKatanaCompanyScanStatus === "running" ? (
-                              <Spinner animation="border" size="sm" />
-                            ) : (
-                              'Scan'
-                            )}
-                          </Button>
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill"
-                            onClick={handleOpenKatanaCompanyResultsModal}
-                          >
-                            Results
-                          </Button>
+                        <div className="mt-auto">
+                          <div className="af-metric-grid mb-3 card-metric">
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${(katanaCompanyCloudAssets?.length || 0) > 0 ? '' : 'is-zero'}`.trim()}>
+                                {formatCount(katanaCompanyCloudAssets ? katanaCompanyCloudAssets.length : 0)}
+                              </div>
+                              <div className="af-metric-label card-metric-label">Cloud Assets Discovered</div>
+                            </div>
+                          </div>
+                          <div className="af-card-actions">
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenKatanaCompanyHistoryModal}>History</Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenKatanaCompanyConfigModal}>Config</Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenKatanaCompanyResultsModal}>Results</Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className="af-btn-scan"
+                              onClick={startKatanaCompanyScan}
+                              disabled={isKatanaCompanyScanning || mostRecentKatanaCompanyScanStatus === "pending" || mostRecentKatanaCompanyScanStatus === "running"}
+                            >
+                              {isKatanaCompanyScanning || mostRecentKatanaCompanyScanStatus === "pending" || mostRecentKatanaCompanyScanStatus === "running" ? (
+                                <Spinner animation="border" size="sm" />
+                              ) : 'Scan'}
+                            </Button>
+                          </div>
                         </div>
                       </Card.Body>
                     </Card>
                   </Col>
                 </Row>
 
-                <h4 className="text-secondary mb-3 fs-5">{activeTarget.scope_target}'s Full Attack Surface</h4>
+                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">08</span>{activeTarget.scope_target}'s Full Attack Surface</h4>
                 <HelpMeLearn section="companyDecisionPoint" />
                 <Row className="mb-4">
                   <Col>
-                  <Card className="shadow-sm h-100 text-center" style={{ minHeight: '200px' }}>
-                    <Card.Body className="d-flex flex-column">
-                      <Card.Title className="text-danger fs-4 mb-3">{activeTarget.scope_target}'s Full Attack Surface</Card.Title>
-                      <Card.Text className="text-white small fst-italic mb-4">
-                        Comprehensive attack surface management and analysis for your company's digital footprint across all discovered assets, domains, and cloud resources.
-                      </Card.Text>
-                      <div className="text-danger mb-4">
-                        <div className="row row-cols-2 row-cols-md-3 row-cols-xl-6 g-2">
-                          <div className="col">
-                            <div className="text-danger fw-bold fs-4">{attackSurfaceASNsCount}</div>
-                            <div className="text-muted small card-metric-label">Autonomous System Numbers (ASNs)</div>
+                    <Card className={`h-100 text-center af-tool-card ${isConsolidatingAttackSurface || isInvestigatingFQDNs ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
+                      <Card.Body className="d-flex flex-column">
+                        <Card.Title className="fs-5 mb-2">{activeTarget.scope_target}'s Full Attack Surface</Card.Title>
+                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
+                          Comprehensive attack surface management and analysis for your company's digital footprint across all discovered assets, domains, and cloud resources.
+                        </Card.Text>
+                        <div className="mt-auto">
+                          <div className="af-metric-grid mb-3 card-metric">
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${attackSurfaceASNsCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(attackSurfaceASNsCount)}</div>
+                              <div className="af-metric-label card-metric-label">ASNs</div>
+                            </div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${attackSurfaceNetworkRangesCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(attackSurfaceNetworkRangesCount)}</div>
+                              <div className="af-metric-label card-metric-label">Network Ranges</div>
+                            </div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${attackSurfaceIPAddressesCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(attackSurfaceIPAddressesCount)}</div>
+                              <div className="af-metric-label card-metric-label">IP Addresses</div>
+                            </div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${attackSurfaceFQDNsCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(attackSurfaceFQDNsCount)}</div>
+                              <div className="af-metric-label card-metric-label">Domain Names</div>
+                            </div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${attackSurfaceCloudAssetsCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(attackSurfaceCloudAssetsCount)}</div>
+                              <div className="af-metric-label card-metric-label">Cloud Domains</div>
+                            </div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${attackSurfaceLiveWebServersCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(attackSurfaceLiveWebServersCount)}</div>
+                              <div className="af-metric-label card-metric-label">Live Web Servers</div>
+                            </div>
                           </div>
-                          <div className="col">
-                            <div className="text-danger fw-bold fs-4">{attackSurfaceNetworkRangesCount}</div>
-                            <div className="text-muted small card-metric-label">Network Ranges</div>
-                          </div>
-                          <div className="col">
-                            <div className="text-danger fw-bold fs-4">{attackSurfaceIPAddressesCount}</div>
-                            <div className="text-muted small card-metric-label">IP Addresses</div>
-                          </div>
-                          <div className="col">
-                            <div className="text-danger fw-bold fs-4">{attackSurfaceFQDNsCount}</div>
-                            <div className="text-muted small card-metric-label">Domain Names</div>
-                          </div>
-                          <div className="col">
-                            <div className="text-danger fw-bold fs-4">{attackSurfaceCloudAssetsCount}</div>
-                            <div className="text-muted small card-metric-label">Cloud Asset Domains</div>
-                          </div>
-                          <div className="col">
-                            <div className="text-danger fw-bold fs-4">{attackSurfaceLiveWebServersCount}</div>
-                            <div className="text-muted small card-metric-label">Live Web Servers</div>
+                          <div className="af-card-actions">
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenManageAttackSurfaceModal}>Manage</Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenExploreAttackSurfaceModal}>Explore</Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenAttackSurfaceVisualizationModal}>Visualize</Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleInvestigateFQDNs} disabled={isInvestigatingFQDNs}>
+                              {isInvestigatingFQDNs ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Investigate'}
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-scan" onClick={handleConsolidateAttackSurface} disabled={isConsolidatingAttackSurface}>
+                              {isConsolidatingAttackSurface ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Consolidate'}
+                            </Button>
                           </div>
                         </div>
-                      </div>
-                      <div className="d-flex justify-content-between mt-auto gap-2">
-                        <Button 
-                          variant="outline-danger" 
-                          className="flex-fill" 
-                          onClick={handleConsolidateAttackSurface}
-                          disabled={isConsolidatingAttackSurface}
-                        >
-                          {isConsolidatingAttackSurface ? (
-                            <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                          ) : (
-                            'Consolidate'
-                          )}
-                        </Button>
-                        <Button 
-                          variant="outline-danger" 
-                          className="flex-fill" 
-                          onClick={handleOpenManageAttackSurfaceModal}
-                        >
-                          Manage
-                        </Button>
-                        <Button 
-                          variant="outline-danger" 
-                          className="flex-fill" 
-                          onClick={handleInvestigateFQDNs}
-                          disabled={isInvestigatingFQDNs}
-                        >
-                          {isInvestigatingFQDNs ? (
-                            <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                          ) : (
-                            'Investigate'
-                          )}
-                        </Button>
-                        <Button variant="outline-danger" className="flex-fill" onClick={handleOpenExploreAttackSurfaceModal}>Explore</Button>
-                        <Button variant="outline-danger" className="flex-fill" onClick={handleOpenAttackSurfaceVisualizationModal}>Visualize</Button>
-                      </div>
-                    </Card.Body>
-                  </Card>
+                      </Card.Body>
+                    </Card>
                   </Col>
                 </Row>
 
-                <h4 className="text-secondary mb-3 fs-5">Nuclei Scanning</h4>
+                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">09</span>Nuclei Scanning</h4>
                 <HelpMeLearn section="companyNucleiScanning" />
                 <Row className="mb-4">
                   <Col>
-                  <Card className="shadow-sm h-100 text-center" style={{ minHeight: '200px' }}>
+                    <Card className={`h-100 text-center af-tool-card ${isNucleiScanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
                       <Card.Body className="d-flex flex-column">
-                        <Card.Title className="text-danger fs-4 mb-3">
-                          <a href="https://github.com/projectdiscovery/nuclei" className="text-danger text-decoration-none">
+                        <Card.Title className="fs-5 mb-2">
+                          <a href="https://github.com/projectdiscovery/nuclei" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
                             Nuclei Scanning
                           </a>
                         </Card.Title>
-                        <Card.Text className="text-white small fst-italic mb-4">
+                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                           Comprehensive vulnerability scanning across your entire company attack surface using Nuclei templates to identify security issues and potential bug bounty targets.
                         </Card.Text>
-                        <div className="text-danger mb-4">
-                          <div className="row row-cols-2 row-cols-md-3 row-cols-xl-5 g-2">
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{getNucleiSelectedTargetsCount()}</div>
-                              <div className="text-muted small card-metric-label">Selected Targets</div>
-                            </div>
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{getNucleiSelectedTemplatesCount()}</div>
-                              <div className="text-muted small card-metric-label">Selected Templates</div>
-                            </div>
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{getNucleiEstimatedScanTime()}</div>
-                              <div className="text-muted small card-metric-label">Estimated Scan Time</div>
-                            </div>
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{getNucleiTotalFindings()}</div>
-                              <div className="text-muted small card-metric-label">Total Findings</div>
-                            </div>
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{getNucleiImpactfulFindings()}</div>
-                              <div className="text-muted small card-metric-label">Impactful Findings</div>
-                            </div>
+                        <div className="mt-auto">
+                          {(() => {
+                            const selTargets = getNucleiSelectedTargetsCount();
+                            const selTemplates = getNucleiSelectedTemplatesCount();
+                            const totalFindings = getNucleiTotalFindings();
+                            const impactful = getNucleiImpactfulFindings();
+                            return (
+                              <div className="af-metric-grid mb-3 card-metric">
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${selTargets > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(selTargets)}</div>
+                                  <div className="af-metric-label card-metric-label">Selected Targets</div>
+                                </div>
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${selTemplates > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(selTemplates)}</div>
+                                  <div className="af-metric-label card-metric-label">Selected Templates</div>
+                                </div>
+                                <div className="af-metric-cell">
+                                  <div className="af-metric-val">{getNucleiEstimatedScanTime()}</div>
+                                  <div className="af-metric-label card-metric-label">Estimated Scan Time</div>
+                                </div>
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${totalFindings > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(totalFindings)}</div>
+                                  <div className="af-metric-label card-metric-label">Total Findings</div>
+                                </div>
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${impactful > 0 ? 'is-critical' : 'is-zero'}`.trim()}>{formatCount(impactful)}</div>
+                                  <div className="af-metric-label card-metric-label">Impactful Findings</div>
+                                </div>
+                              </div>
+                            );
+                          })()}
+                          <div className="af-card-actions">
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenNucleiHistoryModal}>History</Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={() => setCompanyConfigTool({ key: 'nuclei', name: 'Nuclei' })}>Settings</Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenNucleiConfigModal}>Configure</Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenNucleiResultsModal}>Results</Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className="af-btn-scan"
+                              disabled={isNucleiScanDisabled() || isNucleiScanning}
+                              onClick={startNucleiScan}
+                            >
+                              {isNucleiScanning ? <Spinner animation="border" size="sm" /> : 'Scan'}
+                            </Button>
                           </div>
-                        </div>
-                        <div className="d-flex justify-content-between mt-auto gap-2">
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenNucleiHistoryModal}>History</Button>
-                          {/* Settings is the ENGINE flags (rate, concurrency, timeouts, retries).
-                              Configure, next to it, is the existing targets-and-templates screen and
-                              is untouched: two screens that both set templates is how a
-                              configuration comes to contradict itself.
-
-                              These settings deliberately live in wildcard_tool_settings, because ONE
-                              nuclei runner serves both workflows and it loads by scope target id
-                              alone. The modal says so on every tab. */}
-                          <Button variant="outline-danger" className="flex-fill" onClick={() => setCompanyConfigTool({ key: 'nuclei', name: 'Nuclei' })}>Settings</Button>
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenNucleiConfigModal}>Configure</Button>
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill"
-                            disabled={isNucleiScanDisabled() || isNucleiScanning}
-                            onClick={startNucleiScan}
-                          >
-                            {isNucleiScanning ? (
-                              <Spinner animation="border" size="sm" />
-                            ) : (
-                              'Scan'
-                            )}
-                          </Button>
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenNucleiResultsModal}>Results</Button>
                         </div>
                       </Card.Body>
                     </Card>
@@ -9482,102 +9307,87 @@ function App() {
             )}
             {activeTarget.type === 'Wildcard' && (
               <div className="mb-4">
-                <h3 className="text-danger mb-3">Wildcard</h3>
+                <h3 className="fw-semibold mb-3" style={{ color: 'var(--af-text)', letterSpacing: '-0.02em' }}>Wildcard</h3>
+                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">01</span>Active Enumeration</h4>
                 <HelpMeLearn section="amass" />
                 <Row className="mb-4">
                   <Col>
-                    <Card className="shadow-sm" style={{ minHeight: '250px' }}>
+                    <Card className={`af-tool-card ${amassScanRunning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '250px' }}>
                       <Card.Body className="d-flex flex-column justify-content-between">
                         <div>
-                          <Card.Title className="text-danger fs-3 mb-3 text-center">
-                            <a href="https://github.com/OWASP/Amass" className="text-danger text-decoration-none">
-                              Amass Enum
-                            </a>
-                          </Card.Title>
-                          <Card.Text className="text-white small fst-italic text-center">
-                            A powerful subdomain enumeration and OSINT tool for in-depth reconnaissance.
-                          </Card.Text>
-                          {/* Liveness on its own row, the same shape as the Manual Crawling card:
-                              it is a status, not a number, and it is the first thing an operator
-                              looks for. While a scan runs this shows its elapsed time, so a long
-                              Amass run is visibly progressing rather than merely "not finished". */}
-                          <div className="text-center mt-2">
-                            {amassScanRunning ? (
-                              <div className="text-danger">
-                                <Spinner animation="border" size="sm" className="me-2" />
-                                <strong>Scan Running</strong>
-                                {/* Live elapsed, not execution_time: that field is only written when
-                                    the scan completes. Omitted rather than faked if the start time
-                                    is unavailable. */}
-                                {amassElapsed && <span className="text-muted ms-2">{amassElapsed}</span>}
+                          <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                            <div className="flex-grow-1 text-center">
+                              <Card.Title className="fs-4 mb-1">
+                                <a href="https://github.com/OWASP/Amass" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
+                                  Amass Enum
+                                </a>
+                              </Card.Title>
+                              <Card.Text className="small mb-2" style={{ color: 'var(--af-text-secondary)' }}>
+                                A powerful subdomain enumeration and OSINT tool for in-depth reconnaissance.
+                              </Card.Text>
+                              <div className="d-inline-flex align-items-center gap-2">
+                                <StatusPill
+                                  status={amassScanRunning ? 'running' : 'idle'}
+                                  label={amassScanRunning ? (amassElapsed ? `Scan Running (${amassElapsed})` : 'Scan Running') : 'No Scan Running'}
+                                />
+                                {amassScanRunning && <Spinner animation="border" size="sm" />}
                               </div>
-                            ) : (
-                              <div className="text-muted">
-                                <i className="bi bi-circle-fill me-2" style={{ fontSize: '0.6rem' }}></i>
-                                No Scan Running
-                              </div>
-                            )}
+                            </div>
                           </div>
 
-                          {/* The four numbers this tool produces, in the same big-number shape as
-                              every other card in the three workflows. The scan id, status and
-                              timestamp that used to share this space are still one click away in
-                              Scan History, which is where a value nobody reads at a glance belongs. */}
-                          <div className="mt-3 mb-3">
-                            <Row className="text-center align-items-start">
-                              <Col>
-                                <div className="text-danger fw-bold fs-4">
-                                  {getResultLength(scanHistory[scanHistory.length - 1]) || 0}
-                                </div>
-                                <div className="text-muted small card-metric-label">Total Results</div>
-                              </Col>
-                              <Col>
-                                <div className={`fw-bold fs-4 ${cloudDomains.length ? 'text-danger' : 'text-secondary'}`}>
-                                  {cloudDomains.length || 0}
-                                </div>
-                                <div className="text-muted small card-metric-label">Cloud Domains</div>
-                              </Col>
-                              <Col>
-                                <div className={`fw-bold fs-4 ${subdomains.length ? 'text-danger' : 'text-secondary'}`}>
-                                  {subdomains.length || 0}
-                                </div>
-                                <div className="text-muted small card-metric-label">Subdomains</div>
-                              </Col>
-                              <Col>
-                                <div className={`fw-bold fs-4 ${dnsRecords.length ? 'text-danger' : 'text-secondary'}`}>
-                                  {dnsRecords.length || 0}
-                                </div>
-                                <div className="text-muted small card-metric-label">DNS Records</div>
-                              </Col>
-                            </Row>
+                          <div className="af-metric-grid mt-3 mb-3 card-metric">
+                            {(() => {
+                              const totalRes = getResultLength(scanHistory[scanHistory.length - 1]) || 0;
+                              return (
+                                <>
+                                  <div className="af-metric-cell">
+                                    <div className={`af-metric-val ${totalRes > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(totalRes)}</div>
+                                    <div className="af-metric-label card-metric-label">Total Results</div>
+                                  </div>
+                                  <div className="af-metric-cell">
+                                    <div className={`af-metric-val ${cloudDomains.length > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(cloudDomains.length || 0)}</div>
+                                    <div className="af-metric-label card-metric-label">Cloud Domains</div>
+                                  </div>
+                                  <div className="af-metric-cell">
+                                    <div className={`af-metric-val ${subdomains.length > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(subdomains.length || 0)}</div>
+                                    <div className="af-metric-label card-metric-label">Subdomains</div>
+                                  </div>
+                                  <div className="af-metric-cell">
+                                    <div className={`af-metric-val ${dnsRecords.length > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(dnsRecords.length || 0)}</div>
+                                    <div className="af-metric-label card-metric-label">DNS Records</div>
+                                  </div>
+                                </>
+                              );
+                            })()}
                           </div>
                         </div>
-                        <div className="d-flex flex-wrap justify-content-between w-100 mt-3 gap-2">
-                          <Button variant="outline-danger" className="flex-fill" onClick={() => setWildcardConfigTool({ key: 'amass', name: 'Amass' })}>Configure</Button>
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenScanHistoryModal}>Scan History</Button>
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenRawResultsModal}>Raw Results</Button>
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenInfraModal}>Infrastructure</Button>
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenDNSRecordsModal}>DNS Records</Button>
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenSubdomainsModal}>Subdomains</Button>
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenCloudDomainsModal}>Cloud Domains</Button>
+                        <div className="af-card-actions mt-2">
+                          <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenScanHistoryModal}>History</Button>
+                          <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={() => setWildcardConfigTool({ key: 'amass', name: 'Amass' })}>Configure</Button>
+                          <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenRawResultsModal}>Raw Results</Button>
+                          <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenInfraModal}>Infrastructure</Button>
+                          <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenDNSRecordsModal}>DNS Records</Button>
+                          <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenSubdomainsModal}>Subdomains</Button>
+                          <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenCloudDomainsModal}>Cloud Domains</Button>
                           <Button
-                            variant="outline-danger"
-                            className="flex-fill"
+                            variant="secondary"
+                            size="sm"
+                            className="af-btn-scan"
                             onClick={startAmassScan}
-                            disabled={isScanning || mostRecentAmassScanStatus === "pending" ? true : false}
+                            disabled={isScanning || mostRecentAmassScanStatus === "pending"}
                           >
-                            <div className="btn-content">
+                            <span className="btn-content">
                               {isScanning || mostRecentAmassScanStatus === "pending" ? (
                                 <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
                               ) : 'Scan'}
-                            </div>
+                            </span>
                           </Button>
                         </div>
                       </Card.Body>
                     </Card>
                   </Col>
                 </Row>
-                <h4 className="text-secondary mb-3 fs-5">Subdomain Scraping</h4>
+                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">02</span>Subdomain Scraping</h4>
                 <HelpMeLearn section="subdomainScraping" />
                 <Row className="row-cols-2 row-cols-md-3 row-cols-xl-5 g-3 mb-4">
                   {[
@@ -9661,71 +9471,71 @@ function App() {
                     }
                   ].map((tool, index) => (
                     <Col key={index}>
-                      <Card className="shadow-sm h-100 text-center" style={{ minHeight: '250px' }}>
+                      <Card className={`h-100 text-center af-tool-card ${tool.isScanning || tool.status === 'pending' ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '250px' }}>
                         <Card.Body className="d-flex flex-column">
-                          <Card.Title className="text-danger mb-3 d-flex align-items-center justify-content-center gap-2">
-                            <a href={tool.link} className="text-danger text-decoration-none">
+                          <Card.Title className="mb-2 fs-6 d-flex align-items-center justify-content-center gap-2">
+                            <a href={tool.link} className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
                               {tool.name}
                             </a>
                             {tool.apiError && (
                               <i
                                 className="bi bi-exclamation-triangle-fill"
-                                style={{ color: '#ff9800', cursor: 'pointer', fontSize: '1.1rem' }}
+                                style={{ color: 'var(--af-warning-icon)', cursor: 'pointer', fontSize: '1rem' }}
                                 title="API error - click for details"
                                 onClick={(e) => { e.stopPropagation(); tool.onApiError(); }}
                               />
                             )}
                           </Card.Title>
-                          <Card.Text className="text-white small fst-italic">
+                          <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                             {tool.name === 'GAU' ? 'Get All URLs - Fetch known URLs from AlienVault\'s Open Threat Exchange, the Wayback Machine, and Common Crawl.' : tool.name === 'Passive OSINT' ? 'Unions subdomains from multiple free, key-less passive OSINT sources.' : 'A subdomain enumeration tool that uses OSINT techniques.'}
                           </Card.Text>
                           <div className="mt-auto">
-                            <div className="card-metric mb-3">
-                              <div className="text-danger fw-bold fs-4">{tool.resultCount || 0}</div>
-                              <div className="text-muted small card-metric-label">Subdomains</div>
+                            <div className="af-metric-grid mb-3 card-metric">
+                              <div className="af-metric-cell">
+                                <div className={`af-metric-val ${(tool.resultCount || 0) > 0 ? '' : 'is-zero'}`.trim()}>
+                                  {formatCount(tool.resultCount || 0)}
+                                </div>
+                                <div className="af-metric-label card-metric-label">Subdomains</div>
+                              </div>
                             </div>
-                            {/* Three EQUAL-WIDTH icon buttons: gear, play, list. flex 1 1 0 gives
-                                each exactly a third of the row whatever it contains, so they stay
-                                the same size as one another. With all three as icons there is no
-                                text to fit, which is what row-cols-5 could not afford: a fifth of a
-                                card leaves about 41px of usable width once .btn padding is taken,
-                                and "Results" does not fit in that at a readable size.
-                                Every button carries title (hover) and aria-label (screen reader)
-                                with the full word, because an icon alone is not a label. */}
-                            <div className="d-flex gap-2 flex-nowrap btn-scrape-row">
+                            {/* Equal-third icon buttons: Config -> Results -> Scan (anchored far right). */}
+                            <div className="af-card-actions btn-scrape-row">
                               <Button
-                                variant="outline-danger"
-                                className="btn-scrape"
+                                variant="secondary"
+                                size="sm"
+                                className="btn-scrape af-btn-secondary"
                                 onClick={() => setWildcardConfigTool({ key: tool.configTool, name: tool.name })}
                                 disabled={!tool.isActive || !tool.configTool}
                                 title="Config"
                                 aria-label="Config"
                               >
-                                <i className="bi bi-gear-fill"></i>
+                                <i className="bi bi-gear-fill" aria-hidden="true" />
                               </Button>
                               <Button
-                                variant="outline-danger"
-                                className="btn-scrape"
-                                onClick={tool.onScan}
-                                disabled={!tool.isActive || tool.isScanning || tool.status === "pending"}
-                                title="Scan"
-                                aria-label="Scan"
-                              >
-                                <div className="btn-content">
-                                  {tool.isScanning || tool.status === "pending"
-                                    ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                                    : <i className="bi bi-play-fill"></i>}
-                                </div>
-                              </Button>
-                              <Button
-                                variant="outline-danger"
-                                className="btn-scrape"
+                                variant="secondary"
+                                size="sm"
+                                className="btn-scrape af-btn-secondary"
                                 onClick={tool.onResults}
                                 disabled={!tool.isActive}
                                 title="Results"
                                 aria-label="Results"
                               >
-                                <i className="bi bi-list-ul"></i>
+                                <i className="bi bi-list-ul" aria-hidden="true" />
+                              </Button>
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                className="btn-scrape af-btn-scan"
+                                onClick={tool.onScan}
+                                disabled={!tool.isActive || tool.isScanning || tool.status === "pending"}
+                                title="Scan"
+                                aria-label="Scan"
+                              >
+                                <span className="btn-content">
+                                  {tool.isScanning || tool.status === "pending"
+                                    ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
+                                    : <i className="bi bi-play-fill" aria-hidden="true" />}
+                                </span>
                               </Button>
                             </div>
                           </div>
@@ -9734,75 +9544,67 @@ function App() {
                     </Col>
                   ))}
                 </Row>
-                <h4 className="text-secondary mb-3 fs-5">Consolidate Subdomains & Discover Live Web Servers - Round 1</h4>
+                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">03</span>Consolidate Subdomains &amp; Discover Live Web Servers - Round 1</h4>
                 <HelpMeLearn section="consolidationRound1" />
                 <Row className="mb-4">
                   <Col>
-                    <Card className="shadow-sm h-100 text-center" style={{ minHeight: '200px' }}>
+                    <Card className={`h-100 text-center af-tool-card ${isConsolidating || isHttpxScanning || mostRecentHttpxScanStatus === 'pending' ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
                       <Card.Body className="d-flex flex-column">
-                        <Card.Title className="text-danger fs-4 mb-3">Consolidate Subdomains & Discover Live Web Servers</Card.Title>
-                        <Card.Text className="text-white small fst-italic mb-4">
+                        <Card.Title className="fs-5 mb-2">Consolidate Subdomains &amp; Discover Live Web Servers</Card.Title>
+                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                           Each tool has discovered a list of subdomains. Review the results, consolidate them into a single list, and discover live web servers.
                         </Card.Text>
-                        <div className="text-danger mb-4">
-                          <div className="row">
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{consolidatedCount}</div>
-                              <div className="text-muted small card-metric-label">Unique Subdomains</div>
-                            </div>
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{getHttpxResultsCount(mostRecentHttpxScan)}</div>
-                              <div className="text-muted small card-metric-label">Live Web Servers</div>
-                            </div>
+                        <div className="mt-auto">
+                          {(() => {
+                            const liveCount = getHttpxResultsCount(mostRecentHttpxScan);
+                            return (
+                              <div className="af-metric-grid mb-3 card-metric">
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${consolidatedCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(consolidatedCount)}</div>
+                                  <div className="af-metric-label card-metric-label">Unique Subdomains</div>
+                                </div>
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${liveCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(liveCount)}</div>
+                                  <div className="af-metric-label card-metric-label">Live Web Servers</div>
+                                </div>
+                              </div>
+                            );
+                          })()}
+                          <div className="af-card-actions">
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleConsolidate} disabled={isConsolidating}>
+                              <span className="btn-content">
+                                {isConsolidating ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Consolidate'}
+                              </span>
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenUniqueSubdomainsModal} disabled={consolidatedSubdomains.length === 0}>
+                              Unique Subdomains
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenConfigureHttpxModal}>
+                              Configure HTTPX
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenHttpxResultsModal}>
+                              Live Web Servers
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className="af-btn-scan"
+                              onClick={startHttpxScan}
+                              disabled={isHttpxScanning || mostRecentHttpxScanStatus === "pending" || consolidatedSubdomains.length === 0}
+                            >
+                              <span className="btn-content">
+                                {isHttpxScanning || mostRecentHttpxScanStatus === "pending" ? (
+                                  <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
+                                ) : 'HTTPX Scan'}
+                              </span>
+                            </Button>
                           </div>
-                        </div>
-                        <div className="d-flex justify-content-between mt-auto gap-2">
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill" 
-                            onClick={handleConsolidate}
-                            disabled={isConsolidating}
-                          >
-                            <div className="btn-content">
-                              {isConsolidating ? (
-                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                              ) : 'Consolidate'}
-                            </div>
-                          </Button>
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill"
-                            onClick={handleOpenUniqueSubdomainsModal}
-                            disabled={consolidatedSubdomains.length === 0}
-                          >
-                            Unique Subdomains
-                          </Button>
-                          <Button
-                            variant="outline-danger"
-                            className="flex-fill"
-                            onClick={handleOpenConfigureHttpxModal}
-                          >
-                            {httpxScanConfig ? 'HTTPX Config' : 'Configure HTTPX'}
-                          </Button>
-                          <Button
-                            variant="outline-danger"
-                            className="flex-fill"
-                            onClick={startHttpxScan}
-                            disabled={isHttpxScanning || mostRecentHttpxScanStatus === "pending" || consolidatedSubdomains.length === 0}
-                          >
-                            <div className="btn-content">
-                              {isHttpxScanning || mostRecentHttpxScanStatus === "pending" ? (
-                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                              ) : 'HTTPX Scan'}
-                            </div>
-                          </Button>
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenHttpxResultsModal}>Live Web Servers</Button>
                         </div>
                       </Card.Body>
                     </Card>
                   </Col>
                 </Row>
-                <h4 className="text-secondary mb-3 fs-5">Brute-Force</h4>
+                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">04</span>Brute-Force</h4>
                 <HelpMeLearn section="bruteForce" />
                 <Row className="justify-content-between mb-4">
                   {[
@@ -9831,129 +9633,112 @@ function App() {
                         mostRecentShuffleDNSCustomScan.result.split('\n').filter(line => line.trim()).length : 0
                     }
                   ].map((tool, index) => (
-                    <Col md={6} className="mb-4" key={index}>
-                      <Card className="shadow-sm h-100 text-center" style={{ minHeight: '150px' }}>
+                    <Col md={6} className="mb-3" key={index}>
+                      <Card className={`h-100 text-center af-tool-card ${tool.isScanning || tool.status === 'pending' ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '220px' }}>
                         <Card.Body className="d-flex flex-column">
-                          <Card.Title className="text-danger mb-3">
-                            <a href={tool.link} className="text-danger text-decoration-none">
+                          <Card.Title className="mb-2 fs-6">
+                            <a href={tool.link} className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
                               {tool.name}
                             </a>
                           </Card.Title>
-                          <Card.Text className="text-white small fst-italic">
-                            {tool.name === 'ShuffleDNS' ? 
-                              'A subdomain resolver tool that utilizes massdns for resolving subdomains.' :
-                              'A custom word list generator for target-specific wordlists.'}
+                          <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
+                            {tool.name === 'ShuffleDNS'
+                              ? 'A subdomain resolver tool that utilizes massdns for resolving subdomains.'
+                              : 'A custom word list generator for target-specific wordlists.'}
                           </Card.Text>
-                          {tool.isActive && (
-                            <div className="card-metric mb-3">
-                              <div className="text-danger fw-bold fs-4">{tool.resultCount || 0}</div>
-                              <div className="text-muted small card-metric-label">Subdomains</div>
-                            </div>
-                          )}
-                          <div className="d-flex justify-content-between mt-auto gap-2">
-                            <Button
-                              variant="outline-danger"
-                              className="flex-fill"
-                              onClick={() => setWildcardConfigTool({ key: tool.configTool, name: tool.name })}
-                              disabled={!tool.configTool}
-                            >
-                              Config
-                            </Button>
-                            <Button
-                              variant="outline-danger"
-                              className="flex-fill"
-                              onClick={tool.onScan}
-                              disabled={!tool.isActive || tool.isScanning || tool.status === "pending"}
-                            >
-                              <div className="btn-content">
-                                {tool.isScanning || tool.status === "pending" ? (
-                                  <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                                ) : 'Scan'}
+                          <div className="mt-auto">
+                            {tool.isActive && (
+                              <div className="af-metric-grid mb-3 card-metric">
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${(tool.resultCount || 0) > 0 ? '' : 'is-zero'}`.trim()}>
+                                    {formatCount(tool.resultCount || 0)}
+                                  </div>
+                                  <div className="af-metric-label card-metric-label">Subdomains</div>
+                                </div>
                               </div>
-                            </Button>
-                            <Button
-                              variant="outline-danger"
-                              className="flex-fill"
-                              onClick={tool.onResults}
-                              disabled={!tool.isActive || !tool.resultCount}
-                            >
-                              Results
-                            </Button>
+                            )}
+                            <div className="af-card-actions">
+                              <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={() => setWildcardConfigTool({ key: tool.configTool, name: tool.name })} disabled={!tool.configTool}>
+                                Config
+                              </Button>
+                              <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onResults} disabled={!tool.isActive || !tool.resultCount}>
+                                Results
+                              </Button>
+                              <Button variant="secondary" size="sm" className="af-btn-scan" onClick={tool.onScan} disabled={!tool.isActive || tool.isScanning || tool.status === "pending"}>
+                                <span className="btn-content">
+                                  {tool.isScanning || tool.status === "pending" ? (
+                                    <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
+                                  ) : 'Scan'}
+                                </span>
+                              </Button>
+                            </div>
                           </div>
                         </Card.Body>
                       </Card>
                     </Col>
                   ))}
                 </Row>
-                <h4 className="text-secondary mb-3 fs-5">Consolidate Subdomains & Discover Live Web Servers - Round 2</h4>
+                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">05</span>Consolidate Subdomains &amp; Discover Live Web Servers - Round 2</h4>
                 <HelpMeLearn section="consolidationRound2" />
                 <Row className="mb-4">
                   <Col>
-                    <Card className="shadow-sm h-100 text-center" style={{ minHeight: '200px' }}>
+                    <Card className={`h-100 text-center af-tool-card ${isConsolidating || isHttpxScanning || mostRecentHttpxScanStatus === 'pending' ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
                       <Card.Body className="d-flex flex-column">
-                        <Card.Title className="text-danger fs-4 mb-3">Consolidate Subdomains & Discover Live Web Servers</Card.Title>
-                        <Card.Text className="text-white small fst-italic mb-4">
+                        <Card.Title className="fs-5 mb-2">Consolidate Subdomains &amp; Discover Live Web Servers</Card.Title>
+                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                           Each tool has discovered a list of subdomains. Review the results, consolidate them into a single list, and discover live web servers.
                         </Card.Text>
-                        <div className="text-danger mb-4">
-                          <div className="row">
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{consolidatedCount}</div>
-                              <div className="text-muted small card-metric-label">Unique Subdomains</div>
-                            </div>
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{getHttpxResultsCount(mostRecentHttpxScan)}</div>
-                              <div className="text-muted small card-metric-label">Live Web Servers</div>
-                            </div>
+                        <div className="mt-auto">
+                          {(() => {
+                            const liveCount = getHttpxResultsCount(mostRecentHttpxScan);
+                            return (
+                              <div className="af-metric-grid mb-3 card-metric">
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${consolidatedCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(consolidatedCount)}</div>
+                                  <div className="af-metric-label card-metric-label">Unique Subdomains</div>
+                                </div>
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${liveCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(liveCount)}</div>
+                                  <div className="af-metric-label card-metric-label">Live Web Servers</div>
+                                </div>
+                              </div>
+                            );
+                          })()}
+                          <div className="af-card-actions">
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleConsolidate} disabled={isConsolidating}>
+                              <span className="btn-content">
+                                {isConsolidating ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Consolidate'}
+                              </span>
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenUniqueSubdomainsModal} disabled={consolidatedSubdomains.length === 0}>
+                              Unique Subdomains
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenConfigureHttpxModal}>
+                              Configure HTTPX
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenHttpxResultsModal}>
+                              Live Web Servers
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className="af-btn-scan"
+                              onClick={startHttpxScan}
+                              disabled={isHttpxScanning || mostRecentHttpxScanStatus === "pending" || consolidatedSubdomains.length === 0}
+                            >
+                              <span className="btn-content">
+                                {isHttpxScanning || mostRecentHttpxScanStatus === "pending" ? (
+                                  <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
+                                ) : 'HTTPX Scan'}
+                              </span>
+                            </Button>
                           </div>
-                        </div>
-                        <div className="d-flex justify-content-between mt-auto gap-2">
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill" 
-                            onClick={handleConsolidate}
-                            disabled={isConsolidating}
-                          >
-                            <div className="btn-content">
-                              {isConsolidating ? (
-                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                              ) : 'Consolidate'}
-                            </div>
-                          </Button>
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill"
-                            onClick={handleOpenUniqueSubdomainsModal}
-                            disabled={consolidatedSubdomains.length === 0}
-                          >
-                            Unique Subdomains
-                          </Button>
-                          <Button
-                            variant="outline-danger"
-                            className="flex-fill"
-                            onClick={handleOpenConfigureHttpxModal}
-                          >
-                            {httpxScanConfig ? 'HTTPX Config' : 'Configure HTTPX'}
-                          </Button>
-                          <Button
-                            variant="outline-danger"
-                            className="flex-fill"
-                            onClick={startHttpxScan}
-                            disabled={isHttpxScanning || mostRecentHttpxScanStatus === "pending" || consolidatedSubdomains.length === 0}
-                          >
-                            <div className="btn-content">
-                              {isHttpxScanning || mostRecentHttpxScanStatus === "pending" ? (
-                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                              ) : 'HTTPX Scan'}
-                            </div>
-                          </Button>
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenHttpxResultsModal}>Live Web Servers</Button>
                         </div>
                       </Card.Body>
                     </Card>
                   </Col>
                 </Row>
-                <h4 className="text-secondary mb-3 fs-5">JavaScript/Link Discovery</h4>
+                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">06</span>JavaScript/Link Discovery</h4>
                 <HelpMeLearn section="javascriptDiscovery" />
                 <Row className="justify-content-between mb-4">
                   {[
@@ -9982,127 +9767,112 @@ function App() {
                         mostRecentSubdomainizerScan.result.split('\n').filter(line => line.trim()).length : 0
                     }
                   ].map((tool, index) => (
-                    <Col md={6} className="mb-4" key={index}>
-                      <Card className="shadow-sm h-100 text-center" style={{ minHeight: '150px' }}>
+                    <Col md={6} className="mb-3" key={index}>
+                      <Card className={`h-100 text-center af-tool-card ${tool.isScanning || tool.status === 'pending' ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '220px' }}>
                         <Card.Body className="d-flex flex-column">
-                          <Card.Title className="text-danger mb-3">
-                            <a href={tool.link} className="text-danger text-decoration-none">
+                          <Card.Title className="mb-2 fs-6">
+                            <a href={tool.link} className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
                               {tool.name}
                             </a>
                           </Card.Title>
-                          <Card.Text className="text-white small fst-italic">
-                            A fast web spider written in Go for web scraping and crawling.
+                          <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
+                            {tool.name === 'Subdomainizer'
+                              ? 'Analyzes JavaScript files to discover hidden subdomains, cloud services, and sensitive endpoints.'
+                              : 'A fast web spider written in Go for web scraping and crawling.'}
                           </Card.Text>
-                          {tool.isActive && (
-                            <div className="card-metric mb-3">
-                              <div className="text-danger fw-bold fs-4">{tool.resultCount || 0}</div>
-                              <div className="text-muted small card-metric-label">Subdomains</div>
-                            </div>
-                          )}
-                          <div className="d-flex justify-content-between mt-auto gap-2">
-                            <Button
-                              variant="outline-danger"
-                              className="flex-fill"
-                              onClick={() => setWildcardConfigTool({ key: tool.configTool, name: tool.name })}
-                              disabled={!tool.configTool}
-                            >
-                              Config
-                            </Button>
-                            <Button
-                              variant="outline-danger"
-                              className="flex-fill"
-                              onClick={tool.onScan}
-                              disabled={!tool.isActive || tool.isScanning || tool.status === "pending"}
-                            >
-                              <div className="btn-content">
-                                {tool.isScanning || tool.status === "pending" ? (
-                                  <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                                ) : 'Scan'}
+                          <div className="mt-auto">
+                            {tool.isActive && (
+                              <div className="af-metric-grid mb-3 card-metric">
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${(tool.resultCount || 0) > 0 ? '' : 'is-zero'}`.trim()}>
+                                    {formatCount(tool.resultCount || 0)}
+                                  </div>
+                                  <div className="af-metric-label card-metric-label">Subdomains</div>
+                                </div>
                               </div>
-                            </Button>
-                            <Button
-                              variant="outline-danger"
-                              className="flex-fill"
-                              onClick={tool.onResults}
-                              disabled={!tool.isActive || !tool.resultCount}
-                            >
-                              Results
-                            </Button>
+                            )}
+                            <div className="af-card-actions">
+                              <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={() => setWildcardConfigTool({ key: tool.configTool, name: tool.name })} disabled={!tool.configTool}>
+                                Config
+                              </Button>
+                              <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onResults} disabled={!tool.isActive || !tool.resultCount}>
+                                Results
+                              </Button>
+                              <Button variant="secondary" size="sm" className="af-btn-scan" onClick={tool.onScan} disabled={!tool.isActive || tool.isScanning || tool.status === "pending"}>
+                                <span className="btn-content">
+                                  {tool.isScanning || tool.status === "pending" ? (
+                                    <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
+                                  ) : 'Scan'}
+                                </span>
+                              </Button>
+                            </div>
                           </div>
                         </Card.Body>
                       </Card>
                     </Col>
                   ))}
                 </Row>
-                <h4 className="text-secondary mb-3 fs-5">Consolidate Subdomains & Discover Live Web Servers - Round 3</h4>
+                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">07</span>Consolidate Subdomains &amp; Discover Live Web Servers - Round 3</h4>
                 <HelpMeLearn section="consolidationRound3" />
                 <Row className="mb-4">
                   <Col>
-                    <Card className="shadow-sm h-100 text-center" style={{ minHeight: '200px' }}>
+                    <Card className={`h-100 text-center af-tool-card ${isConsolidating || isHttpxScanning || mostRecentHttpxScanStatus === 'pending' ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
                       <Card.Body className="d-flex flex-column">
-                        <Card.Title className="text-danger fs-4 mb-3">Subdomain Discovery Results</Card.Title>
-                        <Card.Text className="text-white small fst-italic mb-4">
+                        <Card.Title className="fs-5 mb-2">Subdomain Discovery Results</Card.Title>
+                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                           Each tool has discovered additional subdomains through JavaScript analysis and link discovery. Review the results, consolidate them into a single list, and discover live web servers.
                         </Card.Text>
-                        <div className="text-danger mb-4">
-                          <div className="row">
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{consolidatedCount}</div>
-                              <div className="text-muted small card-metric-label">Unique Subdomains</div>
-                            </div>
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{getHttpxResultsCount(mostRecentHttpxScan)}</div>
-                              <div className="text-muted small card-metric-label">Live Web Servers</div>
-                            </div>
+                        <div className="mt-auto">
+                          {(() => {
+                            const liveCount = getHttpxResultsCount(mostRecentHttpxScan);
+                            return (
+                              <div className="af-metric-grid mb-3 card-metric">
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${consolidatedCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(consolidatedCount)}</div>
+                                  <div className="af-metric-label card-metric-label">Unique Subdomains</div>
+                                </div>
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${liveCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(liveCount)}</div>
+                                  <div className="af-metric-label card-metric-label">Live Web Servers</div>
+                                </div>
+                              </div>
+                            );
+                          })()}
+                          <div className="af-card-actions">
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleConsolidate} disabled={isConsolidating}>
+                              <span className="btn-content">
+                                {isConsolidating ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Consolidate'}
+                              </span>
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenUniqueSubdomainsModal} disabled={consolidatedSubdomains.length === 0}>
+                              Unique Subdomains
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenConfigureHttpxModal}>
+                              Configure HTTPX
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenHttpxResultsModal}>
+                              Live Web Servers
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className="af-btn-scan"
+                              onClick={startHttpxScan}
+                              disabled={isHttpxScanning || mostRecentHttpxScanStatus === "pending" || consolidatedSubdomains.length === 0}
+                            >
+                              <span className="btn-content">
+                                {isHttpxScanning || mostRecentHttpxScanStatus === "pending" ? (
+                                  <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
+                                ) : 'HTTPX Scan'}
+                              </span>
+                            </Button>
                           </div>
-                        </div>
-                        <div className="d-flex justify-content-between mt-auto gap-2">
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill" 
-                            onClick={handleConsolidate}
-                            disabled={isConsolidating}
-                          >
-                            <div className="btn-content">
-                              {isConsolidating ? (
-                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                              ) : 'Consolidate'}
-                            </div>
-                          </Button>
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill"
-                            onClick={handleOpenUniqueSubdomainsModal}
-                            disabled={consolidatedSubdomains.length === 0}
-                          >
-                            Unique Subdomains
-                          </Button>
-                          <Button
-                            variant="outline-danger"
-                            className="flex-fill"
-                            onClick={handleOpenConfigureHttpxModal}
-                          >
-                            {httpxScanConfig ? 'HTTPX Config' : 'Configure HTTPX'}
-                          </Button>
-                          <Button
-                            variant="outline-danger"
-                            className="flex-fill"
-                            onClick={startHttpxScan}
-                            disabled={isHttpxScanning || mostRecentHttpxScanStatus === "pending" || consolidatedSubdomains.length === 0}
-                          >
-                            <div className="btn-content">
-                              {isHttpxScanning || mostRecentHttpxScanStatus === "pending" ? (
-                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                              ) : 'HTTPX Scan'}
-                            </div>
-                          </Button>
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenHttpxResultsModal}>Live Web Servers</Button>
                         </div>
                       </Card.Body>
                     </Card>
                   </Col>
                 </Row>
-                <h4 className="text-secondary mb-3 fs-3 text-center">DECISION POINT</h4>
+                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">08</span>Decision Point</h4>
                 <HelpMeLearn section="decisionPoint" />
                 <Row className="mb-4">
                   <Col>
@@ -10330,71 +10100,72 @@ function App() {
                           </div>
                         </div>
                         
-                        {/* Action Buttons */}
-                        <div className="d-flex flex-column gap-3 w-100 mt-3">
-                          <div className="d-flex justify-content-between gap-2">
-                            <Button variant="outline-danger" className="flex-fill" onClick={handleOpenReconResultsModal}>Recon Results</Button>
-                            <Button 
-                              variant="outline-danger" 
-                              className="flex-fill"
+                        {/* Action Buttons (Gather Metadata / Cancel Scan anchored far right) */}
+                        <div className="mt-3">
+                          <div className="af-card-actions">
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenReconResultsModal}>Recon Results</Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className="af-btn-secondary"
                               onClick={handleOpenConfigureMetaDataModal}
-                              disabled={!mostRecentHttpxScan || 
-                                      mostRecentHttpxScan.status !== "success" || 
-                                      !httpxScans || 
+                              disabled={!mostRecentHttpxScan ||
+                                      mostRecentHttpxScan.status !== "success" ||
+                                      !httpxScans ||
                                       httpxScans.length === 0}
                             >
                               Configure
                             </Button>
-                            <Button 
-                              variant={(isMetaDataScanning || mostRecentMetaDataScanStatus === "pending" || mostRecentMetaDataScanStatus === "running" || mostRecentMetaDataScanStatus === "cancelling") ? "danger" : "outline-danger"}
-                              className="flex-fill"
-                              onClick={() => startMetaDataScan()}
-                              disabled={
-                                mostRecentMetaDataScanStatus === "cancelling" ? true :
-                                (isMetaDataScanning || mostRecentMetaDataScanStatus === "pending" || mostRecentMetaDataScanStatus === "running") 
-                                  ? false 
-                                  : (!mostRecentHttpxScan || 
-                                     mostRecentHttpxScan.status !== "success" || 
-                                     !httpxScans || 
-                                     httpxScans.length === 0)
-                              }
-                              style={{
-                                cursor: (isMetaDataScanning || mostRecentMetaDataScanStatus === "pending" || mostRecentMetaDataScanStatus === "running") ? "pointer" : undefined
-                              }}
-                            >
-                              <div className="btn-content">
-                                {mostRecentMetaDataScanStatus === "cancelling" ? (
-                                  <>
-                                    <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                                    <span style={{ marginLeft: '8px' }}>Cancelling...</span>
-                                  </>
-                                ) : (isMetaDataScanning || mostRecentMetaDataScanStatus === "pending" || mostRecentMetaDataScanStatus === "running") ? (
-                                  <>
-                                    <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                                    <span style={{ marginLeft: '8px' }}>Cancel Scan</span>
-                                  </>
-                                ) : 'Gather Metadata'}
-                              </div>
-                            </Button>
-                            <Button 
-                              variant="outline-danger" 
-                              className="flex-fill"
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className="af-btn-secondary"
                               onClick={handleOpenMetaDataModal}
-                              disabled={!mostRecentMetaDataScan || 
-                                      (mostRecentMetaDataScan.status !== "success" && 
+                              disabled={!mostRecentMetaDataScan ||
+                                      (mostRecentMetaDataScan.status !== "success" &&
                                        mostRecentMetaDataScan.status !== "cancelled")}
                             >
                               View Metadata
                             </Button>
-                            <Button 
-                              variant="outline-danger" 
-                              className="flex-fill"
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className="af-btn-secondary"
                               onClick={handleOpenROIReport}
-                              disabled={!mostRecentMetaDataScan || 
-                                      (mostRecentMetaDataScan.status !== "success" && 
+                              disabled={!mostRecentMetaDataScan ||
+                                      (mostRecentMetaDataScan.status !== "success" &&
                                        mostRecentMetaDataScan.status !== "cancelled")}
                             >
                               ROI Report
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className={(isMetaDataScanning || mostRecentMetaDataScanStatus === "pending" || mostRecentMetaDataScanStatus === "running" || mostRecentMetaDataScanStatus === "cancelling") ? 'af-btn-cancel-scan' : 'af-btn-scan'}
+                              onClick={() => startMetaDataScan()}
+                              disabled={
+                                mostRecentMetaDataScanStatus === "cancelling" ? true :
+                                (isMetaDataScanning || mostRecentMetaDataScanStatus === "pending" || mostRecentMetaDataScanStatus === "running")
+                                  ? false
+                                  : (!mostRecentHttpxScan ||
+                                     mostRecentHttpxScan.status !== "success" ||
+                                     !httpxScans ||
+                                     httpxScans.length === 0)
+                              }
+                            >
+                              <span className="btn-content">
+                                {mostRecentMetaDataScanStatus === "cancelling" ? (
+                                  <>
+                                    <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
+                                    <span>Cancelling...</span>
+                                  </>
+                                ) : (isMetaDataScanning || mostRecentMetaDataScanStatus === "pending" || mostRecentMetaDataScanStatus === "running") ? (
+                                  <>
+                                    <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
+                                    <span>Cancel Scan</span>
+                                  </>
+                                ) : 'Gather Metadata'}
+                              </span>
                             </Button>
                           </div>
                         </div>
@@ -10403,61 +10174,62 @@ function App() {
                   </Col>
                 </Row>
 
-                <h4 className="text-secondary mb-3 fs-5">Nuclei Scanning</h4>
+                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">09</span>Nuclei Scanning</h4>
                 <HelpMeLearn section="wildcardNucleiScanning" />
                 <Row className="mb-4">
                   <Col>
-                  <Card className="shadow-sm h-100 text-center" style={{ minHeight: '200px' }}>
+                    <Card className={`h-100 text-center af-tool-card ${isWildcardNucleiScanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
                       <Card.Body className="d-flex flex-column">
-                        <Card.Title className="text-danger fs-4 mb-3">
-                          <a href="https://github.com/projectdiscovery/nuclei" className="text-danger text-decoration-none">
+                        <Card.Title className="fs-5 mb-2">
+                          <a href="https://github.com/projectdiscovery/nuclei" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
                             Nuclei Scanning
                           </a>
                         </Card.Title>
-                        <Card.Text className="text-white small fst-italic mb-4">
+                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                           Scan your live web servers for vulnerabilities using Nuclei templates. Configure individual templates, categories, and advanced settings for targeted security testing.
                         </Card.Text>
-                        <div className="text-danger mb-4">
-                          <div className="row row-cols-2 row-cols-md-4 g-2">
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{getWildcardNucleiSelectedTargetsCount()}</div>
-                              <div className="text-muted small card-metric-label">Selected Targets</div>
-                            </div>
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{getWildcardNucleiSelectedTemplatesCount()}</div>
-                              <div className="text-muted small card-metric-label">Selected Templates</div>
-                            </div>
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{getWildcardNucleiTotalFindings()}</div>
-                              <div className="text-muted small card-metric-label">Total Findings</div>
-                            </div>
-                            <div className="col">
-                              <div className="text-danger fw-bold fs-4">{getWildcardNucleiImpactfulFindings()}</div>
-                              <div className="text-muted small card-metric-label">Impactful Findings</div>
-                            </div>
+                        <div className="mt-auto">
+                          {(() => {
+                            const selTargets = getWildcardNucleiSelectedTargetsCount();
+                            const selTemplates = getWildcardNucleiSelectedTemplatesCount();
+                            const totalFindings = getWildcardNucleiTotalFindings();
+                            const impactful = getWildcardNucleiImpactfulFindings();
+                            return (
+                              <div className="af-metric-grid mb-3 card-metric">
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${selTargets > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(selTargets)}</div>
+                                  <div className="af-metric-label card-metric-label">Selected Targets</div>
+                                </div>
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${selTemplates > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(selTemplates)}</div>
+                                  <div className="af-metric-label card-metric-label">Selected Templates</div>
+                                </div>
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${totalFindings > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(totalFindings)}</div>
+                                  <div className="af-metric-label card-metric-label">Total Findings</div>
+                                </div>
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${impactful > 0 ? 'is-critical' : 'is-zero'}`.trim()}>{formatCount(impactful)}</div>
+                                  <div className="af-metric-label card-metric-label">Impactful Findings</div>
+                                </div>
+                              </div>
+                            );
+                          })()}
+                          <div className="af-card-actions">
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenWildcardNucleiHistoryModal}>History</Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={() => setWildcardConfigTool({ key: 'nuclei', name: 'Nuclei' })}>Settings</Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenWildcardNucleiConfigModal}>Configure</Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenWildcardNucleiResultsModal}>Results</Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className="af-btn-scan"
+                              disabled={isWildcardNucleiScanDisabled() || isWildcardNucleiScanning}
+                              onClick={startWildcardNucleiScan}
+                            >
+                              {isWildcardNucleiScanning ? <Spinner animation="border" size="sm" /> : 'Scan'}
+                            </Button>
                           </div>
-                        </div>
-                        <div className="d-flex justify-content-between mt-auto gap-2">
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenWildcardNucleiHistoryModal}>History</Button>
-                          {/* Settings is the ENGINE flags (rate, concurrency, timeouts, retries).
-                              Configure, next to it, is the existing targets-and-templates screen and is
-                              untouched: two screens that both set templates is how a configuration comes
-                              to contradict itself, so the registry deliberately owns neither here. */}
-                          <Button variant="outline-danger" className="flex-fill" onClick={() => setWildcardConfigTool({ key: 'nuclei', name: 'Nuclei' })}>Settings</Button>
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenWildcardNucleiConfigModal}>Configure</Button>
-                          <Button 
-                            variant="outline-danger" 
-                            className="flex-fill"
-                            disabled={isWildcardNucleiScanDisabled() || isWildcardNucleiScanning}
-                            onClick={startWildcardNucleiScan}
-                          >
-                            {isWildcardNucleiScanning ? (
-                              <Spinner animation="border" size="sm" />
-                            ) : (
-                              'Scan'
-                            )}
-                          </Button>
-                          <Button variant="outline-danger" className="flex-fill" onClick={handleOpenWildcardNucleiResultsModal}>Results</Button>
                         </div>
                       </Card.Body>
                     </Card>
@@ -10467,244 +10239,189 @@ function App() {
             )}
             {activeTarget.type === 'URL' && (
               <div className="mb-4">
-                <h3 className="text-danger mb-3">URL</h3>
-                <h4 className="text-secondary mb-3 fs-5">Starting Point</h4>
+                <h3 className="fw-semibold mb-3" style={{ color: 'var(--af-text)', letterSpacing: '-0.02em' }}>URL</h3>
+                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">01</span>Starting Point</h4>
                 <HelpMeLearn section="urlManualCrawling" />
-                <Row className="mb-4">
+                <Row className="mb-4 g-3">
                   <Col md={6}>
-                    <Card className="shadow-sm h-100 text-center" style={{ minHeight: '200px' }}>
+                    <Card className={`h-100 text-center af-tool-card ${manualCrawlConnected ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
                       <Card.Body className="d-flex flex-column">
-                        <Card.Title className="text-danger mb-3">
-                          Manual Crawling
-                        </Card.Title>
-                        <Card.Text className="text-white small fst-italic">
+                        <Card.Title className="mb-2 fs-6">Manual Crawling</Card.Title>
+                        <Card.Text className="small mb-2" style={{ color: 'var(--af-text-secondary)' }}>
                           Manually browse the application to discover authenticated areas, dynamic content, and endpoints that automated tools miss. Navigate as a real user to capture hidden functionality and attack surfaces.
                         </Card.Text>
-                        {/* Liveness gets its own row above the counts: it is a status, not a number,
-                            and it is heartbeat-derived so it reflects whether the extension is
-                            genuinely recording right now. */}
-                        <div className="text-center mt-2">
-                          {manualCrawlConnected ? (
-                            <div className="text-success">
-                              <i className="bi bi-record-circle-fill me-2" style={{ fontSize: '0.8rem' }}></i>
-                              <strong>Actively Recording Session</strong>
-                            </div>
-                          ) : (
-                            <div className="text-muted">
-                              <i className="bi bi-circle-fill me-2" style={{ fontSize: '0.6rem' }}></i>
-                              No Active Recording
-                            </div>
-                          )}
+                        <div className="text-center mb-3">
+                          <StatusPill
+                            status={manualCrawlConnected ? 'completed' : 'idle'}
+                            label={manualCrawlConnected ? 'Actively Recording Session' : 'No Active Recording'}
+                          />
                         </div>
-                        <div className="mt-auto pt-3 mb-3">
-                          <Row className="text-center align-items-center">
-                            <Col>
-                              <div className="text-danger fw-bold fs-4">{manualCrawlDirectCount}</div>
-                              <div className="text-muted small card-metric-label">Direct Endpoints</div>
-                            </Col>
-                            <Col>
-                              <div className="text-danger fw-bold fs-4">{manualCrawlAdjacentCount}</div>
-                              <div className="text-muted small card-metric-label">Adjacent Endpoints</div>
-                            </Col>
-                            <Col>
-                              <div className="text-danger fw-bold fs-4">{manualCrawlAdjacentHostCount}</div>
-                              <div className="text-muted small card-metric-label">Adjacent Hosts</div>
-                            </Col>
-                            <Col>
-                              <div className="text-danger fw-bold fs-4">{manualCrawlAuthHostCount}</div>
-                              <div className="text-muted small card-metric-label">Auth Hosts</div>
-                            </Col>
-                          </Row>
-                        </div>
-                        <div className="card-actions">
-                          <Row className="g-2">
-                            <Col>
-                              <Button
-                                variant="outline-danger"
-                                className="w-100"
-                                onClick={handleOpenExtensionInstallModal}
-                              >
-                                Install Extension
-                              </Button>
-                            </Col>
-                            <Col>
-                              <Button
-                                variant="outline-danger"
-                                className="w-100"
-                                onClick={handleOpenTargetUrl}
-                                disabled={!activeTarget || !activeTarget.scope_target}
-                              >
-                                Crawl Target URL
-                              </Button>
-                            </Col>
-                            <Col>
-                              <Button
-                                variant="outline-danger"
-                                className="w-100"
-                                onClick={handleOpenManualCrawlResultsModal}
-                              >
-                                View Results
-                              </Button>
-                            </Col>
-                          </Row>
+                        <div className="mt-auto">
+                          <div className="af-metric-grid mb-3 card-metric">
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${manualCrawlDirectCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(manualCrawlDirectCount)}</div>
+                              <div className="af-metric-label card-metric-label">Direct Endpoints</div>
+                            </div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${manualCrawlAdjacentCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(manualCrawlAdjacentCount)}</div>
+                              <div className="af-metric-label card-metric-label">Adjacent Endpoints</div>
+                            </div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${manualCrawlAdjacentHostCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(manualCrawlAdjacentHostCount)}</div>
+                              <div className="af-metric-label card-metric-label">Adjacent Hosts</div>
+                            </div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${manualCrawlAuthHostCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(manualCrawlAuthHostCount)}</div>
+                              <div className="af-metric-label card-metric-label">Auth Hosts</div>
+                            </div>
+                          </div>
+                          <div className="af-card-actions">
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenExtensionInstallModal}>
+                              Install Extension
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenManualCrawlResultsModal}>
+                              Results
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className="af-btn-scan"
+                              onClick={handleOpenTargetUrl}
+                              disabled={!activeTarget || !activeTarget.scope_target}
+                            >
+                              Crawl Target URL
+                            </Button>
+                          </div>
                         </div>
                       </Card.Body>
                     </Card>
                   </Col>
                   <Col md={6}>
-                    <Card className="shadow-sm h-100 text-center" style={{ minHeight: '200px' }}>
+                    <Card className={`h-100 text-center af-tool-card ${isWAFProbeScanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
                       <Card.Body className="d-flex flex-column">
-                        <Card.Title className="text-danger mb-3">Routing & WAF Probe</Card.Title>
-                        <Card.Text className="text-white small fst-italic">
+                        <Card.Title className="mb-2 fs-6">Routing &amp; WAF Probe</Card.Title>
+                        <Card.Text className="small mb-2" style={{ color: 'var(--af-text-secondary)' }}>
                           Characterize how the target routes requests, handles volume, and blocks traffic, then apply the measured limits to every tool in the workflow.
                         </Card.Text>
-                        {/* The blocker gets its own row above the counts, same as the recording
-                            indicator on the crawl card: it is the one thing that makes every
-                            number below it moot, so it must not be a badge tucked beside them. */}
-                        <div className="text-center mt-2">
+                        <div className="text-center mt-1 mb-2">
                           {isWAFProbeScanning ? (
-                            <div className="text-muted">
-                              <Spinner animation="border" size="sm" className="me-2" />
-                              Probing the target
+                            <div className="d-inline-flex align-items-center gap-2">
+                              <StatusPill status="running" label="Probing the target" />
+                              <Spinner animation="border" size="sm" />
                             </div>
                           ) : wafProbeCard.topBlocker ? (
-                            <div className="text-danger">
-                              <i className="bi bi-exclamation-triangle-fill me-2" style={{ fontSize: '0.8rem' }}></i>
-                              <strong>{wafProbeCard.topBlocker}</strong>
+                            <div className="text-danger small fw-semibold">
+                              <i className="bi bi-exclamation-triangle-fill me-2" aria-hidden="true" />
+                              {wafProbeCard.topBlocker}
                             </div>
                           ) : wafProbeCard.state === 'ok' && wafProbeCard.blockers > 0 ? (
-                            // Guards against the message and the count contradicting each other if
-                            // a blocker is ever counted without surfacing a title.
-                            <div className="text-danger">
-                              <i className="bi bi-exclamation-triangle-fill me-2" style={{ fontSize: '0.8rem' }}></i>
-                              <strong>{wafProbeCard.blockers} finding(s) will break your scans</strong>
+                            <div className="text-danger small fw-semibold">
+                              <i className="bi bi-exclamation-triangle-fill me-2" aria-hidden="true" />
+                              {wafProbeCard.blockers} finding(s) will break your scans
                             </div>
                           ) : wafProbeCard.posture && WAF_POSTURE[wafProbeCard.posture] ? (
-                            // The card promises to characterise how the target BLOCKS traffic, and
-                            // until now it never showed the answer: posture was computed and thrown
-                            // away. With no blocker to report this is the most useful line the probe
-                            // produces, so it takes the same slot rather than a badge beside the
-                            // numbers.
-                            <div className={WAF_POSTURE[wafProbeCard.posture].className}>
-                              <i className={`bi ${WAF_POSTURE[wafProbeCard.posture].icon} me-2`} style={{ fontSize: '0.8rem' }}></i>
-                              <strong>{WAF_POSTURE[wafProbeCard.posture].text}</strong>
+                            <div className={`small fw-semibold ${WAF_POSTURE[wafProbeCard.posture].className}`}>
+                              <i className={`bi ${WAF_POSTURE[wafProbeCard.posture].icon} me-2`} aria-hidden="true" />
+                              {WAF_POSTURE[wafProbeCard.posture].text}
                             </div>
                           ) : (
-                            <div className="text-muted">
-                              <i className="bi bi-circle-fill me-2" style={{ fontSize: '0.6rem' }}></i>
-                              Never probed
-                            </div>
+                            <StatusPill status="idle" label="Never probed" />
                           )}
                         </div>
 
-                        {/* The other two things the description promises: how it ROUTES and how it
-                            handles VOLUME. Each renders only once the probe has established it, so an
-                            un-run card stays honest rather than showing reassuring defaults. */}
                         {wafProbeCard.state === 'ok' && (
-                          <div className="text-center mt-2 d-flex flex-column gap-1">
+                          <div className="text-center mb-2 d-flex flex-column gap-1">
                             {wafProbeCard.rateLimited !== null && (
-                              <div className="text-muted" style={{ fontSize: '0.75rem' }}>
-                                <i className="bi bi-speedometer2 me-2"></i>
+                              <div style={{ fontSize: '0.75rem', color: 'var(--af-text-secondary)' }}>
+                                <i className="bi bi-speedometer2 me-2" aria-hidden="true" />
                                 {wafProbeCard.rateLimited
                                   ? 'Rate limiting observed under load'
                                   : 'No rate limiting observed under load'}
                                 {wafProbeCard.concurrency
-                                  ? ` · throughput plateaus at ${wafProbeCard.concurrency} concurrent`
+                                  ? ` | throughput plateaus at ${wafProbeCard.concurrency} concurrent`
                                   : ''}
                               </div>
                             )}
                             {wafProbeCard.hostRoutingText && (
-                              <div className="text-muted" style={{ fontSize: '0.75rem' }}>
-                                <i className="bi bi-diagram-3 me-2"></i>
+                              <div style={{ fontSize: '0.75rem', color: 'var(--af-text-secondary)' }}>
+                                <i className="bi bi-diagram-3 me-2" aria-hidden="true" />
                                 {wafProbeCard.hostRoutingText}
                               </div>
                             )}
                           </div>
                         )}
 
-                        <div className="mt-auto pt-3 mb-3">
-                          <Row className="text-center align-items-start">
-                            <Col>
-                              {/* Intent, not history: how many endpoints the NEXT run will cover. */}
-                              <div className={`fw-bold fs-4 ${(wafProbeCard.targetsInFlightRun || wafProbeTargetCount) ? 'text-danger' : 'text-secondary'}`}>
+                        <div className="mt-auto">
+                          <div className="af-metric-grid mb-3 card-metric">
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${(wafProbeCard.targetsInFlightRun || wafProbeTargetCount) ? '' : 'is-zero'}`.trim()}>
                                 {wafProbeCard.targetsInFlightRun
-                                  || (wafProbeTargetCount === null ? '-' : wafProbeTargetCount)}
+                                  ? formatCount(wafProbeCard.targetsInFlightRun)
+                                  : (wafProbeTargetCount === null ? '-' : formatCount(wafProbeTargetCount))}
                               </div>
-                              <div className="text-muted small card-metric-label">Targets Configured</div>
-                            </Col>
-                            <Col>
-                              <div className={`fw-bold fs-4 ${wafProbeCard.targetsScanned ? 'text-danger' : 'text-secondary'}`}>
-                                {wafProbeCard.targetsScanned || '-'}
+                              <div className="af-metric-label card-metric-label">Targets Configured</div>
+                            </div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${wafProbeCard.targetsScanned ? '' : 'is-zero'}`.trim()}>
+                                {wafProbeCard.targetsScanned ? formatCount(wafProbeCard.targetsScanned) : '-'}
                               </div>
-                              <div className="text-muted small card-metric-label">Targets Scanned</div>
-                            </Col>
-                            <Col title={wafProbeCard.rateNote || undefined}>
-                              {/* Muted when the rate is not a measurement, so an assumed default
-                                  cannot be mistaken for something the probe observed. The confidence
-                                  wording moved off the card into this tooltip: the distinction between
-                                  a measured rate and an assumed one still matters, it just no longer
-                                  needs a permanent line. */}
-                              <div className={`fw-bold fs-4 ${wafProbeCard.rateMeasured ? 'text-danger' : 'text-secondary'}`}>
+                              <div className="af-metric-label card-metric-label">Targets Scanned</div>
+                            </div>
+                            <div className="af-metric-cell" title={wafProbeCard.rateNote || undefined}>
+                              <div className={`af-metric-val ${wafProbeCard.rateMeasured ? '' : 'is-zero'}`.trim()}>
                                 {wafProbeCard.rate ? `${wafProbeCard.rate}` : '-'}
                               </div>
-                              <div className="text-muted small card-metric-label">Recommended Req/s</div>
-                            </Col>
-                            <Col>
-                              <div className={`fw-bold fs-4 ${wafProbeCard.blockers ? 'text-danger' : 'text-secondary'}`}>
-                                {wafProbeCard.state === 'ok' ? wafProbeCard.blockers : '-'}
+                              <div className="af-metric-label card-metric-label">Recommended Req/s</div>
+                            </div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${wafProbeCard.blockers ? 'is-critical' : 'is-zero'}`.trim()}>
+                                {wafProbeCard.state === 'ok' ? formatCount(wafProbeCard.blockers) : '-'}
                               </div>
-                              <div className="text-muted small card-metric-label">Blockers</div>
+                              <div className="af-metric-label card-metric-label">Blockers</div>
                               {wafProbeCard.blockers > 0 && (
-                                <div className="text-muted" style={{ fontSize: '0.68rem' }}>
+                                <div style={{ fontSize: '0.68rem', color: 'var(--af-danger-text)' }}>
                                   will break scans
                                 </div>
                               )}
-                            </Col>
-                          </Row>
-                        </div>
+                            </div>
+                          </div>
 
-                        <div className="card-actions">
                           {wafProbeRunError && (
                             <Alert variant="danger" className="py-1 px-2 mb-2"
-                                   style={{ fontSize: '0.7rem' }}
+                                   style={{ fontSize: '0.75rem' }}
                                    dismissible onClose={() => setWafProbeRunError('')}>
                               {wafProbeRunError}
                             </Alert>
                           )}
-                          <div className="d-flex justify-content-center gap-2">
+                          <div className="af-card-actions">
                             <Button
-                              variant="outline-danger"
-                              className="flex-fill"
+                              variant="secondary"
+                              size="sm"
+                              className="af-btn-secondary"
                               onClick={() => setShowWAFProbeConfigModal(true)}
                               disabled={!activeTarget || isWAFProbeScanning}
                             >
                               Configure
                             </Button>
                             <Button
-                              variant="outline-danger"
-                              className="flex-fill"
-                              onClick={() => startWAFProbeScan()}
-                              disabled={!activeTarget || isWAFProbeScanning}
-                            >
-                              <div className="btn-content">
-                                {isWAFProbeScanning ? (
-                                  <Spinner animation="border" size="sm" />
-                                ) : (
-                                  'Scan'
-                                )}
-                              </div>
-                            </Button>
-                            <Button
-                              variant="outline-danger"
-                              className="flex-fill"
+                              variant="secondary"
+                              size="sm"
+                              className="af-btn-secondary"
                               onClick={handleOpenWAFProbeResultsModal}
-                              // Any scan with a result is worth opening, not just the newest. In a
-                              // multi-endpoint run the newest scan is the LAST endpoint, which sits
-                              // pending while the earlier ones finish; keying off it alone disabled
-                              // this button for most of a run that already had results to show.
                               disabled={!wafProbeScans.some((s) => s?.result)}
                             >
                               Results
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className="af-btn-scan"
+                              onClick={() => startWAFProbeScan()}
+                              disabled={!activeTarget || isWAFProbeScanning}
+                            >
+                              <span className="btn-content">
+                                {isWAFProbeScanning ? <Spinner animation="border" size="sm" /> : 'Scan'}
+                              </span>
                             </Button>
                           </div>
                         </div>
@@ -10713,43 +10430,18 @@ function App() {
                   </Col>
                 </Row>
 
-                {/* Its own row, directly under Starting Point. It was a third card up there and one
-                    button; it is five now, and squeezing them into a third of a row would have made
-                    Detect Flows - the only one of the five that SENDS TRAFFIC TO THE TARGET - a
-                    cramped button indistinguishable from the four that only read what is already
-                    recorded or decide what a later run is allowed to do. Full width also lets the
-                    description carry that warning. */}
-                <h4 className="text-secondary mb-3 fs-5 mt-4">HTTP Request Flows</h4>
+                <h4 className="af-section-heading mb-3 fs-5 mt-4"><span className="af-section-index">02</span>HTTP Request Flows</h4>
                 <HelpMeLearn section="urlHttpRequestFlows" />
                 <Row className="mb-4">
                   <Col md={12}>
-                    <Card className="shadow-sm h-100 text-center" style={{ minHeight: '200px' }}>
+                    <Card className={`h-100 text-center af-tool-card ${detectRunLive ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
                       <Card.Body className="d-flex flex-column">
-                        <Card.Title className="text-danger mb-3">
-                          Request Flow Replay
-                        </Card.Title>
-                        <Card.Text className="text-white small fst-italic">
+                        <Card.Title className="fs-5 mb-2">Request Flow Replay</Card.Title>
+                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                           Every request the crawl recorded, and what you can do with it. Send one back to the target byte for byte, editing it first if you want to. Open the whole flow it belonged to: the navigation, the redirects it followed and the requests the page issued, drawn as one graph you can click through. Chain requests into a flow of your own, passing values from one response into the next. Or go and find the routing the crawl never walked, by sending for it, with whichever verbs you choose - a dry run is there when you want to see what would go out first, and nothing you have excluded or marked out of scope is ever touched.
                         </Card.Text>
-                        {/* Metrics and buttons in one bottom-pinned block, the same shape the
-                            Consolidate Attack Vectors card uses, so the label row sits the same
-                            distance above the buttons here as it does on every other card. */}
                         <div className="mt-auto">
-                          {/* Four numbers, one per piece of work the buttons below do, so the card
-                              says WHERE the work is instead of making the operator open five modals
-                              to find out. The metrics keep the order the work happens in - Configure
-                              governs ENDPOINTS, Detect Flows produces FLOWS, the builder holds BUILT
-                              FLOWS, the repeater holds VERSIONS - even though Replay Requests now
-                              leads the button row as the workbench they all feed.
-
-                              A count that could not be read shows n/a, not 0. See FlowCardMetric. */}
-                          <Row className="text-center align-items-start mb-3">
-                            {/* The headline is what a run would SEND to, not what is selected.
-                                Selected is the total minus your own deselections and ignores every
-                                rail, so on a target whose corpus is mostly third-party hosts it
-                                reads as the whole corpus above a button that would touch a
-                                fortieth of it. The second line carries the total, and the third
-                                says what the difference is made of. */}
+                          <div className="af-metric-grid mb-3 card-metric">
                             <FlowCardMetric
                               metric={flowCardMetrics?.endpoints}
                               label="Endpoints"
@@ -10772,10 +10464,6 @@ function App() {
                               metric={flowCardMetrics?.flows}
                               label="Flows"
                               title="Reconstructed from the captures this target has recorded."
-                              // The split is the point: a flow the active scanner found is a route
-                              // nobody browsed, and one found by both is the crawl and the scanner
-                              // agreeing. Shown only once active detection has produced something,
-                              // because "120 passive" on a target that has never run it is noise.
                               sub={flowCardMetrics?.flows?.parts
                                 && (flowCardMetrics.flows.parts.active || flowCardMetrics.flows.parts.both)
                                 ? `${flowCardMetrics.flows.parts.active || 0} active, ${flowCardMetrics.flows.parts.both || 0} both`
@@ -10785,8 +10473,6 @@ function App() {
                               metric={flowCardMetrics?.built_flows}
                               label="Built Flows"
                               title="Assembled by hand in the Request Flow Builder."
-                              // A built flow with no steps replays nothing, so the step count is what
-                              // says whether the flow is finished.
                               sub={flowCardMetrics?.built_flows?.parts
                                 ? `${(flowCardMetrics.built_flows.parts.steps || 0).toLocaleString()} steps`
                                 : null}
@@ -10795,284 +10481,177 @@ function App() {
                               metric={flowCardMetrics?.versions}
                               label="Edits"
                               title="Saved edits of recorded requests in the repeater. The recordings themselves are variants, opened from the sitemap."
-                              // The headline is edits the operator made, not the materialised
-                              // originals that opening a request creates on its own. The saved total
-                              // (edits plus those originals) is the second line.
                               sub={flowCardMetrics?.versions?.parts
                                 ? `of ${(flowCardMetrics.versions.parts.total || 0).toLocaleString()} saved`
                                 : null}
                             />
-                          </Row>
-                          {/* Detect Flows run status sits ABOVE the buttons, in a FIXED-HEIGHT slot that
-                              is always present. Reserving the space means the card is the same height
-                              whether or not a run is going, so starting Detect Flows never makes the card
-                              jump taller. Empty (idle) it is invisible but still holds its height. */}
+                          </div>
                           <div
                             className="mb-2 d-flex flex-column justify-content-center"
-                            style={{ minHeight: '40px' }}
+                            style={{ minHeight: '36px' }}
                           >
                             {detectRun && renderDetectRunStatus()}
                           </div>
-                          <Row className="g-2">
-                            {/* Replay Requests sits first: it is the workbench the rest of the card
-                                feeds into. Every other button exists to put a request in front of it -
-                                Configure decides what may be sent, Detect Flows and the builder
-                                assemble flows, Request Flows is where a flow hands one over - so the
-                                repeater leads and the tools that feed it follow. */}
-                            <Col>
-                              <Button
-                                variant="outline-danger"
-                                className="w-100"
-                                onClick={handleOpenReplayRequestsModal}
-                                disabled={!activeTarget}
-                              >
-                                Replay Requests
-                              </Button>
-                            </Col>
-                            {/* Configure is the screen that decides what Detect Flows may touch and
-                                what every request it sends carries. Nothing behind this button sends
-                                a request. */}
-                            <Col>
-                              <Button
-                                variant="outline-danger"
-                                className="w-100"
-                                onClick={handleOpenFlowConfigureModal}
-                                disabled={!activeTarget}
-                              >
-                                Configure
-                              </Button>
-                            </Col>
-                            {/* Detect Flows no longer opens a modal: it RUNS, on the config saved in
-                                Configure, and the progress bar above the buttons reports it. Disabled
-                                while a run is live so it cannot be double-started; the server also
-                                refuses a second concurrent run. */}
-                            <Col>
-                              <Button
-                                variant="outline-danger"
-                                className="w-100"
-                                onClick={handleRunDetectFlows}
-                                disabled={!activeTarget || detectRunLive}
-                                title="Send for the routing the crawl never walked, using the verbs and guards saved in Configure. Configure it first if you have not."
-                              >
-                                {detectRunLive
-                                  ? <><Spinner as="span" animation="border" size="sm" className="me-2" />Detecting</>
-                                  : 'Detect Flows'}
-                              </Button>
-                            </Col>
-                            <Col>
-                              <Button
-                                variant="outline-danger"
-                                className="w-100"
-                                onClick={handleOpenRequestFlowBuilderModal}
-                                disabled={!activeTarget}
-                              >
-                                Request Flow Builder
-                              </Button>
-                            </Col>
-                            <Col>
-                              <Button
-                                variant="outline-danger"
-                                className="w-100"
-                                onClick={handleOpenRequestFlowsModal}
-                                disabled={!activeTarget}
-                              >
-                                Request Flows
-                              </Button>
-                            </Col>
-                          </Row>
+                          <div className="af-card-actions">
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenReplayRequestsModal} disabled={!activeTarget}>
+                              Replay Requests
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenFlowConfigureModal} disabled={!activeTarget}>
+                              Configure
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenRequestFlowBuilderModal} disabled={!activeTarget}>
+                              Request Flow Builder
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenRequestFlowsModal} disabled={!activeTarget}>
+                              Request Flows
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className="af-btn-scan"
+                              onClick={handleRunDetectFlows}
+                              disabled={!activeTarget || detectRunLive}
+                              title="Send for the routing the crawl never walked, using the verbs and guards saved in Configure. Configure it first if you have not."
+                            >
+                              {detectRunLive
+                                ? <><Spinner as="span" animation="border" size="sm" className="me-1" />Detecting</>
+                                : 'Detect Flows'}
+                            </Button>
+                          </div>
                         </div>
                       </Card.Body>
                     </Card>
                   </Col>
                 </Row>
 
-                <h4 className="text-secondary mb-3 fs-5 mt-4">Authentication</h4>
+                <h4 className="af-section-heading mb-3 fs-5 mt-4"><span className="af-section-index">03</span>Authentication</h4>
                 <HelpMeLearn section="urlAuthentication" />
                 <Row className="mb-4">
                   <Col md={12}>
-                    <Card className="shadow-sm h-100 text-center" style={{ minHeight: '200px' }}>
+                    <Card className="h-100 text-center af-tool-card" style={{ minHeight: '200px' }}>
                       <Card.Body className="d-flex flex-column">
-                        <Card.Title className="text-danger mb-3">
-                          Authentication
-                        </Card.Title>
-                        <Card.Text className="text-white small fst-italic">
+                        <Card.Title className="fs-5 mb-2">Authentication</Card.Title>
+                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                           Record a real authentication against the target with the browser extension, or write the requests out by hand, then keep the session tokens those flows produce. Link a token to the login flow that issues it and the framework can re-mint it when the session dies instead of quietly testing a login wall; for a session with no replayable flow, refresh it by pasting a fresh value.
                         </Card.Text>
-                        <Row className="g-3 justify-content-center mt-1 mb-2">
-                          <Col xs={6} md={2}>
-                            <div className="fs-3 fw-bold text-danger">{authFlowCounts.total ?? 0}</div>
-                            <div className="text-white small pb-4">Auth Flows</div>
-                          </Col>
-                          <Col xs={6} md={2}>
-                            <div className="fs-3 fw-bold text-danger">{authFlowCounts.recorded ?? 0}</div>
-                            <div className="text-white small pb-4">Recorded</div>
-                          </Col>
-                          <Col xs={6} md={2}>
-                            <div className="fs-3 fw-bold text-danger">{sessionTokenCounts.total ?? 0}</div>
-                            <div className="text-white small pb-4">Session Tokens</div>
-                          </Col>
-                          <Col xs={6} md={2}>
-                            {/* Active is the number that matters: it is what the other tools will
-                                actually send. But an active token the operator validated as expired is
-                                still switched on, so a bare count reads as healthy when it is not.
-                                When every active token is dead the number goes grey and a red line
-                                says so; a mix stays accented with the expired tally beneath it. */}
-                            <div className={`fs-3 fw-bold ${
-                              (sessionTokenCounts.active ?? 0) === 0
-                                ? 'text-secondary'
-                                : (sessionTokenCounts.expired ?? 0) >= (sessionTokenCounts.active ?? 0)
-                                  ? 'text-secondary'
-                                  : 'text-danger'}`}>
-                              {sessionTokenCounts.active ?? 0}
-                            </div>
-                            <div className="text-white small">Active</div>
-                            {(sessionTokenCounts.expired ?? 0) > 0 ? (
-                              <div className="text-danger pb-4" style={{ fontSize: '0.7rem' }}>
-                                {(sessionTokenCounts.expired ?? 0) >= (sessionTokenCounts.active ?? 0)
-                                  ? 'all expired – refresh'
-                                  : `${sessionTokenCounts.expired} expired`}
-                              </div>
-                            ) : (
-                              <div className="pb-4" style={{ fontSize: '0.7rem' }}>&nbsp;</div>
-                            )}
-                          </Col>
-                          <Col xs={12} md={3}>
-                            {/* HOW LONG THE SESSION LASTS, which is the number that decides whether
-                                a scan finishes authenticated. A measured lifetime is large and in the
-                                card's accent colour like every other metric here; an unmeasured one is
-                                smaller, grey and spelled UNKNOWN, because a dash, a blank or a zero in
-                                this position reads as "no expiry" and that is the opposite of the
-                                truth. Where several credentials disagree the tile shows the one that
-                                governs the scan and the line beneath says so. */}
-                            <div
-                              className={sessionTtl.known
-                                ? 'fs-3 fw-bold text-danger'
-                                : 'fs-5 fw-bold text-secondary'}
-                              title={sessionTtl.explain || ''}
-                            >
-                              {sessionTtl.value}
-                            </div>
-                            <div className="text-white small">Session TTL</div>
-                            <div className="text-white-50 pb-4" style={{ fontSize: '0.7rem' }}>
-                              {sessionTtl.detail || ''}
-                            </div>
-                          </Col>
-                        </Row>
                         <div className="mt-auto">
-                          <Row className="g-2">
-                            <Col>
-                              <Button variant="outline-danger" className="w-100"
-                                      onClick={handleOpenRecordAuthFlowsModal} disabled={!activeTarget}>
-                                Record Auth Flows
-                              </Button>
-                            </Col>
-                            <Col>
-                              <Button variant="outline-danger" className="w-100"
-                                      onClick={handleOpenManualAuthFlowModal} disabled={!activeTarget}>
-                                Manual Auth Flows
-                              </Button>
-                            </Col>
-                            <Col>
-                              <Button variant="outline-danger" className="w-100"
-                                      onClick={handleOpenManageSessionsModal} disabled={!activeTarget}>
-                                Manage Sessions
-                              </Button>
-                            </Col>
-                            <Col>
-                              {/* Between Manage Sessions and Refresh Session because that is the
-                                  order the work happens in: define the credential, find out what it
-                                  is and how long it lives, then renew it when it dies. */}
-                              <Button variant="outline-danger" className="w-100"
-                                      onClick={handleOpenSessionInvestigateModal} disabled={!activeTarget}>
-                                Investigate
-                              </Button>
-                            </Col>
-                            <Col>
-                              <Button variant="outline-danger" className="w-100"
-                                      onClick={handleOpenRefreshSessionModal} disabled={!activeTarget}>
-                                Refresh Session
-                              </Button>
-                            </Col>
-                          </Row>
+                          <div className="af-metric-grid mb-3 card-metric">
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${(authFlowCounts.total ?? 0) > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(authFlowCounts.total ?? 0)}</div>
+                              <div className="af-metric-label card-metric-label">Auth Flows</div>
+                            </div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${(authFlowCounts.recorded ?? 0) > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(authFlowCounts.recorded ?? 0)}</div>
+                              <div className="af-metric-label card-metric-label">Recorded</div>
+                            </div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${(sessionTokenCounts.total ?? 0) > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(sessionTokenCounts.total ?? 0)}</div>
+                              <div className="af-metric-label card-metric-label">Session Tokens</div>
+                            </div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${
+                                (sessionTokenCounts.active ?? 0) === 0
+                                  ? 'is-zero'
+                                  : (sessionTokenCounts.expired ?? 0) >= (sessionTokenCounts.active ?? 0)
+                                    ? 'is-warning'
+                                    : ''
+                              }`.trim()}>
+                                {formatCount(sessionTokenCounts.active ?? 0)}
+                              </div>
+                              <div className="af-metric-label card-metric-label">Active</div>
+                              {(sessionTokenCounts.expired ?? 0) > 0 && (
+                                <div style={{ fontSize: '0.68rem', color: 'var(--af-danger-text)' }}>
+                                  {(sessionTokenCounts.expired ?? 0) >= (sessionTokenCounts.active ?? 0)
+                                    ? 'all expired - refresh'
+                                    : `${formatCount(sessionTokenCounts.expired)} expired`}
+                                </div>
+                              )}
+                            </div>
+                            <div className="af-metric-cell" title={sessionTtl.explain || ''}>
+                              <div className={`af-metric-val ${sessionTtl.known ? '' : 'is-zero'}`.trim()} style={!sessionTtl.known ? { fontSize: '1rem' } : undefined}>
+                                {sessionTtl.value}
+                              </div>
+                              <div className="af-metric-label card-metric-label">Session TTL</div>
+                              {sessionTtl.detail && (
+                                <div style={{ fontSize: '0.68rem', color: 'var(--af-text-tertiary)' }}>
+                                  {sessionTtl.detail}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          <div className="af-card-actions">
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenRecordAuthFlowsModal} disabled={!activeTarget}>
+                              Record Auth Flows
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenManualAuthFlowModal} disabled={!activeTarget}>
+                              Manual Auth Flows
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenManageSessionsModal} disabled={!activeTarget}>
+                              Manage Sessions
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenSessionInvestigateModal} disabled={!activeTarget}>
+                              Investigate
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-scan" onClick={handleOpenRefreshSessionModal} disabled={!activeTarget}>
+                              Refresh Session
+                            </Button>
+                          </div>
                         </div>
                       </Card.Body>
                     </Card>
                   </Col>
                 </Row>
 
-                <h4 className="text-secondary mb-3 fs-5 mt-4">Authorization</h4>
+                <h4 className="af-section-heading mb-3 fs-5 mt-4"><span className="af-section-index">04</span>Authorization</h4>
                 <HelpMeLearn section="urlAuthorization" />
                 <Row className="mb-4">
                   <Col md={12}>
-                    <Card className="shadow-sm h-100 text-center" style={{ minHeight: '200px' }}>
+                    <Card className="h-100 text-center af-tool-card" style={{ minHeight: '200px' }}>
                       <Card.Body className="d-flex flex-column">
-                        <Card.Title className="text-danger mb-3">
-                          Authorization
-                        </Card.Title>
-                        <Card.Text className="text-white small fst-italic">
+                        <Card.Title className="fs-5 mb-2">Authorization</Card.Title>
+                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                           Model how this application decides who may do what, so later testing knows what should have been refused. Identity patterns record how the server works out who is asking and how much of that the caller controls; the three access-control sections record the rules the application claims to enforce.
                         </Card.Text>
-                        <Row className="g-3 justify-content-center mt-1 mb-2">
-                          <Col xs={6} md={3}>
-                            {/* Parameter-based identity is the count that matters here: it is the
-                                one where the caller controls the id outright, so it is where IDOR
-                                testing actually starts. */}
-                            <div className="fs-3 fw-bold text-danger">{authzCounts.parameter ?? 0}</div>
-                            <div className="text-white small pb-4">Attacker-Controlled IDs</div>
-                          </Col>
-                          <Col xs={6} md={3}>
-                            <div className="fs-3 fw-bold text-danger">{authzCounts.patterns ?? 0}</div>
-                            <div className="text-white small pb-4">Identity Patterns</div>
-                          </Col>
-                          <Col xs={6} md={3}>
-                            <div className="fs-3 fw-bold text-danger">{authzCounts.rules ?? 0}</div>
-                            <div className="text-white small pb-4">Access Rules Modelled</div>
-                          </Col>
-                          <Col xs={6} md={3}>
-                            {/* Forbidden cells are the only ones whose violation is automatically a
-                                finding, so they get their own number. */}
-                            <div className="fs-3 fw-bold text-danger">{authzCounts.forbidden ?? 0}</div>
-                            <div className="text-white small pb-4">Forbidden Actions</div>
-                          </Col>
-                        </Row>
                         <div className="mt-auto">
-                          <Row className="g-2">
-                            <Col>
-                              <Button variant="outline-danger" className="w-100"
-                                      onClick={handleOpenClientIdentityModal} disabled={!activeTarget}>
-                                Client Identity Patterns
-                              </Button>
-                            </Col>
-                            <Col>
-                              <Button variant="outline-danger" className="w-100"
-                                      onClick={handleOpenPolicyAccessModal} disabled={!activeTarget}>
-                                Policy-Based Access Controls
-                              </Button>
-                            </Col>
-                            <Col>
-                              <Button variant="outline-danger" className="w-100"
-                                      onClick={handleOpenRoleAccessModal} disabled={!activeTarget}>
-                                Role-Based Access Controls
-                              </Button>
-                            </Col>
-                            <Col>
-                              <Button variant="outline-danger" className="w-100"
-                                      onClick={handleOpenDiscretionaryAccessModal} disabled={!activeTarget}>
-                                Discretionary Access Controls
-                              </Button>
-                            </Col>
-                          </Row>
+                          <div className="af-metric-grid mb-3 card-metric">
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${(authzCounts.parameter ?? 0) > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(authzCounts.parameter ?? 0)}</div>
+                              <div className="af-metric-label card-metric-label">Attacker-Controlled IDs</div>
+                            </div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${(authzCounts.patterns ?? 0) > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(authzCounts.patterns ?? 0)}</div>
+                              <div className="af-metric-label card-metric-label">Identity Patterns</div>
+                            </div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${(authzCounts.rules ?? 0) > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(authzCounts.rules ?? 0)}</div>
+                              <div className="af-metric-label card-metric-label">Access Rules Modelled</div>
+                            </div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${(authzCounts.forbidden ?? 0) > 0 ? 'is-critical' : 'is-zero'}`.trim()}>{formatCount(authzCounts.forbidden ?? 0)}</div>
+                              <div className="af-metric-label card-metric-label">Forbidden Actions</div>
+                            </div>
+                          </div>
+                          <div className="af-card-actions">
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenClientIdentityModal} disabled={!activeTarget}>
+                              Client Identity Patterns
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenPolicyAccessModal} disabled={!activeTarget}>
+                              Policy-Based Access Controls
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenRoleAccessModal} disabled={!activeTarget}>
+                              Role-Based Access Controls
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenDiscretionaryAccessModal} disabled={!activeTarget}>
+                              Discretionary Access Controls
+                            </Button>
+                          </div>
                         </div>
                       </Card.Body>
                     </Card>
                   </Col>
                 </Row>
 
-                {/* Split in two because the two halves cost completely different things. Nothing
-                    in the first row crawls the application: Waybackurls and GAU read public
-                    archives, and LinkFinder reads JavaScript that has already been fetched. The
-                    second row walks the live target and has to be paced by what the probe measured. */}
-                <h4 className="text-secondary mb-3 fs-5 mt-4">Archive &amp; JavaScript Mining</h4>
+                <h4 className="af-section-heading mb-3 fs-5 mt-4"><span className="af-section-index">05</span>Archive &amp; JavaScript Mining</h4>
                 <HelpMeLearn section="urlDiscovery" />
                 <Row className="mb-4">
                   {[
@@ -11135,7 +10714,7 @@ function App() {
                   ))}
                 </Row>
 
-                <h4 className="text-secondary mb-3 fs-5 mt-4">Live Target Crawling</h4>
+                <h4 className="af-section-heading mb-3 fs-5 mt-4"><span className="af-section-index">06</span>Live Target Crawling</h4>
                 <HelpMeLearn section="urlDiscovery" />
                 <Row className="mb-4">
                   {[
@@ -11178,21 +10757,17 @@ function App() {
                   ))}
                 </Row>
 
-                <h4 className="text-secondary mb-3 fs-5 mt-4">Target URL Endpoints</h4>
+                <h4 className="af-section-heading mb-3 fs-5 mt-4"><span className="af-section-index">07</span>Target URL Endpoints</h4>
                 <HelpMeLearn section="urlTargetEndpoints" />
                 <Row className="mb-4">
                   <Col md={12}>
-                    <Card className="shadow-sm h-100 text-center" style={{ minHeight: '200px' }}>
+                    <Card className={`h-100 text-center af-tool-card ${isConsolidatingEndpoints || isEndpointScanRunning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
                       <Card.Body className="d-flex flex-column">
-                        <Card.Title className="text-danger mb-3">
-                          Consolidate Endpoints
-                        </Card.Title>
-                        <Card.Text className="text-white small fst-italic">
+                        <Card.Title className="fs-5 mb-2">Consolidate Endpoints</Card.Title>
+                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                           Fold everything the crawlers, the archives and the manual crawl found into one list of unique endpoint and verb combinations. Investigate then runs both halves as one scan: it validates each endpoint against a control taken from its own directory to separate real pages from the target's catch-all, then gathers detail on everything validation did not rule out.
                         </Card.Text>
 
-                        {/* A refusal to run is the most useful thing this workflow says. It belongs
-                            on the card, not in the console. */}
                         {endpointWorkflowError && (
                           <Alert variant="warning" className="py-2 small text-start mb-2"
                                  dismissible onClose={() => setEndpointWorkflowError('')}>
@@ -11200,184 +10775,134 @@ function App() {
                           </Alert>
                         )}
 
-                        {/* Metrics and buttons in one bottom-pinned block, the same shape the
-                            Consolidate Attack Vectors card uses, so the label row sits the same
-                            distance above the buttons and the buttons wrap as a responsive grid
-                            rather than cramming into a single flex row at narrow widths. */}
                         <div className="mt-auto">
-                          <Row className="text-center align-items-center mb-3">
-                            <Col>
-                              <div className={`fw-bold fs-4 ${consolidatedEndpointCount > 0 ? 'text-danger' : 'text-secondary'}`}>
-                                {consolidatedEndpointCount}
+                          {(() => {
+                            const validN = verdictCount('valid');
+                            const unverifiedN = verdictCount('unverified');
+                            const ruledOutN = verdictCount('ruled_out');
+                            return (
+                              <div className="af-metric-grid mb-3 card-metric">
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${consolidatedEndpointCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(consolidatedEndpointCount)}</div>
+                                  <div className="af-metric-label card-metric-label">Endpoints</div>
+                                </div>
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${validN > 0 ? 'is-success' : 'is-zero'}`.trim()}>{formatCount(validN)}</div>
+                                  <div className="af-metric-label card-metric-label">Valid</div>
+                                </div>
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${unverifiedN > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(unverifiedN)}</div>
+                                  <div className="af-metric-label card-metric-label">Unverified</div>
+                                </div>
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${ruledOutN > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(ruledOutN)}</div>
+                                  <div className="af-metric-label card-metric-label">Ruled Out</div>
+                                </div>
                               </div>
-                              <div className="text-muted small card-metric-label">Endpoints</div>
-                            </Col>
-                            <Col>
-                              <div className="text-danger fw-bold fs-4">
-                                {verdictCount('valid')}
-                              </div>
-                              <div className="text-muted small card-metric-label">Valid</div>
-                            </Col>
-                            <Col>
-                              <div className="text-secondary fw-bold fs-4">
-                                {verdictCount('unverified')}
-                              </div>
-                              <div className="text-muted small card-metric-label">Unverified</div>
-                            </Col>
-                            <Col>
-                              <div className="text-secondary fw-bold fs-4">
-                                {verdictCount('ruled_out')}
-                              </div>
-                              <div className="text-muted small card-metric-label">Ruled Out</div>
-                            </Col>
-                          </Row>
+                            );
+                          })()}
 
-                          {/* A running scan reports through a progress bar with a cancel link, the same
-                              way the other scan cards do: the Investigate button only shows it is busy,
-                              the bar and its label carry the phase and the count, and cancel is a link
-                              rather than a separate button. */}
                           {isEndpointScanRunning && (
                             <div className="mb-3">
                               <div className="d-flex justify-content-between align-items-center mb-1">
-                                <span className="text-white-50 small">
+                                <span className="small" style={{ color: 'var(--af-text-secondary)' }}>
                                   {endpointScanProgress?.label || 'Starting...'}
                                 </span>
-                                <Button variant="link"
-                                  className="p-0 text-danger small align-baseline"
-                                  onClick={handleCancelEndpointScan}>
-                                  cancel
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  className="af-btn-cancel-scan py-0 px-2"
+                                  style={{ fontSize: '0.75rem' }}
+                                  onClick={handleCancelEndpointScan}
+                                >
+                                  Cancel
                                 </Button>
                               </div>
                               <ProgressBar
                                 now={endpointScanProgress?.measured ? endpointScanProgress.pct : 8}
                                 variant="danger"
-                                className="bg-dark"
-                                style={{ height: '8px' }}
+                                style={{ height: '7px', backgroundColor: 'var(--af-surface-raised)' }}
                                 animated
                               />
                             </div>
                           )}
 
-                          <Row className="g-2">
-                            {/* Consolidate first: it folds the crawl/archive/manual lists into unique
-                                endpoints and sends zero HTTP, so it is the natural first step. */}
-                            <Col xs={6} md={4} xxl>
-                              <Button variant="outline-danger" className="w-100"
-                                onClick={handleConsolidateEndpoints}
-                                disabled={!activeTarget || isConsolidatingEndpoints || isEndpointScanRunning}>
-                                <div className="btn-content">
-                                  {isConsolidatingEndpoints
-                                    ? <Spinner animation="border" size="sm" />
-                                    : 'Consolidate'}
-                                </div>
-                              </Button>
-                            </Col>
-                            {/* One button for both phases. Validate cannot be run out of order or
-                                skipped, because investigating an unvalidated target profiles its
-                                catch-all page once per endpoint and reports it as findings. */}
-                            <Col xs={6} md={4} xxl>
-                              <Button variant="outline-danger" className="w-100"
-                                onClick={() => handleInvestigateEndpoints()}
-                                disabled={!activeTarget || isEndpointScanRunning || isConsolidatingEndpoints || consolidatedEndpointCount === 0}>
-                                <div className="btn-content">
-                                  {isEndpointScanRunning
-                                    ? <Spinner animation="border" size="sm" />
-                                    : 'Investigate'}
-                                </div>
-                              </Button>
-                            </Col>
-                            <Col xs={6} md={4} xxl>
-                              <Button variant="outline-danger" className="w-100"
-                                onClick={handleOpenEndpointScanResultsModal}
-                                disabled={!activeTarget || !endpointScanRun}>
-                                <div className="btn-content">Results</div>
-                              </Button>
-                            </Col>
-                            <Col xs={6} md={4} xxl>
-                              <Button variant="outline-danger" className="w-100"
-                                onClick={handleOpenManageEndpointsModal}
-                                disabled={!activeTarget}>
-                                <div className="btn-content">Manage Endpoints</div>
-                              </Button>
-                            </Col>
-                          </Row>
+                          <div className="af-card-actions">
+                            <Button variant="secondary" size="sm" className="af-btn-secondary"
+                              onClick={handleConsolidateEndpoints}
+                              disabled={!activeTarget || isConsolidatingEndpoints || isEndpointScanRunning}>
+                              <span className="btn-content">
+                                {isConsolidatingEndpoints ? <Spinner animation="border" size="sm" /> : 'Consolidate'}
+                              </span>
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary"
+                              onClick={handleOpenManageEndpointsModal}
+                              disabled={!activeTarget}>
+                              Manage Endpoints
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary"
+                              onClick={handleOpenEndpointScanResultsModal}
+                              disabled={!activeTarget || !endpointScanRun}>
+                              Results
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-scan"
+                              onClick={() => handleInvestigateEndpoints()}
+                              disabled={!activeTarget || isEndpointScanRunning || isConsolidatingEndpoints || consolidatedEndpointCount === 0}>
+                              <span className="btn-content">
+                                {isEndpointScanRunning ? <Spinner animation="border" size="sm" /> : 'Investigate'}
+                              </span>
+                            </Button>
+                          </div>
                         </div>
                       </Card.Body>
                     </Card>
                   </Col>
                 </Row>
 
-                {/* Both sections guess at input the app never advertised. They are split by HOW they
-                    guess, because that decides what a run costs and what its output means.
-
-                    Chunking sends a batch of candidate names at once and bisects the batch when the
-                    response changes, so it finds parameters in a number of requests closer to the log
-                    of the wordlist than to its length. Brute force sends one request per word. */}
-                <h4 className="text-secondary mb-3 fs-5 mt-4">Hidden Attack Vector Fuzzing - Chunking</h4>
+                <h4 className="af-section-heading mb-3 fs-5 mt-4"><span className="af-section-index">08</span>Hidden Attack Vector Fuzzing - Chunking</h4>
                 <HelpMeLearn section="urlHiddenAttackVectorFuzzingChunking" />
-                <Row className="mb-4">
+                <Row className="mb-4 g-3">
                   <Col md={6}>
-                    <Card className="shadow-sm h-100 text-center" style={{ minHeight: '250px' }}>
+                    <Card className={`h-100 text-center af-tool-card ${isArjunScanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '250px' }}>
                       <Card.Body className="d-flex flex-column">
-                        <Card.Title className="text-danger mb-3">
-                          <a href="https://github.com/s0md3v/Arjun" className="text-danger text-decoration-none" target="_blank" rel="noopener noreferrer">
+                        <Card.Title className="mb-2 fs-6">
+                          <a href="https://github.com/s0md3v/Arjun" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
                             Arjun
                           </a>
                         </Card.Title>
-                        <Card.Text className="text-white small fst-italic">
+                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                           Brute-forces hidden HTTP parameters (GET/POST/JSON/XML) using a large built-in wordlist. Fast and accurate.
                         </Card.Text>
-                        <div className="mt-auto pt-3 mb-3">
-                          <Row className="text-center align-items-center">
-                            <Col>
-                              <div className="text-danger fw-bold fs-4">
+                        <div className="mt-auto">
+                          <div className="af-metric-grid mb-3 card-metric">
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${paramTargetCounts.arjun?.enabled ? '' : 'is-zero'}`.trim()}>
                                 {paramTargetCounts.arjun
-                                  ? `${paramTargetCounts.arjun.enabled}/${paramTargetCounts.arjun.total}`
+                                  ? `${formatCount(paramTargetCounts.arjun.enabled)}/${formatCount(paramTargetCounts.arjun.total)}`
                                   : '-'}
                               </div>
-                              <div className="text-muted small card-metric-label">Targets Enabled</div>
-                            </Col>
-                            <Col>
-                              <div className="text-danger fw-bold fs-4">
-                                {mostRecentArjunScan?.parameters_found || 0}
+                              <div className="af-metric-label card-metric-label">Targets Enabled</div>
+                            </div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${(mostRecentArjunScan?.parameters_found || 0) > 0 ? '' : 'is-zero'}`.trim()}>
+                                {formatCount(mostRecentArjunScan?.parameters_found || 0)}
                               </div>
-                              <div className="text-muted small card-metric-label">Parameters Found</div>
-                            </Col>
-                          </Row>
-                        </div>
-                        <div className="card-actions">
-                          {/* Config, Scan, Results: the order the operator actually works in. */}
-                          <div className="d-flex justify-content-center gap-2">
-                            <Button
-                              variant="outline-danger"
-                              className="flex-fill"
-                              onClick={handleOpenArjunConfigModal}
-                              disabled={!activeTarget}
-                            >
+                              <div className="af-metric-label card-metric-label">Parameters Found</div>
+                            </div>
+                          </div>
+                          <div className="af-card-actions">
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenArjunConfigModal} disabled={!activeTarget}>
                               Config
                             </Button>
-                            <Button
-                              variant="outline-danger"
-                              className="flex-fill"
-                              onClick={startArjunScan}
-                              disabled={!activeTarget || isArjunScanning}
-                            >
-                              <div className="btn-content">
-                                {isArjunScanning ? (
-                                  <><Spinner animation="border" size="sm" className="me-2" />
-                                    {paramScanProgressLabel(mostRecentArjunScan)}</>
-                                ) : (
-                                  'Scan'
-                                )}
-                              </div>
-                            </Button>
-                            <Button
-                              variant="outline-danger"
-                              className="flex-fill"
-                              onClick={handleOpenArjunResultsModal}
-                              disabled={!activeTarget || mostRecentArjunScanStatus !== 'success'}
-                            >
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenArjunResultsModal} disabled={!activeTarget || mostRecentArjunScanStatus !== 'success'}>
                               Results
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-scan" onClick={startArjunScan} disabled={!activeTarget || isArjunScanning}>
+                              <span className="btn-content">
+                                {isArjunScanning ? (
+                                  <><Spinner animation="border" size="sm" className="me-1" />{paramScanProgressLabel(mostRecentArjunScan)}</>
+                                ) : 'Scan'}
+                              </span>
                             </Button>
                           </div>
                         </div>
@@ -11385,87 +10910,47 @@ function App() {
                     </Card>
                   </Col>
 
-                  {/* x8 sits beside Arjun rather than with FFUF: both ask "does this endpoint read a
-                      parameter it never advertised", and both answer it a batch at a time. x8 differs
-                      in WHERE it injects, not in how it searches. */}
                   <Col md={6}>
-                    <Card className="shadow-sm h-100 text-center" style={{ minHeight: '250px' }}>
+                    <Card className={`h-100 text-center af-tool-card ${isX8Scanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '250px' }}>
                       <Card.Body className="d-flex flex-column">
-                        <Card.Title className="text-danger mb-3">
-                          <a href="https://github.com/Sh1Yo/x8" className="text-danger text-decoration-none" target="_blank" rel="noopener noreferrer">
+                        <Card.Title className="mb-2 fs-6">
+                          <a href="https://github.com/Sh1Yo/x8" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
                             x8
                           </a>
                         </Card.Title>
-                        <Card.Text className="text-white small fst-italic">
+                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                           Rust parameter fuzzer that injects candidates into the query, body, headers or cookies, learns the target's normal response variation, then bisects a batch to find which parameter caused a difference.
                         </Card.Text>
-                        <div className="mt-auto pt-3 mb-3">
-                          <Row className="text-center align-items-center">
-                            <Col>
-                              {/* While a run is going this becomes the endpoint counter: a pass covers
-                                  up to four injection places and takes as long as it takes, so it is
-                                  the difference between "working" and "hung" from the operator's
-                                  side. */}
-                              {/* Targets Enabled means the same thing whether or not a scan is
-                                  running: how many endpoints this tool is configured to cover. It
-                                  used to be replaced mid-scan by a progress count, so the one
-                                  number that answers "what will this scan do" disappeared exactly
-                                  when it was being done, and a metric changing its own label is
-                                  read as the number changing meaning. Progress now lives on the
-                                  Scan button instead, where the spinner already says "running". */}
-                              <div className="text-danger fw-bold fs-4">
+                        <div className="mt-auto">
+                          <div className="af-metric-grid mb-3 card-metric">
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${paramTargetCounts.x8?.enabled ? '' : 'is-zero'}`.trim()}>
                                 {paramTargetCounts.x8
-                                  ? `${paramTargetCounts.x8.enabled}/${paramTargetCounts.x8.total}`
+                                  ? `${formatCount(paramTargetCounts.x8.enabled)}/${formatCount(paramTargetCounts.x8.total)}`
                                   : '-'}
                               </div>
-                              <div className="text-muted small card-metric-label">Targets Enabled</div>
-                            </Col>
-                            <Col>
-                              <div className="text-danger fw-bold fs-4">
-                                {mostRecentX8Scan?.parameters_found || 0}
+                              <div className="af-metric-label card-metric-label">Targets Enabled</div>
+                            </div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${(mostRecentX8Scan?.parameters_found || 0) > 0 ? '' : 'is-zero'}`.trim()}>
+                                {formatCount(mostRecentX8Scan?.parameters_found || 0)}
                               </div>
-                              <div className="text-muted small card-metric-label">Parameters Found</div>
-                            </Col>
-                          </Row>
+                              <div className="af-metric-label card-metric-label">Parameters Found</div>
+                            </div>
+                          </div>
                           {!isX8Scanning && mostRecentX8ScanStatus === 'partial' && (
-                            <div className="text-danger small text-center mt-2">
+                            <div className="small text-center mb-2" style={{ color: 'var(--af-warning-text)' }}>
                               Some passes failed
                             </div>
                           )}
-
-                        </div>
-                        <div className="card-actions">
-                          <div className="d-flex justify-content-center gap-2">
-                            <Button
-                              variant="outline-danger"
-                              className="flex-fill"
-                              onClick={handleOpenX8ConfigModal}
-                              disabled={!activeTarget}
-                            >
+                          <div className="af-card-actions">
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenX8ConfigModal} disabled={!activeTarget}>
                               Config
                             </Button>
                             <Button
-                              variant="outline-danger"
-                              className="flex-fill"
-                              onClick={startX8Scan}
-                              disabled={!activeTarget || isX8Scanning}
-                            >
-                              <div className="btn-content">
-                                {isX8Scanning ? (
-                                  <><Spinner animation="border" size="sm" className="me-2" />
-                                    {paramScanProgressLabel(mostRecentX8Scan)}</>
-                                ) : (
-                                  'Scan'
-                                )}
-                              </div>
-                            </Button>
-                            {/* 'partial' counts: it means one pass failed and the others produced
-                                real findings, so gating on 'success' alone made those findings
-                                unreachable. 'error' is also allowed through, because the modal is
-                                where the failure reason is shown. */}
-                            <Button
-                              variant="outline-danger"
-                              className="flex-fill"
+                              variant="secondary"
+                              size="sm"
+                              className="af-btn-secondary"
                               onClick={handleOpenX8ResultsModal}
                               disabled={!activeTarget || !mostRecentX8Scan ||
                                 mostRecentX8ScanStatus === 'pending' ||
@@ -11473,6 +10958,13 @@ function App() {
                             >
                               Results
                             </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-scan" onClick={startX8Scan} disabled={!activeTarget || isX8Scanning}>
+                              <span className="btn-content">
+                                {isX8Scanning ? (
+                                  <><Spinner animation="border" size="sm" className="me-1" />{paramScanProgressLabel(mostRecentX8Scan)}</>
+                                ) : 'Scan'}
+                              </span>
+                            </Button>
                           </div>
                         </div>
                       </Card.Body>
@@ -11480,71 +10972,68 @@ function App() {
                   </Col>
                 </Row>
 
-                {/* FFUF is on its own because it is the only tool here that spends one request per
-                    word. That is what makes its settings and its wordlist worth a screen of their
-                    own: the difference between a good filter and none is thousands of requests and a
-                    result set nobody can read. */}
-                <h4 className="text-secondary mb-3 fs-5 mt-4">Hidden Attack Vector Fuzzing - Brute Force</h4>
+                <h4 className="af-section-heading mb-3 fs-5 mt-4"><span className="af-section-index">09</span>Hidden Attack Vector Fuzzing - Brute Force</h4>
                 <HelpMeLearn section="urlHiddenAttackVectorFuzzingBruteForce" />
                 <Row className="mb-4">
                   <Col md={12}>
-                    <Card className="shadow-sm h-100 text-center" style={{ minHeight: '250px' }}>
+                    <Card className={`h-100 text-center af-tool-card ${isFFUFRunning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '250px' }}>
                       <Card.Body className="d-flex flex-column">
-                        <Card.Title className="text-danger mb-3">
-                          <a href="https://github.com/ffuf/ffuf" className="text-danger text-decoration-none" target="_blank" rel="noopener noreferrer">
+                        <Card.Title className="fs-5 mb-2">
+                          <a href="https://github.com/ffuf/ffuf" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
                             FFUF
                           </a>
                         </Card.Title>
-                        <Card.Text className="text-white small fst-italic">
+                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                           Fast web fuzzer written in Go. Brute force endpoints, parameters, directories, and more with custom wordlists and extensive filtering options.
                         </Card.Text>
-                        <div className="mt-auto pt-3 mb-3">
-                          <Row className="text-center align-items-center">
-                            <Col>
-                              <div className="text-danger fw-bold fs-4">
-                                {ffufFlowSteps.total > 0
-                                  ? `${ffufFlowSteps.enabled}/${ffufFlowSteps.total}`
-                                  : '-'}
+                        <div className="mt-auto">
+                          {(() => {
+                            const ffufDisplay = ffufNotableCount === null ? (ffufFindingCount ?? 0) : ffufNotableCount;
+                            return (
+                              <div className="af-metric-grid mb-3 card-metric">
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${ffufFlowSteps.enabled > 0 ? '' : 'is-zero'}`.trim()}>
+                                    {ffufFlowSteps.total > 0
+                                      ? `${formatCount(ffufFlowSteps.enabled)}/${formatCount(ffufFlowSteps.total)}`
+                                      : '-'}
+                                  </div>
+                                  <div className="af-metric-label card-metric-label">Scans Enabled</div>
+                                </div>
+                                <div className="af-metric-cell">
+                                  <div className={`af-metric-val ${ffufDisplay > 0 ? '' : 'is-zero'}`.trim()}>
+                                    {formatCount(ffufDisplay)}
+                                  </div>
+                                  <div className="af-metric-label card-metric-label">
+                                    {ffufNotableCount !== null && ffufNotableCount !== ffufFindingCount
+                                      ? `Worth Review (${formatCount(ffufFindingCount)} stored)`
+                                      : 'Findings'}
+                                  </div>
+                                </div>
                               </div>
-                              <div className="text-muted small card-metric-label">Scans Enabled</div>
-                            </Col>
-                            <Col>
-                              <div className="text-danger fw-bold fs-4">
-                                {ffufNotableCount === null ? (ffufFindingCount ?? 0) : ffufNotableCount}
-                              </div>
-                              <div className="text-muted small card-metric-label">
-                                {ffufNotableCount !== null && ffufNotableCount !== ffufFindingCount
-                                  ? `Worth Review (${ffufFindingCount} stored)`
-                                  : 'Findings'}
-                              </div>
-                            </Col>
-                          </Row>
+                            );
+                          })()}
 
-                          {/* What the flow is doing, while it does it. A spinner on the button said
-                              only "something is happening", which on a flow of nine rounds against
-                              several hosts, each of which can take many minutes, is the same as
-                              saying nothing. */}
                           {isFFUFRunning && (
-                            <div className="mt-3">
+                            <div className="mb-3 text-start">
                               <div className="d-flex justify-content-between align-items-baseline">
-                                <span className="text-white small">
+                                <span className="small">
                                   {ffufRun?.steps_total
                                     ? `Scan ${Math.min((ffufRun.steps_done || 0) + 1, ffufRun.steps_total)} of ${ffufRun.steps_total}`
                                     : 'Starting'}
                                 </span>
-                                <span className="text-white-50" style={{ fontSize: '0.75rem' }}>
-                                  {ffufRun?.findings_new > 0 ? `${ffufRun.findings_new} new` : ''}
+                                <span className="af-mono" style={{ fontSize: '0.75rem', color: 'var(--af-text-secondary)' }}>
+                                  {ffufRun?.findings_new > 0 ? `${formatCount(ffufRun.findings_new)} new` : ''}
                                 </span>
                               </div>
                               {ffufRun?.current_step && (
-                                <div className="text-white-50 text-truncate"
-                                  style={{ fontSize: '0.72rem' }}
+                                <div className="text-truncate af-mono"
+                                  style={{ fontSize: '0.72rem', color: 'var(--af-text-tertiary)' }}
                                   title={`${ffufRun.current_step.name} on ${ffufRun.current_step.host}`}>
                                   {ffufRun.current_step.name || 'unnamed step'}
                                   {ffufRun.current_step.host ? ` on ${ffufRun.current_step.host}` : ''}
                                 </div>
                               )}
-                              <div className="progress mt-1" style={{ height: '4px' }}>
+                              <div className="progress mt-1" style={{ height: '5px', backgroundColor: 'var(--af-surface-raised)' }}>
                                 <div className="progress-bar bg-danger"
                                   style={{
                                     width: `${ffufRun?.steps_total
@@ -11555,66 +11044,34 @@ function App() {
                             </div>
                           )}
 
-                          {/* A run that refused steps, or ended badly, said so once in an alert the
-                              operator may not have been looking at. */}
                           {!isFFUFRunning && ffufRun && ffufRun.steps_blocked > 0 && (
-                            <div className="text-danger small text-center mt-2">
+                            <div className="small text-center mb-2" style={{ color: 'var(--af-danger-text)' }}>
                               {ffufRun.steps_blocked} step(s) were refused before the last run started
                             </div>
                           )}
                           {!isFFUFRunning && ffufRun && ffufRun.status === 'error' && (
-                            <div className="text-danger small text-center mt-2">Last run failed</div>
+                            <div className="small text-center mb-2" style={{ color: 'var(--af-danger-text)' }}>Last run failed</div>
                           )}
                           {!isFFUFRunning && ffufRun && ffufRun.status === 'cancelled' && (
-                            <div className="text-white-50 small text-center mt-2">
+                            <div className="small text-center mb-2" style={{ color: 'var(--af-text-secondary)' }}>
                               Last run was cancelled
                             </div>
                           )}
-                        </div>
-                        <div className="card-actions">
-                          {/* Settings, Configure, Scan, Results: settings first because they apply to
-                              every round the flow contains, so they are the thing to get right before
-                              building any of them. One Scan button, because which of endpoints,
-                              headers and cookies gets fuzzed is a configuration decision rather than
-                              three separate buttons. */}
-                          <div className="d-flex justify-content-center gap-2">
-                            <Button
-                              variant="outline-danger"
-                              className="flex-fill"
-                              onClick={handleOpenFFUFSettingsModal}
-                              disabled={!activeTarget}
-                            >
+
+                          <div className="af-card-actions">
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenFFUFSettingsModal} disabled={!activeTarget}>
                               Settings
                             </Button>
-                            <Button
-                              variant="outline-danger"
-                              className="flex-fill"
-                              onClick={handleOpenFFUFConfigModal}
-                              disabled={!activeTarget}
-                            >
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenFFUFConfigModal} disabled={!activeTarget}>
                               Configure
                             </Button>
-                            <Button
-                              variant="outline-danger"
-                              className="flex-fill"
-                              onClick={startFFUFFlow}
-                              disabled={!activeTarget || isFFUFRunning}
-                            >
-                              <div className="btn-content">
-                                {isFFUFRunning ? (
-                                  <Spinner animation="border" size="sm" />
-                                ) : (
-                                  'Scan'
-                                )}
-                              </div>
-                            </Button>
-                            <Button
-                              variant="outline-danger"
-                              className="flex-fill"
-                              onClick={handleOpenFFUFURLResultsModal}
-                              disabled={!activeTarget}
-                            >
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenFFUFURLResultsModal} disabled={!activeTarget}>
                               Results
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-scan" onClick={startFFUFFlow} disabled={!activeTarget || isFFUFRunning}>
+                              <span className="btn-content">
+                                {isFFUFRunning ? <Spinner animation="border" size="sm" /> : 'Scan'}
+                              </span>
                             </Button>
                           </div>
                         </div>
@@ -11623,16 +11080,14 @@ function App() {
                   </Col>
                 </Row>
 
-                <h4 className="text-secondary mb-3 fs-5 mt-4">Consolidate Attack Vectors</h4>
+                <h4 className="af-section-heading mb-3 fs-5 mt-4"><span className="af-section-index">10</span>Consolidate Attack Vectors</h4>
                 <HelpMeLearn section="urlConsolidateAttackVectors" />
                 <Row className="mb-4">
                   <Col md={12}>
-                    <Card className="shadow-sm h-100 text-center" style={{ minHeight: '200px' }}>
+                    <Card className={`h-100 text-center af-tool-card ${isConsolidatingAttackVectors || isProbingReflection || triageRunning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
                       <Card.Body className="d-flex flex-column">
-                        <Card.Title className="text-danger mb-3">
-                          Consolidate Attack Vectors
-                        </Card.Title>
-                        <Card.Text className="text-white small fst-italic">
+                        <Card.Title className="fs-5 mb-2">Consolidate Attack Vectors</Card.Title>
+                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                           An attack vector is one request carrying user-controlled input the application
                           actually processes: a verb, a host, a path, the parameters in play, and the
                           single place a payload goes. Consolidate folds everything the crawls, the
@@ -11641,47 +11096,20 @@ function App() {
                           back, so the scanners can be aimed at the vectors that already put your
                           input into a response.
                         </Card.Text>
-                        {/* Metrics and buttons in one bottom-pinned block so the label row sits the
-                            same distance above the buttons as it does on every other card. */}
                         <div className="mt-auto">
-                          {/* TOTAL first, then coverage BY INSERTION POINT. The points sum to the
-                              total, so showing the total alongside them says how much work there
-                              is AND what it covers. A point at zero is greyed rather than explained:
-                              it is the reason every tool below will report nothing wrong with that
-                              insertion point. */}
                           {attackVectorCoverage && (
-                            <Row className="text-center align-items-center mb-3">
-                              <Col>
-                                {/* The server's own total, not a client-side sum of the five points.
-                                    They do agree today, but a vector whose insertion point the
-                                    coverage endpoint does not enumerate would be silently dropped
-                                    from a summed figure while still being scanned. */}
-                                <div className={`fw-bold fs-4 ${attackVectorCounts.total > 0 ? 'text-danger' : 'text-secondary'}`}>
-                                  {attackVectorCounts.total ?? 0}
+                            <div className="af-metric-grid mb-3 card-metric">
+                              <div className="af-metric-cell">
+                                <div className={`af-metric-val ${attackVectorCounts.total > 0 ? '' : 'is-zero'}`.trim()}>
+                                  {formatCount(attackVectorCounts.total ?? 0)}
                                 </div>
-                                <div className="text-muted small card-metric-label">Total</div>
-                              </Col>
-                              {/* The server's points first, in its order, then any canonical point
-                                  it did not name. Taking the union rather than the server list
-                                  alone is what puts Hash Fragment on the card against an API build
-                                  that predates the fragment column: that build cannot store a
-                                  fragment vector, so its zero is accurate, and the column stops
-                                  appearing and disappearing across a rebuild. */}
+                                <div className="af-metric-label card-metric-label">Total</div>
+                              </div>
                               {Array.from(new Set([
                                 ...(attackVectorCoverage.points || []),
                                 ...VECTOR_INSERTION_POINTS,
                               ])).map((point) => {
                                 const n = (attackVectorCoverage.by_insertion_point || {})[point] ?? 0;
-                                // A reflection on this insertion point makes the number GLOW rather
-                                // than merely be red. Red already means "this point has vectors", so
-                                // a second red says nothing new; the glow is the second channel, and
-                                // it is the one that changes what the operator does next.
-                                //
-                                // ONE GLOW FOR ALL THREE GRADES. high, chain and low used to be two
-                                // colours here, red and amber. The grades still mean three different
-                                // things and the place they say so is the row, in words, next to the
-                                // evidence. Two shades of glow on a number is a distinction nobody
-                                // reads at a glance, and it made the card look broken.
                                 const candidates = ((attackVectorReflection || {}).grades_by_point
                                   || {})[point] || {};
                                 const high = candidates.xss_candidate_high ?? 0;
@@ -11689,203 +11117,136 @@ function App() {
                                 const low = candidates.xss_candidate_low ?? 0;
                                 const reflecting = high + chain + low;
                                 return (
-                                  <Col key={point}>
+                                  <div className="af-metric-cell" key={point}>
                                     <div
-                                      className={`fw-bold fs-4 ${n > 0 ? 'text-danger' : 'text-secondary'}`
-                                        + (reflecting > 0 ? ' card-metric-candidate' : '')}
+                                      className={`af-metric-val ${reflecting > 0 ? 'is-critical card-metric-candidate' : (n > 0 ? '' : 'is-zero')}`.trim()}
                                       title={reflecting > 0
                                         ? `${reflecting} vector(s) here reflect a payload back unencoded. Open the results for the grade.`
                                         : undefined}>
-                                      {n}
+                                      {formatCount(n)}
                                     </div>
-                                    <div className="text-muted small card-metric-label">
+                                    <div className="af-metric-label card-metric-label">
                                       {insertionPointLabel(point)}
                                     </div>
-                                  </Col>
+                                  </div>
                                 );
                               })}
-                            </Row>
+                            </div>
                           )}
-                          {/* WHAT A CANARY DID WHEN IT WENT THROUGH EACH VECTOR.
-                              Its own row under the coverage counts, because it answers a different
-                              question: coverage says how much there is to test, this says which of
-                              it is worth testing first.
-
-                              Drawn only once the endpoint has answered. A row of zeroes on a target
-                              nobody has probed would say "nothing reflects", and the truth is that
-                              nothing was asked. */}
-                          {/* AND WHEN IT COULD NOT BE READ, THAT IS WHAT THE ROW SAYS.
-                              Never an empty space: an absent reflection row and a row of zeroes
-                              both read as "nothing reflects here", and the difference between a
-                              measurement and a failed read is the one this card exists to keep. */}
                           {attackVectorReflectionError && (
-                            <Alert variant="dark"
-                              className="border border-warning text-white-50 py-2 small mb-3">
+                            <Alert variant="warning" className="py-2 small mb-3">
                               {attackVectorReflectionError}
                             </Alert>
                           )}
-                          {attackVectorReflection && (
-                            <>
-                              {/* Progress while it runs, and the reason the numbers are not moving
-                                  when it is not. The denominator is the probe's own, not the vector
-                                  total: a vector with five parameters is five requests. */}
-                              {isProbingReflection && (
-                                <div className="text-white-50 small text-center mb-3">
-                                  <Spinner animation="border" size="sm" className="me-2" />
-                                  {/* Two phases, so the line says which. The passive pass reads
-                                      thousands of stored bodies before the active counter starts
-                                      moving, and without a word for it the card sits at "0 of 143"
-                                      looking stalled while real work is happening. */}
-                                  {attackVectorReflection.cancelling
-                                    ? 'cancelling'
-                                    : attackVectorReflection.phase === 'passive'
-                                      ? 'reading stored responses'
-                                      : 'probing'}
-                                  {!attackVectorReflection.cancelling
-                                    && attackVectorReflection.phase !== 'passive'
-                                    && attackVectorReflection.progress
-                                    ? ` ${attackVectorReflection.progress.done ?? 0} of ${attackVectorReflection.progress.total ?? 0}`
-                                    : ''}
-                                  {/* The only way to stop a canary run that is already reaching a
-                                      live target. Cooperative on the server: what has been probed
-                                      stays probed and what has not stays not_probed. */}
-                                  {!attackVectorReflection.cancelling && (
-                                    <Button variant="link"
-                                      className="p-0 ms-2 text-danger small align-baseline"
-                                      onClick={handleCancelReflectionProbe}>
-                                      cancel
-                                    </Button>
-                                  )}
-                                </div>
-                              )}
-                            </>
-                          )}
-                          {/* THE THIRD PASS, IN ONE LINE, WITH ITS OWN WAY IN.
-                              Not a seventh button. The row below is already six wide and wraps to
-                              three rows at phone width; a seventh would wrap to four with one
-                              orphan, and the operator has twice said this UI gets overbuilt. It
-                              belongs here instead for a better reason than space: this is the
-                              strip that already reports what Investigate is doing, the line
-                              carries the headline number itself, and a link is the honest weight
-                              for "read the coverage of the run you just started".
-
-                              The line is NEVER ABSENT. A target whose classifiers have never run
-                              says so, because that is the largest gap in coverage a target can
-                              have and nothing else on this card would mention it. */}
-                          {triageRunError && (
-                            <Alert variant="dark"
-                              className="border border-warning text-white-50 py-2 small mb-3">
-                              {triageRunError}
-                            </Alert>
-                          )}
-                          {triageLine && (
-                            <div className="small text-center mb-3"
-                              style={{ color: triageLine.unknown ? '#fd7e14' : 'rgba(255,255,255,0.55)' }}>
-                              {triageLine.running && (
-                                <Spinner animation="border" size="sm" className="me-2" />
-                              )}
-                              {triageLine.text}
-                              <Button variant="link"
-                                className="p-0 ms-2 text-danger small align-baseline"
-                                data-triage-open="1"
-                                onClick={() => setShowTriageRunModal(true)}
-                                disabled={!activeTarget}>
-                                triage coverage
-                              </Button>
-                              {triageRunning && !(triageRunStatus && triageRunStatus.cancelling) && (
-                                <Button variant="link"
-                                  className="p-0 ms-2 text-danger small align-baseline"
-                                  onClick={handleCancelTriageRun}>
-                                  cancel
+                          {attackVectorReflection && isProbingReflection && (
+                            <div className="small text-center mb-3 d-flex align-items-center justify-content-center gap-2 flex-wrap" style={{ color: 'var(--af-text-secondary)' }}>
+                              <Spinner animation="border" size="sm" />
+                              <span>
+                                {attackVectorReflection.cancelling
+                                  ? 'Cancelling'
+                                  : attackVectorReflection.phase === 'passive'
+                                    ? 'Reading stored responses'
+                                    : 'Probing'}
+                                {!attackVectorReflection.cancelling
+                                  && attackVectorReflection.phase !== 'passive'
+                                  && attackVectorReflection.progress
+                                  ? ` ${formatCount(attackVectorReflection.progress.done ?? 0)} of ${formatCount(attackVectorReflection.progress.total ?? 0)}`
+                                  : ''}
+                              </span>
+                              {!attackVectorReflection.cancelling && (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  className="af-btn-cancel-scan py-0 px-2"
+                                  style={{ fontSize: '0.75rem' }}
+                                  onClick={handleCancelReflectionProbe}
+                                >
+                                  Cancel
                                 </Button>
                               )}
                             </div>
                           )}
-                          <Row className="g-2">
-                            <Col xs={6} md={4} xxl>
-                              {/* Consolidate first: it rebuilds the vector list from what the crawl
-                                  saw and sends zero HTTP, so it is the natural first step before
-                                  configuring and running Investigate against that list. */}
-                              <Button variant="outline-danger" className="w-100"
-                                onClick={handleConsolidateAttackVectors}
-                                disabled={!activeTarget || isConsolidatingAttackVectors}>
-                                <div className="btn-content">
-                                  {isConsolidatingAttackVectors
-                                    ? <Spinner animation="border" size="sm" />
-                                    : 'Consolidate'}
-                                </div>
-                              </Button>
-                            </Col>
-                            <Col xs={6} md={4} xxl>
-                              {/* Which endpoints Investigate covers, and how it probes them. */}
-                              <Button variant="outline-danger" className="w-100"
-                                onClick={handleOpenAttackVectorConfigureModal}
+                          {triageRunError && (
+                            <Alert variant="warning" className="py-2 small mb-3">
+                              {triageRunError}
+                            </Alert>
+                          )}
+                          {triageLine && (
+                            <div className="small text-center mb-3 d-flex align-items-center justify-content-center gap-2 flex-wrap"
+                              style={{ color: triageLine.unknown ? 'var(--af-warning-text)' : 'var(--af-text-secondary)' }}>
+                              {triageLine.running && <Spinner animation="border" size="sm" />}
+                              <span>{triageLine.text}</span>
+                              <Button variant="link"
+                                className="p-0 small align-baseline"
+                                style={{ color: 'var(--af-info-icon)' }}
+                                data-triage-open="1"
+                                onClick={() => setShowTriageRunModal(true)}
                                 disabled={!activeTarget}>
-                                Configure
+                                Triage Coverage
                               </Button>
-                            </Col>
-                            <Col xs={6} md={4} xxl>
-                              {/* NEXT TO CONSOLIDATE, NOT INSIDE IT. Consolidation sends zero HTTP
-                                  requests and that is worth keeping: rebuilding the vector list is
-                                  a safe, repeatable act, and this one puts a canary into every
-                                  query parameter, path segment, cookie and header on the list.
-                                  Pressing it is a decision about the target, so it is its own
-                                  button. */}
-                              <Button variant="outline-danger" className="w-100"
-                                onClick={handleProbeReflection}
-                                disabled={!activeTarget || isProbingReflection
-                                  || isConsolidatingAttackVectors}
-                                title="Three passes. Passive reads the requests and responses the crawl already stored and records every input whose value comes back, sending nothing. Active sends one canary per input on the SAFE verbs only; POST, PUT, PATCH and DELETE are never sent, and a body input is answered from the stored exchange instead. The classifier pass then probes each input for the attack classes enabled on the Configure tab, and it does not send a mutating (state-changing) request unless you raise the mutating allowance on the Configure tab, which is zero by default. Use the Configure tab to narrow which endpoints are in scope.">
-                                <div className="btn-content">
-                                  {isProbingReflection
-                                    ? <Spinner animation="border" size="sm" />
-                                    : 'Investigate'}
-                                </div>
-                              </Button>
-                            </Col>
-                            <Col xs={6} md={4} xxl>
-                              <Button variant="outline-danger" className="w-100"
-                                onClick={handleAddAttackVectorManually} disabled={!activeTarget}>
-                                Add Manually
-                              </Button>
-                            </Col>
-                            <Col xs={6} md={4} xxl>
-                              <Button variant="outline-danger" className="w-100"
-                                onClick={handleOpenUniqueAttackVectorsModal} disabled={!activeTarget}>
-                                Unique Attack Vectors
-                              </Button>
-                            </Col>
-                            <Col xs={6} md={4} xxl>
-                              {/* Not findings. The vectors the evidence says are worth testing
-                                  deeply, and which tool to point at each one. */}
-                              <Button variant="outline-danger" className="w-100"
-                                onClick={handleOpenPointersModal} disabled={!activeTarget}>
-                                Pointers
-                              </Button>
-                            </Col>
-                          </Row>
+                              {triageRunning && !(triageRunStatus && triageRunStatus.cancelling) && (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  className="af-btn-cancel-scan py-0 px-2"
+                                  style={{ fontSize: '0.75rem' }}
+                                  onClick={handleCancelTriageRun}
+                                >
+                                  Cancel
+                                </Button>
+                              )}
+                            </div>
+                          )}
+                          <div className="af-card-actions">
+                            <Button variant="secondary" size="sm" className="af-btn-secondary"
+                              onClick={handleConsolidateAttackVectors}
+                              disabled={!activeTarget || isConsolidatingAttackVectors}>
+                              <span className="btn-content">
+                                {isConsolidatingAttackVectors ? <Spinner animation="border" size="sm" /> : 'Consolidate'}
+                              </span>
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary"
+                              onClick={handleOpenAttackVectorConfigureModal}
+                              disabled={!activeTarget}>
+                              Configure
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary"
+                              onClick={handleAddAttackVectorManually} disabled={!activeTarget}>
+                              Add Manually
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary"
+                              onClick={handleOpenUniqueAttackVectorsModal} disabled={!activeTarget}>
+                              Unique Attack Vectors
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary"
+                              onClick={handleOpenPointersModal} disabled={!activeTarget}>
+                              Pointers
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-scan"
+                              onClick={handleProbeReflection}
+                              disabled={!activeTarget || isProbingReflection || isConsolidatingAttackVectors}
+                              title="Three passes. Passive reads the requests and responses the crawl already stored and records every input whose value comes back, sending nothing. Active sends one canary per input on the SAFE verbs only; POST, PUT, PATCH and DELETE are never sent, and a body input is answered from the stored exchange instead. The classifier pass then probes each input for the attack classes enabled on the Configure tab, and it does not send a mutating (state-changing) request unless you raise the mutating allowance on the Configure tab, which is zero by default. Use the Configure tab to narrow which endpoints are in scope.">
+                              <span className="btn-content">
+                                {isProbingReflection ? <Spinner animation="border" size="sm" /> : 'Investigate'}
+                              </span>
+                            </Button>
+                          </div>
                         </div>
                       </Card.Body>
                     </Card>
                   </Col>
                 </Row>
 
-                {/* Testing the vectors. Each section is one vulnerability class and the tools that
-                    find it; the cards come from data/attackTools.js so a tool is added by editing
-                    data rather than by copying a hundred lines of markup. */}
-                {ATTACK_TOOL_SECTIONS.map((section) => (
+                {ATTACK_TOOL_SECTIONS.map((section, sectionIdx) => (
                   <div key={section.key}>
-                    {/* No per-section settings button any more. The only one there was configured
-                        the SSRF webhook, and that webhook belongs to REcollapse alone now, so it is
-                        a tab on that tool's own Config modal where the operator is already looking. */}
                     <div className="d-flex align-items-center justify-content-between mt-4 mb-3">
-                      <h4 className="text-secondary fs-5 mb-0">{section.title}</h4>
+                      <h4 className="af-section-heading fs-5 mb-0">
+                        <span className="af-section-index">{String(11 + sectionIdx).padStart(2, '0')}</span>
+                        {section.title}
+                      </h4>
                     </div>
-                    {/* Keyed off the same section key the cards come from, so adding a section to
-                        attackTools.js and adding its lessons is all it takes. An unknown key
-                        renders nothing rather than breaking the page. */}
                     <HelpMeLearn section={`attackTools:${section.key}`} />
-                    <Row className="mb-4">
+                    <Row className="mb-4 g-3">
                       {section.tools.map((tool) => (
                         <Col md={section.tools.length >= 3 ? 4 : 6} key={tool.key}>
                           <AttackToolCard
@@ -11902,104 +11263,71 @@ function App() {
                   </div>
                 ))}
 
-                <h4 className="text-secondary mb-3 fs-5 mt-4">Threat Modeling</h4>
+                <h4 className="af-section-heading mb-3 fs-5 mt-4">
+                  <span className="af-section-index">{String(11 + ATTACK_TOOL_SECTIONS.length).padStart(2, '0')}</span>
+                  Threat Modeling
+                </h4>
                 <HelpMeLearn section="threatModeling" />
                 <Row className="mb-4">
                   <Col md={12}>
-                    <Card className="shadow-sm h-100 text-center" style={{ minHeight: '200px' }}>
+                    <Card className="h-100 text-center af-tool-card" style={{ minHeight: '200px' }}>
                       <Card.Body className="d-flex flex-column">
-                        <Card.Title className="text-danger mb-3">
-                          STRIDE Threat Model
-                        </Card.Title>
-                        <Card.Text className="text-white small fst-italic">
+                        <Card.Title className="fs-5 mb-2">STRIDE Threat Model</Card.Title>
+                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
                           Perform comprehensive threat modeling using the STRIDE methodology to identify security threats across six categories. The counts below reflect the threat-model details filled out for this target so far.
                         </Card.Text>
-                        {/* xs={2} md={5} rather than per-Col widths, because five equal columns do not
-                            divide into Bootstrap's twelve and md={2} would wrap the longer labels. */}
-                        <Row xs={2} md={5} className="g-3 justify-content-center mt-1 mb-2">
-                          <Col>
-                            <div className="fs-3 fw-bold text-danger">{threatModelCounts.questions}</div>
-                            <div className="text-white small pb-4">High-Level Questions</div>
-                          </Col>
-                          <Col>
-                            <div className="fs-3 fw-bold text-danger">{threatModelCounts.mechanisms}</div>
-                            <div className="text-white small pb-4">Mechanisms</div>
-                          </Col>
-                          <Col>
-                            <div className="fs-3 fw-bold text-danger">{threatModelCounts.notableObjects}</div>
-                            <div className="text-white small pb-4">Notable Objects</div>
-                          </Col>
-                          <Col>
-                            <div className="fs-3 fw-bold text-danger">{threatModelCounts.securityControls}</div>
-                            <div className="text-white small pb-4">Security Controls</div>
-                          </Col>
-                          {/* Derived from the results already loaded for the accordion below rather than
-                              counted by a separate request, so the two can never disagree and adding or
-                              deleting a threat in the modal moves this number on close. */}
-                          <Col>
-                            <div className="fs-3 fw-bold text-danger">{threatModelResultCount}</div>
-                            <div className="text-white small pb-4">Results</div>
-                          </Col>
-                        </Row>
                         <div className="mt-auto">
-                          <Row className="g-2">
-                            <Col>
-                              <Button
-                                variant="outline-danger"
-                                className="w-100"
-                                onClick={handleOpenApplicationQuestionsModal}
-                              >
-                                High-Level Questions
-                              </Button>
-                            </Col>
-                            <Col>
-                              <Button
-                                variant="outline-danger"
-                                className="w-100"
-                                onClick={handleOpenMechanismsModal}
-                              >
-                                Mechanisms
-                              </Button>
-                            </Col>
-                            <Col>
-                              <Button
-                                variant="outline-danger"
-                                className="w-100"
-                                onClick={handleOpenNotableObjectsModal}
-                              >
-                                Notable Objects
-                              </Button>
-                            </Col>
-                            <Col>
-                              <Button
-                                variant="outline-danger"
-                                className="w-100"
-                                onClick={handleOpenSecurityControlsModal}
-                              >
-                                Security Controls
-                              </Button>
-                            </Col>
-                            <Col>
-                              <Button
-                                variant="outline-danger"
-                                className="w-100"
-                                onClick={handleOpenThreatModelModal}
-                              >
-                                Threat Model
-                              </Button>
-                            </Col>
-                          </Row>
+                          <div className="af-metric-grid mb-3 card-metric">
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${threatModelCounts.questions > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(threatModelCounts.questions)}</div>
+                              <div className="af-metric-label card-metric-label">High-Level Questions</div>
+                            </div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${threatModelCounts.mechanisms > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(threatModelCounts.mechanisms)}</div>
+                              <div className="af-metric-label card-metric-label">Mechanisms</div>
+                            </div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${threatModelCounts.notableObjects > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(threatModelCounts.notableObjects)}</div>
+                              <div className="af-metric-label card-metric-label">Notable Objects</div>
+                            </div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${threatModelCounts.securityControls > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(threatModelCounts.securityControls)}</div>
+                              <div className="af-metric-label card-metric-label">Security Controls</div>
+                            </div>
+                            <div className="af-metric-cell">
+                              <div className={`af-metric-val ${threatModelResultCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(threatModelResultCount)}</div>
+                              <div className="af-metric-label card-metric-label">Results</div>
+                            </div>
+                          </div>
+                          <div className="af-card-actions">
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenApplicationQuestionsModal}>
+                              High-Level Questions
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenMechanismsModal}>
+                              Mechanisms
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenNotableObjectsModal}>
+                              Notable Objects
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenSecurityControlsModal}>
+                              Security Controls
+                            </Button>
+                            <Button variant="secondary" size="sm" className="af-btn-scan" onClick={handleOpenThreatModelModal}>
+                              Threat Model
+                            </Button>
+                          </div>
                         </div>
                       </Card.Body>
                     </Card>
                   </Col>
                 </Row>
 
-                {/* The toggle sits on the header row, across from the section label, so it reads as
-                    belonging to the whole section rather than to the first category card under it. */}
                 <div className="d-flex justify-content-between align-items-center mb-3 mt-4" style={{ gap: '0.75rem' }}>
                   <div className="d-flex align-items-baseline flex-wrap" style={{ gap: '0.5rem' }}>
-                    <h4 className="text-secondary fs-5 mb-0">Threat Model Results</h4>
+                    <h4 className="af-section-heading fs-5 mb-0">
+                      <span className="af-section-index">{String(12 + ATTACK_TOOL_SECTIONS.length).padStart(2, '0')}</span>
+                      Threat Model Results
+                    </h4>
                     {/* How much of the model has a flow behind it. Counted through visibleThreats,
                         the same helper every other read of these lists goes through, so a narrowed
                         filter moves this number with the per-category counts instead of contradicting
@@ -12637,20 +11965,20 @@ function App() {
                     </td>
                     <td className="text-center"><strong>{session.final_consolidated_subdomains || '0'}</strong></td>
                     <td className="text-center"><strong>{session.final_live_web_servers || '0'}</strong></td>
-                    <td className="text-center">{session.config?.amass ? <span className="text-success fw-bold">✓</span> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.sublist3r ? <span className="text-success fw-bold">✓</span> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.assetfinder ? <span className="text-success fw-bold">✓</span> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.gau ? <span className="text-success fw-bold">✓</span> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.ctl ? <span className="text-success fw-bold">✓</span> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.subfinder ? <span className="text-success fw-bold">✓</span> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.httpx_round1 ? <span className="text-success fw-bold">✓</span> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.shuffledns ? <span className="text-success fw-bold">✓</span> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.cewl ? <span className="text-success fw-bold">✓</span> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.httpx_round2 ? <span className="text-success fw-bold">✓</span> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.gospider ? <span className="text-success fw-bold">✓</span> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.subdomainizer ? <span className="text-success fw-bold">✓</span> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.httpx_round3 ? <span className="text-success fw-bold">✓</span> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{(session.config?.metadata || session.config?.nuclei_screenshot) ? <span className="text-success fw-bold">✓</span> : <span className="text-secondary">-</span>}</td>
+                    <td className="text-center">{session.config?.amass ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
+                    <td className="text-center">{session.config?.sublist3r ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
+                    <td className="text-center">{session.config?.assetfinder ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
+                    <td className="text-center">{session.config?.gau ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
+                    <td className="text-center">{session.config?.ctl ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
+                    <td className="text-center">{session.config?.subfinder ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
+                    <td className="text-center">{session.config?.httpx_round1 ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
+                    <td className="text-center">{session.config?.shuffledns ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
+                    <td className="text-center">{session.config?.cewl ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
+                    <td className="text-center">{session.config?.httpx_round2 ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
+                    <td className="text-center">{session.config?.gospider ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
+                    <td className="text-center">{session.config?.subdomainizer ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
+                    <td className="text-center">{session.config?.httpx_round3 ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
+                    <td className="text-center">{(session.config?.metadata || session.config?.nuclei_screenshot) ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
                   </tr>
                 ))
               )}
@@ -12658,11 +11986,6 @@ function App() {
           </Table>
         </Modal.Body>
       </Modal>
-      {showCTLCompanyHistoryModal && (<Suspense fallback={null}><CTLCompanyHistoryModal
-        showCTLCompanyHistoryModal={showCTLCompanyHistoryModal}
-        handleCloseCTLCompanyHistoryModal={handleCloseCTLCompanyHistoryModal}
-        ctlCompanyScans={ctlCompanyScans}
-      /></Suspense>)}
 
       {showMetabigorCompanyResultsModal && (<Suspense fallback={null}><MetabigorCompanyResultsModal
         showMetabigorCompanyResultsModal={showMetabigorCompanyResultsModal}
@@ -12816,12 +12139,6 @@ function App() {
         onDomainAdd={handleReverseWhoisDomainAdd}
         error={reverseWhoisError}
         onClearError={() => setReverseWhoisError('')}
-      /></Suspense>)}
-
-      {showSubfinderResultsModal && (<Suspense fallback={null}><SubfinderResultsModal
-        showSubfinderResultsModal={showSubfinderResultsModal}
-        handleCloseSubfinderResultsModal={handleCloseSubfinderResultsModal}
-        subfinderResults={mostRecentSubfinderScan}
       /></Suspense>)}
 
       {showAPIKeysConfigModal && (<Suspense fallback={null}><APIKeysConfigModal

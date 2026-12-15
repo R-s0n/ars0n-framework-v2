@@ -1,172 +1,205 @@
 import { useState, useMemo } from 'react';
-import { MdZoomOutMap, MdCloseFullscreen } from '../components/ui/icons';
-import { Modal, Button, Badge } from 'react-bootstrap';
+import { Button } from 'react-bootstrap';
 import VirtualizedList from '../components/VirtualizedList';
 import useTargetURLs from '../hooks/useTargetURLs';
+import { AppModal, FilterBar, HttpStatusCode, StatusPill, EmptyState } from '../components/ui';
+import { compareValues, formatCount, matchesQuery } from '../utils/formatters';
 
-// Add helper function to handle NullString values
 const getNullStringValue = (field) => {
   if (!field) return null;
   return field.String || null;
 };
 
-// G1.4: resolve a screenshot to a renderable src without shipping base64 inline. Prefers an
-// inline base64 blob if one is present (back-compat with the full payload), otherwise points at
-// the on-demand endpoint when the lean list flagged has_screenshot.
 const getScreenshotSrc = (item) => {
   if (item.screenshot) return `data:image/png;base64,${item.screenshot}`;
   if (item.has_screenshot && item.id) return `/api/api/target-urls/${item.id}/screenshot`;
   return null;
 };
 
+const SORT_OPTIONS = [
+  { value: 'status:asc', label: 'Sort: Status (Low-High)' },
+  { value: 'status:desc', label: 'Sort: Status (High-Low)' },
+  { value: 'url:asc', label: 'Sort: URL (A-Z)' },
+  { value: 'url:desc', label: 'Sort: URL (Z-A)' },
+];
+
 const ScreenshotResultsModal = ({
   showScreenshotResultsModal,
   handleCloseScreenshotResultsModal,
   activeTarget,
-  onPopulateBurp
+  onPopulateBurp,
 }) => {
   const [expandedIndex, setExpandedIndex] = useState(null);
   const [copySuccess, setCopySuccess] = useState(false);
+  const [query, setQuery] = useState('');
+  const [statusBucket, setStatusBucket] = useState('all');
+  const [sortBy, setSortBy] = useState('status:asc');
 
-  // G1.7: react-query loads the lean list (id/url/status/server/tech/title + has_screenshot);
-  // images are lazy-loaded per row. Keyed to the active target with cancel-on-switch + caching.
   const { data: rawTargetURLs = [] } = useTargetURLs(activeTarget?.id, {
     projection: 'lean',
     enabled: showScreenshotResultsModal,
   });
 
-  const targetURLs = useMemo(
-    () =>
-      [...rawTargetURLs].sort((a, b) => {
-        if (!a.status_code && !b.status_code) return 0;
-        if (!a.status_code) return 1;
-        if (!b.status_code) return -1;
-        return a.status_code - b.status_code;
-      }),
-    [rawTargetURLs]
-  );
+  const targetURLs = useMemo(() => {
+    const filtered = rawTargetURLs.filter((item) => {
+      if (statusBucket !== 'all') {
+        const code = Number(item.status_code || 0);
+        if (Math.floor(code / 100) !== Number(statusBucket)) return false;
+      }
+      if (query.trim()) {
+        const haystack = [
+          item.url,
+          getNullStringValue(item.title),
+          getNullStringValue(item.web_server),
+          ...(item.technologies || []).map((t) => getNullStringValue(t)),
+        ].filter(Boolean).join(' ');
+        if (!matchesQuery(haystack, query)) return false;
+      }
+      return true;
+    });
+
+    const [field, dir] = sortBy.split(':');
+    const mult = dir === 'desc' ? -1 : 1;
+    return [...filtered].sort((a, b) => {
+      if (field === 'url') return compareValues(a.url || '', b.url || '') * mult;
+      return compareValues(a.status_code || 9999, b.status_code || 9999) * mult;
+    });
+  }, [rawTargetURLs, query, statusBucket, sortBy]);
 
   const handleExpand = (index) => {
     setExpandedIndex(expandedIndex === index ? null : index);
   };
 
-  const getStatusCodeColor = (statusCode) => {
-    if (!statusCode) return { bg: 'secondary', text: 'white' };
-    if (statusCode >= 200 && statusCode < 300) return { bg: 'success', text: 'dark' };
-    if (statusCode >= 300 && statusCode < 400) return { bg: 'info', text: 'dark' };
-    if (statusCode === 401 || statusCode === 403) return { bg: 'danger', text: 'white' };
-    if (statusCode >= 400 && statusCode < 500) return { bg: 'warning', text: 'dark' };
-    if (statusCode >= 500) return { bg: 'danger', text: 'white' };
-    return { bg: 'secondary', text: 'white' };
-  };
-
-  const handleCopyAllUrls = () => {
-    const urls = targetURLs.map(item => item.url).filter(url => url).join('\n');
-    if (urls) {
+  const handleCopyFilteredUrls = () => {
+    const urls = targetURLs.map((item) => item.url).filter(Boolean).join('\n');
+    if (urls && navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(urls).then(() => {
         setCopySuccess(true);
-        setTimeout(() => setCopySuccess(false), 2000);
-      }).catch(err => {
+        setTimeout(() => setCopySuccess(false), 1800);
+      }).catch((err) => {
         console.error('Failed to copy URLs:', err);
       });
     }
   };
 
   const handlePopulateBurp = () => {
-    const urls = targetURLs.map(item => item.url).filter(url => url).join('\n');
+    const urls = targetURLs.map((item) => item.url).filter(Boolean).join('\n');
     if (urls && onPopulateBurp) {
       onPopulateBurp(urls);
       handleCloseScreenshotResultsModal();
     }
   };
 
+  const facets = [
+    {
+      key: 'status',
+      label: 'Filter by HTTP status class',
+      value: statusBucket,
+      onChange: setStatusBucket,
+      options: [
+        { value: 'all', label: 'All Statuses' },
+        { value: '2', label: '2xx Success' },
+        { value: '3', label: '3xx Redirect' },
+        { value: '4', label: '4xx Client Error' },
+        { value: '5', label: '5xx Server Error' },
+      ],
+    },
+  ];
+
   return (
-    <Modal data-bs-theme="dark" show={showScreenshotResultsModal} onHide={handleCloseScreenshotResultsModal} size="xl">
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">Screenshot Results</Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        {targetURLs.length > 0 && (
-          <div className="d-flex gap-2 mb-3">
-            <Button 
-              variant="outline-info" 
-              size="sm" 
-              onClick={handleCopyAllUrls}
-            >
-              {copySuccess ? 'Copied!' : 'Copy All URLs'}
-            </Button>
-            <Button 
-              variant="outline-danger" 
-              size="sm" 
+    <AppModal
+      show={showScreenshotResultsModal}
+      onHide={handleCloseScreenshotResultsModal}
+      title="Screenshot Results"
+      badge={<span className="af-tag af-num">{formatCount(rawTargetURLs.length)} URLs</span>}
+      size="xl"
+      showDefaultClose
+    >
+      <FilterBar
+        searchValue={query}
+        onSearchChange={setQuery}
+        searchPlaceholder="Filter hosts, titles, servers, or tech... (use -term to exclude)"
+        totalCount={rawTargetURLs.length}
+        filteredCount={targetURLs.length}
+        facets={facets}
+        sortOptions={SORT_OPTIONS}
+        sortValue={sortBy}
+        onSortChange={setSortBy}
+        hasActiveFilters={Boolean(query.trim() || statusBucket !== 'all')}
+        onClearFilters={() => {
+          setQuery('');
+          setStatusBucket('all');
+        }}
+        onCopy={handleCopyFilteredUrls}
+        copied={copySuccess}
+        extraActions={
+          onPopulateBurp && (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="af-btn-secondary"
               onClick={handlePopulateBurp}
-              disabled={!onPopulateBurp}
+              disabled={targetURLs.length === 0}
             >
-              Populate Burp with All URLs
+              Populate Burp
             </Button>
-          </div>
-        )}
+          )
+        }
+      />
+
+      {targetURLs.length === 0 ? (
+        <EmptyState
+          icon="bi-image"
+          title="No screenshots to display"
+          description={rawTargetURLs.length > 0 ? 'Adjust or clear your filters to see captured screenshots.' : 'Run MetaData Reconnaissance to capture live screenshots.'}
+        />
+      ) : (
         <VirtualizedList
           items={targetURLs}
-          height="65vh"
+          height="62vh"
           estimatedItemSize={240}
           itemKey={(item, index) => item.id || index}
           renderItem={(targetURL, index) => (
             <div className="screenshot-item pb-4">
               <div className="d-flex flex-column mb-2">
-                <div className="d-flex justify-content-between align-items-center">
-                  <h6 className="text-white mb-0 text-break flex-grow-1">
-                    <a 
-                      href={targetURL.url} 
-                      target="_blank" 
+                <div className="d-flex justify-content-between align-items-center gap-2">
+                  <h6 className="mb-0 text-break flex-grow-1 af-mono small">
+                    <a
+                      href={targetURL.url}
+                      target="_blank"
                       rel="noopener noreferrer"
-                      className="text-white text-decoration-none hover-underline"
-                      style={{ 
-                        ':hover': { 
-                          textDecoration: 'underline' 
-                        } 
-                      }}
+                      className="text-decoration-none"
+                      style={{ color: 'var(--af-text)' }}
                     >
                       {targetURL.url}
                     </a>
                   </h6>
                   <button
+                    type="button"
                     onClick={() => handleExpand(index)}
-                    className="btn btn-outline-danger btn-sm ms-2"
+                    className="btn btn-sm af-btn-secondary"
                     style={{ minWidth: '32px', height: '32px', padding: '4px' }}
+                    title={expandedIndex === index ? 'Collapse screenshot' : 'Expand screenshot'}
+                    aria-label={expandedIndex === index ? 'Collapse screenshot' : 'Expand screenshot'}
                   >
-                    {expandedIndex === index ? <MdCloseFullscreen size={20} /> : <MdZoomOutMap size={20} />}
+                    <i className={`bi ${expandedIndex === index ? 'bi-fullscreen-exit' : 'bi-arrows-fullscreen'}`} aria-hidden="true" />
                   </button>
                 </div>
                 <div className="d-flex flex-wrap gap-2 align-items-center mt-2">
-                  {targetURL.status_code && (
-                    <Badge 
-                      bg={getStatusCodeColor(targetURL.status_code).bg} 
-                      className={`fs-7 text-${getStatusCodeColor(targetURL.status_code).text}`}
-                    >
-                      Status: {targetURL.status_code}
-                    </Badge>
-                  )}
+                  {targetURL.status_code && <HttpStatusCode code={targetURL.status_code} />}
                   {getNullStringValue(targetURL.web_server) && (
-                    <Badge bg="secondary" className="fs-7">
-                      Server: {getNullStringValue(targetURL.web_server)}
-                    </Badge>
+                    <span className="af-tag af-mono">{getNullStringValue(targetURL.web_server)}</span>
                   )}
                   {targetURL.technologies && targetURL.technologies.map((tech, techIndex) => (
-                    <Badge key={techIndex} bg="info" className="fs-7 text-dark">
-                      {getNullStringValue(tech)}
-                    </Badge>
+                    <span key={techIndex} className="af-tag">{getNullStringValue(tech)}</span>
                   ))}
                   {getNullStringValue(targetURL.title) && (
-                    <span className="text-muted small">
+                    <span className="small" style={{ color: 'var(--af-text-secondary)' }}>
                       {getNullStringValue(targetURL.title)}
                     </span>
                   )}
-                  {targetURL.newly_discovered && (
-                    <Badge bg="success" className="fs-7 text-dark">New</Badge>
-                  )}
-                  {targetURL.no_longer_live && (
-                    <Badge bg="danger" className="fs-7">Offline</Badge>
-                  )}
+                  {targetURL.newly_discovered && <StatusPill label="New" tone="success" />}
+                  {targetURL.no_longer_live && <StatusPill label="Offline" tone="danger" />}
                 </div>
               </div>
               {getScreenshotSrc(targetURL) && (
@@ -174,9 +207,9 @@ const ScreenshotResultsModal = ({
                   style={{
                     height: expandedIndex === index ? '500px' : '150px',
                     overflow: 'hidden',
-                    border: '1px solid #333',
-                    borderRadius: '4px',
-                    transition: 'height 0.3s ease-in-out'
+                    border: '1px solid var(--af-border-hairline)',
+                    borderRadius: 'var(--af-radius-sm)',
+                    transition: 'height 0.25s ease-in-out',
                   }}
                 >
                   <img
@@ -187,8 +220,8 @@ const ScreenshotResultsModal = ({
                       width: '100%',
                       height: expandedIndex === index ? '500px' : '150px',
                       objectFit: 'contain',
-                      backgroundColor: '#1a1a1a',
-                      transition: 'height 0.3s ease-in-out'
+                      backgroundColor: 'var(--af-surface-sunken)',
+                      transition: 'height 0.25s ease-in-out',
                     }}
                   />
                 </div>
@@ -196,14 +229,9 @@ const ScreenshotResultsModal = ({
             </div>
           )}
         />
-      </Modal.Body>
-      <Modal.Footer>
-        <Button variant="outline-danger" onClick={handleCloseScreenshotResultsModal}>
-          Close
-        </Button>
-      </Modal.Footer>
-    </Modal>
+      )}
+    </AppModal>
   );
 };
 
-export default ScreenshotResultsModal; 
+export default ScreenshotResultsModal;
