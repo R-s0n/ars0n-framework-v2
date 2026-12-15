@@ -8,7 +8,7 @@ const consolidateCompanyDomains = async (activeTarget) => {
         const response = await fetch(
             `/api/consolidate-company-domains/${activeTarget.id}`,
             {
-                method: 'GET',
+                method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                 },

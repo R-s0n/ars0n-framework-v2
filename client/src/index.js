@@ -2,6 +2,8 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
+import { AuthProvider } from './contexts/AuthContext';
+import AuthGate from './components/AuthGate';
 import 'bootstrap/dist/css/bootstrap.css';
 import '@fontsource/quantico/400.css';
 import '@fontsource/quantico/400-italic.css';
@@ -35,7 +37,11 @@ root.render(
   <div>
     <React.StrictMode>
       <QueryClientProvider client={queryClient}>
-        <App />
+        <AuthProvider>
+          <AuthGate>
+            <App />
+          </AuthGate>
+        </AuthProvider>
       </QueryClientProvider>
     </React.StrictMode>
   </div>
