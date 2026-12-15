@@ -1,6 +1,7 @@
 const { z } = require('zod');
 const { apiPost, apiGet } = require('../api');
 const { query } = require('../db');
+const { getCurrentPrincipal, accessibleTargetSql } = require('../security');
 const { limitResults, limitFetched, clampLimit } = require('../utils/truncate');
 
 // === Run Wildcard Workflow ===
@@ -319,10 +320,15 @@ async function getAutoScanSessions(params) {
   try {
     // Actual auto_scan_sessions columns (there is no scan_type/current_phase/total_findings/error).
     const lim = clampLimit(params.max_results, 10);
-    const sql = `SELECT id, scope_target_id, status, started_at, ended_at, steps_run,
-      error_message, final_consolidated_subdomains, final_live_web_servers
-      FROM auto_scan_sessions ORDER BY started_at DESC LIMIT ${lim + 1}`;
-    const result = await query(sql, []);
+    const vis = accessibleTargetSql(getCurrentPrincipal(), 'st', 1);
+    const whereSql = vis.clause ? `WHERE ${vis.clause}` : '';
+    const sql = `SELECT a.id, a.scope_target_id, a.status, a.started_at, a.ended_at, a.steps_run,
+      a.error_message, a.final_consolidated_subdomains, a.final_live_web_servers
+      FROM auto_scan_sessions a
+      JOIN scope_targets st ON st.id = a.scope_target_id
+      ${whereSql}
+      ORDER BY a.started_at DESC LIMIT ${lim + 1}`;
+    const result = await query(sql, vis.params);
     return limitFetched(result.rows, lim);
   } catch {
     // Fallback to API

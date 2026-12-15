@@ -2071,11 +2071,43 @@ func getAutoScanSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func listAutoScanSessions(w http.ResponseWriter, r *http.Request) {
-	targetID := r.URL.Query().Get("target_id")
-	rows, err := dbPool.Query(context.Background(), `
-		SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, error_message, final_consolidated_subdomains, final_live_web_servers
-		FROM auto_scan_sessions WHERE scope_target_id = $1 ORDER BY started_at DESC
-	`, targetID)
+	ctx := r.Context()
+	u := utils.AuthUserFromContext(ctx)
+	targetID := strings.TrimSpace(r.URL.Query().Get("target_id"))
+
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	if targetID != "" {
+		if u != nil && !u.IsAdmin() {
+			allowed, _, _, aerr := utils.CanAccessScopeTarget(ctx, u, targetID, false)
+			if aerr != nil || !allowed {
+				utils.WriteError(w, http.StatusForbidden, "target_access_denied", "You do not have permission to access this scope target")
+				return
+			}
+		}
+		rows, err = dbPool.Query(ctx, `
+			SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, error_message, final_consolidated_subdomains, final_live_web_servers
+			FROM auto_scan_sessions WHERE scope_target_id = $1 ORDER BY started_at DESC
+		`, targetID)
+	} else if u != nil && !u.IsAdmin() {
+		rows, err = dbPool.Query(ctx, `
+			SELECT a.id, a.scope_target_id, a.config_snapshot, a.status, a.started_at, a.ended_at, a.steps_run, a.error_message, a.final_consolidated_subdomains, a.final_live_web_servers
+			FROM auto_scan_sessions a
+			JOIN scope_targets st ON st.id = a.scope_target_id
+			WHERE COALESCE(st.visibility, 'workspace') = 'workspace'
+			   OR st.created_by = $1::uuid
+			   OR EXISTS (SELECT 1 FROM scope_target_members m WHERE m.scope_target_id = st.id AND m.user_id = $1::uuid)
+			ORDER BY a.started_at DESC
+			LIMIT 100
+		`, u.ID)
+	} else {
+		rows, err = dbPool.Query(ctx, `
+			SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, error_message, final_consolidated_subdomains, final_live_web_servers
+			FROM auto_scan_sessions ORDER BY started_at DESC LIMIT 100
+		`)
+	}
 	if err != nil {
 		http.Error(w, "Failed to list sessions", http.StatusInternalServerError)
 		return
