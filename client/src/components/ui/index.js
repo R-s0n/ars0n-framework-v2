@@ -8,3 +8,8 @@ export { default as DataTable } from './DataTable';
 export { default as FilterBar } from './FilterBar';
 export { default as StatusPill } from './StatusPill';
 export { default as SeverityBadge, HttpStatusCode } from './SeverityBadge';
+export { default as Button } from './Button';
+export { default as InlineConfirm } from './InlineConfirm';
+export { default as Callout } from './Callout';
+export { default as SegmentedControl } from './SegmentedControl';
+export { default as Tabs } from './Tabs';
