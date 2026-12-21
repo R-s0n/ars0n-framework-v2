@@ -1,5 +1,6 @@
 import React from 'react';
-import { Alert, Spinner, Button } from 'react-bootstrap';
+import { Spinner } from 'react-bootstrap';
+import Callout from './Callout';
 
 export function LoadingState({ message = 'Loading...', className = 'py-4' }) {
   return (
@@ -38,22 +39,24 @@ export function EmptyState({
   );
 }
 
-export function ErrorBanner({ error, onRetry = null, onDismiss = null, className = 'mb-3' }) {
+export function ErrorBanner({
+  error,
+  onRetry = null,
+  details = null,
+  compact = false,
+  className = 'mb-3',
+}) {
   if (!error) return null;
   const text = typeof error === 'string' ? error : error.message || 'An error occurred';
   return (
-    <Alert variant="danger" dismissible={Boolean(onDismiss)} onClose={onDismiss} className={className}>
-      <div className="d-flex align-items-center justify-content-between gap-2">
-        <span>
-          <i className="bi bi-exclamation-triangle-fill me-2" aria-hidden="true" />
-          {text}
-        </span>
-        {onRetry && (
-          <Button variant="secondary" className="af-btn-secondary" size="sm" onClick={onRetry}>
-            Retry
-          </Button>
-        )}
-      </div>
-    </Alert>
+    <Callout
+      tone="danger"
+      compact={compact}
+      details={details}
+      action={onRetry ? { label: 'Retry', onClick: onRetry } : null}
+      className={className}
+    >
+      {text}
+    </Callout>
   );
 }
