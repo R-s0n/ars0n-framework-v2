@@ -1,190 +1,339 @@
 /* ============================================================================
- * Ars0n Framework v2 - Tactical Ars0n Design Tokens (app-skeleton Direction A)
+ * Ars0n Framework v2 - Design Tokens (app-skeleton Quiet console)
  *
- * Aligns Ars0n Framework v2 with the rs0n family surface ladder
- * (#202020 -> #272727 -> #303030 -> #363636), self-hosted Inter Variable +
- * JetBrains Mono Variable typography, tabular numerals, hairline borders,
- * surgical brand red, centered card metrics, evenly distributed card buttons,
- * and standardized modal/table/filter chrome.
+ * Canonical house token names match app-skeleton/client/src/tokens.css,
+ * extended with framework layout/elevation tokens and rs0n-io data-viz tokens.
+ * Legacy --af-* names remain as aliases until PR 6c removes unused ones.
  * ============================================================================ */
 
 :root,
 [data-bs-theme="dark"] {
   color-scheme: dark;
 
+  /* Surfaces and borders: depth comes from these steps and the hairline. */
+  --surface-canvas: #202020;
+  --surface-panel: #272727;
+  --surface-raised: #303030;
+  --surface-overlay: #363636;
+  --border-hairline: rgba(255, 255, 255, 0.08);
+  --border-subtle: #4a4a4a;
+  --border-control: #707070;
+
+  /* Text. --text-tertiary is the floor for small text. */
+  --text: #f2f2f2;
+  --text-secondary: #a6a6a6;
+  --text-tertiary: #949494;
+
+  /* The primary action: one per view. */
+  --primary-bg: #f2f2f2;
+  --primary-bg-hover: #ffffff;
+  --primary-fg: #202020;
+
+  /* The red family, from the logo. Red has exactly four jobs: identity,
+     current or selected (--red-tint), critical, and the final confirm of a
+     destructive action (--red, with --red-fg). Never routine buttons, links,
+     focus or information. */
+  --red: #cd0000;
+  --red-hover: #b80000;
+  --red-pressed: #a30000;
+  --red-fg: #ffffff;
+  --red-tint: #ff5c5c;
+
+  /* Focus: neutral, never red, so a focused field never looks invalid. */
+  --focus-ring: #f2f2f2;
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+
+  /* Links: neutral, underlined. */
+  --link: var(--text);
+  --link-hover: #ffffff;
+  --link-offset: 3px;
+
+  /* Messages: each tone has a background, text and icon colour, and always
+     an icon and a text label too, so colour is never the only signal. */
+  --danger-bg: #3b2020;
+  --danger-text: #ffb4b4;
+  --danger-icon: #ff5c5c;
+  --warning-bg: #382d17;
+  --warning-text: #f5d08a;
+  --warning-icon: #f0b54a;
+  --success-bg: #1b3326;
+  --success-text: #a6e3c2;
+  --success-icon: #5cc98f;
+  --info-bg: #1f2a38;
+  --info-text: #c4d8f5;
+  --info-icon: #8fb8f0;
+
+  /* Severity of tool results, always with a label. */
+  --severity-critical: #ff5c5c;
+  --severity-high: #ff9150;
+  --severity-medium: #f2c94c;
+  --severity-low: #6cb6ff;
+  --severity-info: #a6a6a6;
+
+  /* Type. Inter for the UI; JetBrains Mono only for technical values. */
+  --font-ui: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas,
+    'Liberation Mono', monospace;
+  --font-size-12: 0.75rem;
+  --font-size-13: 0.8125rem;
+  --font-size-14: 0.875rem;
+  --font-size-16: 1rem;
+  --font-size-20: 1.25rem;
+  --font-size-24: 1.5rem;
+  --font-size-28: 1.75rem;
+  --font-size-36: 2.25rem;
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --line-height-body: 1.5;
+  --line-height-heading: 1.2;
+  --tracking-heading: -0.01em;
+  --tracking-display: -0.02em;
+
+  /* Space: a 4 px base (4, 8, 12, 16, 24, 32, 48, 64), no one-off values. */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4rem;
+
+  /* Content widths */
+  --width-narrow: 34rem;
+  --width-medium: 45rem;
+
+  /* Shape */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+
+  /* Depth */
+  --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.4);
+  --backdrop: rgba(0, 0, 0, 0.6);
+
+  /* Motion */
+  --duration-fast: 150ms;
+  --duration-base: 200ms;
+  --ease-out: ease-out;
+  --transition-colors: color var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    text-decoration-color var(--duration-fast) var(--ease-out);
+
+  /* Toolbar height */
+  --toolbar-h: 60px;
+
+  /* Framework layout, elevation, and progress tokens */
+  --surface-sunken: #181818;
+  --border-overlay-control: #a6a6a6;
+  --target-bar-h: 56px;
+  --rail-w: 15rem;
+  --rail-w-collapsed: 64px;
+  --pane-max: 1600px;
+  --drawer-w: 420px;
+  --modal-sm: 34rem;
+  --modal-md: 45rem;
+  --modal-lg: 64rem;
+  --modal-xl: min(96rem, calc(100vw - 64px));
+  --progress-fill: var(--info-icon);
+  --progress-track: var(--surface-raised);
+  --z-targetbar: 1020;
+  --z-toolbar: 1030;
+  --z-menu: 1040;
+  --z-drawer: 1045;
+
+  /* Data visualization tokens (rs0n-io palette, colour-blind safe on #272727) */
+  --dv-offense: #d95926;
+  --dv-defense: #3987e5;
+  --dv-muted: #6b6b6b;
+  --dv-neutral: #8a8a8a;
+  --dv-grid: #343434;
+  --dv-track: #3a3a3a;
+  --dv-heat-1: #933a19;
+  --dv-heat-2: #b2461d;
+  --dv-heat-3: #d95926;
+  --dv-heat-4: #f08a5d;
+  --dv-on-heat-dark: #ffffff;
+  --dv-on-heat-light: #0b0b0b;
+}
+
+/* Native dialog ::backdrop inherits nothing on older browsers, so re-declare directly. */
+::backdrop {
+  --backdrop: rgba(0, 0, 0, 0.6);
+}
+
+:root,
+[data-bs-theme="dark"] {
   /* --------------------------------------------------------------------------
-   * 1. Surface Ladder (exact app-skeleton Direction A)
+   * 1. Legacy --af-* Surface Aliases
    * -------------------------------------------------------------------------- */
-  --af-surface-canvas: #202020;
-  --af-surface-panel: #272727;
-  --af-surface-raised: #303030;
-  --af-surface-overlay: #363636;
-  --af-surface-sunken: #181818;
+  --af-surface-canvas: var(--surface-canvas);
+  --af-surface-panel: var(--surface-panel);
+  --af-surface-raised: var(--surface-raised);
+  --af-surface-overlay: var(--surface-overlay);
+  --af-surface-sunken: var(--surface-sunken);
 
   /* Back-compat aliases for legacy --af-bg-* consumers */
-  --af-bg-canvas: var(--af-surface-sunken);
-  --af-bg-body: var(--af-surface-canvas);
-  --af-bg-surface: var(--af-surface-panel);
-  --af-bg-elevated: var(--af-surface-raised);
-  --af-bg-hover: var(--af-surface-overlay);
-  --af-bg-input: var(--af-surface-canvas);
+  --af-bg-canvas: var(--surface-canvas);
+  --af-bg-body: var(--surface-canvas);
+  --af-bg-surface: var(--surface-panel);
+  --af-bg-elevated: var(--surface-raised);
+  --af-bg-hover: var(--surface-overlay);
+  --af-bg-input: var(--surface-canvas);
 
   /* --------------------------------------------------------------------------
-   * 2. Borders (flat hairlines + WCAG AA overlay control border step-up)
+   * 2. Legacy --af-* Border Aliases
    * -------------------------------------------------------------------------- */
-  --af-border-hairline: rgba(255, 255, 255, 0.08);
-  --af-border-subtle: #4a4a4a;
-  --af-border-control: #707070;
-  --af-border-overlay-control: #a6a6a6;
+  --af-border-hairline: var(--border-hairline);
+  --af-border-subtle: var(--border-subtle);
+  --af-border-control: var(--border-control);
+  --af-border-overlay-control: var(--border-overlay-control);
   --af-border-default: rgba(255, 255, 255, 0.14);
-  --af-border-input: var(--af-border-control);
-  --af-backdrop: rgba(0, 0, 0, 0.62);
+  --af-border-input: var(--border-control);
+  --af-backdrop: var(--backdrop);
 
   /* --------------------------------------------------------------------------
-   * 3. Text Hierarchy
+   * 3. Legacy --af-* Text Hierarchy Aliases
    * -------------------------------------------------------------------------- */
-  --af-text: #f2f2f2;
-  --af-text-primary: #f2f2f2;
-  --af-text-secondary: #a6a6a6;
-  --af-text-tertiary: #949494;
-  --af-text-muted: #a6a6a6;
-  --af-text-subtle: #949494;
-  --af-text-dim: #6b6b6b;
+  --af-text: var(--text);
+  --af-text-primary: var(--text);
+  --af-text-secondary: var(--text-secondary);
+  --af-text-tertiary: var(--text-tertiary);
+  --af-text-muted: var(--text-secondary);
+  --af-text-subtle: var(--text-tertiary);
+  --af-text-dim: #6b6b6b; /* retired: deleted in PR 6c */
 
   /* --------------------------------------------------------------------------
-   * 4. Action Tiers (Tactical Ars0n / Attempt B)
+   * 4. Legacy --af-* Action Tiers & Semantic Aliases
    * -------------------------------------------------------------------------- */
-  /* Neutral high-contrast modal/form primary CTA */
-  --af-primary-bg: #f2f2f2;
-  --af-primary-bg-hover: #ffffff;
-  --af-primary-fg: #202020;
+  --af-primary-bg: var(--primary-bg);
+  --af-primary-bg-hover: var(--primary-bg-hover);
+  --af-primary-fg: var(--primary-fg);
 
-  /* Subtle crimson-tinted Scan CTA on workflow cards */
-  --af-scan-bg: #2a1f1f;
-  --af-scan-bg-hover: #3a2323;
-  --af-scan-fg: #ffb4b4;
-  --af-scan-border: rgba(255, 92, 92, 0.48);
+  --af-scan-bg: #2a1f1f; /* retired: deleted in PR 6c */
+  --af-scan-bg-hover: #3a2323; /* retired: deleted in PR 6c */
+  --af-scan-fg: #ffb4b4; /* retired: deleted in PR 6c */
+  --af-scan-border: rgba(255, 92, 92, 0.48); /* retired: deleted in PR 6c */
 
-  /* Toned-down crimson Cancel button for active running scans */
-  --af-cancel-bg: #3b2020;
-  --af-cancel-bg-hover: #4a2626;
-  --af-cancel-fg: #ffb4b4;
-  --af-cancel-border: rgba(255, 92, 92, 0.45);
+  --af-cancel-bg: #3b2020; /* retired: deleted in PR 6c */
+  --af-cancel-bg-hover: #4a2626; /* retired: deleted in PR 6c */
+  --af-cancel-fg: #ffb4b4; /* retired: deleted in PR 6c */
+  --af-cancel-border: rgba(255, 92, 92, 0.45); /* retired: deleted in PR 6c */
 
-  /* Final destructive delete confirm (ConfirmModal only) */
-  --af-danger-solid-bg: #9e1c1c;
-  --af-danger-solid-hover: #b52222;
-  --af-danger-solid-fg: #ffffff;
+  --af-danger-solid-bg: #9e1c1c; /* retired: deleted in PR 6c */
+  --af-danger-solid-hover: #b52222; /* retired: deleted in PR 6c */
+  --af-danger-solid-fg: #ffffff; /* retired: deleted in PR 6c */
 
-  /* Active Target Banner (Tactical Ars0n) */
-  --af-target-card-bg: #2a1f1f;
-  --af-target-card-border: rgba(255, 92, 92, 0.34);
-  --af-running-rail: #ff5c5c;
+  --af-target-card-bg: #2a1f1f; /* retired: deleted in PR 6c */
+  --af-target-card-border: rgba(255, 92, 92, 0.34); /* retired: deleted in PR 6c */
+  --af-running-rail: #ff5c5c; /* retired: deleted in PR 6c */
 
-  /* Surgical Brand Red & Semantic Tones */
-  --af-red: #cd0000;
-  --af-red-tint: #ff5c5c;
+  --af-red: var(--red);
+  --af-red-tint: var(--red-tint);
   --af-red-panel: #2a1f1f;
-  --af-accent: #ff5c5c;
-  --af-accent-strong: #cd0000;
+  --af-accent: var(--red-tint);
+  --af-accent-strong: var(--red);
   --af-accent-soft: #ffb4b4;
   --af-accent-ring: rgba(242, 242, 242, 0.25);
   --af-accent-subtle: rgba(255, 92, 92, 0.14);
   --af-accent-row-hover: rgba(255, 255, 255, 0.04);
 
-  --af-danger-bg: #3b2020;
-  --af-danger-text: #ffb4b4;
-  --af-danger-icon: #ff5c5c;
-  --af-warning-bg: #382d17;
-  --af-warning-text: #f5d08a;
-  --af-warning-icon: #f0b54a;
-  --af-success-bg: #1b3326;
-  --af-success-text: #a6e3c2;
-  --af-success-icon: #5cc98f;
-  --af-info-bg: #1f2a38;
-  --af-info-text: #c4d8f5;
-  --af-info-icon: #8fb8f0;
+  --af-danger-bg: var(--danger-bg);
+  --af-danger-text: var(--danger-text);
+  --af-danger-icon: var(--danger-icon);
+  --af-warning-bg: var(--warning-bg);
+  --af-warning-text: var(--warning-text);
+  --af-warning-icon: var(--warning-icon);
+  --af-success-bg: var(--success-bg);
+  --af-success-text: var(--success-text);
+  --af-success-icon: var(--success-icon);
+  --af-info-bg: var(--info-bg);
+  --af-info-text: var(--info-text);
+  --af-info-icon: var(--info-icon);
 
-  --af-success: #5cc98f;
-  --af-warning: #f0b54a;
-  --af-info: #8fb8f0;
+  --af-success: var(--success-icon);
+  --af-warning: var(--warning-icon);
+  --af-info: var(--info-icon);
 
-  /* Severity palette */
-  --af-sev-critical: #ff5c5c;
-  --af-sev-high: #ff9150;
-  --af-sev-medium: #f2c94c;
-  --af-sev-low: #6cb6ff;
-  --af-sev-info: #a6a6a6;
+  --af-sev-critical: var(--severity-critical);
+  --af-sev-high: var(--severity-high);
+  --af-sev-medium: var(--severity-medium);
+  --af-sev-low: var(--severity-low);
+  --af-sev-info: var(--severity-info);
 
   /* --------------------------------------------------------------------------
-   * 5. Typography, Radii, Shadows, Scrollbars
+   * 5. Legacy --af-* Typography, Radii, Shadows, Scrollbars
    * -------------------------------------------------------------------------- */
-  --af-font-ui: 'Inter Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --af-font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --af-text-xs: 0.75rem;
-  --af-text-sm: 0.85rem;
-  --af-text-base: 0.925rem;
-  --af-text-lg: 1.125rem;
+  --af-font-ui: var(--font-ui);
+  --af-font-mono: var(--font-mono);
+  --af-text-xs: var(--font-size-12);
+  --af-text-sm: 0.85rem; /* off the type scale: migrate consumers to --font-size-* */
+  --af-text-base: 0.925rem; /* off the type scale: migrate consumers to --font-size-* */
+  --af-text-lg: 1.125rem; /* off the type scale: migrate consumers to --font-size-* */
 
-  --af-radius-xs: 4px;
-  --af-radius-sm: 6px;
-  --af-radius-md: 8px;
-  --af-radius-lg: 12px;
-  --af-radius-pill: 999px;
-  --af-shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.42);
-  --af-focus-ring: #f2f2f2;
+  --af-radius-xs: var(--radius-sm);
+  --af-radius-sm: var(--radius-sm);
+  --af-radius-md: var(--radius-md);
+  --af-radius-lg: var(--radius-lg);
+  --af-radius-pill: var(--radius-pill);
+  --af-shadow-overlay: var(--shadow-overlay);
+  --af-focus-ring: var(--focus-ring);
 
   --af-scrollbar-thumb: #565656;
   --af-scrollbar-thumb-hover: #707070;
   --af-scrollbar-track: transparent;
 
   /* --------------------------------------------------------------------------
-   * 6. Bootstrap 5.3 Variable Bridge
+   * 6. Bootstrap 5.3 Variable Bridge (pointed at house tokens)
    * -------------------------------------------------------------------------- */
-  --bs-font-sans-serif: var(--af-font-ui);
-  --bs-font-monospace: var(--af-font-mono);
-  --bs-body-font-family: var(--af-font-ui);
+  --bs-font-sans-serif: var(--font-ui);
+  --bs-font-monospace: var(--font-mono);
+  --bs-body-font-family: var(--font-ui);
   --bs-body-font-size: 0.9rem;
-  --bs-body-line-height: 1.5;
-  --bs-body-bg: var(--af-surface-canvas);
+  --bs-body-line-height: var(--line-height-body);
+  --bs-body-bg: var(--surface-canvas);
   --bs-body-bg-rgb: 32, 32, 32;
-  --bs-body-color: var(--af-text);
+  --bs-body-color: var(--text);
   --bs-body-color-rgb: 242, 242, 242;
-  --bs-emphasis-color: #ffffff;
-  --bs-secondary-color: var(--af-text-secondary);
+  --bs-emphasis-color: var(--link-hover);
+  --bs-secondary-color: var(--text-secondary);
   --bs-secondary-color-rgb: 166, 166, 166;
-  --bs-tertiary-color: var(--af-text-tertiary);
-  --bs-secondary-bg: var(--af-surface-panel);
+  --bs-tertiary-color: var(--text-tertiary);
+  --bs-secondary-bg: var(--surface-panel);
   --bs-secondary-bg-rgb: 39, 39, 39;
-  --bs-tertiary-bg: var(--af-surface-raised);
+  --bs-tertiary-bg: var(--surface-raised);
   --bs-tertiary-bg-rgb: 48, 48, 48;
-  --bs-dark: #272727;
+  --bs-dark: var(--surface-panel);
   --bs-dark-rgb: 39, 39, 39;
-  --bs-danger: #ff5c5c;
+  --bs-danger: var(--danger-icon);
   --bs-danger-rgb: 255, 92, 92;
-  --bs-success: #5cc98f;
-  --bs-warning: #f0b54a;
-  --bs-info: #8fb8f0;
-  --bs-border-color: var(--af-border-hairline);
-  --bs-border-color-translucent: var(--af-border-hairline);
-  --bs-border-radius: var(--af-radius-md);
-  --bs-border-radius-sm: var(--af-radius-sm);
-  --bs-border-radius-lg: var(--af-radius-lg);
-  --bs-card-bg: var(--af-surface-panel);
-  --bs-card-border-color: var(--af-border-hairline);
-  --bs-modal-bg: var(--af-surface-panel);
-  --bs-modal-border-color: var(--af-border-subtle);
-  --bs-modal-header-border-color: var(--af-border-hairline);
-  --bs-modal-footer-border-color: var(--af-border-hairline);
+  --bs-success: var(--success-icon);
+  --bs-warning: var(--warning-icon);
+  --bs-info: var(--info-icon);
+  --bs-border-color: var(--border-hairline);
+  --bs-border-color-translucent: var(--border-hairline);
+  --bs-border-radius: var(--radius-md);
+  --bs-border-radius-sm: var(--radius-sm);
+  --bs-border-radius-lg: var(--radius-lg);
+  --bs-card-bg: var(--surface-panel);
+  --bs-card-border-color: var(--border-hairline);
+  --bs-modal-bg: var(--surface-panel);
+  --bs-modal-border-color: var(--border-subtle);
+  --bs-modal-header-border-color: var(--border-hairline);
+  --bs-modal-footer-border-color: var(--border-hairline);
   --bs-table-bg: transparent;
-  --bs-table-color: var(--af-text);
-  --bs-table-border-color: var(--af-border-hairline);
+  --bs-table-color: var(--text);
+  --bs-table-border-color: var(--border-hairline);
   --bs-table-hover-bg: rgba(255, 255, 255, 0.04);
   --bs-table-striped-bg: rgba(255, 255, 255, 0.02);
-  --bs-link-color: #8fb8f0;
-  --bs-link-hover-color: #c4d8f5;
+  --bs-link-color: var(--info-icon);
+  --bs-link-hover-color: var(--info-text);
 
-  accent-color: var(--af-red-tint);
+  accent-color: var(--red-tint);
   scrollbar-color: var(--af-scrollbar-thumb) var(--af-scrollbar-track);
 }
 
@@ -1420,7 +1569,534 @@ html,
 @media (prefers-reduced-motion: reduce) {
   .flashing-text,
   .af-toast-card,
-  .af-attack-surface-table tbody tr.new-item {
+  .af-attack-surface-table tbody tr.new-item,
+  .af-btn-spin {
     animation: none;
+  }
+
+  .af-ui-btn:active {
+    transform: none;
+  }
+}
+
+/* ============================================================================
+ * PR 0a Base Primitives (Button, Callout, InlineConfirm, SegmentedControl, Tabs)
+ * Built strictly on house tokens with zero raw colour literals.
+ * ============================================================================ */
+
+@keyframes afBtnSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.af-ui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  font-family: var(--font-ui);
+  font-size: var(--font-size-14);
+  font-weight: var(--font-weight-medium);
+  line-height: 1.2;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  transition: var(--transition-colors), transform var(--duration-fast) var(--ease-out);
+}
+
+.af-ui-btn:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.af-ui-btn:active:not(:disabled):not([aria-busy="true"]) {
+  transform: translateY(1px);
+}
+
+.af-ui-btn--lg {
+  min-height: 44px;
+}
+
+.af-ui-btn--md {
+  min-height: 40px;
+}
+
+.af-ui-btn--sm {
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-13);
+}
+
+.af-ui-btn--primary {
+  background-color: var(--primary-bg);
+  color: var(--primary-fg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.af-ui-btn--primary:hover:not(:disabled):not([aria-busy="true"]) {
+  background-color: var(--primary-bg-hover);
+  color: var(--primary-fg);
+}
+
+.af-ui-btn--secondary {
+  background-color: var(--surface-raised);
+  border-color: var(--border-control);
+  color: var(--text);
+}
+
+.af-ui-btn--secondary:hover:not(:disabled):not([aria-busy="true"]) {
+  background-color: var(--surface-overlay);
+  border-color: var(--text-secondary);
+  color: var(--text);
+}
+
+.af-ui-btn--ghost {
+  background-color: transparent;
+  color: var(--text-secondary);
+}
+
+.af-ui-btn--ghost:hover:not(:disabled):not([aria-busy="true"]) {
+  background-color: var(--surface-raised);
+  color: var(--text);
+}
+
+.af-ui-btn--link {
+  background-color: transparent;
+  border-color: transparent;
+  padding: 0 var(--space-1);
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: var(--link-offset);
+}
+
+.af-ui-btn--link:hover:not(:disabled):not([aria-busy="true"]) {
+  color: var(--link-hover);
+}
+
+.af-ui-btn--danger {
+  background-color: var(--red);
+  color: var(--red-fg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.af-ui-btn--danger:hover:not(:disabled):not([aria-busy="true"]) {
+  background-color: var(--red-hover);
+  color: var(--red-fg);
+}
+
+.af-ui-btn--danger:active:not(:disabled):not([aria-busy="true"]) {
+  background-color: var(--red-pressed);
+}
+
+.af-ui-btn--icon {
+  width: 40px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  background-color: var(--surface-raised);
+  border-color: var(--border-control);
+  color: var(--text);
+}
+
+.af-ui-btn--icon.af-ui-btn--lg {
+  width: 44px;
+}
+
+.af-ui-btn--icon.af-ui-btn--sm {
+  width: 32px;
+}
+
+.af-ui-btn--icon:hover:not(:disabled):not([aria-busy="true"]) {
+  background-color: var(--surface-overlay);
+  border-color: var(--text-secondary);
+  color: var(--text);
+}
+
+.af-ui-btn:disabled {
+  background-color: var(--surface-raised);
+  border-color: var(--border-subtle);
+  color: var(--text-tertiary);
+  cursor: not-allowed;
+}
+
+.af-ui-btn--link:disabled,
+.af-ui-btn--ghost:disabled {
+  background-color: transparent;
+  border-color: transparent;
+}
+
+.af-ui-btn[aria-busy="true"] {
+  cursor: progress;
+}
+
+.af-ui-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  font-size: var(--font-size-16);
+  line-height: 1;
+  flex: none;
+}
+
+.af-swap {
+  display: inline-grid;
+}
+
+.af-swap > span {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+.af-swap > span[aria-hidden="true"] {
+  visibility: hidden;
+}
+
+.af-btn-spin {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  animation: afBtnSpin 0.8s linear infinite;
+}
+
+/* Callout */
+.af-callout {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  font-family: var(--font-ui);
+  font-size: var(--font-size-14);
+  line-height: var(--line-height-body);
+}
+
+.af-callout.is-compact {
+  font-size: var(--font-size-13);
+  padding: var(--space-2) var(--space-3);
+}
+
+.af-callout--danger {
+  background-color: var(--danger-bg);
+  color: var(--danger-text);
+}
+
+.af-callout--danger .af-callout-icon {
+  color: var(--danger-icon);
+}
+
+.af-callout--warning {
+  background-color: var(--warning-bg);
+  color: var(--warning-text);
+}
+
+.af-callout--warning .af-callout-icon {
+  color: var(--warning-icon);
+}
+
+.af-callout--success {
+  background-color: var(--success-bg);
+  color: var(--success-text);
+}
+
+.af-callout--success .af-callout-icon {
+  color: var(--success-icon);
+}
+
+.af-callout--info {
+  background-color: var(--info-bg);
+  color: var(--info-text);
+}
+
+.af-callout--info .af-callout-icon {
+  color: var(--info-icon);
+}
+
+.af-callout-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.af-callout-icon {
+  flex: none;
+  font-size: var(--font-size-16);
+  line-height: 1.4;
+}
+
+.af-callout-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.af-callout-title {
+  font-weight: var(--font-weight-semibold);
+}
+
+.af-callout-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+
+.af-callout-dismiss {
+  flex: none;
+  margin-left: auto;
+  min-height: 28px;
+  min-width: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: currentColor;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.af-callout-dismiss:hover {
+  background-color: var(--surface-raised);
+}
+
+.af-callout-dismiss:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.af-well {
+  background-color: var(--surface-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-13);
+  line-height: 1.6;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+
+/* InlineConfirm */
+.af-inline-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-subtle);
+}
+
+.af-inline-confirm--danger {
+  border-color: var(--danger-icon);
+}
+
+.af-inline-confirm--primary {
+  border-color: var(--border-subtle);
+}
+
+.af-inline-confirm-title {
+  margin: 0;
+  font-size: var(--font-size-16);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-heading);
+  color: var(--text);
+}
+
+.af-inline-confirm-title:focus {
+  outline: none;
+}
+
+.af-inline-confirm-title:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+  border-radius: var(--radius-sm);
+}
+
+.af-inline-confirm-body {
+  margin: 0;
+  font-size: var(--font-size-14);
+  line-height: var(--line-height-body);
+  color: var(--text-secondary);
+}
+
+.af-inline-confirm-facts {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  font-size: var(--font-size-13);
+  margin: 0;
+}
+
+.af-inline-confirm-facts dt {
+  color: var(--text-secondary);
+  font-weight: var(--font-weight-medium);
+}
+
+.af-inline-confirm-facts dd {
+  margin: 0;
+  color: var(--text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.af-inline-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* SegmentedControl */
+.af-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background-color: var(--surface-canvas);
+  border: 1px solid var(--border-subtle);
+}
+
+.af-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-13);
+  font-weight: var(--font-weight-medium);
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: var(--transition-colors);
+}
+
+.af-seg-btn:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.af-seg-btn[aria-checked="true"] {
+  background-color: var(--surface-raised);
+  color: var(--text);
+}
+
+.af-seg-btn:disabled {
+  color: var(--text-tertiary);
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.af-seg-btn:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.af-seg-count {
+  font-size: var(--font-size-13);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tabs */
+.af-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--border-hairline);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.af-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.af-tab {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: 0 var(--space-3);
+  background-color: transparent;
+  border: 0;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-14);
+  font-weight: var(--font-weight-medium);
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: var(--transition-colors);
+}
+
+.af-tab:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.af-tab[aria-selected="true"] {
+  color: var(--text);
+}
+
+.af-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: var(--space-3);
+  right: var(--space-3);
+  bottom: 0;
+  border-bottom: 2px solid var(--red-tint);
+  border-radius: var(--radius-pill);
+}
+
+.af-tab:disabled {
+  color: var(--text-tertiary);
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.af-tab:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
+.af-tab-count {
+  font-size: var(--font-size-13);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (forced-colors: active) {
+  .af-callout {
+    border-color: CanvasText;
+  }
+
+  .af-seg-btn[aria-checked="true"] {
+    outline: 2px solid Highlight;
+  }
+
+  .af-tab[aria-selected="true"]::after {
+    border-bottom-color: Highlight;
   }
 }
