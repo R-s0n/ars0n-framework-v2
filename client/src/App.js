@@ -165,7 +165,6 @@ import { normalizeTriageStatus, triageCardLine } from './utils/triageCardHelpers
 import { summariseSessionTtl } from './utils/sessionCardHelpers';
 const lazyNamed = (loader, exportName) => lazy(() => loader().then((m) => ({ default: m[exportName] })));
 const AddScopeTargetModal = lazy(() => import('./modals/addScopeTargetModal.js'));
-const SelectActiveScopeTargetModal = lazy(() => import('./modals/selectActiveScopeTargetModal.js'));
 const DNSRecordsModal = lazyNamed(() => import('./modals/amassModals.js'), 'DNSRecordsModal');
 const SubdomainsModal = lazyNamed(() => import('./modals/amassModals.js'), 'SubdomainsModal');
 const CloudDomainsModal = lazyNamed(() => import('./modals/amassModals.js'), 'CloudDomainsModal');
@@ -597,8 +596,8 @@ function App() {
   const [rawResults, setRawResults] = useState([]);
   const [dnsRecords, setDnsRecords] = useState([]);
   const [showModal, setShowModal] = useState(false);
-  const [showActiveModal, setShowActiveModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
+  const [exportInitialSelectedIds, setExportInitialSelectedIds] = useState(null);
   const [showImportModal, setShowImportModal] = useState(false);
   const [showConfigUploadModal, setShowConfigUploadModal] = useState(false);
   const [configUploadFileType, setConfigUploadFileType] = useState('burp');
@@ -1432,6 +1431,7 @@ function App() {
   };
   const handleCloseExportModal = () => {
     setShowExportModal(false);
+    setExportInitialSelectedIds(null);
   };
   const handleCloseSecurityTrailsCompanyResultsModal = () => setShowSecurityTrailsCompanyResultsModal(false);
   const handleOpenSecurityTrailsCompanyResultsModal = () => setShowSecurityTrailsCompanyResultsModal(true);
@@ -2283,14 +2283,6 @@ function App() {
     setErrorMessage('');
   };
 
-  const handleActiveModalClose = () => {
-    setShowActiveModal(false);
-  };
-
-  const handleActiveModalOpen = () => {
-    setShowActiveModal(true);
-  };
-
   const handleOpen = () => {
     setSelections({ type: '', inputText: '' });
     setShowModal(true);
@@ -2340,7 +2332,7 @@ function App() {
 
   const handleDelete = async (targetId = null) => {
     const idToDelete = targetId || activeTarget?.id;
-    if (!idToDelete) return;
+    if (!idToDelete) return { ok: false, error: 'No scope target selected.' };
 
     try {
       const response = await fetch(`/api/scopetarget/delete/${idToDelete}`, {
@@ -2348,25 +2340,30 @@ function App() {
       });
 
       if (!response.ok) {
-        throw new Error('Failed to delete scope target');
+        let errMsg = `HTTP ${response.status}`;
+        try {
+          const errBody = await response.json();
+          errMsg = errBody?.message || errBody?.error || errMsg;
+        } catch {
+          // keep status message
+        }
+        return { ok: false, error: errMsg };
       }
 
       setScopeTargets((prev) => {
         const updatedTargets = prev.filter((target) => target.id !== idToDelete);
-        
+
         if (activeTarget?.id === idToDelete) {
           const newActiveTarget = updatedTargets.length > 0 ? updatedTargets[0] : null;
           setActiveTarget(newActiveTarget);
-          if (!newActiveTarget && showActiveModal) {
-            setShowActiveModal(false);
-            setShowModal(true);
-          }
         }
-        
+
         return updatedTargets;
       });
+      return { ok: true };
     } catch (error) {
       console.error('Error deleting scope target:', error);
+      return { ok: false, error: error?.message || 'Failed to delete scope target.' };
     }
   };
 
@@ -4372,7 +4369,8 @@ function App() {
     navigate('#/tools');
   };
 
-  const handleOpenExportModal = () => {
+  const handleOpenExportModal = (initialIds = null) => {
+    setExportInitialSelectedIds(Array.isArray(initialIds) ? initialIds : null);
     setShowExportModal(true);
   };
 
@@ -4552,7 +4550,9 @@ function App() {
     if (!targetsLoaded || targetsLoadError) return;
     if (route.view === 'targets') {
       document.title = 'Scope targets \u00b7 Ars0n Framework';
-      replace(lastWorkspaceHash.current || '#/');
+      if (typeof window.scrollTo === 'function') {
+        window.scrollTo(0, 0);
+      }
       return;
     }
     if (scopeTargets.length === 0) {
@@ -8229,7 +8229,6 @@ function App() {
     getWildcardNucleiSelectedTemplatesCount,
     getWildcardNucleiTotalFindings,
     googleDorkingDomains,
-    handleActiveModalOpen,
     handleAddAttackVectorManually,
     handleAttackToolAction,
     handleCancelEndpointScan,
@@ -8241,6 +8240,7 @@ function App() {
     handleConsolidateCompanyDomains,
     handleConsolidateEndpoints,
     handleConsolidateNetworkRanges,
+    handleDelete,
     handleDiscoverLiveIPs,
     handleInvestigateEndpoints,
     handleInvestigateFQDNs,
@@ -8506,6 +8506,7 @@ function App() {
     selectTarget,
     sessionTokenCounts,
     sessionTtl,
+    setAccessModalTarget,
     setCompanyConfigTool,
     setCrawlerConfigTool,
     setEndpointWorkflowError,
@@ -8636,16 +8637,6 @@ function App() {
         errorMessage={errorMessage}
       /></Suspense>)}
 
-      {showActiveModal && (<Suspense fallback={null}><SelectActiveScopeTargetModal
-        showActiveModal={showActiveModal}
-        handleActiveModalClose={handleActiveModalClose}
-        scopeTargets={scopeTargets}
-        activeTarget={activeTarget}
-        handleActiveSelect={selectTarget}
-        handleDelete={handleDelete}
-        onManageAccess={(target) => setAccessModalTarget(target)}
-      /></Suspense>)}
-
       {showAccountSecurityModal && (<Suspense fallback={null}><AccountSecurityModal
         show={showAccountSecurityModal}
         handleClose={() => setShowAccountSecurityModal(false)}
@@ -8699,6 +8690,7 @@ function App() {
         <ExportModal
           show={showExportModal}
           handleClose={handleCloseExportModal}
+          initialSelectedIds={exportInitialSelectedIds}
         />
       </Suspense>
 

@@ -4,6 +4,7 @@ import { workflowForTargetType } from '../data/targetTypes';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 import { getWorkflow } from '../workspace/sections';
 import EmptyWorkspace from '../workspace/EmptyWorkspace';
+import TargetsPage from '../workspace/TargetsPage';
 import AddTargetMethodChooser from '../workspace/AddTargetMethodChooser';
 import Toolbar from './Toolbar';
 import TargetBar from './TargetBar';
@@ -34,7 +35,6 @@ export default function AppShell({
     isWildfireRunning,
     fetchScopeTargets,
     handleOpen,
-    handleActiveModalOpen,
     handleOpenSettingsModal,
     handleOpenImportModal,
     handleOpenExportModal,
@@ -68,7 +68,7 @@ export default function AppShell({
   } else if (isError) {
     paneContent = (
       <ErrorBanner
-        message="Couldn't load scope targets."
+        error="Couldn't load scope targets."
         onRetry={fetchScopeTargets}
       />
     );
@@ -79,9 +79,19 @@ export default function AppShell({
         onOpenMethodChooser={(intent) => setMethodChooserIntent(intent)}
       />
     );
+  } else if (route?.view === 'targets') {
+    paneContent = <TargetsPage />;
   } else {
     paneContent = children;
   }
+
+  const handleToggleTargetsView = () => {
+    if (route?.view === 'targets') {
+      navigate?.(lastWorkspaceHash?.current || brandHref);
+    } else {
+      navigate?.('#/targets');
+    }
+  };
 
   return (
     <div className="af-shell" data-bs-theme="dark">
@@ -109,7 +119,7 @@ export default function AppShell({
         view={route?.view || 'workspace'}
         autoScan={autoScan}
         isWildfireRunning={isWildfireRunning}
-        onSwitchTarget={handleActiveModalOpen}
+        onSwitchTarget={handleToggleTargetsView}
         onAddTarget={handleOpen}
         showAutoScanHistoryAndConfigure={false}
       />

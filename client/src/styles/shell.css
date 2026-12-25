@@ -1991,6 +1991,172 @@ button.af-kpi:focus-visible {
   margin-left: auto;
 }
 
+/* --- TargetsPage (BUILD-SPEC 1.12) --- */
+.af-targets-fbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.af-targets-type-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.af-targets-type-select {
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-control);
+  background: var(--surface-panel);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-14);
+}
+
+.af-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-13);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: var(--transition-colors);
+}
+
+.af-chip:hover {
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.af-chip[aria-pressed='true'] {
+  background: var(--surface-raised);
+  border-color: var(--text-secondary);
+  color: var(--text);
+}
+
+.af-chip:focus-visible,
+.af-targets-search-input:focus-visible,
+.af-targets-type-select:focus-visible,
+.af-sort-btn:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.af-chip-n {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+
+.af-chip[aria-pressed='true'] .af-chip-n {
+  color: var(--text-secondary);
+}
+
+.af-targets-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 220px;
+  max-width: 340px;
+}
+
+.af-targets-search-ico {
+  position: absolute;
+  left: 10px;
+  font-size: var(--font-size-14);
+  color: var(--text-tertiary);
+  pointer-events: none;
+}
+
+.af-targets-search-input {
+  width: 100%;
+  min-height: 36px;
+  padding: 0 var(--space-3) 0 32px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-control);
+  background: var(--surface-panel);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-13);
+}
+
+.af-targets-search-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.af-targets-count {
+  margin-left: auto;
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.af-targets-count strong {
+  color: var(--text);
+}
+
+.af-targets-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  font-size: var(--font-size-14);
+}
+
+.af-targets-bulk-clear {
+  margin-left: auto;
+}
+
+.af-targets-name-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.af-targets-name {
+  font-size: var(--font-size-13);
+  color: var(--text);
+}
+
+.af-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.af-targets-row-menu {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
+}
+
+.af-targets-table.is-switch-disabled tbody tr {
+  cursor: not-allowed;
+}
+
 /* --- Responsive rules (1.4.3) --- */
 @media (max-width: 1279px) and (min-width: 960px) {
   .af-work:not(.af-work--single) {
