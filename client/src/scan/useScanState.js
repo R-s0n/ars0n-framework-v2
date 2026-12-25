@@ -3,9 +3,25 @@ import { useScanStoreContext } from './ScanStateProvider';
 import { useNow } from './useNow';
 import { CANCEL_ROUTES, shouldConfirmCancel, buildCancelConfirm } from './cancelRoutes';
 import { WORKFLOW_CARDS } from '../data/workflowCards';
+import { TOOL_NAMES } from '../data/toolNames';
+import { explainScanError } from './scanErrors';
+import { formatRelativeTime } from '../utils/formatters';
 import { showToast } from '../components/ui/ToastProvider';
 
 const noopSubscribe = () => () => {};
+
+// Tools that have more than one placement in a single workflow pass `placement` on POST (2.11.6).
+const MULTI_PLACEMENT_TOOLS = new Set();
+{
+  const countsByWorkflow = new Map();
+  for (const p of WORKFLOW_CARDS) {
+    if (!p?.tool) continue;
+    const k = `${p.workflow}:${p.tool}`;
+    const c = (countsByWorkflow.get(k) || 0) + 1;
+    countsByWorkflow.set(k, c);
+    if (c > 1) MULTI_PLACEMENT_TOOLS.add(p.tool);
+  }
+}
 
 function useStoreVersion(store) {
   return useSyncExternalStore(
@@ -171,16 +187,108 @@ export function useScanActivity() {
 }
 
 /**
- * Scan cancel controller for cards and Activity drawer rows (BUILD-SPEC 2.11.7).
- * `start()` is added in Area 2a.
+ * Scan start & cancel controller for cards and Activity drawer rows (BUILD-SPEC 2.11.6, 2.11.7).
  */
-export function useScanActions(toolKey) {
+export function useScanActions(toolKey, options = {}) {
+  const { sectionKey = null, isTurnedOff = null } = options || {};
   const store = useScanStoreContext();
   const scan = useScanState(toolKey);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmConfig, setConfirmConfig] = useState(null);
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState(null);
+  const [acknowledgePrompt, setAcknowledgePrompt] = useState(null);
+  const pendingAckRef = useRef(null);
+
+  const start = useCallback(
+    async (handler, ...args) => {
+      if (typeof handler !== 'function') return { ok: false };
+      const current = store && toolKey ? store.get(toolKey) : null;
+      if (current?.isBusy) return { ok: false, skipped: 'busy' };
+      if (typeof isTurnedOff === 'function' && toolKey && isTurnedOff(toolKey)) {
+        return { ok: false, skipped: 'turned_off' };
+      }
+
+      if (store && toolKey) {
+        store.setStartError(toolKey, null);
+        store.setOverride(toolKey, { status: 'running', starting: true, phase: 'Starting\u2026' }, 15000);
+      }
+
+      const placement =
+        toolKey && MULTI_PLACEMENT_TOOLS.has(toolKey) && sectionKey
+          ? sectionKey
+          : undefined;
+      const callOpts = placement ? { placement } : undefined;
+
+      try {
+        const result = callOpts ? await handler(...args, callOpts) : await handler(...args);
+        return { ok: true, result };
+      } catch (err) {
+        const status = err?.status;
+        const body = err?.body || null;
+        if (store && toolKey) {
+          store.clearOverride(toolKey);
+        }
+
+        if (status === 409) {
+          if (body?.acknowledgeable) {
+            const promptInfo = {
+              title: 'Run a large fuzz run?',
+              reason: body.reason || body.message || err.message || 'This fuzz run has a large request estimate.',
+              estimate: body.estimate || null,
+            };
+            pendingAckRef.current = { handler, args, callOpts };
+            setAcknowledgePrompt(promptInfo);
+            return { ok: false, needsAcknowledge: promptInfo };
+          }
+
+          if (typeof current?.refresh === 'function') {
+            try {
+              await current.refresh();
+            } catch {
+              // Ignore refresh errors during 409 adopt.
+            }
+          }
+          const startedAt = body?.started_at || current?.startedAt || null;
+          const rel = startedAt ? formatRelativeTime(startedAt) : null;
+          showToast({
+            variant: 'info',
+            title: 'Already running',
+            message: rel && rel !== '-' ? `Showing the current run, started ${rel}.` : 'Showing the current run.',
+          });
+          return { ok: false, adopted: true };
+        }
+
+        const explained = explainScanError(toolKey, err?.message || 'Could not start scan.');
+        if (store && toolKey) {
+          store.setStartError(toolKey, explained);
+        }
+        const label = current?.jobLabel || TOOL_NAMES[toolKey]?.name || toolKey || 'Scan';
+        showToast({
+          variant: 'danger',
+          duration: 0,
+          title: `${label} didn't start`,
+          message: explained?.summary || err?.message || 'Could not start scan.',
+        });
+        return { ok: false, error: explained };
+      }
+    },
+    [store, toolKey, sectionKey, isTurnedOff]
+  );
+
+  const confirmAcknowledge = useCallback(async () => {
+    const pending = pendingAckRef.current;
+    setAcknowledgePrompt(null);
+    pendingAckRef.current = null;
+    if (!pending) return { ok: false };
+    const nextOpts = { ...(pending.callOpts || {}), acknowledge: true };
+    return start(pending.handler, ...pending.args, nextOpts);
+  }, [start]);
+
+  const dismissAcknowledge = useCallback(() => {
+    setAcknowledgePrompt(null);
+    pendingAckRef.current = null;
+  }, []);
 
   const performCancel = useCallback(async () => {
     if (!store || !toolKey) return false;
@@ -279,6 +387,7 @@ export function useScanActions(toolKey) {
 
   return {
     scan,
+    start,
     cancel,
     confirmCancel: performCancel,
     dismissConfirm,
@@ -286,6 +395,9 @@ export function useScanActions(toolKey) {
     confirmConfig,
     cancelling,
     cancelError,
+    acknowledgePrompt,
+    confirmAcknowledge,
+    dismissAcknowledge,
   };
 }
 

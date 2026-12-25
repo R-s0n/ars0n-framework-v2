@@ -1,82 +1,666 @@
-import React from 'react';
-import { Card } from 'react-bootstrap';
+import React, { useMemo, useState } from 'react';
+import AppModal from './AppModal';
+import Button from './Button';
+import SegmentedControl from './SegmentedControl';
 import StatusPill from './StatusPill';
-import { formatCount } from '../../utils/formatters';
+import MetricGrid from './MetricGrid';
+import { SeveritySummary } from './SeverityBadge';
+import StepList from './StepList';
+import RunStrip from './RunStrip';
+import ActionBar, { busyLabelFor } from './ActionBar';
+import InlineConfirm from './InlineConfirm';
+import { TOOL_NAMES } from '../../data/toolNames';
+import { WORKFLOW_CARDS } from '../../data/workflowCards';
+import { useCardVisibility, useElapsed, useScanActions } from '../../scan/useScanState';
+import { useToolPreferences } from '../../scan/useToolPreferences';
+import { useAuth } from '../../contexts/AuthContext';
+import { formatElapsedClock, normalizeScanStatus } from '../../utils/formatters';
 
-function ToolCard({
-  title,
-  titleHref = null,
-  description,
-  status = null,
-  statusTone = null,
-  running = false,
-  metrics = [],
-  actions = null,
-  className = '',
-  children,
+const PLACEMENT_BY_ID = new Map(WORKFLOW_CARDS.map((p) => [p.id, p]));
+
+const CODE_HOSTS = /(^|\.)(github\.com|gitlab\.com|bitbucket\.org|codeberg\.org)$/i;
+
+export function isCodeHostUrl(url) {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    return CODE_HOSTS.test(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function upstreamLinkLabel(name, url, forMenu = false) {
+  const kind = isCodeHostUrl(url) ? 'repository' : 'website';
+  if (forMenu) return `Open tool ${kind}`;
+  return `Open ${name} ${kind}`;
+}
+
+const PROVIDER_DISPLAY = {
+  securitytrails: 'SecurityTrails',
+  github: 'GitHub',
+  shodan: 'Shodan',
+  censys: 'Censys',
+  openai: 'OpenAI',
+  anthropic: 'Anthropic',
+  gemini: 'Gemini',
+  hackerone: 'HackerOne',
+};
+
+/**
+ * Closed requirement + trust tag computation (BUILD-SPEC 2.4.9, R5, R13).
+ * At most two tags: one requirement tag and one trust tag. Never `Optional`, `Core`, or `Community`.
+ */
+export function computeToolTags({ toolRecord = null, unmetRequirements = [], provenance = 'core' } = {}) {
+  const tags = [];
+  const reqs = Array.isArray(toolRecord?.requires) ? toolRecord.requires : [];
+  const unmet = Array.isArray(unmetRequirements) ? unmetRequirements : [];
+
+  const hasPaidPlan = reqs.some((r) => r && r.paidPlan);
+  const hasUnmetKey = (k) => unmet.some((r) => r && Object.prototype.hasOwnProperty.call(r, k));
+
+  if (hasPaidPlan) {
+    tags.push('Paid');
+  } else if (hasUnmetKey('apiKey')) {
+    tags.push('API key');
+  } else if (hasUnmetKey('extension')) {
+    tags.push('Extension');
+  } else if (hasUnmetKey('burp')) {
+    tags.push('Burp');
+  } else if (hasUnmetKey('oob')) {
+    tags.push('OOB');
+  } else if (hasUnmetKey('aiKey')) {
+    tags.push('AI key');
+  }
+
+  const stage = toolRecord?.stage || 'stable';
+  if (provenance === 'local') {
+    tags.push('Local');
+  } else if (stage === 'deprecated') {
+    tags.push('Deprecated');
+  } else if (stage === 'experimental') {
+    tags.push('Experimental');
+  }
+
+  return tags;
+}
+
+/**
+ * Generate Can't run yet sentence from an unmet requirement (BUILD-SPEC 2.4.9).
+ */
+export function buildRequirementDisabledReason(req, handlers = {}) {
+  if (!req || typeof req !== 'object') return null;
+  if (req.apiKey || req.paidPlan) {
+    const provider = req.apiKey || req.paidPlan;
+    const providerLabel = PROVIDER_DISPLAY[provider] || provider;
+    return {
+      text: `Needs a ${providerLabel} API key.`,
+      link: handlers.onAddKey ? { label: 'Add key', onClick: () => handlers.onAddKey(provider) } : undefined,
+      setup: true,
+    };
+  }
+  if (req.extension) {
+    return {
+      text: 'Needs the browser extension.',
+      link: handlers.onSetupExtension ? { label: 'Set up extension', onClick: handlers.onSetupExtension } : undefined,
+      setup: true,
+    };
+  }
+  if (req.burp) {
+    return {
+      text: 'Needs Burp Suite connected.',
+      link: handlers.onSetupIntegration ? { label: 'Set up', onClick: () => handlers.onSetupIntegration('burp') } : undefined,
+      setup: true,
+    };
+  }
+  if (req.oob) {
+    return {
+      text: 'Needs an out-of-band server.',
+      link: handlers.onSetupIntegration ? { label: 'Set up', onClick: () => handlers.onSetupIntegration('oob') } : undefined,
+      setup: true,
+    };
+  }
+  if (req.aiKey) {
+    return {
+      text: 'Needs an AI provider key.',
+      link: handlers.onAddKey ? { label: 'Add key', onClick: () => handlers.onAddKey('ai') } : undefined,
+      setup: true,
+    };
+  }
+  return null;
+}
+
+export function TurnOffConfirmDialog({
+  open,
+  toolName,
+  isAdmin = false,
+  onConfirm,
+  onCancel,
 }) {
+  const [scope, setScope] = useState('target');
+  const [busy, setBusy] = useState(false);
+
+  if (!open) return null;
+
+  const handleConfirm = async () => {
+    setBusy(true);
+    try {
+      await onConfirm?.(isAdmin ? scope : 'target');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <Card className={`h-100 af-tool-card ${running ? 'af-card-running' : ''} ${className}`.trim()}>
-      <Card.Body className="d-flex flex-column">
-        <div className="d-flex justify-content-between align-items-start gap-2 mb-2">
-          <Card.Title className="fs-6 mb-0">
-            {titleHref ? (
-              <a
-                href={titleHref}
-                className="text-decoration-none"
-                style={{ color: 'var(--af-text)' }}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                {title}
-              </a>
-            ) : (
-              title
-            )}
-          </Card.Title>
-          {status && <StatusPill status={status} tone={statusTone} />}
+    <AppModal
+      show={open}
+      onHide={() => {
+        if (!busy) onCancel?.();
+      }}
+      title={`Turn off ${toolName}?`}
+      size="sm"
+      footer={
+        <div className="d-flex align-items-center gap-2">
+          <Button
+            tier="primary"
+            size="md"
+            busy={busy}
+            busyLabel="Turning off\u2026"
+            onClick={handleConfirm}
+          >
+            Turn off
+          </Button>
+          <Button tier="link" size="md" disabled={busy} onClick={onCancel}>
+            Cancel
+          </Button>
         </div>
-        {description && (
-          <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-            {description}
-          </Card.Text>
-        )}
-        {children}
-        <div className="mt-auto">
-          {metrics.length > 0 && (
-            <div className="af-metric-grid mb-3 card-metric">
-              {metrics.map((m, idx) => {
-                const rawVal = m.rawValue !== undefined ? m.rawValue : m.value;
-                const displayVal = typeof m.value === 'number' ? formatCount(m.value) : m.value;
-                const isZero =
-                  rawVal === 0 ||
-                  rawVal === '0' ||
-                  rawVal === '-' ||
-                  rawVal === null ||
-                  rawVal === undefined;
-                const toneClass = m.tone === 'critical'
-                  ? 'is-critical'
-                  : (m.tone === 'success'
-                    ? 'is-success'
-                    : (m.tone === 'warning' ? 'is-warning' : (isZero ? 'is-zero' : '')));
-                return (
-                  <div key={m.label || idx} className="af-metric-cell">
-                    <div className={`af-metric-val ${toneClass} ${m.className || ''}`.trim()}>
-                      {displayVal}
-                    </div>
-                    <div className="af-metric-label card-metric-label" title={m.label}>
-                      {m.label}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-          {actions && <div className="af-card-actions">{actions}</div>}
+      }
+    >
+      <p className="mb-0">
+        Its card moves to the end of this section and Auto scan skips it. Results and History stay.
+      </p>
+      {isAdmin && (
+        <div className="af-turnoff-scope">
+          <SegmentedControl
+            label="Turn off scope"
+            value={scope}
+            onChange={setScope}
+            options={[
+              { value: 'target', label: 'For this target' },
+              { value: 'everywhere', label: 'For every target' },
+            ]}
+          />
         </div>
-      </Card.Body>
-    </Card>
+      )}
+    </AppModal>
   );
 }
 
-export default ToolCard;
+/**
+ * Fixed-frame workflow card driven by Tool and Placement records (BUILD-SPEC 2.4).
+ * Keeps back-compat with legacy props (title, titleHref, description, status, statusTone,
+ * running, metrics, JSX actions) until every caller migrates in Areas 2b-2e.
+ */
+export default function ToolCard({
+  cardKey = null,
+  toolKey = null,
+  title = null,
+  titleHref = undefined,
+  description = null,
+  headingLevel = 3,
+  kind: kindProp = null,
+  span = 'auto',
+  scan = null,
+  status = null,
+  statusTone = null,
+  running = false,
+  pill = undefined,
+  metrics = [],
+  metricsVariant = 'card',
+  severity = null,
+  steps = null,
+  stepsVariant = null,
+  runStrip = undefined,
+  disabledReason = null,
+  setup = null,
+  turnedOff: turnedOffProp = undefined,
+  onTurnOff = null,
+  onTurnOn = null,
+  canTurnOn: canTurnOnProp = undefined,
+  install = null,
+  approval = null,
+  deprecation = null,
+  provenance = 'core',
+  actions = null,
+  actionMeta = null,
+  stale = false,
+  loading = false,
+  onCancel = null,
+  className = '',
+  children = null,
+}) {
+  const placement = cardKey ? PLACEMENT_BY_ID.get(cardKey) : null;
+  const effectiveToolKey = toolKey || placement?.tool || null;
+  const toolRecord = effectiveToolKey ? TOOL_NAMES[effectiveToolKey] || null : null;
+  const kind = kindProp || placement?.kind || 'scan';
+  const isFullWidth =
+    span === 'full' ||
+    kind === 'pipeline' ||
+    kind === 'workspace' ||
+    kind === 'list';
+
+  const prefs = useToolPreferences();
+  const { isAdmin } = useAuth();
+  const [turnOffOpen, setTurnOffOpen] = useState(false);
+
+  const turnedOff =
+    turnedOffProp !== undefined
+      ? turnedOffProp
+      : effectiveToolKey
+        ? prefs.isTurnedOff(effectiveToolKey)
+        : null;
+
+  const canTurnOn =
+    canTurnOnProp !== undefined
+      ? canTurnOnProp
+      : turnedOff
+        ? (typeof onTurnOn === 'function' ? true : prefs.canChange(turnedOff))
+        : false;
+
+  const scanActions = useScanActions(effectiveToolKey || null);
+  const visibilityRef = useCardVisibility(effectiveToolKey || null);
+  const elapsedMs = useElapsed(scan);
+
+  const displayTitle = toolRecord?.name || title || placement?.title || '';
+  const displayDesc = toolRecord?.oneLine || description || '';
+  const upstreamUrl = titleHref !== undefined ? titleHref : (toolRecord?.upstream || null);
+
+  // Metric cap check in development (BUILD-SPEC 2.5)
+  if (typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production' && Array.isArray(metrics)) {
+    const cap = kind === 'scan' ? 4 : 8;
+    if (metrics.length > cap) {
+      console.warn(`ToolCard(${cardKey || displayTitle}): ${metrics.length} metrics exceeds cap ${cap} for kind "${kind}".`);
+    }
+  }
+
+  // Derive status key & live state
+  const isLegacyStatusOnly = !scan && status !== null && status !== undefined;
+  const effectiveStatus = useMemo(() => {
+    if (turnedOff) return 'not_run';
+    if (install?.state === 'missing' || install?.state === 'downloading') return 'not_run';
+    if (approval) return 'queued';
+    if (scan) {
+      if (!scan.isLive && scan.queuedBehind) return 'queued';
+      return scan.status || 'not_run';
+    }
+    if (running) return 'running';
+    if (isLegacyStatusOnly) return normalizeScanStatus(status).key;
+    // Pipeline aggregate from steps
+    if (kind === 'pipeline' && Array.isArray(steps) && steps.length > 0) {
+      const liveStep = steps.find((s) => s.scan?.isLive);
+      if (liveStep) return liveStep.scan.status;
+      const finished = steps.filter((s) => s.scan && s.scan.status !== 'not_run');
+      if (finished.length > 0) return finished[finished.length - 1].scan.status;
+    }
+    return 'not_run';
+  }, [turnedOff, install, approval, scan, running, isLegacyStatusOnly, status, kind, steps]);
+
+  const isLive =
+    effectiveStatus === 'running' ||
+    effectiveStatus === 'queued' ||
+    effectiveStatus === 'cancelling' ||
+    effectiveStatus === 'paused';
+
+  // Computed tags (BUILD-SPEC 2.4.9)
+  const unmetRequirements = useMemo(() => {
+    if (Array.isArray(setup?.unmet)) return setup.unmet;
+    return [];
+  }, [setup]);
+
+  const tags = useMemo(
+    () => computeToolTags({ toolRecord, unmetRequirements, provenance }),
+    [toolRecord, unmetRequirements, provenance]
+  );
+
+  // Determine whether StatusPill shows by card kind (BUILD-SPEC 2.4.3)
+  const renderPill = () => {
+    if (pill === false || loading) return null;
+    if (pill && typeof pill === 'object') {
+      return (
+        <StatusPill
+          status={pill.status}
+          label={pill.label}
+          tone={pill.tone}
+          suffix={pill.suffix}
+          spinner={pill.spinner}
+        />
+      );
+    }
+    if (kind === 'list' || kind === 'utility') return null;
+    if (kind === 'manual' && !isLive && !isLegacyStatusOnly) return null;
+    if (kind === 'workspace' && !scan && !isLegacyStatusOnly) return null;
+
+    if (isLegacyStatusOnly) {
+      return <StatusPill status={status} tone={statusTone} />;
+    }
+
+    const suffix =
+      effectiveStatus === 'running' && elapsedMs !== null
+        ? formatElapsedClock(elapsedMs)
+        : undefined;
+    return <StatusPill status={effectiveStatus} suffix={suffix} />;
+  };
+
+  // Build fixedMore items (BUILD-SPEC 2.8.2, D3)
+  const fixedMore = useMemo(() => {
+    if (kind === 'pipeline') {
+      if (effectiveToolKey === 'auto-scan' || toolRecord?.frameworkJob) return [];
+      const entries = [];
+      const seenUrls = new Set();
+      for (const s of steps || []) {
+        const rec = s?.toolKey ? TOOL_NAMES[s.toolKey] : null;
+        if (rec?.upstream && !seenUrls.has(rec.upstream)) {
+          seenUrls.add(rec.upstream);
+          const linkKind = isCodeHostUrl(rec.upstream) ? 'repository' : 'website';
+          entries.push({
+            id: `fixed-upstream-${rec.id || s.toolKey}`,
+            group: 'fixed',
+            label: `Open ${rec.name} ${linkKind}`,
+            href: rec.upstream,
+            external: true,
+          });
+        }
+      }
+      return entries;
+    }
+
+    if (!toolRecord || toolRecord.frameworkJob) return [];
+
+    const entries = [];
+    if (upstreamUrl) {
+      entries.push({
+        id: 'fixed-upstream',
+        group: 'fixed',
+        label: upstreamLinkLabel(displayTitle, upstreamUrl, true),
+        href: upstreamUrl,
+        external: true,
+      });
+    }
+    if (!turnedOff) {
+      entries.push({
+        id: 'fixed-turn-off',
+        group: 'fixed',
+        label: 'Turn off',
+        disabled: isLive,
+        disabledReason: isLive ? 'Stop the run first.' : undefined,
+        onClick: () => setTurnOffOpen(true),
+      });
+    }
+    return entries;
+  }, [kind, effectiveToolKey, toolRecord, steps, upstreamUrl, displayTitle, turnedOff, isLive]);
+
+  // Build ActionBar actions object when structured actions are passed
+  const isStructuredActions =
+    actions && typeof actions === 'object' && !React.isValidElement(actions);
+
+  const structuredActions = useMemo(() => {
+    if (!isStructuredActions) return null;
+
+    let primary = actions.primary ? { ...actions.primary } : null;
+
+    if (install?.state === 'missing') {
+      primary = {
+        label: 'Download',
+        busyLabel: 'Downloading\u2026',
+        busy: false,
+        disabled: false,
+        onClick: install.onDownload || primary?.onClick,
+      };
+    } else if (install?.state === 'downloading') {
+      primary = {
+        label: 'Download',
+        busyLabel: 'Downloading\u2026',
+        busy: true,
+        disabled: false,
+        onClick: () => {},
+      };
+    } else if (primary) {
+      const defaultVerb = toolRecord?.verb || 'Scan';
+      const label = primary.label || defaultVerb;
+      const busyFromApprovalOrQueue = Boolean(approval || effectiveStatus === 'queued');
+      const busyFromCancelling = effectiveStatus === 'cancelling';
+      const busy =
+        primary.busy !== undefined
+          ? primary.busy
+          : Boolean(scan?.isBusy || busyFromApprovalOrQueue || busyFromCancelling);
+      let busyLabel = primary.busyLabel || busyLabelFor(label);
+      if (busyFromApprovalOrQueue) busyLabel = 'Queued\u2026';
+      else if (busyFromCancelling) busyLabel = 'Cancelling\u2026';
+
+      primary = {
+        ...primary,
+        label,
+        busy,
+        busyLabel,
+        disabled: Boolean(primary.disabled || loading || turnedOff || disabledReason),
+      };
+    }
+
+    // History slot only appears when runs exist (unless explicitly passed with scan === null)
+    const history =
+      actions.history && (!scan || scan.runCount > 0 || scan.hasEverRun)
+        ? actions.history
+        : null;
+
+    return {
+      ...actions,
+      primary,
+      history,
+      fixedMore,
+    };
+  }, [
+    isStructuredActions,
+    actions,
+    install,
+    toolRecord,
+    approval,
+    effectiveStatus,
+    scan,
+    loading,
+    turnedOff,
+    disabledReason,
+    fixedMore,
+  ]);
+
+  const showRunStrip = useMemo(() => {
+    if (runStrip === false || loading) return false;
+    if (turnedOff || install || approval || disabledReason || deprecation) return true;
+    if (runStrip && typeof runStrip === 'object') return true;
+    if (kind === 'pipeline' || kind === 'list' || kind === 'utility') return false;
+    if (kind === 'manual' && !isLive) return false;
+    if (kind === 'workspace' && !scan) return false;
+    return Boolean(scan) || kind === 'scan';
+  }, [runStrip, loading, turnedOff, install, approval, disabledReason, deprecation, kind, isLive, scan]);
+
+  const handleRunStripCancel = useMemo(() => {
+    if (typeof onCancel === 'function') return onCancel;
+    if (effectiveToolKey && scan?.canCancel) {
+      return () => scanActions.cancel();
+    }
+    return null;
+  }, [onCancel, effectiveToolKey, scan?.canCancel, scanActions]);
+
+  const handleTurnOffConfirm = async (scope) => {
+    setTurnOffOpen(false);
+    if (typeof onTurnOff === 'function') {
+      await onTurnOff(effectiveToolKey, scope);
+      return;
+    }
+    if (effectiveToolKey) {
+      await prefs.turnOff(effectiveToolKey, scope);
+    }
+  };
+
+  const handleTurnOn = () => {
+    if (typeof onTurnOn === 'function') {
+      onTurnOn(effectiveToolKey, turnedOff);
+      return;
+    }
+    if (effectiveToolKey) {
+      prefs.turnOn(effectiveToolKey, turnedOff);
+    }
+  };
+
+  const HeadingTag = headingLevel === 2 ? 'h2' : headingLevel === 4 ? 'h4' : 'h3';
+  const safeId = (cardKey || effectiveToolKey || displayTitle || 'card')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-');
+  const headingId = `card-${safeId}-name`;
+
+  const displayMetrics = useMemo(() => {
+    if (!Array.isArray(metrics) || metrics.length === 0) return [];
+    if (loading) {
+      return metrics.map((m) => ({ ...m, loading: true }));
+    }
+    return metrics;
+  }, [metrics, loading]);
+
+  const cardClasses = [
+    'af-tool',
+    isFullWidth ? 'is-wide' : '',
+    isLive ? 'is-live' : '',
+    stale ? 'is-stale' : '',
+    className,
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const staleTitle = stale
+    ? (typeof stale === 'string' ? stale : 'Last update failed. Retrying.')
+    : undefined;
+
+  return (
+    <article
+      ref={effectiveToolKey ? visibilityRef : undefined}
+      className={cardClasses}
+      data-card={cardKey || effectiveToolKey || undefined}
+      data-status={effectiveStatus}
+      aria-labelledby={displayTitle ? headingId : undefined}
+      title={staleTitle}
+    >
+      <div className="af-tool-head">
+        <div className="af-tool-titles">
+          <div className="af-tool-name-row">
+            <HeadingTag id={headingId} className="af-tool-name">
+              {displayTitle}
+            </HeadingTag>
+            {upstreamUrl && (
+              <a
+                className="af-tool-repo"
+                href={upstreamUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={upstreamLinkLabel(displayTitle, upstreamUrl, false)}
+                title={upstreamLinkLabel(displayTitle, upstreamUrl, false)}
+              >
+                <i className="bi bi-box-arrow-up-right" aria-hidden="true" />
+              </a>
+            )}
+            {tags.length > 0 && (
+              <span className="af-tool-tags">
+                {tags.map((t) => (
+                  <span key={t} className="af-badge">
+                    {t}
+                  </span>
+                ))}
+              </span>
+            )}
+          </div>
+          {displayDesc && (
+            <p className="af-tool-desc" title={displayDesc}>
+              {displayDesc}
+            </p>
+          )}
+        </div>
+        {renderPill()}
+      </div>
+
+      {displayMetrics.length > 0 && (
+        <MetricGrid metrics={displayMetrics} variant={metricsVariant} />
+      )}
+
+      {severity && <SeveritySummary counts={severity} hideZero />}
+
+      {children && <div className="af-tool-extra">{children}</div>}
+
+      {Array.isArray(steps) && steps.length > 0 && (
+        <StepList
+          steps={steps}
+          variant={stepsVariant || (kind === 'list' ? 'branching' : 'linear')}
+          name={displayTitle}
+        />
+      )}
+
+      {showRunStrip && (
+        <RunStrip
+          scan={scan}
+          toolKey={effectiveToolKey}
+          name={displayTitle}
+          disabledReason={disabledReason}
+          turnedOff={turnedOff}
+          canTurnOn={canTurnOn}
+          onTurnOn={handleTurnOn}
+          install={install}
+          approval={approval}
+          deprecation={deprecation}
+          onCancel={handleRunStripCancel}
+          {...(runStrip && typeof runStrip === 'object' ? runStrip : {})}
+        />
+      )}
+
+      {scanActions.confirmCancelOpen && scanActions.confirmConfig && (
+        <InlineConfirm
+          open
+          tone="danger"
+          title={scanActions.confirmConfig.title}
+          body={scanActions.confirmConfig.body}
+          confirmLabel={scanActions.confirmConfig.confirmLabel}
+          cancelLabel={scanActions.confirmConfig.cancelLabel || 'Keep running'}
+          pending={scanActions.cancelling}
+          error={scanActions.cancelError}
+          onConfirm={scanActions.confirmCancel}
+          onCancel={scanActions.dismissConfirm}
+        />
+      )}
+
+      {scanActions.acknowledgePrompt && (
+        <InlineConfirm
+          open
+          tone="primary"
+          title={scanActions.acknowledgePrompt.title}
+          body={scanActions.acknowledgePrompt.reason}
+          confirmLabel="Run anyway"
+          cancelLabel="Cancel"
+          onConfirm={scanActions.confirmAcknowledge}
+          onCancel={scanActions.dismissAcknowledge}
+        />
+      )}
+
+      {isStructuredActions ? (
+        <ActionBar actions={structuredActions} name={displayTitle} meta={actionMeta} />
+      ) : actions ? (
+        <div className="af-actions">{actions}</div>
+      ) : fixedMore.length > 0 ? (
+        <ActionBar actions={{ fixedMore }} name={displayTitle} meta={actionMeta} />
+      ) : null}
+
+      <TurnOffConfirmDialog
+        open={turnOffOpen}
+        toolName={displayTitle}
+        isAdmin={isAdmin}
+        onConfirm={handleTurnOffConfirm}
+        onCancel={() => setTurnOffOpen(false)}
+      />
+    </article>
+  );
+}

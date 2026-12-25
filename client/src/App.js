@@ -24,6 +24,7 @@ import { createScanStore } from './scan/scanStore.js';
 import ScanStateProvider from './scan/ScanStateProvider.js';
 import { buildScanSources } from './scan/scanSources.js';
 import { useScanBridge } from './scan/useScanBridge.js';
+import { ToolPreferencesProvider, useToolPreferencesState } from './scan/useToolPreferences.js';
 import { workflowForTargetType } from './data/targetTypes.js';
 import { formatCount } from './utils/formatters';
 import ThreatFlowLinks, { linkWriteAction } from './components/ThreatFlowLinks.js';
@@ -763,10 +764,12 @@ function App() {
   const [, setAutoScanSessionId] = useState(null);
   const startAutoScanRef = useRef(null);
   const openAutoScanHistoryRef = useRef(null);
+  const toolPreferences = useToolPreferencesState(activeTarget?.id || null);
   const autoScan = useAutoScanState({
     activeTarget,
     consolidatedSubdomains,
     mostRecentHttpxScan,
+    turnedOff: toolPreferences.turnedOffMap,
     startAutoScan: () => startAutoScanRef.current?.(),
     onOpenAutoScanHistory: () => openAutoScanHistoryRef.current?.(),
   });
@@ -8591,6 +8594,8 @@ function App() {
     threatStatusCounts,
     threatStatusFilter,
     toolEndpointCounts,
+    toolPreferences,
+    isTurnedOff: toolPreferences.isTurnedOff,
     triageLine,
     triageRunError,
     triageRunStatus,
@@ -8620,6 +8625,7 @@ function App() {
       onNavigateSection={(sectionKey) => navigate(`#/${sectionKey}`)}
       onOpenActivity={(opts) => openActivityRef.current?.(opts)}
     >
+      <ToolPreferencesProvider value={toolPreferences}>
       <ActivityProvider
         activeTarget={activeTarget}
         autoScan={autoScan}
@@ -9882,6 +9888,7 @@ function App() {
       )}
     </WorkspaceContext.Provider>
       </ActivityProvider>
+      </ToolPreferencesProvider>
     </ScanStateProvider>
   );
 }
