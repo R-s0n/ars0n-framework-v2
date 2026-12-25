@@ -207,6 +207,14 @@ func startAutoScanOrchestrator(sessionID, targetID string, completed []string) {
 	}()
 }
 
+// IsAutoScanOrchestratorAlive reports whether an orchestrator goroutine is currently running for sessionID.
+func IsAutoScanOrchestratorAlive(sessionID string) bool {
+	autoScanRunningMu.Lock()
+	_, ok := autoScanRunning[sessionID]
+	autoScanRunningMu.Unlock()
+	return ok
+}
+
 // CancelAutoScanOrchestrator stops a live run. The flag is still what the loop reads between steps;
 // cancelling the context additionally unblocks a wait that is mid-poll so the run stops promptly
 // instead of after the current tool's next poll interval.

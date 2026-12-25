@@ -310,10 +310,13 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/scopetarget/{id}/scans/subfinder", utils.GetSubfinderScansForScopeTarget).Methods("GET", "OPTIONS")
 	r.HandleFunc("/consolidate-subdomains/{id}", utils.HandleConsolidateSubdomains).Methods("POST", "GET", "OPTIONS")
 	r.HandleFunc("/consolidated-subdomains/{id}", utils.GetConsolidatedSubdomains).Methods("GET", "OPTIONS")
-	// Stop any registered scan kind (POST /scans/{tool}/{scan_id}/cancel), or delete a finished
-	// discovery scan row so the next subdomain merge cannot pick it up.
+	// Stop any registered scan kind (POST /scans/{tool}/{scan_id}/cancel), read one run's Activity
+	// state (GET /scans/{tool}/{scan_id}/state), or delete a finished discovery scan row.
 	r.HandleFunc("/scans/{tool}/{scan_id}/cancel", utils.CancelScanHandler).Methods("POST", "OPTIONS")
+	r.HandleFunc("/scans/{tool}/{scan_id}/state", utils.GetScanRunState).Methods("GET", "OPTIONS")
 	r.HandleFunc("/scans/{tool}/{scan_id}", utils.DeleteDiscoveryScan).Methods("DELETE", "OPTIONS")
+	// Cross-target running and recently finished jobs for the Activity drawer and toolbar count.
+	r.HandleFunc("/activity", utils.GetActivity).Methods("GET", "OPTIONS")
 	// Every target's metrics in one response, with the per-type column definitions alongside them.
 	r.HandleFunc("/scope-target-metrics", utils.GetScopeTargetMetrics).Methods("GET", "OPTIONS")
 	// Per-target and global Turn off tool preferences (2.12).
