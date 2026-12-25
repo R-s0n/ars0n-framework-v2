@@ -30,17 +30,23 @@ const goAvailable = fs.existsSync(goSource);
   assert.deepStrictEqual([...scans.DISCOVERY_SCAN_TOOLS].sort(), keys);
 });
 
-maybe('cancel_scan routes metadata to its own endpoint and everything else to /scans', () => {
+maybe('cancel_scan routes every tool including metadata to /scans/{tool}/{scan_id}/cancel', () => {
   const id = '00000000-0000-0000-0000-000000000001';
-  assert.strictEqual(scans.cancelScanPath('metadata', id), `/metadata/${id}/cancel`);
+  assert.strictEqual(scans.cancelScanPath('metadata', id), `/scans/metadata/${id}/cancel`);
   assert.strictEqual(scans.cancelScanPath('gau', id), `/scans/gau/${id}/cancel`);
   assert.strictEqual(scans.cancelScanPath('httpx', id), `/scans/httpx/${id}/cancel`);
+  assert.strictEqual(scans.cancelScanPath('katana_url', id), `/scans/katana_url/${id}/cancel`);
+  assert.strictEqual(scans.cancelScanPath('auto_scan', id), `/scans/auto_scan/${id}/cancel`);
 });
 
-maybe('cancel_scan still accepts a bare scan id, which means metadata', () => {
-  const parsed = scans.cancelScanSchema.parse({ scan_id: '00000000-0000-0000-0000-000000000001' });
-  assert.strictEqual(parsed.tool, undefined);
-  assert.throws(() => scans.cancelScanSchema.parse({ scan_id: '00000000-0000-0000-0000-000000000001', tool: 'nuclei' }));
+maybe('cancel_scan accepts any non-empty registry key and keeps bare scan_id defaulting to metadata', () => {
+  const id = '00000000-0000-0000-0000-000000000001';
+  const bare = scans.cancelScanSchema.parse({ scan_id: id });
+  assert.strictEqual(bare.tool, undefined);
+  assert.strictEqual(scans.cancelScanSchema.parse({ scan_id: id, tool: 'nuclei' }).tool, 'nuclei');
+  assert.strictEqual(scans.cancelScanSchema.parse({ scan_id: id, tool: 'katana_url' }).tool, 'katana_url');
+  assert.strictEqual(scans.cancelScanSchema.parse({ scan_id: id, tool: 'auto_scan' }).tool, 'auto_scan');
+  assert.throws(() => scans.cancelScanSchema.parse({ scan_id: id, tool: '   ' }));
 });
 
 maybe('delete_scan only takes discovery tools', () => {
