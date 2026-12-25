@@ -308,6 +308,12 @@ type DetectedFlowRunReport struct {
 	StartedAt  time.Time  `json:"started_at"`
 	UpdatedAt  time.Time  `json:"updated_at"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
+
+	// In-memory origin/stop metadata for Activity (no DB row for detected flow runs).
+	StartedVia      string     `json:"-"`
+	StartedByUserID string     `json:"-"`
+	Placement       string     `json:"-"`
+	StopMeta        *StopCause `json:"-"`
 }
 
 // ---------------------------------------------------------------------------
@@ -1244,6 +1250,38 @@ func (r *detectedFlowRunRegistry) identity(runID string) (flowID string, found b
 		return "", false
 	}
 	return run.FlowID, true
+}
+
+// scopeTargetID returns the scope_target_id of an in-memory detected flow run.
+func (r *detectedFlowRunRegistry) scopeTargetID(runID string) (string, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	run, ok := r.runs[runID]
+	if !ok {
+		return "", false
+	}
+	return run.ScopeTargetID, true
+}
+
+// setStartMeta attaches start origin metadata to an in-memory detected flow run.
+func (r *detectedFlowRunRegistry) setStartMeta(runID string, info StartInfo) {
+	r.mu.Lock()
+	run, ok := r.runs[runID]
+	r.mu.Unlock()
+	if !ok {
+		return
+	}
+	detectedFlowRunMu.Lock()
+	defer detectedFlowRunMu.Unlock()
+	if info.Via != "" {
+		run.StartedVia = info.Via
+	}
+	if info.UserID != "" {
+		run.StartedByUserID = info.UserID
+	}
+	if info.Placement != "" {
+		run.Placement = info.Placement
+	}
 }
 
 // detectedFlowIsFinished reads the one mutable field the registry needs, under the run lock.
