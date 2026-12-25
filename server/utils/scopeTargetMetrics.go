@@ -211,9 +211,12 @@ func GetScopeTargetMetrics(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[WARN] scope target metrics (url targets): %v", err)
 	}
 
+	latestRuns := QueryLatestRunsByTarget(ctx, allowedIDs)
+
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"metrics":     metrics,
 		"definitions": scopeMetricDefinitions,
+		"latest_runs": latestRuns,
 	})
 }
 

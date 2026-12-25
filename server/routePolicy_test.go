@@ -430,10 +430,18 @@ func TestPolicyToolScanFailsClosedOnUnknownTool(t *testing.T) {
 		path   string
 	}{
 		{http.MethodGet, "/tool-output/run/nope/" + fakeUUID},
+		{http.MethodGet, "/scans/nope/" + fakeUUID + "/state"},
 		{http.MethodPost, "/scans/nope/" + fakeUUID + "/cancel"},
 		{http.MethodDelete, "/scans/nope/" + fakeUUID},
 		{http.MethodPost, "/scans/any/" + fakeUUID + "/cancel"},
 		{http.MethodDelete, "/scans/any/" + fakeUUID},
+	}
+
+	if p, ok := LookupRoutePolicy("/activity", http.MethodGet); !ok || p.Kind != PolicyAuth || p.Write {
+		t.Fatalf("LookupRoutePolicy(/activity, GET) = (%+v, %v), want PolicyAuth read", p, ok)
+	}
+	if p, ok := LookupRoutePolicy("/scans/{tool}/{scan_id}/state", http.MethodGet); !ok || p.Kind != PolicyToolScan || p.Write {
+		t.Fatalf("LookupRoutePolicy(/scans/{tool}/{scan_id}/state, GET) = (%+v, %v), want PolicyToolScan read", p, ok)
 	}
 
 	for _, tc := range cases {

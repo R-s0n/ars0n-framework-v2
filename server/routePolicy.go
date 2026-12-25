@@ -122,6 +122,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/scopetarget/add":           {Kind: PolicyAuth},
 	"/scopetarget/read":          {Kind: PolicyAuth, ExtScope: "targets:read"},
 	"/scope-target-metrics":      {Kind: PolicyAuth},
+	"/activity":                  {Kind: PolicyAuth},
 	"/methodology":               {Kind: PolicyAuth},
 	"/methodology/{step}":        {Kind: PolicyAuth},
 	"/attack-vector-model":       {Kind: PolicyAuth},
@@ -234,6 +235,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 
 	// --- Tool-parameterized discovery scan routes ---
 	"/scans/{tool}/{scan_id}/cancel":     {Kind: PolicyToolScan, Write: true},
+	"/scans/{tool}/{scan_id}/state":      {Kind: PolicyToolScan},
 	"/scans/{tool}/{scan_id}":            {Kind: PolicyToolScan, Write: true},
 	"/tool-output/run/{tool}/{scan_id}":  {Kind: PolicyToolScan},
 

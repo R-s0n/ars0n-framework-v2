@@ -259,6 +259,7 @@ func CancelScan(reqCtx context.Context, user *AuthUser, kindKey, runID, clientIP
 				"cancelled":        res.Cancelled,
 			})
 		}
+		InvalidateActivityCache()
 		return res, http.StatusOK, nil
 	}
 
@@ -438,6 +439,7 @@ func CancelScan(reqCtx context.Context, user *AuthUser, kindKey, runID, clientIP
 	}
 
 	log.Printf("[INFO] Cancelled %s scan %s (stopped_by=%s, processes stopped=%d, runner alive=%v)", kind.Key, runID, recordedBy, killed, alive)
+	InvalidateActivityCache()
 	return res, http.StatusOK, nil
 }
 
