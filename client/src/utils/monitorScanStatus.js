@@ -1,4 +1,5 @@
 import { pollTimeout } from './scanPolling';
+import { isLiveStatus } from './formatters';
 const monitorScanStatus = async (
   activeTarget,
   setAmassScans,
@@ -44,7 +45,7 @@ const monitorScanStatus = async (
       setMostRecentAmassScan(mostRecentScan);
       setMostRecentAmassScanStatus(mostRecentScan.status);
 
-      if (mostRecentScan.status === 'pending') {
+      if (isLiveStatus(mostRecentScan.status, { pendingMeans: 'running' })) {
         setIsScanning(true);
         pollTimeout(() => {
           monitorScanStatus(

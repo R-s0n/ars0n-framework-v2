@@ -1,4 +1,5 @@
 import { pollTimeout } from './scanPolling';
+import { isLiveStatus } from './formatters';
 const monitorCTLCompanyScanStatus = async (
   activeTarget,
   setCTLCompanyScans,
@@ -44,7 +45,7 @@ const monitorCTLCompanyScanStatus = async (
       setMostRecentCTLCompanyScan(mostRecentScan);
       setMostRecentCTLCompanyScanStatus(mostRecentScan.status);
 
-      if (mostRecentScan.status === 'pending') {
+      if (isLiveStatus(mostRecentScan.status, { pendingMeans: 'running' })) {
         setIsCTLCompanyScanning(true);
         pollTimeout(() => {
           monitorCTLCompanyScanStatus(

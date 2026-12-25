@@ -1,4 +1,5 @@
 import { pollTimeout } from './scanPolling';
+import { isLiveStatus } from './formatters';
 const monitorGoSpiderScanStatus = async (
   activeTarget,
   setGoSpiderScans,
@@ -37,7 +38,7 @@ const monitorGoSpiderScanStatus = async (
       setMostRecentGoSpiderScan(mostRecentScan);
       setMostRecentGoSpiderScanStatus(mostRecentScan.status);
 
-      if (mostRecentScan.status === 'pending') {
+      if (isLiveStatus(mostRecentScan.status, { pendingMeans: 'running' })) {
         setIsGoSpiderScanning(true);
         pollTimeout(() => {
           monitorGoSpiderScanStatus(

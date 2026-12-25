@@ -1,4 +1,5 @@
 import { pollTimeout } from './scanPolling';
+import { isLiveStatus } from './formatters';
 const monitorSubfinderScanStatus = async (
   activeTarget,
   setSubfinderScans,
@@ -37,7 +38,7 @@ const monitorSubfinderScanStatus = async (
       setMostRecentSubfinderScan(mostRecentScan);
       setMostRecentSubfinderScanStatus(mostRecentScan.status);
 
-      if (mostRecentScan.status === 'pending') {
+      if (isLiveStatus(mostRecentScan.status, { pendingMeans: 'running' })) {
         setIsSubfinderScanning(true);
         pollTimeout(() => {
           monitorSubfinderScanStatus(

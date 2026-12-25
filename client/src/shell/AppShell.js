@@ -6,6 +6,7 @@ import EmptyWorkspace from '../workspace/EmptyWorkspace';
 import AddTargetMethodChooser from '../workspace/AddTargetMethodChooser';
 import Toolbar from './Toolbar';
 import TargetBar from './TargetBar';
+import ActivityDrawer from './ActivityDrawer';
 
 const AutoScanConfigModal = lazy(() => import('../modals/autoScanConfigModal'));
 
@@ -95,7 +96,6 @@ export default function AppShell({
         onOpenTeamAdmin={() => setShowTeamAdminModal(true)}
         onOpenImport={handleOpenImportModal}
         onOpenExport={handleOpenExportModal}
-        interimGlobalScanRunning={!activitySlot && (isWildfireRunning || isSlowburnRunning)}
         activitySlot={activitySlot}
       />
 
@@ -117,7 +117,7 @@ export default function AppShell({
         </main>
       </div>
 
-      {drawerSlot}
+      {drawerSlot !== null ? drawerSlot : <ActivityDrawer />}
 
       <AddTargetMethodChooser
         show={Boolean(methodChooserIntent)}

@@ -1,4 +1,5 @@
 import { pollTimeout } from './scanPolling';
+import { isLiveStatus } from './formatters';
 const monitorCloudEnumScanStatus = async (
   activeTarget,
   setCloudEnumScans,
@@ -44,7 +45,7 @@ const monitorCloudEnumScanStatus = async (
       setMostRecentCloudEnumScan(mostRecentScan);
       setMostRecentCloudEnumScanStatus(mostRecentScan.status);
 
-      if (mostRecentScan.status === 'pending') {
+      if (isLiveStatus(mostRecentScan.status, { pendingMeans: 'running' })) {
         setIsCloudEnumScanning(true);
         pollTimeout(() => {
           monitorCloudEnumScanStatus(

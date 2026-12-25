@@ -1,4 +1,5 @@
 import { pollTimeout } from './scanPolling';
+import { isTerminalStatus } from './formatters';
 const monitorDNSxCompanyScanStatus = async (
   scanId, 
   setIsScanning, 
@@ -20,7 +21,7 @@ const monitorDNSxCompanyScanStatus = async (
         setMostRecentDNSxCompanyScan(scan);
         setMostRecentDNSxCompanyScanStatus(scan.status);
         
-        if (scan.status === 'success' || scan.status === 'error') {
+        if (isTerminalStatus(scan.status, { pendingMeans: 'running' })) {
           setIsScanning(false);
           
           // Fetch updated scan list

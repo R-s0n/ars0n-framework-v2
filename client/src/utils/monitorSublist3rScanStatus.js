@@ -1,4 +1,5 @@
 import { pollTimeout } from './scanPolling';
+import { isLiveStatus } from './formatters';
 const monitorSublist3rScanStatus = async (
   activeTarget,
   setSublist3rScans,
@@ -37,7 +38,7 @@ const monitorSublist3rScanStatus = async (
       setMostRecentSublist3rScan(mostRecentScan);
       setMostRecentSublist3rScanStatus(mostRecentScan.status);
 
-      if (mostRecentScan.status === 'pending') {
+      if (isLiveStatus(mostRecentScan.status, { pendingMeans: 'running' })) {
         setIsSublist3rScanning(true);
         pollTimeout(() => {
           monitorSublist3rScanStatus(
