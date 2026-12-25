@@ -315,6 +315,9 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/scans/{tool}/{scan_id}", utils.DeleteDiscoveryScan).Methods("DELETE", "OPTIONS")
 	// Every target's metrics in one response, with the per-type column definitions alongside them.
 	r.HandleFunc("/scope-target-metrics", utils.GetScopeTargetMetrics).Methods("GET", "OPTIONS")
+	// Per-target and global Turn off tool preferences (2.12).
+	r.HandleFunc("/tool-preferences/{scope_target_id}", utils.GetToolPreferences).Methods("GET", "OPTIONS")
+	r.HandleFunc("/tool-preferences/{scope_target_id}", utils.SetToolPreference).Methods("POST", "OPTIONS")
 
 	// Attack vectors: one request carrying user-controlled input the application processes.
 	r.HandleFunc("/attack-vectors/{scope_target_id}/consolidate", utils.ConsolidateAttackVectors).Methods("POST", "OPTIONS")
@@ -2046,7 +2049,7 @@ func getAutoScanSession(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	sessionID := vars["id"]
 	row := dbPool.QueryRow(context.Background(), `
-		SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, error_message, final_consolidated_subdomains, final_live_web_servers
+		SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, COALESCE(skipped_steps, '[]'::jsonb), error_message, final_consolidated_subdomains, final_live_web_servers
 		FROM auto_scan_sessions WHERE id = $1
 	`, sessionID)
 	var session struct {
@@ -2057,11 +2060,12 @@ func getAutoScanSession(w http.ResponseWriter, r *http.Request) {
 		StartedAt                   time.Time   `json:"started_at"`
 		EndedAt                     *time.Time  `json:"ended_at"`
 		StepsRun                    interface{} `json:"steps_run"`
+		SkippedSteps                interface{} `json:"skipped_steps"`
 		ErrorMessage                *string     `json:"error_message"`
 		FinalConsolidatedSubdomains *int        `json:"final_consolidated_subdomains"`
 		FinalLiveWebServers         *int        `json:"final_live_web_servers"`
 	}
-	err := row.Scan(&session.ID, &session.ScopeTargetID, &session.ConfigSnapshot, &session.Status, &session.StartedAt, &session.EndedAt, &session.StepsRun, &session.ErrorMessage, &session.FinalConsolidatedSubdomains, &session.FinalLiveWebServers)
+	err := row.Scan(&session.ID, &session.ScopeTargetID, &session.ConfigSnapshot, &session.Status, &session.StartedAt, &session.EndedAt, &session.StepsRun, &session.SkippedSteps, &session.ErrorMessage, &session.FinalConsolidatedSubdomains, &session.FinalLiveWebServers)
 	if err != nil {
 		http.Error(w, "Session not found", http.StatusNotFound)
 		return
@@ -2088,12 +2092,12 @@ func listAutoScanSessions(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		rows, err = dbPool.Query(ctx, `
-			SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, error_message, final_consolidated_subdomains, final_live_web_servers
+			SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, COALESCE(skipped_steps, '[]'::jsonb), error_message, final_consolidated_subdomains, final_live_web_servers
 			FROM auto_scan_sessions WHERE scope_target_id = $1 ORDER BY started_at DESC
 		`, targetID)
 	} else if u != nil && !u.IsAdmin() {
 		rows, err = dbPool.Query(ctx, `
-			SELECT a.id, a.scope_target_id, a.config_snapshot, a.status, a.started_at, a.ended_at, a.steps_run, a.error_message, a.final_consolidated_subdomains, a.final_live_web_servers
+			SELECT a.id, a.scope_target_id, a.config_snapshot, a.status, a.started_at, a.ended_at, a.steps_run, COALESCE(a.skipped_steps, '[]'::jsonb), a.error_message, a.final_consolidated_subdomains, a.final_live_web_servers
 			FROM auto_scan_sessions a
 			JOIN scope_targets st ON st.id = a.scope_target_id
 			WHERE COALESCE(st.visibility, 'workspace') = 'workspace'
@@ -2104,7 +2108,7 @@ func listAutoScanSessions(w http.ResponseWriter, r *http.Request) {
 		`, u.ID)
 	} else {
 		rows, err = dbPool.Query(ctx, `
-			SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, error_message, final_consolidated_subdomains, final_live_web_servers
+			SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, COALESCE(skipped_steps, '[]'::jsonb), error_message, final_consolidated_subdomains, final_live_web_servers
 			FROM auto_scan_sessions ORDER BY started_at DESC LIMIT 100
 		`)
 	}
@@ -2123,11 +2127,12 @@ func listAutoScanSessions(w http.ResponseWriter, r *http.Request) {
 			StartedAt                   time.Time   `json:"started_at"`
 			EndedAt                     *time.Time  `json:"ended_at"`
 			StepsRun                    interface{} `json:"steps_run"`
+			SkippedSteps                interface{} `json:"skipped_steps"`
 			ErrorMessage                *string     `json:"error_message"`
 			FinalConsolidatedSubdomains *int        `json:"final_consolidated_subdomains"`
 			FinalLiveWebServers         *int        `json:"final_live_web_servers"`
 		}
-		err := rows.Scan(&session.ID, &session.ScopeTargetID, &session.ConfigSnapshot, &session.Status, &session.StartedAt, &session.EndedAt, &session.StepsRun, &session.ErrorMessage, &session.FinalConsolidatedSubdomains, &session.FinalLiveWebServers)
+		err := rows.Scan(&session.ID, &session.ScopeTargetID, &session.ConfigSnapshot, &session.Status, &session.StartedAt, &session.EndedAt, &session.StepsRun, &session.SkippedSteps, &session.ErrorMessage, &session.FinalConsolidatedSubdomains, &session.FinalLiveWebServers)
 		if err == nil {
 			sessions = append(sessions, session)
 		}
