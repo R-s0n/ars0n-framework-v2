@@ -141,7 +141,10 @@ func executeCrawlerScan(
 		cancelled   bool
 	)
 
-	for i, target := range targets {
+	hostIdx := 0
+	for _, target := range targets {
+		i := hostIdx
+		hostIdx++
 		if ScanStopped(ctx, kindKey, scanID) {
 			cancelled = true
 			break
