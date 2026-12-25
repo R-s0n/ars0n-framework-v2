@@ -33,20 +33,30 @@ import (
 // Polling the row is what the browser did and it is uniform.
 
 // autoScanStep is one entry in the sequence. ConfigKey is the auto_scan_config field that switches
-// it off; an absent key means the step always runs.
+// it off; an absent key means the step always runs. ToolKey is the client toolKey checked against
+// tool_preferences; empty means the step cannot be turned off on a card.
 type autoScanStep struct {
 	Name      string
 	ConfigKey string
+	ToolKey   string
 	Run       func(*autoScanRun) error
 }
 
+// AutoScanSkippedStep records one Auto scan step skipped for a reason such as "turned_off".
+type AutoScanSkippedStep struct {
+	Step    string `json:"step"`
+	ToolKey string `json:"tool_key,omitempty"`
+	Reason  string `json:"reason"`
+}
+
 type autoScanRun struct {
-	ctx       context.Context
-	sessionID string
-	targetID  string
-	domain    string // bare domain: scope_target with the leading "*." removed
-	config    autoScanConfigValues
-	stepsRun  []string
+	ctx          context.Context
+	sessionID    string
+	targetID     string
+	domain       string // bare domain: scope_target with the leading "*." removed
+	config       autoScanConfigValues
+	stepsRun     []string
+	skippedSteps []AutoScanSkippedStep
 }
 
 // autoScanConfigValues mirrors the JSON getAutoScanConfig returns.
@@ -131,31 +141,31 @@ var (
 // autoScanSteps is the nineteen steps, in the order autoScanSteps.js runs them.
 func autoScanSequence() []autoScanStep {
 	return []autoScanStep{
-		{"amass", "amass", func(r *autoScanRun) error { return r.runTool("amass", "amass_scans") }},
-		{"sublist3r", "sublist3r", func(r *autoScanRun) error { return r.runTool("sublist3r", "sublist3r_scans") }},
-		{"assetfinder", "assetfinder", func(r *autoScanRun) error { return r.runTool("assetfinder", "assetfinder_scans") }},
-		{"gau", "gau", func(r *autoScanRun) error { return r.runTool("gau", "gau_scans") }},
-		{"ctl", "ctl", func(r *autoScanRun) error { return r.runTool("ctl", "ctl_scans") }},
-		{"subfinder", "subfinder", func(r *autoScanRun) error { return r.runTool("subfinder", "subfinder_scans") }},
+		{"amass", "amass", "amass", func(r *autoScanRun) error { return r.runTool("amass", "amass_scans") }},
+		{"sublist3r", "sublist3r", "sublist3r", func(r *autoScanRun) error { return r.runTool("sublist3r", "sublist3r_scans") }},
+		{"assetfinder", "assetfinder", "assetfinder", func(r *autoScanRun) error { return r.runTool("assetfinder", "assetfinder_scans") }},
+		{"gau", "gau", "gau", func(r *autoScanRun) error { return r.runTool("gau", "gau_scans") }},
+		{"ctl", "ctl", "ctl", func(r *autoScanRun) error { return r.runTool("ctl", "ctl_scans") }},
+		{"subfinder", "subfinder", "subfinder", func(r *autoScanRun) error { return r.runTool("subfinder", "subfinder_scans") }},
 
-		{"consolidate", "consolidate_httpx_round1", func(r *autoScanRun) error { return r.consolidate("consolidate") }},
-		{"httpx", "consolidate_httpx_round1", func(r *autoScanRun) error { return r.httpx("httpx") }},
+		{"consolidate", "consolidate_httpx_round1", "", func(r *autoScanRun) error { return r.consolidate("consolidate") }},
+		{"httpx", "consolidate_httpx_round1", "", func(r *autoScanRun) error { return r.httpx("httpx") }},
 
-		{"shuffledns", "shuffledns", func(r *autoScanRun) error { return r.runTool("shuffledns", "shuffledns_scans") }},
-		{"shuffledns_cewl", "cewl", func(r *autoScanRun) error { return r.cewl() }},
+		{"shuffledns", "shuffledns", "shuffledns", func(r *autoScanRun) error { return r.runTool("shuffledns", "shuffledns_scans") }},
+		{"shuffledns_cewl", "cewl", "cewl", func(r *autoScanRun) error { return r.cewl() }},
 
-		{"consolidate_round2", "consolidate_httpx_round2", func(r *autoScanRun) error { return r.consolidate("consolidate_round2") }},
-		{"httpx_round2", "consolidate_httpx_round2", func(r *autoScanRun) error { return r.httpx("httpx_round2") }},
+		{"consolidate_round2", "consolidate_httpx_round2", "", func(r *autoScanRun) error { return r.consolidate("consolidate_round2") }},
+		{"httpx_round2", "consolidate_httpx_round2", "", func(r *autoScanRun) error { return r.httpx("httpx_round2") }},
 
-		{"gospider", "gospider", func(r *autoScanRun) error { return r.runTool("gospider", "gospider_scans") }},
-		{"subdomainizer", "subdomainizer", func(r *autoScanRun) error { return r.runTool("subdomainizer", "subdomainizer_scans") }},
+		{"gospider", "gospider", "gospider", func(r *autoScanRun) error { return r.runTool("gospider", "gospider_scans") }},
+		{"subdomainizer", "subdomainizer", "subdomainizer", func(r *autoScanRun) error { return r.runTool("subdomainizer", "subdomainizer_scans") }},
 
-		{"consolidate_round3", "consolidate_httpx_round3", func(r *autoScanRun) error { return r.consolidate("consolidate_round3") }},
-		{"httpx_round3", "consolidate_httpx_round3", func(r *autoScanRun) error { return r.httpx("httpx_round3") }},
+		{"consolidate_round3", "consolidate_httpx_round3", "", func(r *autoScanRun) error { return r.consolidate("consolidate_round3") }},
+		{"httpx_round3", "consolidate_httpx_round3", "", func(r *autoScanRun) error { return r.httpx("httpx_round3") }},
 
-		{"nuclei-screenshot", "nuclei_screenshot", func(r *autoScanRun) error { return r.nucleiScreenshot() }},
-		{"metadata", "metadata", func(r *autoScanRun) error { return r.runTool("metadata", "metadata_scans") }},
-		{"nuclei", "nuclei", func(r *autoScanRun) error { return r.nuclei() }},
+		{"nuclei-screenshot", "nuclei_screenshot", "", func(r *autoScanRun) error { return r.nucleiScreenshot() }},
+		{"metadata", "metadata", "metadata", func(r *autoScanRun) error { return r.runTool("metadata", "metadata_scans") }},
+		{"nuclei", "nuclei", "nuclei", func(r *autoScanRun) error { return r.nuclei() }},
 	}
 }
 
@@ -208,6 +218,11 @@ func CancelAutoScanOrchestrator(sessionID string) bool {
 		cancel()
 	}
 	return ok
+}
+
+// RunAutoScanSync executes the auto-scan loop synchronously in the caller's goroutine (used by tests).
+func RunAutoScanSync(ctx context.Context, sessionID, targetID string, completed []string) {
+	runAutoScan(ctx, sessionID, targetID, completed)
 }
 
 func runAutoScan(ctx context.Context, sessionID, targetID string, completed []string) {
@@ -271,6 +286,20 @@ func runAutoScan(ctx context.Context, sessionID, targetID string, completed []st
 		}
 		if done[step.Name] {
 			continue
+		}
+		if step.ToolKey != "" {
+			if turnedOff, terr := IsToolTurnedOff(ctx, targetID, step.ToolKey); terr != nil {
+				log.Printf("[AUTO-SCAN] %s could not check tool preference for %s: %v", sessionID, step.ToolKey, terr)
+			} else if turnedOff {
+				log.Printf("[AUTO-SCAN] %s skipping %s (%s): turned_off", sessionID, step.Name, step.ToolKey)
+				run.skippedSteps = append(run.skippedSteps, AutoScanSkippedStep{
+					Step:    step.Name,
+					ToolKey: step.ToolKey,
+					Reason:  "turned_off",
+				})
+				recordAutoScanSkippedSteps(sessionID, run.skippedSteps)
+				continue
+			}
 		}
 
 		// All three columns are written together, exactly as the browser helper did with its
