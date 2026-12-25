@@ -5,16 +5,17 @@ import useTargetURLs, { targetURLsKey } from './hooks/useTargetURLs.js';
 import { cancelAllScanPolls } from './utils/scanPolling.js';
 import { DEFAULT_NUCLEI_TEMPLATES, DEFAULT_NUCLEI_SEVERITIES } from './utils/nucleiDefaults';
 import { getHttpxResultsCount, calculateEstimatedScanTime } from './utils/scanMetrics.js';
-import Ars0nFrameworkHeader from './components/ars0nFrameworkHeader.js';
-import { confirmDialog, StatusPill } from './components/ui';
+import { confirmDialog, StatusPill, showToast as pushGlobalToast } from './components/ui';
+import AppShell from './shell/AppShell.js';
+import { useHashRoute } from './shell/useHashRoute.js';
+import { WorkspaceContext } from './workspace/WorkspaceContext.js';
+import { useAutoScanState } from './workspace/useAutoScanState.js';
+import { workflowForTargetType } from './data/targetTypes.js';
 import { formatCount } from './utils/formatters';
-import ManageScopeTargets from './components/manageScopeTargets.js';
 import ThreatFlowLinks, { linkWriteAction } from './components/ThreatFlowLinks.js';
 import ThreatNotes from './components/ThreatNotes.js';
 import fetchAmassScans from './utils/fetchAmassScans.js';
 import {
-  Container,
-  Fade,
   Card,
   Row,
   Col,
@@ -22,8 +23,6 @@ import {
   ListGroup,
   Modal,
   Table,
-  Toast,
-  ToastContainer,
   Spinner,
   ProgressBar,
   Alert,
@@ -268,7 +267,6 @@ const ManageEndpointsModal = lazy(() => import('./modals/ManageEndpointsModal'))
 const EndpointScanResultsModal = lazy(() => import('./modals/EndpointScanResultsModal'));
 const ExportModal = lazy(() => import('./modals/ExportModal.js'));
 const ImportModal = lazy(() => import('./modals/ImportModal.js'));
-const WelcomeModal = lazy(() => import('./modals/WelcomeModal.js'));
 // Which sections have their Config, Scan and Results built, and which category each tool belongs to.
 //
 // Derived from the section list rather than typed again, so wiring a new section up is adding its
@@ -546,7 +544,6 @@ const normalizeReflectionStatus = (data) => {
   };
 };
 
-const LaunchPadModal = lazy(() => import('./modals/LaunchPadModal.js'));
 const ConfigUploadModal = lazy(() => import('./modals/ConfigUploadModal.js'));
 const APIIntegrationModal = lazy(() => import('./modals/APIIntegrationModal.js'));
 const GoogleDorkingModal = lazy(() => import('./modals/GoogleDorkingModal.js'));
@@ -706,19 +703,21 @@ function App() {
   const [showActiveModal, setShowActiveModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
-  const [showWelcomeModal, setShowWelcomeModal] = useState(false);
-  const [showLaunchPadModal, setShowLaunchPadModal] = useState(false);
   const [showConfigUploadModal, setShowConfigUploadModal] = useState(false);
+  const [configUploadFileType, setConfigUploadFileType] = useState('burp');
+  const [methodChooserIntent, setMethodChooserIntent] = useState(null);
   const [showAPIIntegrationModal, setShowAPIIntegrationModal] = useState(false);
   const [selections, setSelections] = useState({
     type: '',
     inputText: '',
   });
   const [scopeTargets, setScopeTargets] = useState([]);
+  const [targetsLoaded, setTargetsLoaded] = useState(false);
+  const [targetsLoadError, setTargetsLoadError] = useState(false);
   const [activeTarget, setActiveTarget] = useState(null);
   const [amassScans, setAmassScans] = useState([]);
   const [errorMessage, setErrorMessage] = useState('');
-  const [fadeIn, setFadeIn] = useState(false);
+  const { route, navigate, replace, lastWorkspaceHash } = useHashRoute();
   const [mostRecentAmassScanStatus, setMostRecentAmassScanStatus] = useState(null);
   const [mostRecentAmassScan, setMostRecentAmassScan] = useState(null);
   const [isScanning, setIsScanning] = useState(false);
@@ -734,12 +733,34 @@ function App() {
   const [showSubdomainsModal, setShowSubdomainsModal] = useState(false);
   const [cloudDomains, setCloudDomains] = useState([]);
   const [showCloudDomainsModal, setShowCloudDomainsModal] = useState(false);
-  const [showToast, setShowToast] = useState(false);
-  const [toastMessage, setToastMessage] = useState('');
-  const [toastTitle, setToastTitle] = useState('Success');
-  // Success or warning. The toast was success-only, so anything that went wrong had nowhere to go but
-  // a blocking alert() the operator had to dismiss before they could carry on.
-  const [toastVariant, setToastVariant] = useState('success');
+  const pendingToastRef = useRef({ title: 'Success', message: '', variant: 'success' });
+  const setToastTitle = useCallback((t) => {
+    pendingToastRef.current.title = t;
+  }, []);
+  const setToastMessage = useCallback((m) => {
+    pendingToastRef.current.message = m;
+  }, []);
+  const setToastVariant = useCallback((v) => {
+    pendingToastRef.current.variant = v;
+  }, []);
+  const setShowToast = useCallback((val) => {
+    if (!val) return;
+    if (typeof val === 'string') {
+      pushGlobalToast({ message: val, variant: 'info' });
+      return;
+    }
+    if (typeof val === 'object') {
+      pushGlobalToast(val);
+      return;
+    }
+    const { title, message, variant } = pendingToastRef.current;
+    pushGlobalToast({
+      title: title || '',
+      message: message || '',
+      variant: variant || 'success',
+    });
+    pendingToastRef.current = { title: 'Success', message: '', variant: 'success' };
+  }, []);
   const [showInfraModal, setShowInfraModal] = useState(false);
   const [httpxScans, setHttpxScans] = useState([]);
   const [mostRecentHttpxScanStatus, setMostRecentHttpxScanStatus] = useState(null);
@@ -833,71 +854,50 @@ function App() {
   const [showAccountSecurityModal, setShowAccountSecurityModal] = useState(false);
   const [showTeamAdminModal, setShowTeamAdminModal] = useState(false);
   const [accessModalTarget, setAccessModalTarget] = useState(null);
-  const [showToolsModal, setShowToolsModal] = useState(false);
+  const showToolsModal = route.view === 'tools';
+  const setShowToolsModal = useCallback((open) => {
+    if (open) navigate('#/tools');
+    else replace(lastWorkspaceHash.current || '#/');
+  }, [navigate, replace, lastWorkspaceHash]);
   const [toolsModalInitialUrls, setToolsModalInitialUrls] = useState('');
   const [toolsModalInitialTab, setToolsModalInitialTab] = useState('url-populator');
-  const [isAutoScanning, setIsAutoScanning] = useState(false);
-  const [autoScanCurrentStep, setAutoScanCurrentStep] = useState(AUTO_SCAN_STEPS.IDLE);
-  const [autoScanTargetId, setAutoScanTargetId] = useState(null);
-  const [autoScanSessionId, setAutoScanSessionId] = useState(null);
-
-  // Auto-scan progress comes from the server, not from an in-page loop.
-  //
-  // This is what makes a refresh a non-event: on mount, and every few seconds after, the current
-  // step is read from auto_scan_state. A scan started in another tab, or before this page was
-  // reloaded, is adopted here rather than being invisible. Modelled on the fuzz-run poller for the
-  // same reason it was written that way -- the endpoint-scan poller only ever starts from a click,
-  // so its running flag is lost on refresh, which is exactly the bug being fixed.
-  useEffect(() => {
-    if (!activeTarget || activeTarget.type !== 'Wildcard') return undefined;
-    let cancelled = false;
-
-    const read = async () => {
-      try {
-        const res = await fetch(`/api/api/auto-scan-state/${activeTarget.id}`);
-        if (!res.ok || cancelled) return;
-        const state = await res.json();
-        const step = state.current_step || AUTO_SCAN_STEPS.IDLE;
-        setAutoScanCurrentStep(step);
-        setAutoScanTargetId(activeTarget.id);
-        // Running is derived, never remembered. A step that is neither idle nor completed means the
-        // server is mid-sequence, whoever started it and whatever this tab has been through.
-        const live = step !== AUTO_SCAN_STEPS.IDLE
-          && step !== AUTO_SCAN_STEPS.COMPLETED
-          && String(step).toLowerCase() !== 'idle'
-          && String(step).toLowerCase() !== 'completed';
-        setIsAutoScanning(live && !state.is_paused);
-
-        // Pause and cancel are server facts too, not just things this tab did. Deriving them here
-        // is what makes the controls correct after a refresh: previously both were React booleans,
-        // so a reloaded page showed a paused scan as running and offered Pause on a scan that was
-        // already stopping.
-        setIsAutoScanPaused(!!state.is_paused);
-        setIsAutoScanPausing(false);
-        // "Cancelling" is the window between the flag being set and the sequence noticing: the
-        // request is in, the current tool is still finishing. Once the run reaches a terminal step
-        // there is nothing left to cancel.
-        setIsAutoScanCancelling(!!state.is_cancelled && live);
-      } catch (err) {
-        // A failed poll is not a finished scan. Leaving the last known state alone is the honest
-        // reading; clearing it would make a network blip look like the run had ended.
-      }
-    };
-
-    read();
-    const timer = setInterval(read, 3000);
-    return () => { cancelled = true; clearInterval(timer); };
-  }, [activeTarget]);
+  const [, setAutoScanTargetId] = useState(null);
+  const [, setAutoScanSessionId] = useState(null);
+  const startAutoScanRef = useRef(null);
+  const openAutoScanHistoryRef = useRef(null);
+  const autoScan = useAutoScanState({
+    activeTarget,
+    consolidatedSubdomains,
+    mostRecentHttpxScan,
+    startAutoScan: () => startAutoScanRef.current?.(),
+    onOpenAutoScanHistory: () => openAutoScanHistoryRef.current?.(),
+  });
+  const isAutoScanning = autoScan.isRunning;
+  const isAutoScanPaused = autoScan.isPaused;
+  const isAutoScanPausing = autoScan.isPausing;
+  const isAutoScanCancelling = autoScan.isCancelling;
+  const autoScanCurrentStep = autoScan.currentStep;
+  const autoScanSessionId = autoScan.sessionId;
+  // Compatibility no-op setters for legacy helpers; useAutoScanState is the single source of truth.
+  const setIsAutoScanning = useCallback(() => {}, []);
+  const setAutoScanCurrentStep = useCallback(() => {}, []);
+  const setIsAutoScanPaused = useCallback(() => {}, []);
+  const setIsAutoScanPausing = useCallback(() => {}, []);
+  const setIsAutoScanCancelling = useCallback(() => {}, []);
   const [showAutoScanHistoryModal, setShowAutoScanHistoryModal] = useState(false);
   const [autoScanSessions, setAutoScanSessions] = useState([]);
-  // Add these state variables near the other auto scan related states
-  const [isAutoScanPaused, setIsAutoScanPaused] = useState(false);
-  const [isAutoScanPausing, setIsAutoScanPausing] = useState(false);
-  const [isAutoScanCancelling, setIsAutoScanCancelling] = useState(false);
 
-  const [showGlobalScansModal, setShowGlobalScansModal] = useState(false);
+  const showGlobalScansModal = route.view === 'global-scans';
+  const setShowGlobalScansModal = useCallback((open) => {
+    if (open) navigate('#/global-scans');
+    else replace(lastWorkspaceHash.current || '#/');
+  }, [navigate, replace, lastWorkspaceHash]);
   const [showNotesModal, setShowNotesModal] = useState(false);
-  const [showKnowledgeBaseModal, setShowKnowledgeBaseModal] = useState(false);
+  const showKnowledgeBaseModal = route.view === 'knowledge-base';
+  const setShowKnowledgeBaseModal = useCallback((open) => {
+    if (open) navigate('#/knowledge-base');
+    else replace(lastWorkspaceHash.current || '#/');
+  }, [navigate, replace, lastWorkspaceHash]);
   const [isWildfireRunning, setIsWildfireRunning] = useState(false);
   const [, setWildfireCancelled] = useState(false);
   const [wildfireProgress, setWildfireProgress] = useState(null);
@@ -2462,46 +2462,39 @@ function App() {
   };
 
   const fetchScopeTargets = async () => {
+    setTargetsLoadError(false);
     try {
-      const response = await fetch(
-        `/api/scopetarget/read`
-      );
+      const response = await fetch(`/api/scopetarget/read`);
       if (!response.ok) {
         throw new Error('Failed to fetch scope targets');
       }
       const data = await response.json();
-      setScopeTargets(data || []);
-      setFadeIn(true);
-      
-      const bblpDismissed = localStorage.getItem('bblp_modal_dismissed');
-      if (!bblpDismissed) {
-        setShowLaunchPadModal(true);
-      }
+      const list = Array.isArray(data) ? data : [];
+      setScopeTargets(list);
+      setTargetsLoaded(true);
 
-      if (data && data.length > 0) {
-        const activeTargets = data.filter(target => target.active);
-        
+      if (list.length > 0) {
+        const activeTargets = list.filter(target => target.active);
+
         if (activeTargets.length === 1) {
           setActiveTarget(activeTargets[0]);
         } else {
-          setActiveTarget(data[0]);
+          setActiveTarget(list[0]);
           try {
-            await fetch(
-              `/api/scopetarget/${data[0].id}/activate`,
-              {
-                method: 'POST',
-              }
-            );
+            await fetch(`/api/scopetarget/${list[0].id}/activate`, {
+              method: 'POST',
+            });
           } catch (error) {
             console.error('Error setting active scope target:', error);
           }
         }
-      } else if (bblpDismissed) {
-        setShowWelcomeModal(true);
+      } else {
+        setActiveTarget(null);
       }
     } catch (error) {
       console.error('Error fetching scope targets:', error);
-      setScopeTargets([]);
+      setTargetsLoadError(true);
+      setTargetsLoaded(true);
     }
   };
 
@@ -2932,11 +2925,13 @@ function App() {
     wildfireCancelledRef.current = false;
     setShowGlobalScansModal(true);
 
+    const wildfireStartedAt = Date.now();
     setWildfireProgress({
       targets,
       totalTargets: targets.length,
       currentIndex: 0,
-      currentTarget: targets[0]
+      currentTarget: targets[0],
+      startedAt: wildfireStartedAt,
     });
 
     for (let i = 0; i < targets.length; i++) {
@@ -2948,12 +2943,14 @@ function App() {
       const target = targets[i];
       console.log(`[Wildfire] Starting target ${i + 1}/${targets.length}: ${target.scope_target}`);
 
-      setWildfireProgress({
+      setWildfireProgress((prev) => ({
+        ...(prev || {}),
         targets,
         totalTargets: targets.length,
         currentIndex: i,
-        currentTarget: target
-      });
+        currentTarget: target,
+        startedAt: prev?.startedAt || wildfireStartedAt,
+      }));
 
       await handleActiveSelect(target);
       await new Promise(resolve => setTimeout(resolve, 2000));
@@ -3031,6 +3028,7 @@ function App() {
       currentTarget: null,
       scannedTargets: [],
       lastCompletedTarget: null,
+      startedAt: Date.now(),
       log: []
     });
 
@@ -4477,15 +4475,9 @@ function App() {
     setShowImportModal(false);
   };
 
-  const handleCloseWelcomeModal = () => {
-    setShowWelcomeModal(false);
-  };
-
-  const handleCloseLaunchPadModal = () => {
-    setShowLaunchPadModal(false);
-    if (scopeTargets.length === 0) {
-      setShowWelcomeModal(true);
-    }
+  const openConfigUpload = (fileType = 'burp') => {
+    setConfigUploadFileType(fileType);
+    setShowConfigUploadModal(true);
   };
 
   const handleCloseConfigUploadModal = () => {
@@ -4494,26 +4486,6 @@ function App() {
 
   const handleCloseAPIIntegrationModal = () => {
     setShowAPIIntegrationModal(false);
-  };
-
-  const handleWelcomeAddScopeTarget = () => {
-    setShowWelcomeModal(false);
-    setShowModal(true);
-  };
-
-  const handleWelcomeImportData = () => {
-    setShowWelcomeModal(false);
-    setShowImportModal(true);
-  };
-
-  const handleWelcomeUploadConfig = () => {
-    setShowWelcomeModal(false);
-    setShowConfigUploadModal(true);
-  };
-
-  const handleWelcomeUseAPI = () => {
-    setShowWelcomeModal(false);
-    setShowAPIIntegrationModal(true);
   };
 
   const handleImportSuccess = async (result) => {
@@ -4528,43 +4500,11 @@ function App() {
     await fetchScopeTargets();
   };
 
-  const handleBackToWelcome = () => {
-    setShowModal(false);
-    setShowImportModal(false);
-    setShowConfigUploadModal(false);
-    setShowAPIIntegrationModal(false);
-    setShowWelcomeModal(true);
-  };
-
   const handleOpenSettingsOnAPIKeysTab = () => {
     setShowAPIKeysConfigModal(false);
     setSettingsModalInitialTab('api-keys');
     setShowSettingsModal(true);
   };
-
-  // Add scroll position restoration
-  useEffect(() => {
-    const handleBeforeUnload = () => {
-      sessionStorage.setItem('scrollPosition', window.scrollY.toString());
-    };
-
-    const restoreScrollPosition = () => {
-      const scrollPosition = sessionStorage.getItem('scrollPosition');
-      if (scrollPosition) {
-        window.scrollTo({
-          top: parseInt(scrollPosition, 10),
-          behavior: 'smooth'
-        });
-      }
-    };
-
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    restoreScrollPosition();
-
-    return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-    };
-  }, []);
 
   const fetchAutoScanState = async (targetId) => {
     if (!targetId) return;
@@ -4684,52 +4624,30 @@ function App() {
 
   const handleCloseAutoScanHistoryModal = () => setShowAutoScanHistoryModal(false);
 
-  // Add this useEffect to poll for auto scan state changes
+  startAutoScanRef.current = startAutoScan;
+  openAutoScanHistoryRef.current = handleOpenAutoScanHistoryModal;
+
+  // Keep hash route aligned with targets/active target (1.5.2; Targets view arrives in PR 1e).
   useEffect(() => {
-    if (isAutoScanning && activeTarget && activeTarget.id) {
-      const interval = setInterval(async () => {
-        try {
-          const response = await fetch(
-            `/api/api/auto-scan-state/${activeTarget.id}`
-          );
-          
-          if (response.ok) {
-            const data = await response.json();
-            
-            // Update pause state
-            if (data.is_paused && !isAutoScanPaused) {
-              setIsAutoScanPaused(true);
-              setIsAutoScanPausing(false);
-            } else if (!data.is_paused && isAutoScanPaused) {
-              setIsAutoScanPaused(false);
-            }
-            
-            // Update cancel state - reset to false when the scan is no longer running
-            // This will switch the button back to "Cancel" after successful cancellation
-            if (data.is_cancelled && !isAutoScanCancelling) {
-              setIsAutoScanCancelling(true);
-            } else if (!isAutoScanning && isAutoScanCancelling) {
-              setIsAutoScanCancelling(false);
-            }
-            
-            // If scan completed, reset states
-            if (data.current_step === AUTO_SCAN_STEPS.COMPLETED) {
-              setIsAutoScanPaused(false);
-              setIsAutoScanPausing(false);
-              setIsAutoScanCancelling(false);
-            }
-          }
-        } catch (error) {
-          console.error('Error polling auto scan state:', error);
-        }
-      }, 2000);
-      
-      return () => clearInterval(interval);
-    } else if (!isAutoScanning && isAutoScanCancelling) {
-      // Reset the cancelling state when the scan is no longer running
-      setIsAutoScanCancelling(false);
+    if (!targetsLoaded || targetsLoadError) return;
+    if (route.view === 'targets') {
+      replace(lastWorkspaceHash.current || '#/');
+      return;
     }
-  }, [isAutoScanning, activeTarget, isAutoScanPaused, isAutoScanPausing, isAutoScanCancelling]);
+    if (route.view !== 'workspace') return;
+    if (scopeTargets.length === 0) {
+      if (window.location.hash && window.location.hash !== '#/') {
+        replace('#/');
+      }
+      return;
+    }
+    if (activeTarget) {
+      const wf = workflowForTargetType(activeTarget.type);
+      if (route.workflow !== wf) {
+        replace(`#/${wf}/overview`);
+      }
+    }
+  }, [targetsLoaded, targetsLoadError, scopeTargets.length, activeTarget, route.view, route.workflow, replace, lastWorkspaceHash]);
 
   const handleCloseReverseWhoisResultsModal = () => setShowReverseWhoisResultsModal(false);
   const handleOpenReverseWhoisResultsModal = () => setShowReverseWhoisResultsModal(true);
@@ -8010,67 +7928,38 @@ function App() {
   // were exact copies of the canonical "Amass Enum Company scans useEffect" above and fired the
   // same ~3 network calls each on every target switch). The canonical one remains.
 
+  const ws = {
+    targetsLoaded,
+    targetsLoadError,
+    scopeTargets,
+    activeTarget,
+    autoScan,
+    isAutoScanning,
+    isAutoScanPaused,
+    isAutoScanPausing,
+    isAutoScanCancelling,
+    autoScanCurrentStep,
+    isWildfireRunning,
+    wildfireProgress,
+    isSlowburnRunning,
+    slowburnProgress,
+    fetchScopeTargets,
+    handleOpen,
+    handleActiveModalOpen,
+    handleOpenSettingsModal,
+    handleOpenImportModal,
+    handleOpenExportModal,
+    openConfigUpload,
+    setShowAPIIntegrationModal,
+    setShowNotesModal,
+    setShowAccountSecurityModal,
+    setShowTeamAdminModal,
+    methodChooserIntent,
+    setMethodChooserIntent,
+  };
+
   return (
-    <Container data-bs-theme="dark" className="App" style={{ padding: '20px' }}>
-      <Ars0nFrameworkHeader
-        onSettingsClick={handleOpenSettingsModal}
-        onToolsClick={handleOpenToolsModal}
-        onExportClick={handleOpenExportModal}
-        onImportClick={handleOpenImportModal}
-        onGlobalScansClick={() => setShowGlobalScansModal(true)}
-        onNotesClick={() => setShowNotesModal(true)}
-        onKnowledgeBaseClick={() => setShowKnowledgeBaseModal(true)}
-        onAccountSecurityClick={() => setShowAccountSecurityModal(true)}
-        onTeamAdminClick={() => setShowTeamAdminModal(true)}
-        isGlobalScanRunning={isWildfireRunning || isSlowburnRunning}
-      />
-      <main>
-
-      <ToastContainer 
-        position="bottom-center"
-        style={{ 
-          position: 'fixed', 
-          bottom: 20,
-          left: '50%',
-          transform: 'translateX(-50%)',
-          zIndex: 1000,
-          minWidth: '300px'
-        }}
-      >
-        <Toast 
-          show={showToast} 
-          onClose={() => setShowToast(false)}
-          className={`custom-toast ${!showToast ? 'hide' : ''}`}
-          autohide
-          delay={toastVariant === 'warning' ? 12000 : 3000}
-        >
-          <Toast.Header>
-            {toastVariant === 'warning' ? (
-              <MdWarning className="me-2" size={20} color="#ff0000" />
-            ) : (
-              <MdCheckCircle
-                className="success-icon me-2"
-                size={20}
-                color="#ff0000"
-              />
-            )}
-            <strong className="me-auto" style={{ 
-              color: '#ff0000',
-              fontSize: '0.95rem',
-              letterSpacing: '0.5px'
-            }}>
-              {toastTitle}
-            </strong>
-          </Toast.Header>
-          <Toast.Body style={{ color: '#ffffff' }}>
-            <div className="d-flex align-items-center">
-              {/* pre-wrap because a warning may name several steps, one per line. */}
-              <span style={{ whiteSpace: 'pre-wrap' }}>{toastMessage}</span>
-            </div>
-          </Toast.Body>
-        </Toast>
-      </ToastContainer>
-
+    <WorkspaceContext.Provider value={ws}>
       {showModal && (<Suspense fallback={null}><AddScopeTargetModal
         show={showModal}
         handleClose={handleClose}
@@ -8078,8 +7967,6 @@ function App() {
         handleSelect={handleSelect}
         handleFormSubmit={handleSubmit}
         errorMessage={errorMessage}
-        showBackButton={true}
-        onBackClick={handleBackToWelcome}
       /></Suspense>)}
 
       {showActiveModal && (<Suspense fallback={null}><SelectActiveScopeTargetModal
@@ -8153,26 +8040,6 @@ function App() {
           show={showImportModal}
           handleClose={handleCloseImportModal}
           onSuccess={handleImportSuccess}
-          showBackButton={scopeTargets.length === 0}
-          onBackClick={handleBackToWelcome}
-        />
-      </Suspense>
-
-      <Suspense fallback={<div />}>
-        <LaunchPadModal
-          show={showLaunchPadModal}
-          handleClose={handleCloseLaunchPadModal}
-        />
-      </Suspense>
-
-      <Suspense fallback={<div />}>
-        <WelcomeModal
-          show={showWelcomeModal}
-          handleClose={handleCloseWelcomeModal}
-          onAddScopeTarget={handleWelcomeAddScopeTarget}
-          onImportData={handleWelcomeImportData}
-          onUploadConfig={handleWelcomeUploadConfig}
-          onUseAPI={handleWelcomeUseAPI}
         />
       </Suspense>
 
@@ -8181,8 +8048,7 @@ function App() {
           show={showConfigUploadModal}
           handleClose={handleCloseConfigUploadModal}
           onSuccess={handleConfigUploadSuccess}
-          showBackButton={scopeTargets.length === 0}
-          onBackClick={handleBackToWelcome}
+          initialFileType={configUploadFileType}
         />
       </Suspense>
 
@@ -8191,8 +8057,6 @@ function App() {
           show={showAPIIntegrationModal}
           handleClose={handleCloseAPIIntegrationModal}
           onSuccess={handleAPIIntegrationSuccess}
-          showBackButton={scopeTargets.length === 0}
-          onBackClick={handleBackToWelcome}
         />
       </Suspense>
 
@@ -8466,30 +8330,13 @@ function App() {
         onPopulateBurp={handleOpenToolsModalWithUrls}
       /></Suspense>)}
 
-      <Fade in={fadeIn}>
-        <ManageScopeTargets
-          handleOpen={handleOpen}
-          handleActiveModalOpen={handleActiveModalOpen}
-          activeTarget={activeTarget}
-          scopeTargets={scopeTargets}
-          getTypeIcon={getTypeIcon}
-          onAutoScan={startAutoScan}
-          isAutoScanning={isAutoScanning}
-          isAutoScanPaused={isAutoScanPaused}
-          isAutoScanPausing={isAutoScanPausing}
-          isAutoScanCancelling={isAutoScanCancelling}
-          setIsAutoScanPausing={setIsAutoScanPausing}
-          setIsAutoScanCancelling={setIsAutoScanCancelling}
-          autoScanCurrentStep={autoScanCurrentStep}
-          mostRecentGauScanStatus={mostRecentGauScanStatus}
-          consolidatedSubdomains={consolidatedSubdomains}
-          mostRecentHttpxScan={mostRecentHttpxScan}
-          onOpenAutoScanHistory={handleOpenAutoScanHistoryModal}
-        />
-      </Fade>
-
+      <AppShell
+        route={route}
+        navigate={navigate}
+        lastWorkspaceHash={lastWorkspaceHash}
+      >
       {activeTarget && (
-        <Fade className="mt-3" in={fadeIn}>
+        <div className="mt-3">
           <div>
             {activeTarget.type === 'Company' && (
               <div className="mb-4">
@@ -11876,8 +11723,9 @@ function App() {
               </div>
             )}
           </div>
-        </Fade>
+        </div>
       )}
+      </AppShell>
       <Suspense fallback={<div />}>
         <MetaDataModal
           showMetaDataModal={showMetaDataModal}
@@ -12760,8 +12608,7 @@ function App() {
           />
         </Suspense>
       )}
-      </main>
-    </Container>
+    </WorkspaceContext.Provider>
   );
 }
 

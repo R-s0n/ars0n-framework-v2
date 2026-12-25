@@ -1,10 +1,16 @@
 import { Modal, Button, Form, Spinner, Alert, Card, Tabs, Tab, ButtonGroup, Badge, Table } from 'react-bootstrap';
 import { FaArrowLeft, FaFileUpload, FaCheckCircle, FaExclamationTriangle, FaFile, FaTimes } from '../components/ui/icons';
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 
-function ConfigUploadModal({ show, handleClose, onSuccess, showBackButton, onBackClick }) {
+function ConfigUploadModal({ show, handleClose, onSuccess, initialFileType = 'burp', showBackButton, onBackClick }) {
   const [activeTab, setActiveTab] = useState('hackerone');
-  const [fileType, setFileType] = useState('burp');
+  const [fileType, setFileType] = useState(initialFileType);
+
+  useEffect(() => {
+    if (show) {
+      setFileType(initialFileType || 'burp');
+    }
+  }, [show, initialFileType]);
   const [selectedFile, setSelectedFile] = useState(null);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadResult, setUploadResult] = useState(null);
@@ -344,7 +350,7 @@ function ConfigUploadModal({ show, handleClose, onSuccess, showBackButton, onBac
   const handleModalClose = () => {
     handleReset();
     setActiveTab('hackerone');
-    setFileType('burp');
+    setFileType(initialFileType || 'burp');
     handleClose();
   };
 
