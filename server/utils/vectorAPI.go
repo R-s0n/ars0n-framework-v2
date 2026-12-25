@@ -56,27 +56,103 @@ func GetVectorScanStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var scan struct {
-		ID        string  `json:"scan_id"`
-		Status    string  `json:"status"`
-		Total     int     `json:"total_vectors"`
-		Eligible  int     `json:"eligible_vectors"`
-		Completed int     `json:"completed_vectors"`
-		Findings  int     `json:"finding_count"`
-		Host      string  `json:"current_host"`
-		Error     *string `json:"error"`
-		CreatedAt string  `json:"created_at"`
+		ID             string         `json:"scan_id"`
+		Status         string         `json:"status"`
+		Total          int            `json:"total_vectors"`
+		Eligible       int            `json:"eligible_vectors"`
+		Completed      int            `json:"completed_vectors"`
+		Findings       int            `json:"finding_count"`
+		Host           string         `json:"current_host"`
+		Error          *string        `json:"error"`
+		CreatedAt      string         `json:"created_at"`
+		CompletedAt    *string        `json:"completed_at,omitempty"`
+		SeverityCounts map[string]int `json:"severity_counts,omitempty"`
 	}
 	err := dbPool.QueryRow(ctx, `
 		SELECT id::text, status, total_vectors, eligible_vectors, completed_vectors,
-		       finding_count, current_host, error, created_at::text
+		       finding_count, current_host, error, created_at::text, completed_at::text
 		FROM vector_scans WHERE scope_target_id = $1 AND tool = $2
 		ORDER BY created_at DESC LIMIT 1`, scopeTargetID, toolKey).
 		Scan(&scan.ID, &scan.Status, &scan.Total, &scan.Eligible, &scan.Completed,
-			&scan.Findings, &scan.Host, &scan.Error, &scan.CreatedAt)
+			&scan.Findings, &scan.Host, &scan.Error, &scan.CreatedAt, &scan.CompletedAt)
 	if err == nil {
+		sevCounts := map[string]int{}
+		if sRows, serr := dbPool.Query(ctx, `
+			SELECT LOWER(COALESCE(NULLIF(BTRIM(severity), ''), 'info')), count(*)::int
+			FROM vector_findings
+			WHERE scan_id = $1
+			GROUP BY 1`, scan.ID); serr == nil {
+			for sRows.Next() {
+				var sev string
+				var cnt int
+				if sRows.Scan(&sev, &cnt) == nil {
+					sevCounts[sev] = cnt
+				}
+			}
+			sRows.Close()
+		}
+		scan.SeverityCounts = sevCounts
 		out["scan"] = scan
+		out["severity_counts"] = sevCounts
 	}
 	json.NewEncoder(w).Encode(out)
+}
+
+// GetVectorScanRuns answers GET /{category}/{scope_target_id}/{tool}/runs: up to 200 past runs of
+// one vector tool on one scope target, newest first (2.12).
+func GetVectorScanRuns(category string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		vars := mux.Vars(r)
+		scopeTargetID, toolKey := vars["scope_target_id"], vars["tool"]
+
+		tool, ok := VectorToolByKey(toolKey)
+		if !ok {
+			writeJSONError(w, http.StatusNotFound, "unknown_tool", "No scanner called "+toolKey+".")
+			return
+		}
+		if category != "" && tool.Category != category {
+			writeJSONError(w, http.StatusNotFound, "wrong_category",
+				toolKey+" is a "+tool.Category+" tool, not a "+category+" one.")
+			return
+		}
+
+		type vectorRunRow struct {
+			ID               string  `json:"id"`
+			Status           string  `json:"status"`
+			CreatedAt        string  `json:"created_at"`
+			CompletedAt      *string `json:"completed_at,omitempty"`
+			EligibleVectors  int     `json:"eligible_vectors"`
+			CompletedVectors int     `json:"completed_vectors"`
+			FindingCount     int     `json:"finding_count"`
+			Error            string  `json:"error,omitempty"`
+		}
+		runs := []vectorRunRow{}
+		rows, err := dbPool.Query(r.Context(), `
+			SELECT id::text, status, created_at::text, completed_at::text,
+			       eligible_vectors, completed_vectors, finding_count, COALESCE(error, '')
+			FROM vector_scans
+			WHERE scope_target_id = $1 AND tool = $2
+			ORDER BY created_at DESC
+			LIMIT 200`, scopeTargetID, toolKey)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "db_error", "Failed loading scan history")
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var row vectorRunRow
+			if rows.Scan(&row.ID, &row.Status, &row.CreatedAt, &row.CompletedAt,
+				&row.EligibleVectors, &row.CompletedVectors, &row.FindingCount, &row.Error) == nil {
+				runs = append(runs, row)
+			}
+		}
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"tool":      tool.Key,
+			"tool_name": tool.Name,
+			"runs":      runs,
+		})
+	}
 }
 
 // GetVectorResults answers GET /xss/{scope_target_id}/{tool}/results.

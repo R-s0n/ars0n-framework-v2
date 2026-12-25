@@ -25,14 +25,15 @@ type RequestPayload struct {
 
 // ResponsePayload represents the response for reading scope targets
 type ResponsePayload struct {
-	ID              string `json:"id"`
-	Type            string `json:"type"`
-	ScopeTarget     string `json:"scope_target"`
-	Active          bool   `json:"active"`
-	Visibility      string `json:"visibility,omitempty"`
-	CreatedBy       string `json:"created_by,omitempty"`
-	AccessRole      string `json:"access_role,omitempty"`
-	CanManageAccess bool   `json:"can_manage_access"`
+	ID              string    `json:"id"`
+	Type            string    `json:"type"`
+	ScopeTarget     string    `json:"scope_target"`
+	Active          bool      `json:"active"`
+	Visibility      string    `json:"visibility,omitempty"`
+	CreatedBy       string    `json:"created_by,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+	AccessRole      string    `json:"access_role,omitempty"`
+	CanManageAccess bool      `json:"can_manage_access"`
 }
 
 // ScanSummary represents a summary of a scan
@@ -152,6 +153,7 @@ func ReadScopeTarget(w http.ResponseWriter, r *http.Request) {
 		rows, err = dbPool.Query(ctx, `
 			SELECT st.id::text, st.type, st.scope_target, st.active,
 			       COALESCE(st.visibility, 'workspace'), COALESCE(st.created_by::text, ''),
+			       st.created_at,
 			       COALESCE(m.access_role, '')
 			  FROM scope_targets st
 			  LEFT JOIN scope_target_members m ON m.scope_target_id = st.id AND m.user_id = $1
@@ -168,6 +170,7 @@ func ReadScopeTarget(w http.ResponseWriter, r *http.Request) {
 		rows, err = dbPool.Query(ctx, `
 			SELECT st.id::text, st.type, st.scope_target, st.active,
 			       COALESCE(st.visibility, 'workspace'), COALESCE(st.created_by::text, ''),
+			       st.created_at,
 			       COALESCE(m.access_role, '')
 			  FROM scope_targets st
 			  LEFT JOIN scope_target_members m ON m.scope_target_id = st.id AND m.user_id = $1
@@ -185,7 +188,7 @@ func ReadScopeTarget(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var res ResponsePayload
 		var memberRole string
-		if err := rows.Scan(&res.ID, &res.Type, &res.ScopeTarget, &res.Active, &res.Visibility, &res.CreatedBy, &memberRole); err != nil {
+		if err := rows.Scan(&res.ID, &res.Type, &res.ScopeTarget, &res.Active, &res.Visibility, &res.CreatedBy, &res.CreatedAt, &memberRole); err != nil {
 			log.Printf("Error scanning row: %v", err)
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 			return

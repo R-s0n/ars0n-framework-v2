@@ -425,6 +425,7 @@ func buildRouter() *mux.Router {
 		r.HandleFunc(prefix+"/{scope_target_id}/{tool}/scan", utils.RunVectorScan).Methods("POST", "OPTIONS")
 		r.HandleFunc(prefix+"/{scope_target_id}/{tool}/cancel", utils.CancelVectorScan).Methods("POST", "OPTIONS")
 		r.HandleFunc(prefix+"/{scope_target_id}/{tool}/status", utils.GetVectorScanStatus).Methods("GET", "OPTIONS")
+		r.HandleFunc(prefix+"/{scope_target_id}/{tool}/runs", utils.GetVectorScanRuns(category)).Methods("GET", "OPTIONS")
 		r.HandleFunc(prefix+"/{scope_target_id}/{tool}/results", utils.GetVectorResults(category)).Methods("GET", "OPTIONS")
 		// Full stdout for ONE exec, fetched on demand. The results payload carries only trace summaries
 		// because a single sqlmap run can print megabytes, and pulling all of them on every poll of the
