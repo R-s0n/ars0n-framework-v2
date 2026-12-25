@@ -682,7 +682,6 @@ function App() {
   const [isAssetfinderScanning, setIsAssetfinderScanning] = useState(false);
   const [showAssetfinderResultsModal, setShowAssetfinderResultsModal] = useState(false);
   const [showCTLResultsModal, setShowCTLResultsModal] = useState(false);
-  const [showCTLApiErrorModal, setShowCTLApiErrorModal] = useState(false);
   const [ctlScans, setCTLScans] = useState([]);
   const [isCTLScanning, setIsCTLScanning] = useState(false);
   const [mostRecentCTLScan, setMostRecentCTLScan] = useState(null);
@@ -1125,29 +1124,6 @@ function App() {
   // server writes when the scan FINISHES. Mid-run it is empty, so the card would show "---" or, if
   // the row had not been replaced yet, the PREVIOUS scan's duration presented as the current one.
   // Elapsed time is derived from the running scan's created_at instead, and this tick is what makes
-  // it advance.
-  const [scanClockTick, setScanClockTick] = useState(0);
-  const amassScanRunning = isScanning || mostRecentAmassScanStatus === 'pending';
-  useEffect(() => {
-    if (!amassScanRunning) return undefined;
-    const t = setInterval(() => setScanClockTick((n) => n + 1), 1000);
-    return () => clearInterval(t);
-  }, [amassScanRunning]);
-
-  const amassElapsed = useMemo(() => {
-    if (!amassScanRunning) return null;
-    const startedAt = mostRecentAmassScan?.created_at;
-    if (!startedAt) return null;
-    const secs = Math.max(0, Math.floor((Date.now() - new Date(startedAt).getTime()) / 1000));
-    const h = Math.floor(secs / 3600);
-    const m = Math.floor((secs % 3600) / 60);
-    const s = secs % 60;
-    return h > 0
-      ? `${h}h ${String(m).padStart(2, '0')}m`
-      : `${m}m ${String(s).padStart(2, '0')}s`;
-    // scanClockTick is the whole point of the dependency: it is what re-renders the clock.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [amassScanRunning, mostRecentAmassScan, scanClockTick]);
   // Which crawler's config modal is open, or null. One piece of state for all three, since only
   // one can be open at a time.
   const [crawlerConfigTool, setCrawlerConfigTool] = useState(null);
@@ -4303,24 +4279,6 @@ function App() {
       );
     }
   }, [activeTarget]);
-
-  const [metaDataElapsedTime, setMetaDataElapsedTime] = useState('0m 00s');
-
-  useEffect(() => {
-    let intervalId;
-    if ((mostRecentMetaDataScanStatus === 'running' || mostRecentMetaDataScanStatus === 'pending' || mostRecentMetaDataScanStatus === 'cancelling') && 
-        mostRecentMetaDataScan && mostRecentMetaDataScan.created_at) {
-      intervalId = setInterval(() => {
-        const elapsed = Math.floor((new Date() - new Date(mostRecentMetaDataScan.created_at)) / 1000);
-        const minutes = Math.floor(elapsed / 60);
-        const seconds = elapsed % 60;
-        setMetaDataElapsedTime(`${minutes}m ${seconds.toString().padStart(2, '0')}s`);
-      }, 1000);
-    }
-    return () => {
-      if (intervalId) clearInterval(intervalId);
-    };
-  }, [mostRecentMetaDataScanStatus, mostRecentMetaDataScan]);
 
   useEffect(() => {
     if (activeTarget && activeTarget.id) {
@@ -8168,11 +8126,9 @@ function App() {
   const ws = {
     WAF_POSTURE,
     activeTarget,
-    amassElapsed,
     amassEnumCompanyCloudDomains,
     amassEnumScannedDomainsCount,
     amassIntelNetworkRanges,
-    amassScanRunning,
     archiveHostCounts,
     attackSurfaceASNsCount,
     attackSurfaceCloudAssetsCount,
@@ -8419,7 +8375,6 @@ function App() {
     manualCrawlAuthHostCount,
     manualCrawlConnected,
     manualCrawlDirectCount,
-    metaDataElapsedTime,
     metabigorNetworkRanges,
     methodChooserIntent,
     mostRecentAmassEnumCompanyScan,
@@ -8507,7 +8462,6 @@ function App() {
     setShowAPIIntegrationModal,
     setShowAPIKeysConfigModal,
     setShowAccountSecurityModal,
-    setShowCTLApiErrorModal,
     setShowIPPortScanConfigModal,
     setShowNotesModal,
     setShowTeamAdminModal,
@@ -8825,47 +8779,6 @@ function App() {
         handleCloseCTLResultsModal={handleCloseCTLResultsModal}
         ctlResults={mostRecentCTLScan}
       /></Suspense>)}
-
-      <Modal data-bs-theme="dark" show={showCTLApiErrorModal} onHide={() => setShowCTLApiErrorModal(false)} centered>
-        <Modal.Header closeButton>
-          <Modal.Title className="d-flex align-items-center gap-2">
-            <i className="bi bi-exclamation-triangle-fill" style={{ color: 'var(--af-warning-icon)' }} aria-hidden="true" />
-            <span>CTL Scan - API Issue</span>
-          </Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          <p>
-            The CTL (Certificate Transparency Log) scan works by making an HTTP request to{' '}
-            <a href="https://crt.sh" target="_blank" rel="noopener noreferrer">crt.sh</a>,
-            a public API that indexes SSL/TLS certificates from Certificate Transparency logs.
-          </p>
-          <p>
-            The scan failed because the crt.sh API returned an error
-            {(() => {
-              const errScan = mostRecentCTLScan?.status === 'error' ? mostRecentCTLScan
-                : mostRecentCTLCompanyScan?.status === 'error' ? mostRecentCTLCompanyScan : null;
-              if (errScan?.stderr) {
-                const match = errScan.stderr.match(/status code[:\s]*(\d+)/i);
-                if (match) return <> (<code>HTTP {match[1]}</code>)</>;
-              }
-              return null;
-            })()}.
-            This typically happens when:
-          </p>
-          <ul>
-            <li><strong>Rate limiting (429)</strong> - Too many requests have been made to crt.sh in a short period.</li>
-            <li><strong>Server overload (503)</strong> - The crt.sh service is temporarily overwhelmed by traffic.</li>
-            <li><strong>Timeout</strong> - The API took too long to respond for a large domain.</li>
-          </ul>
-          <p className="mb-0">
-            This is not a bug in the framework. Simply <strong>wait a few minutes and try the scan again</strong>.
-            The crt.sh API is a free community resource and occasionally struggles under heavy load.
-          </p>
-        </Modal.Body>
-        <Modal.Footer>
-          <Button variant="light" className="af-btn-primary" onClick={() => setShowCTLApiErrorModal(false)}>Got it</Button>
-        </Modal.Footer>
-      </Modal>
 
       {showCTLCompanyResultsModal && (<Suspense fallback={null}><CTLCompanyResultsModal
         showCTLCompanyResultsModal={showCTLCompanyResultsModal}

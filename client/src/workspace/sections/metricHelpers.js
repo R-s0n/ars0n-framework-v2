@@ -1,6 +1,36 @@
 import { countLines } from '../../scan/adapters';
 import { visibleThreats } from '../shared/threatHelpers';
 
+export { countLines };
+
+/**
+ * Count unique subdomain hostnames in a Wildcard GAU scan's NDJSON result.
+ */
+export function gauSubdomainCount(scan) {
+  if (!scan?.result) return null;
+  const raw = typeof scan.result === 'object' && 'String' in scan.result
+    ? (scan.result.Valid ? scan.result.String : '')
+    : scan.result;
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const lines = raw.split('\n').filter((line) => line.trim());
+    const hosts = new Set();
+    for (const line of lines) {
+      const parsed = JSON.parse(line);
+      if (parsed?.url) {
+        try {
+          hosts.add(new URL(parsed.url).hostname);
+        } catch {
+          // ignore malformed URL
+        }
+      }
+    }
+    return hosts.size;
+  } catch {
+    return countLines(raw);
+  }
+}
+
 /**
  * Sum numbers, returning null if all inputs are null/undefined.
  */
@@ -50,6 +80,16 @@ export function cloudEnumAssetCount(scan) {
     ? (scan.result.Valid ? scan.result.String : '')
     : scan.result;
   if (!raw) return scan.status === 'success' || scan.status === 'completed' ? 0 : null;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.filter((a) => a && a.platform && a.target).length;
+      }
+    } catch {
+      // fall through to line count
+    }
+  }
   return countLines(raw);
 }
 

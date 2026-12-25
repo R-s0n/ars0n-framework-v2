@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Button, InlineConfirm, MetricGrid, StatusPill } from '../../components/ui';
+import { ActionBar, Button, InlineConfirm, MetricGrid, StatusPill } from '../../components/ui';
 import { useNow } from '../../scan/useNow';
 import { AUTO_SCAN_STEP_TOOL } from '../../utils/autoScanConstants';
 import {
@@ -135,7 +135,11 @@ export default function AutoScanPanel({ autoScan: autoScanProp = null, ws: wsPro
     : 'Auto scan stops after the current step.';
 
   return (
-    <section className="af-autoscan-panel is-wide" aria-label="Auto scan">
+    <section
+      className="af-autoscan-panel is-wide"
+      data-card="wildcard/overview/auto-scan"
+      aria-label="Auto scan"
+    >
       <div className="af-autoscan-panel-head">
         <div className="af-autoscan-panel-copy">
           <h2>Auto scan</h2>
@@ -237,61 +241,41 @@ export default function AutoScanPanel({ autoScan: autoScanProp = null, ws: wsPro
         </ol>
       )}
 
-      <div className="af-autoscan-panel-actions">
-        {(status === 'idle' || status === 'completed' || status === 'cancelled' || status === 'failed') && (
-          <Button tier="primary" size="md" onClick={autoScan.actions?.start}>
-            Auto scan
-          </Button>
-        )}
-
-        {(status === 'running' || status === 'pausing') && (
-          <>
-            <Button tier="primary" size="md" busy busyLabel="Auto scanning…" disabled>
-              Auto scan
-            </Button>
-            <Button
-              tier="secondary"
-              size="md"
-              busy={status === 'pausing'}
-              busyLabel="Pausing…"
-              onClick={autoScan.actions?.pause}
-            >
-              Pause
-            </Button>
-          </>
-        )}
-
-        {(status === 'paused' || status === 'resuming') && (
-          <Button
-            tier="primary"
-            size="md"
-            busy={status === 'resuming'}
-            busyLabel="Resuming…"
-            onClick={autoScan.actions?.resume}
-          >
-            Resume
-          </Button>
-        )}
-
-        {status === 'cancelling' && (
-          <Button tier="primary" size="md" busy busyLabel="Auto scanning…" disabled>
-            Auto scan
-          </Button>
-        )}
-
-        <Button tier="secondary" size="md" onClick={autoScan.actions?.openHistory}>
-          History
-        </Button>
-        <Button tier="secondary" size="md" onClick={autoScan.actions?.openConfigure}>
-          Configure
-        </Button>
-
-        {(status === 'running' || status === 'pausing' || status === 'paused' || status === 'resuming') && (
-          <Button tier="link" size="md" onClick={() => setConfirmCancelOpen(true)}>
-            Cancel
-          </Button>
-        )}
-      </div>
+      <ActionBar
+        name="Auto scan"
+        actions={{
+          primary:
+            status === 'paused' || status === 'resuming'
+              ? {
+                  label: 'Resume',
+                  busy: status === 'resuming',
+                  busyLabel: 'Resuming\u2026',
+                  onClick: autoScan.actions?.resume,
+                }
+              : {
+                  label: 'Auto scan',
+                  busy: status === 'running' || status === 'pausing' || status === 'cancelling',
+                  busyLabel: status === 'cancelling' ? 'Cancelling\u2026' : 'Auto scanning\u2026',
+                  onClick: autoScan.actions?.start,
+                },
+          views:
+            status === 'running' || status === 'pausing'
+              ? [
+                  {
+                    label: status === 'pausing' ? 'Pausing\u2026' : 'Pause',
+                    disabled: status === 'pausing',
+                    onClick: autoScan.actions?.pause,
+                  },
+                ]
+              : [],
+          history: { onClick: autoScan.actions?.openHistory },
+          configure: { onClick: autoScan.actions?.openConfigure },
+          cancelLink:
+            status === 'running' || status === 'pausing' || status === 'paused' || status === 'resuming'
+              ? { label: 'Cancel', onClick: () => setConfirmCancelOpen(true) }
+              : null,
+        }}
+      />
 
       <InlineConfirm
         open={confirmCancelOpen}
