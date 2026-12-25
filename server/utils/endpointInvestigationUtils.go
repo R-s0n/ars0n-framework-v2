@@ -214,6 +214,11 @@ func RunEndpointInvestigation(w http.ResponseWriter, r *http.Request) {
 func ExecuteEndpointInvestigation(scanID, scopeTargetID string) {
 	log.Printf("[INFO] Starting endpoint investigation for scope target %s (scan ID: %s)", scopeTargetID, scanID)
 	startTime := time.Now()
+	ctx, finishRun := BeginScanRun("endpoint_investigation", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "endpoint_investigation", scanID) {
+		return
+	}
 
 	// Out-of-scope endpoints never enter the work list. ScanClient refuses them anyway, but Tier 0
 	// below still uses a raw http.Client, so leaving them in would send real third-party traffic.
@@ -312,7 +317,7 @@ func ExecuteEndpointInvestigation(scanID, scopeTargetID string) {
 		// Cooperative cancel, checked before each endpoint's work so a Stop takes effect within one
 		// endpoint and before any more traffic goes out. UpdateEndpointInvestigationProgress is guarded
 		// against resurrecting a cancelled row, so the flag the operator set survives to be seen here.
-		if investigationCancelled(scanID) {
+		if ScanStopped(ctx, "endpoint_investigation", scanID) || investigationCancelled(scanID) {
 			partial, _ := json.Marshal(map[string]interface{}{"endpoints": results})
 			UpdateEndpointInvestigationStatus(scanID, "cancelled", len(endpoints), i, string(partial),
 				"Cancelled by operator; partial Tier 0 results saved.", time.Since(startTime).String())
@@ -333,7 +338,14 @@ func ExecuteEndpointInvestigation(scanID, scopeTargetID string) {
 
 		log.Printf("[INFO] Investigating endpoint %d/%d: %s", i+1, len(endpoints), ep.URL)
 
-		result := investigateEndpoint(ep.ID, canonicalURL[ep.ID], ep.URL, ep.Method, authCtx, observed[ep.ID], scope)
+		result := investigateEndpointCtx(ctx, ep.ID, canonicalURL[ep.ID], ep.URL, ep.Method, authCtx, observed[ep.ID], scope)
+		if ScanStopped(ctx, "endpoint_investigation", scanID) || investigationCancelled(scanID) {
+			partial, _ := json.Marshal(map[string]interface{}{"endpoints": results})
+			UpdateEndpointInvestigationStatus(scanID, "cancelled", len(endpoints), i, string(partial),
+				"Cancelled by operator; partial Tier 0 results saved.", time.Since(startTime).String())
+			log.Printf("[INFO] Investigation %s cancelled during endpoint %d/%d; partial results saved", scanID, i+1, len(endpoints))
+			return
+		}
 		blockGuard.NoteBlock(epHost, result.Blocked)
 		results = append(results, result)
 		if len(result.Signals) > 0 {
@@ -353,6 +365,13 @@ func ExecuteEndpointInvestigation(scanID, scopeTargetID string) {
 		}
 	}
 
+	if ScanStopped(ctx, "endpoint_investigation", scanID) || investigationCancelled(scanID) {
+		partial, _ := json.Marshal(map[string]interface{}{"endpoints": results})
+		UpdateEndpointInvestigationStatus(scanID, "cancelled", len(endpoints), len(endpoints), string(partial),
+			"Cancelled by operator; Tier 0 results saved.", time.Since(startTime).String())
+		return
+	}
+
 	// Save the full Tier 0 result set before Tier 1, which is paced and can run long: if Tier 1 is
 	// killed or times out, the Tier 0 investigation is preserved rather than lost.
 	if cp, err := json.Marshal(map[string]interface{}{"endpoints": results}); err == nil {
@@ -362,7 +381,7 @@ func ExecuteEndpointInvestigation(scanID, scopeTargetID string) {
 
 	// Tier 1: the probes that cost a request. Paced by the same budget the Routing & WAF Probe
 	// measured, ordered by what Tier 0 found, and stopped when the budget runs out.
-	tier1Signals, tier1Notes := runInvestigationTier1(scopeTargetID, endpoints, results, authCtx, scope)
+	tier1Signals, tier1Notes, tier1Stopped := runInvestigationTier1(ctx, scanID, scopeTargetID, endpoints, results, authCtx, scope)
 	LogTier1Summary(tier1Signals, tier1Notes)
 
 	var hostFindings []Signal
@@ -411,8 +430,12 @@ func ExecuteEndpointInvestigation(scanID, scopeTargetID string) {
 		return
 	}
 
-	UpdateEndpointInvestigationStatus(scanID, "success", len(endpoints), len(endpoints), string(resultJSON), "", time.Since(startTime).String())
-	log.Printf("[INFO] Endpoint investigation completed for scope target %s", scopeTargetID)
+	finalStatus := "success"
+	if tier1Stopped || ScanStopped(ctx, "endpoint_investigation", scanID) || investigationCancelled(scanID) {
+		finalStatus = "cancelled"
+	}
+	UpdateEndpointInvestigationStatus(scanID, finalStatus, len(endpoints), len(endpoints), string(resultJSON), "", time.Since(startTime).String())
+	log.Printf("[INFO] Endpoint investigation finished (%s) for scope target %s", finalStatus, scopeTargetID)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -489,6 +512,14 @@ func redirectChainBreak(resp *http.Response) string {
 // label, not a destination.
 func investigateEndpoint(endpointID, canonicalURL, probeURL, method string, authCtx *ScopedAuthContext,
 	observedParams map[string]string, scope *ScanScope) EndpointInvestigationResult {
+	return investigateEndpointCtx(context.Background(), endpointID, canonicalURL, probeURL, method, authCtx, observedParams, scope)
+}
+
+func investigateEndpointCtx(ctx context.Context, endpointID, canonicalURL, probeURL, method string, authCtx *ScopedAuthContext,
+	observedParams map[string]string, scope *ScanScope) EndpointInvestigationResult {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	urlStr := probeURL
 
 	// Resolved per endpoint, because credentials are host-bound. Authenticated now means "this
@@ -562,7 +593,7 @@ func investigateEndpoint(endpointID, canonicalURL, probeURL, method string, auth
 	}
 
 	reqStart := time.Now()
-	req, err := http.NewRequest(method, urlStr, nil)
+	req, err := http.NewRequestWithContext(ctx, method, urlStr, nil)
 	if err != nil {
 		log.Printf("[ERROR] Failed to create request for %s: %v", urlStr, err)
 		return result
@@ -930,7 +961,7 @@ func investigationCancelled(scanID string) bool {
 func UpdateEndpointInvestigationStatus(scanID, status string, totalEndpoints, processedEndpoints int, result, errorMsg, execTime string) {
 	query := `UPDATE endpoint_investigation_scans 
 	          SET status = $1, total_endpoints = $2, processed_endpoints = $3, result = $4, error = $5, execution_time = $6 
-	          WHERE scan_id = $7`
+	          WHERE scan_id = $7` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, totalEndpoints, processedEndpoints, result, errorMsg, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update endpoint investigation scan status: %v", err)
@@ -1110,12 +1141,15 @@ func loadObservedParams(scopeTargetID string) map[string]map[string]string {
 //
 // Only endpoints Validate called valid are eligible for the differential: comparing an
 // authenticated and an anonymous fetch of a catch-all page says nothing about authorization.
-func runInvestigationTier1(scopeTargetID string, endpoints []struct {
+func runInvestigationTier1(parentCtx context.Context, scanID, scopeTargetID string, endpoints []struct {
 	ID     string
 	URL    string
 	Method string
 }, results []EndpointInvestigationResult, authCtx *ScopedAuthContext,
-	scope *ScanScope) (map[string][]Signal, []string) {
+	scope *ScanScope) (map[string][]Signal, []string, bool) {
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
 
 	probe := LoadProbeContext(scopeTargetID)
 	rps, concurrency := probe.EffectiveRate()
@@ -1177,12 +1211,18 @@ func runInvestigationTier1(scopeTargetID string, endpoints []struct {
 		})
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
+	ctx, cancel := RunWithTimeLimit(parentCtx, 45*time.Minute)
 	defer cancel()
 
 	cfg := DefaultTier1Config()
 	cfg.MaxRequests = Tier1BudgetFor(len(targets))
 
-	return RunTier1(ctx, budget, LoadScopedAuthContext(scopeTargetID), cfg,
+	sigs, notes := RunTier1(ctx, budget, LoadScopedAuthContext(scopeTargetID), cfg,
 		targets, ResponseFingerprint{}, false, scope)
+	stopped := ctx.Err() != nil
+	if cause, ok := ScanStopCauseOf(ctx); ok && cause.By == "limit" {
+		RecordScanStop(context.Background(), "endpoint_investigation", scanID, cause)
+		stopped = true
+	}
+	return sigs, notes, stopped
 }

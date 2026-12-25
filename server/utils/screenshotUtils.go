@@ -157,6 +157,11 @@ func buildNucleiScreenshotCommandWithList(listPath, customUserAgent, customHeade
 func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 	log.Printf("[INFO] Starting Nuclei screenshot scan execution for scan ID: %s", scanID)
 	startTime := time.Now()
+	ctx, finishRun := BeginScanRun("nuclei_screenshot", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "nuclei_screenshot", scanID) {
+		return
+	}
 
 	// Get custom HTTP settings
 	customUserAgent, customHeader := GetCustomHTTPSettings()
@@ -223,18 +228,29 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 	}
 	urlsPath := fmt.Sprintf("/tmp/screenshot_urls_%s.txt", urlsFileID)
 
-	writeURLs := exec.Command("docker", "exec", "-i", "ars0n-framework-v2-nuclei-1", "sh", "-c", `cat > "$1"`, "_", urlsPath)
+	hkWriteCtx, hkWriteCancel := scanHousekeepingCtx(ctx)
+	writeURLs := exec.CommandContext(hkWriteCtx, "docker", "exec", "-i", "ars0n-framework-v2-nuclei-1", "sh", "-c", `cat > "$1"`, "_", urlsPath)
 	writeURLs.Stdin = strings.NewReader(strings.Join(urls, "\n") + "\n")
 	var writeErrOut bytes.Buffer
 	writeURLs.Stderr = &writeErrOut
-	if err := writeURLs.Run(); err != nil {
-		log.Printf("[ERROR] Failed to write the screenshot target list into the container for scan ID %s: %v", scanID, err)
+	writeErr := writeURLs.Run()
+	hkWriteCancel()
+	if writeErr != nil {
+		log.Printf("[ERROR] Failed to write the screenshot target list into the container for scan ID %s: %v", scanID, writeErr)
 		UpdateNucleiScreenshotScanStatus(scanID, "error", "",
-			fmt.Sprintf("Failed to write %s into the nuclei container: %v\nStderr: %s", urlsPath, err, writeErrOut.String()),
+			fmt.Sprintf("Failed to write %s into the nuclei container: %v\nStderr: %s", urlsPath, writeErr, writeErrOut.String()),
 			writeURLs.String(), time.Since(startTime).String())
 		return
 	}
-	defer exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-f", urlsPath).Run()
+	defer func() {
+		rmCtx, rmCancel := scanHousekeepingCtx(ctx)
+		_ = exec.CommandContext(rmCtx, "docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-f", urlsPath).Run()
+		rmCancel()
+	}()
+
+	if ScanStopped(ctx, "nuclei_screenshot", scanID) {
+		return
+	}
 
 	screenshotTool, screenshotSettings := wildcardRunnerSettings(scopeTargetID, "nuclei-screenshot")
 	if len(screenshotSettings) > 0 {
@@ -246,7 +262,7 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 	for _, note := range settingNotes {
 		log.Printf("[INFO] Nuclei screenshot settings: %s", note)
 	}
-	runCtx, runCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(45*time.Minute))
+	runCtx, runCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(45*time.Minute))
 	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
 	log.Printf("[INFO] Prepared Nuclei command for scan ID %s: %s", scanID, cmd.String())
 
@@ -262,8 +278,14 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 	log.Printf("[INFO] Nuclei screenshot scan started, streaming output...")
 	err = cmd.Run()
 	stopWatch()
+	limitCause, isLimitStop := ScanStopCauseOf(runCtx)
+	isLimitStop = isLimitStop && limitCause.By == "limit"
 	runCancel()
-	if err != nil {
+	if isLimitStop {
+		RecordScanStop(context.Background(), "nuclei_screenshot", scanID, limitCause)
+	}
+	isCancelled := isLimitStop || ScanStopped(ctx, "nuclei_screenshot", scanID)
+	if err != nil && !isCancelled {
 		log.Printf("[ERROR] Nuclei command failed for scan ID %s: %v", scanID, err)
 		UpdateNucleiScreenshotScanStatus(
 			scanID,
@@ -276,13 +298,23 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 		return
 	}
 
-	log.Printf("[INFO] Successfully completed Nuclei screenshot scan for scan ID: %s", scanID)
-	log.Printf("[INFO] Scan duration for %s: %s", scanID, time.Since(startTime).String())
+	if !isCancelled {
+		log.Printf("[INFO] Successfully completed Nuclei screenshot scan for scan ID: %s", scanID)
+		log.Printf("[INFO] Scan duration for %s: %s", scanID, time.Since(startTime).String())
+	} else {
+		log.Printf("[INFO] Nuclei screenshot scan %s stopped; salvaging screenshots already written", scanID)
+	}
 
-	// Read and process screenshot files
+	// Read and process screenshot files (RC3 housekeeping context so salvage works after cancel)
 	var results []string
-	screenshotFiles, err := exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "ls", "/app/screenshots/").Output()
+	lsCtx, lsCancel := scanHousekeepingCtx(ctx)
+	screenshotFiles, err := exec.CommandContext(lsCtx, "docker", "exec", "ars0n-framework-v2-nuclei-1", "ls", "/app/screenshots/").Output()
+	lsCancel()
 	if err != nil {
+		if isCancelled {
+			UpdateNucleiScreenshotScanStatus(scanID, "cancelled", "", stderr.String(), cmd.String(), time.Since(startTime).String())
+			return
+		}
 		log.Printf("[ERROR] Failed to list screenshot files for scan ID %s: %v", scanID, err)
 		UpdateNucleiScreenshotScanStatus(
 			scanID,
@@ -308,7 +340,9 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 		log.Printf("[DEBUG] Processing screenshot file: %s", file)
 
 		// Read the screenshot file
-		imgData, err := exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "cat", "/app/screenshots/"+file).Output()
+		catCtx, catCancel := scanHousekeepingCtx(ctx)
+		imgData, err := exec.CommandContext(catCtx, "docker", "exec", "ars0n-framework-v2-nuclei-1", "cat", "/app/screenshots/"+file).Output()
+		catCancel()
 		if err != nil {
 			log.Printf("[WARN] Failed to read screenshot file %s: %v", file, err)
 			continue
@@ -358,10 +392,14 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 		results = append(results, string(jsonResult))
 	}
 
+	finalStatus := "success"
+	if isCancelled {
+		finalStatus = "cancelled"
+	}
 	// Update scan status with results
 	UpdateNucleiScreenshotScanStatus(
 		scanID,
-		"success",
+		finalStatus,
 		strings.Join(results, "\n"),
 		stderr.String(),
 		cmd.String(),
@@ -369,13 +407,15 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 	)
 
 	// Clean up screenshots in the container without relying on shell glob expansion.
-	exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "find", "/app/screenshots", "-mindepth", "1", "-delete").Run()
+	cleanCtx, cleanCancel := scanHousekeepingCtx(ctx)
+	_ = exec.CommandContext(cleanCtx, "docker", "exec", "ars0n-framework-v2-nuclei-1", "find", "/app/screenshots", "-mindepth", "1", "-delete").Run()
+	cleanCancel()
 }
 
 // UpdateNucleiScreenshotScanStatus updates the status of a Nuclei screenshot scan
 func UpdateNucleiScreenshotScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating Nuclei screenshot scan status for %s to %s", scanID, status)
-	query := `UPDATE nuclei_screenshots SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
+	query := `UPDATE nuclei_screenshots SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Nuclei screenshot scan status for %s: %v", scanID, err)

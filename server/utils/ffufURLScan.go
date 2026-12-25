@@ -387,12 +387,26 @@ type ffufFinding struct {
 func ExecuteAndParseFFUFURLScan(scanID, targetURL, scopeTargetID string) {
 	log.Printf("[FFUF-URL] Starting FFUF URL scan for %s (scan ID: %s)", targetURL, scanID)
 	startTime := time.Now()
+	ctx, finishRun := BeginScanRun("ffuf_url", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "ffuf_url", scanID) {
+		return
+	}
+	runCtx, runCancel := RunWithTimeLimit(ctx, 30*time.Minute)
+	defer runCancel()
 
 	cfg := loadFFUFConfig(scopeTargetID)
 
 	// Measured first, because it decides how each phase separates a real finding from the target's
 	// catch-all response.
 	pre := preflightTarget(targetURL)
+	if ScanStopped(runCtx, "ffuf_url", scanID) {
+		if cause, ok := ScanStopCauseOf(runCtx); ok && cause.By == "limit" {
+			RecordScanStop(context.Background(), "ffuf_url", scanID, cause)
+		}
+		UpdateFFUFURLScanStatus(scanID, "cancelled", "", "", "", time.Since(startTime).String())
+		return
+	}
 	if !pre.Reachable {
 		UpdateFFUFURLScanStatus(scanID, "error", "", pre.Note, "", time.Since(startTime).String())
 		return
@@ -413,10 +427,22 @@ func ExecuteAndParseFFUFURLScan(scanID, targetURL, scopeTargetID string) {
 	results := map[string][]ffufFinding{}
 	var commands []string
 	var phaseErrors []string
+	stopped := false
 
 	for _, phase := range phases {
-		findings, cmdStr, err := runFFUFPhase(scanID, phase, cfg)
+		if ScanStopped(runCtx, "ffuf_url", scanID) {
+			stopped = true
+			break
+		}
+		findings, cmdStr, err := runFFUFPhase(runCtx, scanID, phase, cfg)
 		commands = append(commands, cmdStr)
+		if ScanStopped(runCtx, "ffuf_url", scanID) {
+			if len(findings) > 0 {
+				results[phase.kind] = findings
+			}
+			stopped = true
+			break
+		}
 		if err != nil {
 			// One phase failing must not discard the phases that worked.
 			log.Printf("[FFUF-URL] phase %s failed: %v", phase.kind, err)
@@ -427,10 +453,16 @@ func ExecuteAndParseFFUFURLScan(scanID, targetURL, scopeTargetID string) {
 		log.Printf("[FFUF-URL] phase %s found %d", phase.kind, len(findings))
 	}
 
+	if cause, ok := ScanStopCauseOf(runCtx); ok && cause.By == "limit" {
+		RecordScanStop(context.Background(), "ffuf_url", scanID, cause)
+		stopped = true
+	}
+	stopped = stopped || ScanStopped(runCtx, "ffuf_url", scanID)
+
 	execTime := time.Since(startTime).String()
 	command := strings.Join(commands, "  &&  ")
 
-	if len(results) == 0 {
+	if !stopped && len(results) == 0 {
 		UpdateFFUFURLScanStatus(scanID, "error", "", strings.Join(phaseErrors, "; "),
 			command, execTime)
 		return
@@ -480,6 +512,11 @@ func ExecuteAndParseFFUFURLScan(scanID, targetURL, scopeTargetID string) {
 	}
 
 	resultJSON, _ := json.Marshal(payload)
+	if stopped {
+		log.Printf("[FFUF-URL] FFUF URL scan cancelled in %s for %s", execTime, targetURL)
+		UpdateFFUFURLScanStatus(scanID, "cancelled", string(resultJSON), "", command, execTime)
+		return
+	}
 	log.Printf("[FFUF-URL] FFUF URL scan completed in %s for %s", execTime, targetURL)
 	UpdateFFUFURLScanStatus(scanID, "success", string(resultJSON), "", command, execTime)
 }
@@ -606,7 +643,10 @@ func buildFFUFPhases(targetURL string, cfg ffufConfig, pre ffufPreflight) ([]ffu
 	return phases, nil
 }
 
-func runFFUFPhase(scanID string, phase ffufPhase, cfg ffufConfig) ([]ffufFinding, string, error) {
+func runFFUFPhase(ctx context.Context, scanID string, phase ffufPhase, cfg ffufConfig) ([]ffufFinding, string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	// Per scan and per phase. The old fixed /tmp/ffuf-output.json in a shared long-lived container
 	// meant two concurrent scans read each other's results.
 	outPath := fmt.Sprintf("/tmp/ffuf-%s-%s.json", scanID, phase.kind)
@@ -622,9 +662,6 @@ func runFFUFPhase(scanID string, phase ffufPhase, cfg ffufConfig) ([]ffufFinding
 	args = append(args, phase.extra...)
 	args = append(args, buildFFUFFlags(cfg, phase)...)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	defer cancel()
-
 	cmd, stopWatch := NewTaggedDockerCommand(ctx, scanID, append([]string{"docker"}, args...))
 	cmdStr := "docker " + strings.Join(args, " ")
 	log.Printf("[FFUF-URL] Executing: %s", cmdStr)
@@ -636,19 +673,27 @@ func runFFUFPhase(scanID string, phase ffufPhase, cfg ffufConfig) ([]ffufFinding
 	stopWatch()
 
 	defer func() {
-		rmCtx, rmCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		rmCtx, rmCancel := scanHousekeepingCtx(ctx)
 		_ = exec.CommandContext(rmCtx, "docker", "exec", ffufContainer, "rm", "-f", outPath).Run()
 		rmCancel()
 	}()
 
-	if ctx.Err() == context.DeadlineExceeded {
-		return nil, cmdStr, fmt.Errorf("timed out after 30 minutes")
-	}
 	if runErr != nil {
+		if ctx.Err() != nil {
+			catCtx, catCancel := scanHousekeepingCtx(ctx)
+			raw, catErr := exec.CommandContext(catCtx, "docker", "exec", ffufContainer, "cat", outPath).Output()
+			catCancel()
+			if catErr == nil && len(raw) > 0 {
+				if salvaged, parseErr := parseFFUFOutput(raw, phase); parseErr == nil {
+					return salvaged, cmdStr, ctx.Err()
+				}
+			}
+			return nil, cmdStr, ctx.Err()
+		}
 		return nil, cmdStr, fmt.Errorf("%s", ffufErrorMessage(stderr.String(), cfg))
 	}
 
-	catCtx, catCancel := context.WithTimeout(context.Background(), 60*time.Second)
+	catCtx, catCancel := scanHousekeepingCtx(ctx)
 	raw, err := exec.CommandContext(catCtx, "docker", "exec", ffufContainer, "cat", outPath).Output()
 	catCancel()
 	if err != nil {
