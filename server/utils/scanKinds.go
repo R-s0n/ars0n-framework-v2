@@ -545,7 +545,7 @@ var (
 			Stops:           StopsNow,
 			OnCancel:        "salvage",
 			StartRoutes:     []StartRoute{{Template: "/scopetarget/{id}/scans/nuclei/start", Method: "POST"}},
-			Runners:         []RunnerRef{{File: "nucleiUtils.go", Func: "ExecuteNucleiScanForScopeTarget"}},
+			Runners:         []RunnerRef{{File: "nucleiUtils.go", Func: "executeNucleiScan"}},
 		},
 
 		// ---- Company workflow ----
@@ -1062,7 +1062,7 @@ var (
 			Stops:        StopsNow,
 			OnCancel:     "keep",
 			StartRoutes:  []StartRoute{{Template: "/endpoint-validation/{scope_target_id}", Method: "POST", Handler: RunEndpointValidation}},
-			Runners:      []RunnerRef{{File: "endpointValidation.go", Func: "executeEndpointValidation", HasLoop: true}},
+			Runners:      []RunnerRef{{File: "endpointValidation.go", Func: "ExecuteEndpointValidation", HasLoop: true}},
 		},
 		{
 			Key:          "endpoint_investigation",
@@ -1082,7 +1082,7 @@ var (
 			Stops:        StopsNow,
 			OnCancel:     "keep",
 			StartRoutes:  []StartRoute{{Template: "/endpoint-investigation/{scope_target_id}", Method: "POST", Handler: RunEndpointInvestigation}},
-			Runners:      []RunnerRef{{File: "endpointInvestigationUtils.go", Func: "executeEndpointInvestigation", HasLoop: true}},
+			Runners:      []RunnerRef{{File: "endpointInvestigationUtils.go", Func: "ExecuteEndpointInvestigation", HasLoop: true}},
 		},
 		{
 			Key:             "endpoint_consolidation",
@@ -1120,7 +1120,7 @@ var (
 			Stops:           StopsNow,
 			OnCancel:        "salvage",
 			StartRoutes:     []StartRoute{{Template: "/arjun/run", Method: "POST", Handler: RunArjunScan}},
-			Runners:         []RunnerRef{{File: "arjunUtils.go", Func: "ExecuteAndParseArjunScan", HasLoop: true}},
+			Runners:         []RunnerRef{{File: "arjunUtils.go", Func: "ExecuteArjunScan", HasLoop: true}},
 		},
 		{
 			Key:             "x8",
@@ -1141,7 +1141,7 @@ var (
 			Stops:           StopsNow,
 			OnCancel:        "salvage",
 			StartRoutes:     []StartRoute{{Template: "/x8/run", Method: "POST", Handler: RunX8Scan}},
-			Runners:         []RunnerRef{{File: "x8Utils.go", Func: "ExecuteAndParseX8Scan", HasLoop: true}},
+			Runners:         []RunnerRef{{File: "x8Utils.go", Func: "ExecuteX8Scan", HasLoop: true}},
 		},
 		{
 			Key:                 "fuzz_run",

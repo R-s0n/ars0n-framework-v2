@@ -226,14 +226,16 @@ func extractGoFuncBody(t *testing.T, path, fnName string) string {
 	return text[start:]
 }
 
-func TestCompanyRunnersBeginTagAndCheck(t *testing.T) {
+func TestEveryRunnerBeginsTagsAndChecks(t *testing.T) {
 	taggedRe := regexp.MustCompile(`NewTaggedDockerCommand\([^,]+,\s*([a-zA-Z0-9_"]+)\)`)
+	checkedKinds := 0
 	for _, kind := range ScanKinds() {
-		if kind.Workflow != "company" || kind.Cancel != CancelFlip {
+		if kind.Cancel != CancelFlip {
 			continue
 		}
+		checkedKinds++
 		if len(kind.Runners) == 0 {
-			t.Errorf("%s: company CancelFlip kind has no Runners declared", kind.Key)
+			t.Errorf("%s: CancelFlip kind has no Runners declared", kind.Key)
 			continue
 		}
 		for _, r := range kind.Runners {
@@ -258,7 +260,10 @@ func TestCompanyRunnersBeginTagAndCheck(t *testing.T) {
 			}
 			for _, bad := range []string{
 				"WithTimeout(context.Background()",
+				`"archive-"+uuid`,
 				`"metabigor-"+uuid`,
+				`"tech-"+uuid`,
+				`"meta-ffuf-"+uuid`,
 				`exec.Command("docker"`,
 			} {
 				if strings.Contains(body, bad) {
@@ -267,20 +272,43 @@ func TestCompanyRunnersBeginTagAndCheck(t *testing.T) {
 			}
 		}
 	}
-	// Also audit metabigorStdin helper directly.
-	mbBody := extractGoFuncBody(t, "metabigorCompanyUtils.go", "metabigorStdin")
-	if strings.Contains(mbBody, `"metabigor-"+uuid`) || strings.Contains(mbBody, "WithTimeout(context.Background()") {
-		t.Errorf("metabigorStdin still uses random tag or Background timeout")
+	if checkedKinds < 36 {
+		t.Fatalf("expected at least 36 CancelFlip kinds audited, got %d", checkedKinds)
 	}
-	if !strings.Contains(mbBody, "NewTaggedDockerCommand(runCtx, scanID, argv)") {
-		t.Errorf("metabigorStdin must pass scanID to NewTaggedDockerCommand")
+
+	// Also audit shared runner helpers directly.
+	helpers := []struct {
+		file, fn, wantTag string
+	}{
+		{"metabigorCompanyUtils.go", "metabigorStdin", "NewTaggedDockerCommand(runCtx, scanID, argv)"},
+		{"urlArchiveRun.go", "runArchiveHosts", "NewTaggedDockerCommand(hostCtx, scanID, cmdArgs)"},
+		{"urlCrawlerRun.go", "executeCrawlerScan", "NewTaggedDockerCommand(hostCtx, scanID, cmdArgs)"},
+		{"arjunUtils.go", "runArjunGroup", "NewTaggedDockerCommand(runCtx, scanID,"},
+		{"x8Utils.go", "runX8Group", "NewTaggedDockerCommand(runCtx, scanID,"},
+		{"ffufURLScan.go", "runFFUFPhase", "NewTaggedDockerCommand(ctx, scanID,"},
+	}
+	for _, h := range helpers {
+		body := extractGoFuncBody(t, h.file, h.fn)
+		if !strings.Contains(body, h.wantTag) {
+			t.Errorf("%s:%s missing %s", h.file, h.fn, h.wantTag)
+		}
+		for _, bad := range []string{
+			"WithTimeout(context.Background()",
+			`"archive-"+uuid`,
+			`"metabigor-"+uuid`,
+			`exec.Command("docker"`,
+		} {
+			if strings.Contains(body, bad) {
+				t.Errorf("%s:%s still contains forbidden pattern %s", h.file, h.fn, bad)
+			}
+		}
 	}
 }
 
-func TestCompanyStatusUpdatesKeepCancelled(t *testing.T) {
+func TestScanStatusWritesKeepCancelled(t *testing.T) {
 	tables := map[string]bool{}
 	for _, kind := range ScanKinds() {
-		if kind.Workflow == "company" && kind.Cancel == CancelFlip && kind.Table != "" {
+		if kind.Cancel == CancelFlip && kind.Table != "" && !kind.MemoryOnly && !kind.Aggregate {
 			tables[kind.Table] = true
 		}
 	}
@@ -288,11 +316,14 @@ func TestCompanyStatusUpdatesKeepCancelled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	files = append(files, filepath.Join("..", "main.go"))
+
 	updateRe := regexp.MustCompile("(?i)`\\s*UPDATE\\s+([a-z0-9_]+)\\s+SET\\s+([^`]*?)\\s+WHERE\\s+[^`]*`(?:\\s*\\+\\s*scanStatusGuard\\w+)?")
 	setStatusRe := regexp.MustCompile(`(?i)\bstatus\s*=\s*(\$\d+|'[a-z_]+')`)
 	found := map[string]int{}
 	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") || f == "discoveryScanControl.go" || f == "scanCancel.go" || f == "scopeTargetUtils.go" {
+		base := filepath.Base(f)
+		if strings.HasSuffix(base, "_test.go") || base == "discoveryScanControl.go" || base == "scanCancel.go" || base == "scopeTargetUtils.go" {
 			continue
 		}
 		src, err := os.ReadFile(f)

@@ -4781,9 +4781,14 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 
 	go func() {
 		log.Printf("[INFO] Starting background Nuclei scan %s (target_mode: %s)", scanID, mode)
+		ctx, finishRun := utils.BeginScanRun("nuclei", scanID)
+		defer finishRun()
+		if utils.ScanStopped(ctx, "nuclei", scanID) {
+			return
+		}
 
 		_, err := dbPool.Exec(context.Background(), `
-			UPDATE nuclei_scans SET status = 'running', updated_at = NOW() WHERE scan_id = $1
+			UPDATE nuclei_scans SET status = 'running', updated_at = NOW() WHERE scan_id = $1 AND status IS DISTINCT FROM 'cancelled'
 		`, scanID)
 
 		if err != nil {
@@ -4799,15 +4804,38 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 
 		if mode == "httpx" {
 			outputFile, findings, scanErr = utils.ExecuteNucleiScanDirect(
-				targets, templates, severities, templateIDs, excludeIDs, excludeTags,
-				uploadedTemplates, advancedConfig)
+				ctx, scanID, targets, templates, severities, templateIDs, excludeIDs, excludeTags,
+				uploadedTemplates, advancedConfig, scopeTargetID)
 		} else {
 			outputFile, findings, scanErr = utils.ExecuteNucleiScanForScopeTarget(
-				scopeTargetID, targets, templates, severities, templateIDs, excludeIDs, excludeTags,
+				ctx, scanID, scopeTargetID, targets, templates, severities, templateIDs, excludeIDs, excludeTags,
 				uploadedTemplates, advancedConfig, dbPool)
 		}
 
 		executionTime := time.Since(startTime)
+
+		if scanErr != nil && (errors.Is(scanErr, utils.ErrCancelledByOperator) || utils.ScanStopped(ctx, "nuclei", scanID)) {
+			if findings == nil {
+				findings = []utils.NucleiFinding{}
+			}
+			findingsJSON, err := json.Marshal(findings)
+			if err != nil {
+				findingsJSON = []byte("[]")
+			}
+			_, _ = dbPool.Exec(context.Background(), `
+				UPDATE nuclei_scans SET
+					status = 'cancelled',
+					result = $1,
+					execution_time = $2,
+					updated_at = NOW()
+				WHERE scan_id = $3
+			`, string(findingsJSON), executionTime.String(), scanID)
+			log.Printf("[INFO] Nuclei scan %s cancelled with %d salvaged findings", scanID, len(findings))
+			if outputFile != "" {
+				os.Remove(outputFile)
+			}
+			return
+		}
 
 		if scanErr != nil {
 			log.Printf("[ERROR] Nuclei scan failed: %v", scanErr)
@@ -4817,7 +4845,7 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 					error = $1, 
 					execution_time = $2,
 					updated_at = NOW() 
-				WHERE scan_id = $3
+				WHERE scan_id = $3 AND status IS DISTINCT FROM 'cancelled'
 			`, scanErr.Error(), executionTime.String(), scanID)
 			if updateErr != nil {
 				log.Printf("[ERROR] Failed to update scan with error: %v", updateErr)
@@ -4825,6 +4853,9 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		if findings == nil {
+			findings = []utils.NucleiFinding{}
+		}
 		findingsJSON, err := json.Marshal(findings)
 		if err != nil {
 			log.Printf("[ERROR] Failed to marshal findings: %v", err)
@@ -4837,7 +4868,7 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 				result = $1, 
 				execution_time = $2,
 				updated_at = NOW() 
-			WHERE scan_id = $3
+			WHERE scan_id = $3 AND status IS DISTINCT FROM 'cancelled'
 		`, string(findingsJSON), executionTime.String(), scanID)
 
 		if err != nil {
