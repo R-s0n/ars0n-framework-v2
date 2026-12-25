@@ -2,7 +2,7 @@ import { Modal, Button, Spinner, Tab, Tabs, Form, Table, Badge } from 'react-boo
 import { useState, useEffect } from 'react';
 import { showToast } from '../components/ui';
 
-function ExportModal({ show, handleClose }) {
+function ExportModal({ show, handleClose, initialSelectedIds = null }) {
   const [activeTab, setActiveTab] = useState('csv');
   
   // CSV export is now schema-driven and complete (one CSV per table, grouped by workflow), so the old
@@ -33,7 +33,12 @@ function ExportModal({ show, handleClose }) {
         setScopeTargets(targets);
         
         const allIds = new Set(targets.map(target => target.id));
-        setSelectedScopeTargets(allIds);
+        if (Array.isArray(initialSelectedIds) && initialSelectedIds.length > 0) {
+          const filtered = initialSelectedIds.filter((id) => allIds.has(id));
+          setSelectedScopeTargets(filtered.length > 0 ? new Set(filtered) : allIds);
+        } else {
+          setSelectedScopeTargets(allIds);
+        }
       } else {
         console.error('Failed to fetch scope targets');
       }

@@ -41,13 +41,15 @@ export function EmptyState({
 
 export function ErrorBanner({
   error,
+  message = null,
   onRetry = null,
   details = null,
   compact = false,
   className = 'mb-3',
 }) {
-  if (!error) return null;
-  const text = typeof error === 'string' ? error : error.message || 'An error occurred';
+  const err = error || message;
+  if (!err) return null;
+  const text = typeof err === 'string' ? err : err.message || 'An error occurred';
   return (
     <Callout
       tone="danger"
