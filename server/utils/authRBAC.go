@@ -323,58 +323,6 @@ func ResolveChildScopeTargetID(ctx context.Context, spec ChildTargetLookup, reso
 	return targetID, err
 }
 
-// ResolveDiscoveryScanTargetID resolves a {tool}/{scan_id} route to its owning scope_target_id.
-func ResolveDiscoveryScanTargetID(ctx context.Context, tool, scanID string) (string, error) {
-	if dbPool == nil || scanID == "" {
-		return "", pgx.ErrNoRows
-	}
-	tableByTool := map[string]string{
-		"amass":                 "amass_scans",
-		"amass-intel":           "amass_intel_scans",
-		"amass-enum-company":    "amass_enum_company_scans",
-		"assetfinder":           "assetfinder_scans",
-		"gau":                   "gau_scans",
-		"ctl":                   "ctl_scans",
-		"ctl-company":           "ctl_company_scans",
-		"subfinder":             "subfinder_scans",
-		"sublist3r":             "sublist3r_scans",
-		"httpx":                 "httpx_scans",
-		"shuffledns":            "shuffledns_scans",
-		"shufflednscustom":      "shufflednscustom_scans",
-		"cewl":                  "cewl_scans",
-		"gospider":              "gospider_scans",
-		"subdomainizer":         "subdomainizer_scans",
-		"nuclei-screenshot":     "nuclei_screenshots",
-		"nuclei":                "nuclei_scans",
-		"metadata":              "metadata_scans",
-		"company-metadata":      "company_metadata_scans",
-		"investigate":           "investigate_scans",
-		"metabigor-company":     "metabigor_company_scans",
-		"cloud-enum":            "cloud_enum_scans",
-		"securitytrails-company": "securitytrails_company_scans",
-		"censys-company":        "censys_company_scans",
-		"shodan-company":        "shodan_company_scans",
-		"github-recon":          "github_recon_scans",
-		"ip-port":               "ip_port_scans",
-		"dnsx-company":          "dnsx_company_scans",
-		"katana-company":        "katana_company_scans",
-		"katana-url":            "katana_url_scans",
-		"linkfinder-url":        "linkfinder_url_scans",
-		"waybackurls":           "waybackurls_scans",
-		"gau-url":               "gau_url_scans",
-		"gospider-url":          "gospider_url_scans",
-		"ffuf-url":              "ffuf_url_scans",
-		"waf-probe":             "waf_probe_scans",
-		"arjun":                 "arjun_scans",
-		"x8":                    "x8_scans",
-	}
-	tbl, ok := tableByTool[strings.ToLower(strings.TrimSpace(tool))]
-	if !ok {
-		return "", pgx.ErrNoRows
-	}
-	return ResolveChildScopeTargetID(ctx, ChildTargetLookup{Table: tbl, IDColumn: "scan_id"}, scanID)
-}
-
 // --- Scope Target Access Control API Handlers ---
 
 func HandleGetScopeTargetAccess(w http.ResponseWriter, r *http.Request) {
