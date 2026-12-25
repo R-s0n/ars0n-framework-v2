@@ -1,5 +1,5 @@
-// G1.14 (first increment of decomposing App.js): pure scan-metric helpers lifted verbatim from
-// App.js's module scope. No React / state / closures - behavior is identical to before.
+// Pure scan-metric helpers shared by workflow cards, overview, and scan bridge.
+import { formatEstimate } from './formatters';
 
 // Count non-empty lines in an httpx scan's result blob.
 export const getHttpxResultsCount = (scan) => {
@@ -7,29 +7,45 @@ export const getHttpxResultsCount = (scan) => {
   return scan.result.String.split('\n').filter((line) => line.trim()).length;
 };
 
-// Estimate IP/Port scan time from the consolidated network ranges (~1000 IPs/min, Naabu).
-export const calculateEstimatedScanTime = (networkRanges) => {
+// Estimate IP/Port scan duration in seconds (~1000 IPs/min, Naabu).
+export const calculateEstimatedScanSeconds = (networkRanges) => {
+  if (!Array.isArray(networkRanges) || networkRanges.length === 0) return null;
   const totalIPs = networkRanges.reduce((total, range) => {
-    const cidr = range.cidr_block || range.cidr;
-    const [, prefix] = cidr.split('/');
-    const prefixLength = parseInt(prefix);
-    const ipCount = Math.pow(2, 32 - prefixLength);
-    return total + ipCount;
+    const cidr = range?.cidr_block || range?.cidr;
+    if (!cidr || !String(cidr).includes('/')) return total;
+    const [, prefix] = String(cidr).split('/');
+    const prefixLength = parseInt(prefix, 10);
+    if (!Number.isFinite(prefixLength) || prefixLength < 0 || prefixLength > 32) return total;
+    return total + Math.pow(2, 32 - prefixLength);
   }, 0);
+  if (totalIPs <= 0) return null;
+  return Math.ceil(totalIPs / 1000) * 60;
+};
 
-  const estimatedMinutes = Math.ceil(totalIPs / 1000);
-  const estimatedSeconds = estimatedMinutes * 60;
+// Formatted IP/Port estimate using the shared formatEstimate rule (BUILD-SPEC 2.14).
+export const calculateEstimatedScanTime = (networkRanges) => {
+  return formatEstimate(calculateEstimatedScanSeconds(networkRanges));
+};
 
-  if (estimatedSeconds < 60) {
-    return `${estimatedSeconds}s`;
-  } else if (estimatedSeconds < 3600) {
-    const minutes = Math.round(estimatedSeconds / 60);
-    return `${minutes}m`;
-  } else if (estimatedSeconds < 86400) {
-    const hours = Math.round(estimatedSeconds / 3600);
-    return `${hours}h`;
-  } else {
-    const days = Math.round(estimatedSeconds / 86400);
-    return `${days}d`;
+// Count Nuclei findings per canonical severity bucket for SeveritySummary (BUILD-SPEC 2.10, 2.16).
+export const countNucleiSeverities = (result) => {
+  if (!result) return null;
+  let findings = [];
+  try {
+    findings = typeof result === 'string' ? JSON.parse(result) : result;
+  } catch {
+    return null;
   }
+  if (!Array.isArray(findings) || findings.length === 0) return null;
+
+  const counts = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
+  for (const f of findings) {
+    const raw = String(f?.info?.severity || f?.severity || 'info').trim().toLowerCase();
+    if (raw === 'critical') counts.critical += 1;
+    else if (raw === 'high') counts.high += 1;
+    else if (raw === 'medium' || raw === 'med' || raw === 'moderate') counts.medium += 1;
+    else if (raw === 'low') counts.low += 1;
+    else counts.info += 1;
+  }
+  return counts;
 };
