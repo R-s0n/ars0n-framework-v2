@@ -440,29 +440,31 @@ func CancelVectorScan(w http.ResponseWriter, r *http.Request) {
 
 	var scanID string
 	if err := dbPool.QueryRow(r.Context(), `
-		UPDATE vector_scans SET cancel_requested = TRUE
-		WHERE id = (
-			SELECT id FROM vector_scans
-			WHERE scope_target_id = $1 AND tool = $2 AND status = 'running'
-			ORDER BY created_at DESC LIMIT 1
-		) RETURNING id::text`,
+		SELECT id::text FROM vector_scans
+		WHERE scope_target_id = $1 AND tool = $2 AND status = 'running'
+		ORDER BY created_at DESC LIMIT 1`,
 		vars["scope_target_id"], vars["tool"]).Scan(&scanID); err != nil {
 		writeJSONError(w, http.StatusNotFound, "no_running_scan",
 			"There is no running "+vars["tool"]+" scan on this target to cancel.")
 		return
 	}
-	killed := 0
-	if tool, ok := VectorToolByKey(vars["tool"]); ok && tool.Container != "" {
-		kctx, kcancel := context.WithTimeout(context.Background(), 20*time.Second)
-		if n, kerr := KillTaggedProcess(kctx, tool.Container, scanID); kerr == nil {
-			killed = n
-		}
-		kcancel()
+	res, statusCode, err := CancelScan(
+		r.Context(),
+		AuthUserFromContext(r.Context()),
+		"vector_scan",
+		scanID,
+		ClientIPFromRequest(r),
+		CancelOptions{},
+	)
+	if err != nil {
+		code, msg := cancelErrInfo(err)
+		writeJSONError(w, statusCode, code, msg)
+		return
 	}
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"scan_id":          scanID,
 		"status":           "cancelling",
-		"killed_processes": killed,
+		"killed_processes": res.KilledProcesses,
 		"note": "Cancel flag set and any active container process tagged with this scan was signalled. " +
 			"Findings already stored are preserved and remaining vectors are marked untested.",
 	})

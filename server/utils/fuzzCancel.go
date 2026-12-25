@@ -25,35 +25,28 @@ import (
 func CancelFuzzRun(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	runID := mux.Vars(r)["run_id"]
-	ctx := context.Background()
-
-	var status string
-	if err := dbPool.QueryRow(ctx,
-		`SELECT status FROM fuzz_runs WHERE id = $1`, runID).Scan(&status); err != nil {
-		writeJSONError(w, http.StatusNotFound, "not_found", "run not found")
+	res, statusCode, err := CancelScan(
+		r.Context(),
+		AuthUserFromContext(r.Context()),
+		"fuzz_run",
+		runID,
+		ClientIPFromRequest(r),
+		CancelOptions{},
+	)
+	if err != nil {
+		code, msg := cancelErrInfo(err)
+		writeJSONError(w, statusCode, code, msg)
 		return
 	}
-	if status != "running" && status != "pending" {
+	if res.AlreadyFinished {
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"run_id": runID, "status": status,
+			"run_id": runID, "status": res.Status,
 			"message": "This run already finished, so there is nothing to cancel.",
 		})
 		return
 	}
-
-	// The flag first, so the goroutine stops at the next step boundary even if the kill below fails.
-	if _, err := dbPool.Exec(ctx,
-		`UPDATE fuzz_runs SET cancel_requested = TRUE WHERE id = $1`, runID); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
-	}
-
-	// The step currently in flight will not stop on its own: it is a foreign process in another
-	// container that only exits when its wordlist runs out.
-	killed := killFfufForRun(runID)
-
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"run_id": runID, "cancel_requested": true, "killed_processes": killed,
+		"run_id": runID, "cancel_requested": true, "killed_processes": res.KilledProcesses > 0,
 		"message": "Cancellation requested. The step in flight was signalled and no further steps " +
 			"will start. Findings already stored are kept.",
 	})

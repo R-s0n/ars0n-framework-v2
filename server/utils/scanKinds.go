@@ -631,7 +631,7 @@ var (
 			ErrorColumn:  "error_message",
 			ProgressUnit: "URL",
 			TotalKnown:   true,
-			Containers:   []string{"ars0n-framework-v2-katana-1"},
+			Containers:   []string{"ars0n-framework-v2-katana-1", "ars0n-framework-v2-ffuf-1", "ars0n-framework-v2-nuclei-1"},
 			Reach:        ReachActive,
 			Cancel:       CancelFlip,
 			Stops:        StopsNow,

@@ -119,6 +119,14 @@ type cancelAPIError struct {
 
 func (e *cancelAPIError) Error() string { return e.message }
 
+func cancelErrInfo(err error) (code, msg string) {
+	var apiErr *cancelAPIError
+	if errors.As(err, &apiErr) {
+		return apiErr.code, apiErr.message
+	}
+	return "internal_error", err.Error()
+}
+
 // CancelScan is the single internal entry point used by POST /scans/{tool}/{scan_id}/cancel,
 // legacy cancel routes, and tests.
 func CancelScan(reqCtx context.Context, user *AuthUser, kindKey, runID, clientIP string, opts CancelOptions) (CancelResult, int, error) {
@@ -700,6 +708,7 @@ func cancelDetectedFlowRunAdapter(ctx context.Context, runID string, opts Cancel
 			Message:         "Flow replay run already finished.",
 		}, nil
 	}
+	detectedFlowRuns.setStopMeta(runID, opts.Stop)
 	RecordScanStop(ctx, "detected_flow_run", runID, opts.Stop)
 	return CancelResult{
 		ScopeTargetID: targetID,
@@ -726,9 +735,15 @@ func cancelSessionRefreshAdapter(ctx context.Context, runID string, opts CancelO
 			Message:         fmt.Sprintf("Session refresh run already finished (status %q).", status),
 		}, nil
 	}
+	if run, err := loadSessionRefreshRun(runID); err == nil && run != nil {
+		run.Status = refreshRunCancelled
+		run.InputRequest = nil
+		saveSessionRefreshRun(run)
+	}
 	_, err := dbPool.Exec(ctx, `
 		UPDATE session_refresh_runs
 		   SET status = 'cancelled',
+		       input_request = NULL,
 		       outcome_status = COALESCE(NULLIF(outcome_status, ''), 'cancelled'),
 		       outcome_detail = COALESCE(NULLIF(outcome_detail, ''), 'Cancelled by operator'),
 		       updated_at = NOW()
@@ -770,12 +785,10 @@ func cancelEndpointScanAdapter(ctx context.Context, runID string, opts CancelOpt
 		return CancelResult{}, err
 	}
 	if valScanID != "" {
-		_, _ = dbPool.Exec(ctx, `UPDATE endpoint_validation_scans SET status = 'cancelled' WHERE scan_id = $1::uuid AND status IN ('pending','running')`, valScanID)
-		CancelScanRun(valScanID, opts.Stop)
+		_, _, _ = CancelScan(ctx, nil, "endpoint_validation", valScanID, "", CancelOptions{Stop: opts.Stop})
 	}
 	if invScanID != "" {
-		_, _ = dbPool.Exec(ctx, `UPDATE endpoint_investigation_scans SET status = 'cancelled' WHERE scan_id = $1::uuid AND status IN ('pending','running')`, invScanID)
-		CancelScanRun(invScanID, opts.Stop)
+		_, _, _ = CancelScan(ctx, nil, "endpoint_investigation", invScanID, "", CancelOptions{Stop: opts.Stop})
 	}
 	RecordScanStop(ctx, "endpoint_scan", runID, opts.Stop)
 	return CancelResult{

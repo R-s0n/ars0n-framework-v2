@@ -586,6 +586,20 @@ func mergeMaps(dst, src map[string]interface{}) {
 
 // ExecuteAndParseWAFProbeScan drives the probe container and stores the result.
 func ExecuteAndParseWAFProbeScan(scanID, targetURL, scopeTargetID string, cfgJSON []byte) {
+	// Return early when a batch cancel already moved this queued row out of pending.
+	var curStatus string
+	if err := dbPool.QueryRow(context.Background(),
+		`SELECT COALESCE(status, '') FROM waf_probe_scans WHERE scan_id = $1`, scanID).Scan(&curStatus); err == nil && curStatus != "pending" {
+		log.Printf("[PROBE] Skipping scan %s for %s: status is %q (no longer pending)", scanID, targetURL, curStatus)
+		return
+	}
+
+	baseCtx, finishRun := BeginScanRun("waf_probe", scanID)
+	defer finishRun()
+	if baseCtx.Err() != nil {
+		return
+	}
+
 	defer func() {
 		if rec := recover(); rec != nil {
 			log.Printf("[PROBE] panic in scan %s: %v", scanID, rec)
@@ -604,7 +618,7 @@ func ExecuteAndParseWAFProbeScan(scanID, targetURL, scopeTargetID string, cfgJSO
 		"--config", "-", "--scan-id", scanID, "--checkpoint", checkpoint}
 
 	// The schema has well over a hundred knobs, so the config goes in on stdin rather than argv.
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(baseCtx, timeout)
 	defer cancel()
 	cmd, stopWatch := NewTaggedDockerCommand(ctx, scanID, append([]string{"docker"}, args...))
 	cmd.Stdin = bytes.NewReader(cfgJSON)
@@ -618,6 +632,16 @@ func ExecuteAndParseWAFProbeScan(scanID, targetURL, scopeTargetID string, cfgJSO
 	stopWatch()
 	execTime := time.Since(start).String()
 	out, errOut := stdout.String(), stderr.String()
+
+	if baseCtx.Err() != nil {
+		log.Printf("[PROBE] Probe aborted for %s (scan %s)", targetURL, scanID)
+		if partial := recoverCheckpoint(checkpoint); partial != "" {
+			storeProbeResult(scanID, scopeTargetID, "aborted", partial, cmdStr, execTime, out, errOut)
+			return
+		}
+		UpdateWAFProbeScanStatus(scanID, "aborted", "", "", out, errOut, cmdStr, execTime)
+		return
+	}
 
 	if ctx.Err() == context.DeadlineExceeded {
 		// v1 wrote an empty error row here and the operator lost everything. Recover whatever the
@@ -717,7 +741,7 @@ func storeProbeResult(scanID, scopeTargetID, status, result, cmdStr, execTime, s
 	          SET status = $1, result = $2, error = '', stdout = $3, stderr = $4, command = $5,
 	              execution_time = $6, posture = $7, requests_sent = $8, trips_used = $9,
 	              schema_version = 2
-	          WHERE scan_id = $10`
+	          WHERE scan_id = $10 AND (status NOT IN ('aborted', 'cancelled') OR $1 IN ('aborted', 'cancelled'))`
 	if _, err := dbPool.Exec(context.Background(), query, status, result, truncateForLog(stdout),
 		truncateForLog(stderr), cmdStr, execTime, posture, requests, trips, scanID); err != nil {
 		log.Printf("[PROBE] Failed to store result: %v", err)
@@ -869,13 +893,19 @@ func DryRunWAFProbe(w http.ResponseWriter, r *http.Request) {
 // SIGTERM, so an aborted run still yields everything it had learned.
 func AbortWAFProbeScan(w http.ResponseWriter, r *http.Request) {
 	scanID := mux.Vars(r)["scan_id"]
-
-	_ = exec.Command("docker", "exec", wafProbeContainer,
-		"pkill", "-TERM", "-f", scanID).Run()
-
-	_, _ = dbPool.Exec(context.Background(),
-		`UPDATE waf_probe_scans SET status = 'aborted' WHERE scan_id = $1 AND status IN ('pending','running')`,
-		scanID)
+	_, statusCode, err := CancelScan(
+		r.Context(),
+		AuthUserFromContext(r.Context()),
+		"waf_probe",
+		scanID,
+		ClientIPFromRequest(r),
+		CancelOptions{},
+	)
+	if err != nil {
+		_, msg := cancelErrInfo(err)
+		http.Error(w, msg, statusCode)
+		return
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"status": "abort_requested"})
@@ -1048,7 +1078,8 @@ func GetWAFProbeRunResults(w http.ResponseWriter, r *http.Request) {
 
 func UpdateWAFProbeScanStatus(scanID, status, result, errorMsg, stdout, stderr, command, execTime string) {
 	query := `UPDATE waf_probe_scans SET status = $1, result = $2, error = $3, stdout = $4,
-	          stderr = $5, command = $6, execution_time = $7 WHERE scan_id = $8`
+	          stderr = $5, command = $6, execution_time = $7 WHERE scan_id = $8
+	          AND (status NOT IN ('aborted', 'cancelled') OR $1 IN ('aborted', 'cancelled'))`
 	if _, err := dbPool.Exec(context.Background(), query, status, result, errorMsg,
 		truncateForLog(stdout), truncateForLog(stderr), command, execTime, scanID); err != nil {
 		log.Printf("[PROBE] Failed to update scan status: %v", err)
