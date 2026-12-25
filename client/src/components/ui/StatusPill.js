@@ -1,5 +1,6 @@
 import React from 'react';
 import { normalizeScanStatus } from '../../utils/formatters';
+import Spin from './Spin';
 
 const TONE_COMPAT = {
   muted: 'off',
@@ -37,7 +38,7 @@ function StatusPill({
       data-status={key}
     >
       {showSpinner ? (
-        <span className="af-pill-spin" aria-hidden="true" />
+        <Spin size={14} />
       ) : (
         <span className="af-pill-dot" aria-hidden="true" />
       )}

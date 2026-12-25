@@ -1,18 +1,68 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Button from './Button';
+
+function normalizeMenuItems(rawItems) {
+  const valid = (rawItems || []).filter(Boolean);
+  const hasGrouped = valid.some((item) => Boolean(item.group));
+  if (!hasGrouped) return valid;
+
+  const folded = [];
+  const views = [];
+  const manage = [];
+  const fixed = [];
+  const ungrouped = [];
+
+  for (const item of valid) {
+    if (item.group === 'folded') folded.push(item);
+    else if (item.group === 'views') views.push(item);
+    else if (item.group === 'manage' || item.group === 'settings') manage.push(item);
+    else if (item.group === 'fixed') fixed.push(item);
+    else ungrouped.push(item);
+  }
+
+  const out = [];
+  const pushSep = () => {
+    if (out.length > 0 && out[out.length - 1]?.type !== 'separator') {
+      out.push({ type: 'separator' });
+    }
+  };
+
+  if (folded.length > 0) {
+    out.push(...folded);
+  }
+
+  const showGroupCaptions = views.length > 0 && manage.length > 0;
+
+  if (views.length > 0) {
+    pushSep();
+    if (showGroupCaptions) out.push({ type: 'caption', label: 'Views' });
+    out.push(...views);
+  }
+
+  if (manage.length > 0) {
+    pushSep();
+    if (showGroupCaptions) out.push({ type: 'caption', label: 'Manage' });
+    out.push(...manage);
+  }
+
+  if (ungrouped.length > 0) {
+    pushSep();
+    out.push(...ungrouped);
+  }
+
+  if (fixed.length > 0) {
+    pushSep();
+    out.push(...fixed);
+  }
+
+  return out;
+}
 
 /**
  * Disclosure menu for overflow actions (cards, table rows, toolbar account menu).
- * Supports keyboard navigation (ArrowUp/ArrowDown/Home/End/Escape/Tab), click-outside
- * dismissal, and focus restoration to the trigger button.
- *
- * Items array entries:
- * - { type: 'header', content: ReactNode } (not focusable)
- * - { type: 'caption', label: string } (not focusable)
- * - { type: 'separator' }
- * - { type: 'footer', content: ReactNode } (not focusable)
- * - { id?: string, label: string, icon?: string, href?: string, target?: string,
- *     onClick?: () => void, disabled?: boolean, tone?: 'default'|'danger', external?: boolean }
+ * Supports fixed group ordering (folded -> views -> manage -> fixed, BUILD-SPEC 2.8.2),
+ * disabledReason second line, keyboard navigation (ArrowUp/ArrowDown/Home/End/Escape/Tab),
+ * viewport flip, click-outside dismissal, and focus restoration to the trigger button.
  */
 export default function OverflowMenu({
   items = [],
@@ -20,26 +70,34 @@ export default function OverflowMenu({
   align = 'right',
   itemHeight = 'compact',
   minWidth = 220,
+  size = 'md',
   renderTrigger = null,
   onOpenChange = null,
   className = '',
+  ...rest
 }) {
   const [open, setOpen] = useState(false);
+  const [flipAbove, setFlipAbove] = useState(false);
   const rootRef = useRef(null);
   const triggerRef = useRef(null);
   const menuRef = useRef(null);
-  const focusFirstOnOpenRef = useRef(false);
+  const focusOnOpenRef = useRef(null); // 'first' | 'last' | null
   const menuId = useId();
 
+  const visibleItems = useMemo(() => normalizeMenuItems(items), [items]);
+
   const setMenuOpen = useCallback(
-    (next, { focusFirst = false, restoreFocus = false } = {}) => {
-      focusFirstOnOpenRef.current = focusFirst;
+    (next, { focus = null, restoreFocus = false } = {}) => {
+      focusOnOpenRef.current = focus;
       setOpen(next);
       onOpenChange?.(next);
-      if (!next && restoreFocus) {
-        requestAnimationFrame(() => {
-          triggerRef.current?.focus?.();
-        });
+      if (!next) {
+        setFlipAbove(false);
+        if (restoreFocus) {
+          requestAnimationFrame(() => {
+            triggerRef.current?.focus?.();
+          });
+        }
       }
     },
     [onOpenChange]
@@ -54,14 +112,27 @@ export default function OverflowMenu({
 
   useEffect(() => {
     if (!open) return;
-    if (focusFirstOnOpenRef.current) {
-      focusFirstOnOpenRef.current = false;
+    const focusMode = focusOnOpenRef.current;
+    if (focusMode) {
+      focusOnOpenRef.current = null;
       requestAnimationFrame(() => {
         const list = getEnabledItems();
-        list[0]?.focus?.();
+        if (focusMode === 'last') {
+          list[list.length - 1]?.focus?.();
+        } else {
+          list[0]?.focus?.();
+        }
       });
     }
   }, [open, getEnabledItems]);
+
+  useLayoutEffect(() => {
+    if (!open || !menuRef.current || typeof window === 'undefined') return;
+    const rect = menuRef.current.getBoundingClientRect();
+    if (rect.height > 0 && rect.bottom > window.innerHeight - 8) {
+      setFlipAbove(true);
+    }
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -77,9 +148,11 @@ export default function OverflowMenu({
         setMenuOpen(false, { restoreFocus: true });
       }
     };
+    document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('mousedown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
     return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
@@ -89,14 +162,19 @@ export default function OverflowMenu({
     if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       if (!open) {
-        setMenuOpen(true, { focusFirst: true });
+        setMenuOpen(true, { focus: 'first' });
       } else {
         const list = getEnabledItems();
         list[0]?.focus?.();
       }
-    } else if (e.key === 'ArrowUp' && !open) {
+    } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setMenuOpen(true, { focusFirst: true });
+      if (!open) {
+        setMenuOpen(true, { focus: 'last' });
+      } else {
+        const list = getEnabledItems();
+        list[list.length - 1]?.focus?.();
+      }
     }
   };
 
@@ -127,17 +205,15 @@ export default function OverflowMenu({
     onKeyDown: handleTriggerKeyDown,
   };
 
-  const visibleItems = items.filter(Boolean);
-
   return (
-    <div ref={rootRef} className={`af-overflow-menu ${className}`.trim()}>
+    <div ref={rootRef} className={`af-overflow-menu af-menu-anchor ${className}`.trim()} {...rest}>
       {renderTrigger ? (
         renderTrigger(triggerProps, open)
       ) : (
         <Button
           {...triggerProps}
           tier="icon"
-          size="md"
+          size={size}
           icon="bi-three-dots-vertical"
           aria-label={label}
           title={label}
@@ -150,7 +226,7 @@ export default function OverflowMenu({
           id={menuId}
           role="menu"
           aria-label={label}
-          className={`af-menu-panel af-menu-panel--${align} af-menu-panel--${itemHeight}`}
+          className={`af-menu-panel af-menu-panel--${align} af-menu-panel--${itemHeight}${flipAbove ? ' af-menu-panel--above' : ''}`}
           style={{ minWidth }}
           onKeyDown={handleMenuKeyDown}
         >
@@ -187,14 +263,16 @@ export default function OverflowMenu({
               .filter(Boolean)
               .join(' ');
 
+            const isExternal = item.external || Boolean(item.href && /^https?:\/\//i.test(item.href));
+
             if (item.href) {
               return (
                 <a
                   key={item.id || `${item.label}-${idx}`}
                   role="menuitem"
                   href={item.href}
-                  target={item.external ? '_blank' : item.target}
-                  rel={item.external ? 'noopener noreferrer' : undefined}
+                  target={isExternal ? '_blank' : item.target}
+                  rel={isExternal ? 'noopener noreferrer' : undefined}
                   className={itemClasses}
                   aria-disabled={item.disabled ? 'true' : undefined}
                   onClick={(e) => {
@@ -207,8 +285,13 @@ export default function OverflowMenu({
                   }}
                 >
                   {item.icon && <i className={`bi ${item.icon}`} aria-hidden="true" />}
-                  <span className="af-menu-item-label">{item.label}</span>
-                  {item.external && (
+                  <span className="af-menu-item-body">
+                    <span className="af-menu-item-label">{item.label}</span>
+                    {item.disabledReason && (
+                      <span className="af-menu-item-reason">{item.disabledReason}</span>
+                    )}
+                  </span>
+                  {isExternal && (
                     <i className="bi bi-box-arrow-up-right af-menu-ext" aria-hidden="true" />
                   )}
                 </a>
@@ -229,8 +312,13 @@ export default function OverflowMenu({
                 }}
               >
                 {item.icon && <i className={`bi ${item.icon}`} aria-hidden="true" />}
-                <span className="af-menu-item-label">{item.label}</span>
-                {item.external && (
+                <span className="af-menu-item-body">
+                  <span className="af-menu-item-label">{item.label}</span>
+                  {item.disabledReason && (
+                    <span className="af-menu-item-reason">{item.disabledReason}</span>
+                  )}
+                </span>
+                {isExternal && (
                   <i className="bi bi-box-arrow-up-right af-menu-ext" aria-hidden="true" />
                 )}
               </button>

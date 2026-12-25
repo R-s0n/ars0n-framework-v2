@@ -230,6 +230,8 @@ export default function WorkflowRail({
     }
   }, [sectionId, wfKey, mode]);
 
+  const effectiveIsTurnedOff = isTurnedOff || ws?.isTurnedOff || null;
+
   const sectionStats = useMemo(() => {
     void storeVersion;
     if (!workflow) return new Map();
@@ -237,11 +239,11 @@ export default function WorkflowRail({
     for (const sec of orderedSections) {
       map.set(
         sec.id,
-        computeSectionMarkers(sec, workflow, ws, store, { needsSetupTools, isTurnedOff })
+        computeSectionMarkers(sec, workflow, ws, store, { needsSetupTools, isTurnedOff: effectiveIsTurnedOff })
       );
     }
     return map;
-  }, [workflow, orderedSections, ws, store, storeVersion, needsSetupTools, isTurnedOff]);
+  }, [workflow, orderedSections, ws, store, storeVersion, needsSetupTools, effectiveIsTurnedOff]);
 
   const overviewRunning = useMemo(() => {
     void storeVersion;

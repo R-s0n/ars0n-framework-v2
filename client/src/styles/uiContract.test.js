@@ -3,17 +3,23 @@ import { describe, test, expect } from 'vitest';
 import {
   TOOLS,
   TOOL_NAMES,
+  VERB_BUSY,
+  FRAMEWORK_ACTIONS,
   REQUIREMENT_KEYS,
   KNOWN_PROVIDERS,
 } from '../data/toolNames';
+import { WORKFLOW_CARDS } from '../data/workflowCards';
 import { TARGET_TYPES } from '../data/targetTypes';
 import { ADD_TARGET_METHODS } from '../data/addTargetMethods';
 import { STATUS_WORDS, SCAN_STATUS, normalizeScanStatus } from '../utils/formatters';
 import { WORKFLOWS } from '../workspace/sections';
+import { computeToolTags } from '../components/ui/ToolCard';
 
 const DASH_RE = /[\u2014\u2013]/;
 const ALLOWED_REQ_KEYS = new Set(REQUIREMENT_KEYS);
 const ALLOWED_PROVIDERS = new Set(KNOWN_PROVIDERS);
+const ALLOWED_REQ_TAGS = new Set(['Paid', 'API key', 'Extension', 'Burp', 'OOB', 'AI key']);
+const ALLOWED_TRUST_TAGS = new Set(['Local', 'Deprecated', 'Experimental']);
 
 const EXPECTED_STATUS_WORDS = [
   'Not run',
@@ -192,6 +198,116 @@ function checkSectionCopy(workflowsMap, toolNamesMap) {
   return findings;
 }
 
+/**
+ * Check verb rules over tool records and action button definitions (BUILD-SPEC 5.10.9, R19, D4).
+ */
+function checkVerbs(toolEntries, actionButtons = []) {
+  const findings = [];
+  for (const [key, entry] of Object.entries(toolEntries || {})) {
+    const v = entry?.verb;
+    if (!v || !Object.prototype.hasOwnProperty.call(VERB_BUSY, v)) {
+      findings.push(`verb:${key}: verb "${v}" not in closed VERB_BUSY list`);
+    }
+  }
+
+  for (const btn of actionButtons) {
+    const label = String(btn.label || '').trim();
+    if (!label) {
+      findings.push(`verb:${btn.id}: empty action label`);
+      continue;
+    }
+    if (label === 'Queued\u2026' || label === 'Queued') {
+      findings.push(`verb:${btn.id}: "Queued" may only appear as a busy label`);
+    }
+    if (label.length > 18) {
+      findings.push(`verb:${btn.id}: label "${label}" exceeds 18 characters (${label.length})`);
+    }
+    const firstWord = label.split(/\s+/)[0];
+    const expectedBusy =
+      FRAMEWORK_ACTIONS[label] || VERB_BUSY[firstWord] || FRAMEWORK_ACTIONS[firstWord] || null;
+    if (!expectedBusy) {
+      findings.push(`verb:${btn.id}: "${label}" does not start with a closed verb or framework action`);
+    }
+    if (btn.busyLabel) {
+      const busy = String(btn.busyLabel);
+      if (busy !== 'Queued\u2026' && busy !== 'Cancelling\u2026') {
+        if (!busy.endsWith('\u2026') || busy.includes('...')) {
+          findings.push(`verb:${btn.id}: busyLabel "${busy}" must end with single ellipsis U+2026`);
+        } else if (expectedBusy && busy !== expectedBusy) {
+          findings.push(`verb:${btn.id}: busyLabel "${busy}" does not match expected "${expectedBusy}"`);
+        }
+      }
+    }
+  }
+  return findings;
+}
+
+/**
+ * Check tag rules: max 1 requirement tag + max 1 trust tag, closed vocabulary, never Optional (5.10.9, R5, R13).
+ */
+function checkTags(tagSets) {
+  const findings = [];
+  for (const { id, tags } of tagSets) {
+    const list = Array.isArray(tags) ? tags : [];
+    let reqCount = 0;
+    let trustCount = 0;
+    for (const tag of list) {
+      if (ALLOWED_REQ_TAGS.has(tag)) {
+        reqCount += 1;
+      } else if (ALLOWED_TRUST_TAGS.has(tag)) {
+        trustCount += 1;
+      } else {
+        findings.push(`tag:${id}: disallowed tag "${tag}"`);
+      }
+    }
+    if (reqCount > 1) findings.push(`tag:${id}: ${reqCount} requirement tags (max 1)`);
+    if (trustCount > 1) findings.push(`tag:${id}: ${trustCount} trust tags (max 1)`);
+  }
+  return findings;
+}
+
+/**
+ * Check card-shape rules over Placement records and CardDef objects (BUILD-SPEC 5.10.9, R20, R21, D3).
+ */
+function checkCardShapes(placements, cardDefs = []) {
+  const findings = [];
+  for (const p of placements || []) {
+    const metricCap = p.kind === 'scan' ? 3 : 7; // placement.metrics are extra metrics after produces headline
+    if (Array.isArray(p.metrics) && p.metrics.length > metricCap) {
+      findings.push(`card-shape:${p.id}: ${p.metrics.length} extra metrics exceeds cap ${metricCap}`);
+    }
+    if (Array.isArray(p.consumes) && p.consumes.length > 2) {
+      findings.push(`card-shape:${p.id}: consumes has ${p.consumes.length} kinds (max 2)`);
+    }
+  }
+
+  for (const card of cardDefs) {
+    const kind = card.kind || 'scan';
+    const maxMetrics = kind === 'scan' ? 4 : 8;
+    if (Array.isArray(card.metrics) && card.metrics.length > maxMetrics) {
+      findings.push(`card-shape:${card.id}: ${card.metrics.length} metrics exceeds cap ${maxMetrics}`);
+    }
+    const callerMore = Array.isArray(card.more) ? card.more : [];
+    if (callerMore.length > 3) {
+      findings.push(`card-shape:${card.id}: ${callerMore.length} caller More items exceeds cap 3`);
+    }
+    if (card.toolRecord && !card.toolRecord.frameworkJob && kind !== 'pipeline') {
+      const fixed = Array.isArray(card.fixedMore) ? card.fixedMore : [];
+      const labels = fixed.map((i) => i.label);
+      if (card.toolRecord.upstream) {
+        const hasRepo = labels.some((l) => l === 'Open tool repository' || l === 'Open tool website');
+        if (!hasRepo) {
+          findings.push(`card-shape:${card.id}: missing upstream link in fixedMore`);
+        }
+      }
+      if (!labels.includes('Turn off')) {
+        findings.push(`card-shape:${card.id}: missing "Turn off" in fixedMore`);
+      }
+    }
+  }
+  return findings;
+}
+
 describe('UI contract test (BUILD-SPEC 5.10.9)', () => {
   test('tool-name: every tool record meets length, punctuation, and uniqueness rules', () => {
     expect(checkToolNames(TOOLS)).toEqual([]);
@@ -242,6 +358,64 @@ describe('UI contract test (BUILD-SPEC 5.10.9)', () => {
     expect(checkSectionCopy(WORKFLOWS, TOOL_NAMES)).toEqual([]);
   });
 
+  test('verb: every tool record and card action obeys closed verb vocabulary and <= 18 chars', () => {
+    const buttons = [];
+    for (const p of WORKFLOW_CARDS) {
+      if (typeof p.card === 'function') {
+        const def = p.card({});
+        if (def?.actions?.primary?.label) {
+          buttons.push({
+            id: p.id,
+            label: def.actions.primary.label,
+            busyLabel: def.actions.primary.busyLabel,
+          });
+        }
+        for (const step of def?.steps || []) {
+          if (step?.action?.label) {
+            buttons.push({
+              id: `${p.id}/${step.key}`,
+              label: step.action.label,
+              busyLabel: step.action.busyLabel,
+            });
+          }
+        }
+      }
+    }
+    expect(checkVerbs(TOOL_NAMES, buttons)).toEqual([]);
+  });
+
+  test('tag: computed tags stay within closed requirement and trust lists (never Optional)', () => {
+    const tagSets = Object.entries(TOOL_NAMES).map(([key, rec]) => ({
+      id: key,
+      tags: computeToolTags({ toolRecord: rec, unmetRequirements: rec.requires || [] }),
+    }));
+    expect(checkTags(tagSets)).toEqual([]);
+  });
+
+  test('card-shape: every placement and card definition respects metric, consumes, and More caps', () => {
+    const cardDefs = [];
+    for (const p of WORKFLOW_CARDS) {
+      if (typeof p.card === 'function') {
+        const def = p.card({});
+        const rec = p.tool ? TOOL_NAMES[p.tool] : null;
+        cardDefs.push({
+          id: p.id,
+          kind: def.kind || p.kind,
+          metrics: def.metrics || [],
+          more: def.actions?.more || [],
+          toolRecord: rec,
+          fixedMore: rec && !rec.frameworkJob
+            ? [
+                ...(rec.upstream ? [{ label: 'Open tool repository' }] : []),
+                { label: 'Turn off' },
+              ]
+            : [],
+        });
+      }
+    }
+    expect(checkCardShapes(WORKFLOW_CARDS, cardDefs)).toEqual([]);
+  });
+
   test('self-test: every rule catches known violations', () => {
     const badNames = checkToolNames({
       a: { id: 'a', name: 'A tool name that exceeds twenty-eight chars!', oneLine: 'Ok.', upstream: null },
@@ -284,5 +458,35 @@ describe('UI contract test (BUILD-SPEC 5.10.9)', () => {
       TOOL_NAMES
     );
     expect(badSections).toHaveLength(5);
+
+    const badVerbs = checkVerbs(
+      { bad: { verb: 'Launch' } },
+      [
+        { id: 'c1', label: 'Queued' },
+        { id: 'c2', label: 'Open session refresh flow', busyLabel: 'Opening...' },
+        { id: 'c3', label: 'Refresh session' },
+      ]
+    );
+    expect(badVerbs.length).toBeGreaterThanOrEqual(5);
+
+    const badTags = checkTags([
+      { id: 't1', tags: ['Optional', 'Paid', 'API key', 'Local', 'Experimental'] },
+    ]);
+    expect(badTags).toHaveLength(3);
+
+    const badShapes = checkCardShapes(
+      [{ id: 'p1', kind: 'scan', metrics: [1, 2, 3, 4], consumes: ['a', 'b', 'c'] }],
+      [
+        {
+          id: 'c1',
+          kind: 'scan',
+          metrics: [1, 2, 3, 4, 5],
+          more: [1, 2, 3, 4],
+          toolRecord: { upstream: 'https://github.com/x/y' },
+          fixedMore: [],
+        },
+      ]
+    );
+    expect(badShapes).toHaveLength(6);
   });
 });

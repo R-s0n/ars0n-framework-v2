@@ -76,8 +76,8 @@ export default function SectionHeader({
   const sectionKey = !isOverview && section ? `${wfKey}/${section.id}` : '';
   const scanSummary = useSectionScanSummary(sectionKey, {
     extraBusyCount,
-    isTurnedOff,
-    needsSetupKeys,
+    isTurnedOff: isTurnedOff || ws?.isTurnedOff || null,
+    needsSetupKeys: needsSetupKeys || ws?.needsSetupTools || null,
     chosenSetupKeys,
   });
 
