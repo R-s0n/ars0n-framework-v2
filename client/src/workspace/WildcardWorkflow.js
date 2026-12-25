@@ -1,7 +1,8 @@
 import React from 'react';
 import WorkflowPane from './WorkflowPane';
+import AutoScanPanel from './overview/AutoScanPanel';
 import { WORKFLOWS } from './sections';
 
-export default function WildcardWorkflow({ overviewRenderer = null }) {
-  return <WorkflowPane workflow={WORKFLOWS.wildcard} overviewRenderer={overviewRenderer} />;
+export default function WildcardWorkflow() {
+  return <WorkflowPane workflow={WORKFLOWS.wildcard} overviewExtra={<AutoScanPanel />} />;
 }

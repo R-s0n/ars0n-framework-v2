@@ -907,6 +907,16 @@ function App() {
   // through the wrapped setters below so the cache stays in sync with the mirror.
   const queryClient = useQueryClient();
 
+  const wildcardLeanQuery = useTargetURLs(activeTarget?.id, {
+    projection: 'lean',
+    enabled: activeTarget?.type === 'Wildcard',
+  });
+  const screenshotCount = useMemo(() => {
+    if (activeTarget?.type !== 'Wildcard') return null;
+    if (!Array.isArray(wildcardLeanQuery.data)) return null;
+    return wildcardLeanQuery.data.filter((u) => Boolean(u?.has_screenshot)).length;
+  }, [activeTarget?.type, wildcardLeanQuery.data]);
+
   const configureMetaDataQuery = useTargetURLs(activeTarget?.id, {
     projection: 'lean',
     enabled: showConfigureMetaDataModal,
@@ -8139,6 +8149,18 @@ function App() {
   });
   useScanBridge(scanStore, scanSources, activeTarget?.id);
 
+  // Invalidate lean target-URL screenshot count when metadata or nuclei-screenshot ends (BUILD-SPEC 1.11.1, Q15).
+  useEffect(() => {
+    if (!activeTarget?.id || activeTarget.type !== 'Wildcard') return undefined;
+    const targetIdForEffect = activeTarget.id;
+    return scanStore.onTransition((event) => {
+      const key = event?.scan?.toolKey;
+      if (key === 'metadata' || key === 'nuclei-screenshot') {
+        queryClient.invalidateQueries({ queryKey: targetURLsKey(targetIdForEffect, 'lean') });
+      }
+    });
+  }, [scanStore, queryClient, activeTarget?.id, activeTarget?.type]);
+
   const autoScanMeta = useMemo(
     () => ({
       active: Boolean(autoScan?.isRunning || autoScan?.isPaused),
@@ -8469,6 +8491,8 @@ function App() {
     mostRecentX8Scan,
     mostRecentX8ScanStatus,
     navigate,
+    needsSetupDetails: null,
+    needsSetupTools: null,
     openConfigUpload,
     paramScanProgressLabel,
     paramTargetCounts,
@@ -8478,7 +8502,7 @@ function App() {
     route,
     scanHistory,
     scopeTargets,
-    screenshotCount: null,
+    screenshotCount,
     selectTarget,
     sessionTokenCounts,
     sessionTtl,

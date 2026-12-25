@@ -111,7 +111,7 @@ export default function AppShell({
         isWildfireRunning={isWildfireRunning}
         onSwitchTarget={handleActiveModalOpen}
         onAddTarget={handleOpen}
-        showAutoScanHistoryAndConfigure
+        showAutoScanHistoryAndConfigure={false}
       />
 
       <div

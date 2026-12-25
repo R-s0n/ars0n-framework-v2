@@ -15,3 +15,4 @@ export { default as Callout } from './Callout';
 export { default as SegmentedControl } from './SegmentedControl';
 export { default as Tabs } from './Tabs';
 export { default as OverflowMenu } from './OverflowMenu';
+export { default as MetricGrid } from './MetricGrid';
