@@ -1,6 +1,39 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { getSection, WORKFLOWS } from '../workspace/sections';
 
-const WORKFLOWS = new Set(['company', 'wildcard', 'url']);
+const WORKFLOW_KEYS = new Set(Object.keys(WORKFLOWS));
+
+export function readLastSection(scopeTargetId) {
+  if (!scopeTargetId) return null;
+  try {
+    return window.localStorage.getItem(`ars0n.workspace.lastSection.${scopeTargetId}`) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeLastSection(scopeTargetId, sectionId) {
+  if (!scopeTargetId || !sectionId) return;
+  try {
+    window.localStorage.setItem(`ars0n.workspace.lastSection.${scopeTargetId}`, sectionId);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function isValidSectionId(workflowKey, sectionId) {
+  if (!workflowKey || !WORKFLOW_KEYS.has(workflowKey)) return false;
+  if (!sectionId || sectionId === 'overview') return true;
+  return Boolean(getSection(workflowKey, sectionId));
+}
+
+export function resolveRememberedSection(workflowKey, scopeTargetId) {
+  const saved = readLastSection(scopeTargetId);
+  if (saved && isValidSectionId(workflowKey, saved)) {
+    return saved;
+  }
+  return 'overview';
+}
 
 export function parseHashRoute(rawHash) {
   const cleaned = String(rawHash || '').replace(/^#\/?/, '').replace(/\/+$/, '');
@@ -22,7 +55,7 @@ export function parseHashRoute(rawHash) {
   if (head === 'tools') {
     return { view: 'tools', workflow: null, sectionId: null };
   }
-  if (WORKFLOWS.has(head)) {
+  if (WORKFLOW_KEYS.has(head)) {
     return {
       view: 'workspace',
       workflow: head,
@@ -49,27 +82,33 @@ export function serializeHashRoute(route) {
 export function useHashRoute() {
   const [route, setRoute] = useState(() => parseHashRoute(window.location.hash));
   const lastWorkspaceHash = useRef('#/');
+  const navReasonRef = useRef('initial');
 
-  const syncFromLocation = useCallback(() => {
+  const syncFromLocation = useCallback((reason = 'hashchange') => {
     const parsed = parseHashRoute(window.location.hash);
     if (parsed.view === 'workspace' && parsed.workflow) {
-      lastWorkspaceHash.current = serializeHashRoute(parsed);
+      if (isValidSectionId(parsed.workflow, parsed.sectionId)) {
+        lastWorkspaceHash.current = serializeHashRoute(parsed);
+      }
     }
+    navReasonRef.current = reason;
     setRoute(parsed);
   }, []);
 
   useEffect(() => {
-    syncFromLocation();
-    window.addEventListener('hashchange', syncFromLocation);
-    return () => window.removeEventListener('hashchange', syncFromLocation);
+    syncFromLocation('initial');
+    const onHash = () => syncFromLocation('hashchange');
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
   }, [syncFromLocation]);
 
   const navigate = useCallback((hash) => {
     const normalized = hash.startsWith('#') ? hash : `#${hash}`;
     if (window.location.hash === normalized) {
-      syncFromLocation();
+      syncFromLocation('navigate');
       return;
     }
+    navReasonRef.current = 'navigate';
     window.location.hash = normalized;
   }, [syncFromLocation]);
 
@@ -80,10 +119,10 @@ export function useHashRoute() {
     } catch {
       window.location.hash = normalized;
     }
-    syncFromLocation();
+    syncFromLocation('replace');
   }, [syncFromLocation]);
 
-  return { route, navigate, replace, lastWorkspaceHash };
+  return { route, navigate, replace, lastWorkspaceHash, navReasonRef };
 }
 
 export default useHashRoute;

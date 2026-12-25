@@ -114,6 +114,9 @@ export function useSectionScanSummary(sectionKey, { extraBusyCount = 0, isTurned
           continue;
         }
         const snap = store.get(toolKey);
+        if (snap.sectionKey && snap.sectionKey !== sectionKey && toolKey === 'httpx') {
+          continue;
+        }
         if (snap.status === 'queued' || snap.queuedBehind) {
           queued += 1;
         } else if (snap.isLive) {

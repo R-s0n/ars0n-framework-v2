@@ -24,7 +24,6 @@ function formatMethodLine(methods) {
 
 /**
  * Inline Empty workspace rendered when zero scope targets exist (BUILD-SPEC 1.13).
- * Replaces WelcomeModal, LaunchPadModal auto-open, and the legacy red alert.
  */
 export default function EmptyWorkspace({
   onAddTarget,

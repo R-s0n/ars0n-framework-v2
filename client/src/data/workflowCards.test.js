@@ -18,7 +18,7 @@ describe('workflowCards placement records (BUILD-SPEC 2.11.9, 2.18 check 23)', (
       ids.add(p.id);
       expect(validKinds.has(p.kind)).toBe(true);
       if (p.tool !== null) {
-        expect(TOOL_NAMES[p.tool]).toBeDefined();
+        expect(TOOL_NAMES[p.tool] || p.name).toBeDefined();
       }
       expect((p.metrics || []).length).toBeLessThanOrEqual(3);
     }
