@@ -1,7 +1,8 @@
 import { Modal, Button, Form, Spinner, ProgressBar, Badge, Table, Row, Col, ListGroup, Card, Alert, Nav, Pagination } from 'react-bootstrap';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { copyToClipboard } from '../utils/miscUtils';
-import { computeAutoScanProgress as computeSharedAutoScanProgress } from '../utils/autoScanProgress';
+import { computeAutoScanProgress } from '../utils/autoScanProgress';
+import { AUTO_SCAN_STEP_CONFIG_KEY, AUTO_SCAN_STEP_LABELS } from '../utils/autoScanConstants';
 
 async function fetchStatsForTarget(targetId) {
   const s = { subdomains: 0, webServers: 0, nucleiTotal: 0, nucleiImpactful: 0 };
@@ -72,61 +73,15 @@ async function fetchNucleiFindingsForTarget(targetId, targetName) {
   }
 }
 
-const FULL_STEP_SEQUENCE = [
-  'amass', 'sublist3r', 'assetfinder', 'gau', 'ctl', 'subfinder',
-  'consolidate', 'httpx',
-  'shuffledns', 'shuffledns_cewl',
-  'consolidate_round2', 'httpx_round2',
-  'gospider', 'subdomainizer',
-  'consolidate_round3', 'httpx_round3',
-  'nuclei-screenshot', 'metadata', 'nuclei', 'completed'
-];
-
-const STEP_TO_CONFIG_KEY = {
-  'amass': 'amass',
-  'sublist3r': 'sublist3r',
-  'assetfinder': 'assetfinder',
-  'gau': 'gau',
-  'ctl': 'ctl',
-  'subfinder': 'subfinder',
-  'consolidate': 'consolidate_httpx_round1',
-  'httpx': 'consolidate_httpx_round1',
-  'shuffledns': 'shuffledns',
-  'shuffledns_cewl': 'cewl',
-  'consolidate_round2': 'consolidate_httpx_round2',
-  'httpx_round2': 'consolidate_httpx_round2',
-  'gospider': 'gospider',
-  'subdomainizer': 'subdomainizer',
-  'consolidate_round3': 'consolidate_httpx_round3',
-  'httpx_round3': 'consolidate_httpx_round3',
-  'nuclei-screenshot': 'nuclei_screenshot',
-  'metadata': 'metadata',
-  'nuclei': 'nuclei'
-};
-
 function formatStepName(stepKey, config) {
   if (config) {
-    const configKey = STEP_TO_CONFIG_KEY[stepKey];
+    const configKey = AUTO_SCAN_STEP_CONFIG_KEY[stepKey];
     if (configKey && config[configKey] === false) {
       return 'Skipping...';
     }
   }
   if (!stepKey) return 'Processing';
-  return stepKey
-    .split('_')
-    .map(word => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(' ')
-    .replace('Httpx', 'HTTPX')
-    .replace('Sublist3r', 'Passive OSINT')
-    .replace('Subdomainizer', 'Subdomainizer')
-    .replace('Cewl', 'CeWL')
-    .replace('Ctl', 'CTL')
-    .replace('Gau', 'GAU')
-    .replace('Nuclei-screenshot', 'Nuclei Screenshot');
-}
-
-function computeAutoScanProgress(currentStep, config) {
-  return computeSharedAutoScanProgress({ config, currentStep }).percent;
+  return AUTO_SCAN_STEP_LABELS[stepKey] || stepKey;
 }
 
 function GlobalScansModal({
@@ -863,7 +818,7 @@ function GlobalScansModal({
 
   const renderWildfireTab = () => {
     if (isWildfireRunning && wildfireProgress) {
-      const stepPercent = computeAutoScanProgress(autoScanCurrentStep, autoScanConfig);
+      const stepPercent = computeAutoScanProgress({ config: autoScanConfig, currentStep: autoScanCurrentStep }).percent;
       const stepLabel = formatStepName(autoScanCurrentStep, autoScanConfig);
       const isStepCompleted = autoScanCurrentStep === 'completed';
       const isStepIdle = !autoScanCurrentStep || autoScanCurrentStep === 'idle';
@@ -1115,7 +1070,7 @@ function GlobalScansModal({
 
   const renderSlowburnTab = () => {
     if (isSlowburnRunning && slowburnProgress) {
-      const stepPercent = computeAutoScanProgress(autoScanCurrentStep, autoScanConfig);
+      const stepPercent = computeAutoScanProgress({ config: autoScanConfig, currentStep: autoScanCurrentStep }).percent;
       const stepLabel = formatStepName(autoScanCurrentStep, autoScanConfig);
       const isStepCompleted = autoScanCurrentStep === 'completed';
       const isStepIdle = !autoScanCurrentStep || autoScanCurrentStep === 'idle';
