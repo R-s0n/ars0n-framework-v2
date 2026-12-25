@@ -1284,6 +1284,116 @@ func (r *detectedFlowRunRegistry) setStartMeta(runID string, info StartInfo) {
 	}
 }
 
+// setStopMeta attaches who/what stopped an in-memory detected flow run (first writer wins).
+func (r *detectedFlowRunRegistry) setStopMeta(runID string, c *StopCause) {
+	if c == nil {
+		return
+	}
+	r.mu.Lock()
+	run, ok := r.runs[runID]
+	r.mu.Unlock()
+	if !ok {
+		return
+	}
+	detectedFlowRunMu.Lock()
+	defer detectedFlowRunMu.Unlock()
+	if run.StopMeta != nil {
+		return
+	}
+	cp := *c
+	run.StopMeta = &cp
+}
+
+type detectedFlowActivityRow struct {
+	RunID           string
+	ScopeTargetID   string
+	Status          string
+	StartedAt       time.Time
+	FinishedAt      *time.Time
+	ProgressDone    int
+	ProgressTotal   int
+	Error           string
+	Placement       string
+	StartedVia      string
+	StartedByUserID string
+	StoppedBy       string
+	StoppedByUserID string
+	StopReason      string
+	StopDetail      string
+	RunnerAlive     bool
+}
+
+func buildDetectedFlowActivityRowLocked(run *DetectedFlowRunReport, hasCancel bool) detectedFlowActivityRow {
+	total := len(run.Steps)
+	if run.Plan != nil && run.Plan.RequestCount > 0 {
+		total = run.Plan.RequestCount
+	}
+	row := detectedFlowActivityRow{
+		RunID:           run.RunID,
+		ScopeTargetID:   run.ScopeTargetID,
+		Status:          run.Status,
+		StartedAt:       run.StartedAt,
+		ProgressDone:    run.Executed,
+		ProgressTotal:   total,
+		Placement:       run.Placement,
+		StartedVia:      run.StartedVia,
+		StartedByUserID: run.StartedByUserID,
+		RunnerAlive:     hasCancel && run.FinishedAt == nil,
+	}
+	if run.Status == detectedFlowRunStopped && run.StoppedDetail != "" {
+		row.Error = run.StoppedDetail
+	}
+	if run.StopMeta != nil {
+		row.StoppedBy = run.StopMeta.By
+		row.StoppedByUserID = run.StopMeta.UserID
+		row.StopReason = run.StopMeta.Reason
+		row.StopDetail = run.StopMeta.Detail
+	}
+	if run.FinishedAt != nil {
+		t := *run.FinishedAt
+		row.FinishedAt = &t
+	}
+	return row
+}
+
+// activityItems returns live and recently finished in-memory detected flow runs for Activity.
+func (r *detectedFlowRunRegistry) activityItems(window time.Duration, targetFilter string) []detectedFlowActivityRow {
+	cutoff := time.Now().UTC().Add(-window)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	out := make([]detectedFlowActivityRow, 0, len(r.runs))
+	for id, run := range r.runs {
+		if targetFilter != "" && run.ScopeTargetID != targetFilter {
+			continue
+		}
+		_, hasCancel := r.cancel[id]
+		detectedFlowRunMu.RLock()
+		row := buildDetectedFlowActivityRowLocked(run, hasCancel)
+		detectedFlowRunMu.RUnlock()
+
+		if row.FinishedAt != nil && row.FinishedAt.Before(cutoff) {
+			continue
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// activityItem returns a single in-memory detected flow run regardless of finish window.
+func (r *detectedFlowRunRegistry) activityItem(runID string) (detectedFlowActivityRow, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	run, ok := r.runs[runID]
+	if !ok {
+		return detectedFlowActivityRow{}, false
+	}
+	_, hasCancel := r.cancel[runID]
+	detectedFlowRunMu.RLock()
+	defer detectedFlowRunMu.RUnlock()
+	return buildDetectedFlowActivityRowLocked(run, hasCancel), true
+}
+
 // detectedFlowIsFinished reads the one mutable field the registry needs, under the run lock.
 func detectedFlowIsFinished(run *DetectedFlowRunReport) bool {
 	detectedFlowRunMu.RLock()
@@ -1687,9 +1797,22 @@ func CancelDetectedFlowRun(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "run_not_found", "No run with that id for this flow.")
 		return
 	}
-	if !detectedFlowRuns.requestCancel(runID) {
-		status := ""
-		if snap := detectedFlowRuns.snapshot(runID, false); snap != nil {
+	res, statusCode, err := CancelScan(
+		r.Context(),
+		AuthUserFromContext(r.Context()),
+		"detected_flow_run",
+		runID,
+		ClientIPFromRequest(r),
+		CancelOptions{},
+	)
+	if err != nil {
+		code, msg := cancelErrInfo(err)
+		writeJSONError(w, statusCode, code, msg)
+		return
+	}
+	if !res.Cancelled {
+		status := res.Status
+		if snap := detectedFlowRuns.snapshot(runID, false); snap != nil && snap.Status != "" {
 			status = snap.Status
 		}
 		json.NewEncoder(w).Encode(map[string]interface{}{

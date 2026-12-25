@@ -286,6 +286,8 @@ func TestEveryRunnerBeginsTagsAndChecks(t *testing.T) {
 		{"arjunUtils.go", "runArjunGroup", "NewTaggedDockerCommand(runCtx, scanID,"},
 		{"x8Utils.go", "runX8Group", "NewTaggedDockerCommand(runCtx, scanID,"},
 		{"ffufURLScan.go", "runFFUFPhase", "NewTaggedDockerCommand(ctx, scanID,"},
+		{"metaDataUtils.go", "executeAndParseNucleiTechScanWithContext", "NewTaggedDockerCommand(techCtx, dockerTag,"},
+		{"metaDataUtils.go", "executeFfufScanWithContext", "NewTaggedDockerCommand(ffufCtx, dockerTag,"},
 	}
 	for _, h := range helpers {
 		body := extractGoFuncBody(t, h.file, h.fn)
@@ -296,6 +298,8 @@ func TestEveryRunnerBeginsTagsAndChecks(t *testing.T) {
 			"WithTimeout(context.Background()",
 			`"archive-"+uuid`,
 			`"metabigor-"+uuid`,
+			`"tech-"+uuid`,
+			`"meta-ffuf-"+uuid`,
 			`exec.Command("docker"`,
 		} {
 			if strings.Contains(body, bad) {

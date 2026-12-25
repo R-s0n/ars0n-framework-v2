@@ -2147,61 +2147,44 @@ func cancelAutoScanSession(w http.ResponseWriter, r *http.Request) {
 	sessionID := vars["id"]
 	log.Printf("Cancelling session %s", sessionID)
 
-	// First, get the current status to see if it's already completed or cancelled
-	var currentStatus string
-	err := dbPool.QueryRow(context.Background(),
-		`SELECT status FROM auto_scan_sessions WHERE id = $1`, sessionID).Scan(&currentStatus)
-
-	if err == nil {
-		log.Printf("Current status for session %s: %s", sessionID, currentStatus)
-
-		// Don't overwrite completed status with cancelled
-		if currentStatus == "completed" {
-			log.Printf("Session %s is already completed, not updating to cancelled", sessionID)
-			w.WriteHeader(http.StatusOK)
-			w.Write([]byte(`{"success": true, "status": "completed", "message": "Session already completed"}`))
+	// Honour ?completed=true exactly as before for the completed code path.
+	if r.URL.Query().Get("completed") == "true" {
+		if utils.CancelAutoScanOrchestrator(sessionID) {
+			log.Printf("Signalled the running orchestrator for session %s", sessionID)
+		}
+		_, err := dbPool.Exec(context.Background(), `
+			UPDATE auto_scan_sessions SET status = 'completed', ended_at = NOW() WHERE id = $1
+		`, sessionID)
+		if err != nil {
+			log.Printf("Error completing session: %v", err)
+			http.Error(w, "Failed to cancel session", http.StatusInternalServerError)
 			return
 		}
-	}
-
-	// Mark as cancelled or completed based on request type
-	// If this is coming from the completed code path, mark as completed
-	status := "cancelled"
-	if r.URL.Query().Get("completed") == "true" {
-		status = "completed"
-	}
-
-	// Stop the goroutine as well as recording the status. Without this the sequencer would carry on
-	// to the next step: the browser's cancel worked only because cancelling also killed the loop.
-	// The tool already running is deliberately left to finish and store its results, which is what
-	// cancel has always meant here.
-	if utils.CancelAutoScanOrchestrator(sessionID) {
-		log.Printf("Signalled the running orchestrator for session %s", sessionID)
-	}
-
-	log.Printf("Setting session %s status to %s", sessionID, status)
-	_, err = dbPool.Exec(context.Background(), `
-		UPDATE auto_scan_sessions SET status = $1, ended_at = NOW() WHERE id = $2
-	`, status, sessionID)
-
-	if err != nil {
-		log.Printf("Error cancelling session: %v", err)
-		http.Error(w, "Failed to cancel session", http.StatusInternalServerError)
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"success": true, "status": "completed"}`))
 		return
 	}
 
-	// Verify the update was successful
-	var newStatus string
-	err = dbPool.QueryRow(context.Background(), `SELECT status FROM auto_scan_sessions WHERE id = $1`,
-		sessionID).Scan(&newStatus)
+	res, statusCode, err := utils.CancelScan(
+		r.Context(),
+		utils.AuthUserFromContext(r.Context()),
+		"auto_scan",
+		sessionID,
+		utils.ClientIPFromRequest(r),
+		utils.CancelOptions{},
+	)
 	if err != nil {
-		log.Printf("Error verifying session update: %v", err)
-	} else {
-		log.Printf("Session %s status after update: %s", sessionID, newStatus)
+		log.Printf("Error cancelling session %s: %v", sessionID, err)
+		http.Error(w, err.Error(), statusCode)
+		return
 	}
-
+	if res.AlreadyFinished && res.Status == "completed" {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"success": true, "status": "completed", "message": "Session already completed"}`))
+		return
+	}
 	w.WriteHeader(http.StatusOK)
-	w.Write([]byte(fmt.Sprintf(`{"success": true, "status": "%s"}`, status)))
+	w.Write([]byte(fmt.Sprintf(`{"success": true, "status": "%s"}`, res.Status)))
 }
 
 func updateAutoScanSessionFinalStats(w http.ResponseWriter, r *http.Request) {
