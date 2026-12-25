@@ -8,7 +8,7 @@ import {
 } from '../utils/authClient';
 import { AuthProvider } from '../contexts/AuthContext';
 import AuthGate from './AuthGate';
-import Ars0nFrameworkHeader from './ars0nFrameworkHeader';
+import Toolbar from '../shell/Toolbar';
 import TargetAccessModal from '../modals/TargetAccessModal';
 
 function jsonResponse(body, status = 200, headers = {}) {
@@ -164,7 +164,7 @@ describe('Phase 2B AuthGate & RBAC UI', () => {
     await screen.findByText('WORKSPACE_UNLOCKED');
   });
 
-  it('hides admin-only Team and Import/Export icons for non-admin members in header', async () => {
+  it('hides admin-only Team and Import/Export items for non-admin members in Toolbar', async () => {
     window.fetch = vi.fn(async () =>
       jsonResponse({
         setup_required: false,
@@ -175,20 +175,32 @@ describe('Phase 2B AuthGate & RBAC UI', () => {
 
     render(
       <AuthProvider>
-        <Ars0nFrameworkHeader
-          onImportClick={() => {}}
-          onExportClick={() => {}}
-          onAccountSecurityClick={() => {}}
-          onTeamAdminClick={() => {}}
+        <Toolbar
+          view="workspace"
+          onOpenNotes={() => {}}
+          onOpenSettings={() => {}}
+          onOpenImport={() => {}}
+          onOpenExport={() => {}}
+          onOpenAccountSecurity={() => {}}
+          onOpenTeamAdmin={() => {}}
         />
       </AuthProvider>
     );
 
-    await screen.findByText('Collab');
-    expect(screen.queryByTitle('Team, Invites & Audit Log')).not.toBeInTheDocument();
-    expect(screen.queryByTitle('Import Database')).not.toBeInTheDocument();
-    expect(screen.queryByTitle('Export Data')).not.toBeInTheDocument();
-    expect(screen.getByTitle('Account Security, Passkeys & Extension Pairing')).toBeInTheDocument();
+    // Tools is a plain link, never a menu button.
+    const toolsLink = screen.getByRole('link', { name: 'Tools' });
+    expect(toolsLink).toHaveAttribute('href', '#/tools');
+    expect(toolsLink).not.toHaveAttribute('aria-haspopup');
+
+    // Open the account menu once user loads.
+    const accountBtn = await screen.findByRole('button', { name: /Account menu, Collab/i });
+    fireEvent.click(accountBtn);
+
+    expect(screen.getByText('Collab')).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Team and audit log/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Import database/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Export data/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /Account security/i })).toBeInTheDocument();
   });
 
   it('updates target visibility via TargetAccessModal', async () => {

@@ -1,5 +1,5 @@
 export { default as ErrorBoundary } from './ErrorBoundary';
-export { ToastProvider, useToast, showToast } from './ToastProvider';
+export { ToastProvider, useToast, showToast, dismissToast } from './ToastProvider';
 export { ConfirmProvider, useConfirm, confirmDialog } from './ConfirmModal';
 export { default as AppModal } from './AppModal';
 export { LoadingState, EmptyState, ErrorBanner } from './StateBlocks';
@@ -13,3 +13,4 @@ export { default as InlineConfirm } from './InlineConfirm';
 export { default as Callout } from './Callout';
 export { default as SegmentedControl } from './SegmentedControl';
 export { default as Tabs } from './Tabs';
+export { default as OverflowMenu } from './OverflowMenu';

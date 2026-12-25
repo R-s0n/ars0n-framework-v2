@@ -1,6 +1,7 @@
 import { Modal, Button, Form, Spinner, ProgressBar, Badge, Table, Row, Col, ListGroup, Card, Alert, Nav, Pagination } from 'react-bootstrap';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { copyToClipboard } from '../utils/miscUtils';
+import { computeAutoScanProgress as computeSharedAutoScanProgress } from '../utils/autoScanProgress';
 
 async function fetchStatsForTarget(targetId) {
   const s = { subdomains: 0, webServers: 0, nucleiTotal: 0, nucleiImpactful: 0 };
@@ -125,42 +126,7 @@ function formatStepName(stepKey, config) {
 }
 
 function computeAutoScanProgress(currentStep, config) {
-  if (!config || !currentStep || currentStep === 'idle') return 0;
-  if (currentStep === 'completed') return 100;
-
-  const currentStepIndex = FULL_STEP_SEQUENCE.indexOf(currentStep);
-  if (currentStepIndex === -1) return 0;
-
-  let enabledSteps = [];
-  for (const [stepName, configKey] of Object.entries(STEP_TO_CONFIG_KEY)) {
-    if (config[configKey] === true) {
-      if (!enabledSteps.includes(stepName) &&
-          (!stepName.includes('httpx') || !enabledSteps.includes(stepName.replace('httpx', 'consolidate')))) {
-        enabledSteps.push(stepName);
-      }
-    }
-  }
-
-  enabledSteps.sort((a, b) =>
-    FULL_STEP_SEQUENCE.indexOf(a) - FULL_STEP_SEQUENCE.indexOf(b));
-
-  if (enabledSteps.length === 0) return 0;
-
-  let completedEnabledSteps = 0;
-  for (let i = 0; i < enabledSteps.length; i++) {
-    const enabledStepIndex = FULL_STEP_SEQUENCE.indexOf(enabledSteps[i]);
-    if (currentStepIndex > enabledStepIndex) {
-      completedEnabledSteps++;
-    } else if (currentStepIndex === enabledStepIndex) {
-      completedEnabledSteps += 0.5;
-      break;
-    } else {
-      break;
-    }
-  }
-
-  const progress = Math.round((completedEnabledSteps / enabledSteps.length) * 100);
-  return Math.min(progress, 95);
+  return computeSharedAutoScanProgress({ config, currentStep }).percent;
 }
 
 function GlobalScansModal({
