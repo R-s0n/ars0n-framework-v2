@@ -207,9 +207,11 @@ func main() {
 func buildRouter() *mux.Router {
 	r := mux.NewRouter()
 
-	// Apply strict CORS first (handles OPTIONS preflight), then fail-closed Auth & RBAC on every route.
+	// Apply strict CORS first (handles OPTIONS preflight), then fail-closed Auth & RBAC on every route,
+	// then ScanStartMiddleware to record who started each scan and its placement.
 	r.Use(corsMiddleware)
 	r.Use(authAndRBACMiddleware)
+	r.Use(utils.ScanStartMiddleware)
 
 	// --- Authentication, Passkeys, MFA, Invites, Scoped Tokens, Admin & Collaboration RBAC ---
 	r.HandleFunc("/auth/status", utils.HandleAuthStatus).Methods("GET", "OPTIONS")
@@ -308,10 +310,9 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/scopetarget/{id}/scans/subfinder", utils.GetSubfinderScansForScopeTarget).Methods("GET", "OPTIONS")
 	r.HandleFunc("/consolidate-subdomains/{id}", utils.HandleConsolidateSubdomains).Methods("POST", "GET", "OPTIONS")
 	r.HandleFunc("/consolidated-subdomains/{id}", utils.GetConsolidatedSubdomains).Methods("GET", "OPTIONS")
-	// Stop a running Wildcard discovery scan (amass, the passive scrapers, httpx, the brute forcers,
-	// the JS link tools), or remove a finished one so the next subdomain merge cannot pick it up.
-	// See discoveryScanControl.go.
-	r.HandleFunc("/scans/{tool}/{scan_id}/cancel", utils.CancelDiscoveryScan).Methods("POST", "OPTIONS")
+	// Stop any registered scan kind (POST /scans/{tool}/{scan_id}/cancel), or delete a finished
+	// discovery scan row so the next subdomain merge cannot pick it up.
+	r.HandleFunc("/scans/{tool}/{scan_id}/cancel", utils.CancelScanHandler).Methods("POST", "OPTIONS")
 	r.HandleFunc("/scans/{tool}/{scan_id}", utils.DeleteDiscoveryScan).Methods("DELETE", "OPTIONS")
 	// Every target's metrics in one response, with the per-type column definitions alongside them.
 	r.HandleFunc("/scope-target-metrics", utils.GetScopeTargetMetrics).Methods("GET", "OPTIONS")

@@ -6,6 +6,7 @@ import (
 	"log"
 
 	"ars0n-framework-v2-server/migrations"
+	"ars0n-framework-v2-server/utils"
 )
 
 func createTables() {
@@ -31,62 +32,29 @@ func createTables() {
 // (utils/autoScanResume.go) resumes them right after createTables completes.
 func resolveInterruptedScansOnStartup(ctx context.Context) {
 	const interruptedMsg = "Scan was interrupted by a server restart and automatically failed on startup."
-	errorStatusTables := []string{
-		"amass_scans",
-		"amass_intel_scans",
-		"amass_enum_company_scans",
-		"httpx_scans",
-		"gau_scans",
-		"sublist3r_scans",
-		"assetfinder_scans",
-		"ctl_scans",
-		"ctl_company_scans",
-		"subfinder_scans",
-		"shuffledns_scans",
-		"cewl_scans",
-		"shufflednscustom_scans",
-		"gospider_scans",
-		"subdomainizer_scans",
-		"nuclei_screenshots",
-		"nuclei_scans",
-		"securitytrails_company_scans",
-		"github_recon_scans",
-		"shodan_company_scans",
-		"censys_company_scans",
-		"metabigor_company_scans",
-		"cloud_enum_scans",
-		"katana_company_scans",
-		"dnsx_company_scans",
-		"investigate_scans",
-		"katana_url_scans",
-		"gospider_url_scans",
-		"linkfinder_url_scans",
-		"waybackurls_scans",
-		"gau_url_scans",
-		"ffuf_url_scans",
-		"ffuf_scans",
-		"waf_probe_scans",
-		"x8_scans",
-		"arjun_scans",
-		"fuzz_runs",
-		"vector_reflection_runs",
-		"endpoint_consolidation_runs",
+	// Tables with specialized status semantics handled explicitly below (or resumed by ResumeInterruptedAutoScans).
+	specializedTables := map[string]bool{
+		"auto_scan_sessions":           true,
+		"metadata_scans":               true,
+		"vector_scans":                 true,
+		"endpoint_validation_scans":    true,
+		"endpoint_investigation_scans": true,
+		"endpoint_scan_runs":           true,
+		"flow_detection_runs":          true,
+		"triage_runs":                  true,
+		"session_refresh_runs":         true,
 	}
 	var totalResolved int64
-	for _, tbl := range errorStatusTables {
-		q := fmt.Sprintf(`UPDATE %s SET status = 'error', error = $1 WHERE status IN ('pending', 'running')`, tbl)
-		if tag, err := dbPool.Exec(ctx, q, interruptedMsg); err != nil {
-			log.Printf("[WARN] Failed to resolve stuck %s rows on startup: %v", tbl, err)
-		} else {
-			totalResolved += tag.RowsAffected()
+	for _, kind := range utils.ScanKinds() {
+		if kind.MemoryOnly || kind.Aggregate || kind.Table == "" || specializedTables[kind.Table] {
+			continue
 		}
-	}
-
-	// Tables whose error column is named error_message rather than error.
-	for _, tbl := range []string{"company_metadata_scans", "ip_port_scans"} {
-		q := fmt.Sprintf(`UPDATE %s SET status = 'error', error_message = $1 WHERE status IN ('pending', 'running')`, tbl)
+		q := fmt.Sprintf(
+			`UPDATE %s SET %s = 'error', %s = $1 WHERE %s IN ('pending', 'queued', 'starting', 'running', 'processing')`,
+			kind.Table, kind.StatusColName(), kind.ErrorColName(), kind.StatusColName(),
+		)
 		if tag, err := dbPool.Exec(ctx, q, interruptedMsg); err != nil {
-			log.Printf("[WARN] Failed to resolve stuck %s rows on startup: %v", tbl, err)
+			log.Printf("[WARN] Failed to resolve stuck %s rows on startup: %v", kind.Table, err)
 		} else {
 			totalResolved += tag.RowsAffected()
 		}

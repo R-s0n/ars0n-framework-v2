@@ -242,23 +242,25 @@ func DeleteScopeTarget(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 1. Cancel any registered in-process scans and kill their tagged container processes.
-	signalled := CancelAllScansForTarget(id)
+	signalled := CancelScanRunsForTarget(id, ErrTargetDeleted)
+	signalled += CancelAllScansForTarget(id)
 
-	// 2. Mark running auto-scans and vector/metadata scans cancelled so background loops stop cleanly
+	// 2. Mark running auto-scans and cooperative scans cancelled so background loops stop cleanly
 	// before CASCADE removes the scope_targets row.
 	_, _ = dbPool.Exec(ctx, `UPDATE auto_scan_state SET is_cancelled = TRUE WHERE scope_target_id = $1`, id)
 	_, _ = dbPool.Exec(ctx, `UPDATE auto_scan_sessions SET status = 'cancelled', ended_at = NOW() WHERE scope_target_id = $1 AND status IN ('pending','running','paused')`, id)
 	_, _ = dbPool.Exec(ctx, `UPDATE metadata_scans SET cancel_requested = TRUE, status = 'cancelled' WHERE scope_target_id = $1 AND status IN ('pending','running')`, id)
 	_, _ = dbPool.Exec(ctx, `UPDATE vector_scans SET cancel_requested = TRUE WHERE scope_target_id = $1 AND status = 'running'`, id)
 
-	// 3. Best-effort kill of any active discovery scan containers tagged for this target.
+	// 3. Best-effort kill of any active CancelFlip scan containers tagged for this target.
 	killCtx, killCancel := context.WithTimeout(context.Background(), 15*time.Second)
-	for _, kind := range discoveryScanKinds {
-		if kind.registryKey == "" {
+	for _, kind := range ScanKinds() {
+		if kind.Cancel != CancelFlip || kind.MemoryOnly || kind.Aggregate || kind.Table == "" {
 			continue
 		}
 		rows, qerr := dbPool.Query(killCtx,
-			fmt.Sprintf(`SELECT scan_id::text FROM %s WHERE scope_target_id = $1 AND status IN ('pending','running','processing')`, kind.table), id)
+			fmt.Sprintf(`SELECT %s::text FROM %s WHERE %s = $1 AND %s IN ('pending','queued','starting','running','processing')`,
+				kind.idCol(), kind.Table, kind.targetCol(), kind.statusCol()), id)
 		if qerr != nil {
 			continue
 		}
@@ -272,8 +274,11 @@ func DeleteScopeTarget(w http.ResponseWriter, r *http.Request) {
 		rows.Close()
 		for _, sid := range activeIDs {
 			_, _ = dbPool.Exec(killCtx,
-				fmt.Sprintf(`UPDATE %s SET status = 'cancelled', error = 'Scope target deleted' WHERE scan_id = $1`, kind.table), sid)
-			_, _ = stopTaggedOnce(killCtx, kind, sid)
+				fmt.Sprintf(`UPDATE %s SET %s = 'cancelled', %s = 'Scope target deleted' WHERE %s = $1::uuid`,
+					kind.Table, kind.statusCol(), kind.errorCol(), kind.idCol()), sid)
+			if len(kind.Containers) > 0 || kind.UsesImage {
+				_, _ = stopKindTaggedOnce(killCtx, kind, sid)
+			}
 			signalled++
 		}
 	}
