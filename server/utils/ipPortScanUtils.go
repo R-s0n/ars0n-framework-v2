@@ -158,9 +158,13 @@ func RunIPPortScan(w http.ResponseWriter, r *http.Request) {
 func ExecuteIPPortScan(scanID, scopeTargetID string) {
 	log.Printf("[IP-PORT-SCAN] [INFO] Starting IP/Port scan execution for scope target: %s", scopeTargetID)
 	startTime := time.Now()
-	scanCtx, scanCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(60*time.Minute))
+	ctx, finishRun := BeginScanRun("ip_port_scan", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "ip_port_scan", scanID) {
+		return
+	}
+	scanCtx, scanCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(60*time.Minute))
 	defer scanCancel()
-	defer RegisterTargetScan(scopeTargetID, scanID, "", false, scanCancel)()
 
 	// Get consolidated network ranges
 	networkRanges, err := getConsolidatedNetworkRanges(scopeTargetID)
@@ -171,6 +175,10 @@ func ExecuteIPPortScan(scanID, scopeTargetID string) {
 
 	if len(networkRanges) == 0 {
 		updateIPPortScanStatus(scanID, "error", "No consolidated network ranges found. Run Amass Intel and Metabigor scans first, then consolidate.")
+		return
+	}
+
+	if ScanStopped(scanCtx, "ip_port_scan", scanID) {
 		return
 	}
 
@@ -192,11 +200,24 @@ func ExecuteIPPortScan(scanID, scopeTargetID string) {
 	// Phase 1: Discover live IPs
 	liveIPs, err := discoverLiveIPs(scanCtx, scanID, networkRanges, plan)
 	if err != nil {
-		status := "error"
-		if scanCtx.Err() == context.Canceled {
-			status = "cancelled"
+		if cause, ok := ScanStopCauseOf(scanCtx); ok && cause.By == "limit" {
+			RecordScanStop(context.Background(), "ip_port_scan", scanID, cause)
+			updateIPPortScanProgress(scanID, "cancelled", len(networkRanges), 0, len(liveIPs), 0, 0)
+			updateIPPortScanExecutionTime(scanID, time.Since(startTime).String())
+			return
 		}
-		updateIPPortScanStatus(scanID, status, fmt.Sprintf("IP discovery failed: %v", err))
+		if ScanStopped(scanCtx, "ip_port_scan", scanID) {
+			updateIPPortScanProgress(scanID, "cancelled", len(networkRanges), 0, len(liveIPs), 0, 0)
+			updateIPPortScanExecutionTime(scanID, time.Since(startTime).String())
+			return
+		}
+		updateIPPortScanStatus(scanID, "error", fmt.Sprintf("IP discovery failed: %v", err))
+		return
+	}
+
+	if ScanStopped(scanCtx, "ip_port_scan", scanID) {
+		updateIPPortScanProgress(scanID, "cancelled", len(networkRanges), len(networkRanges), len(liveIPs), 0, 0)
+		updateIPPortScanExecutionTime(scanID, time.Since(startTime).String())
 		return
 	}
 
@@ -206,11 +227,26 @@ func ExecuteIPPortScan(scanID, scopeTargetID string) {
 	// Phase 2: Port scan for web services
 	liveWebServers, err := discoverLiveWebServers(scanCtx, scanID, liveIPs, plan)
 	if err != nil {
-		status := "error"
-		if scanCtx.Err() == context.Canceled {
-			status = "cancelled"
+		totalPortsScanned := len(liveIPs) * len(plan.WebPorts)
+		if cause, ok := ScanStopCauseOf(scanCtx); ok && cause.By == "limit" {
+			RecordScanStop(context.Background(), "ip_port_scan", scanID, cause)
+			updateIPPortScanProgress(scanID, "cancelled", len(networkRanges), len(networkRanges), len(liveIPs), totalPortsScanned, len(liveWebServers))
+			updateIPPortScanExecutionTime(scanID, time.Since(startTime).String())
+			return
 		}
-		updateIPPortScanStatus(scanID, status, fmt.Sprintf("Port scanning failed: %v", err))
+		if ScanStopped(scanCtx, "ip_port_scan", scanID) {
+			updateIPPortScanProgress(scanID, "cancelled", len(networkRanges), len(networkRanges), len(liveIPs), totalPortsScanned, len(liveWebServers))
+			updateIPPortScanExecutionTime(scanID, time.Since(startTime).String())
+			return
+		}
+		updateIPPortScanStatus(scanID, "error", fmt.Sprintf("Port scanning failed: %v", err))
+		return
+	}
+
+	if ScanStopped(scanCtx, "ip_port_scan", scanID) {
+		totalPortsScanned := len(liveIPs) * len(plan.WebPorts)
+		updateIPPortScanProgress(scanID, "cancelled", len(networkRanges), len(networkRanges), len(liveIPs), totalPortsScanned, len(liveWebServers))
+		updateIPPortScanExecutionTime(scanID, time.Since(startTime).String())
 		return
 	}
 
@@ -359,11 +395,11 @@ feedLoop:
 	close(jobCh)
 	wg.Wait()
 
+	uniqueIPs := removeDuplicateIPs(allLiveIPs)
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return uniqueIPs, ctx.Err()
 	}
 
-	uniqueIPs := removeDuplicateIPs(allLiveIPs)
 	log.Printf("[IP-PORT-SCAN] [INFO] Total unique live IPs discovered: %d (from %d probed)", len(uniqueIPs), len(jobs))
 	return uniqueIPs, nil
 }
@@ -794,7 +830,7 @@ func updateIPPortScanCommand(scanID, summary string, notes []string) {
 }
 
 func updateIPPortScanStatus(scanID, status, errorMessage string) {
-	query := `UPDATE ip_port_scans SET status = $1, error_message = $2 WHERE scan_id = $3`
+	query := `UPDATE ip_port_scans SET status = $1, error_message = $2 WHERE scan_id = $3` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, errorMessage, scanID)
 	if err != nil {
 		log.Printf("[IP-PORT-SCAN] [ERROR] Failed to update scan status: %v", err)
@@ -809,7 +845,7 @@ func updateIPPortScanProgress(scanID string, status string, totalRanges, process
 			  total_ips_discovered = $4, 
 			  total_ports_scanned = $5, 
 			  live_web_servers_found = $6 
-			  WHERE scan_id = $7`
+			  WHERE scan_id = $7` + scanStatusGuardParam
 
 	_, err := dbPool.Exec(context.Background(), query, status, totalRanges, processedRanges, totalIPs, totalPorts, liveServers, scanID)
 	if err != nil {

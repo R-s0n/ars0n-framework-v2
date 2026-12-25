@@ -87,6 +87,11 @@ func RunCensysCompanyScan(w http.ResponseWriter, r *http.Request) {
 func ExecuteCensysCompanyScan(scanID, companyName string) {
 	log.Printf("[CENSYS-COMPANY] [INFO] Starting Censys Company scan execution for company %s (scan ID: %s)", companyName, scanID)
 	startTime := time.Now()
+	ctx, finishRun := BeginScanRun("censys_company", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "censys_company", scanID) {
+		return
+	}
 
 	var keyRowID, rawKeyValue string
 	err := dbPool.QueryRow(context.Background(), `
@@ -159,6 +164,9 @@ func ExecuteCensysCompanyScan(scanID, companyName string) {
 	cursor := ""
 
 	for page := 1; page <= plan.MaxPages; page++ {
+		if ScanStopped(ctx, "censys_company", scanID) {
+			return
+		}
 		requestURL := censysCompanyRequestURL(plan, cursor)
 
 		var resp *http.Response
@@ -167,7 +175,10 @@ func ExecuteCensysCompanyScan(scanID, companyName string) {
 		// request rate on free and community accounts, so a 429 is normal rather than exceptional when
 		// several company scans overlap, and today one destroys the whole scan.
 		for attempt := 0; ; attempt++ {
-			req, reqErr := http.NewRequest("GET", requestURL, nil)
+			if ScanStopped(ctx, "censys_company", scanID) {
+				return
+			}
+			req, reqErr := http.NewRequestWithContext(ctx, "GET", requestURL, nil)
 			if reqErr != nil {
 				log.Printf("[CENSYS-COMPANY] [ERROR] Failed to create HTTP request: %v", reqErr)
 				UpdateCensysCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Failed to create HTTP request: %v", reqErr), command(), time.Since(startTime).String())
@@ -178,6 +189,12 @@ func ExecuteCensysCompanyScan(scanID, companyName string) {
 			log.Printf("[CENSYS-COMPANY] [INFO] Making request to Censys API: %s", requestURL)
 
 			resp, err = client.Do(req)
+			if ScanStopped(ctx, "censys_company", scanID) {
+				if resp != nil {
+					resp.Body.Close()
+				}
+				return
+			}
 			retryable := err != nil || (resp != nil && (resp.StatusCode == 429 || resp.StatusCode >= 500))
 			if !retryable || attempt >= plan.Retries {
 				break
@@ -188,8 +205,16 @@ func ExecuteCensysCompanyScan(scanID, companyName string) {
 			notes = append(notes, fmt.Sprintf("Censys page %d attempt %d of %d failed and was retried.",
 				page, attempt+1, plan.Retries+1))
 			if plan.RetryBackoff > 0 {
-				time.Sleep(plan.RetryBackoff)
+				if sleepCtx(ctx, plan.RetryBackoff) != nil {
+					return
+				}
 			}
+		}
+		if ScanStopped(ctx, "censys_company", scanID) {
+			if resp != nil {
+				resp.Body.Close()
+			}
+			return
 		}
 
 		if err != nil {
@@ -268,7 +293,9 @@ func ExecuteCensysCompanyScan(scanID, companyName string) {
 		// maxPages in the vocabulary for exactly that reason, so companySafeSettings has already dropped
 		// it when pagination is off.
 		if plan.RateLimit > 0 && page < plan.MaxPages {
-			time.Sleep(time.Duration(float64(time.Second) / plan.RateLimit))
+			if sleepCtx(ctx, time.Duration(float64(time.Second)/plan.RateLimit)) != nil {
+				return
+			}
 		}
 	}
 
@@ -324,13 +351,17 @@ func ExecuteCensysCompanyScan(scanID, companyName string) {
 		return
 	}
 
+	if ScanStopped(ctx, "censys_company", scanID) {
+		return
+	}
+
 	UpdateCensysCompanyScanStatus(scanID, "success", string(resultJSON), "", command(), time.Since(startTime).String())
 	log.Printf("[CENSYS-COMPANY] [INFO] Successfully completed Censys Company scan for company %s (scan ID: %s)", companyName, scanID)
 }
 
 func UpdateCensysCompanyScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[CENSYS-COMPANY] [INFO] Updating Censys Company scan status for scan ID %s to %s", scanID, status)
-	query := `UPDATE censys_company_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
+	query := `UPDATE censys_company_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
 	if err != nil {

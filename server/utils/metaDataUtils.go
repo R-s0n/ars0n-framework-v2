@@ -1723,10 +1723,15 @@ func RunCompanyMetaDataScan(w http.ResponseWriter, r *http.Request) {
 func ExecuteAndParseCompanyMetaDataScan(scanID, scopeTargetID, ipPortScanID string) {
 	log.Printf("[INFO] Starting Company metadata scan for IP/Port scan ID %s (scan ID: %s)", ipPortScanID, scanID)
 	startTime := time.Now()
+	ctx, finishRun := BeginScanRun("company_metadata", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "company_metadata", scanID) {
+		return
+	}
 
 	// Update scan status to running
 	_, err := dbPool.Exec(context.Background(),
-		`UPDATE company_metadata_scans SET status = 'running', updated_at = NOW() WHERE scan_id = $1`,
+		`UPDATE company_metadata_scans SET status = 'running', updated_at = NOW() WHERE scan_id = $1`+scanStatusGuardLiteral,
 		scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update scan status to running: %v", err)
@@ -1762,18 +1767,50 @@ func ExecuteAndParseCompanyMetaDataScan(scanID, scopeTargetID, ipPortScanID stri
 		return
 	}
 
+	if ScanStopped(ctx, "company_metadata", scanID) {
+		return
+	}
+
 	log.Printf("[INFO] Found %d live web servers to scan for metadata", len(liveWebServers))
+
+	persistKatanaResults := func(results map[string][]string) {
+		log.Printf("[INFO] Storing Katana results for %d URLs", len(results))
+		for url, crawledURLs := range results {
+			if len(crawledURLs) == 0 {
+				continue
+			}
+			katanaJSON, err := json.Marshal(crawledURLs)
+			if err != nil {
+				log.Printf("[ERROR] Failed to marshal Katana results for URL %s: %v", url, err)
+				continue
+			}
+			_, err = dbPool.Exec(context.Background(),
+				`UPDATE target_urls 
+				 SET katana_results = $1::jsonb, updated_at = NOW()
+				 WHERE url = $2 AND scope_target_id = $3`,
+				string(katanaJSON), url, scopeTargetID)
+			if err != nil {
+				log.Printf("[ERROR] Failed to store Katana results for URL %s: %v", url, err)
+				continue
+			}
+			log.Printf("[INFO] Successfully stored %d Katana results for URL %s", len(crawledURLs), url)
+		}
+	}
 
 	// Run Katana scan first
 	log.Printf("[INFO] Starting Katana scan for Company metadata - Total URLs to scan: %d", len(liveWebServers))
 	katanaResults := make(map[string][]string)
 	completedKatana := 0
 	for _, url := range liveWebServers {
+		if ScanStopped(ctx, "company_metadata", scanID) {
+			break
+		}
 		completedKatana++
+		ReportScanProgress(ctx, "company_metadata", scanID, completedKatana-1, len(liveWebServers), "Katana crawl", url)
 		log.Printf("[INFO] Running Katana scan for URL: %s (%d/%d)", url, completedKatana, len(liveWebServers))
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		urlCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 
-		katanaCmd, stopKatana := NewTaggedDockerCommand(ctx, scanID, []string{
+		katanaCmd, stopKatana := NewTaggedDockerCommand(urlCtx, scanID, []string{
 			"docker", "exec", "ars0n-framework-v2-katana-1",
 			"katana",
 			"-duc",
@@ -1795,9 +1832,12 @@ func ExecuteAndParseCompanyMetaDataScan(scanID, scopeTargetID, ipPortScanID stri
 
 		log.Printf("[DEBUG] Executing Katana command: %s", katanaCmd.String())
 		runErr := katanaCmd.Run()
-		timedOut := ctx.Err() == context.DeadlineExceeded
+		timedOut := urlCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil
 		stopKatana()
 		cancel()
+		if ScanStopped(ctx, "company_metadata", scanID) {
+			break
+		}
 		if runErr != nil {
 			if timedOut {
 				log.Printf("[WARN] Katana scan timed out for URL %s (%d/%d)", url, completedKatana, len(liveWebServers))
@@ -1894,23 +1934,46 @@ func ExecuteAndParseCompanyMetaDataScan(scanID, scopeTargetID, ipPortScanID stri
 			}
 		}
 		katanaResults[url] = crawledURLs
+		ReportScanProgress(ctx, "company_metadata", scanID, completedKatana, len(liveWebServers), "Katana crawl", url)
+	}
+
+	if ScanStopped(ctx, "company_metadata", scanID) {
+		persistKatanaResults(katanaResults)
+		UpdateCompanyMetaDataScanStatus(scanID, "cancelled", "", time.Since(startTime).String())
+		return
 	}
 
 	// Run Ffuf scans for each URL
 	log.Printf("[INFO] Starting Ffuf scans for Company metadata - Total URLs to scan: %d", len(liveWebServers))
 	completedFfuf := 0
 	for _, url := range liveWebServers {
+		if ScanStopped(ctx, "company_metadata", scanID) {
+			break
+		}
 		completedFfuf++
+		ReportScanProgress(ctx, "company_metadata", scanID, completedFfuf-1, len(liveWebServers), "ffuf scan", url)
 		log.Printf("[INFO] Running Ffuf scan for URL: %s (%d/%d)", url, completedFfuf, len(liveWebServers))
 		if err := ExecuteFfufScan(url, scopeTargetID); err != nil {
 			log.Printf("[WARN] Ffuf scan failed for URL %s (%d/%d): %v", url, completedFfuf, len(liveWebServers), err)
 			continue
 		}
+		ReportScanProgress(ctx, "company_metadata", scanID, completedFfuf, len(liveWebServers), "ffuf scan", url)
 		log.Printf("[INFO] Completed Ffuf scan for URL: %s (%d/%d)", url, completedFfuf, len(liveWebServers))
+	}
+
+	if ScanStopped(ctx, "company_metadata", scanID) {
+		persistKatanaResults(katanaResults)
+		UpdateCompanyMetaDataScanStatus(scanID, "cancelled", "", time.Since(startTime).String())
+		return
 	}
 
 	// Execute Nuclei tech scan using the same logic as regular metadata scan
 	err = ExecuteAndParseNucleiTechScan(liveWebServers, scopeTargetID)
+	if ScanStopped(ctx, "company_metadata", scanID) {
+		persistKatanaResults(katanaResults)
+		UpdateCompanyMetaDataScanStatus(scanID, "cancelled", "", time.Since(startTime).String())
+		return
+	}
 	if err != nil {
 		log.Printf("[ERROR] Failed to execute Nuclei tech scan: %v", err)
 		UpdateCompanyMetaDataScanStatus(scanID, "error", fmt.Sprintf("Failed to execute Nuclei tech scan: %v", err), time.Since(startTime).String())
@@ -1918,29 +1981,7 @@ func ExecuteAndParseCompanyMetaDataScan(scanID, scopeTargetID, ipPortScanID stri
 	}
 
 	// Store Katana results in the database
-	log.Printf("[INFO] Storing Katana results for %d URLs", len(katanaResults))
-	for url, crawledURLs := range katanaResults {
-		if len(crawledURLs) > 0 {
-			// Convert crawled URLs to JSON
-			katanaJSON, err := json.Marshal(crawledURLs)
-			if err != nil {
-				log.Printf("[ERROR] Failed to marshal Katana results for URL %s: %v", url, err)
-				continue
-			}
-
-			// Update the target_urls table with Katana results
-			_, err = dbPool.Exec(context.Background(),
-				`UPDATE target_urls 
-				 SET katana_results = $1::jsonb, updated_at = NOW()
-				 WHERE url = $2 AND scope_target_id = $3`,
-				string(katanaJSON), url, scopeTargetID)
-			if err != nil {
-				log.Printf("[ERROR] Failed to store Katana results for URL %s: %v", url, err)
-				continue
-			}
-			log.Printf("[INFO] Successfully stored %d Katana results for URL %s", len(crawledURLs), url)
-		}
-	}
+	persistKatanaResults(katanaResults)
 
 	// Recompute and persist server-side ROI scores for all enriched Company target URLs.
 	RecalculateROIScoresForScopeTarget(context.Background(), scopeTargetID)
@@ -1953,7 +1994,7 @@ func UpdateCompanyMetaDataScanStatus(scanID, status, errorMsg, execTime string) 
 	_, err := dbPool.Exec(context.Background(),
 		`UPDATE company_metadata_scans 
 		 SET status = $1, error_message = $2, execution_time = $3, updated_at = NOW() 
-		 WHERE scan_id = $4`,
+		 WHERE scan_id = $4`+scanStatusGuardParam,
 		status, errorMsg, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Company metadata scan status: %v", err)

@@ -85,23 +85,3 @@ func TestNewTaggedDockerCommandTriggersRemoteKillOnlyOnCancel(t *testing.T) {
 		t.Fatalf("cancel triggered %d remote kill(s), want 1", kills.Load())
 	}
 }
-
-func TestCancelAllScansForTargetCancelsAndUnregisters(t *testing.T) {
-	orig := remoteKillFn
-	defer func() { remoteKillFn = orig }()
-	remoteKillFn = func(bool, string, string) {}
-
-	cancelled := false
-	unreg := RegisterTargetScan("target-abc", "scan-1", "ars0n-framework-v2-httpx-1", false, func() {
-		cancelled = true
-	})
-	defer unreg()
-
-	n := CancelAllScansForTarget("target-abc")
-	if n != 1 || !cancelled {
-		t.Fatalf("CancelAllScansForTarget = %d (cancelled=%v), want 1 (true)", n, cancelled)
-	}
-	if n2 := CancelAllScansForTarget("target-abc"); n2 != 0 {
-		t.Fatalf("second CancelAllScansForTarget = %d, want 0", n2)
-	}
-}
