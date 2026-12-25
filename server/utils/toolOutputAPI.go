@@ -2,6 +2,7 @@ package utils
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/jackc/pgx/v5"
 )
 
 // The discovery half of what vector_scan_traces already gives the vector scanners.
@@ -485,8 +487,11 @@ func GetDiscoveryToolOutput(w http.ResponseWriter, r *http.Request) {
 
 	keys := DiscoveryToolOutputKeys()
 	if toolKey != "" && !strings.EqualFold(toolKey, "any") {
+		if kind, ok := ScanKindByKey(toolKey); ok {
+			toolKey = kind.Key
+		}
 		if _, ok := discoveryToolOutputSources[toolKey]; !ok {
-			writeJSONError(w, http.StatusNotFound, "unknown_tool",
+			writeJSONError(w, http.StatusBadRequest, "unknown_tool",
 				"No discovery tool called "+toolKey+". Known: "+strings.Join(keys, ", ")+
 					". Pass \"any\" to search every table for this scan id.")
 			return
@@ -518,6 +523,29 @@ func GetDiscoveryToolOutput(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "unknown_run",
 			"No stored run with scan id "+scanID+" in "+strings.Join(keys, ", ")+".")
 		return
+	}
+
+	user := AuthUserFromContext(r.Context())
+	if user == nil {
+		writeJSONError(w, http.StatusForbidden, "target_access_denied", "You do not have permission to access this scope target")
+		return
+	}
+	if strings.TrimSpace(scopeTargetID) == "" {
+		if !user.IsAdmin() {
+			writeJSONError(w, http.StatusForbidden, "target_access_denied", "Only an admin can open a run that has no scope target")
+			return
+		}
+	} else {
+		allowed, _, _, aerr := CanAccessScopeTarget(r.Context(), user, scopeTargetID, false)
+		if aerr != nil {
+			if !errors.Is(aerr, pgx.ErrNoRows) || !user.IsAdmin() {
+				writeJSONError(w, http.StatusForbidden, "target_access_denied", "You do not have permission to access this scope target")
+				return
+			}
+		} else if !allowed {
+			writeJSONError(w, http.StatusForbidden, "target_access_denied", "You do not have permission to access this scope target")
+			return
+		}
 	}
 
 	maxChars, fromTail := toolOutputMaxChars(r)

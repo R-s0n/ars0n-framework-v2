@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -658,12 +659,41 @@ func authAndRBACMiddleware(next http.Handler) http.Handler {
 
 		case PolicyToolScan:
 			vars := mux.Vars(r)
+			tool := strings.TrimSpace(vars["tool"])
+			anyKind := strings.EqualFold(tool, "any") && !writeReq // "any" is a read-only wildcard
+			var kind utils.ScanKind
+			if !anyKind {
+				k, ok := utils.ScanKindByKey(tool)
+				if !ok { // checked before the database, so an unknown key never reaches a handler
+					utils.WriteError(w, http.StatusBadRequest, "unknown_tool", unknownScanToolMessage(tool, writeReq))
+					return
+				}
+				kind = k
+			}
 			if dbPool != nil {
-				targetID, cerr := utils.ResolveDiscoveryScanTargetID(ctx, vars["tool"], vars["scan_id"])
-				if cerr == nil && targetID != "" {
+				var targetID string
+				var cerr error
+				if anyKind {
+					targetID, cerr = utils.ResolveAnyScanTargetID(ctx, vars["scan_id"])
+				} else {
+					targetID, cerr = utils.ResolveScanTargetID(ctx, kind, vars["scan_id"])
+				}
+				switch {
+				case cerr == nil && targetID != "":
 					if !enforceTargetAccess(ctx, w, r, user, targetID, writeReq) {
 						return
 					}
+				case cerr == nil: // the run exists and has no target: admins only
+					if !user.IsAdmin() {
+						utils.WriteError(w, http.StatusForbidden, "target_access_denied", "Only an admin can open a run that has no scope target")
+						return
+					}
+				case errors.Is(cerr, pgx.ErrNoRows):
+					// no such run: the handler answers 404
+				default:
+					log.Printf("[WARN] RBAC tool scan lookup failed (%s=%s): %v", tool, vars["scan_id"], cerr)
+					utils.WriteError(w, http.StatusForbidden, "target_access_denied", "Cannot verify access to scope target")
+					return
 				}
 			}
 			next.ServeHTTP(w, r)
@@ -687,6 +717,14 @@ func authAndRBACMiddleware(next http.Handler) http.Handler {
 
 		utils.WriteError(w, http.StatusForbidden, "unclassified_route", "Access denied")
 	})
+}
+
+func unknownScanToolMessage(tool string, writeReq bool) string {
+	msg := fmt.Sprintf("Unknown scan tool %q. Known tools: %s.", tool, strings.Join(utils.ScanKindKeys(), ", "))
+	if !writeReq {
+		msg += ` Use "any" to search every tool's runs.`
+	}
+	return msg
 }
 
 func enforceTargetAccess(ctx context.Context, w http.ResponseWriter, r *http.Request, user *utils.AuthUser, targetID string, requireWrite bool) bool {

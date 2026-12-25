@@ -413,3 +413,53 @@ func TestPublicModeBlocksLocalBurpUnlessOptedIn(t *testing.T) {
 		t.Fatalf("public mode Burp bridge got %d (%s), want 403 local_burp_disabled", rec.Code, rec.Body.String())
 	}
 }
+
+func TestPolicyToolScanFailsClosedOnUnknownTool(t *testing.T) {
+	r := buildRouter()
+	member := &utils.AuthUser{
+		ID:         "00000000-0000-0000-0000-000000000099",
+		Email:      "member@example.local",
+		Role:       "member",
+		AuthMethod: "session",
+		CSRFToken:  "valid-csrf-token",
+	}
+	const fakeUUID = "11111111-2222-3333-4444-555555555555"
+
+	cases := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/tool-output/run/nope/" + fakeUUID},
+		{http.MethodPost, "/scans/nope/" + fakeUUID + "/cancel"},
+		{http.MethodDelete, "/scans/nope/" + fakeUUID},
+		{http.MethodPost, "/scans/any/" + fakeUUID + "/cancel"},
+		{http.MethodDelete, "/scans/any/" + fakeUUID},
+	}
+
+	for _, tc := range cases {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req = req.WithContext(utils.WithAuthUser(req.Context(), member))
+		if tc.method != http.MethodGet {
+			req.Header.Set("X-CSRF-Token", member.CSRFToken)
+		}
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s %s returned HTTP %d, want 400 (body=%s)", tc.method, tc.path, rec.Code, strings.TrimSpace(rec.Body.String()))
+			continue
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Errorf("%s %s returned non-JSON body: %v", tc.method, tc.path, err)
+			continue
+		}
+		if payload["error"] != "unknown_tool" {
+			t.Errorf("%s %s error = %v, want unknown_tool", tc.method, tc.path, payload["error"])
+		}
+		msg, _ := payload["message"].(string)
+		if !strings.HasPrefix(msg, "Unknown scan tool ") {
+			t.Errorf("%s %s message = %q, want middleware message starting with 'Unknown scan tool '", tc.method, tc.path, msg)
+		}
+	}
+}
