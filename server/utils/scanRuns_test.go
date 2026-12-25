@@ -207,3 +207,121 @@ func TestStopWordsAreClosedCodes(t *testing.T) {
 		t.Fatal("expected at least one StopCause Reason in server source")
 	}
 }
+
+func extractGoFuncBody(t *testing.T, path, fnName string) string {
+	t.Helper()
+	src, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	text := strings.ReplaceAll(string(src), "\r\n", "\n")
+	start := strings.Index(text, "\nfunc "+fnName+"(")
+	if start < 0 {
+		t.Fatalf("%s: function %s not found", path, fnName)
+	}
+	end := strings.Index(text[start+1:], "\nfunc ")
+	if end >= 0 {
+		return text[start : start+1+end]
+	}
+	return text[start:]
+}
+
+func TestCompanyRunnersBeginTagAndCheck(t *testing.T) {
+	taggedRe := regexp.MustCompile(`NewTaggedDockerCommand\([^,]+,\s*([a-zA-Z0-9_"]+)\)`)
+	for _, kind := range ScanKinds() {
+		if kind.Workflow != "company" || kind.Cancel != CancelFlip {
+			continue
+		}
+		if len(kind.Runners) == 0 {
+			t.Errorf("%s: company CancelFlip kind has no Runners declared", kind.Key)
+			continue
+		}
+		for _, r := range kind.Runners {
+			idVar := r.IDVar
+			if idVar == "" {
+				idVar = "scanID"
+			}
+			body := extractGoFuncBody(t, r.File, r.Func)
+			if !strings.Contains(body, `BeginScanRun("`+kind.Key+`", `+idVar+`)`) {
+				t.Errorf("%s (%s): missing BeginScanRun(%q, %s)", r.Func, kind.Key, kind.Key, idVar)
+			}
+			if r.HasLoop && !strings.Contains(body, "ScanStopped(") {
+				t.Errorf("%s (%s): HasLoop=true but missing ScanStopped(", r.Func, kind.Key)
+			}
+			for _, m := range taggedRe.FindAllStringSubmatch(body, -1) {
+				if m[1] != idVar {
+					t.Errorf("%s (%s): NewTaggedDockerCommand tags with %q, want %s", r.Func, kind.Key, m[1], idVar)
+				}
+			}
+			if strings.Contains(body, "ScanWallClockTimeout(") && !strings.Contains(body, "RunWithTimeLimit(") {
+				t.Errorf("%s (%s): names ScanWallClockTimeout( without RunWithTimeLimit(", r.Func, kind.Key)
+			}
+			for _, bad := range []string{
+				"WithTimeout(context.Background()",
+				`"metabigor-"+uuid`,
+				`exec.Command("docker"`,
+			} {
+				if strings.Contains(body, bad) {
+					t.Errorf("%s (%s): still contains forbidden pattern %s", r.Func, kind.Key, bad)
+				}
+			}
+		}
+	}
+	// Also audit metabigorStdin helper directly.
+	mbBody := extractGoFuncBody(t, "metabigorCompanyUtils.go", "metabigorStdin")
+	if strings.Contains(mbBody, `"metabigor-"+uuid`) || strings.Contains(mbBody, "WithTimeout(context.Background()") {
+		t.Errorf("metabigorStdin still uses random tag or Background timeout")
+	}
+	if !strings.Contains(mbBody, "NewTaggedDockerCommand(runCtx, scanID, argv)") {
+		t.Errorf("metabigorStdin must pass scanID to NewTaggedDockerCommand")
+	}
+}
+
+func TestCompanyStatusUpdatesKeepCancelled(t *testing.T) {
+	tables := map[string]bool{}
+	for _, kind := range ScanKinds() {
+		if kind.Workflow == "company" && kind.Cancel == CancelFlip && kind.Table != "" {
+			tables[kind.Table] = true
+		}
+	}
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	updateRe := regexp.MustCompile("(?i)`\\s*UPDATE\\s+([a-z0-9_]+)\\s+SET\\s+([^`]*?)\\s+WHERE\\s+[^`]*`(?:\\s*\\+\\s*scanStatusGuard\\w+)?")
+	setStatusRe := regexp.MustCompile(`(?i)\bstatus\s*=\s*(\$\d+|'[a-z_]+')`)
+	found := map[string]int{}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") || f == "discoveryScanControl.go" || f == "scanCancel.go" || f == "scopeTargetUtils.go" {
+			continue
+		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range updateRe.FindAllStringSubmatch(string(src), -1) {
+			table := strings.ToLower(m[1])
+			if !tables[table] {
+				continue
+			}
+			sm := setStatusRe.FindStringSubmatch(m[2])
+			if sm == nil {
+				continue
+			}
+			if strings.EqualFold(sm[1], "'cancelled'") {
+				continue
+			}
+			found[table]++
+			if !strings.Contains(m[0], "IS DISTINCT FROM 'cancelled'") &&
+				!strings.Contains(m[0], "status <> 'cancelled'") &&
+				!strings.Contains(m[0], "scanStatusGuard") {
+				t.Errorf("%s: status update on %s does not keep 'cancelled': %s", f, table, m[0])
+			}
+		}
+	}
+	for table := range tables {
+		if found[table] == 0 {
+			t.Errorf("no guarded status update found for %s", table)
+		}
+	}
+}

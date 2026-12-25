@@ -243,7 +243,6 @@ func DeleteScopeTarget(w http.ResponseWriter, r *http.Request) {
 
 	// 1. Cancel any registered in-process scans and kill their tagged container processes.
 	signalled := CancelScanRunsForTarget(id, ErrTargetDeleted)
-	signalled += CancelAllScansForTarget(id)
 
 	// 2. Mark running auto-scans and cooperative scans cancelled so background loops stop cleanly
 	// before CASCADE removes the scope_targets row.

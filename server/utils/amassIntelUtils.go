@@ -95,11 +95,16 @@ func RunAmassIntelScan(w http.ResponseWriter, r *http.Request) {
 func ExecuteAmassIntelScan(scanID, companyName string) {
 	log.Printf("[INFO] Starting Amass Intel scan for company %s (scan ID: %s)", companyName, scanID)
 	startTime := time.Now()
+	ctx, finishRun := BeginScanRun("amass_intel", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "amass_intel", scanID) {
+		return
+	}
 
 	// The per-target Company settings, from the ONE store the Settings screen and the MCP company tool
 	// both write. Absent is the normal case and produces the command line this runner has always built:
 	// docker run --rm caffix/amass:v4.2.0 intel -org <company> -whois -active -timeout 120.
-	scopeTargetID := companyScopeTargetForScan(context.Background(), "amass_intel_scans", scanID, "amass_intel")
+	scopeTargetID := companyScopeTargetForScan(ctx, "amass_intel_scans", scanID, "amass_intel")
 	tool, settings, loadNotes := companyRunnerSettings(scopeTargetID, "amass_intel")
 	argv, configNotes := amassIntelCompanyCommandArgs(companyName, tool, settings)
 	notes := append(loadNotes, configNotes...)
@@ -109,7 +114,11 @@ func ExecuteAmassIntelScan(scanID, companyName string) {
 	}
 	companyLogNotes("AMASS-INTEL", notes)
 
-	runCtx, runCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(60*time.Minute))
+	if ScanStopped(ctx, "amass_intel", scanID) {
+		return
+	}
+
+	runCtx, runCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(60*time.Minute))
 	defer runCancel()
 	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
 
@@ -129,6 +138,16 @@ func ExecuteAmassIntelScan(scanID, companyName string) {
 	// byte-identical to before.
 	storedStderr := companySettingsPreamble(tool, scopeTargetID, settings, notes) + stderr.String()
 
+	if cause, ok := ScanStopCauseOf(runCtx); ok && cause.By == "limit" {
+		RecordScanStop(context.Background(), "amass_intel", scanID, cause)
+		UpdateIntelScanStatus(scanID, "cancelled", "", storedStderr, cmd.String(), execTime)
+		return
+	}
+	if ScanStopped(ctx, "amass_intel", scanID) {
+		UpdateIntelScanStatus(scanID, "cancelled", "", storedStderr, cmd.String(), execTime)
+		return
+	}
+
 	if err != nil {
 		log.Printf("[ERROR] Amass Intel scan failed for %s: %v", companyName, err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
@@ -139,6 +158,10 @@ func ExecuteAmassIntelScan(scanID, companyName string) {
 	result := stdout.String()
 	log.Printf("[INFO] Amass Intel scan completed in %s for company %s", execTime, companyName)
 	log.Printf("[DEBUG] Raw output length: %d bytes", len(result))
+
+	if ScanStopped(ctx, "amass_intel", scanID) {
+		return
+	}
 
 	if result != "" {
 		log.Printf("[INFO] Starting to parse Intel network range results for scan %s", scanID)
@@ -224,7 +247,7 @@ func InsertIntelASNData(scanID, asnNumber, organization, description, country st
 
 func UpdateIntelScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating Intel scan status for %s to %s", scanID, status)
-	query := `UPDATE amass_intel_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
+	query := `UPDATE amass_intel_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Intel scan status for %s: %v", scanID, err)

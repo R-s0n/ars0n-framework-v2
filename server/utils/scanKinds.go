@@ -565,7 +565,7 @@ var (
 			Stops:          StopsNow,
 			OnCancel:       "discard",
 			StartRoutes:    []StartRoute{{Template: "/amass-intel/run", Method: "POST", Handler: RunAmassIntelScan}},
-			Runners:        []RunnerRef{{File: "amassIntelUtils.go", Func: "ExecuteAndParseAmassIntelScan"}},
+			Runners:        []RunnerRef{{File: "amassIntelUtils.go", Func: "ExecuteAmassIntelScan"}},
 		},
 		{
 			Key:            "metabigor_company",
@@ -589,7 +589,7 @@ var (
 				{Template: "/metabigor-ip/run", Method: "POST", Handler: RunMetabigorIPIntelligence},
 			},
 			Runners: []RunnerRef{
-				{File: "metabigorCompanyUtils.go", Func: "ExecuteAndParseMetabigorCompanyScan"},
+				{File: "metabigorCompanyUtils.go", Func: "ExecuteMetabigorCompanyScan"},
 				{File: "metabigorCompanyUtils.go", Func: "ExecuteMetabigorNetdScan"},
 				{File: "metabigorCompanyUtils.go", Func: "ExecuteMetabigorASNScan"},
 				{File: "metabigorCompanyUtils.go", Func: "ExecuteMetabigorIPIntelligence"},
@@ -637,7 +637,7 @@ var (
 			Stops:        StopsNow,
 			OnCancel:     "keep",
 			StartRoutes:  []StartRoute{{Template: "/metadata/run-company", Method: "POST", Handler: RunCompanyMetaDataScan}},
-			Runners:      []RunnerRef{{File: "metaDataUtils.go", Func: "ExecuteCompanyMetaDataScan", HasLoop: true}},
+			Runners:      []RunnerRef{{File: "metaDataUtils.go", Func: "ExecuteAndParseCompanyMetaDataScan", HasLoop: true}},
 		},
 		{
 			Key:            "ctl_company",
@@ -673,7 +673,7 @@ var (
 			Stops:          StopsNow,
 			OnCancel:       "discard",
 			StartRoutes:    []StartRoute{{Template: "/securitytrails-company/run", Method: "POST", Handler: RunSecurityTrailsCompanyScan}},
-			Runners:        []RunnerRef{{File: "securitytrailsCompanyUtils.go", Func: "ExecuteAndParseSecurityTrailsCompanyScan"}},
+			Runners:        []RunnerRef{{File: "securitytrailsCompanyUtils.go", Func: "ExecuteSecurityTrailsCompanyScan"}},
 		},
 		{
 			Key:            "github_recon",
@@ -691,7 +691,7 @@ var (
 			Stops:          StopsNow,
 			OnCancel:       "discard",
 			StartRoutes:    []StartRoute{{Template: "/github-recon/run", Method: "POST", Handler: RunGitHubReconScan}},
-			Runners:        []RunnerRef{{File: "githubReconUtils.go", Func: "ExecuteAndParseGitHubReconScan"}},
+			Runners:        []RunnerRef{{File: "githubReconUtils.go", Func: "ExecuteGitHubReconScan"}},
 		},
 		{
 			Key:            "shodan_company",
@@ -709,7 +709,7 @@ var (
 			Stops:          StopsNow,
 			OnCancel:       "discard",
 			StartRoutes:    []StartRoute{{Template: "/shodan-company/run", Method: "POST", Handler: RunShodanCompanyScan}},
-			Runners:        []RunnerRef{{File: "shodanCompanyUtils.go", Func: "ExecuteAndParseShodanCompanyScan", HasLoop: true}},
+			Runners:        []RunnerRef{{File: "shodanCompanyUtils.go", Func: "ExecuteShodanCompanyScan", HasLoop: true}},
 		},
 		{
 			Key:            "censys_company",
@@ -727,7 +727,7 @@ var (
 			Stops:          StopsNow,
 			OnCancel:       "discard",
 			StartRoutes:    []StartRoute{{Template: "/censys-company/run", Method: "POST", Handler: RunCensysCompanyScan}},
-			Runners:        []RunnerRef{{File: "censysCompanyUtils.go", Func: "ExecuteAndParseCensysCompanyScan", HasLoop: true}},
+			Runners:        []RunnerRef{{File: "censysCompanyUtils.go", Func: "ExecuteCensysCompanyScan", HasLoop: true}},
 		},
 		{
 			Key:         "investigate",
@@ -743,7 +743,7 @@ var (
 			Stops:       StopsNow,
 			OnCancel:    "salvage",
 			StartRoutes: []StartRoute{{Template: "/investigate/run", Method: "POST", Handler: RunInvestigateScan}},
-			Runners:     []RunnerRef{{File: "investigateUtils.go", Func: "ExecuteAndParseInvestigateScan", HasLoop: true}},
+			Runners:     []RunnerRef{{File: "investigateUtils.go", Func: "ExecuteInvestigateScan", HasLoop: true}},
 		},
 		{
 			Key:          "amass_enum_company",
@@ -762,7 +762,7 @@ var (
 			Stops:        StopsNow,
 			OnCancel:     "keep",
 			StartRoutes:  []StartRoute{{Template: "/amass-enum-company/run/{scope_target_id}", Method: "POST", Handler: RunAmassEnumCompanyScan}},
-			Runners:      []RunnerRef{{File: "amassEnumUtils.go", Func: "ExecuteAndParseAmassEnumCompanyScan", HasLoop: true}},
+			Runners:      []RunnerRef{{File: "amassEnumUtils.go", Func: "ExecuteAmassEnumCompanyScan", HasLoop: true}},
 		},
 		{
 			Key:          "dnsx_company",
@@ -781,7 +781,7 @@ var (
 			Stops:        StopsNow,
 			OnCancel:     "keep",
 			StartRoutes:  []StartRoute{{Template: "/dnsx-company/run/{scope_target_id}", Method: "POST", Handler: RunDNSxCompanyScan}},
-			Runners:      []RunnerRef{{File: "dnsxUtils.go", Func: "ExecuteAndParseDNSxCompanyScan", HasLoop: true}},
+			Runners:      []RunnerRef{{File: "dnsxUtils.go", Func: "ExecuteDNSxCompanyScan", HasLoop: true}},
 		},
 		{
 			Key:            "cloud_enum",
@@ -819,7 +819,7 @@ var (
 			Stops:          StopsNow,
 			OnCancel:       "keep",
 			StartRoutes:    []StartRoute{{Template: "/katana-company/run/{scope_target_id}", Method: "POST", Handler: RunKatanaCompanyScan}},
-			Runners:        []RunnerRef{{File: "katanaCompanyUtils.go", Func: "ExecuteAndParseKatanaCompanyScan", HasLoop: true}},
+			Runners:        []RunnerRef{{File: "katanaCompanyUtils.go", Func: "ExecuteKatanaCompanyScan", HasLoop: true}},
 		},
 
 		// ---- URL workflow ----
