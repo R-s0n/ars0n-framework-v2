@@ -1,4 +1,5 @@
 import { pollTimeout } from './scanPolling';
+import { isLiveStatus } from './formatters';
 const monitorSubdomainizerScanStatus = async (
   activeTarget,
   setSubdomainizerScans,
@@ -37,7 +38,7 @@ const monitorSubdomainizerScanStatus = async (
       setMostRecentSubdomainizerScan(mostRecentScan);
       setMostRecentSubdomainizerScanStatus(mostRecentScan.status);
 
-      if (mostRecentScan.status === 'pending') {
+      if (isLiveStatus(mostRecentScan.status, { pendingMeans: 'running' })) {
         setIsSubdomainizerScanning(true);
         pollTimeout(() => {
           monitorSubdomainizerScanStatus(

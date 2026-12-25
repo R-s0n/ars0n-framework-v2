@@ -1,4 +1,5 @@
 import { pollTimeout } from './scanPolling';
+import { isLiveStatus } from './formatters';
 const monitorCeWLScanStatus = async (
   activeTarget,
   setCeWLScans,
@@ -37,7 +38,7 @@ const monitorCeWLScanStatus = async (
       setMostRecentCeWLScan(mostRecentScan);
       setMostRecentCeWLScanStatus(mostRecentScan.status);
 
-      if (mostRecentScan.status === 'pending') {
+      if (isLiveStatus(mostRecentScan.status, { pendingMeans: 'running' })) {
         setIsCeWLScanning(true);
         pollTimeout(() => {
           monitorCeWLScanStatus(

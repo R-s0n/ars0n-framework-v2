@@ -1,4 +1,5 @@
 import { pollTimeout } from './scanPolling';
+import { isLiveStatus } from './formatters';
 const monitorAssetfinderScanStatus = async (
   activeTarget,
   setAssetfinderScans,
@@ -37,7 +38,7 @@ const monitorAssetfinderScanStatus = async (
       setMostRecentAssetfinderScan(mostRecentScan);
       setMostRecentAssetfinderScanStatus(mostRecentScan.status);
 
-      if (mostRecentScan.status === 'pending') {
+      if (isLiveStatus(mostRecentScan.status, { pendingMeans: 'running' })) {
         setIsAssetfinderScanning(true);
         pollTimeout(() => {
           monitorAssetfinderScanStatus(

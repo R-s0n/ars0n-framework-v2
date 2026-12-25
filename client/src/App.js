@@ -7,9 +7,15 @@ import { DEFAULT_NUCLEI_TEMPLATES, DEFAULT_NUCLEI_SEVERITIES } from './utils/nuc
 import { getHttpxResultsCount, calculateEstimatedScanTime } from './utils/scanMetrics.js';
 import { confirmDialog, StatusPill, showToast as pushGlobalToast } from './components/ui';
 import AppShell from './shell/AppShell.js';
+import ActivityProvider from './shell/ActivityProvider.js';
 import { useHashRoute } from './shell/useHashRoute.js';
 import { WorkspaceContext } from './workspace/WorkspaceContext.js';
 import { useAutoScanState } from './workspace/useAutoScanState.js';
+import { createScanStore } from './scan/scanStore.js';
+import ScanStateProvider from './scan/ScanStateProvider.js';
+import { buildScanSources } from './scan/scanSources.js';
+import { useScanBridge } from './scan/useScanBridge.js';
+import { defaultSectionLabelFor } from './data/toolNames.js';
 import { workflowForTargetType } from './data/targetTypes.js';
 import { formatCount } from './utils/formatters';
 import ThreatFlowLinks, { linkWriteAction } from './components/ThreatFlowLinks.js';
@@ -7928,6 +7934,247 @@ function App() {
   // were exact copies of the canonical "Amass Enum Company scans useEffect" above and fired the
   // same ~3 network calls each on every target switch). The canonical one remains.
 
+  const scanStore = useMemo(() => createScanStore(), []);
+  const openActivityRef = useRef(null);
+  const scanSources = buildScanSources({
+    activeTarget,
+    autoScan,
+    autoScanCurrentStep,
+    isWildfireRunning,
+    wildfireProgress,
+    isSlowburnRunning,
+    slowburnProgress,
+    // Company
+    amassIntelScans,
+    mostRecentAmassIntelScan,
+    mostRecentAmassIntelScanStatus,
+    isAmassIntelScanning,
+    amassIntelNetworkRanges,
+    handleOpenAmassIntelResultsModal,
+    metabigorCompanyScans,
+    mostRecentMetabigorCompanyScan,
+    mostRecentMetabigorCompanyScanStatus,
+    isMetabigorCompanyScanning,
+    metabigorNetworkRanges,
+    handleOpenMetabigorCompanyResultsModal,
+    ipPortScans,
+    mostRecentIPPortScan,
+    mostRecentIPPortScanStatus,
+    isIPPortScanning,
+    handleOpenLiveWebServersResultsModal,
+    companyMetaDataScans,
+    mostRecentCompanyMetaDataScan,
+    isCompanyMetaDataScanning,
+    ctlCompanyScans,
+    mostRecentCTLCompanyScan,
+    mostRecentCTLCompanyScanStatus,
+    isCTLCompanyScanning,
+    handleOpenCTLCompanyResultsModal,
+    securityTrailsCompanyScans,
+    mostRecentSecurityTrailsCompanyScan,
+    mostRecentSecurityTrailsCompanyScanStatus,
+    isSecurityTrailsCompanyScanning,
+    handleOpenSecurityTrailsCompanyResultsModal,
+    gitHubReconScans,
+    mostRecentGitHubReconScan,
+    mostRecentGitHubReconScanStatus,
+    isGitHubReconScanning,
+    handleOpenGitHubReconResultsModal,
+    shodanCompanyScans,
+    mostRecentShodanCompanyScan,
+    mostRecentShodanCompanyScanStatus,
+    isShodanCompanyScanning,
+    handleOpenShodanCompanyResultsModal,
+    censysCompanyScans,
+    mostRecentCensysCompanyScan,
+    mostRecentCensysCompanyScanStatus,
+    isCensysCompanyScanning,
+    handleOpenCensysCompanyResultsModal,
+    investigateScans,
+    mostRecentInvestigateScan,
+    mostRecentInvestigateScanStatus,
+    isInvestigateScanning,
+    consolidatedCompanyDomainsCount,
+    amassEnumCompanyScans,
+    mostRecentAmassEnumCompanyScan,
+    mostRecentAmassEnumCompanyScanStatus,
+    isAmassEnumCompanyScanning,
+    amassEnumCompanyCloudDomains,
+    handleOpenAmassEnumCompanyResultsModal,
+    dnsxCompanyScans,
+    mostRecentDNSxCompanyScan,
+    mostRecentDNSxCompanyScanStatus,
+    isDNSxCompanyScanning,
+    dnsxCompanyDnsRecords,
+    handleOpenDNSxCompanyResultsModal,
+    cloudEnumScans,
+    mostRecentCloudEnumScan,
+    mostRecentCloudEnumScanStatus,
+    isCloudEnumScanning,
+    handleOpenCloudEnumResultsModal,
+    katanaCompanyScans,
+    mostRecentKatanaCompanyScan,
+    mostRecentKatanaCompanyScanStatus,
+    isKatanaCompanyScanning,
+    katanaCompanyCloudAssets,
+    handleOpenKatanaCompanyResultsModal,
+    nucleiScans,
+    mostRecentNucleiScan,
+    mostRecentNucleiScanStatus,
+    isNucleiScanning,
+    nucleiTotalFindings: getNucleiTotalFindings(),
+    handleOpenNucleiResultsModal,
+    // Wildcard
+    amassScans,
+    mostRecentAmassScan,
+    mostRecentAmassScanStatus,
+    isScanning,
+    subdomains,
+    handleOpenSubdomainsModal,
+    sublist3rScans,
+    mostRecentSublist3rScan,
+    mostRecentSublist3rScanStatus,
+    isSublist3rScanning,
+    handleOpenSublist3rResultsModal,
+    assetfinderScans,
+    mostRecentAssetfinderScan,
+    mostRecentAssetfinderScanStatus,
+    isAssetfinderScanning,
+    handleOpenAssetfinderResultsModal,
+    gauScans,
+    mostRecentGauScan,
+    mostRecentGauScanStatus,
+    isGauScanning,
+    handleOpenGauResultsModal,
+    ctlScans,
+    mostRecentCTLScan,
+    mostRecentCTLScanStatus,
+    isCTLScanning,
+    handleOpenCTLResultsModal,
+    subfinderScans,
+    mostRecentSubfinderScan,
+    mostRecentSubfinderScanStatus,
+    isSubfinderScanning,
+    handleOpenSubfinderResultsModal,
+    httpxScans,
+    mostRecentHttpxScan,
+    mostRecentHttpxScanStatus,
+    isHttpxScanning,
+    handleOpenHttpxResultsModal,
+    shuffleDNSScans,
+    mostRecentShuffleDNSScan,
+    mostRecentShuffleDNSScanStatus,
+    isShuffleDNSScanning,
+    handleOpenShuffleDNSResultsModal,
+    cewlScans,
+    mostRecentCeWLScan,
+    mostRecentCeWLScanStatus,
+    isCeWLScanning,
+    shuffleDNSCustomScans,
+    mostRecentShuffleDNSCustomScan,
+    mostRecentShuffleDNSCustomScanStatus,
+    handleOpenCeWLResultsModal,
+    gospiderScans,
+    mostRecentGoSpiderScan,
+    mostRecentGoSpiderScanStatus,
+    isGoSpiderScanning,
+    handleOpenGoSpiderResultsModal,
+    subdomainizerScans,
+    mostRecentSubdomainizerScan,
+    mostRecentSubdomainizerScanStatus,
+    isSubdomainizerScanning,
+    handleOpenSubdomainizerResultsModal,
+    MetaDataScans,
+    mostRecentMetaDataScan,
+    isMetaDataScanning,
+    handleOpenMetaDataModal,
+    nucleiScreenshotScans,
+    mostRecentNucleiScreenshotScan,
+    mostRecentNucleiScreenshotScanStatus,
+    isNucleiScreenshotScanning,
+    wildcardNucleiScans,
+    mostRecentWildcardNucleiScan,
+    mostRecentWildcardNucleiScanStatus,
+    isWildcardNucleiScanning,
+    wildcardNucleiTotalFindings: getWildcardNucleiTotalFindings(),
+    handleOpenWildcardNucleiResultsModal,
+    // URL
+    wafProbeScans,
+    mostRecentWAFProbeScan,
+    isWAFProbeScanning,
+    wafProbeRunError,
+    handleOpenWAFProbeResultsModal,
+    detectRun,
+    flowCardMetrics,
+    handleOpenRequestFlowsModal,
+    toolEndpointCounts,
+    waybackURLsScans,
+    mostRecentWaybackURLsScan,
+    mostRecentWaybackURLsScanStatus,
+    isWaybackURLsScanning,
+    handleOpenWaybackURLsResultsModal,
+    linkFinderURLScans,
+    mostRecentLinkFinderURLScan,
+    mostRecentLinkFinderURLScanStatus,
+    isLinkFinderURLScanning,
+    handleOpenLinkFinderURLResultsModal,
+    gauURLScans,
+    mostRecentGAUURLScan,
+    mostRecentGAUURLScanStatus,
+    isGAUURLScanning,
+    handleOpenGAUURLResultsModal,
+    katanaURLScans,
+    mostRecentKatanaURLScan,
+    mostRecentKatanaURLScanStatus,
+    isKatanaURLScanning,
+    handleOpenKatanaURLResultsModal,
+    goSpiderURLScans,
+    mostRecentGoSpiderURLScan,
+    mostRecentGoSpiderURLScanStatus,
+    isGoSpiderURLScanning,
+    handleOpenGoSpiderURLResultsModal,
+    endpointScanRun,
+    isEndpointScanRunning,
+    consolidatedEndpointCount,
+    handleOpenEndpointScanResultsModal,
+    arjunScans,
+    mostRecentArjunScan,
+    mostRecentArjunScanStatus,
+    isArjunScanning,
+    handleOpenArjunResultsModal,
+    x8Scans,
+    mostRecentX8Scan,
+    mostRecentX8ScanStatus,
+    isX8Scanning,
+    handleOpenX8ResultsModal,
+    ffufRun,
+    isFFUFRunning,
+    ffufFindingCount,
+    handleOpenFFUFURLResultsModal,
+    attackVectorReflection,
+    isProbingReflection,
+    attackVectorReflectionError,
+    handleOpenUniqueAttackVectorsModal,
+    triageRunStatus,
+    triageRunError,
+    handleOpenTriageRunModal: () => setShowTriageRunModal(true),
+    vectorToolStatus,
+    handleOpenVectorToolResults: (tool) => {
+      setVectorTool(tool);
+      setShowVectorResultsModal(true);
+    },
+  });
+  useScanBridge(scanStore, scanSources, activeTarget?.id);
+
+  const autoScanMeta = useMemo(
+    () => ({
+      active: Boolean(autoScan?.isRunning || autoScan?.isPaused),
+      currentStep: autoScan?.currentStep || null,
+      enabledSteps: null,
+    }),
+    [autoScan?.isRunning, autoScan?.isPaused, autoScan?.currentStep]
+  );
+
   const ws = {
     targetsLoaded,
     targetsLoadError,
@@ -7959,6 +8206,26 @@ function App() {
   };
 
   return (
+    <ScanStateProvider
+      store={scanStore}
+      targetId={activeTarget?.id || null}
+      targetLabel={activeTarget?.scope_target || ''}
+      targetType={activeTarget?.type || ''}
+      sectionLabelFor={defaultSectionLabelFor}
+      autoScanMeta={autoScanMeta}
+      cancelCallbacks={{
+        wildfire: cancelWildfire,
+        slowburn: cancelSlowburn,
+      }}
+      onOpenActivity={(opts) => openActivityRef.current?.(opts)}
+    >
+      <ActivityProvider
+        activeTarget={activeTarget}
+        autoScan={autoScan}
+        onNavigateHash={navigate}
+        hasSectionRoutes={false}
+        openDrawerRef={openActivityRef}
+      >
     <WorkspaceContext.Provider value={ws}>
       {showModal && (<Suspense fallback={null}><AddScopeTargetModal
         show={showModal}
@@ -12609,6 +12876,8 @@ function App() {
         </Suspense>
       )}
     </WorkspaceContext.Provider>
+      </ActivityProvider>
+    </ScanStateProvider>
   );
 }
 

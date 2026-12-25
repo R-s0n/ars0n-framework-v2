@@ -1,4 +1,5 @@
 import { pollTimeout } from './scanPolling';
+import { isLiveStatus } from './formatters';
 const monitorNucleiScreenshotScanStatus = async (
   activeTarget,
   setNucleiScreenshotScans,
@@ -28,7 +29,7 @@ const monitorNucleiScreenshotScanStatus = async (
       setMostRecentNucleiScreenshotScan(mostRecentScan);
       setMostRecentNucleiScreenshotScanStatus(mostRecentScan.status);
 
-      if (mostRecentScan.status === 'pending') {
+      if (isLiveStatus(mostRecentScan.status, { pendingMeans: 'running' })) {
         setIsNucleiScreenshotScanning(true);
         pollTimeout(() => {
           monitorNucleiScreenshotScanStatus(

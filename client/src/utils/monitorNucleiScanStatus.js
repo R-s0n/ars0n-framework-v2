@@ -1,4 +1,5 @@
 import { pollTimeout } from './scanPolling';
+import { isTerminalStatus } from './formatters';
 const monitorNucleiScanStatus = async (
   scanId,
   setIsNucleiScanning,
@@ -24,24 +25,18 @@ const monitorNucleiScanStatus = async (
       // Update scan status
       setMostRecentNucleiScanStatus(scanData.status);
 
-      if (scanData.status === 'success' || scanData.status === 'failed') {
+      if (isTerminalStatus(scanData.status, { pendingMeans: 'running' })) {
         // Scan is complete
         setIsNucleiScanning(false);
         setMostRecentNucleiScan(scanData);
         
         // Set the completed scan as the active scan (for successful scans)
-        if (scanData.status === 'success' && setActiveNucleiScan) {
+        if ((scanData.status === 'success' || scanData.status === 'completed') && setActiveNucleiScan) {
           setActiveNucleiScan(scanData);
         }
         
         // Refresh the scans list
         await refreshNucleiScans(scopeTargetId, setNucleiScans);
-        
-        console.log(`Nuclei scan ${scanId} completed with status: ${scanData.status}`);
-        
-        if (scanData.status === 'failed' && scanData.error) {
-          console.error(`Nuclei scan failed: ${scanData.error}`);
-        }
         
         return; // Stop monitoring
       }

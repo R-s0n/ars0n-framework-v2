@@ -1,10 +1,11 @@
 import React from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import ToolbarMenu from './ToolbarMenu';
+import { ActivityButton } from './ActivityDrawer';
 
 /**
  * 60px top workspace toolbar (BUILD-SPEC 1.6).
- * Closed navigation list: Workspace, Global scans, Knowledge base; Activity (1b), Notes, Tools link,
+ * Closed navigation list: Workspace, Global scans, Knowledge base; Activity, Notes, Tools link,
  * Settings, and Account menu.
  */
 export default function Toolbar({
@@ -17,7 +18,6 @@ export default function Toolbar({
   onOpenTeamAdmin,
   onOpenImport,
   onOpenExport,
-  interimGlobalScanRunning = false,
   activitySlot = null,
 }) {
   const { user, isAdmin, logout } = useAuth();
@@ -44,9 +44,6 @@ export default function Toolbar({
           href="#/global-scans"
           aria-current={view === 'global-scans' ? 'page' : undefined}
         >
-          {interimGlobalScanRunning && (
-            <span className="af-tb-spin" aria-hidden="true" />
-          )}
           <span>Global scans</span>
         </a>
         <a
@@ -61,7 +58,7 @@ export default function Toolbar({
       <span className="af-tb-spacer" />
 
       <div className="af-tb-right">
-        {activitySlot}
+        {activitySlot !== null ? activitySlot : <ActivityButton />}
 
         <button
           type="button"

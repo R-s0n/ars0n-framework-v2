@@ -1,4 +1,5 @@
 import { pollTimeout } from './scanPolling';
+import { isLiveStatus } from './formatters';
 import fetchHttpxScans from './fetchHttpxScans';
 
 const monitorHttpxScanStatus = async (
@@ -19,7 +20,7 @@ const monitorHttpxScanStatus = async (
   try {
     const scanDetails = await fetchHttpxScans(activeTarget, setHttpxScans, setMostRecentHttpxScan, setMostRecentHttpxScanStatus);
     
-    if (scanDetails && scanDetails.status === 'pending') {
+    if (scanDetails && isLiveStatus(scanDetails.status, { pendingMeans: 'running' })) {
       setIsHttpxScanning(true);
       pollTimeout(() => {
         monitorHttpxScanStatus(

@@ -1,4 +1,5 @@
 import { pollTimeout } from './scanPolling';
+import { isLiveStatus } from './formatters';
 const monitorShuffleDNSScanStatus = async (
   activeTarget,
   setShuffleDNSScans,
@@ -37,7 +38,7 @@ const monitorShuffleDNSScanStatus = async (
       setMostRecentShuffleDNSScan(mostRecentScan);
       setMostRecentShuffleDNSScanStatus(mostRecentScan.status);
 
-      if (mostRecentScan.status === 'pending') {
+      if (isLiveStatus(mostRecentScan.status, { pendingMeans: 'running' })) {
         setIsShuffleDNSScanning(true);
         pollTimeout(() => {
           monitorShuffleDNSScanStatus(
