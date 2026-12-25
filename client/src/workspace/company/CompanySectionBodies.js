@@ -1,997 +1,699 @@
 import React from 'react';
-import { formatCount } from '../../utils/formatters';
-import { calculateEstimatedScanTime } from '../../utils/scanMetrics';
-import { Button, Card, Col, Row, Spinner } from 'react-bootstrap';
+import { CardGrid, ToolCard, buildRequirementDisabledReason } from '../../components/ui';
+import { TOOL_NAMES } from '../../data/toolNames';
+import { useScanActions, useScanState } from '../../scan/useScanState';
+import { useToolPreferences } from '../../scan/useToolPreferences';
+import { formatCount, formatEstimate } from '../../utils/formatters';
+import { calculateEstimatedScanSeconds, countNucleiSeverities } from '../../utils/scanMetrics';
+import { domainsFromScan, cloudEnumAssetCount } from '../sections/metricHelpers';
+
+function ScanToolCard({
+  cardKey,
+  toolKey,
+  metrics,
+  onStart,
+  onResults,
+  onHistory = null,
+  onConfigure = null,
+  more = undefined,
+  setup = null,
+  disabledReason = null,
+  severity = null,
+  span = 'auto',
+}) {
+  const scan = useScanState(toolKey);
+  const { isTurnedOff } = useToolPreferences();
+  const { start } = useScanActions(toolKey, { isTurnedOff });
+
+  const actions = {
+    primary: { onClick: () => start(onStart) },
+    views: [{ label: 'Results', onClick: onResults, disabled: !scan.hasEverRun }],
+    ...(onHistory ? { history: { onClick: onHistory } } : {}),
+    ...(onConfigure ? { configure: { onClick: onConfigure } } : {}),
+    ...(more ? { more } : {}),
+  };
+
+  return (
+    <ToolCard
+      cardKey={cardKey}
+      toolKey={toolKey}
+      scan={scan}
+      span={span}
+      metrics={metrics}
+      severity={severity}
+      setup={setup}
+      disabledReason={disabledReason}
+      actions={actions}
+    />
+  );
+}
 
 export function CompanyNetworkRangesBody({ ws }) {
-  const {
-    amassIntelNetworkRanges,
-    handleOpenAmassIntelHistoryModal,
-    handleOpenAmassIntelResultsModal,
-    handleOpenMetabigorCompanyHistoryModal,
-    handleOpenMetabigorCompanyResultsModal,
-    isAmassIntelScanning,
-    isMetabigorCompanyScanning,
-    metabigorNetworkRanges,
-    mostRecentAmassIntelScan,
-    mostRecentAmassIntelScanStatus,
-    mostRecentMetabigorCompanyScan,
-    mostRecentMetabigorCompanyScanStatus,
-    setCompanyConfigTool,
-    startAmassIntelScan,
-    startMetabigorCompanyScan,
-  } = ws;
+  const { isTurnedOff } = useToolPreferences();
+  const amassCount = ws.mostRecentAmassIntelScan ? (ws.amassIntelNetworkRanges?.length ?? 0) : 0;
+  const metabigorCount = ws.mostRecentMetabigorCompanyScan ? (ws.metabigorNetworkRanges?.length ?? 0) : 0;
+
   return (
-    <>
-<Row className="mb-4 g-3">
-                  {[
-                    {
-                      name: 'Amass Intel',
-                      link: 'https://github.com/OWASP/Amass',
-                      description: 'Intelligence gathering and ASN enumeration for comprehensive network range discovery.',
-                      isActive: true,
-                      status: mostRecentAmassIntelScanStatus,
-                      isScanning: isAmassIntelScanning,
-                      onScan: startAmassIntelScan,
-                      onResults: handleOpenAmassIntelResultsModal,
-                      onHistory: handleOpenAmassIntelHistoryModal,
-                      resultCount: (() => {
-                        // If no scan exists, show 0 immediately
-                        if (!mostRecentAmassIntelScan) return 0;
-                        // If scan exists but state not yet populated, show 0 while fetching
-                        return amassIntelNetworkRanges.length;
-                      })(),
-                      resultLabel: 'Network Ranges',
-                      // The key this step is registered under in the server's Company tool registry.
-                      // The modal asks the server what this tool can be configured with; nothing
-                      // about its options lives in this file.
-                      configTool: { key: 'amass_intel', name: 'Amass Intel' }
-                    },
-                    {
-                      name: 'Metabigor',
-                      link: 'https://github.com/j3ssie/metabigor',
-                      description: 'OSINT tool for network intelligence gathering including ASN and IP range discovery.',
-                      isActive: true,
-                      status: mostRecentMetabigorCompanyScanStatus,
-                      isScanning: isMetabigorCompanyScanning,
-                      onScan: startMetabigorCompanyScan,
-                      onResults: handleOpenMetabigorCompanyResultsModal,
-                      onHistory: handleOpenMetabigorCompanyHistoryModal,
-                      resultCount: (() => {
-                        // If no scan exists, show 0 immediately  
-                        if (!mostRecentMetabigorCompanyScan) return 0;
-                        // If scan exists but state not yet populated, show 0 while fetching
-                        return metabigorNetworkRanges.length;
-                      })(),
-                      resultLabel: 'Network Ranges',
-                      configTool: { key: 'metabigor_company', name: 'Metabigor' }
-                    }
-                  ].map((tool, index) => (
-                    <Col md={6} key={index}>
-                      <Card className={`h-100 text-center af-tool-card ${tool.isScanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '250px' }}>
-                        <Card.Body className="d-flex flex-column">
-                          <Card.Title className="mb-2 fs-6">
-                            <a href={tool.link} className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                              {tool.name}
-                            </a>
-                          </Card.Title>
-                          <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                            {tool.description}
-                          </Card.Text>
-                          <div className="mt-auto">
-                            <div className="af-metric-grid mb-3 card-metric">
-                              <div className="af-metric-cell">
-                                <div className={`af-metric-val ${(tool.resultCount || 0) > 0 ? '' : 'is-zero'}`.trim()}>
-                                  {formatCount(tool.resultCount || 0)}
-                                </div>
-                                <div className="af-metric-label card-metric-label">{tool.resultLabel}</div>
-                              </div>
-                            </div>
-                            <div className="af-card-actions">
-                              <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onHistory}>History</Button>
-                              {tool.configTool && (
-                                <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={() => setCompanyConfigTool(tool.configTool)}>Config</Button>
-                              )}
-                              <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onResults}>Results</Button>
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                className="af-btn-scan"
-                                onClick={tool.onScan}
-                                disabled={!tool.isActive || tool.disabled || tool.isScanning}
-                                title={tool.disabledMessage}
-                              >
-                                <span className="btn-content">
-                                  {tool.isScanning ? <Spinner animation="border" size="sm" /> : 'Scan'}
-                                </span>
-                              </Button>
-                            </div>
-                          </div>
-                        </Card.Body>
-                      </Card>
-                    </Col>
-                  ))}
-                </Row>
-    </>
+    <CardGrid
+      sectionKey="company/network-ranges"
+      cards={[
+        {
+          cardKey: 'company/network-ranges/amass-intel',
+          toolKey: 'amass-intel',
+          turnedOff: isTurnedOff('amass-intel'),
+          element: (
+            <ScanToolCard
+              cardKey="company/network-ranges/amass-intel"
+              toolKey="amass-intel"
+              metrics={[{ label: 'Network ranges', value: amassCount }]}
+              onStart={ws.startAmassIntelScan}
+              onResults={ws.handleOpenAmassIntelResultsModal}
+              onHistory={ws.handleOpenAmassIntelHistoryModal}
+              onConfigure={() =>
+                ws.setCompanyConfigTool({
+                  key: 'amass_intel',
+                  name: TOOL_NAMES['amass-intel'].name,
+                })
+              }
+            />
+          ),
+        },
+        {
+          cardKey: 'company/network-ranges/metabigor-company',
+          toolKey: 'metabigor-company',
+          turnedOff: isTurnedOff('metabigor-company'),
+          element: (
+            <ScanToolCard
+              cardKey="company/network-ranges/metabigor-company"
+              toolKey="metabigor-company"
+              metrics={[{ label: 'Network ranges', value: metabigorCount }]}
+              onStart={ws.startMetabigorCompanyScan}
+              onResults={ws.handleOpenMetabigorCompanyResultsModal}
+              onHistory={ws.handleOpenMetabigorCompanyHistoryModal}
+              onConfigure={() =>
+                ws.setCompanyConfigTool({
+                  key: 'metabigor_company',
+                  name: TOOL_NAMES['metabigor-company'].name,
+                })
+              }
+            />
+          ),
+        },
+      ]}
+    />
   );
 }
 
 export function CompanyLiveWebServersBody({ ws }) {
-  const {
-    consolidatedNetworkRanges,
-    consolidatedNetworkRangesCount,
-    handleConsolidateNetworkRanges,
-    handleDiscoverLiveIPs,
-    handleLiveWebServersResults,
-    handlePortScanning,
-    handleTrimNetworkRanges,
-    isCompanyMetaDataScanning,
-    isConsolidatingNetworkRanges,
-    isIPPortScanning,
-    mostRecentCompanyMetaDataScanStatus,
-    mostRecentIPPortScan,
-    setShowIPPortScanConfigModal,
-  } = ws;
+  const ipPortScan = useScanState('ip-port');
+  const metaScan = useScanState('company-metadata');
+  const ipPortActions = useScanActions('ip-port');
+  const metaActions = useScanActions('company-metadata');
+
+  const rangesCount = ws.consolidatedNetworkRangesCount || 0;
+  const estSeconds = calculateEstimatedScanSeconds(ws.consolidatedNetworkRanges);
+  const liveCount = ws.mostRecentIPPortScan?.live_web_servers_found ?? 0;
+
+  const steps = [
+    {
+      key: 'trim-network-ranges',
+      name: 'Trim network ranges',
+      optional: true,
+      meta: 'Remove out-of-scope or oversized CIDRs before scanning.',
+      action: {
+        label: 'Open',
+        onClick: ws.handleTrimNetworkRanges,
+      },
+    },
+    {
+      key: 'consolidate-network-ranges',
+      name: 'Consolidate',
+      state: ws.isConsolidatingNetworkRanges ? 'current' : rangesCount > 0 ? 'done' : 'idle',
+      meta: `${formatCount(rangesCount)} network ranges`,
+      action: {
+        label: 'Consolidate',
+        busy: Boolean(ws.isConsolidatingNetworkRanges),
+        onClick: ws.handleConsolidateNetworkRanges,
+      },
+    },
+    {
+      key: 'ip-port',
+      name: TOOL_NAMES['ip-port'].name,
+      toolKey: 'ip-port',
+      scan: ipPortScan,
+      meta: liveCount > 0 ? `${formatCount(liveCount)} live web servers` : 'Not run yet',
+      disabledReason:
+        rangesCount === 0
+          ? 'Run Consolidate first: there are no network ranges to scan yet.'
+          : undefined,
+      action: {
+        label: 'Scan',
+        tier: 'primary',
+        disabled: rangesCount === 0,
+        onClick: () => ipPortActions.start(ws.handleDiscoverLiveIPs),
+      },
+      onCancel: () => ipPortActions.cancel(),
+    },
+    {
+      key: 'company-metadata',
+      name: 'Capture metadata',
+      toolKey: 'company-metadata',
+      scan: metaScan,
+      meta: metaScan.hasEverRun ? 'Captured' : 'Not run yet',
+      disabledReason:
+        liveCount === 0
+          ? 'Run IP/Port scan first: no live web servers yet.'
+          : undefined,
+      action: {
+        label: 'Capture',
+        disabled: liveCount === 0,
+        onClick: () => metaActions.start(ws.handlePortScanning),
+      },
+      onCancel: () => metaActions.cancel(),
+    },
+  ];
+
   return (
-    <>
-<Row className="mb-4">
-                  <Col>
-                    <Card className={`h-100 text-center af-tool-card ${isIPPortScanning || isCompanyMetaDataScanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">Discover Live Web Servers (On-Prem)</Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Process discovered network ranges to identify live IP addresses and perform port scanning to discover active web servers within the organization's infrastructure.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${consolidatedNetworkRangesCount > 0 ? '' : 'is-zero'}`.trim()}>
-                                {formatCount(consolidatedNetworkRangesCount)}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Network Ranges</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className="af-metric-val">
-                                {calculateEstimatedScanTime(consolidatedNetworkRanges)}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Est. Scan Time</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(mostRecentIPPortScan?.live_web_servers_found || 0) > 0 ? '' : 'is-zero'}`.trim()}>
-                                {formatCount(mostRecentIPPortScan?.live_web_servers_found || 0)}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Live Web Servers</div>
-                            </div>
-                          </div>
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleTrimNetworkRanges}>Trim Network Ranges</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleConsolidateNetworkRanges} disabled={isConsolidatingNetworkRanges}>
-                              <span className="btn-content">
-                                {isConsolidatingNetworkRanges ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Consolidate'}
-                              </span>
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={() => setShowIPPortScanConfigModal(true)}>Configure</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleLiveWebServersResults} disabled={!mostRecentIPPortScan || !mostRecentIPPortScan.scan_id}>Results</Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-secondary"
-                              onClick={handlePortScanning}
-                              disabled={isCompanyMetaDataScanning ||
-                                       mostRecentCompanyMetaDataScanStatus === "pending" ||
-                                       mostRecentCompanyMetaDataScanStatus === "running" ||
-                                       !mostRecentIPPortScan?.live_web_servers_found ||
-                                       mostRecentIPPortScan?.live_web_servers_found === 0}
-                            >
-                              <span className="btn-content">
-                                {isCompanyMetaDataScanning || mostRecentCompanyMetaDataScanStatus === "pending" || mostRecentCompanyMetaDataScanStatus === "running" ? (
-                                  <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                                ) : 'Gather Metadata'}
-                              </span>
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-scan" onClick={handleDiscoverLiveIPs} disabled={isIPPortScanning}>
-                              <span className="btn-content">
-                                {isIPPortScanning ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'IP/Port Scan'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-    </>
+    <CardGrid
+      sectionKey="company/live-web-servers"
+      cards={[
+        {
+          cardKey: 'company/live-web-servers/pipeline',
+          element: (
+            <ToolCard
+              cardKey="company/live-web-servers/pipeline"
+              kind="pipeline"
+              title="Discover live web servers"
+              description="Consolidate discovered network ranges, probe live hosts and capture metadata."
+              metrics={[
+                { label: 'Network ranges', value: rangesCount },
+                { label: 'Est. scan time', value: formatEstimate(estSeconds) },
+                { label: 'Live web servers', value: liveCount },
+              ]}
+              steps={steps}
+              actions={{
+                views: [
+                  {
+                    label: 'Results',
+                    onClick: ws.handleLiveWebServersResults,
+                    disabled: !ws.mostRecentIPPortScan?.scan_id,
+                  },
+                ],
+                configure: {
+                  onClick: () => ws.setShowIPPortScanConfigModal(true),
+                },
+              }}
+            />
+          ),
+        },
+      ]}
+    />
   );
 }
 
 export function CompanyRootDomainsNoKeyBody({ ws }) {
-  const {
-    googleDorkingDomains,
-    handleOpenCTLCompanyHistoryModal,
-    handleOpenCTLCompanyResultsModal,
-    handleOpenGoogleDorkingHistoryModal,
-    handleOpenGoogleDorkingResultsModal,
-    handleOpenReverseWhoisResultsModal,
-    isCTLCompanyScanning,
-    isGoogleDorkingScanning,
-    mostRecentCTLCompanyScan,
-    mostRecentCTLCompanyScanStatus,
-    mostRecentGoogleDorkingScanStatus,
-    reverseWhoisDomains,
-    setShowCTLApiErrorModal,
-    startCTLCompanyScan,
-    startGoogleDorkingManualScan,
-    startReverseWhoisManualScan,
-  } = ws;
+  const { isTurnedOff } = useToolPreferences();
+  const ctlCount = domainsFromScan(ws.mostRecentCTLCompanyScan) ?? 0;
+
   return (
-    <>
-<Row className="row-cols-1 row-cols-md-2 row-cols-lg-3 g-3 mb-4">
-                  {[
-                    { 
-                      name: 'Google Dorking', 
-                      link: 'https://www.google.com',
-                      description: 'Advanced Google search techniques to discover company domains, subdomains, and exposed information using search operators.',
-                      isActive: true,
-                      status: mostRecentGoogleDorkingScanStatus,
-                      isScanning: isGoogleDorkingScanning,
-                      onManual: startGoogleDorkingManualScan,
-                      onResults: handleOpenGoogleDorkingResultsModal,
-                      onHistory: handleOpenGoogleDorkingHistoryModal,
-                      resultCount: googleDorkingDomains.length,
-                      isGoogleDorking: true
-                    },
-                    { 
-                      name: 'CRT', 
-                      link: 'https://crt.sh',
-                      description: 'Certificate Transparency logs analysis for company domain discovery.',
-                      isActive: true,
-                      status: mostRecentCTLCompanyScanStatus,
-                      isScanning: isCTLCompanyScanning,
-                      onScan: startCTLCompanyScan,
-                      onResults: handleOpenCTLCompanyResultsModal,
-                      onHistory: handleOpenCTLCompanyHistoryModal,
-                      resultCount: mostRecentCTLCompanyScan && mostRecentCTLCompanyScan.result ? 
-                        mostRecentCTLCompanyScan.result.split('\n').filter(line => line.trim()).length : 0,
-                      apiError: mostRecentCTLCompanyScanStatus === 'error',
-                      onApiError: () => setShowCTLApiErrorModal(true)
-                    },
-                    { 
-                      name: 'Reverse Whois', 
-                      link: 'https://www.whoxy.com/reverse-whois/',
-                      description: 'Reverse WHOIS lookup using Whoxy to find other domains registered by the same entity or contact information.',
-                      isActive: true,
-                      status: null,
-                      isScanning: false,
-                      onManual: startReverseWhoisManualScan,
-                      onResults: handleOpenReverseWhoisResultsModal,
-                      resultCount: reverseWhoisDomains.length,
-                      isReverseWhois: true
-                    }
-                  ].map((tool, index) => (
-                    <Col key={index}>
-                      <Card className={`h-100 text-center af-tool-card ${tool.isScanning || tool.status === 'pending' ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '250px' }}>
-                        <Card.Body className="d-flex flex-column">
-                          <Card.Title className="mb-2 fs-6 d-flex align-items-center justify-content-center gap-2">
-                            <a href={tool.link} className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                              {tool.name}
-                            </a>
-                            {tool.apiError && (
-                              <i
-                                className="bi bi-exclamation-triangle-fill"
-                                style={{ color: 'var(--af-warning-icon)', cursor: 'pointer', fontSize: '1rem' }}
-                                title="API error - click for details"
-                                onClick={(e) => { e.stopPropagation(); tool.onApiError(); }}
-                              />
-                            )}
-                          </Card.Title>
-                          <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                            {tool.description}
-                          </Card.Text>
-                          <div className="mt-auto">
-                            <div className="af-metric-grid mb-3 card-metric">
-                              <div className="af-metric-cell">
-                                <div className={`af-metric-val ${(tool.resultCount || 0) > 0 ? '' : 'is-zero'}`.trim()}>
-                                  {formatCount(tool.resultCount || 0)}
-                                </div>
-                                <div className="af-metric-label card-metric-label">Domains</div>
-                              </div>
-                            </div>
-                            {tool.isGoogleDorking || tool.isReverseWhois ? (
-                              <div className="af-card-actions">
-                                <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onResults}>Results</Button>
-                                <Button variant="secondary" size="sm" className="af-btn-scan" onClick={tool.onManual}>Manual</Button>
-                              </div>
-                            ) : (
-                              <div className="af-card-actions">
-                                <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onHistory}>History</Button>
-                                <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onResults}>Results</Button>
-                                <Button
-                                  variant="secondary"
-                                  size="sm"
-                                  className="af-btn-scan"
-                                  onClick={tool.onScan}
-                                  disabled={tool.isScanning || tool.status === "pending"}
-                                >
-                                  <span className="btn-content">
-                                    {tool.isScanning || tool.status === "pending" ? (
-                                      <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                                    ) : 'Scan'}
-                                  </span>
-                                </Button>
-                              </div>
-                            )}
-                          </div>
-                        </Card.Body>
-                      </Card>
-                    </Col>
-                  ))}
-                </Row>
-    </>
+    <CardGrid
+      sectionKey="company/root-domains-no-key"
+      cards={[
+        {
+          cardKey: 'company/root-domains-no-key/google-dorking',
+          toolKey: 'google-dorking',
+          turnedOff: isTurnedOff('google-dorking'),
+          element: (
+            <ToolCard
+              cardKey="company/root-domains-no-key/google-dorking"
+              toolKey="google-dorking"
+              kind="manual"
+              metrics={[
+                {
+                  label: 'Domains',
+                  value: ws.googleDorkingDomains?.length ?? 0,
+                  sub: 'added by hand',
+                },
+              ]}
+              actions={{
+                primary: {
+                  label: 'Open dorking',
+                  onClick: ws.startGoogleDorkingManualScan,
+                },
+                views: [
+                  {
+                    label: 'Results',
+                    onClick: ws.handleOpenGoogleDorkingResultsModal,
+                  },
+                ],
+              }}
+            />
+          ),
+        },
+        {
+          cardKey: 'company/root-domains-no-key/ctl-company',
+          toolKey: 'ctl-company',
+          turnedOff: isTurnedOff('ctl-company'),
+          element: (
+            <ScanToolCard
+              cardKey="company/root-domains-no-key/ctl-company"
+              toolKey="ctl-company"
+              metrics={[{ label: 'Domains', value: ctlCount }]}
+              onStart={ws.startCTLCompanyScan}
+              onResults={ws.handleOpenCTLCompanyResultsModal}
+              onHistory={ws.handleOpenCTLCompanyHistoryModal}
+            />
+          ),
+        },
+        {
+          cardKey: 'company/root-domains-no-key/reverse-whois',
+          toolKey: 'reverse-whois',
+          turnedOff: isTurnedOff('reverse-whois'),
+          element: (
+            <ToolCard
+              cardKey="company/root-domains-no-key/reverse-whois"
+              toolKey="reverse-whois"
+              kind="manual"
+              metrics={[
+                {
+                  label: 'Domains',
+                  value: ws.reverseWhoisDomains?.length ?? 0,
+                  sub: 'added by hand',
+                },
+              ]}
+              actions={{
+                primary: {
+                  label: 'Open lookup',
+                  onClick: ws.startReverseWhoisManualScan,
+                },
+                views: [
+                  {
+                    label: 'Results',
+                    onClick: ws.handleOpenReverseWhoisResultsModal,
+                  },
+                ],
+              }}
+            />
+          ),
+        },
+      ]}
+    />
   );
 }
 
 export function CompanyRootDomainsApiKeyBody({ ws }) {
-  const {
-    handleOpenCensysCompanyHistoryModal,
-    handleOpenCensysCompanyResultsModal,
-    handleOpenGitHubReconHistoryModal,
-    handleOpenGitHubReconResultsModal,
-    handleOpenSecurityTrailsCompanyHistoryModal,
-    handleOpenSecurityTrailsCompanyResultsModal,
-    handleOpenShodanCompanyHistoryModal,
-    handleOpenShodanCompanyResultsModal,
-    hasCensysApiKey,
-    hasGitHubApiKey,
-    hasSecurityTrailsApiKey,
-    hasShodanApiKey,
-    isCensysCompanyScanning,
-    isGitHubReconScanning,
-    isSecurityTrailsCompanyScanning,
-    isShodanCompanyScanning,
-    mostRecentCensysCompanyScan,
-    mostRecentCensysCompanyScanStatus,
-    mostRecentGitHubReconScan,
-    mostRecentGitHubReconScanStatus,
-    mostRecentSecurityTrailsCompanyScan,
-    mostRecentSecurityTrailsCompanyScanStatus,
-    mostRecentShodanCompanyScan,
-    mostRecentShodanCompanyScanStatus,
-    startCensysCompanyScan,
-    startGitHubReconScan,
-    startSecurityTrailsCompanyScan,
-    startShodanCompanyScan,
-  } = ws;
+  const { isTurnedOff } = useToolPreferences();
+  const openApiKeys = () => ws.setShowAPIKeysConfigModal?.(true);
+
+  const items = [
+    {
+      cardKey: 'company/root-domains-api-key/securitytrails-company',
+      toolKey: 'securitytrails-company',
+      hasKey: Boolean(ws.hasSecurityTrailsApiKey),
+      req: { apiKey: 'securitytrails' },
+      scanObj: ws.mostRecentSecurityTrailsCompanyScan,
+      onStart: ws.startSecurityTrailsCompanyScan,
+      onResults: ws.handleOpenSecurityTrailsCompanyResultsModal,
+      onHistory: ws.handleOpenSecurityTrailsCompanyHistoryModal,
+    },
+    {
+      cardKey: 'company/root-domains-api-key/github-recon',
+      toolKey: 'github-recon',
+      hasKey: Boolean(ws.hasGitHubApiKey),
+      req: { apiKey: 'github' },
+      scanObj: ws.mostRecentGitHubReconScan,
+      onStart: ws.startGitHubReconScan,
+      onResults: ws.handleOpenGitHubReconResultsModal,
+      onHistory: ws.handleOpenGitHubReconHistoryModal,
+    },
+    {
+      cardKey: 'company/root-domains-api-key/shodan-company',
+      toolKey: 'shodan-company',
+      hasKey: Boolean(ws.hasShodanApiKey),
+      req: { paidPlan: 'shodan' },
+      scanObj: ws.mostRecentShodanCompanyScan,
+      onStart: ws.startShodanCompanyScan,
+      onResults: ws.handleOpenShodanCompanyResultsModal,
+      onHistory: ws.handleOpenShodanCompanyHistoryModal,
+    },
+    {
+      cardKey: 'company/root-domains-api-key/censys-company',
+      toolKey: 'censys-company',
+      hasKey: Boolean(ws.hasCensysApiKey),
+      req: { paidPlan: 'censys' },
+      scanObj: ws.mostRecentCensysCompanyScan,
+      onStart: ws.startCensysCompanyScan,
+      onResults: ws.handleOpenCensysCompanyResultsModal,
+      onHistory: ws.handleOpenCensysCompanyHistoryModal,
+    },
+  ];
+
   return (
-    <>
-<Row className="row-cols-1 row-cols-md-2 row-cols-xl-4 g-3 mb-4">
-                  {[
-                    { 
-                      name: 'SecurityTrails', 
-                      link: 'https://securitytrails.com',
-                      description: 'SecurityTrails is a comprehensive DNS, domain, and IP data provider that helps security teams discover and monitor their digital assets.',
-                      isActive: true,
-                      status: mostRecentSecurityTrailsCompanyScanStatus,
-                      isScanning: isSecurityTrailsCompanyScanning,
-                      onScan: startSecurityTrailsCompanyScan,
-                      onResults: handleOpenSecurityTrailsCompanyResultsModal,
-                      onHistory: handleOpenSecurityTrailsCompanyHistoryModal,
-                      resultCount: mostRecentSecurityTrailsCompanyScan && mostRecentSecurityTrailsCompanyScan.result ? 
-                        (() => {
-                          try {
-                            const parsed = JSON.parse(mostRecentSecurityTrailsCompanyScan.result);
-                            return parsed && parsed.domains ? parsed.domains.length : 0;
-                          } catch (e) {
-                            return 0;
-                          }
-                        })() : 0,
-                      disabled: !hasSecurityTrailsApiKey,
-                      disabledMessage: !hasSecurityTrailsApiKey ? 'SecurityTrails API key not configured' : null
-                    },
-                    { 
-                      name: 'GitHub Recon Tools', 
-                      link: 'https://github.com/gwen001/github-search',
-                      description: 'Looks for organization mentions and domain patterns in public GitHub repos to discover config files, email addresses, or links to other root domains.',
-                      isActive: true,
-                      status: mostRecentGitHubReconScanStatus,
-                      isScanning: isGitHubReconScanning,
-                      onScan: startGitHubReconScan,
-                      onResults: handleOpenGitHubReconResultsModal,
-                      onHistory: handleOpenGitHubReconHistoryModal,
-                      resultCount: mostRecentGitHubReconScan && mostRecentGitHubReconScan.result ? 
-                        (() => {
-                          try {
-                            // Handle null, undefined, or empty string cases
-                            if (!mostRecentGitHubReconScan.result || mostRecentGitHubReconScan.result === '' || 
-                                mostRecentGitHubReconScan.result === 'undefined' || mostRecentGitHubReconScan.result === 'null') {
-                              return 0;
-                            }
-                            
-                            const parsed = JSON.parse(mostRecentGitHubReconScan.result);
-                            
-                            // Handle different possible result structures
-                            if (Array.isArray(parsed)) {
-                              return parsed.length;
-                            } else if (parsed.domains && Array.isArray(parsed.domains)) {
-                              return parsed.domains.length;
-                            }
-                            
-                            return 0;
-                          } catch (e) {
-                            return 0;
-                          }
-                        })() : 0,
-                      disabled: !hasGitHubApiKey,
-                      disabledMessage: !hasGitHubApiKey ? 'GitHub API key not configured' : null
-                    },
-                    { 
-                      name: 'Shodan CLI / API', 
-                      link: 'https://shodan.io',
-                      description: 'Search engine for internet-connected devices and services.',
-                      isActive: true,
-                      status: mostRecentShodanCompanyScanStatus,
-                      isScanning: isShodanCompanyScanning,
-                      onScan: startShodanCompanyScan,
-                      onResults: handleOpenShodanCompanyResultsModal,
-                      onHistory: handleOpenShodanCompanyHistoryModal,
-                      resultCount: mostRecentShodanCompanyScan && mostRecentShodanCompanyScan.result ? 
-                        (() => {
-                          try {
-                            const parsed = JSON.parse(mostRecentShodanCompanyScan.result);
-                            return parsed && parsed.domains ? parsed.domains.length : 0;
-                          } catch (e) {
-                            return 0;
-                          }
-                        })() : 0,
-                      disabled: !hasShodanApiKey,
-                      disabledMessage: !hasShodanApiKey ? 'Shodan API key not configured' : null
-                    },
-                    { 
-                      name: 'Censys', 
-                      link: 'https://censys.io',
-                      description: 'Censys helps security teams discover, monitor, and analyze assets to prevent exposure and reduce risk.',
-                      isActive: true,
-                      status: mostRecentCensysCompanyScanStatus,
-                      isScanning: isCensysCompanyScanning,
-                      onScan: startCensysCompanyScan,
-                      onResults: handleOpenCensysCompanyResultsModal,
-                      onHistory: handleOpenCensysCompanyHistoryModal,
-                      resultCount: mostRecentCensysCompanyScan && mostRecentCensysCompanyScan.result ? 
-                        (() => {
-                          try {
-                            const parsed = JSON.parse(mostRecentCensysCompanyScan.result);
-                            return parsed && parsed.domains ? parsed.domains.length : 0;
-                          } catch (e) {
-                            return 0;
-                          }
-                        })() : 0,
-                      disabled: !hasCensysApiKey,
-                      disabledMessage: !hasCensysApiKey ? 'Censys API key not configured' : null
-                    },
-                  ].map((tool, index) => (
-                    <Col key={index}>
-                      <Card className={`h-100 text-center position-relative af-tool-card ${tool.isScanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '250px' }}>
-                        {(tool.name === 'Shodan CLI / API' || tool.name === 'Censys') && (
-                          <div className="position-absolute" style={{ top: '12px', right: '12px', zIndex: 1 }}>
-                            <i className="bi bi-currency-dollar" style={{ fontSize: '1.05rem', color: 'var(--af-warning-icon)' }} title="Requires paid API key" />
-                          </div>
-                        )}
-                        <Card.Body className="d-flex flex-column">
-                          <Card.Title className="mb-2 fs-6">
-                            <a href={tool.link} className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                              {tool.name}
-                            </a>
-                          </Card.Title>
-                          <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                            {tool.description}
-                          </Card.Text>
-                          <div className="mt-auto">
-                            <div className="af-metric-grid mb-3 card-metric">
-                              <div className="af-metric-cell">
-                                <div className={`af-metric-val ${(tool.resultCount || 0) > 0 ? '' : 'is-zero'}`.trim()}>
-                                  {formatCount(tool.resultCount || 0)}
-                                </div>
-                                <div className="af-metric-label card-metric-label">Domains</div>
-                              </div>
-                            </div>
-                            <div className="af-card-actions">
-                              <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onHistory}>History</Button>
-                              <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onResults}>Results</Button>
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                className="af-btn-scan"
-                                onClick={tool.onScan}
-                                disabled={!tool.isActive || tool.disabled || tool.isScanning}
-                                title={tool.disabledMessage}
-                              >
-                                <span className="btn-content">
-                                  {tool.isScanning ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Scan'}
-                                </span>
-                              </Button>
-                            </div>
-                          </div>
-                        </Card.Body>
-                      </Card>
-                    </Col>
-                  ))}
-                </Row>
-    </>
+    <CardGrid
+      sectionKey="company/root-domains-api-key"
+      cards={items.map((item) => {
+        const count = domainsFromScan(item.scanObj);
+        const unmet = item.hasKey ? [] : [item.req];
+        const disabledReason = item.hasKey
+          ? null
+          : buildRequirementDisabledReason(item.req, { onAddKey: openApiKeys });
+
+        return {
+          cardKey: item.cardKey,
+          toolKey: item.toolKey,
+          turnedOff: isTurnedOff(item.toolKey),
+          element: (
+            <ScanToolCard
+              cardKey={item.cardKey}
+              toolKey={item.toolKey}
+              metrics={[
+                {
+                  label: 'Domains',
+                  value: count === null && !item.hasKey ? null : (count ?? 0),
+                  emptyReason: !item.hasKey && count === null ? 'Not recorded' : undefined,
+                },
+              ]}
+              setup={{ unmet }}
+              disabledReason={disabledReason}
+              onStart={item.onStart}
+              onResults={item.onResults}
+              onHistory={item.onHistory}
+            />
+          ),
+        };
+      })}
+    />
   );
 }
 
 export function CompanyConsolidateRootDomainsBody({ ws }) {
-  const {
-    consolidatedCompanyDomains,
-    consolidatedCompanyDomainsCount,
-    handleConsolidateCompanyDomains,
-    handleInvestigateRootDomains,
-    handleOpenAddWildcardTargetsModal,
-    handleOpenTrimRootDomainsModal,
-    handleValidateRootDomains,
-    isConsolidatingCompanyDomains,
-    isInvestigateScanning,
-    scopeTargets,
-  } = ws;
+  const invScan = useScanState('investigate');
+  const invActions = useScanActions('investigate');
+
+  const count = ws.consolidatedCompanyDomainsCount || 0;
+  const createdWildcards = (ws.scopeTargets || []).filter((target) => {
+    if (target.type !== 'Wildcard' || !target.scope_target) return false;
+    const baseDomain = target.scope_target.startsWith('*.')
+      ? target.scope_target.substring(2)
+      : target.scope_target;
+    return (ws.consolidatedCompanyDomains || []).some((item) => {
+      const domain = typeof item === 'string' ? item : item?.domain;
+      return domain && domain.toLowerCase() === baseDomain.toLowerCase();
+    });
+  }).length;
+
+  const steps = [
+    {
+      key: 'trim-root-domains',
+      name: 'Trim root domains',
+      optional: true,
+      meta: 'Exclude out-of-scope domains before creating Wildcard targets.',
+      action: {
+        label: 'Open',
+        onClick: ws.handleOpenTrimRootDomainsModal,
+      },
+    },
+    {
+      key: 'consolidate-company-domains',
+      name: 'Consolidate',
+      state: ws.isConsolidatingCompanyDomains ? 'current' : count > 0 ? 'done' : 'idle',
+      meta: `${formatCount(count)} unique root domains`,
+      action: {
+        label: 'Consolidate',
+        tier: 'primary',
+        busy: Boolean(ws.isConsolidatingCompanyDomains),
+        onClick: ws.handleConsolidateCompanyDomains,
+      },
+    },
+    {
+      key: 'investigate',
+      name: 'Investigate',
+      toolKey: 'investigate',
+      scan: invScan,
+      meta: invScan.hasEverRun ? 'Completed' : 'Not run yet',
+      disabledReason: count === 0 ? 'Run Consolidate first: there are no root domains yet.' : undefined,
+      action: {
+        label: 'Probe',
+        disabled: count === 0,
+        onClick: () => invActions.start(ws.handleInvestigateRootDomains),
+      },
+      onCancel: () => invActions.cancel(),
+    },
+    {
+      key: 'add-wildcard-targets',
+      name: 'Add wildcard targets',
+      state: createdWildcards > 0 ? 'done' : 'idle',
+      meta: `${formatCount(createdWildcards)} created`,
+      disabledReason: count === 0 ? 'Run Consolidate first: there are no root domains yet.' : undefined,
+      action: {
+        label: 'Open',
+        disabled: count === 0,
+        onClick: ws.handleOpenAddWildcardTargetsModal,
+      },
+    },
+  ];
+
   return (
-    <>
-<Row className="mb-4">
-                  <Col>
-                    <Card className={`h-100 text-center af-tool-card ${isConsolidatingCompanyDomains || isInvestigateScanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">Consolidate Root Domains</Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Each tool has discovered root domains for the company. Consolidate them into a single list of unique domains and then add them as Wildcard targets for subdomain enumeration.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          {(() => {
-                            const createdWildcards = scopeTargets.filter(target => {
-                              if (target.type !== 'Wildcard' || !target.scope_target) return false;
-                              const baseDomain = target.scope_target.startsWith('*.')
-                                ? target.scope_target.substring(2)
-                                : target.scope_target;
-                              return consolidatedCompanyDomains.some(item => {
-                                const domain = typeof item === 'string' ? item : item.domain;
-                                return domain && domain.toLowerCase() === baseDomain.toLowerCase();
-                              });
-                            }).length;
-                            return (
-                              <div className="af-metric-grid mb-3 card-metric">
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${consolidatedCompanyDomainsCount > 0 ? '' : 'is-zero'}`.trim()}>
-                                    {formatCount(consolidatedCompanyDomainsCount)}
-                                  </div>
-                                  <div className="af-metric-label card-metric-label">Unique Root Domains</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${createdWildcards > 0 ? '' : 'is-zero'}`.trim()}>
-                                    {formatCount(createdWildcards)}
-                                  </div>
-                                  <div className="af-metric-label card-metric-label">Wildcard Targets Created</div>
-                                </div>
-                              </div>
-                            );
-                          })()}
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenTrimRootDomainsModal}>Trim Root Domains</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleInvestigateRootDomains} disabled={consolidatedCompanyDomainsCount === 0 || isInvestigateScanning}>
-                              <span className="btn-content">
-                                {isInvestigateScanning ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Investigate'}
-                              </span>
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleValidateRootDomains} disabled={true}>Validate</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenAddWildcardTargetsModal} disabled={consolidatedCompanyDomainsCount === 0}>Add Wildcard Target</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-scan" onClick={handleConsolidateCompanyDomains} disabled={isConsolidatingCompanyDomains}>
-                              <span className="btn-content">
-                                {isConsolidatingCompanyDomains ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Consolidate'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-    </>
+    <CardGrid
+      sectionKey="company/consolidate-root-domains"
+      cards={[
+        {
+          cardKey: 'company/consolidate-root-domains/pipeline',
+          element: (
+            <ToolCard
+              cardKey="company/consolidate-root-domains/pipeline"
+              kind="pipeline"
+              title="Consolidate root domains"
+              description="Merge discovered root domains, probe which ones resolve and add Wildcard targets."
+              metrics={[
+                { label: 'Unique root domains', value: count },
+                { label: 'Wildcard targets created', value: createdWildcards },
+              ]}
+              steps={steps}
+            />
+          ),
+        },
+      ]}
+    />
   );
 }
 
 export function CompanyCloudAssetsDnsBody({ ws }) {
-  const {
-    amassEnumCompanyCloudDomains,
-    amassEnumScannedDomainsCount,
-    dnsxCompanyDnsRecords,
-    dnsxScannedDomainsCount,
-    handleOpenAmassEnumCompanyHistoryModal,
-    handleOpenAmassEnumCompanyResultsModal,
-    handleOpenAmassEnumConfigModal,
-    handleOpenDNSxCompanyHistoryModal,
-    handleOpenDNSxCompanyResultsModal,
-    handleOpenDNSxConfigModal,
-    isAmassEnumCompanyScanning,
-    isDNSxCompanyScanning,
-    mostRecentAmassEnumCompanyScanStatus,
-    mostRecentDNSxCompanyScanStatus,
-    startAmassEnumCompanyScan,
-    startDNSxCompanyScan,
-  } = ws;
+  const { isTurnedOff } = useToolPreferences();
+
   return (
-    <>
-<Row className="row-cols-1 row-cols-md-2 g-3 mb-4">
-                  <Col>
-                    <Card className={`h-100 text-center af-tool-card ${isAmassEnumCompanyScanning || mostRecentAmassEnumCompanyScanStatus === "pending" || mostRecentAmassEnumCompanyScanStatus === "running" ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '280px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">
-                          <a href="https://github.com/OWASP/Amass" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                            Amass Enum
-                          </a>
-                        </Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Advanced DNS enumeration and cloud asset discovery using multiple techniques including DNS brute-forcing, reverse DNS, and certificate transparency.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${amassEnumScannedDomainsCount > 0 ? '' : 'is-zero'}`.trim()}>
-                                {formatCount(amassEnumScannedDomainsCount)}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Company Domains Scanned</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(amassEnumCompanyCloudDomains?.length || 0) > 0 ? '' : 'is-zero'}`.trim()}>
-                                {formatCount(amassEnumCompanyCloudDomains?.length || 0)}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Cloud Assets Discovered</div>
-                            </div>
-                          </div>
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenAmassEnumCompanyHistoryModal}>History</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenAmassEnumConfigModal}>Config</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenAmassEnumCompanyResultsModal}>Results</Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-scan"
-                              onClick={startAmassEnumCompanyScan}
-                              disabled={isAmassEnumCompanyScanning || mostRecentAmassEnumCompanyScanStatus === "pending" || mostRecentAmassEnumCompanyScanStatus === "running"}
-                            >
-                              <span className="btn-content">
-                                {isAmassEnumCompanyScanning || mostRecentAmassEnumCompanyScanStatus === "pending" || mostRecentAmassEnumCompanyScanStatus === "running" ? (
-                                  <Spinner animation="border" size="sm" />
-                                ) : 'Scan'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                  <Col>
-                    <Card className={`h-100 text-center af-tool-card ${isDNSxCompanyScanning || mostRecentDNSxCompanyScanStatus === "pending" || mostRecentDNSxCompanyScanStatus === "running" ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '280px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">
-                          <a href="https://github.com/projectdiscovery/dnsx" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                            DNSx
-                          </a>
-                        </Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Fast and multi-purpose DNS toolkit for running multiple DNS queries and comprehensive DNS record discovery through advanced resolution techniques.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${dnsxScannedDomainsCount > 0 ? '' : 'is-zero'}`.trim()}>
-                                {formatCount(dnsxScannedDomainsCount)}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Company Domains Scanned</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(dnsxCompanyDnsRecords?.length || 0) > 0 ? '' : 'is-zero'}`.trim()}>
-                                {formatCount(dnsxCompanyDnsRecords?.length || 0)}
-                              </div>
-                              <div className="af-metric-label card-metric-label">DNS Records Discovered</div>
-                            </div>
-                          </div>
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenDNSxCompanyHistoryModal}>History</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenDNSxConfigModal}>Config</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenDNSxCompanyResultsModal}>Results</Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-scan"
-                              onClick={startDNSxCompanyScan}
-                              disabled={isDNSxCompanyScanning || mostRecentDNSxCompanyScanStatus === "pending" || mostRecentDNSxCompanyScanStatus === "running"}
-                            >
-                              <span className="btn-content">
-                                {isDNSxCompanyScanning || mostRecentDNSxCompanyScanStatus === "pending" || mostRecentDNSxCompanyScanStatus === "running" ? (
-                                  <Spinner animation="border" size="sm" />
-                                ) : 'Scan'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-    </>
+    <CardGrid
+      sectionKey="company/cloud-assets-dns"
+      cards={[
+        {
+          cardKey: 'company/cloud-assets-dns/amass-enum-company',
+          toolKey: 'amass-enum-company',
+          turnedOff: isTurnedOff('amass-enum-company'),
+          element: (
+            <ScanToolCard
+              cardKey="company/cloud-assets-dns/amass-enum-company"
+              toolKey="amass-enum-company"
+              metrics={[
+                { label: 'Domains scanned', value: ws.amassEnumScannedDomainsCount || 0 },
+                { label: 'Cloud assets', value: ws.amassEnumCompanyCloudDomains?.length ?? 0 },
+              ]}
+              onStart={ws.startAmassEnumCompanyScan}
+              onResults={ws.handleOpenAmassEnumCompanyResultsModal}
+              onHistory={ws.handleOpenAmassEnumCompanyHistoryModal}
+              onConfigure={ws.handleOpenAmassEnumConfigModal}
+            />
+          ),
+        },
+        {
+          cardKey: 'company/cloud-assets-dns/dnsx-company',
+          toolKey: 'dnsx-company',
+          turnedOff: isTurnedOff('dnsx-company'),
+          element: (
+            <ScanToolCard
+              cardKey="company/cloud-assets-dns/dnsx-company"
+              toolKey="dnsx-company"
+              metrics={[
+                { label: 'Domains scanned', value: ws.dnsxScannedDomainsCount || 0 },
+                { label: 'DNS records', value: ws.dnsxCompanyDnsRecords?.length ?? 0 },
+              ]}
+              onStart={ws.startDNSxCompanyScan}
+              onResults={ws.handleOpenDNSxCompanyResultsModal}
+              onHistory={ws.handleOpenDNSxCompanyHistoryModal}
+              onConfigure={ws.handleOpenDNSxConfigModal}
+            />
+          ),
+        },
+      ]}
+    />
   );
 }
 
 export function CompanyCloudAssetsBruteForceBody({ ws }) {
-  const {
-    handleOpenCloudEnumConfigModal,
-    handleOpenCloudEnumHistoryModal,
-    handleOpenCloudEnumResultsModal,
-    handleOpenKatanaCompanyConfigModal,
-    handleOpenKatanaCompanyHistoryModal,
-    handleOpenKatanaCompanyResultsModal,
-    isCloudEnumScanning,
-    isKatanaCompanyScanning,
-    katanaCompanyCloudAssets,
-    mostRecentCloudEnumScan,
-    mostRecentCloudEnumScanStatus,
-    mostRecentKatanaCompanyScanStatus,
-    startCloudEnumScan,
-    startKatanaCompanyScan,
-  } = ws;
+  const { isTurnedOff } = useToolPreferences();
+  const cloudCount = cloudEnumAssetCount(ws.mostRecentCloudEnumScan) ?? 0;
+
   return (
-    <>
-<Row className="row-cols-1 row-cols-md-2 g-3 mb-4">
-                  <Col>
-                    <Card className={`h-100 text-center af-tool-card ${isCloudEnumScanning || mostRecentCloudEnumScanStatus === "pending" || mostRecentCloudEnumScanStatus === "running" ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '280px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">
-                          <a href="https://github.com/initstring/cloud_enum" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                            Cloud Enum
-                          </a>
-                        </Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Multi-cloud OSINT tool for enumerating public resources in AWS, Azure, and Google Cloud through brute-force techniques.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          {(() => {
-                            let cloudCount = 0;
-                            if (mostRecentCloudEnumScan?.result) {
-                              try {
-                                const cloudAssets = JSON.parse(mostRecentCloudEnumScan.result);
-                                if (Array.isArray(cloudAssets)) {
-                                  cloudCount = cloudAssets.filter(asset => asset.platform && asset.target).length;
-                                }
-                              } catch {
-                                cloudCount = 0;
-                              }
-                            }
-                            return (
-                              <div className="af-metric-grid mb-3 card-metric">
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${cloudCount > 0 ? '' : 'is-zero'}`.trim()}>
-                                    {formatCount(cloudCount)}
-                                  </div>
-                                  <div className="af-metric-label card-metric-label">Cloud Assets Discovered</div>
-                                </div>
-                              </div>
-                            );
-                          })()}
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenCloudEnumHistoryModal}>History</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenCloudEnumConfigModal}>Config</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenCloudEnumResultsModal}>Results</Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-scan"
-                              onClick={startCloudEnumScan}
-                              disabled={isCloudEnumScanning || mostRecentCloudEnumScanStatus === "pending" || mostRecentCloudEnumScanStatus === "running"}
-                            >
-                              {isCloudEnumScanning || mostRecentCloudEnumScanStatus === "pending" || mostRecentCloudEnumScanStatus === "running" ? (
-                                <Spinner animation="border" size="sm" />
-                              ) : 'Scan'}
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                  <Col>
-                    <Card className={`h-100 text-center af-tool-card ${isKatanaCompanyScanning || mostRecentKatanaCompanyScanStatus === "pending" || mostRecentKatanaCompanyScanStatus === "running" ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '280px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">
-                          <a href="https://github.com/projectdiscovery/katana" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                            Katana
-                          </a>
-                        </Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Next-generation crawling and spidering framework designed for comprehensive web asset discovery and enumeration through intelligent crawling techniques.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(katanaCompanyCloudAssets?.length || 0) > 0 ? '' : 'is-zero'}`.trim()}>
-                                {formatCount(katanaCompanyCloudAssets ? katanaCompanyCloudAssets.length : 0)}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Cloud Assets Discovered</div>
-                            </div>
-                          </div>
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenKatanaCompanyHistoryModal}>History</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenKatanaCompanyConfigModal}>Config</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenKatanaCompanyResultsModal}>Results</Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-scan"
-                              onClick={startKatanaCompanyScan}
-                              disabled={isKatanaCompanyScanning || mostRecentKatanaCompanyScanStatus === "pending" || mostRecentKatanaCompanyScanStatus === "running"}
-                            >
-                              {isKatanaCompanyScanning || mostRecentKatanaCompanyScanStatus === "pending" || mostRecentKatanaCompanyScanStatus === "running" ? (
-                                <Spinner animation="border" size="sm" />
-                              ) : 'Scan'}
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-    </>
+    <CardGrid
+      sectionKey="company/cloud-assets-brute-force"
+      cards={[
+        {
+          cardKey: 'company/cloud-assets-brute-force/cloud-enum',
+          toolKey: 'cloud-enum',
+          turnedOff: isTurnedOff('cloud-enum'),
+          element: (
+            <ScanToolCard
+              cardKey="company/cloud-assets-brute-force/cloud-enum"
+              toolKey="cloud-enum"
+              metrics={[{ label: 'Cloud assets', value: cloudCount }]}
+              onStart={ws.startCloudEnumScan}
+              onResults={ws.handleOpenCloudEnumResultsModal}
+              onHistory={ws.handleOpenCloudEnumHistoryModal}
+              onConfigure={ws.handleOpenCloudEnumConfigModal}
+            />
+          ),
+        },
+        {
+          cardKey: 'company/cloud-assets-brute-force/katana-company',
+          toolKey: 'katana-company',
+          turnedOff: isTurnedOff('katana-company'),
+          element: (
+            <ScanToolCard
+              cardKey="company/cloud-assets-brute-force/katana-company"
+              toolKey="katana-company"
+              metrics={[{ label: 'Cloud assets', value: ws.katanaCompanyCloudAssets?.length ?? 0 }]}
+              onStart={ws.startKatanaCompanyScan}
+              onResults={ws.handleOpenKatanaCompanyResultsModal}
+              onHistory={ws.handleOpenKatanaCompanyHistoryModal}
+              onConfigure={ws.handleOpenKatanaCompanyConfigModal}
+            />
+          ),
+        },
+      ]}
+    />
   );
 }
 
 export function CompanyAttackSurfaceBody({ ws }) {
-  const {
-    activeTarget,
-    attackSurfaceASNsCount,
-    attackSurfaceCloudAssetsCount,
-    attackSurfaceFQDNsCount,
-    attackSurfaceIPAddressesCount,
-    attackSurfaceLiveWebServersCount,
-    attackSurfaceNetworkRangesCount,
-    handleConsolidateAttackSurface,
-    handleInvestigateFQDNs,
-    handleOpenAttackSurfaceVisualizationModal,
-    handleOpenExploreAttackSurfaceModal,
-    handleOpenManageAttackSurfaceModal,
-    isConsolidatingAttackSurface,
-    isInvestigatingFQDNs,
-  } = ws;
+  const steps = [
+    {
+      key: 'consolidate-attack-surface',
+      name: 'Consolidate',
+      state: ws.isConsolidatingAttackSurface ? 'current' : 'idle',
+      meta: 'Merge every discovered ASN, network range, IP, domain, cloud asset and web server.',
+      action: {
+        label: 'Consolidate',
+        tier: 'primary',
+        busy: Boolean(ws.isConsolidatingAttackSurface),
+        onClick: ws.handleConsolidateAttackSurface,
+      },
+    },
+    {
+      key: 'investigate-fqdns',
+      name: 'Investigate',
+      state: ws.isInvestigatingFQDNs ? 'current' : 'idle',
+      meta: 'Resolve discovered FQDNs and confirm live web servers.',
+      action: {
+        label: 'Probe',
+        busy: Boolean(ws.isInvestigatingFQDNs),
+        onClick: ws.handleInvestigateFQDNs,
+      },
+    },
+  ];
+
   return (
-    <>
-<Row className="mb-4">
-                  <Col>
-                    <Card className={`h-100 text-center af-tool-card ${isConsolidatingAttackSurface || isInvestigatingFQDNs ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">{activeTarget.scope_target}'s Full Attack Surface</Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Comprehensive attack surface management and analysis for your company's digital footprint across all discovered assets, domains, and cloud resources.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${attackSurfaceASNsCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(attackSurfaceASNsCount)}</div>
-                              <div className="af-metric-label card-metric-label">ASNs</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${attackSurfaceNetworkRangesCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(attackSurfaceNetworkRangesCount)}</div>
-                              <div className="af-metric-label card-metric-label">Network Ranges</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${attackSurfaceIPAddressesCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(attackSurfaceIPAddressesCount)}</div>
-                              <div className="af-metric-label card-metric-label">IP Addresses</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${attackSurfaceFQDNsCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(attackSurfaceFQDNsCount)}</div>
-                              <div className="af-metric-label card-metric-label">Domain Names</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${attackSurfaceCloudAssetsCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(attackSurfaceCloudAssetsCount)}</div>
-                              <div className="af-metric-label card-metric-label">Cloud Domains</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${attackSurfaceLiveWebServersCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(attackSurfaceLiveWebServersCount)}</div>
-                              <div className="af-metric-label card-metric-label">Live Web Servers</div>
-                            </div>
-                          </div>
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenManageAttackSurfaceModal}>Manage</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenExploreAttackSurfaceModal}>Explore</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenAttackSurfaceVisualizationModal}>Visualize</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleInvestigateFQDNs} disabled={isInvestigatingFQDNs}>
-                              {isInvestigatingFQDNs ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Investigate'}
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-scan" onClick={handleConsolidateAttackSurface} disabled={isConsolidatingAttackSurface}>
-                              {isConsolidatingAttackSurface ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Consolidate'}
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-    </>
+    <CardGrid
+      sectionKey="company/attack-surface"
+      cards={[
+        {
+          cardKey: 'company/attack-surface/pipeline',
+          element: (
+            <ToolCard
+              cardKey="company/attack-surface/pipeline"
+              kind="pipeline"
+              title="Full attack surface"
+              description="Consolidate every discovered asset across the company, probe live hosts and explore the attack surface."
+              metricsVariant="kpi"
+              metrics={[
+                { label: 'ASNs', value: ws.attackSurfaceASNsCount || 0 },
+                { label: 'Network ranges', value: ws.attackSurfaceNetworkRangesCount || 0 },
+                { label: 'IP addresses', value: ws.attackSurfaceIPAddressesCount || 0 },
+                { label: 'Domains', value: ws.attackSurfaceFQDNsCount || 0 },
+                { label: 'Cloud assets', value: ws.attackSurfaceCloudAssetsCount || 0 },
+                { label: 'Live web servers', value: ws.attackSurfaceLiveWebServersCount || 0 },
+              ]}
+              steps={steps}
+              actions={{
+                views: [
+                  { label: 'Explore', onClick: ws.handleOpenExploreAttackSurfaceModal },
+                  { label: 'Manage', onClick: ws.handleOpenManageAttackSurfaceModal },
+                  { label: 'Visualize', onClick: ws.handleOpenAttackSurfaceVisualizationModal },
+                ],
+              }}
+            />
+          ),
+        },
+      ]}
+    />
   );
 }
 
 export function CompanyNucleiBody({ ws }) {
-  const {
-    getNucleiEstimatedScanTime,
-    getNucleiImpactfulFindings,
-    getNucleiSelectedTargetsCount,
-    getNucleiSelectedTemplatesCount,
-    getNucleiTotalFindings,
-    handleOpenNucleiConfigModal,
-    handleOpenNucleiHistoryModal,
-    handleOpenNucleiResultsModal,
-    isNucleiScanDisabled,
-    isNucleiScanning,
-    setCompanyConfigTool,
-    startNucleiScan,
-  } = ws;
+  const { isTurnedOff } = useToolPreferences();
+  const selTargets = ws.getNucleiSelectedTargetsCount?.() ?? 0;
+  const selTemplates = ws.getNucleiSelectedTemplatesCount?.() ?? 0;
+  const estSeconds = selTargets > 0 && selTemplates > 0 ? selTargets * selTemplates * 0.5 : null;
+  const totalFindings = ws.getNucleiTotalFindings?.() ?? 0;
+  const severities = countNucleiSeverities(ws.mostRecentNucleiScan?.result);
+  const disabled = Boolean(ws.isNucleiScanDisabled?.());
+
   return (
-    <>
-<Row className="mb-4">
-                  <Col>
-                    <Card className={`h-100 text-center af-tool-card ${isNucleiScanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">
-                          <a href="https://github.com/projectdiscovery/nuclei" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                            Nuclei Scanning
-                          </a>
-                        </Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Comprehensive vulnerability scanning across your entire company attack surface using Nuclei templates to identify security issues and potential bug bounty targets.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          {(() => {
-                            const selTargets = getNucleiSelectedTargetsCount();
-                            const selTemplates = getNucleiSelectedTemplatesCount();
-                            const totalFindings = getNucleiTotalFindings();
-                            const impactful = getNucleiImpactfulFindings();
-                            return (
-                              <div className="af-metric-grid mb-3 card-metric">
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${selTargets > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(selTargets)}</div>
-                                  <div className="af-metric-label card-metric-label">Selected Targets</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${selTemplates > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(selTemplates)}</div>
-                                  <div className="af-metric-label card-metric-label">Selected Templates</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className="af-metric-val">{getNucleiEstimatedScanTime()}</div>
-                                  <div className="af-metric-label card-metric-label">Estimated Scan Time</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${totalFindings > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(totalFindings)}</div>
-                                  <div className="af-metric-label card-metric-label">Total Findings</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${impactful > 0 ? 'is-critical' : 'is-zero'}`.trim()}>{formatCount(impactful)}</div>
-                                  <div className="af-metric-label card-metric-label">Impactful Findings</div>
-                                </div>
-                              </div>
-                            );
-                          })()}
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenNucleiHistoryModal}>History</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={() => setCompanyConfigTool({ key: 'nuclei', name: 'Nuclei' })}>Settings</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenNucleiConfigModal}>Configure</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenNucleiResultsModal}>Results</Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-scan"
-                              disabled={isNucleiScanDisabled() || isNucleiScanning}
-                              onClick={startNucleiScan}
-                            >
-                              {isNucleiScanning ? <Spinner animation="border" size="sm" /> : 'Scan'}
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-    </>
+    <CardGrid
+      sectionKey="company/nuclei"
+      cards={[
+        {
+          cardKey: 'company/nuclei/nuclei',
+          toolKey: 'nuclei',
+          turnedOff: isTurnedOff('nuclei'),
+          element: (
+            <ScanToolCard
+              cardKey="company/nuclei/nuclei"
+              toolKey="nuclei"
+              span="full"
+              metrics={[
+                { label: 'Selected targets', value: selTargets },
+                { label: 'Selected templates', value: selTemplates },
+                { label: 'Est. scan time', value: formatEstimate(estSeconds) },
+                { label: 'Findings', value: totalFindings },
+              ]}
+              severity={severities}
+              disabledReason={
+                disabled
+                  ? {
+                      text: 'Pick targets and templates in Configure first.',
+                      link: { label: 'Configure', onClick: ws.handleOpenNucleiConfigModal },
+                      setup: false,
+                    }
+                  : null
+              }
+              onStart={ws.startNucleiScan}
+              onResults={ws.handleOpenNucleiResultsModal}
+              onHistory={ws.handleOpenNucleiHistoryModal}
+              onConfigure={ws.handleOpenNucleiConfigModal}
+              more={[
+                {
+                  group: 'manage',
+                  label: 'Tool settings',
+                  onClick: () =>
+                    ws.setCompanyConfigTool({
+                      key: 'nuclei',
+                      name: TOOL_NAMES.nuclei.name,
+                    }),
+                },
+              ]}
+            />
+          ),
+        },
+      ]}
+    />
   );
 }

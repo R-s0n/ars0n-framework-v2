@@ -830,7 +830,6 @@ function App() {
   const [mostRecentGoogleDorkingScan, setMostRecentGoogleDorkingScan] = useState(null);
   const [isGoogleDorkingScanning, setIsGoogleDorkingScanning] = useState(false);
   const [showGoogleDorkingResultsModal, setShowGoogleDorkingResultsModal] = useState(false);
-  const [showGoogleDorkingHistoryModal, setShowGoogleDorkingHistoryModal] = useState(false);
   const [showGoogleDorkingManualModal, setShowGoogleDorkingManualModal] = useState(false);
   const [googleDorkingDomains, setGoogleDorkingDomains] = useState([]);
   const [googleDorkingError, setGoogleDorkingError] = useState('');
@@ -1782,10 +1781,6 @@ function App() {
       setMostRecentInvestigateScanStatus,
       setMostRecentInvestigateScan
     );
-  };
-
-  const handleValidateRootDomains = () => {
-    console.log('Validate Root Domains clicked');
   };
 
   const handleAddWildcardTarget = async (domain) => {
@@ -3877,9 +3872,6 @@ function App() {
 
   const handleCloseGoogleDorkingResultsModal = () => setShowGoogleDorkingResultsModal(false);
   const handleOpenGoogleDorkingResultsModal = () => setShowGoogleDorkingResultsModal(true);
-  
-  const handleCloseGoogleDorkingHistoryModal = () => setShowGoogleDorkingHistoryModal(false);
-  const handleOpenGoogleDorkingHistoryModal = () => setShowGoogleDorkingHistoryModal(true);
 
   const handleCloseGoogleDorkingManualModal = () => setShowGoogleDorkingManualModal(false);
   const handleOpenGoogleDorkingManualModal = () => setShowGoogleDorkingManualModal(true);
@@ -8294,7 +8286,6 @@ function App() {
     handleOpenGitHubReconResultsModal,
     handleOpenGoSpiderResultsModal,
     handleOpenGoSpiderURLResultsModal,
-    handleOpenGoogleDorkingHistoryModal,
     handleOpenGoogleDorkingResultsModal,
     handleOpenHttpxResultsModal,
     handleOpenImportModal,
@@ -8360,7 +8351,6 @@ function App() {
     handleRunDetectFlows,
     handleSetThreatTestStatus,
     handleTrimNetworkRanges,
-    handleValidateRootDomains,
     hasCensysApiKey,
     hasGitHubApiKey,
     hasSecurityTrailsApiKey,
@@ -9236,15 +9226,6 @@ function App() {
             Close
           </Button>
         </Modal.Footer>
-      </Modal>
-
-      <Modal data-bs-theme="dark" show={showGoogleDorkingHistoryModal} onHide={handleCloseGoogleDorkingHistoryModal} size="lg">
-        <Modal.Header closeButton>
-          <Modal.Title className='text-danger'>Google Dorking History</Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          <p className="text-white">Google Dorking scan history will be displayed here once functionality is implemented.</p>
-        </Modal.Body>
       </Modal>
 
       <Suspense fallback={<div />}>
