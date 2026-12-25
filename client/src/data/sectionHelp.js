@@ -1,25 +1,8 @@
-import React, { useState } from 'react';
-import { Accordion, ListGroup } from 'react-bootstrap';
-import LearnMoreModal from '../modals/LearnMoreModal';
-import { lessons } from '../data/lessons';
+// Section step-help Q&A content (BUILD-SPEC 1.9).
+// Lazy-loaded by SectionHelp on first open.
 
-const HelpMeLearn = ({ section }) => {
-  const [showLearnMoreModal, setShowLearnMoreModal] = useState(false);
-  const [currentLesson, setCurrentLesson] = useState(null);
-
-  const handleLearnMoreClick = (lessonKey) => {
-    setCurrentLesson(lessons[lessonKey]);
-    setShowLearnMoreModal(true);
-  };
-
-  const handleCloseLearnMoreModal = () => {
-    setShowLearnMoreModal(false);
-    setCurrentLesson(null);
-  };
-
-  const sections = {
+export const SECTION_HELP = {
     urlManualCrawling: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What stage of the methodology are we at, and why do we start URL testing by crawling the app manually?",
@@ -53,7 +36,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     urlDiscovery: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What stage of the methodology are we at, and what are we trying to accomplish with URL and endpoint discovery?",
@@ -87,7 +69,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     urlTargetEndpoints: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What is this consolidated endpoint inventory, and why is it the center of the URL workflow?",
@@ -122,7 +103,6 @@ const HelpMeLearn = ({ section }) => {
     // Parameter enumeration and endpoint/header/cookie brute forcing are one card row now, so
     // their lessons are one accordion: the tools differ, the question they answer does not.
     urlHiddenAttackVectorFuzzingChunking: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What stage of the methodology are we at, and why do hidden parameters matter so much?",
@@ -160,7 +140,6 @@ const HelpMeLearn = ({ section }) => {
     // finding things nothing links to at all, one request per word, which is FFUF's job and now its
     // own section.
     urlHiddenAttackVectorFuzzingBruteForce: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "Why does fuzzing for hidden PATHS come before everything else, and what happens when it is skipped?",
@@ -221,7 +200,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     urlHttpRequestFlows: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What is a request flow, and why is a single request the wrong unit for most testing?",
@@ -280,7 +258,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     urlAuthentication: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "Why does it matter so much that the scans run as a logged-in user?",
@@ -312,7 +289,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     urlAuthorization: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "Why do I have to model the access rules before testing rather than just scanning?",
@@ -344,7 +320,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     urlConsolidateAttackVectors: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What exactly is an attack vector, and why is it the unit everything below tests?",
@@ -376,7 +351,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     'attackTools:xss': {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What am I actually looking for, and why is a reflected payload not yet a finding?",
@@ -408,7 +382,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     'attackTools:sqli': {
-      title: "Help Me Learn!",
       items: [
         {
           question: "Why does SQL injection still exist, and what is a finding actually worth?",
@@ -440,7 +413,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     'attackTools:cmdi': {
-      title: "Help Me Learn!",
       items: [
         {
           question: "Why are command injection and template injection grouped together?",
@@ -472,7 +444,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     'attackTools:redirect-ssrf': {
-      title: "Help Me Learn!",
       items: [
         {
           question: "Why are open redirect and SSRF in the same section when their severity is so different?",
@@ -504,7 +475,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     'attackTools:lfi': {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What is the difference between reading a file and including one?",
@@ -536,7 +506,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     'attackTools:cache': {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What makes cache poisoning possible, and how is deception different?",
@@ -568,7 +537,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     'attackTools:smuggling': {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What is a desync, and why is this the class to be most careful with?",
@@ -600,7 +568,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     'attackTools:access-bypass': {
-      title: "Help Me Learn!",
       items: [
         {
           question: "Why is a 403 bypass possible at all, and what makes one a real finding?",
@@ -632,7 +599,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     'attackTools:graphql': {
-      title: "Help Me Learn!",
       items: [
         {
           question: "Why does GraphQL need its own section when it is just one endpoint?",
@@ -664,7 +630,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     'attackTools:sensitive-leak': {
-      title: "Help Me Learn!",
       items: [
         {
           question: "How does sensitive data end up publicly readable in the first place?",
@@ -696,7 +661,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     'attackTools:exposed-git': {
-      title: "Help Me Learn!",
       items: [
         {
           question: "Why is an exposed repository so much worse than one exposed file?",
@@ -728,7 +692,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     'attackTools:misc': {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What connects file upload bypass, JWT analysis, and prototype pollution?",
@@ -760,7 +723,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     urlThreatModelResults: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "How do I work through these six categories without drowning?",
@@ -792,7 +754,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     amass: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What stage of the methodology are we at and what are we trying to accomplish?",
@@ -826,7 +787,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     subdomainScraping: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What stage of the methodology are we at and what complementary discovery do subdomain scraping tools provide?",
@@ -860,7 +820,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     consolidationRound1: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What stage of the methodology are we at and why is the first consolidation round critical?",
@@ -895,7 +854,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     bruteForce: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What stage of the methodology are we at and why is brute-force subdomain discovery essential?",
@@ -930,7 +888,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     consolidationRound2: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What stage of the methodology are we at and how does the second consolidation build upon previous discoveries?",
@@ -965,7 +922,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     javascriptDiscovery: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What stage of the methodology are we at and what unique discovery capabilities does JavaScript analysis provide?",
@@ -1000,7 +956,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     consolidationRound3: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What stage of the methodology are we at and why is the final consolidation round strategically important?",
@@ -1035,7 +990,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     decisionPoint: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What stage of the methodology are we at and what strategic decisions must be made at the Decision Point?",
@@ -1070,7 +1024,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
          companyNetworkRanges: {
-       title: "Help Me Learn!",
        items: [
          {
            question: "What stage of the methodology are we at and what are we trying to accomplish?",
@@ -1102,7 +1055,6 @@ const HelpMeLearn = ({ section }) => {
        ]
      },
          companyLiveWebServers: {
-       title: "Help Me Learn!",
        items: [
          {
            question: "Where are we in the bug bounty methodology and what's our objective?",
@@ -1134,7 +1086,6 @@ const HelpMeLearn = ({ section }) => {
        ]
      },
     companyRootDomainDiscovery: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "Where are we in the bug bounty methodology and what are we trying to discover?",
@@ -1166,7 +1117,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     companyRootDomainDiscoveryAPI: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What stage of the methodology are we at and what are we trying to accomplish?",
@@ -1200,7 +1150,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     companySubdomainEnumeration: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What stage of the methodology are we at and what are we trying to accomplish?",
@@ -1233,7 +1182,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     companyBruteForceCrawl: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What stage of the methodology are we at and what are we trying to accomplish?",
@@ -1267,7 +1215,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     companyConsolidateRootDomains: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What stage of the methodology are we at and what are we trying to accomplish?",
@@ -1301,7 +1248,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     companyDecisionPoint: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What stage of the methodology are we at and what is the strategic importance of the Full Attack Surface Decision Point?",
@@ -1335,7 +1281,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     companyNucleiScanning: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What stage of the methodology are we at and what are we trying to accomplish with company-wide vulnerability scanning?",
@@ -1369,7 +1314,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     wildcardNucleiScanning: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What stage of the methodology are we at and what are we trying to accomplish with wildcard vulnerability scanning?",
@@ -1393,7 +1337,6 @@ const HelpMeLearn = ({ section }) => {
       ]
     },
     threatModeling: {
-      title: "Help Me Learn!",
       items: [
         {
           question: "What is STRIDE threat modeling and how does it enhance bug bounty hunting?",
@@ -1451,54 +1394,6 @@ const HelpMeLearn = ({ section }) => {
         }
       ]
     }
-  };
-
-  const currentSection = sections[section];
-
-  if (!currentSection) return null;
-
-  return (
-    <>
-      <Accordion data-bs-theme="dark" className="mb-3">
-        <Accordion.Item eventKey="0">
-          <Accordion.Header className="fs-5">{currentSection.title}</Accordion.Header>
-          <Accordion.Body className="bg-dark">
-            <ListGroup as="ul" variant="flush">
-              {currentSection.items.map((item, index) => (
-                <ListGroup.Item key={index} as="li" className="bg-dark text-danger">
-                  <span className="fs-5">
-                    {item.question}
-                    {item.lessonKey && lessons[item.lessonKey] && (
-                      <span 
-                        className="text-white ms-2"
-                        style={{ cursor: 'pointer' }}
-                        onClick={() => handleLearnMoreClick(item.lessonKey)}
-                      >
-                        [Learn More]
-                      </span>
-                    )}
-                  </span>
-                  <ListGroup as="ul" variant="flush" className="mt-2">
-                    {item.answers.map((answer, answerIndex) => (
-                      <ListGroup.Item key={answerIndex} as="li" className="bg-dark text-white fst-italic fs-6">
-                        {answer}
-                      </ListGroup.Item>
-                    ))}
-                  </ListGroup>
-                </ListGroup.Item>
-              ))}
-            </ListGroup>
-          </Accordion.Body>
-        </Accordion.Item>
-      </Accordion>
-
-      <LearnMoreModal
-        show={showLearnMoreModal}
-        handleClose={handleCloseLearnMoreModal}
-        lesson={currentLesson}
-      />
-    </>
-  );
 };
 
-export default HelpMeLearn; 
+export default SECTION_HELP;

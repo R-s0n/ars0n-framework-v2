@@ -9,6 +9,7 @@ import {
 import { TARGET_TYPES } from '../data/targetTypes';
 import { ADD_TARGET_METHODS } from '../data/addTargetMethods';
 import { STATUS_WORDS, SCAN_STATUS, normalizeScanStatus } from '../utils/formatters';
+import { WORKFLOWS } from '../workspace/sections';
 
 const DASH_RE = /[\u2014\u2013]/;
 const ALLOWED_REQ_KEYS = new Set(REQUIREMENT_KEYS);
@@ -136,6 +137,61 @@ function checkStatusWords(words, statusMap, sampleRawWords) {
   return findings;
 }
 
+const TOOL_COUNT_RE = /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+tools?\b/i;
+
+function escapeRegex(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function checkSectionCopy(workflowsMap, toolNamesMap) {
+  const findings = [];
+  const toolDisplayNames = [...new Set(
+    Object.values(toolNamesMap || {})
+      .map((t) => t?.name)
+      .filter((n) => typeof n === 'string' && n.trim().length > 0)
+  )];
+
+  for (const [wfKey, wf] of Object.entries(workflowsMap || {})) {
+    const groupIds = new Set((wf.groups || []).map((g) => g.id));
+    const sectionIds = new Set((wf.sections || []).map((s) => s.id));
+
+    for (const s of wf.sections || []) {
+      if (typeof s.title !== 'string' || s.title.length === 0 || s.title.length > 36) {
+        findings.push(`section-copy:${wfKey}/${s.id}: title length invalid (${s.title?.length ?? 0})`);
+      }
+      if (typeof s.title === 'string' && DASH_RE.test(s.title)) {
+        findings.push(`section-copy:${wfKey}/${s.id}: title contains em/en dash`);
+      }
+      const summary = String(s.summary || '');
+      if (DASH_RE.test(summary)) {
+        findings.push(`section-copy:${wfKey}/${s.id}: summary contains em/en dash`);
+      }
+      if (TOOL_COUNT_RE.test(summary)) {
+        findings.push(`section-copy:${wfKey}/${s.id}: summary states a hand-written tool count`);
+      }
+      for (const name of toolDisplayNames) {
+        const re = new RegExp(`(^|[^a-z0-9])${escapeRegex(name)}([^a-z0-9]|$)`, 'i');
+        if (re.test(summary)) {
+          findings.push(`section-copy:${wfKey}/${s.id}: summary names tool "${name}"`);
+        }
+      }
+      if ((wf.groups || []).length > 0) {
+        if (!groupIds.has(s.group)) {
+          findings.push(`section-copy:${wfKey}/${s.id}: unknown group "${s.group}"`);
+        }
+      } else if (s.group !== null && s.group !== undefined) {
+        findings.push(`section-copy:${wfKey}/${s.id}: unexpected group "${s.group}"`);
+      }
+      for (const inp of s.inputs || []) {
+        if (!sectionIds.has(inp)) {
+          findings.push(`section-copy:${wfKey}/${s.id}: input "${inp}" not in workflow`);
+        }
+      }
+    }
+  }
+  return findings;
+}
+
 describe('UI contract test (BUILD-SPEC 5.10.9)', () => {
   test('tool-name: every tool record meets length, punctuation, and uniqueness rules', () => {
     expect(checkToolNames(TOOLS)).toEqual([]);
@@ -182,6 +238,10 @@ describe('UI contract test (BUILD-SPEC 5.10.9)', () => {
     expect(checkRequirements(TOOL_NAMES)).toEqual([]);
   });
 
+  test('section-copy: every section title, summary, group, and input obeys contribution rules', () => {
+    expect(checkSectionCopy(WORKFLOWS, TOOL_NAMES)).toEqual([]);
+  });
+
   test('self-test: every rule catches known violations', () => {
     const badNames = checkToolNames({
       a: { id: 'a', name: 'A tool name that exceeds twenty-eight chars!', oneLine: 'Ok.', upstream: null },
@@ -205,5 +265,24 @@ describe('UI contract test (BUILD-SPEC 5.10.9)', () => {
 
     const badStatus = checkStatusWords(['Not run'], { not_run: {} }, []);
     expect(badStatus).toHaveLength(2);
+
+    const badSections = checkSectionCopy(
+      {
+        demo: {
+          groups: [{ id: 'g1', label: 'Group 1' }],
+          sections: [
+            {
+              id: 's1',
+              title: 'A section title that is clearly longer than thirty-six characters',
+              group: 'missing-group',
+              summary: 'Run Subfinder and 4 tools here.',
+              inputs: ['nonexistent'],
+            },
+          ],
+        },
+      },
+      TOOL_NAMES
+    );
+    expect(badSections).toHaveLength(5);
   });
 });

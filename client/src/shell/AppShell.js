@@ -2,24 +2,24 @@ import React, { lazy, Suspense } from 'react';
 import { ErrorBanner, LoadingState } from '../components/ui';
 import { workflowForTargetType } from '../data/targetTypes';
 import { useWorkspace } from '../workspace/WorkspaceContext';
+import { getWorkflow } from '../workspace/sections';
 import EmptyWorkspace from '../workspace/EmptyWorkspace';
 import AddTargetMethodChooser from '../workspace/AddTargetMethodChooser';
 import Toolbar from './Toolbar';
 import TargetBar from './TargetBar';
+import WorkflowRail from './WorkflowRail';
 import ActivityDrawer from './ActivityDrawer';
 
 const AutoScanConfigModal = lazy(() => import('../modals/autoScanConfigModal'));
 
 /**
  * Top-level workspace frame (BUILD-SPEC 1.4).
- * Renders skip link, 60px Toolbar, 56px TargetBar, work area, and pane.
- * Interim prop `legacyWorkflow` renders the existing workflow scroll until Area 1c extracts sections.
+ * Renders skip link, 60px Toolbar, 56px TargetBar, sticky WorkflowRail, and single-section pane.
  */
 export default function AppShell({
   route,
   navigate,
   lastWorkspaceHash,
-  legacyWorkflow = null,
   children = null,
   activitySlot = null,
   drawerSlot = null,
@@ -32,7 +32,6 @@ export default function AppShell({
     activeTarget,
     autoScan,
     isWildfireRunning,
-    isSlowburnRunning,
     fetchScopeTargets,
     handleOpen,
     handleActiveModalOpen,
@@ -47,29 +46,33 @@ export default function AppShell({
   } = ws;
 
   const hasTargets = Array.isArray(scopeTargets) && scopeTargets.length > 0;
-  const brandHref = activeTarget
-    ? `#/${workflowForTargetType(activeTarget.type)}/overview`
-    : '#/';
+  const activeWorkflowKey = activeTarget ? workflowForTargetType(activeTarget.type) : null;
+  const activeWorkflowDef = activeWorkflowKey ? getWorkflow(activeWorkflowKey) : null;
+  const brandHref = activeWorkflowKey ? `#/${activeWorkflowKey}/overview` : '#/';
   const workspaceHref = lastWorkspaceHash?.current || brandHref;
 
   const isEmpty = targetsLoaded && !targetsLoadError && !hasTargets;
-  const workDataView = isEmpty
+  const isError = targetsLoaded && targetsLoadError;
+  const isLoading = !targetsLoaded;
+  const showRail = !isLoading && !isError && !isEmpty && route?.view !== 'targets' && Boolean(activeWorkflowDef);
+
+  const workDataView = isEmpty || isLoading || isError
     ? 'empty'
     : route?.view === 'targets'
       ? 'targets'
       : 'workspace';
 
   let paneContent = null;
-  if (!targetsLoaded) {
+  if (isLoading) {
     paneContent = <LoadingState message="Loading scope targets…" />;
-  } else if (targetsLoadError) {
+  } else if (isError) {
     paneContent = (
       <ErrorBanner
         message="Couldn't load scope targets."
         onRetry={fetchScopeTargets}
       />
     );
-  } else if (!hasTargets) {
+  } else if (isEmpty) {
     paneContent = (
       <EmptyWorkspace
         onAddTarget={handleOpen}
@@ -77,7 +80,7 @@ export default function AppShell({
       />
     );
   } else {
-    paneContent = legacyWorkflow ?? children;
+    paneContent = children;
   }
 
   return (
@@ -111,7 +114,18 @@ export default function AppShell({
         showAutoScanHistoryAndConfigure
       />
 
-      <div className="af-work af-work--single" data-view={workDataView}>
+      <div
+        className={`af-work${showRail ? '' : ' af-work--single'}`}
+        data-view={workDataView}
+      >
+        {showRail && (
+          <WorkflowRail
+            workflow={activeWorkflowDef}
+            sectionId={route?.sectionId || 'overview'}
+            ws={ws}
+            onNavigate={navigate}
+          />
+        )}
         <main id="af-main" className="af-pane" tabIndex={-1}>
           {paneContent}
         </main>
