@@ -14,6 +14,7 @@ import ActivityDrawer from './ActivityDrawer';
 import { serializeHashRoute } from './useHashRoute';
 
 const KnowledgeBasePage = lazy(() => import('../workspace/KnowledgeBasePage'));
+const ToolsPage = lazy(() => import('../workspace/ToolsPage'));
 const AutoScanConfigModal = lazy(() => import('../modals/autoScanConfigModal'));
 
 /**
@@ -27,6 +28,8 @@ export default function AppShell({
   children = null,
   activitySlot = null,
   drawerSlot = null,
+  toolsInitialUrls = '',
+  onToolsInitialUrlsUsed,
 }) {
   const ws = useWorkspace();
   const {
@@ -58,9 +61,10 @@ export default function AppShell({
   const isLoading = !targetsLoaded;
   const isGlobalScans = route?.view === 'global-scans';
   const isKnowledgeBase = route?.view === 'knowledge-base';
-  const showRail = !isLoading && !isError && !isEmpty && !isGlobalScans && !isKnowledgeBase && route?.view !== 'targets' && Boolean(activeWorkflowDef);
+  const isTools = route?.view === 'tools';
+  const showRail = !isLoading && !isError && !isEmpty && !isGlobalScans && !isKnowledgeBase && !isTools && route?.view !== 'targets' && Boolean(activeWorkflowDef);
 
-  const workDataView = isGlobalScans || isKnowledgeBase
+  const workDataView = isGlobalScans || isKnowledgeBase || isTools
     ? route.view
     : isEmpty || isLoading || isError
       ? 'empty'
@@ -77,6 +81,12 @@ export default function AppShell({
           articlePath={route.sectionId}
           onOpenArticle={(path) => navigate?.(serializeHashRoute({ view: 'knowledge-base', sectionId: path }))}
         />
+      </Suspense>
+    );
+  } else if (isTools) {
+    paneContent = (
+      <Suspense fallback={<LoadingState message="Loading tools…" />}>
+        <ToolsPage initialUrls={toolsInitialUrls} onInitialUrlsUsed={onToolsInitialUrlsUsed} />
       </Suspense>
     );
   } else if (isLoading) {

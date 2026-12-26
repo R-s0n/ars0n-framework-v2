@@ -182,7 +182,6 @@ const AssetfinderResultsModal = lazyNamed(() => import('./modals/assetfinderModa
 const SubfinderResultsModal = lazyNamed(() => import('./modals/subfinderModals.js'), 'SubfinderResultsModal');
 const ShuffleDNSResultsModal = lazyNamed(() => import('./modals/shuffleDNSModals.js'), 'ShuffleDNSResultsModal');
 const SettingsModal = lazy(() => import('./modals/SettingsModal.js'));
-const ToolsModal = lazy(() => import('./modals/ToolsModal.js'));
 const NotesModal = lazy(() => import('./modals/NotesModal.js'));
 const AccountSecurityModal = lazy(() => import('./modals/AccountSecurityModal.js'));
 const TeamAdminModal = lazy(() => import('./modals/TeamAdminModal.js'));
@@ -728,13 +727,8 @@ function App() {
   const [showAccountSecurityModal, setShowAccountSecurityModal] = useState(false);
   const [showTeamAdminModal, setShowTeamAdminModal] = useState(false);
   const [accessModalTarget, setAccessModalTarget] = useState(null);
-  const showToolsModal = route.view === 'tools';
-  const setShowToolsModal = useCallback((open) => {
-    if (open) navigate('#/tools');
-    else replace(lastWorkspaceHash.current || '#/');
-  }, [navigate, replace, lastWorkspaceHash]);
-  const [toolsModalInitialUrls, setToolsModalInitialUrls] = useState('');
-  const [toolsModalInitialTab, setToolsModalInitialTab] = useState('url-populator');
+  const [toolsInitialUrls, setToolsInitialUrls] = useState('');
+  const clearToolsInitialUrls = useCallback(() => setToolsInitialUrls(''), []);
   const [, setAutoScanTargetId] = useState(null);
   const [, setAutoScanSessionId] = useState(null);
   const startAutoScanRef = useRef(null);
@@ -1295,12 +1289,6 @@ function App() {
     }));
   };
   
-  const handleCloseToolsModal = () => {
-    setShowToolsModal(false);
-    setToolsModalInitialUrls('');
-    setToolsModalInitialTab('url-populator');
-  };
-
   const handleCloseSettingsModal = () => {
     setShowSettingsModal(false);
     const checkApiKeys = async () => {
@@ -4446,13 +4434,15 @@ function App() {
     setShowSettingsModal(true);
   };
 
-  const handleOpenToolsModal = () => {
+  const handleOpenTools = () => {
     navigate('#/tools');
   };
 
-  const handleOpenToolsModalWithUrls = (urls) => {
-    setToolsModalInitialUrls(Array.isArray(urls) ? urls.join('\n') : urls);
-    setToolsModalInitialTab('url-populator');
+  // Sent from a results window, which has to close: Tools is the page behind it.
+  const handleOpenToolsWithUrls = (urls) => {
+    setToolsInitialUrls(Array.isArray(urls) ? urls.join('\n') : urls);
+    handleCloseHttpxResultsModal();
+    handleCloseLiveWebServersResultsModal();
     navigate('#/tools');
   };
 
@@ -8894,15 +8884,8 @@ function App() {
         }}
         onOpenTools={() => {
           handleCloseSettingsModal();
-          handleOpenToolsModal();
+          handleOpenTools();
         }}
-      /></Suspense>)}
-
-      {showToolsModal && (<Suspense fallback={null}><ToolsModal
-        show={showToolsModal}
-        handleClose={handleCloseToolsModal}
-        initialTab={toolsModalInitialTab}
-        initialUrls={toolsModalInitialUrls}
       /></Suspense>)}
 
       <Suspense fallback={<div />}>
@@ -9003,7 +8986,7 @@ function App() {
         showHttpxResultsModal={showHttpxResultsModal}
         handleCloseHttpxResultsModal={handleCloseHttpxResultsModal}
         httpxResults={mostRecentHttpxScan}
-        onPopulateBurp={handleOpenToolsModalWithUrls}
+        onPopulateBurp={handleOpenToolsWithUrls}
       /></Suspense>)}
 
       {showGauResultsModal && (<Suspense fallback={null}><GauResultsModal
@@ -9145,6 +9128,8 @@ function App() {
         route={route}
         navigate={navigate}
         lastWorkspaceHash={lastWorkspaceHash}
+        toolsInitialUrls={toolsInitialUrls}
+        onToolsInitialUrlsUsed={clearToolsInitialUrls}
       >
         {activeTarget?.type === 'Company' && <CompanyWorkflow />}
         {activeTarget?.type === 'Wildcard' && <WildcardWorkflow />}
@@ -9160,7 +9145,7 @@ function App() {
           error={metaDataQuery.isLoadingError ? metaDataQuery.error : null}
           setTargetURLs={setMetaDataTargetURLs}
           fetchScopeTargets={fetchScopeTargets}
-          onPopulateBurp={handleOpenToolsModalWithUrls}
+          onPopulateBurp={handleOpenToolsWithUrls}
         />
       </Suspense>
       <Suspense fallback={<div />}>
@@ -9321,7 +9306,7 @@ function App() {
         activeTarget={activeTarget}
         consolidatedNetworkRanges={consolidatedNetworkRanges}
         mostRecentIPPortScan={mostRecentIPPortScan}
-        onPopulateBurp={handleOpenToolsModalWithUrls}
+        onPopulateBurp={handleOpenToolsWithUrls}
       /></Suspense>)}
       {showAmassEnumConfigModal && (<Suspense fallback={null}><AmassEnumConfigModal
         show={showAmassEnumConfigModal}
