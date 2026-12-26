@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
-  Button, Form, InputGroup, Spinner, Badge, OverlayTrigger, Tooltip, Modal,
+  Button, Form, InputGroup, Spinner, Badge, OverlayTrigger, Tooltip,
 } from 'react-bootstrap';
+import { confirmDialog as openConfirmDialog } from './ui';
 import QueryLanguageHelp from './QueryLanguageHelp';
 
 // Single Request: a repeater over the requests the manual crawl already recorded.
@@ -870,27 +871,12 @@ export const SingleRequestPane = ({
   // shown next to REQUEST and again in the versions column, which cannot version it.
   const [handoverNote, setHandoverNote] = useState('');
 
-  // Confirmations render as a small modal stacked on top of this pane, never as a window.confirm. A
-  // browser dialog freezes the whole page (and, in the extension, every subsequent command), cannot
-  // be styled, and would sit outside the fullscreen modal. askConfirm returns a promise the modal's
-  // buttons resolve, so every call site stays a one-line await and the big modal never closes.
-  const [confirmDialog, setConfirmDialog] = useState(null);
-  const confirmResolveRef = useRef(null);
-  const askConfirm = useCallback((opts) => new Promise((resolve) => {
-    confirmResolveRef.current = resolve;
-    setConfirmDialog({
-      title: (opts && opts.title) || 'Are you sure?',
-      body: (opts && opts.body) || '',
-      confirmLabel: (opts && opts.confirmLabel) || 'Confirm',
-      variant: (opts && opts.variant) || 'danger',
-    });
+  const askConfirm = useCallback((opts) => openConfirmDialog({
+    title: (opts && opts.title) || 'Are you sure?',
+    body: (opts && opts.body) || '',
+    confirmLabel: (opts && opts.confirmLabel) || 'Confirm',
+    variant: (opts && opts.variant) || 'danger',
   }), []);
-  const resolveConfirm = useCallback((result) => {
-    setConfirmDialog(null);
-    const resolve = confirmResolveRef.current;
-    confirmResolveRef.current = null;
-    if (resolve) resolve(result);
-  }, []);
 
   // Versions column. versionCaptureId is the capture the column currently describes, and it is also
   // the gate on the whole feature: with nothing loaded there is no root to hang a tree off, so a
@@ -2739,7 +2725,7 @@ export const SingleRequestPane = ({
                 data-bs-theme="dark"
               />
               {query !== '' && (
-                <Button variant="outline-secondary" onClick={() => setQuery('')} title="Clear the query">
+                <Button variant="secondary" onClick={() => setQuery('')} title="Clear the query">
                   <i className="bi bi-x" />
                 </Button>
               )}
@@ -3041,7 +3027,7 @@ export const SingleRequestPane = ({
               >
                 <span>
                   <Button
-                    variant="outline-secondary"
+                    variant="secondary"
                     size="sm"
                     onClick={formatRequestBody}
                     disabled={!hasRequestBody}
@@ -3089,6 +3075,9 @@ export const SingleRequestPane = ({
                 {formatNote}
               </div>
             )}
+            <div className="af-a6-d14-hint px-2 pb-2">
+              Captured headers stay visible here because this is your own request to edit. Masking applies to History, What runs and copied commands.
+            </div>
           </div>
 
           <div className="d-flex flex-column border border-secondary rounded"
@@ -3135,7 +3124,7 @@ export const SingleRequestPane = ({
                     overlay={<Tooltip>Indented copy of the JSON body. The headers are untouched.</Tooltip>}
                   >
                     <Button
-                      variant={responseFormat === 'pretty' ? 'secondary' : 'outline-secondary'}
+                      variant={responseFormat === 'pretty' ? 'secondary' : 'dark'}
                       size="sm"
                       className="py-0"
                       style={{ fontSize: '0.75rem' }}
@@ -3149,7 +3138,7 @@ export const SingleRequestPane = ({
                     overlay={<Tooltip>The response exactly as it arrived, byte for byte.</Tooltip>}
                   >
                     <Button
-                      variant={responseFormat === 'raw' ? 'secondary' : 'outline-secondary'}
+                      variant={responseFormat === 'raw' ? 'secondary' : 'dark'}
                       size="sm"
                       className="py-0"
                       style={{ fontSize: '0.75rem' }}
@@ -3334,38 +3323,6 @@ export const SingleRequestPane = ({
           )}
         </div>
       </div>
-
-      {/* Stacked on top of the pane and its fullscreen modal, never a window.confirm. Renders through
-          a portal, so it sits above everything and closing it leaves the repeater exactly as it was. */}
-      <Modal
-        show={!!confirmDialog}
-        onHide={() => resolveConfirm(false)}
-        size="sm"
-        centered
-        data-bs-theme="dark"
-        backdrop="static"
-      >
-        <Modal.Header closeButton>
-          <Modal.Title className="text-danger" style={{ fontSize: '1rem' }}>
-            {confirmDialog?.title}
-          </Modal.Title>
-        </Modal.Header>
-        <Modal.Body className="text-white" style={{ fontSize: '0.85rem', whiteSpace: 'pre-wrap' }}>
-          {confirmDialog?.body}
-        </Modal.Body>
-        <Modal.Footer>
-          <Button variant="outline-secondary" size="sm" onClick={() => resolveConfirm(false)}>
-            Cancel
-          </Button>
-          <Button
-            variant={confirmDialog?.variant || 'danger'}
-            size="sm"
-            onClick={() => resolveConfirm(true)}
-          >
-            {confirmDialog?.confirmLabel}
-          </Button>
-        </Modal.Footer>
-      </Modal>
     </div>
   );
 };

@@ -1,5 +1,15 @@
-import { useState, useEffect } from 'react';
-import { Modal, Button, Form, ListGroup, Badge, Spinner, Alert, Accordion, Card } from 'react-bootstrap';
+import { useState, useEffect, useMemo } from 'react';
+import { Form } from 'react-bootstrap';
+import {
+  AppModal,
+  Button,
+  Callout,
+  InlineConfirm,
+  LoadingState,
+  MasterDetail,
+  PanelHead,
+} from '../components/ui';
+import { formatTimestamp } from '../utils/formatters';
 
 const MECHANISMS = [
   {
@@ -571,432 +581,275 @@ export const MechanismsModal = ({
     return 'Unknown';
   };
 
+  const mechanismGroups = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    const builtIn = MECHANISMS.map((category, catIndex) => {
+      const items = category.mechanisms
+        .filter((m) => !q || m.toLowerCase().includes(q))
+        .map((m) => ({ name: m, category: category.category }));
+      return { id: String(catIndex), label: category.category, items };
+    }).filter((g) => g.items.length > 0);
+
+    const allBuiltIn = new Set(MECHANISMS.flatMap((cat) => cat.mechanisms));
+    const customNames = Object.keys(examples)
+      .filter((m) => !allBuiltIn.has(m))
+      .sort()
+      .filter((m) => !q || m.toLowerCase().includes(q));
+    if (customNames.length > 0) {
+      builtIn.push({
+        id: 'custom',
+        label: 'Custom mechanisms',
+        items: customNames.map((m) => ({ name: m, category: 'Custom mechanisms' })),
+      });
+    }
+    return builtIn;
+  }, [searchTerm, examples]);
+
   return (
     <>
-    <Modal 
-      show={show} 
-      onHide={handleClose} 
-      fullscreen
-      data-bs-theme="dark"
-    >
-      <Modal.Header closeButton className="bg-dark border-danger">
-        <Modal.Title className="text-danger">
-          Mechanisms
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="p-0">
-        <div className="d-flex h-100" style={{ height: 'calc(100vh - 120px)' }}>
-          <div 
-            className="border-end border-danger" 
-            style={{ 
-              width: '400px', 
-              minWidth: '400px',
-              maxWidth: '400px',
-              flexShrink: 0,
-              overflowY: 'auto', 
-              backgroundColor: '#1a1a1a' 
-            }}
-          >
-            <div className="p-3 bg-dark border-bottom border-danger d-flex justify-content-between align-items-center">
-              <h6 className="text-danger mb-0">Mechanisms by Category</h6>
-              <Button 
-                variant="outline-danger" 
-                size="sm"
-                onClick={() => setShowAddMechanism(true)}
-              >
-                Add Custom
+      <AppModal
+        show={show}
+        onHide={handleClose}
+        size="full"
+        surface="workspace"
+        bodyFlush
+        title="Mechanisms"
+        lead={activeTarget?.scope_target || 'Catalog application operations and attack vectors'}
+      >
+        <MasterDetail
+          groups={mechanismGroups}
+          itemKey={(item) => item.name}
+          selectedKey={selectedMechanism}
+          onSelect={(item) => setSelectedMechanism(item.name)}
+          listHead={{
+            title: 'Mechanisms by category',
+            action: (
+              <Button tier="primary" size="sm" onClick={() => setShowAddMechanism(true)}>
+                New mechanism
               </Button>
-            </div>
-            <div className="p-3 border-bottom border-secondary">
-              <Form.Control
-                type="text"
-                placeholder="Search mechanisms..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                data-bs-theme="dark"
-                size="sm"
-              />
-            </div>
-            {MECHANISMS.map((category, catIndex) => {
-              const filteredMechanisms = category.mechanisms.filter(m => 
-                m.toLowerCase().includes(searchTerm.toLowerCase())
-              );
-              if (filteredMechanisms.length === 0) return null;
-              return (
-              <div key={catIndex} className="border-bottom border-secondary">
-                <div className="p-2 bg-dark">
-                  <strong className="text-danger small">{category.category}</strong>
-                </div>
-                <ListGroup variant="flush">
-                  {filteredMechanisms.map((mechanism, mIndex) => {
-                    const hasExamples = examples[mechanism] && examples[mechanism].length > 0;
-                    const isSelected = selectedMechanism === mechanism;
-                    return (
-                      <ListGroup.Item
-                        key={mIndex}
-                        action
-                        active={isSelected}
-                        onClick={() => setSelectedMechanism(mechanism)}
-                        className={`bg-dark text-white ${isSelected ? 'border-start border-3 border-danger' : ''}`}
-                        style={{ 
-                          cursor: 'pointer',
-                          backgroundColor: isSelected ? '#2a1a1a' : undefined,
-                          border: 'none',
-                          borderBottom: '1px solid #333'
-                        }}
-                      >
-                        <div className="d-flex justify-content-between align-items-start" style={{ gap: '8px' }}>
-                          <span className="small" style={{ flex: '1 1 auto', minWidth: 0, wordWrap: 'break-word' }}>{mechanism}</span>
-                          {hasExamples && (
-                            <Badge bg="success" className="flex-shrink-0" style={{ minWidth: '24px', textAlign: 'center' }}>
-                              {examples[mechanism].length}
-                            </Badge>
-                          )}
-                        </div>
-                      </ListGroup.Item>
-                    );
-                  })}
-                </ListGroup>
+            ),
+          }}
+          filter={{
+            value: searchTerm,
+            onChange: setSearchTerm,
+            placeholder: 'Search mechanisms...',
+          }}
+          renderItem={(item) => {
+            const count = examples[item.name]?.length || 0;
+            return (
+              <div className="af-a5-split-head" style={{ alignItems: 'flex-start' }}>
+                <span style={{ fontSize: 'var(--font-size-13)' }}>{item.name}</span>
+                {count > 0 && <span className="af-a5-tag is-success">{count}</span>}
               </div>
-              );
-            })}
-            {(() => {
-              const allMechanismNames = MECHANISMS.flatMap(cat => cat.mechanisms);
-              const customMechanisms = Object.keys(examples).filter(m => !allMechanismNames.includes(m)).sort();
-              const filteredCustomMechanisms = customMechanisms.filter(m => 
-                m.toLowerCase().includes(searchTerm.toLowerCase())
-              );
-              if (filteredCustomMechanisms.length > 0) {
-                return (
-                  <div className="border-bottom border-secondary">
-                    <div className="p-2 bg-dark">
-                      <strong className="text-danger small">Custom Mechanisms</strong>
-                    </div>
-                    <ListGroup variant="flush">
-                      {filteredCustomMechanisms.map((mechanism, mIndex) => {
-                        const hasExamples = examples[mechanism] && examples[mechanism].length > 0;
-                        const isSelected = selectedMechanism === mechanism;
-                        return (
-                          <ListGroup.Item
-                            key={mIndex}
-                            action
-                            active={isSelected}
-                            onClick={() => setSelectedMechanism(mechanism)}
-                            className={`bg-dark text-white ${isSelected ? 'border-start border-3 border-danger' : ''}`}
-                            style={{ 
-                              cursor: 'pointer',
-                              backgroundColor: isSelected ? '#2a1a1a' : undefined,
-                              border: 'none',
-                              borderBottom: '1px solid #333'
-                            }}
-                          >
-                            <div className="d-flex justify-content-between align-items-start" style={{ gap: '8px' }}>
-                              <span className="small" style={{ flex: '1 1 auto', minWidth: 0, wordWrap: 'break-word' }}>{mechanism}</span>
-                              {hasExamples && (
-                                <Badge bg="success" className="flex-shrink-0" style={{ minWidth: '24px', textAlign: 'center' }}>
-                                  {examples[mechanism].length}
-                                </Badge>
-                              )}
-                            </div>
-                          </ListGroup.Item>
-                        );
-                      })}
-                    </ListGroup>
-                  </div>
-                );
-              }
-              return null;
-            })()}
-          </div>
+            );
+          }}
+          detail={
+            <div className="af-a6-scroll">
+              {loading ? (
+                <LoadingState label="Loading mechanism examples..." />
+              ) : selectedMechanism ? (
+                <div className="af-a5-stack">
+                  {error && <Callout tone="danger" compact>{error}</Callout>}
 
-          <div className="flex-fill p-4" style={{ overflowY: 'auto' }}>
-            {loading ? (
-              <div className="text-center py-5">
-                <Spinner animation="border" variant="danger">
-                  <span className="visually-hidden">Loading...</span>
-                </Spinner>
-              </div>
-            ) : selectedMechanism ? (
-              <>
-                {error && (
-                  <Alert variant="danger" dismissible onClose={() => setError(null)}>
-                    {error}
-                  </Alert>
-                )}
+                  <PanelHead
+                    title={selectedMechanism}
+                    lead={getMechanismCategory(selectedMechanism)}
+                  />
 
-                <div className="mb-4">
-                  <h5 className="text-danger mb-2">{selectedMechanism}</h5>
-                  <Badge bg="secondary" className="mb-3">
-                    {getMechanismCategory(selectedMechanism)}
-                  </Badge>
-                </div>
+                  <InlineConfirm
+                    open={showDeleteConfirm}
+                    tone="danger"
+                    title="Delete this example?"
+                    body="This action cannot be undone."
+                    confirmLabel="Delete example"
+                    pending={saving}
+                    pendingLabel="Deleting..."
+                    onCancel={handleCancelDelete}
+                    onConfirm={handleConfirmDelete}
+                  />
 
-                <div className="mb-4">
-                  <h6 className="text-white mb-3">Examples</h6>
-                  {examples[selectedMechanism] && examples[selectedMechanism].length > 0 ? (
-                    <div className="space-y-3">
-                      {examples[selectedMechanism].map((example) => (
-                        <div key={example.id} className="border border-secondary rounded p-3 mb-3 bg-dark">
+                  <div className="af-a5-stack">
+                    <strong className="af-a5-card-title">Examples</strong>
+                    {examples[selectedMechanism] && examples[selectedMechanism].length > 0 ? (
+                      examples[selectedMechanism].map((example) => (
+                        <div key={example.id} className="af-a5-card">
                           {editingExampleId === example.id ? (
-                            <div>
-                              <Form.Group className="mb-2">
-                                <Form.Label className="text-white small">URL</Form.Label>
+                            <div className="af-a5-stack">
+                              <Form.Group>
+                                <Form.Label>URL</Form.Label>
                                 <Form.Control
                                   type="text"
                                   value={editExampleUrl}
                                   onChange={(e) => setEditExampleUrl(e.target.value)}
-                                  data-bs-theme="dark"
                                   placeholder="https://example.com/mechanism"
                                 />
                               </Form.Group>
-                              <Form.Group className="mb-3">
-                                <Form.Label className="text-white small">Notes</Form.Label>
+                              <Form.Group>
+                                <Form.Label>Notes</Form.Label>
                                 <Form.Control
                                   as="textarea"
                                   rows={3}
                                   value={editExampleNotes}
                                   onChange={(e) => setEditExampleNotes(e.target.value)}
-                                  data-bs-theme="dark"
                                   placeholder="Add any relevant notes about this mechanism..."
                                 />
                               </Form.Group>
-                              <div className="d-flex gap-2">
+                              <div className="af-a5-inline">
                                 <Button
-                                  variant="success"
+                                  tier="primary"
                                   size="sm"
-                                  onClick={() => handleUpdateExample(example.id)}
+                                  busy={saving}
                                   disabled={saving || !editExampleUrl.trim()}
+                                  onClick={() => handleUpdateExample(example.id)}
                                 >
-                                  {saving ? <Spinner animation="border" size="sm" /> : 'Save'}
+                                  Save
                                 </Button>
                                 <Button
-                                  variant="secondary"
+                                  tier="link"
                                   size="sm"
-                                  onClick={handleCancelEdit}
                                   disabled={saving}
+                                  onClick={handleCancelEdit}
                                 >
                                   Cancel
                                 </Button>
                               </div>
                             </div>
                           ) : (
-                            <div>
-                              <div className="mb-2">
-                                <strong className="text-white small d-block mb-1">URL:</strong>
-                                <a 
-                                  href={example.url} 
-                                  target="_blank" 
-                                  rel="noopener noreferrer"
-                                  className="text-info text-break"
-                                >
+                            <div className="af-a5-stack">
+                              <div>
+                                <div className="af-a5-hint">URL</div>
+                                <a href={example.url} target="_blank" rel="noopener noreferrer">
                                   {example.url}
                                 </a>
                               </div>
                               {example.notes && (
-                                <div className="mb-2">
-                                  <strong className="text-white small d-block mb-1">Notes:</strong>
-                                  <p className="text-white mb-0" style={{ whiteSpace: 'pre-wrap' }}>{example.notes}</p>
+                                <div>
+                                  <div className="af-a5-hint">Notes</div>
+                                  <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{example.notes}</p>
                                 </div>
                               )}
-                              <div className="d-flex gap-2 mt-3">
-                                <Button
-                                  variant="outline-warning"
-                                  size="sm"
-                                  onClick={() => handleStartEdit(example)}
-                                >
-                                  Edit
-                                </Button>
-                                <Button
-                                  variant="outline-danger"
-                                  size="sm"
-                                  onClick={() => handleDeleteClick(example.id)}
-                                >
-                                  Delete
-                                </Button>
+                              <div className="af-a5-split-head">
+                                <div className="af-a5-inline">
+                                  <Button
+                                    tier="secondary"
+                                    size="sm"
+                                    onClick={() => handleStartEdit(example)}
+                                  >
+                                    Edit
+                                  </Button>
+                                  <Button
+                                    tier="secondary"
+                                    size="sm"
+                                    onClick={() => handleDeleteClick(example.id)}
+                                  >
+                                    Delete
+                                  </Button>
+                                </div>
+                                {example.created_at && (
+                                  <span className="af-a5-hint">{formatTimestamp(example.created_at)}</span>
+                                )}
                               </div>
-                              {example.created_at && (
-                                <small className="text-white-50 d-block mt-2">
-                                  {new Date(example.created_at).toLocaleString()}
-                                </small>
-                              )}
                             </div>
                           )}
                         </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-white-50">No examples yet. Add your first example below.</p>
-                  )}
-                </div>
-
-                <div className="border-top border-secondary pt-4">
-                  <h6 className="text-white mb-3">Add New Example</h6>
-                  <Form.Group className="mb-3">
-                    <Form.Label className="text-white">URL</Form.Label>
-                    <Form.Control
-                      type="text"
-                      value={newExampleUrl}
-                      onChange={(e) => setNewExampleUrl(e.target.value)}
-                      placeholder="https://example.com/mechanism"
-                      data-bs-theme="dark"
-                    />
-                  </Form.Group>
-                  <Form.Group className="mb-3">
-                    <Form.Label className="text-white">Notes</Form.Label>
-                    <Form.Control
-                      as="textarea"
-                      rows={4}
-                      value={newExampleNotes}
-                      onChange={(e) => setNewExampleNotes(e.target.value)}
-                      placeholder="Add any relevant notes about this mechanism, parameters observed, behaviors, etc."
-                      data-bs-theme="dark"
-                    />
-                  </Form.Group>
-                  <Button
-                    variant="danger"
-                    onClick={handleSaveExample}
-                    disabled={saving || !newExampleUrl.trim()}
-                  >
-                    {saving ? (
-                      <>
-                        <Spinner animation="border" size="sm" className="me-2" />
-                        Saving...
-                      </>
+                      ))
                     ) : (
-                      'Save Example'
+                      <span className="af-a5-hint">No examples yet. Add your first example below.</span>
                     )}
-                  </Button>
+                  </div>
+
+                  <div className="af-a5-card">
+                    <strong className="af-a5-card-title">Add new example</strong>
+                    <Form.Group>
+                      <Form.Label>URL</Form.Label>
+                      <Form.Control
+                        type="text"
+                        value={newExampleUrl}
+                        onChange={(e) => setNewExampleUrl(e.target.value)}
+                        placeholder="https://example.com/mechanism"
+                      />
+                    </Form.Group>
+                    <Form.Group>
+                      <Form.Label>Notes</Form.Label>
+                      <Form.Control
+                        as="textarea"
+                        rows={4}
+                        value={newExampleNotes}
+                        onChange={(e) => setNewExampleNotes(e.target.value)}
+                        placeholder="Parameters observed, behaviors, and notes..."
+                      />
+                    </Form.Group>
+                    <div>
+                      <Button
+                        tier="primary"
+                        size="md"
+                        busy={saving}
+                        disabled={saving || !newExampleUrl.trim()}
+                        onClick={handleSaveExample}
+                      >
+                        Save example
+                      </Button>
+                    </div>
+                  </div>
                 </div>
-              </>
-            ) : (
-              <div className="py-4 px-4">
-                <Card className="bg-dark border-danger">
-                  <Card.Body>
-                    <h4 className="text-danger mb-4">Mechanisms</h4>
-                    
-                    <div className="text-white mb-4">
-                      <h5 className="text-danger mb-3">Attack Surface Mapping</h5>
-                      <p>
-                        Mechanisms are specific actions and operations users can perform in the application. Each documented 
-                        mechanism becomes a potential attack vector in your STRIDE threat model. By cataloging these mechanisms 
-                        with URLs and implementation details, you create a comprehensive attack surface map that feeds directly 
-                        into threat identification.
-                      </p>
-                    </div>
+              ) : (
+                <div className="af-a10-prose">
+                  <h3>Attack surface mapping</h3>
+                  <p>
+                    Mechanisms are concrete operations users can perform in the application. Documenting
+                    their URLs and behavior feeds directly into STRIDE threat identification.
+                  </p>
+                  <Callout tone="info" compact>
+                    Select a mechanism on the left to record URLs and notes, or click New mechanism to add a custom entry.
+                  </Callout>
+                </div>
+              )}
+            </div>
+          }
+        />
+      </AppModal>
 
-                    <div className="text-white mb-4">
-                      <h5 className="text-danger mb-3">Application to STRIDE Threat Modeling</h5>
-                      <ul className="mb-2">
-                        <li><strong>Spoofing</strong> - Authentication mechanisms reveal impersonation opportunities (login, SSO, session management)</li>
-                        <li><strong>Tampering</strong> - Data operation mechanisms show what can be modified (updates, file uploads, API calls)</li>
-                        <li><strong>Repudiation</strong> - Action mechanisms without logging create deniability risks (delete, modify, admin actions)</li>
-                        <li><strong>Information Disclosure</strong> - Read/view mechanisms expose data leakage vectors (search, export, API responses)</li>
-                        <li><strong>Denial of Service</strong> - Resource-intensive mechanisms can be abused (bulk operations, imports, processing)</li>
-                        <li><strong>Elevation of Privilege</strong> - Authorization mechanisms reveal privilege boundaries (role changes, access grants)</li>
-                      </ul>
-                    </div>
-
-                    <div className="text-white mb-3">
-                      <h5 className="text-danger mb-3">Threat Modeling Workflow</h5>
-                      <ol className="mb-2">
-                        <li className="mb-2">Document mechanisms as you discover them during reconnaissance</li>
-                        <li className="mb-2">Note URLs, parameters, and observed behaviors for each mechanism</li>
-                        <li className="mb-2">Group related mechanisms to identify complex attack chains</li>
-                        <li className="mb-2">Reference mechanisms when creating threats in the Threat Model tab</li>
-                        <li className="mb-2">Each mechanism should map to one or more STRIDE threat categories</li>
-                      </ol>
-                    </div>
-
-                    <Alert variant="info" className="mb-0 mt-4">
-                      <strong>Get started:</strong> Select any mechanism from the left sidebar to begin documenting. 
-                      We've included 150+ common mechanisms across 15 categories to help you cover the entire application.
-                    </Alert>
-                  </Card.Body>
-                </Card>
-              </div>
-            )}
-          </div>
-        </div>
-      </Modal.Body>
-      <Modal.Footer className="bg-dark border-danger">
-        <Button variant="outline-danger" onClick={handleClose}>
-          Close
-        </Button>
-      </Modal.Footer>
-    </Modal>
-
-    <Modal 
-      show={showDeleteConfirm} 
-      onHide={handleCancelDelete}
-      centered
-      data-bs-theme="dark"
-    >
-      <Modal.Header closeButton className="bg-dark border-danger">
-        <Modal.Title className="text-danger">Confirm Delete</Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="bg-dark text-white">
-        Are you sure you want to delete this example? This action cannot be undone.
-      </Modal.Body>
-      <Modal.Footer className="bg-dark border-danger">
-        <Button variant="outline-secondary" onClick={handleCancelDelete}>
-          Cancel
-        </Button>
-        <Button variant="danger" onClick={handleConfirmDelete} disabled={saving}>
-          {saving ? (
-            <>
-              <Spinner animation="border" size="sm" className="me-2" />
-              Deleting...
-            </>
-          ) : (
-            'Delete'
-          )}
-        </Button>
-      </Modal.Footer>
-    </Modal>
-
-    <Modal 
-      show={showAddMechanism} 
-      onHide={() => setShowAddMechanism(false)}
-      centered
-      data-bs-theme="dark"
-    >
-      <Modal.Header closeButton className="bg-dark border-danger">
-        <Modal.Title className="text-danger">Add Custom Mechanism</Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="bg-dark">
+      <AppModal
+        show={showAddMechanism}
+        onHide={() => setShowAddMechanism(false)}
+        size="sm"
+        surface="dialog"
+        title="Add custom mechanism"
+        lead="Create a custom mechanism entry for this target."
+        footer={
+          <>
+            <Button
+              tier="primary"
+              size="lg"
+              disabled={!newMechanismName.trim()}
+              onClick={handleAddCustomMechanism}
+            >
+              Add mechanism
+            </Button>
+            <Button tier="link" size="lg" onClick={() => setShowAddMechanism(false)}>
+              Cancel
+            </Button>
+          </>
+        }
+      >
         <Form.Group>
-          <Form.Label className="text-white">Mechanism Name</Form.Label>
+          <Form.Label htmlFor="af-new-mechanism-name">Mechanism name</Form.Label>
           <Form.Control
+            id="af-new-mechanism-name"
             type="text"
+            autoFocus
             value={newMechanismName}
             onChange={(e) => setNewMechanismName(e.target.value)}
-            placeholder="e.g., Custom API Operation, Special Feature"
-            data-bs-theme="dark"
-            onKeyPress={(e) => {
+            placeholder="Custom API operation or feature"
+            onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();
                 handleAddCustomMechanism();
               }
             }}
           />
-          <Form.Text className="text-white-50">
-            Enter a descriptive name for this custom mechanism
-          </Form.Text>
         </Form.Group>
-      </Modal.Body>
-      <Modal.Footer className="bg-dark border-danger">
-        <Button variant="outline-secondary" onClick={() => setShowAddMechanism(false)}>
-          Cancel
-        </Button>
-        <Button 
-          variant="danger" 
-          onClick={handleAddCustomMechanism} 
-          disabled={!newMechanismName.trim()}
-        >
-          Add Mechanism
-        </Button>
-      </Modal.Footer>
-    </Modal>
+      </AppModal>
     </>
   );
 };

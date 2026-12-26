@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Modal } from 'react-bootstrap';
+import { AppModal, EmptyState } from '../components/ui';
 import SingleRequestPane from '../components/SingleRequestPane';
 
 // Replay Requests: the repeater, on its own.
@@ -152,36 +152,33 @@ export const ReplayRequestsModal = ({
   }, [show, incomingRaw, incomingCapture, handOver]);
 
   return (
-    <Modal show={show} onHide={handleClose} fullscreen data-bs-theme="dark">
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">
-          <i className="bi bi-arrow-repeat me-2" />
-          Replay Requests
-          {activeTarget && activeTarget.scope_target && (
-            <span className="text-white-50 ms-2" style={{ fontSize: '0.9rem' }}>
-              {activeTarget.scope_target}
-            </span>
-          )}
-        </Modal.Title>
-      </Modal.Header>
-
-      <Modal.Body className="d-flex flex-column p-0" style={{ minHeight: 0, overflow: 'hidden' }}>
+    <AppModal
+      show={show}
+      onHide={handleClose}
+      size="full"
+      surface="workspace"
+      bodyFlush
+      title="Replay requests"
+      lead={activeTarget?.scope_target || ''}
+    >
+      <div className="af-a6-body">
         {!targetId ? (
-          <div className="text-white-50 p-4">
-            No target selected. Pick a scope target first: the repeater sends to the hosts that
-            target's crawl recorded, so without one there is nothing to send and nowhere to send it.
+          <div className="af-a6-scroll">
+            <EmptyState
+              icon="bi-arrow-repeat"
+              title="No target selected"
+              body="Pick a scope target first so the repeater knows which crawl corpus and host to target."
+            />
           </div>
         ) : (
           <SingleRequestPane
             activeTarget={activeTarget}
             loadCaptureId={pending && pending.kind === 'capture' ? pending.captureId : null}
-            // The object in state, not a fresh one per render: the pane arms this effect on the
-            // object's identity, and a new object every render would reload the editor forever.
             loadRawRequest={pending && pending.kind === 'raw' ? pending : null}
           />
         )}
-      </Modal.Body>
-    </Modal>
+      </div>
+    </AppModal>
   );
 };
 

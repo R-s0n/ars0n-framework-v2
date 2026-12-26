@@ -1,138 +1,152 @@
-import { useState, useEffect, useMemo } from 'react';
-import { Modal, Row, Col, Badge, ListGroup } from 'react-bootstrap';
+import React, { useState, useEffect, useMemo } from 'react';
+import { AppModal, Callout, EmptyState, MasterDetail } from '../components/ui';
 import { attacksForCategory, STRIDE_LABELS } from '../data/attacks';
+import { formatCount } from '../utils/formatters';
 
-// One reusable modal, driven by the STRIDE category the user opened. Left column lists the attacks
-// that are weaponized to achieve this category; the middle explains how to execute and test the
-// selected attack; the right column explains how it is weaponized for this category and the "why".
-const PossibleAttacksModal = ({ show, handleClose, category }) => {
+export default function PossibleAttacksModal({ show, handleClose, onHide, category }) {
+  const closeFn = onHide || handleClose;
   const categoryLabel = STRIDE_LABELS[category] || category || '';
   const list = useMemo(() => (category ? attacksForCategory(category) : []), [category]);
   const [selectedId, setSelectedId] = useState(null);
+  const [search, setSearch] = useState('');
 
   useEffect(() => {
-    if (show) setSelectedId(list.length ? list[0].id : null);
+    if (show) {
+      setSearch('');
+      setSelectedId(list.length ? list[0].id : null);
+    }
   }, [show, category, list]);
 
-  const attack = list.find((a) => a.id === selectedId) || null;
+  const filteredList = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (a) =>
+        String(a.name || '').toLowerCase().includes(q) ||
+        String(a.summary || '').toLowerCase().includes(q) ||
+        (a.tags || []).some((t) => String(t).toLowerCase().includes(q))
+    );
+  }, [list, search]);
+
+  const attack = list.find((a) => a.id === selectedId) || filteredList[0] || null;
   const mapping = attack && attack.stride ? attack.stride[category] : null;
   const otherCategories = attack
     ? Object.keys(attack.stride || {}).filter((k) => k !== category)
     : [];
 
   return (
-    <Modal data-bs-theme="dark" show={show} onHide={handleClose} size="xl" dialogClassName="modal-90w">
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">Possible Attacks: {categoryLabel}</Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="text-white" style={{ minHeight: '72vh' }}>
-        {list.length === 0 ? (
-          <div className="text-center text-white-50 py-5">
-            No attacks documented for this category yet.
-          </div>
-        ) : (
-          <Row>
-            {/* LEFT: attack list */}
-            <Col md={3} className="border-end border-secondary" style={{ maxHeight: '72vh', overflowY: 'auto' }}>
-              <div className="text-white-50 small text-uppercase mb-2">
-                Attacks ({list.length})
-              </div>
-              <ListGroup variant="flush">
-                {list.map((a) => (
-                  <ListGroup.Item
-                    key={a.id}
-                    action
-                    active={a.id === selectedId}
-                    onClick={() => setSelectedId(a.id)}
-                    className="bg-dark text-white py-2"
-                  >
-                    <div className="fw-bold" style={{ fontSize: '0.9rem' }}>{a.name}</div>
-                    {a.tags && a.tags.length > 0 && (
-                      <div className="text-white-50" style={{ fontSize: '0.68rem' }}>{a.tags.join(', ')}</div>
-                    )}
-                  </ListGroup.Item>
-                ))}
-              </ListGroup>
-            </Col>
+    <AppModal
+      show={show}
+      onHide={closeFn}
+      size="full"
+      surface="workspace"
+      bodyFlush
+      title={`Possible attacks: ${categoryLabel}`}
+      lead={`${formatCount(list.length)} ${list.length === 1 ? 'attack' : 'attacks'} mapped to ${categoryLabel}`}
+    >
+      {list.length === 0 ? (
+        <div className="af-a6-scroll">
+          <EmptyState
+            icon="bi-shield-exclamation"
+            title="No attacks documented yet"
+            body="No attacks are mapped to this STRIDE category yet."
+          />
+        </div>
+      ) : (
+        <MasterDetail
+          items={filteredList}
+          itemKey={(a) => a.id}
+          selectedKey={attack?.id || null}
+          onSelect={(a) => setSelectedId(a.id)}
+          listHead={{ title: `Attacks (${formatCount(filteredList.length)})` }}
+          filter={{
+            value: search,
+            onChange: setSearch,
+            placeholder: 'Search attacks...',
+          }}
+          renderItem={(a) => (
+            <div className="af-a5-stack" style={{ gap: '2px' }}>
+              <strong>{a.name}</strong>
+              {a.tags && a.tags.length > 0 && (
+                <span className="af-a5-hint">{a.tags.join(', ')}</span>
+              )}
+            </div>
+          )}
+          detail={
+            attack ? (
+              <div className="af-a6-scroll">
+                <div className="af-a10-prose">
+                  <div>
+                    <h3 style={{ marginBottom: 'var(--space-1)' }}>{attack.name}</h3>
+                    <p>{attack.summary}</p>
+                  </div>
 
-            {/* MIDDLE: how to execute and test */}
-            <Col md={6} className="border-end border-secondary" style={{ maxHeight: '72vh', overflowY: 'auto' }}>
-              {!attack ? (
-                <div className="text-white-50 py-5 text-center">Select an attack.</div>
-              ) : (
-                <>
-                  <h5 className="text-danger mb-1">{attack.name}</h5>
-                  <p className="text-white-50 fst-italic" style={{ fontSize: '0.85rem' }}>{attack.summary}</p>
                   {attack.executionContext && (
-                    <div className="border border-danger rounded p-2 mb-3" style={{ background: 'rgba(220,53,69,0.08)' }}>
-                      <div className="text-danger text-uppercase fw-bold" style={{ fontSize: '0.7rem', letterSpacing: '0.5px' }}>
-                        Where it executes
-                      </div>
-                      <div className="fw-bold" style={{ fontSize: '0.85rem' }}>{attack.executionContext.where}</div>
-                      <div className="text-white-50" style={{ fontSize: '0.8rem' }}>{attack.executionContext.detail}</div>
-                    </div>
+                    <Callout tone="info" title={`Where it executes: ${attack.executionContext.where}`}>
+                      {attack.executionContext.detail}
+                    </Callout>
                   )}
-                  {attack.howTo.map((section, i) => (
-                    <div key={i} className="mb-3">
-                      <div className="text-info text-uppercase" style={{ fontSize: '0.75rem', letterSpacing: '0.5px' }}>
-                        {section.heading}
-                      </div>
+
+                  {(attack.howTo || []).map((section, i) => (
+                    <section key={i} className="af-a5-stack">
+                      <h4>{section.heading}</h4>
                       {(section.body || []).map((p, j) => (
-                        <p key={j} className="mb-2" style={{ fontSize: '0.85rem' }}>{p}</p>
+                        <p key={j}>{p}</p>
                       ))}
                       {(section.examples || []).map((ex, k) => (
-                        <div key={k} className="mb-2">
-                          <pre className="bg-black text-warning p-2 rounded mb-0"
-                            style={{ fontSize: '0.75rem', whiteSpace: 'pre-wrap' }}>{ex.code}</pre>
-                          {ex.note && (
-                            <div className="text-white-50" style={{ fontSize: '0.72rem' }}>{ex.note}</div>
-                          )}
+                        <div key={k} className="af-a5-stack" style={{ gap: 'var(--space-1)' }}>
+                          <pre className="af-a5-well">
+                            <code>{ex.code}</code>
+                          </pre>
+                          {ex.note && <span className="af-a5-hint">{ex.note}</span>}
                         </div>
                       ))}
-                    </div>
+                    </section>
                   ))}
-                </>
-              )}
-            </Col>
-
-            {/* RIGHT: weaponization + why for this category */}
-            <Col md={3} style={{ maxHeight: '72vh', overflowY: 'auto' }}>
-              {!attack ? null : (
-                <>
-                  <div className="text-white-50 small text-uppercase mb-1">
-                    Weaponized for {categoryLabel}
-                  </div>
-                  {Array.isArray(mapping && mapping.weaponization) ? (
-                    <ul className="ps-3 mb-0" style={{ fontSize: '0.82rem' }}>
+                </div>
+              </div>
+            ) : (
+              <div className="af-a6-scroll">
+                <EmptyState icon="bi-cursor" title="Select an attack" body="Choose an attack from the list." />
+              </div>
+            )
+          }
+          third={
+            attack ? (
+              <div className="af-a6-scroll">
+                <div className="af-a5-stack">
+                  <strong className="af-a5-card-title">Weaponized for {categoryLabel}</strong>
+                  {Array.isArray(mapping?.weaponization) ? (
+                    <ul className="mb-0" style={{ paddingLeft: '1.25rem', fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
                       {mapping.weaponization.map((w, i) => (
                         <li key={i} className="mb-2">{w}</li>
                       ))}
                     </ul>
                   ) : (
-                    <p style={{ fontSize: '0.82rem' }}>{mapping ? mapping.weaponization : ''}</p>
+                    <p className="af-a5-hint mb-0">{mapping?.weaponization || ''}</p>
                   )}
 
-                  <div className="text-white-50 small text-uppercase mb-1 mt-3">Why</div>
-                  <p style={{ fontSize: '0.82rem' }}>{mapping ? mapping.why : ''}</p>
+                  <strong className="af-a5-card-title mt-2">Why</strong>
+                  <p className="af-a5-hint mb-0">{mapping?.why || ''}</p>
 
                   {otherCategories.length > 0 && (
-                    <>
-                      <div className="text-white-50 small text-uppercase mb-1 mt-3">Also weaponized as</div>
-                      <div className="d-flex flex-wrap gap-1">
+                    <div className="af-a5-stack mt-2">
+                      <strong className="af-a5-card-title">Also weaponized as</strong>
+                      <div className="af-a5-inline">
                         {otherCategories.map((k) => (
-                          <Badge key={k} bg="secondary">{STRIDE_LABELS[k] || k}</Badge>
+                          <span key={k} className="af-a5-tag">
+                            {STRIDE_LABELS[k] || k}
+                          </span>
                         ))}
                       </div>
-                    </>
+                    </div>
                   )}
-                </>
-              )}
-            </Col>
-          </Row>
-        )}
-      </Modal.Body>
-    </Modal>
+                </div>
+              </div>
+            ) : null
+          }
+        />
+      )}
+    </AppModal>
   );
-};
-
-export default PossibleAttacksModal;
+}

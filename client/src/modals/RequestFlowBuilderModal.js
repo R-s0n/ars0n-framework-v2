@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, Button, Form, InputGroup, Spinner, Badge, OverlayTrigger, Tooltip } from 'react-bootstrap';
-import { confirmDialog } from '../components/ui';
+import { Button, Form, InputGroup, Spinner, Badge, OverlayTrigger, Tooltip } from 'react-bootstrap';
+import { AppModal, InlineConfirm, confirmDialog } from '../components/ui';
 
 // Request Flow Builder: the operator assembles a flow by hand.
 //
@@ -1106,8 +1106,8 @@ function canonicalExtractions(rules) {
 }
 
 const SectionHeading = ({ children, right }) => (
-  <div className="d-flex align-items-center px-2 py-1 border-bottom border-secondary flex-shrink-0">
-    <span className="text-white-50" style={{ fontSize: '0.72rem', letterSpacing: '0.04em' }}>{children}</span>
+  <div className="af-a6-pane-head flex-shrink-0">
+    <span>{children}</span>
     {right && <div className="ms-auto d-flex align-items-center gap-2">{right}</div>}
   </div>
 );
@@ -1572,12 +1572,17 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
     await loadFlows(data && data.flow && data.flow.id);
   });
 
-  const deleteFlow = async (flow) => {
-    if (!(await confirmDialog({
-      title: 'Delete Request Flow',
-      message: `Delete "${flow.name}" and its ${flow.step_count} step(s)? This cannot be undone.`,
-      confirmLabel: 'Delete Flow',
-    }))) return;
+  const [pendingDeleteFlow, setPendingDeleteFlow] = useState(null);
+  const [pendingDeleteStep, setPendingDeleteStep] = useState(null);
+
+  const deleteFlow = (flow) => {
+    setPendingDeleteFlow(flow);
+  };
+
+  const confirmDeleteFlow = () => {
+    if (!pendingDeleteFlow) return;
+    const flow = pendingDeleteFlow;
+    setPendingDeleteFlow(null);
     run('delete-flow', async () => {
       await apiJSON(`${BUILDER}/flow/${flow.id}`, { method: 'DELETE' });
       if (flow.id === selectedFlowId) {
@@ -1655,12 +1660,14 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
     });
   };
 
-  const deleteStep = async (step) => {
-    if (!(await confirmDialog({
-      title: 'Delete Flow Step',
-      message: `Delete step ${step.step_order} (${step.name || 'unnamed'})?`,
-      confirmLabel: 'Delete Step',
-    }))) return;
+  const deleteStep = (step) => {
+    setPendingDeleteStep(step);
+  };
+
+  const confirmDeleteStep = () => {
+    if (!pendingDeleteStep) return;
+    const step = pendingDeleteStep;
+    setPendingDeleteStep(null);
     run('delete-step', async () => {
       await apiJSON(`${BUILDER}/steps/${step.id}`, { method: 'DELETE' });
       if (step.id === selectedStepId) {
@@ -1920,7 +1927,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
           </div>
           <Button
             size="sm"
-            variant="outline-secondary"
+            variant="dark"
             className="border-0 ms-1 flex-shrink-0"
             title="Delete this flow"
             onClick={(e) => { e.stopPropagation(); deleteFlow(flow); }}
@@ -1940,8 +1947,23 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
       <SectionHeading
         right={flowsLoading ? <Spinner animation="border" size="sm" variant="danger" /> : null}
       >
-        FLOWS
+        Flows
       </SectionHeading>
+
+      {pendingDeleteFlow && (
+        <div className="p-2 border-bottom border-secondary">
+          <InlineConfirm
+            open
+            tone="danger"
+            title={`Delete "${pendingDeleteFlow.name}"?`}
+            body={`This deletes the flow and its ${pendingDeleteFlow.step_count} step(s). This cannot be undone.`}
+            confirmLabel="Delete flow"
+            pending={busy === 'delete-flow'}
+            onCancel={() => setPendingDeleteFlow(null)}
+            onConfirm={confirmDeleteFlow}
+          />
+        </div>
+      )}
 
       <div className="p-2 border-bottom border-secondary">
         {!creating ? (
@@ -1961,7 +1983,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             <div className="d-grid gap-1 mt-2">
               <Button
                 size="sm"
-                variant="outline-light"
+                variant="secondary"
                 disabled={busy === 'create'}
                 onClick={createBlankFlow}
               >
@@ -1980,7 +2002,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
               </Button>
               <Button
                 size="sm"
-                variant="outline-secondary"
+                variant="secondary"
                 onClick={() => { setCreating(false); setNewFlowName(''); }}
               >
                 Cancel
@@ -2143,8 +2165,23 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
       style={{ width: '25%', minWidth: '300px', minHeight: 0 }}
     >
       <SectionHeading right={detailLoading ? <Spinner animation="border" size="sm" variant="danger" /> : null}>
-        STEPS
+        Steps
       </SectionHeading>
+
+      {pendingDeleteStep && (
+        <div className="p-2 border-bottom border-secondary">
+          <InlineConfirm
+            open
+            tone="danger"
+            title={`Delete step ${pendingDeleteStep.step_order}?`}
+            body={`Delete step ${pendingDeleteStep.step_order} (${pendingDeleteStep.name || 'unnamed'})?`}
+            confirmLabel="Delete step"
+            pending={busy === 'delete-step'}
+            onCancel={() => setPendingDeleteStep(null)}
+            onConfirm={confirmDeleteStep}
+          />
+        </div>
+      )}
 
       {!selectedFlowId ? (
         <div className="text-white-50 small p-3 fst-italic">
@@ -2166,7 +2203,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                 data-bs-theme="dark"
               />
               <Button
-                variant={baseUrl !== loadedBaseUrl ? 'danger' : 'outline-secondary'}
+                variant={baseUrl !== loadedBaseUrl ? 'danger' : 'secondary'}
                 disabled={baseUrl === loadedBaseUrl || busy === 'base-url'}
                 onClick={saveBaseUrl}
                 title="Where a step with no Host header is sent. A step's own Host header always wins, so a flow that crosses hosts still works."
@@ -2178,7 +2215,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             <div className="d-flex gap-1">
               <Button
                 size="sm"
-                variant="outline-light"
+                variant="secondary"
                 className="flex-grow-1"
                 disabled={busy === 'add-step'}
                 onClick={() => setMode('capture')}
@@ -2188,7 +2225,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
               </Button>
               <Button
                 size="sm"
-                variant="outline-secondary"
+                variant="secondary"
                 disabled={busy === 'add-step'}
                 onClick={addBlankStep}
                 title="Add an empty GET against this flow's Base URL, to type by hand."
@@ -2213,7 +2250,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
           <div className="d-flex align-items-center gap-1 px-2 py-2 border-top border-secondary flex-shrink-0">
             <Button
               size="sm"
-              variant="outline-secondary"
+              variant="secondary"
               disabled={!selectedStep || selectedStep.step_order <= 1 || busy === 'move'}
               onClick={() => selectedStep && moveStep(selectedStep, -1)}
               title="Move this step one earlier"
@@ -2222,7 +2259,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             </Button>
             <Button
               size="sm"
-              variant="outline-secondary"
+              variant="secondary"
               disabled={!selectedStep || selectedStep.step_order >= steps.length || busy === 'move'}
               onClick={() => selectedStep && moveStep(selectedStep, 1)}
               title="Move this step one later"
@@ -2231,7 +2268,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             </Button>
             <Button
               size="sm"
-              variant="outline-secondary"
+              variant="secondary"
               disabled={!selectedStep || busy === 'duplicate'}
               onClick={() => selectedStep && duplicateStep(selectedStep)}
               title="Copy this step to the end of the flow."
@@ -2240,7 +2277,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             </Button>
             <Button
               size="sm"
-              variant="outline-danger"
+              variant="secondary"
               disabled={!selectedStep || busy === 'delete-step'}
               onClick={() => selectedStep && deleteStep(selectedStep)}
               title="Delete this step"
@@ -2341,7 +2378,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             </span>
             <Button
               size="sm"
-              variant="outline-secondary"
+              variant="secondary"
               className="ms-auto py-0"
               style={{ fontSize: '0.75rem' }}
               disabled={!selectedStep}
@@ -2406,7 +2443,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                   </Form.Select>
                   <Button
                     size="sm"
-                    variant="outline-danger"
+                    variant="dark"
                     className="border-0"
                     onClick={() => removeExtraction(index)}
                     title="Remove this capture"
@@ -2512,7 +2549,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
               {index !== conditions.length - 1 && (
                 <Button
                   size="sm"
-                  variant="outline-danger"
+                  variant="secondary"
                   className="py-0"
                   style={{ fontSize: '0.75rem' }}
                   onClick={moveCatchAllLast}
@@ -2662,7 +2699,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
           <div className="ms-auto d-flex gap-1 flex-shrink-0">
             <Button
               size="sm"
-              variant="outline-secondary"
+              variant="dark"
               className="border-0 py-0"
               disabled={isCatchAll || index === 0}
               onClick={() => moveCondition(index, -1)}
@@ -2672,7 +2709,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             </Button>
             <Button
               size="sm"
-              variant="outline-secondary"
+              variant="dark"
               className="border-0 py-0"
               disabled={isCatchAll
                 || index === conditions.length - 1
@@ -2686,7 +2723,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             </Button>
             <Button
               size="sm"
-              variant="outline-danger"
+              variant="dark"
               className="border-0 py-0"
               onClick={() => removeCondition(index)}
               title="Delete this rule"
@@ -2753,7 +2790,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             <div className="d-flex gap-1">
               <Button
                 size="sm"
-                variant="outline-secondary"
+                variant="secondary"
                 className="py-0"
                 style={{ fontSize: '0.75rem' }}
                 onClick={addCondition}
@@ -2762,7 +2799,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
               </Button>
               <Button
                 size="sm"
-                variant="outline-secondary"
+                variant="secondary"
                 className="py-0"
                 style={{ fontSize: '0.75rem' }}
                 disabled={catchAllIndex >= 0}
@@ -2900,7 +2937,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                 arrives after the operator has moved on. */}
             <Button
               size="sm"
-              variant={dirty ? (conditionBlocker ? 'outline-danger' : 'danger') : 'outline-secondary'}
+              variant={dirty ? (conditionBlocker ? 'secondary' : 'danger') : 'secondary'}
               disabled={!selectedStep || !dirty || !!conditionBlocker || busy === 'save-step'}
               onClick={saveStep}
               title={conditionBlocker || 'Save this step\'s bytes, captures and conditions.'}
@@ -2911,7 +2948,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             </Button>
             <Button
               size="sm"
-              variant="outline-danger"
+              variant="secondary"
               disabled={!selectedStep || !selectedStep.enabled || dirty || busy === 'replay-step'}
               onClick={() => selectedStep && replayStep(selectedStep)}
               title={selectedStep && !selectedStep.enabled
@@ -3062,7 +3099,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
   const renderSeedPicker = () => (
     <div className="d-flex flex-column flex-grow-1 p-3" style={{ minHeight: 0 }}>
       <div className="d-flex align-items-center mb-2 flex-shrink-0">
-        <Button size="sm" variant="outline-secondary" onClick={() => setMode('build')}>
+        <Button size="sm" variant="secondary" onClick={() => setMode('build')}>
           <i className="bi bi-arrow-left me-2" />Back
         </Button>
         <div className="ms-3">
@@ -3221,7 +3258,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
   const renderCapturePicker = () => (
     <div className="d-flex flex-column flex-grow-1 p-3" style={{ minHeight: 0 }}>
       <div className="d-flex align-items-center mb-2 flex-shrink-0">
-        <Button size="sm" variant="outline-secondary" onClick={() => setMode('build')}>
+        <Button size="sm" variant="secondary" onClick={() => setMode('build')}>
           <i className="bi bi-arrow-left me-2" />Back
         </Button>
         <div className="ms-3">
@@ -3400,7 +3437,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
       <div className="d-flex align-items-center gap-2 px-3 py-2 border-bottom border-secondary flex-shrink-0 flex-wrap">
         <Button
           size="sm"
-          variant="outline-info"
+          variant="secondary"
           disabled={steps.length === 0 || busy === 'preview'}
           onClick={previewFlow}
           title="Ask the framework exactly what a replay would send, without sending anything."
@@ -3430,7 +3467,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         {trace && !traceOpen && (
           <Button
             size="sm"
-            variant="outline-light"
+            variant="secondary"
             onClick={() => setTraceOpen(true)}
             title="What the last run actually did, execution by execution."
           >
@@ -3757,30 +3794,38 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
   };
 
   const flowTitle = detail && detail.flow ? detail.flow.name : null;
+  const builderLead = [
+    activeTarget?.scope_target || '',
+    flowTitle && mode === 'build' ? flowTitle : '',
+  ]
+    .filter(Boolean)
+    .join(' / ');
 
   return (
-    <Modal show={show} onHide={requestClose} fullscreen data-bs-theme="dark">
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">
-          <i className="bi bi-tools me-2" />
-          Request Flow Builder
-          {activeTarget && activeTarget.scope_target && (
-            <span className="text-white-50 ms-2" style={{ fontSize: '0.9rem' }}>
-              {activeTarget.scope_target}
-            </span>
-          )}
-          {flowTitle && mode === 'build' && (
-            <span className="text-light ms-2" style={{ fontSize: '0.85rem' }}>/ {flowTitle}</span>
-          )}
-        </Modal.Title>
-      </Modal.Header>
-
-      <Modal.Body className="d-flex flex-column p-0" style={{ minHeight: 0, overflow: 'hidden' }}>
-        {mode === 'seed' ? renderSeedPicker()
-          : mode === 'capture' ? renderCapturePicker()
+    <AppModal
+      show={show}
+      onHide={handleClose}
+      size="full"
+      surface="workspace"
+      bodyFlush
+      title="Request flow builder"
+      lead={builderLead}
+      dirty={dirty}
+      dirtySubject="this flow step"
+      onSave={async () => {
+        if (!selectedStep || conditionBlocker) return false;
+        await saveStep();
+        return true;
+      }}
+    >
+      <div className="af-a6-body">
+        {mode === 'seed'
+          ? renderSeedPicker()
+          : mode === 'capture'
+            ? renderCapturePicker()
             : renderBuild()}
-      </Modal.Body>
-    </Modal>
+      </div>
+    </AppModal>
   );
 };
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, Form, InputGroup, Button, Spinner, ProgressBar } from 'react-bootstrap';
+import { Form, InputGroup, Button, Spinner, ProgressBar } from 'react-bootstrap';
+import { AppModal, Callout } from '../components/ui';
 import RequestFlowChart from '../components/RequestFlowChart';
 import BuiltFlowRunMap from '../components/BuiltFlowRunMap';
 import QueryLanguageHelp from '../components/QueryLanguageHelp';
@@ -2524,7 +2525,7 @@ export const RequestFlowsModal = ({
           </Button>
           <Button
             size="sm"
-            variant="outline-secondary"
+            variant="secondary"
             disabled={!dirty || saving || !selectedVersion}
             onClick={revertDraft}
             title="Throw away the unsaved edits and go back to the selected version's bytes."
@@ -2660,7 +2661,7 @@ export const RequestFlowsModal = ({
         {allowClear && (savedName || savedDesc) && (
           <button
             type="button"
-            className="btn btn-sm btn-outline-secondary me-2"
+            className="btn btn-sm btn-secondary me-2"
             style={{ fontSize: '0.72rem' }}
             onClick={clearFlowName}
             disabled={namingSaving}
@@ -3073,7 +3074,7 @@ export const RequestFlowsModal = ({
 
         <Button
           size="sm"
-          variant="outline-info"
+          variant="secondary"
           className="w-100 mt-3"
           disabled={!onEditAsFlow}
           onClick={() => onEditAsFlow && onEditAsFlow(String(selectedFlowId))}
@@ -3205,7 +3206,7 @@ export const RequestFlowsModal = ({
               {/* The one and only way to move this request into the repeater. */}
               <Button
                 size="sm"
-                variant="outline-danger"
+                variant="secondary"
                 className="w-100 mt-2"
                 disabled={!onOpenInRepeater}
                 onClick={() => onOpenInRepeater && onOpenInRepeater(String(selectedNode.id))}
@@ -3344,7 +3345,7 @@ export const RequestFlowsModal = ({
             <span className="ms-auto d-inline-flex align-items-center gap-2">
               <Button
                 size="sm"
-                variant="outline-warning"
+                variant="secondary"
                 disabled={cancelling}
                 onClick={cancelRun}
                 style={{ fontSize: '0.75rem', padding: '0.1rem 0.5rem' }}
@@ -3483,7 +3484,7 @@ export const RequestFlowsModal = ({
         <div className="d-flex align-items-center gap-2 flex-wrap">
           <Button
             size="sm"
-            variant="outline-info"
+            variant="secondary"
             disabled={!selectedFlowId || planning || runIsLive}
             onClick={runDryRun}
             title="Work out what would be sent. Sends nothing."
@@ -3733,7 +3734,7 @@ export const RequestFlowsModal = ({
                 aria-label="Filter flows"
               />
               {flowQuery !== '' && (
-                <Button variant="outline-secondary" onClick={() => setFlowQuery('')} title="Clear the query">
+                <Button variant="secondary" onClick={() => setFlowQuery('')} title="Clear the query">
                   <i className="bi bi-x" />
                 </Button>
               )}
@@ -3751,16 +3752,38 @@ export const RequestFlowsModal = ({
                   ({flowsBuiltCount.toLocaleString()} built, {Math.max(flows.length - flowsBuiltCount, 0).toLocaleString()} detected)
                 </span>
               )}
-              {flowsTruncated && (
-                <span className="text-warning ms-1">
-                  (more than {FLOW_LIMIT.toLocaleString()} matched, the ceiling one search can scan; narrow the query to see the rest)
-                </span>
-              )}
             </div>
-            {/* The explanatory notes about how the query relates to flows, how built flows are handled,
-                and their run state live in the "How to search" accordion at the top of the modal (passed
-                as `extra` to QueryLanguageHelp), not here - this column stays just the box and the count,
-                the same shape the Replay Requests sitemap column has. */}
+            {flowsTruncated && (
+              <Callout tone="warning" compact className="mt-2">
+                More than {FLOW_LIMIT.toLocaleString()} flows matched. Narrow the query to see the rest.
+              </Callout>
+            )}
+            {flowsBuiltCount > 0 && (
+              <div className="af-a5-hint mt-1">
+                {flowsBuiltNote || (
+                  'Built flows are listed first and are NOT filtered by the query: the query matches '
+                  + 'captured requests, and a built flow holds steps that may never have been sent.'
+                )}
+              </div>
+            )}
+            {builtVerificationTally.reported > 0 && (
+              <div className={`mt-1 ${builtVerificationTally.verified === 0 ? 'text-warning' : 'af-a5-hint'}`} style={{ fontSize: 'var(--font-size-12)' }}>
+                {builtVerificationTally.verified === 0 ? (
+                  <span className="fw-semibold">
+                    Not one of these {builtVerificationTally.reported} built flow
+                    {builtVerificationTally.reported === 1 ? ' has' : 's has'} a current run.{' '}
+                  </span>
+                ) : (
+                  <>{builtVerificationTally.verified} of {builtVerificationTally.reported} built flows verified. </>
+                )}
+                {builtVerificationTally.unverified > 0 && (
+                  <>{builtVerificationTally.unverified} never run. </>
+                )}
+                {builtVerificationTally.stale > 0 && (
+                  <>{builtVerificationTally.stale} stale (ran, then a step was edited). </>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="flex-grow-1" style={{ overflowY: 'auto', overflowX: 'hidden', minHeight: 0 }}>
@@ -3822,7 +3845,7 @@ export const RequestFlowsModal = ({
             ) : (
               <Button
                 size="sm"
-                variant={runPanelOpen ? 'outline-danger' : 'danger'}
+                variant={runPanelOpen ? 'secondary' : 'danger'}
                 disabled={!selectedFlowId}
                 onClick={openRunPanel}
                 title={!selectedFlowId
@@ -3838,7 +3861,7 @@ export const RequestFlowsModal = ({
             {selectedIsBuilt ? (
               <Button
                 size="sm"
-                variant="outline-info"
+                variant="secondary"
                 disabled={!onEditAsFlow}
                 onClick={() => onEditAsFlow && onEditAsFlow(String(selectedFlowId))}
                 title={onEditAsFlow
@@ -3851,7 +3874,7 @@ export const RequestFlowsModal = ({
             ) : (
               <Button
                 size="sm"
-                variant="outline-info"
+                variant="secondary"
                 disabled={!selectedFlowId || promoting}
                 onClick={editAsFlow}
                 title="Copy this detected flow into the Request Flow Builder as editable, ordered steps.
@@ -3990,23 +4013,16 @@ That is where conditions and branches live: a detected flow is a reading of hist
   };
 
   return (
-    <Modal show={show} onHide={handleClose} fullscreen data-bs-theme="dark">
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">
-          <i className="bi bi-diagram-3 me-2" />
-          Request Flows
-          {activeTarget && activeTarget.scope_target && (
-            <span className="text-white-50 ms-2" style={{ fontSize: '0.9rem' }}>{activeTarget.scope_target}</span>
-          )}
-        </Modal.Title>
-      </Modal.Header>
-
-      <Modal.Body className="d-flex flex-column p-0" style={{ minHeight: 0, overflow: 'hidden' }}>
-        {/* The query-language help, the SAME dropdown accordion the Replay Requests repeater uses, at
-            the top of the modal. The flows list and the repeater filter the capture corpus with one
-            grammar, so they share one help panel (QueryLanguageHelp). The flow-specific notes - how the
-            query relates to flows, how built flows are handled, their run state - ride along as `extra`
-            so they live here instead of cluttering the list column. */}
+    <AppModal
+      show={show}
+      onHide={handleClose}
+      size="full"
+      surface="workspace"
+      bodyFlush
+      title="Request flows"
+      lead={activeTarget?.scope_target || ''}
+    >
+      <div className="af-a6-body">
         {activeTarget && (
           <div className="px-2 pt-2">
             <QueryLanguageHelp
@@ -4019,44 +4035,12 @@ That is where conditions and branches live: a detected flow is a reading of hist
                     A flow is a mechanism: two or more requests in succession, such as a page loading
                     its data over several API calls, an OAuth redirect chain, or a create that POSTs
                     and then reads the result back. A single request that returns or changes data on
-                    its own is not a flow and is shown in Replay Requests, not here. Active detection
-                    sends one request per endpoint, so it produces a flow only when that request
-                    redirects; its single-hop answers are in Replay Requests too.
+                    its own is not a flow and is shown in Replay Requests, not here.
                   </div>
-                  {flowsBuiltCount > 0 && (
-                    <div className="text-info mt-1">
-                      <i className="bi bi-funnel me-1" />
-                      {flowsBuiltNote || (
-                        'Built flows are listed first and are NOT filtered by the query: the query matches '
-                        + 'captured requests, and a built flow holds steps that may never have been sent.'
-                      )}
-                    </div>
-                  )}
-                  {builtVerificationTally.reported > 0 && (
-                    <div className={`mt-1 ${builtVerificationTally.verified === 0 ? 'text-warning' : 'text-white-50'}`}>
-                      <i className={`bi ${builtVerificationTally.verified === 0 ? 'bi-exclamation-triangle' : 'bi-check-circle'} me-1`} />
-                      {builtVerificationTally.verified === 0 ? (
-                        <span className="fw-semibold">
-                          Not one of these {builtVerificationTally.reported} built flow
-                          {builtVerificationTally.reported === 1 ? ' has' : 's has'} a current run.{' '}
-                        </span>
-                      ) : (
-                        <>{builtVerificationTally.verified} of {builtVerificationTally.reported} built flows verified. </>
-                      )}
-                      {builtVerificationTally.unverified > 0 && (
-                        <>{builtVerificationTally.unverified} never run. </>
-                      )}
-                      {builtVerificationTally.stale > 0 && (
-                        <>{builtVerificationTally.stale} stale (ran, then a step was edited). </>
-                      )}
-                      A built flow is text somebody wrote until it runs, and its map is the trace of a run.
-                    </div>
-                  )}
                   {flowsLoaded && flows.length > 0 && !anySourceReported && (
                     <div className="mt-1">
-                      <i className="bi bi-info-circle me-1" />
                       This build&apos;s flow list does not report a detection source, so no
-                      Passive/Active/Both badge is shown. Nothing is being guessed.
+                      Passive/Active/Both badge is shown.
                     </div>
                   )}
                 </div>
@@ -4065,8 +4049,8 @@ That is where conditions and branches live: a detected flow is a reading of hist
           </div>
         )}
         {renderBody()}
-      </Modal.Body>
-    </Modal>
+      </div>
+    </AppModal>
   );
 };
 

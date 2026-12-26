@@ -5,6 +5,7 @@ import { useWorkspace } from '../workspace/WorkspaceContext';
 import { getWorkflow } from '../workspace/sections';
 import EmptyWorkspace from '../workspace/EmptyWorkspace';
 import TargetsPage from '../workspace/TargetsPage';
+import GlobalScansPage from '../workspace/GlobalScansPage';
 import AddTargetMethodChooser from '../workspace/AddTargetMethodChooser';
 import Toolbar from './Toolbar';
 import TargetBar from './TargetBar';
@@ -52,17 +53,20 @@ export default function AppShell({
   const isEmpty = targetsLoaded && !targetsLoadError && !hasTargets;
   const isError = targetsLoaded && targetsLoadError;
   const isLoading = !targetsLoaded;
-  const showRail = !isLoading && !isError && !isEmpty && route?.view !== 'targets' && Boolean(activeWorkflowDef);
+  const isGlobalScans = route?.view === 'global-scans';
+  const showRail = !isLoading && !isError && !isEmpty && !isGlobalScans && route?.view !== 'targets' && Boolean(activeWorkflowDef);
 
-  const workDataView = isEmpty || isLoading || isError
-    ? 'empty'
-    : route?.view === 'targets'
-      ? 'targets'
-      : 'workspace';
+  const workDataView = isGlobalScans
+    ? 'global-scans'
+    : isEmpty || isLoading || isError
+      ? 'empty'
+      : route?.view === 'targets'
+        ? 'targets'
+        : 'workspace';
 
   let paneContent = null;
   if (isLoading) {
-    paneContent = <LoadingState message="Loading scope targets…" />;
+    paneContent = <LoadingState message="Loading scope targets\u2026" />;
   } else if (isError) {
     paneContent = (
       <ErrorBanner
@@ -70,6 +74,8 @@ export default function AppShell({
         onRetry={fetchScopeTargets}
       />
     );
+  } else if (isGlobalScans) {
+    paneContent = <GlobalScansPage />;
   } else if (isEmpty) {
     paneContent = (
       <EmptyWorkspace

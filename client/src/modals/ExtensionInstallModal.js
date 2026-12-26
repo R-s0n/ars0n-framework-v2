@@ -1,138 +1,212 @@
-import React from 'react';
-import { Modal, Button, Alert } from 'react-bootstrap';
+import React, { useCallback, useEffect, useState } from 'react';
+import { AppModal, Button, Callout, showToast } from '../components/ui';
+import { copyToClipboard } from '../utils/miscUtils';
 
-const ExtensionInstallModal = ({ show, onHide }) => {
+function formatCountdown(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return '0:00';
+  const totalSec = Math.ceil(ms / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+export default function ExtensionInstallModal({ show, onHide, handleClose }) {
+  const closeFn = onHide || handleClose;
+  const [pairCodeData, setPairCodeData] = useState(null);
+  const [generating, setGenerating] = useState(false);
+  const [pairError, setPairError] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const serverUrl = typeof window !== 'undefined' && window.location?.origin
+    ? window.location.origin
+    : 'http://localhost';
+
+  const generatePairCode = useCallback(async () => {
+    setGenerating(true);
+    setPairError('');
+    try {
+      const res = await fetch('/api/auth/extension/pair-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Chrome Extension' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || 'Could not generate pairing code.');
+      }
+      const fallbackExpiry = Date.now() + 5 * 60 * 1000;
+      const parsedExpiry = data.expires_at ? Date.parse(data.expires_at) : fallbackExpiry;
+      setPairCodeData({
+        code: data.pair_code || '',
+        expiresAtMs: Number.isFinite(parsedExpiry) ? parsedExpiry : fallbackExpiry,
+      });
+      setNowMs(Date.now());
+    } catch (err) {
+      setPairError(err.message || 'Could not generate pairing code.');
+    } finally {
+      setGenerating(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (show) {
+      generatePairCode();
+    } else {
+      setPairCodeData(null);
+      setPairError('');
+    }
+  }, [show, generatePairCode]);
+
+  useEffect(() => {
+    if (!show || !pairCodeData?.expiresAtMs) return undefined;
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [show, pairCodeData]);
+
+  const remainingMs = pairCodeData?.expiresAtMs ? Math.max(0, pairCodeData.expiresAtMs - nowMs) : 0;
+  const isExpired = Boolean(pairCodeData && remainingMs <= 0);
+
+  const handleCopy = async (text, label) => {
+    const ok = await copyToClipboard(text);
+    if (ok) {
+      showToast({ tone: 'info', title: `${label} copied.` });
+    }
+  };
+
   return (
-    <Modal show={show} onHide={onHide} size="lg" data-bs-theme="dark">
-      <Modal.Header closeButton className="bg-dark text-white">
-        <Modal.Title>
-          <i className="bi bi-puzzle me-2"></i>
-          Install Chrome Extension
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="bg-dark text-white">
-        <Alert variant="info">
-          <i className="bi bi-info-circle me-2"></i>
-          The ARS0N Framework Manual Crawling Extension allows you to capture HTTP traffic while manually browsing a target application.
-        </Alert>
+    <AppModal
+      show={show}
+      onHide={closeFn}
+      size="md"
+      surface="dialog"
+      title="Set up the browser extension"
+      lead="Capture authenticated HTTP traffic in Chrome while browsing a URL target."
+      footer={
+        <>
+          <Button tier="primary" size="lg" onClick={closeFn}>
+            Done
+          </Button>
+          <Button
+            tier="secondary"
+            size="lg"
+            busy={generating}
+            disabled={generating}
+            onClick={generatePairCode}
+          >
+            Generate a new code
+          </Button>
+          <Button tier="link" size="lg" onClick={closeFn}>
+            Not now
+          </Button>
+        </>
+      }
+    >
+      <div className="af-a5-stack">
+        <Callout tone="info" compact>
+          The manual crawling extension sends requests, responses, headers, and parameters for the active URL target straight to this install.
+        </Callout>
 
-        <h5 className="text-danger mb-3">Installation Steps</h5>
+        <ol className="af-a10-steps">
+          <li className="af-a10-step">
+            <span className="af-a10-step-num" aria-hidden="true">1</span>
+            <div className="af-a10-step-body">
+              <h3 className="af-a10-step-title">Load the extension in Chrome</h3>
+              <p className="af-a10-step-desc">
+                Open <code>chrome://extensions/</code>, turn on Developer mode, click Load unpacked, and select the <code>extension/</code> folder inside your Ars0n Framework install. See{' '}
+                <a
+                  href="https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Chrome unpacked extension guide (developer.chrome.com)
+                </a>{' '}
+                or check{' '}
+                <a
+                  href="https://chromewebstore.google.com/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Chrome Web Store (chromewebstore.google.com)
+                </a>
+                .
+              </p>
+              <div className="af-a10-code-row">
+                <code>ars0n-framework-v2/extension/</code>
+                <Button tier="secondary" size="sm" onClick={() => handleCopy('chrome://extensions/', 'Extensions URL')}>
+                  Copy URL
+                </Button>
+              </div>
+            </div>
+          </li>
 
-        <div className="mb-4">
-          <h6 className="text-warning">Step 1: Locate the Extension Files</h6>
-          <p>The extension files are located in the <code className="text-info">extension/</code> folder of your ARS0N Framework installation:</p>
-          <pre className="bg-darker p-3 rounded text-light">
-            <code>ars0n-framework-v2/extension/</code>
-          </pre>
-          <p className="small text-muted">This folder contains all the necessary files: manifest.json, background.js, popup.html, content.js, and icons.</p>
-        </div>
+          <li className="af-a10-step">
+            <span className="af-a10-step-num" aria-hidden="true">2</span>
+            <div className="af-a10-step-body">
+              <h3 className="af-a10-step-title">Set the framework URL</h3>
+              <p className="af-a10-step-desc">
+                Click the Ars0n Framework icon in your Chrome toolbar, open settings, and paste this server address.
+              </p>
+              <div className="af-a10-code-row">
+                <code>{serverUrl}</code>
+                <Button tier="secondary" size="sm" onClick={() => handleCopy(serverUrl, 'Framework URL')}>
+                  Copy URL
+                </Button>
+              </div>
+            </div>
+          </li>
 
-        <div className="mb-4">
-          <h6 className="text-warning">Step 2: Open Chrome Extensions Page</h6>
-          <ol className="text-light">
-            <li>Open Google Chrome browser</li>
-            <li>Navigate to <code className="text-info">chrome://extensions/</code> in the address bar</li>
-            <li>Or click the three dots menu → <strong>Extensions</strong> → <strong>Manage Extensions</strong></li>
-          </ol>
-        </div>
+          <li className="af-a10-step">
+            <span className="af-a10-step-num" aria-hidden="true">3</span>
+            <div className="af-a10-step-body">
+              <h3 className="af-a10-step-title">Pair with a one-time code</h3>
+              <p className="af-a10-step-desc">
+                Paste this 5-minute pairing code into the extension popup to mint a scoped extension token.
+              </p>
+              {pairError ? (
+                <Callout tone="warning" compact>
+                  {pairError} You can also create a token under Account security.
+                </Callout>
+              ) : pairCodeData ? (
+                <>
+                  <div className="af-a10-code-row">
+                    <code>{pairCodeData.code}</code>
+                    <div className="af-a5-inline">
+                      <span className="af-a5-hint af-tabular">
+                        {isExpired ? 'Expired' : `Expires in ${formatCountdown(remainingMs)}`}
+                      </span>
+                      <Button
+                        tier="secondary"
+                        size="sm"
+                        disabled={isExpired}
+                        onClick={() => handleCopy(pairCodeData.code, 'Pairing code')}
+                      >
+                        Copy code
+                      </Button>
+                    </div>
+                  </div>
+                  <Callout tone={isExpired ? 'warning' : 'info'} compact>
+                    {isExpired
+                      ? 'This code expired. Click Generate a new code below.'
+                      : 'Shown once. Codes expire after 5 minutes and create an extension token in Account security.'}
+                  </Callout>
+                </>
+              ) : (
+                <div className="af-a5-hint">Generating pairing code...</div>
+              )}
+            </div>
+          </li>
 
-        <div className="mb-4">
-          <h6 className="text-warning">Step 3: Enable Developer Mode</h6>
-          <ol className="text-light">
-            <li>Look for the <strong>"Developer mode"</strong> toggle in the top-right corner of the Extensions page</li>
-            <li>Click the toggle to turn it <strong className="text-success">ON</strong></li>
-            <li>You should see additional options appear: "Load unpacked", "Pack extension", etc.</li>
-          </ol>
-          <Alert variant="warning" className="mt-2">
-            <small>
-              <i className="bi bi-exclamation-triangle me-2"></i>
-              Developer mode is required to load unpacked extensions
-            </small>
-          </Alert>
-        </div>
-
-        <div className="mb-4">
-          <h6 className="text-warning">Step 4: Load the Extension</h6>
-          <ol className="text-light">
-            <li>Click the <strong>"Load unpacked"</strong> button that appeared in the top-left</li>
-            <li>A file browser window will open</li>
-            <li>Navigate to your ARS0N Framework installation directory</li>
-            <li>Select the <code className="text-info">extension/</code> folder (the folder itself, not individual files)</li>
-            <li>Click <strong>"Select Folder"</strong></li>
-          </ol>
-          <p className="small text-muted mt-2">
-            Example path: <code>C:\Users\YourName\ars0n-framework-v2\extension\</code>
-          </p>
-        </div>
-
-        <div className="mb-4">
-          <h6 className="text-warning">Step 5: Verify Installation</h6>
-          <ol className="text-light">
-            <li>The extension should now appear in your list of installed extensions</li>
-            <li>Look for <strong className="text-danger">"Ars0n Framework - Manual Crawling"</strong></li>
-            <li>Make sure it's <strong className="text-success">enabled</strong> (toggle should be blue/on)</li>
-            <li>You should see the extension icon in your Chrome toolbar (you may need to pin it)</li>
-          </ol>
-        </div>
-
-        <div className="mb-4">
-          <h6 className="text-warning">Step 6: Configure Extension Settings</h6>
-          <ol className="text-light">
-            <li>Click the extension icon in the Chrome toolbar</li>
-            <li>Click the gear/settings icon in the popup</li>
-            <li>Set the <strong>Framework URL</strong> to match your framework installation:</li>
-          </ol>
-          <pre className="bg-darker p-3 rounded text-light mt-2">
-            <code>http://localhost</code>
-          </pre>
-          <p className="small text-muted">
-            If you're running the framework on a different port or host, update the URL accordingly (e.g., http://localhost:8080)
-          </p>
-        </div>
-
-        <div className="mb-4">
-          <h6 className="text-warning">Step 7: Start Capturing Traffic</h6>
-          <ol className="text-light">
-            <li>In the ARS0N Framework, select a target from your scope list</li>
-            <li>Navigate to the target URL in Chrome</li>
-            <li>Click the extension icon to open the popup</li>
-            <li>The target should be automatically selected (if not, select it from the dropdown)</li>
-            <li>Click <strong className="text-danger">"Start Capture"</strong></li>
-            <li>Browse the target application normally - all HTTP traffic will be captured</li>
-            <li>Click <strong>"Stop Capture"</strong> when finished</li>
-            <li>View results in the framework by clicking <strong>"View Results"</strong></li>
-          </ol>
-        </div>
-
-        <Alert variant="success">
-          <strong><i className="bi bi-check-circle me-2"></i>Tips for Best Results:</strong>
-          <ul className="mb-0 mt-2 small">
-            <li>Capture traffic for authenticated areas by logging in first, then starting capture</li>
-            <li>Navigate through different sections of the application to discover all endpoints</li>
-            <li>Submit forms, perform searches, and interact with dynamic content</li>
-            <li>The extension captures GET/POST parameters, request/response headers, and body content</li>
-            <li>You can stop and start capture multiple times - all data is saved to the same session</li>
-          </ul>
-        </Alert>
-
-        <Alert variant="warning" className="mt-3">
-          <strong><i className="bi bi-exclamation-triangle me-2"></i>Troubleshooting:</strong>
-          <ul className="mb-0 mt-2 small">
-            <li><strong>Extension won't load:</strong> Make sure you selected the entire extension folder, not individual files</li>
-            <li><strong>Can't connect to framework:</strong> Verify the Framework URL in extension settings matches your installation</li>
-            <li><strong>No targets showing:</strong> Make sure you have created URL-type targets in your scope</li>
-            <li><strong>Not capturing requests:</strong> Check that the page URL matches your target URL (including www/non-www)</li>
-            <li><strong>Extension conflicts:</strong> If you have password managers like LastPass, try using Incognito mode with only the ARS0N extension enabled</li>
-          </ul>
-        </Alert>
-      </Modal.Body>
-      <Modal.Footer className="bg-dark text-white">
-        <Button variant="outline-secondary" onClick={onHide}>
-          Close
-        </Button>
-      </Modal.Footer>
-    </Modal>
+          <li className="af-a10-step">
+            <span className="af-a10-step-num" aria-hidden="true">4</span>
+            <div className="af-a10-step-body">
+              <h3 className="af-a10-step-title">Start capturing traffic</h3>
+              <p className="af-a10-step-desc">
+                Select a URL target in Ars0n Framework, open the target in Chrome, sign in if needed, and click Start Capture in the extension popup.
+              </p>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </AppModal>
   );
-};
-
-export default ExtensionInstallModal;
+}
