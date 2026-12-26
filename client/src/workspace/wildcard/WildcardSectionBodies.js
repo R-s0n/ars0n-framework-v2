@@ -152,6 +152,7 @@ export function WildcardSubdomainScrapingBody({ ws }) {
             metrics={[{ label: 'Subdomains', value: item.count }]}
             onStart={item.onStart}
             onResults={item.onResults}
+            onHistory={ws.openRunHistory ? () => ws.openRunHistory(item.toolKey) : null}
             onConfigure={() =>
               ws.setWildcardConfigTool({
                 key: TOOL_NAMES[item.toolKey]?.configKey || item.toolKey,
@@ -277,6 +278,7 @@ export function WildcardBruteForceBody({ ws }) {
               metrics={[{ label: 'Subdomains', value: shuffleCount }]}
               onStart={ws.startShuffleDNSScan}
               onResults={ws.handleOpenShuffleDNSResultsModal}
+              onHistory={ws.openRunHistory ? () => ws.openRunHistory('shuffledns') : null}
               onConfigure={() =>
                 ws.setWildcardConfigTool({ key: 'shuffledns', name: TOOL_NAMES.shuffledns.name })
               }
@@ -295,6 +297,7 @@ export function WildcardBruteForceBody({ ws }) {
               metrics={[{ label: 'Subdomains', value: cewlCount }]}
               onStart={ws.startCeWLScan}
               onResults={ws.handleOpenCeWLResultsModal}
+              onHistory={ws.openRunHistory ? () => ws.openRunHistory('cewl') : null}
               onConfigure={() =>
                 ws.setWildcardConfigTool({ key: 'cewl', name: TOOL_NAMES.cewl.name })
               }
@@ -327,6 +330,7 @@ export function WildcardJavascriptDiscoveryBody({ ws }) {
               metrics={[{ label: 'Subdomains', value: gospiderCount }]}
               onStart={ws.startGoSpiderScan}
               onResults={ws.handleOpenGoSpiderResultsModal}
+              onHistory={ws.openRunHistory ? () => ws.openRunHistory('gospider') : null}
               onConfigure={() =>
                 ws.setWildcardConfigTool({ key: 'gospider', name: TOOL_NAMES.gospider.name })
               }
@@ -345,6 +349,7 @@ export function WildcardJavascriptDiscoveryBody({ ws }) {
               metrics={[{ label: 'Subdomains', value: subdomainizerCount }]}
               onStart={ws.startSubdomainizerScan}
               onResults={ws.handleOpenSubdomainizerResultsModal}
+              onHistory={ws.openRunHistory ? () => ws.openRunHistory('subdomainizer') : null}
               onConfigure={() =>
                 ws.setWildcardConfigTool({
                   key: 'subdomainizer',
@@ -407,6 +412,7 @@ export function WildcardDecisionPointBody({ ws }) {
               }
               onStart={ws.startMetaDataScan}
               onResults={ws.handleOpenMetaDataModal}
+              onHistory={ws.openRunHistory ? () => ws.openRunHistory('metadata') : null}
               onConfigure={ws.handleOpenConfigureMetaDataModal}
               configureDisabled={!hasHttpx}
               more={[

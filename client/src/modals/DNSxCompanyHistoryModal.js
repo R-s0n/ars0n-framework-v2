@@ -1,190 +1,105 @@
-import { useState } from 'react';
-import { Modal, Button, Table, Spinner, Badge } from 'react-bootstrap';
+import React from 'react';
+import { RunHistorySheet } from '../components/ui';
+import { formatCount } from '../utils/formatters';
 
-export const DNSxCompanyHistoryModal = ({ 
-  show, 
-  handleClose, 
-  scans 
+function getDNSRecordCount(scan) {
+  if (!scan?.result || scan.result === 'null' || scan.result === '') return 0;
+  try {
+    const parsed = JSON.parse(scan.result);
+    return Array.isArray(parsed) ? parsed.length : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function getScannedDomains(scan) {
+  if (!scan?.domains) return [];
+  if (Array.isArray(scan.domains)) return scan.domains;
+  try {
+    const parsed = JSON.parse(scan.domains);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function getRecordTypeBreakdown(scan) {
+  if (!scan?.result || scan.result === 'null' || scan.result === '') return [];
+  try {
+    const parsed = JSON.parse(scan.result);
+    if (!Array.isArray(parsed)) return [];
+    const counts = {};
+    for (const rec of parsed) {
+      const type = rec?.record_type || 'Unknown';
+      counts[type] = (counts[type] || 0) + 1;
+    }
+    return Object.entries(counts).sort(([a], [b]) => a.localeCompare(b));
+  } catch {
+    return [];
+  }
+}
+
+export const DNSxCompanyHistoryModal = ({
+  show,
+  handleClose,
+  scans = [],
+  scopeTarget = '',
 }) => {
-  const [loading, setLoading] = useState(false);
-
-  const getDNSRecordCount = (scan) => {
-    if (!scan.result || scan.result === 'null' || scan.result === '') {
-      return 0;
-    }
-
-    try {
-      const result = JSON.parse(scan.result);
-      return result.length || 0;
-    } catch (error) {
-      return 0;
-    }
-  };
-
-  const getScannedDomainsCount = (scan) => {
-    if (!scan.domains || !Array.isArray(scan.domains)) {
-      return 0;
-    }
-    return scan.domains.length;
-  };
-
-  const getScannedDomains = (scan) => {
-    if (!scan.domains || !Array.isArray(scan.domains)) {
-      return [];
-    }
-    return scan.domains;
-  };
-
-  const getRecordTypeBreakdown = (scan) => {
-    if (!scan.result || scan.result === 'null' || scan.result === '') {
-      return {};
-    }
-
-    try {
-      const result = JSON.parse(scan.result);
-      const breakdown = {};
-      
-      result.forEach(record => {
-        const type = record.record_type || 'Unknown';
-        breakdown[type] = (breakdown[type] || 0) + 1;
-      });
-      
-      return breakdown;
-    } catch (error) {
-      return {};
-    }
-  };
-
-  const renderRecordTypeBadges = (scan) => {
-    const breakdown = getRecordTypeBreakdown(scan);
-    const entries = Object.entries(breakdown);
-    
-    if (entries.length === 0) {
-      return <span className="text-muted small">No records</span>;
-    }
-
-    return entries.map(([type, count]) => {
-      let variant = 'secondary';
-      switch (type) {
-        case 'A': variant = 'success'; break;
-        case 'AAAA': variant = 'info'; break;
-        case 'CNAME': variant = 'warning'; break;
-        case 'MX': variant = 'danger'; break;
-        case 'NS': variant = 'primary'; break;
-        case 'TXT': variant = 'secondary'; break;
-        case 'PTR': variant = 'dark'; break;
-        case 'SRV': variant = 'purple'; break;
-      }
-      
-      return (
-        <Badge key={type} bg={variant} className="me-1">
-          {type}: {count}
-        </Badge>
-      );
-    });
-  };
-
+  const targetPrefix = scopeTarget ? `${scopeTarget} \u00b7 ` : '';
   return (
-    <Modal show={show} onHide={handleClose} size="xl" data-bs-theme="dark" className="text-white">
-      <Modal.Header closeButton className="bg-dark border-secondary">
-        <Modal.Title className="text-danger">
-          <i className="bi bi-dns me-2"></i>
-          DNSx Company Scan History
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="bg-dark text-white" style={{ maxHeight: '70vh', overflowY: 'auto' }}>
-        {loading ? (
-          <div className="text-center py-4">
-            <Spinner animation="border" role="status" variant="danger">
-              <span className="visually-hidden">Loading...</span>
-            </Spinner>
-          </div>
-        ) : (
-          <>
-            {scans && scans.length > 0 ? (
-              <Table striped bordered hover variant="dark" responsive>
-                <thead>
-                  <tr>
-                    <th>Scan ID</th>
-                    <th>Domains Scanned</th>
-                    <th>DNS Records Found</th>
-                    <th>Record Types</th>
-                    <th>Status</th>
-                    <th>Started</th>
-                    <th>Execution Time</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {scans.map((scan, index) => (
-                    <tr key={index}>
-                      <td>
-                        <code className="text-info small">
-                          {scan.scan_id?.substring(0, 8)}...
-                        </code>
-                      </td>
-                      <td>
-                        <div className="d-flex align-items-center">
-                          <span className="me-2">{getScannedDomainsCount(scan)}</span>
-                          {getScannedDomainsCount(scan) > 0 && (
-                            <div className="text-muted small">
-                              {getScannedDomains(scan).slice(0, 2).map((domain, i) => (
-                                <div key={i}>{domain}</div>
-                              ))}
-                              {getScannedDomainsCount(scan) > 2 && (
-                                <div>+{getScannedDomainsCount(scan) - 2} more...</div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      </td>
-                      <td>
-                        <Badge bg="info" className="me-1">
-                          {getDNSRecordCount(scan)}
-                        </Badge>
-                      </td>
-                      <td>
-                        <div style={{ maxWidth: '200px' }}>
-                          {renderRecordTypeBadges(scan)}
-                        </div>
-                      </td>
-                      <td>
-                        <Badge 
-                          bg={scan.status === 'success' ? 'success' : 
-                              scan.status === 'running' ? 'warning' : 
-                              scan.status === 'pending' ? 'info' : 'danger'}
-                        >
-                          {scan.status}
-                        </Badge>
-                      </td>
-                      <td className="small text-muted">
-                        {new Date(scan.created_at).toLocaleString()}
-                      </td>
-                      <td className="small">
-                        {scan.execution_time?.String || 'N/A'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
-            ) : (
-              <div className="text-center py-5">
-                <div className="text-white-50 mb-3">
-                  <i className="bi bi-clock-history" style={{ fontSize: '3rem' }}></i>
-                </div>
-                <h5 className="text-white-50 mb-3">No Scan History</h5>
-                <p className="text-white-50">
-                  No DNSx Company scans have been run yet for this target.
-                </p>
+    <RunHistorySheet
+      show={show}
+      onHide={handleClose}
+      title="dnsx history"
+      lead={`${targetPrefix}Cloud assets (DNS) \u00b7 select a run to see it`}
+      runs={scans}
+      foundLabel="DNS records"
+      foundValue={getDNSRecordCount}
+      targetsValue={(scan) => getScannedDomains(scan).length}
+      tableId="dnsx-company-history"
+      emptyTitle="No dnsx runs yet"
+      emptyDescription="Run a dnsx scan to see run history here."
+      expandable={{
+        label: () => 'Show record types and scanned domains',
+        render: (scan) => {
+          const domains = getScannedDomains(scan);
+          const breakdown = getRecordTypeBreakdown(scan);
+          return (
+            <div className="af-history-expand-grid">
+              <div>
+                <div className="af-drawer-sec-title">Record types</div>
+                {breakdown.length > 0 ? (
+                  <div className="af-cell-tags">
+                    {breakdown.map(([type, count]) => (
+                      <span key={type} className="af-badge">
+                        {type} {formatCount(count)}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="af-cell-muted">No records</span>
+                )}
               </div>
-            )}
-          </>
-        )}
-      </Modal.Body>
-      <Modal.Footer className="bg-dark border-secondary">
-        <Button variant="secondary" onClick={handleClose}>
-          Close
-        </Button>
-      </Modal.Footer>
-    </Modal>
+              <div>
+                <div className="af-drawer-sec-title">
+                  Domains scanned ({formatCount(domains.length)})
+                </div>
+                {domains.length > 0 ? (
+                  <ul className="af-drawer-url-list">
+                    {domains.map((domain, idx) => (
+                      <li key={`${domain}-${idx}`} className="af-mono">
+                        {domain}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <span className="af-cell-muted">No domain list recorded</span>
+                )}
+              </div>
+            </div>
+          );
+        },
+      }}
+    />
   );
-}; 
+};

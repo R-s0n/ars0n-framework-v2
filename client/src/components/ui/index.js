@@ -12,6 +12,7 @@ export { default as FilterBar } from './FilterBar';
 export { default as MoreFiltersMenu } from './MoreFiltersMenu';
 export { default as DetailDrawer } from './DetailDrawer';
 export { default as SecretText } from './SecretText';
+export { default as RunHistorySheet, RunHistoryTable } from './RunHistorySheet';
 export { default as StatusPill } from './StatusPill';
 export { default as SeverityBadge, SeveritySummary, HttpStatusCode } from './SeverityBadge';
 export { default as TimeAgo } from './TimeAgo';

@@ -521,6 +521,7 @@ export function URLArchiveJsMiningBody({ ws }) {
             metrics={item.metrics}
             onStart={item.onStart}
             onResults={item.onResults}
+            onHistory={ws.openRunHistory ? () => ws.openRunHistory(item.toolKey) : null}
             onConfigure={item.onConfigure}
           />
         ),
@@ -582,6 +583,7 @@ export function URLLiveCrawlingBody({ ws }) {
             metrics={item.metrics}
             onStart={item.onStart}
             onResults={item.onResults}
+            onHistory={ws.openRunHistory ? () => ws.openRunHistory(item.toolKey) : null}
             onConfigure={item.onConfigure}
           />
         ),
@@ -709,6 +711,7 @@ export function URLHiddenVectorsChunkingBody({ ws }) {
               ]}
               onStart={ws.startArjunScan}
               onResults={ws.handleOpenArjunResultsModal}
+              onHistory={ws.openRunHistory ? () => ws.openRunHistory('arjun') : null}
               onConfigure={ws.handleOpenArjunConfigModal}
             />
           ),
@@ -735,6 +738,7 @@ export function URLHiddenVectorsChunkingBody({ ws }) {
               ]}
               onStart={ws.startX8Scan}
               onResults={ws.handleOpenX8ResultsModal}
+              onHistory={ws.openRunHistory ? () => ws.openRunHistory('x8') : null}
               onConfigure={ws.handleOpenX8ConfigModal}
             />
           ),

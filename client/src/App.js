@@ -5,7 +5,9 @@ import useTargetURLs, { targetURLsKey } from './hooks/useTargetURLs.js';
 import { cancelAllScanPolls } from './utils/scanPolling.js';
 import { DEFAULT_NUCLEI_TEMPLATES, DEFAULT_NUCLEI_SEVERITIES } from './utils/nucleiDefaults';
 import { getHttpxResultsCount, calculateEstimatedScanTime } from './utils/scanMetrics.js';
-import { confirmDialog, StatusPill, showToast as pushGlobalToast } from './components/ui';
+import { confirmDialog, RunHistorySheet, StatusPill, showToast as pushGlobalToast } from './components/ui';
+import { TOOL_NAMES } from './data/toolNames.js';
+import { countLines, gauSubdomainCount } from './workspace/sections/metricHelpers.js';
 import AppShell from './shell/AppShell.js';
 import ActivityProvider from './shell/ActivityProvider.js';
 import {
@@ -166,6 +168,8 @@ import { normalizeTriageStatus, triageCardLine } from './utils/triageCardHelpers
 import { summariseSessionTtl } from './utils/sessionCardHelpers';
 const lazyNamed = (loader, exportName) => lazy(() => loader().then((m) => ({ default: m[exportName] })));
 const AddScopeTargetModal = lazy(() => import('./modals/addScopeTargetModal.js'));
+const AmassHistoryModal = lazy(() => import('./modals/AmassHistoryModal.js'));
+const AutoScanHistoryModal = lazy(() => import('./modals/AutoScanHistoryModal.js'));
 const DNSRecordsModal = lazyNamed(() => import('./modals/amassModals.js'), 'DNSRecordsModal');
 const SubdomainsModal = lazyNamed(() => import('./modals/amassModals.js'), 'SubdomainsModal');
 const CloudDomainsModal = lazyNamed(() => import('./modals/amassModals.js'), 'CloudDomainsModal');
@@ -591,6 +595,7 @@ function countURLToolEndpoints(scan) {
 
 function App() {
   const [showScanHistoryModal, setShowScanHistoryModal] = useState(false);
+  const [runHistoryModal, setRunHistoryModal] = useState(null);
   const [showRawResultsModal, setShowRawResultsModal] = useState(false);
   const [showDNSRecordsModal, setShowDNSRecordsModal] = useState(false);
   const [scanHistory, setScanHistory] = useState([]);
@@ -8027,6 +8032,193 @@ function App() {
     });
   }, [scanStore, queryClient, activeTarget?.id, activeTarget?.type]);
 
+  const openRunHistory = useCallback(
+    async (toolKey, opts = {}) => {
+      const toolRec = TOOL_NAMES[toolKey];
+      const name = toolRec?.name || toolKey;
+      const targetName = activeTarget?.scope_target || '';
+      const targetPrefix = targetName ? `${targetName} \u00b7 ` : '';
+
+      const localMap = {
+        sublist3r: {
+          runs: sublist3rScans,
+          section: 'Subdomain scraping',
+          foundLabel: 'Subdomains',
+          foundValue: (s) => countLines(s?.result) ?? 0,
+        },
+        assetfinder: {
+          runs: assetfinderScans,
+          section: 'Subdomain scraping',
+          foundLabel: 'Subdomains',
+          foundValue: (s) => countLines(s?.result) ?? 0,
+        },
+        gau: {
+          runs: gauScans,
+          section: 'Subdomain scraping',
+          foundLabel: 'Subdomains',
+          foundValue: (s) => gauSubdomainCount(s) ?? 0,
+        },
+        ctl: {
+          runs: ctlScans,
+          section: 'Subdomain scraping',
+          foundLabel: 'Subdomains',
+          foundValue: (s) => countLines(s?.result) ?? 0,
+        },
+        subfinder: {
+          runs: subfinderScans,
+          section: 'Subdomain scraping',
+          foundLabel: 'Subdomains',
+          foundValue: (s) => countLines(s?.result) ?? 0,
+        },
+        shuffledns: {
+          runs: shuffleDNSScans,
+          section: 'Brute force',
+          foundLabel: 'Subdomains',
+          foundValue: (s) => countLines(s?.result) ?? 0,
+        },
+        cewl: {
+          runs: shuffleDNSCustomScans?.length ? shuffleDNSCustomScans : cewlScans,
+          section: 'Brute force',
+          foundLabel: 'Subdomains',
+          foundValue: (s) => countLines(s?.result) ?? 0,
+        },
+        gospider: {
+          runs: gospiderScans,
+          section: 'JavaScript and link discovery',
+          foundLabel: 'Subdomains',
+          foundValue: (s) => countLines(s?.result) ?? 0,
+        },
+        subdomainizer: {
+          runs: subdomainizerScans,
+          section: 'JavaScript and link discovery',
+          foundLabel: 'Subdomains',
+          foundValue: (s) => countLines(s?.result) ?? 0,
+        },
+        metadata: {
+          runs: MetaDataScans,
+          section: 'Decision point',
+          foundLabel: 'Web servers',
+          foundValue: (s) => Number(s?.total_urls ?? 0),
+        },
+        waybackurls: {
+          runs: waybackURLsScans,
+          section: 'Archive and JavaScript mining',
+          foundLabel: 'Endpoints',
+          foundValue: (s) => Number(s?.endpoints_found ?? countLines(s?.result) ?? 0),
+        },
+        'linkfinder-url': {
+          runs: linkFinderURLScans,
+          section: 'Archive and JavaScript mining',
+          foundLabel: 'Endpoints',
+          foundValue: (s) => Number(s?.endpoints_found ?? countLines(s?.result) ?? 0),
+        },
+        'gau-url': {
+          runs: gauURLScans,
+          section: 'Archive and JavaScript mining',
+          foundLabel: 'Endpoints',
+          foundValue: (s) => Number(s?.endpoints_found ?? countLines(s?.result) ?? 0),
+        },
+        'katana-url': {
+          runs: katanaURLScans,
+          section: 'Live target crawling',
+          foundLabel: 'Endpoints',
+          foundValue: (s) => Number(s?.endpoints_found ?? countLines(s?.result) ?? 0),
+        },
+        'gospider-url': {
+          runs: goSpiderURLScans,
+          section: 'Live target crawling',
+          foundLabel: 'Endpoints',
+          foundValue: (s) => Number(s?.endpoints_found ?? countLines(s?.result) ?? 0),
+        },
+        arjun: {
+          runs: arjunScans,
+          section: 'Hidden vectors: chunking',
+          foundLabel: 'Parameters',
+          foundValue: (s) => Number(s?.parameters_found ?? 0),
+        },
+        x8: {
+          runs: x8Scans,
+          section: 'Hidden vectors: chunking',
+          foundLabel: 'Parameters',
+          foundValue: (s) => Number(s?.parameters_found ?? 0),
+        },
+      };
+
+      const entry = localMap[toolKey];
+      if (entry) {
+        setRunHistoryModal({
+          toolKey,
+          title: `${name} history`,
+          lead: `${targetPrefix}${entry.section} \u00b7 select a run to see it`,
+          runs: Array.isArray(entry.runs) ? entry.runs : [],
+          foundLabel: entry.foundLabel,
+          foundValue: entry.foundValue,
+          tableId: `${toolKey}-history`,
+          status: 'ready',
+          error: null,
+        });
+        return;
+      }
+
+      if (opts.category && activeTarget?.id) {
+        const secLabel = opts.sectionTitle || opts.category;
+        setRunHistoryModal({
+          toolKey,
+          title: `${name} history`,
+          lead: `${targetPrefix}${secLabel} \u00b7 select a run to see it`,
+          runs: [],
+          foundLabel: 'Findings',
+          foundValue: (s) => Number(s?.finding_count ?? 0),
+          targetsValue: (s) => Number(s?.eligible_vectors ?? 0),
+          tableId: `${toolKey}-history`,
+          status: 'loading',
+          error: null,
+        });
+        try {
+          const res = await fetch(
+            `/api/${encodeURIComponent(opts.category)}/${encodeURIComponent(activeTarget.id)}/${encodeURIComponent(toolKey)}/runs`
+          );
+          if (!res.ok) throw new Error(`Failed to load ${name} runs`);
+          const data = await res.json();
+          const list = Array.isArray(data) ? data : (Array.isArray(data?.runs) ? data.runs : []);
+          setRunHistoryModal((prev) =>
+            prev && prev.toolKey === toolKey
+              ? { ...prev, runs: list, status: 'ready', error: null }
+              : prev
+          );
+        } catch (err) {
+          setRunHistoryModal((prev) =>
+            prev && prev.toolKey === toolKey
+              ? { ...prev, status: 'error', error: err?.message || `We couldn't load ${name} run history.` }
+              : prev
+          );
+        }
+      }
+    },
+    [
+      activeTarget?.id,
+      activeTarget?.scope_target,
+      sublist3rScans,
+      assetfinderScans,
+      gauScans,
+      ctlScans,
+      subfinderScans,
+      shuffleDNSScans,
+      shuffleDNSCustomScans,
+      cewlScans,
+      gospiderScans,
+      subdomainizerScans,
+      MetaDataScans,
+      waybackURLsScans,
+      linkFinderURLScans,
+      gauURLScans,
+      katanaURLScans,
+      goSpiderURLScans,
+      arjunScans,
+      x8Scans,
+    ]
+  );
+
   const autoScanMeta = useMemo(
     () => ({
       active: Boolean(autoScan?.isRunning || autoScan?.isPaused),
@@ -8221,6 +8413,7 @@ function App() {
     handleRunDetectFlows,
     handleSetThreatTestStatus,
     handleTrimNetworkRanges,
+    openRunHistory,
     hasCensysApiKey,
     hasGitHubApiKey,
     hasSecurityTrailsApiKey,
@@ -8582,33 +8775,35 @@ function App() {
         />
       </Suspense>
 
-      <Modal data-bs-theme="dark" show={showScanHistoryModal} onHide={handleCloseScanHistoryModal} size="xl">
-        <Modal.Header closeButton>
-          <Modal.Title className='text-danger'>Scan History</Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          <Table striped bordered hover>
-            <thead>
-              <tr>
-                <th>Scan ID</th>
-                <th>Execution Time</th>
-                <th>Number of Results</th>
-                <th>Created At</th>
-              </tr>
-            </thead>
-            <tbody>
-              {scanHistory.map((scan) => (
-                <tr key={scan.scan_id}>
-                  <td>{scan.scan_id || "ERROR"}</td>
-                  <td>{getExecutionTime(scan.execution_time) || "---"}</td>
-                  <td>{getResultLength(scan) || "---"}</td>
-                  <td>{Date(scan.created_at) || "ERROR"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        </Modal.Body>
-      </Modal>
+      {showScanHistoryModal && (
+        <Suspense fallback={null}>
+          <AmassHistoryModal
+            show={showScanHistoryModal}
+            handleClose={handleCloseScanHistoryModal}
+            scans={scanHistory}
+            scopeTarget={activeTarget?.scope_target || ''}
+            getResultLength={getResultLength}
+          />
+        </Suspense>
+      )}
+
+      {runHistoryModal && (
+        <RunHistorySheet
+          show
+          onHide={() => setRunHistoryModal(null)}
+          title={runHistoryModal.title}
+          lead={runHistoryModal.lead}
+          runs={runHistoryModal.runs}
+          foundLabel={runHistoryModal.foundLabel}
+          foundValue={runHistoryModal.foundValue}
+          targetsValue={runHistoryModal.targetsValue}
+          tableId={runHistoryModal.tableId}
+          status={runHistoryModal.status}
+          error={runHistoryModal.error}
+          emptyTitle={`No ${runHistoryModal.title.replace(/ history$/, '')} runs yet`}
+          emptyDescription="Start a scan to see run history here."
+        />
+      )}
 
       <Modal data-bs-theme="dark" show={showRawResultsModal} onHide={handleCloseRawResultsModal} size="lg">
         <Modal.Header closeButton>
@@ -8849,85 +9044,16 @@ function App() {
           fetchScopeTargets={fetchScopeTargets}
         />
       </Suspense>
-      <Modal data-bs-theme="dark" show={showAutoScanHistoryModal} onHide={handleCloseAutoScanHistoryModal} size="xl" dialogClassName="modal-90w">
-        <Modal.Header closeButton>
-          <Modal.Title className='text-danger'>Auto Scan History</Modal.Title>
-        </Modal.Header>
-        <Modal.Body style={{overflowX: 'auto'}}>
-          <Table striped bordered hover responsive>
-            <thead>
-              <tr>
-                <th className="text-center">Start Time</th>
-                <th className="text-center">Duration</th>
-                <th className="text-center">Status</th>
-                <th className="text-center">Consolidated Subdomains</th>
-                <th className="text-center">Live Web Servers</th>
-                <th colSpan={6} className="text-center bg-dark border-danger">Subdomain Scraping</th>
-                <th className="text-center bg-dark border-danger">R1</th>
-                <th colSpan={2} className="text-center bg-dark border-danger">Brute Force</th>
-                <th className="text-center bg-dark border-danger">R2</th>
-                <th colSpan={2} className="text-center bg-dark border-danger">JS/Link Discovery</th>
-                <th className="text-center bg-dark border-danger">R3</th>
-                <th className="text-center bg-dark border-danger">Metadata</th>
-              </tr>
-              <tr>
-                <th colSpan={5}></th>
-                <th className="text-center" style={{width: '40px'}}>AM</th>
-                <th className="text-center" style={{width: '40px'}}>SL3</th>
-                <th className="text-center" style={{width: '40px'}}>AF</th>
-                <th className="text-center" style={{width: '40px'}}>GAU</th>
-                <th className="text-center" style={{width: '40px'}}>CTL</th>
-                <th className="text-center" style={{width: '40px'}}>SF</th>
-                <th className="text-center" style={{width: '40px'}}>HX1</th>
-                <th className="text-center" style={{width: '40px'}}>SDS</th>
-                <th className="text-center" style={{width: '40px'}}>CWL</th>
-                <th className="text-center" style={{width: '40px'}}>HX2</th>
-                <th className="text-center" style={{width: '40px'}}>GS</th>
-                <th className="text-center" style={{width: '40px'}}>SDZ</th>
-                <th className="text-center" style={{width: '40px'}}>HX3</th>
-                <th className="text-center" style={{width: '40px'}}>MD</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(!autoScanSessions || autoScanSessions.length === 0) ? (
-                <tr>
-                  <td colSpan={19} className="text-center text-white-50">
-                    No auto scan sessions found for this target.
-                  </td>
-                </tr>
-              ) : (
-                autoScanSessions.map((session) => (
-                  <tr key={session.session_id}>
-                    <td>{session.start_time}</td>
-                    <td>{session.duration || '-'}</td>
-                    <td>
-                      <span className={`text-${session.status === 'completed' ? 'success' : session.status === 'cancelled' ? 'warning' : 'primary'}`}>
-                        {session.status.charAt(0).toUpperCase() + session.status.slice(1)}
-                      </span>
-                    </td>
-                    <td className="text-center"><strong>{session.final_consolidated_subdomains || '0'}</strong></td>
-                    <td className="text-center"><strong>{session.final_live_web_servers || '0'}</strong></td>
-                    <td className="text-center">{session.config?.amass ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.sublist3r ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.assetfinder ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.gau ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.ctl ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.subfinder ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.httpx_round1 ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.shuffledns ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.cewl ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.httpx_round2 ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.gospider ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.subdomainizer ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.httpx_round3 ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{(session.config?.metadata || session.config?.nuclei_screenshot) ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </Table>
-        </Modal.Body>
-      </Modal>
+      {showAutoScanHistoryModal && (
+        <Suspense fallback={null}>
+          <AutoScanHistoryModal
+            show={showAutoScanHistoryModal}
+            handleClose={handleCloseAutoScanHistoryModal}
+            sessions={autoScanSessions}
+            scopeTarget={activeTarget?.scope_target || ''}
+          />
+        </Suspense>
+      )}
 
       {showMetabigorCompanyResultsModal && (<Suspense fallback={null}><MetabigorCompanyResultsModal
         showMetabigorCompanyResultsModal={showMetabigorCompanyResultsModal}
@@ -9654,6 +9780,12 @@ function App() {
         show={showNucleiHistoryModal}
         handleClose={handleCloseNucleiHistoryModal}
         scans={nucleiScans}
+        scopeTarget={activeTarget?.scope_target || ''}
+        onOpenRun={(run) => {
+          setActiveNucleiScan(run);
+          handleCloseNucleiHistoryModal();
+          setShowNucleiResultsModal(true);
+        }}
       /></Suspense>)}
 
       {showWildcardNucleiResultsModal && (<Suspense fallback={null}><NucleiResultsModal
@@ -9670,6 +9802,12 @@ function App() {
         show={showWildcardNucleiHistoryModal}
         handleClose={handleCloseWildcardNucleiHistoryModal}
         scans={wildcardNucleiScans}
+        scopeTarget={activeTarget?.scope_target || ''}
+        onOpenRun={(run) => {
+          setActiveWildcardNucleiScan(run);
+          handleCloseWildcardNucleiHistoryModal();
+          setShowWildcardNucleiResultsModal(true);
+        }}
       /></Suspense>)}
 
       {/* Reached from the header rather than a target card, so it takes the whole target list and

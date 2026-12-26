@@ -1378,3 +1378,106 @@
   background-color: var(--text);
   flex: none;
 }
+
+/* RunHistorySheet (3.11) */
+.af-run-history {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.af-run-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  background-color: var(--surface-canvas);
+}
+
+.af-run-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.af-run-panel-title {
+  margin: 0;
+  font-size: var(--font-size-16);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text);
+}
+
+.af-run-panel-dur {
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+}
+
+.af-run-panel-id {
+  margin-left: auto;
+  font-size: var(--font-size-12);
+  color: var(--text-tertiary);
+}
+
+.af-run-panel-stderr {
+  margin-top: var(--space-2);
+  max-height: 14rem;
+  overflow: auto;
+}
+
+.af-run-panel-cmd {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.af-run-panel-note {
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+}
+
+.af-run-panel-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.af-history-expand-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: var(--space-4);
+}
+
+.af-autoscan-history-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: var(--space-3);
+}
+
+.af-autoscan-history-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-panel);
+}
+
+.af-autoscan-history-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--font-size-13);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text);
+}
+
+.af-autoscan-history-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}

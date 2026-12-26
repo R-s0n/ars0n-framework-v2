@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { Modal, Button, Badge, ListGroup, Row, Col, Card, Alert, Pagination, Table } from 'react-bootstrap';
+import { RunHistorySheet } from '../components/ui';
 import { copyToClipboard } from '../utils/miscUtils';
 
 export const NucleiResultsModal = ({ 
@@ -1124,10 +1125,12 @@ export const NucleiResultsModal = ({
   );
 };
 
-export const NucleiHistoryModal = ({ 
-  show, 
-  handleClose, 
-  scans 
+export const NucleiHistoryModal = ({
+  show,
+  handleClose,
+  scans = [],
+  scopeTarget = '',
+  onOpenRun = null,
 }) => {
   const getFindingsCount = (scan) => {
     if (!scan?.result) return 0;
@@ -1137,124 +1140,28 @@ export const NucleiHistoryModal = ({
         return Array.isArray(parsed) ? parsed.length : 0;
       }
       return Array.isArray(scan.result) ? scan.result.length : 0;
-    } catch (error) {
+    } catch {
       return 0;
     }
   };
 
-  const getErrorDisplay = (error) => {
-    if (!error) return null;
-    if (error.includes('timeout')) {
-      return (
-        <span className="text-warning" title="Scan timed out">
-          <i className="bi bi-clock-fill me-1"></i>
-          Timeout
-        </span>
-      );
-    }
-    return (
-      <span className="text-danger" title={error}>
-        <i className="bi bi-exclamation-triangle-fill me-1"></i>
-        Error
-      </span>
-    );
-  };
-
-  const getStatusBadge = (status) => {
-    const statusMap = {
-      'success': 'success',
-      'running': 'primary',
-      'pending': 'warning',
-      'failed': 'danger',
-      'timeout': 'warning'
-    };
-    return statusMap[status] || 'secondary';
-  };
+  const targetPrefix = scopeTarget ? `${scopeTarget} \u00b7 ` : '';
+  const leadAction = onOpenRun ? 'select a run to open its results' : 'select a run to see it';
 
   return (
-    <Modal 
-      data-bs-theme="dark" 
-      show={show} 
-      onHide={handleClose} 
-      size="xl"
-    >
-      <Modal.Header closeButton>
-        <Modal.Title className='text-danger'>
-          <i className="bi bi-clock-history me-2"></i>
-          Nuclei Scan History
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body style={{ maxHeight: '70vh', overflowY: 'auto' }}>
-        {scans && scans.length > 0 ? (
-          <Table striped bordered hover variant="dark">
-            <thead>
-              <tr>
-                <th>Scan ID</th>
-                <th>Status</th>
-                <th>Findings</th>
-                <th>Targets</th>
-                <th>Templates</th>
-                <th>Started</th>
-                <th>Duration</th>
-              </tr>
-            </thead>
-            <tbody>
-              {scans.map((scan) => (
-                <tr key={scan.id}>
-                  <td>
-                    <code className="text-info">{scan.id}</code>
-                  </td>
-                  <td>
-                    <Badge bg={getStatusBadge(scan.status)}>
-                      {scan.status}
-                    </Badge>
-                    {scan.error && (
-                      <div className="mt-1">
-                        {getErrorDisplay(scan.error)}
-                      </div>
-                    )}
-                  </td>
-                  <td>
-                    <Badge bg={getFindingsCount(scan) > 0 ? 'danger' : 'success'}>
-                      {getFindingsCount(scan)}
-                    </Badge>
-                  </td>
-                  <td>
-                    <Badge bg="info">
-                      {scan.targets?.length || 0}
-                    </Badge>
-                  </td>
-                  <td>
-                    <Badge bg="secondary">
-                      {scan.templates?.length || 0}
-                    </Badge>
-                  </td>
-                  <td>
-                    <small>
-                      {scan.created_at ? new Date(scan.created_at).toLocaleString() : 'Unknown'}
-                    </small>
-                  </td>
-                  <td>
-                    <small>
-                      {scan.execution_time ? `${scan.execution_time}s` : 'N/A'}
-                    </small>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        ) : (
-          <div className="text-center text-muted p-4">
-            <i className="bi bi-clock-history fs-1 mb-3 d-block"></i>
-            <p>No Nuclei scans found for this target.</p>
-          </div>
-        )}
-      </Modal.Body>
-      <Modal.Footer>
-        <Button variant="secondary" onClick={handleClose}>
-          Close
-        </Button>
-      </Modal.Footer>
-    </Modal>
+    <RunHistorySheet
+      show={show}
+      onHide={handleClose}
+      title="Nuclei history"
+      lead={`${targetPrefix}Nuclei scanning \u00b7 ${leadAction}`}
+      runs={scans}
+      foundLabel="Findings"
+      foundValue={getFindingsCount}
+      targetsValue={(scan) => (Array.isArray(scan?.targets) ? scan.targets.length : 0)}
+      onOpenRun={onOpenRun}
+      tableId="nuclei-history"
+      emptyTitle="No Nuclei runs yet"
+      emptyDescription="Run a Nuclei scan to see run history here."
+    />
   );
 };
