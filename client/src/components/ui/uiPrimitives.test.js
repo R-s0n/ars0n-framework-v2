@@ -168,7 +168,7 @@ describe('Shared UI Primitives (Phase 3B)', () => {
 
     expect(screen.getByText('Completed')).toBeInTheDocument();
     expect(screen.getByText('Critical')).toBeInTheDocument();
-    expect(screen.getByText('Showing 3 of 10')).toBeInTheDocument();
+    expect(screen.getByText((_, node) => node?.classList?.contains('af-filter-meta-count') && node.textContent === '3 of 10')).toBeInTheDocument();
 
     const searchInputs = screen.getAllByRole('searchbox');
     const tableSearch = searchInputs[searchInputs.length - 1];
@@ -176,7 +176,7 @@ describe('Shared UI Primitives (Phase 3B)', () => {
 
     expect(screen.getByText('api.prod.example.com')).toBeInTheDocument();
     expect(screen.queryByText('api.staging.example.com')).not.toBeInTheDocument();
-    expect(screen.getByText('Showing 1 of 3')).toBeInTheDocument();
+    expect(screen.getByText((_, node) => node?.classList?.contains('af-filter-meta-count') && node.textContent === '1 of 3')).toBeInTheDocument();
 
     const hostSortBtn = screen.getByRole('button', { name: 'Host' });
     fireEvent.click(hostSortBtn);

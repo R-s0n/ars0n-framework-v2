@@ -105,9 +105,9 @@ export default function OverflowMenu({
 
   const getEnabledItems = useCallback(() => {
     if (!menuRef.current) return [];
-    return Array.from(menuRef.current.querySelectorAll('[role="menuitem"]')).filter(
-      (el) => !el.disabled && el.getAttribute('aria-disabled') !== 'true'
-    );
+    return Array.from(
+      menuRef.current.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]')
+    ).filter((el) => !el.disabled && el.getAttribute('aria-disabled') !== 'true');
   }, []);
 
   useEffect(() => {
@@ -265,6 +265,31 @@ export default function OverflowMenu({
 
             const isExternal = item.external || Boolean(item.href && /^https?:\/\//i.test(item.href));
 
+            if (item.type === 'checkbox') {
+              return (
+                <button
+                  key={item.id || `${item.label}-${idx}`}
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={Boolean(item.checked)}
+                  className={itemClasses}
+                  disabled={Boolean(item.disabled)}
+                  onClick={() => {
+                    if (item.disabled) return;
+                    item.onClick?.();
+                  }}
+                >
+                  <i
+                    className={`bi ${item.checked ? 'bi-check2' : 'bi-check2 af-menu-check-placeholder'}`}
+                    aria-hidden="true"
+                  />
+                  <span className="af-menu-item-body">
+                    <span className="af-menu-item-label">{item.label}</span>
+                  </span>
+                </button>
+              );
+            }
+
             if (item.href) {
               return (
                 <a
@@ -307,7 +332,7 @@ export default function OverflowMenu({
                 disabled={Boolean(item.disabled)}
                 onClick={() => {
                   if (item.disabled) return;
-                  setMenuOpen(false);
+                  if (!item.keepOpen) setMenuOpen(false);
                   item.onClick?.();
                 }}
               >
