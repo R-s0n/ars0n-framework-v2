@@ -113,6 +113,12 @@
 .af-tool-repo:hover {
   color: var(--text);
 }
+button.af-tool-repo {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
 .af-tool-desc {
   margin: 0;
   font-size: 13px;

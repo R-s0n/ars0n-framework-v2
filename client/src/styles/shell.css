@@ -3435,6 +3435,28 @@ button.af-kpi:focus-visible {
   gap: 2px;
 }
 
+/* Base look of every .af-input. Zero specificity, so a modifier class always wins. */
+:where(.af-input) {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-canvas);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-14);
+}
+
+.af-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.af-input:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
 .af-docs-filter {
   margin-bottom: var(--space-3);
   min-height: 40px;
@@ -3735,6 +3757,7 @@ button.af-kpi:focus-visible {
 
 .af-docs-md code {
   font-family: var(--font-mono);
+  color: inherit;
   font-size: var(--font-size-13);
   background: var(--surface-raised);
   border-radius: 4px;
@@ -4387,6 +4410,23 @@ button.af-kpi:focus-visible {
   grid-template-columns: minmax(0, 1fr) 432px;
 }
 
+.af-help-err {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.af-help-err + .af-help-err {
+  margin-top: var(--space-5);
+}
+
+.af-help-err-h {
+  margin: 0 0 2px;
+  font-size: var(--font-size-13);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-secondary);
+}
+
 .af-help-panel {
   width: 432px;
   border-left: 1px solid var(--border-hairline);
@@ -4500,7 +4540,8 @@ button.af-kpi:focus-visible {
     bottom: 0;
     height: auto;
     box-shadow: var(--shadow-overlay);
-    z-index: 950;
+    /* Above the target bar, or the panel's own search and close buttons are covered. */
+    z-index: calc(var(--z-targetbar) + 1);
   }
 }
 

@@ -4,6 +4,7 @@ import OverviewPane from './overview/OverviewPane';
 import SectionHeader from '../shell/SectionHeader';
 import Pager from '../shell/Pager';
 import { LockedStepPanel, UnlockBanner } from './shared/LockedStepPanel';
+import { SectionOffToolsProvider } from '../contexts/SectionOffToolsContext';
 
 /**
  * Renders either the workflow Overview or one routed section inside the shell pane (BUILD-SPEC 1.15.5).
@@ -86,7 +87,9 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
           hrefForSection={resolvedHrefForSection}
         />
       ) : Body ? (
-        <Body ws={ws} section={section} />
+        <SectionOffToolsProvider value={section.offTools || null}>
+          <Body ws={ws} section={section} />
+        </SectionOffToolsProvider>
       ) : null}
       <Pager workflow={workflow} sectionId={section.id} hrefForSection={resolvedHrefForSection} />
     </div>

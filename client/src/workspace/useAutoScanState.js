@@ -56,6 +56,7 @@ export function useAutoScanState({
   turnedOff = null,
   stepStatus = null,
   onRefreshTargetData = null,
+  workflow = null,
 } = {}) {
   const targetId = activeTarget?.type === 'Wildcard' ? activeTarget.id : null;
 
@@ -240,8 +241,9 @@ export function useAutoScanState({
         stepsRun: Array.isArray(session?.steps_run) ? session.steps_run : [],
         stepStatus: stepStatus || {},
         turnedOff,
+        workflow,
       }),
-    [progressConfig, serverState.currentStep, session?.steps_run, stepStatus, turnedOff]
+    [progressConfig, serverState.currentStep, session?.steps_run, stepStatus, turnedOff, workflow]
   );
 
   const start = useCallback(async () => {

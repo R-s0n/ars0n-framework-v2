@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import Button from './Button';
+import { useSectionOffTools } from '../../contexts/SectionOffToolsContext';
 
 function LoadErrorItem({ err }) {
   const [devOpen, setDevOpen] = useState(false);
@@ -25,8 +26,8 @@ function LoadErrorItem({ err }) {
 }
 
 /**
- * Section card grid with the end-row overflow rule for turned-off tools
- * and failed-to-load records (BUILD-SPEC 2.4.8, R9).
+ * Section card grid with the end-row overflow rule for turned-off tools, tools the
+ * target's custom workflow leaves out, and failed-to-load records (BUILD-SPEC 2.4.8, R9).
  */
 export default function CardGrid({
   sectionKey = '',
@@ -35,7 +36,9 @@ export default function CardGrid({
   className = '',
   children = null,
 }) {
+  const offInWorkflow = useSectionOffTools();
   const [showTurnedOff, setShowTurnedOff] = useState(false);
+  const [showLeftOut, setShowLeftOut] = useState(false);
   const [showLoadErrors, setShowLoadErrors] = useState(false);
 
   // Back-compat / direct children mode when cards prop is omitted
@@ -49,10 +52,13 @@ export default function CardGrid({
 
   const activeCards = [];
   const turnedOffCards = [];
+  const leftOutCards = [];
 
   for (const entry of cards) {
     if (!entry) continue;
-    if (entry.turnedOff) {
+    if (entry.toolKey && offInWorkflow.has(entry.toolKey)) {
+      leftOutCards.push(entry);
+    } else if (entry.turnedOff) {
       turnedOffCards.push(entry);
     } else {
       activeCards.push(entry);
@@ -60,6 +66,7 @@ export default function CardGrid({
   }
 
   const offCount = turnedOffCards.length;
+  const leftOutCount = leftOutCards.length;
   const errCount = Array.isArray(loadErrors) ? loadErrors.length : 0;
 
   return (
@@ -89,6 +96,30 @@ export default function CardGrid({
       {offCount > 0 &&
         showTurnedOff &&
         turnedOffCards.map((entry) => (
+          <React.Fragment key={entry.cardKey || entry.toolKey}>
+            {entry.element}
+          </React.Fragment>
+        ))}
+
+      {leftOutCount > 0 && (
+        <div className="af-cards-endrow" data-endrow="left-out">
+          <span>
+            {leftOutCount} {leftOutCount === 1 ? 'tool is' : 'tools are'} not in this workflow.
+          </span>
+          <Button
+            tier="link"
+            size="sm"
+            aria-expanded={showLeftOut}
+            onClick={() => setShowLeftOut((v) => !v)}
+          >
+            {showLeftOut ? 'Hide' : 'Show'}
+          </Button>
+        </div>
+      )}
+
+      {leftOutCount > 0 &&
+        showLeftOut &&
+        leftOutCards.map((entry) => (
           <React.Fragment key={entry.cardKey || entry.toolKey}>
             {entry.element}
           </React.Fragment>

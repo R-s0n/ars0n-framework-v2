@@ -86,6 +86,7 @@ function evaluateSectionRow(section, workflow, ws, store, { needsSetupTools, isT
 
   for (const job of routedJobs) {
     if (offCheck(job.key)) continue;
+    if (section.offTools?.has(job.key) && !store?.get(job.key)?.isLive) continue;
     if (typeof job.busy === 'function') {
       if (job.busy(ws || {})) running += 1;
       continue;
@@ -330,7 +331,7 @@ export default function OverviewPane({
       const secKey = `${wfKey}/${sec.id}`;
 
       for (const job of sec.jobs || []) {
-        if (offCheck(job.key) || typeof job.busy === 'function' || !store) continue;
+        if (offCheck(job.key) || sec.offTools?.has(job.key) || typeof job.busy === 'function' || !store) continue;
         const snap = store.get(job.key);
         if (!snap) continue;
         if (snap.sectionKey && snap.sectionKey !== secKey && job.sectionFor) continue;

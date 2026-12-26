@@ -126,6 +126,7 @@ function computeSectionMarkers(section, workflow, ws, store, { needsSetupTools =
 
   for (const job of routedJobs) {
     if (offCheck(job.key)) continue;
+    if (section.offTools?.has(job.key) && !store?.get(job.key)?.isLive) continue;
     if (typeof job.busy === 'function') {
       if (job.busy(ws || {})) running = true;
       continue;

@@ -109,13 +109,24 @@ func TestEmbeddedDocsIndexFileSearchAndImageGuards(t *testing.T) {
 		t.Fatalf("unexpected search hits: %+v", searchResp)
 	}
 
+	// 4b. A page whose title is the query comes before pages that only mention it.
+	recTitle := httptest.NewRecorder()
+	r.ServeHTTP(recTitle, authed(httptest.NewRequest(http.MethodGet, "/docs/search?q=keep+a+session+alive", nil)))
+	searchResp.Hits = nil
+	if err := json.Unmarshal(recTitle.Body.Bytes(), &searchResp); err != nil {
+		t.Fatalf("decode title search: %v", err)
+	}
+	if len(searchResp.Hits) == 0 || searchResp.Hits[0].Path != "guides/keep-a-session-alive" {
+		t.Fatalf("title match is not first: %+v", searchResp.Hits)
+	}
+
 	// 5. GET /docs/image only allows PNG/WebP from images/ and blocks traversal or other extensions.
 	synth := fstest.MapFS{
-		"contents.json":            {Data: []byte(`{"sections":[]}`)},
-		"images/sample.png":        {Data: []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}},
-		"images/not-allowed.svg":   {Data: []byte(`<svg></svg>`)},
-		"start/secret.png":         {Data: []byte{0x89, 0x50, 0x4E, 0x47}},
-		"start/intro.md":           {Data: []byte("---\ntitle: Intro\n---\nHello\n")},
+		"contents.json":          {Data: []byte(`{"sections":[]}`)},
+		"images/sample.png":      {Data: []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}},
+		"images/not-allowed.svg": {Data: []byte(`<svg></svg>`)},
+		"start/secret.png":       {Data: []byte{0x89, 0x50, 0x4E, 0x47}},
+		"start/intro.md":         {Data: []byte("---\ntitle: Intro\n---\nHello\n")},
 	}
 	utils.SetDocsFS(synth, "2.0.0-rc.1")
 	t.Cleanup(func() {

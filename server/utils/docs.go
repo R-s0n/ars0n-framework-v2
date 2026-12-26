@@ -562,6 +562,30 @@ func SearchDocs(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		_, body := parseDocsFrontmatter(string(raw))
+		// A page about exactly this comes first. Its title lives in the frontmatter, so the line
+		// scan below never sees it.
+		if strings.Contains(strings.ToLower(p.Title), needle) {
+			total++
+			if len(hits) < docsSearchScanCap {
+				score := 1000
+				if p.Lesson {
+					score = 900
+				}
+				if strings.EqualFold(p.Title, query) {
+					score += 50
+				}
+				hits = append(hits, DocsHit{
+					Path:       p.Path,
+					Title:      p.Title,
+					Section:    p.Section,
+					Group:      p.Group,
+					Type:       p.Type,
+					LineNumber: 1,
+					Line:       p.Summary,
+					Score:      score,
+				})
+			}
+		}
 		heading := ""
 		headingID := ""
 		headingSeen := map[string]int{}

@@ -169,9 +169,26 @@ function renderInline(escaped, opts = {}) {
   return out;
 }
 
+/** One line of Markdown as plain text, for search results and other one-line previews. */
+export function markdownLineToText(line) {
+  let s = String(line || '').trim();
+  if (/^\|/.test(s) || /\|$/.test(s)) {
+    s = splitTableRow(s).filter(Boolean).join(', ');
+  }
+  return s
+    .replace(/^(\.\.\. )?(?:#{1,6}|>|[-*+]|\d+[.)])\s+/, '$1')
+    .replace(/!?\[([^\]]*)\]\([^)\s]*\)/g, '$1')
+    .replace(/\*\*|`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const ESCAPED_PIPE = '\u0000';
+
 function splitTableRow(raw) {
-  const trimmed = raw.trim().replace(/^\|/, '').replace(/\|$/, '');
-  return trimmed.split('|').map((c) => c.trim());
+  // A pipe written as \| is text inside a cell, not a cell border.
+  const trimmed = raw.trim().replace(/\\\|/g, ESCAPED_PIPE).replace(/^\|/, '').replace(/\|$/, '');
+  return trimmed.split('|').map((c) => c.split(ESCAPED_PIPE).join('|').trim());
 }
 
 function isTableSeparator(raw) {
@@ -439,22 +456,26 @@ export function renderMarkdown(src, options = {}) {
 
     const bullet = raw.match(/^(\s*)[-*+]\s+(.*)$/);
     const numbered = raw.match(/^(\s*)\d+[.)]\s+(.*)$/);
+    const listNumber = numbered ? parseInt(raw.trim(), 10) : 1;
     if (bullet || numbered) {
       flushPara();
       const m = bullet || numbered;
       const indent = m[1].length;
       const tag = bullet ? 'ul' : 'ol';
+      // A code block or paragraph between two steps closes the list, so the next one
+      // starts at the number the author wrote.
+      const openTag = tag === 'ol' && listNumber > 1 ? '<ol start="' + listNumber + '">' : '<' + tag + '>';
       while (listStack.length && listStack[listStack.length - 1].indent > indent) {
         html.push('</' + listStack.pop().tag + '>');
       }
       const top = listStack[listStack.length - 1];
       if (!top || top.indent < indent) {
         listStack.push({ tag, indent });
-        html.push('<' + tag + '>');
+        html.push(openTag);
       } else if (top.tag !== tag) {
         html.push('</' + listStack.pop().tag + '>');
         listStack.push({ tag, indent });
-        html.push('<' + tag + '>');
+        html.push(openTag);
       }
       html.push('<li data-kb-line="' + lineNo + '">' + renderInline(escapeHtml(m[2]), opts) + '</li>');
       continue;

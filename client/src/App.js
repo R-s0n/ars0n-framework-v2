@@ -769,6 +769,7 @@ function App() {
     consolidatedSubdomains,
     mostRecentHttpxScan,
     turnedOff: toolPreferences.turnedOffMap,
+    workflow: activeWorkflowDef,
     startAutoScan: () => startAutoScanRef.current?.(),
     onOpenAutoScanHistory: () => openAutoScanHistoryRef.current?.(),
   });

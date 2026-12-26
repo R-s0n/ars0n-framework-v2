@@ -280,11 +280,11 @@ export default function HelpPanel({
                       <strong>{err.what_you_see}</strong>
                     </Callout>
                     <div>
-                      <h3>Why</h3>
+                      <h3 className="af-help-err-h">Why</h3>
                       <p className="mb-0">{err.why}</p>
                     </div>
                     <div>
-                      <h3>Fix</h3>
+                      <h3 className="af-help-err-h">Fix</h3>
                       <p className="mb-0">{err.fix}</p>
                       {err.settings_tab && onOpenSettings && (
                         <div className="mt-2">

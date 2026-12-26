@@ -165,6 +165,29 @@ describe('Area 1a: TargetBar Auto scan states and progress', () => {
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
   });
 
+  it('follows a custom workflow in computeAutoScanProgress', () => {
+    const workflow = {
+      customWorkflowId: 'wf-1',
+      sections: [
+        { id: 'subdomain-scraping', parent: null, title: 'Find names', offTools: new Set(['gau']) },
+        { id: 'consolidate-round-1', parent: null, title: 'Consolidate and probe, round 1' },
+        { id: 'brute-force', parent: 'consolidate-round-1', title: 'Brute force' },
+      ],
+    };
+    const res = computeAutoScanProgress({ currentStep: 'httpx', workflow });
+
+    expect(res.sections.map((s) => `${s.index} ${s.title}`)).toEqual([
+      '1 Find names',
+      '2 Consolidate and probe, round 1',
+      '2.1 Brute force',
+    ]);
+    expect(res.label).toBe('Section 2 of 3: Consolidate and probe, round 1 (httpx)');
+    expect(res.stepCount).toBe(8);
+    expect(res.steps.find((s) => s.key === 'gau').skipText).toBe('Skipped: not in this workflow');
+    expect(res.steps.find((s) => s.key === 'amass').state).toBe('skipped');
+    expect(computeAutoScanProgress({ currentStep: 'httpx' }).sectionCount).toBe(9);
+  });
+
   it('computes section labels and skipped reasons in computeAutoScanProgress', () => {
     const res = computeAutoScanProgress({
       config: {

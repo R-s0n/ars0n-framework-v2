@@ -32,8 +32,10 @@ The tables below list every outside network contact verified in the codebase and
 | External service | Trigger | What is sent |
 | --- | --- | --- |
 | `https://crt.sh` | Running **CTL** (Company root domains or Wildcard subdomain scraping). | Company name or wildcard domain query. |
-| `https://api.certspotter.com`, `https://api.hackertarget.com`, `https://rapiddns.io`, `https://urlscan.io` | Running **Passive OSINT** in the Wildcard workflow. | Wildcard root domain (`northwind.example`). |
+| `https://api.certspotter.com` | Running **CTL** in the Wildcard workflow when `crt.sh` does not answer, or when you choose certspotter as the source. | Wildcard root domain (`northwind.example`), and your certspotter key if you set one. |
+| `https://api.hackertarget.com`, `https://rapiddns.io`, `https://urlscan.io` | Running **Passive OSINT** in the Wildcard workflow. | Wildcard root domain (`northwind.example`). |
 | `https://ipapi.co` | Running **Consolidate** in Company **Full attack surface** or IP lookup during **Endpoint investigation**. | Discovered target IP addresses for ASN/location metadata. |
+| `http://ip-api.com` | The same IP lookup during **Endpoint investigation**, only when `ipapi.co` does not answer. This service has no HTTPS on its free plan, so the request is not encrypted. | One target IP address. |
 | `https://api.securitytrails.com` | Running **SecurityTrails** (only after you add your API key). | Organization/domain query and your SecurityTrails API key. |
 | `https://api.shodan.io` | Running **Shodan CLI / API** (only after you add your API key). | Organization/domain search query and your Shodan API key. |
 | `https://search.censys.io` | Running **Censys** (only after you add your API key). | Certificate organization query and your Censys credentials. |
@@ -45,6 +47,8 @@ The tables below list every outside network contact verified in the codebase and
 
 - **Passive scanner containers (`scanner-net`):** When you explicitly start `subfinder`, `assetfinder`, `gau`, `waybackurls`, `amass`, `metabigor`, `github-recon`, or `cloud_enum`, those binaries query public OSINT datasets, web archives (such as Wayback Machine, Common Crawl, URLScan), GitHub API (with your key), public cloud storage endpoints (AWS, Azure, GCP), or public DNS resolvers for your target domain.
 - **Active scanner containers (`scanner-net`):** When you start active probes, crawlers, fuzzers, or vector scanners (`httpx`, `naabu`, `shuffledns`, `katana`, `gospider`, `ffuf`, `nuclei`, `arjun`, `x8`, and URL vector tools), traffic goes directly to your authorized target hosts (plus the internal `oracle:8000` canary inside Docker).
+- **Nuclei callback servers:** Some Nuclei templates prove a blind bug by making the target call back to a server. By default Nuclei registers with ProjectDiscovery's public servers (`oast.pro`, `oast.live`, `oast.site`, `oast.online`, `oast.fun`, `oast.me`), and the callbacks of your target arrive there. To avoid that, set your own server in the Nuclei settings, or turn on **Disable Interactsh (no OAST)**; blind bugs are then not tested. XSS tools use the same servers only if you turn on their out-of-band option.
+- **Google dorking and Reverse Whois:** These open `google.com`, `viewdns.info` or `whoxy.com` in your own browser with the company name or search text. The framework itself does not call them.
 - **Session Keeper (`keeper-egress-net`):** Only contacts your target's in-scope hosts and classified auth/identity-provider hosts, enforced fail-closed by `egressProxy.mjs`.
 - **Chrome extension (`extension/`):** Sends captured traffic **only** to the Ars0n Framework URL you paired (`http://localhost` or your own HTTPS server). Zero third-party servers.
 - **MCP AI assistants:** `mcp-server` itself sends nothing to external AI companies. If you connect an AI client (such as Claude Code, Antigravity, Cursor, or Claude Desktop), any scan results or docs you let that client read are sent by your client to its configured LLM provider under your own account terms.

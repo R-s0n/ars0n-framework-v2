@@ -47,6 +47,7 @@ export default function SectionHeader({
     isTurnedOff: isTurnedOff || ws?.isTurnedOff || null,
     needsSetupKeys: needsSetupKeys || ws?.needsSetupTools || null,
     chosenSetupKeys,
+    leftOut: section?.offTools || null,
   });
 
   const idx = !isOverview && section && workflow ? displayIndex(section, workflow) : '';
