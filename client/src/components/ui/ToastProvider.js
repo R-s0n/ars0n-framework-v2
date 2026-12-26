@@ -3,6 +3,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 const ToastContext = createContext(null);
 
 let imperativePushToast = null;
+let imperativeDismissToast = null;
 
 /**
  * Imperative toast bridge for non-React utilities (e.g. scan initiators) or components
@@ -22,6 +23,12 @@ export function showToast(input, variant = 'danger', options = {}) {
   return null;
 }
 
+export function dismissToast(id) {
+  if (imperativeDismissToast) {
+    imperativeDismissToast(id);
+  }
+}
+
 function announceToastText(text) {
   if (!text) return;
   try {
@@ -36,7 +43,8 @@ function announceToastText(text) {
 function ToastItem({ toast, onDismiss }) {
   const pausedRef = useRef(false);
   const timerRef = useRef(null);
-  const duration = toast.duration ?? (toast.variant === 'danger' ? 7000 : 4500);
+  const defaultDuration = toast.variant === 'danger' ? 0 : 4000;
+  const duration = toast.duration ?? defaultDuration;
 
   const schedule = useCallback(() => {
     if (duration <= 0) return;
@@ -51,7 +59,7 @@ function ToastItem({ toast, onDismiss }) {
   useEffect(() => {
     schedule();
     return () => clearTimeout(timerRef.current);
-  }, [schedule]);
+  }, [schedule, toast.updatedAt]);
 
   const pause = () => {
     pausedRef.current = true;
@@ -82,7 +90,21 @@ function ToastItem({ toast, onDismiss }) {
       <i className={`bi ${icon} mt-1`} aria-hidden="true" />
       <div className="flex-grow-1">
         {toast.title && <div className="fw-bold mb-1">{toast.title}</div>}
-        <div>{toast.message}</div>
+        <div style={{ whiteSpace: 'pre-wrap' }}>{toast.message}</div>
+        {toast.action && toast.action.label && (
+          <div className="mt-1">
+            <button
+              type="button"
+              className="af-ui-btn af-ui-btn--link af-ui-btn--sm"
+              onClick={() => {
+                toast.action.onClick?.();
+                onDismiss(toast.id);
+              }}
+            >
+              {toast.action.label}
+            </button>
+          </div>
+        )}
       </div>
       <button
         type="button"
@@ -101,7 +123,7 @@ export function ToastProvider({ children }) {
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
   const nextId = useRef(1);
 
-  const dismissToast = useCallback((id) => {
+  const dismiss = useCallback((id) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
@@ -110,40 +132,53 @@ export function ToastProvider({ children }) {
       typeof input === 'string'
         ? { message: input, variant, ...options }
         : { variant: 'info', ...input };
-    const id = nextId.current++;
+    const id = payload.id != null ? payload.id : nextId.current++;
     const item = {
       id,
       title: payload.title || '',
       message: String(payload.message || ''),
       variant: payload.variant || 'info',
       duration: payload.duration,
+      action: payload.action || null,
+      silent: Boolean(payload.silent),
+      updatedAt: Date.now(),
     };
-    setToasts((prev) => [...prev.slice(-4), item]);
-    const text = item.title ? `${item.title}: ${item.message}` : item.message;
-    announceToastText(text);
-    setLiveAnnouncement(text);
+    setToasts((prev) => {
+      const existingIdx = prev.findIndex((t) => t.id === id);
+      if (existingIdx >= 0) {
+        const next = [...prev];
+        next[existingIdx] = item;
+        return next;
+      }
+      return [...prev.slice(-4), item];
+    });
+    if (!item.silent) {
+      const text = item.title ? `${item.title}: ${item.message}` : item.message;
+      announceToastText(text);
+      setLiveAnnouncement(text);
+    }
     return id;
   }, []);
 
   useEffect(() => {
     imperativePushToast = pushToast;
+    imperativeDismissToast = dismiss;
     return () => {
-      if (imperativePushToast === pushToast) {
-        imperativePushToast = null;
-      }
+      if (imperativePushToast === pushToast) imperativePushToast = null;
+      if (imperativeDismissToast === dismiss) imperativeDismissToast = null;
     };
-  }, [pushToast]);
+  }, [pushToast, dismiss]);
 
   const value = useMemo(
     () => ({
       toast: pushToast,
-      dismissToast,
+      dismissToast: dismiss,
       success: (msg, opts) => pushToast(msg, 'success', opts),
       error: (msg, opts) => pushToast(msg, 'danger', opts),
       warning: (msg, opts) => pushToast(msg, 'warning', opts),
       info: (msg, opts) => pushToast(msg, 'info', opts),
     }),
-    [pushToast, dismissToast]
+    [pushToast, dismiss]
   );
 
   return (
@@ -154,7 +189,7 @@ export function ToastProvider({ children }) {
       </div>
       <div role="region" aria-label="Notifications" className="af-toast-region">
         {toasts.map((t) => (
-          <ToastItem key={t.id} toast={t} onDismiss={dismissToast} />
+          <ToastItem key={t.id} toast={t} onDismiss={dismiss} />
         ))}
       </div>
     </ToastContext.Provider>
@@ -166,7 +201,7 @@ export function useToast() {
   if (ctx) return ctx;
   return {
     toast: showToast,
-    dismissToast: () => {},
+    dismissToast,
     success: (msg, opts) => showToast(msg, 'success', opts),
     error: (msg, opts) => showToast(msg, 'danger', opts),
     warning: (msg, opts) => showToast(msg, 'warning', opts),

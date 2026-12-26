@@ -11,6 +11,7 @@ Ars0n Framework v2
   <a href="#mcp-server-ai-assistant-integration">MCP Server</a> •
   <a href="#remote-access-and-self-hosting">Self-Hosting</a> •
   <a href="#documentation">Docs</a> •
+  <a href="#ars0n-security-ecosystem">Ecosystem</a> •
   <a href="#troubleshooting">Troubleshooting</a> •
   <a href="#frequently-asked-questions">FAQs</a> •
   <a href="https://www.youtube.com/@rs0n_live" target="_blank">YouTube</a> •
@@ -73,6 +74,8 @@ However, the first implementation of the framework had a wide range of issues. T
 Each section also includes a "Help Me Learn!" dropdown with a lesson plan explaining what stage of the methodology you are at, what you are trying to achieve, and most importantly the "Why?" behind it.
 
 My hope is that this modular framework will act as a canvas to help share what I've learned over my career with the next generation of Security Engineers! Trust me, we need all the help we can get!!
+
+The framework is built by [Ars0n Security](https://ars0nsecurity.com). The [rest of the ecosystem](#ars0n-security-ecosystem) includes free scanners, a free bug bounty workshop, and a community forum.
 
 <p align="center"><b>Demo Videos</b></p>
 
@@ -439,15 +442,32 @@ A: Many recon and active testing tools work out of the box without API keys. Add
 **Q: Can I share one instance with teammates?**  
 A: Yes. Admins can generate single-use invite links, assign roles (`admin` or `user`), and set per-target visibility (`private`, `team`, `shared`) with per-user ACL grants (`viewer`, `editor`, `owner`).
 
+**Q: Is there a community or Discord server?**  
+A: The community is the free forum at [rs0n.win](https://rs0n.win). There is no Discord server. For updates, follow [YouTube](https://www.youtube.com/@rs0n_live) (`@rs0n_live`), [LinkedIn](https://www.linkedin.com/company/ars0n-security/) (Ars0n Security), and [X](https://x.com/ars0nsecurity) (`@ars0nsecurity`).
+
 **Q: Can I submit a pull request?**  
 A: During Year 1 (Stage 0) of the v2.0 cycle, direct external PRs are paused while the solo maintainer stabilizes the v2.0 architecture. You can report bugs, propose tool updates, discuss ideas in GitHub Discussions, and freely maintain GPL-3.0 forks. See [CONTRIBUTING.md](CONTRIBUTING.md) and [GOVERNANCE.md](GOVERNANCE.md) for the Year 2 roadmap to community PRs.
 
 **Q: Is it legal to use this tool?**  
 A: Only test assets you own or have explicit written authorization to test (such as an active bug bounty program scope). Follow responsible disclosure practices for all findings.
 
+## Ars0n Security Ecosystem
+
+The framework is built by Harrison Richardson (`rs0n`) and [Ars0n Security](https://ars0nsecurity.com). It is free, self-hosted, and works on its own. This is what else we run:
+
+| Site | What It Is |
+| --- | --- |
+| [Ars0n Security](https://ars0nsecurity.com) | Veteran-owned, AI-native security firm for small and medium businesses. Web, API, cloud, and AI red teaming, vulnerability triage, secure code review, threat modeling, MCP and AI supply chain security reviews, and managed secure software. Home of the [DREAM Initiative](https://ars0nsecurity.com/dream-initiative) for founders and transitioning veterans. |
+| [rs0n.io](https://rs0n.io) | Free web security and attack surface scanners, SSRF and XSS payload references, and CVE dossiers with detection rules. Also a REST API and an MCP server with OAuth 2.1. [Private webhooks](https://rs0n.io/webhook) for out-of-band (OAST) testing need a paid plan. |
+| [rs0n.xyz](https://rs0n.xyz) | Free six-session [bug bounty workshop](https://rs0n.xyz/workshop) that covers recon, manual testing, STRIDE threat modeling, and report writing, plus slides, notes, and resources. |
+| [rs0n.win](https://rs0n.win) | Free community forum for bug bounty, AppSec, and security careers. |
+| [rs0n.ai](https://rs0n.ai) | Cloud-hosted framework workflows for AI agents. Under construction. |
+
+Follow along on [YouTube](https://www.youtube.com/@rs0n_live) (`@rs0n_live`), [LinkedIn](https://www.linkedin.com/company/ars0n-security/) (Ars0n Security), and [X](https://x.com/ars0nsecurity) (`@ars0nsecurity`).
+
 ## License
 
 This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full details.
 
 <p align="right">~ by rs0n w/ ❤️</p>
-<p align="center"><em>Copyright (C) 2025-2026 Ars0n Security, LLC</em></p>
+<p align="center"><em>Copyright (C) 2025-2027 Ars0n Security</em></p>

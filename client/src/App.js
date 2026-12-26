@@ -1,29 +1,44 @@
 import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
-import { MdCopyAll, MdCheckCircle, MdWarning } from './components/ui/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import useTargetURLs, { targetURLsKey } from './hooks/useTargetURLs.js';
-import { cancelAllScanPolls } from './utils/scanPolling.js';
+import { cancelAllScanPolls, leaveTarget, targetFetch } from './utils/scanPolling.js';
 import { DEFAULT_NUCLEI_TEMPLATES, DEFAULT_NUCLEI_SEVERITIES } from './utils/nucleiDefaults';
-import { getHttpxResultsCount, calculateEstimatedScanTime } from './utils/scanMetrics.js';
-import Ars0nFrameworkHeader from './components/ars0nFrameworkHeader.js';
-import { confirmDialog, StatusPill } from './components/ui';
-import { formatCount } from './utils/formatters';
-import ManageScopeTargets from './components/manageScopeTargets.js';
+import { countURLToolEndpoints, getHttpxResultsCount, calculateEstimatedScanTime } from './utils/scanMetrics.js';
+import { confirmDialog, RunHistorySheet, StatusPill, showToast as pushGlobalToast } from './components/ui';
+import { TOOL_NAMES } from './data/toolNames.js';
+import { countLines, gauSubdomainCount } from './workspace/sections/metricHelpers.js';
+import AppShell from './shell/AppShell.js';
+import ActivityProvider from './shell/ActivityProvider.js';
+import {
+  useHashRoute,
+  isValidSectionId,
+  parseHashRoute,
+  resolveRememberedSection,
+  serializeHashRoute,
+  writeLastSection,
+} from './shell/useHashRoute.js';
+import { WorkspaceContext } from './workspace/WorkspaceContext.js';
+import { useAutoScanState } from './workspace/useAutoScanState.js';
+import CompanyWorkflow from './workspace/CompanyWorkflow.js';
+import WildcardWorkflow from './workspace/WildcardWorkflow.js';
+import URLWorkflow from './workspace/URLWorkflow.js';
+import { getSection, sectionLabelFor } from './workspace/sections/index.js';
+import { createScanStore } from './scan/scanStore.js';
+import ScanStateProvider from './scan/ScanStateProvider.js';
+import { buildScanSources } from './scan/scanSources.js';
+import { useScanBridge } from './scan/useScanBridge.js';
+import { ToolPreferencesProvider, useToolPreferencesState } from './scan/useToolPreferences.js';
+import { workflowForTargetType } from './data/targetTypes.js';
+import { apiPost, notifyScanError } from './utils/apiClient.js';
+import { formatCount, isLiveStatus } from './utils/formatters';
 import ThreatFlowLinks, { linkWriteAction } from './components/ThreatFlowLinks.js';
 import ThreatNotes from './components/ThreatNotes.js';
 import fetchAmassScans from './utils/fetchAmassScans.js';
 import {
-  Container,
-  Fade,
   Card,
   Row,
   Col,
   Button,
-  ListGroup,
-  Modal,
-  Table,
-  Toast,
-  ToastContainer,
   Spinner,
   ProgressBar,
   Alert,
@@ -106,9 +121,11 @@ import initiateIPPortScan from './utils/initiateIPPortScan';
 import fetchIPPortScans from './utils/fetchIPPortScans';
 
 import { initiateAmassEnumCompanyScan } from './utils/initiateAmassEnumCompanyScan.js';
+import monitorAmassEnumCompanyScanStatus from './utils/monitorAmassEnumCompanyScanStatus.js';
 
 // Add DNSx imports
 import { initiateDNSxCompanyScan } from './utils/initiateDNSxCompanyScan.js';
+import monitorDNSxCompanyScanStatus from './utils/monitorDNSxCompanyScanStatus.js';
 
 // Add Katana Company imports
 import { initiateKatanaCompanyScan } from './utils/initiateKatanaCompanyScan.js';
@@ -143,7 +160,6 @@ import monitorX8ScanStatus from './utils/monitorX8ScanStatus';
 // measured run is 676 of 800 verdict rows. normalizeTriageStatus and triageCardLine live in the
 // modal because the card line and the modal must say the same thing about the same run, and two
 // spellings of "not knowing is not clean" is two answers to the same question.
-import AttackToolCard from './components/AttackToolCard';
 import { ATTACK_TOOL_SECTIONS } from './data/attackTools';
 import { WIRED_CATEGORIES } from './data/wiredCategories';
 
@@ -152,11 +168,11 @@ import { normalizeTriageStatus, triageCardLine } from './utils/triageCardHelpers
 import { summariseSessionTtl } from './utils/sessionCardHelpers';
 const lazyNamed = (loader, exportName) => lazy(() => loader().then((m) => ({ default: m[exportName] })));
 const AddScopeTargetModal = lazy(() => import('./modals/addScopeTargetModal.js'));
-const SelectActiveScopeTargetModal = lazy(() => import('./modals/selectActiveScopeTargetModal.js'));
-const DNSRecordsModal = lazyNamed(() => import('./modals/amassModals.js'), 'DNSRecordsModal');
-const SubdomainsModal = lazyNamed(() => import('./modals/amassModals.js'), 'SubdomainsModal');
-const CloudDomainsModal = lazyNamed(() => import('./modals/amassModals.js'), 'CloudDomainsModal');
-const InfrastructureMapModal = lazyNamed(() => import('./modals/amassModals.js'), 'InfrastructureMapModal');
+const AmassHistoryModal = lazy(() => import('./modals/AmassHistoryModal.js'));
+const AutoScanHistoryModal = lazy(() => import('./modals/AutoScanHistoryModal.js'));
+const AmassResultsSheet = lazy(() => import('./modals/AmassResultsSheet.js'));
+const InfrastructureMapModal = lazy(() => import('./modals/InfrastructureMapModal.js'));
+const ManualDomainResultsModal = lazy(() => import('./modals/ManualDomainResultsModal.js'));
 const AmassIntelResultsModal = lazyNamed(() => import('./modals/amassIntelModals.js'), 'AmassIntelResultsModal');
 const AmassIntelHistoryModal = lazyNamed(() => import('./modals/amassIntelModals.js'), 'AmassIntelHistoryModal');
 const HttpxResultsModal = lazyNamed(() => import('./modals/httpxModals.js'), 'HttpxResultsModal');
@@ -165,7 +181,6 @@ const Sublist3rResultsModal = lazyNamed(() => import('./modals/sublist3rModals.j
 const AssetfinderResultsModal = lazyNamed(() => import('./modals/assetfinderModals.js'), 'AssetfinderResultsModal');
 const SubfinderResultsModal = lazyNamed(() => import('./modals/subfinderModals.js'), 'SubfinderResultsModal');
 const ShuffleDNSResultsModal = lazyNamed(() => import('./modals/shuffleDNSModals.js'), 'ShuffleDNSResultsModal');
-const ScreenshotResultsModal = lazy(() => import('./modals/ScreenshotResultsModal.js'));
 const SettingsModal = lazy(() => import('./modals/SettingsModal.js'));
 const ToolsModal = lazy(() => import('./modals/ToolsModal.js'));
 const NotesModal = lazy(() => import('./modals/NotesModal.js'));
@@ -188,7 +203,6 @@ const NucleiResultsModal = lazyNamed(() => import('./modals/NucleiResultsModal')
 const NucleiHistoryModal = lazyNamed(() => import('./modals/NucleiResultsModal'), 'NucleiHistoryModal');
 const MetabigorCompanyResultsModal = lazyNamed(() => import('./modals/MetabigorCompanyResultsModal'), 'MetabigorCompanyResultsModal');
 const MetabigorCompanyHistoryModal = lazyNamed(() => import('./modals/MetabigorCompanyResultsModal'), 'MetabigorCompanyHistoryModal');
-const APIKeysConfigModal = lazy(() => import('./modals/APIKeysConfigModal.js'));
 const ReverseWhoisModal = lazy(() => import('./modals/ReverseWhoisModal.js'));
 const SecurityTrailsCompanyResultsModal = lazyNamed(() => import('./modals/SecurityTrailsCompanyResultsModal'), 'SecurityTrailsCompanyResultsModal');
 const SecurityTrailsCompanyHistoryModal = lazyNamed(() => import('./modals/SecurityTrailsCompanyResultsModal'), 'SecurityTrailsCompanyHistoryModal');
@@ -200,13 +214,10 @@ const ShodanCompanyResultsModal = lazyNamed(() => import('./modals/ShodanCompany
 const ShodanCompanyHistoryModal = lazyNamed(() => import('./modals/ShodanCompanyResultsModal'), 'ShodanCompanyHistoryModal');
 const AddWildcardTargetsModal = lazy(() => import('./modals/AddWildcardTargetsModal.js'));
 const ExploreAttackSurfaceModal = lazy(() => import('./modals/ExploreAttackSurfaceModal.js'));
-const GlobalScansModal = lazy(() => import('./modals/GlobalScansModal.js'));
-const TrimRootDomainsModal = lazy(() => import('./modals/TrimRootDomainsModal.js'));
-const TrimNetworkRangesModal = lazy(() => import('./modals/TrimNetworkRangesModal.js'));
+const TrimRecordsModal = lazy(() => import('./modals/TrimRecordsModal.js'));
 const LiveWebServersResultsModal = lazy(() => import('./modals/LiveWebServersResultsModal.js'));
 const AmassEnumConfigModal = lazy(() => import('./modals/AmassEnumConfigModal.js'));
 const ConfigureHttpxModal = lazy(() => import('./modals/ConfigureHttpxModal.js'));
-const AmassIntelConfigModal = lazy(() => import('./modals/AmassIntelConfigModal.js'));
 const DNSxConfigModal = lazy(() => import('./modals/DNSxConfigModal.js'));
 const AmassEnumCompanyResultsModal = lazyNamed(() => import('./modals/AmassEnumCompanyResultsModal.js'), 'AmassEnumCompanyResultsModal');
 const AmassEnumCompanyHistoryModal = lazyNamed(() => import('./modals/AmassEnumCompanyHistoryModal.js'), 'AmassEnumCompanyHistoryModal');
@@ -217,11 +228,8 @@ const KatanaCompanyResultsModal = lazy(() => import('./modals/KatanaCompanyResul
 const KatanaCompanyHistoryModal = lazyNamed(() => import('./modals/KatanaCompanyHistoryModal.js'), 'KatanaCompanyHistoryModal');
 const AttackSurfaceVisualizationModal = lazy(() => import('./modals/AttackSurfaceVisualizationModal.js'));
 const ManageAttackSurfaceModal = lazy(() => import('./modals/ManageAttackSurfaceModal.js'));
-const KatanaURLResultsModal = lazyNamed(() => import('./modals/KatanaURLResultsModal'), 'KatanaURLResultsModal');
+const CrawlerResultsSheet = lazy(() => import('./modals/CrawlerResultsSheet.js'));
 const LinkFinderURLResultsModal = lazyNamed(() => import('./modals/LinkFinderURLResultsModal'), 'LinkFinderURLResultsModal');
-const WaybackURLsResultsModal = lazyNamed(() => import('./modals/WaybackURLsResultsModal'), 'WaybackURLsResultsModal');
-const GAUURLResultsModal = lazyNamed(() => import('./modals/GAUURLResultsModal'), 'GAUURLResultsModal');
-const GoSpiderURLResultsModal = lazyNamed(() => import('./modals/GoSpiderURLResultsModal'), 'GoSpiderURLResultsModal');
 const FFUFURLResultsModal = lazyNamed(() => import('./modals/FFUFURLResultsModal'), 'FFUFURLResultsModal');
 const WAFProbeResultsModal = lazyNamed(() => import('./modals/WAFProbeResultsModal'), 'WAFProbeResultsModal');
 const WAFProbeConfigModal = lazyNamed(() => import('./modals/WAFProbeConfigModal'), 'WAFProbeConfigModal');
@@ -252,7 +260,6 @@ const WildcardToolConfigModal = lazy(() => import('./modals/WildcardToolConfigMo
 const CompanyToolConfigModal = lazy(() => import('./modals/CompanyToolConfigModal'));
 const IPPortScanConfigModal = lazy(() => import('./modals/IPPortScanConfigModal'));
 const ManualCrawlResultsModal = lazy(() => import('./modals/ManualCrawlResultsModal'));
-const AuthFlowModal = lazy(() => import('./modals/AuthFlowModal'));
 const RecordAuthFlowsModal = lazy(() => import('./modals/RecordAuthFlowsModal'));
 const ManualAuthFlowModal = lazy(() => import('./modals/ManualAuthFlowModal'));
 const ManageSessionsModal = lazy(() => import('./modals/ManageSessionsModal'));
@@ -268,7 +275,6 @@ const ManageEndpointsModal = lazy(() => import('./modals/ManageEndpointsModal'))
 const EndpointScanResultsModal = lazy(() => import('./modals/EndpointScanResultsModal'));
 const ExportModal = lazy(() => import('./modals/ExportModal.js'));
 const ImportModal = lazy(() => import('./modals/ImportModal.js'));
-const WelcomeModal = lazy(() => import('./modals/WelcomeModal.js'));
 // Which sections have their Config, Scan and Results built, and which category each tool belongs to.
 //
 // Derived from the section list rather than typed again, so wiring a new section up is adding its
@@ -304,10 +310,10 @@ const WelcomeModal = lazy(() => import('./modals/WelcomeModal.js'));
 // bg="warning" keeps white text, which is white on #ffc107 at roughly 1.6:1 - present in the DOM and
 // blank to the eye, which is the same failure as rendering the wrong status.
 const THREAT_TEST_STATUS = {
-  untested: { border: '#6c757d', badge: 'secondary', label: 'Untested', className: '' },
-  validated: { border: '#20c997', badge: 'success', label: 'Validated', className: 'threat-validated' },
-  rejected: { border: '#dc3545', badge: 'danger', label: 'Rejected', className: '' },
-  not_enough_info: { border: '#ffc107', badge: 'warning', text: 'dark', label: 'Not Enough Info', className: '' },
+  untested: { border: 'var(--border-control)', badge: 'secondary', label: 'Untested', className: '' },
+  validated: { border: 'var(--success-icon)', badge: 'success', label: 'Validated', className: 'threat-validated' },
+  rejected: { border: 'var(--danger-icon)', badge: 'danger', label: 'Rejected', className: '' },
+  not_enough_info: { border: 'var(--warning-icon)', badge: 'warning', text: 'dark', label: 'Not Enough Info', className: '' },
 };
 const threatTestStatus = (status) => THREAT_TEST_STATUS[status] || THREAT_TEST_STATUS.untested;
 
@@ -461,11 +467,11 @@ const threatTitle = (threat) => {
 const THREAT_FLOW_LIMIT = 200;
 
 const THREAT_SEVERITY = {
-  critical:      { label: 'Critical',      bg: '#7f1d1d', fg: '#fecaca' },
-  high:          { label: 'High',          bg: '#9a3412', fg: '#fed7aa' },
-  moderate:      { label: 'Moderate',      bg: '#854d0e', fg: '#fde68a' },
-  low:           { label: 'Low',           bg: '#1e3a5f', fg: '#bfdbfe' },
-  informational: { label: 'Informational', bg: '#334155', fg: '#cbd5e1' },
+  critical:      { label: 'Critical',      bg: 'var(--sev-critical-bg)', fg: 'var(--sev-critical-fg)' },
+  high:          { label: 'High',          bg: 'var(--sev-high-bg)', fg: 'var(--sev-high-fg)' },
+  moderate:      { label: 'Moderate',      bg: 'var(--sev-medium-bg)', fg: 'var(--sev-medium-fg)' },
+  low:           { label: 'Low',           bg: 'var(--sev-low-bg)', fg: 'var(--sev-low-fg)' },
+  informational: { label: 'Informational', bg: 'var(--sev-info-bg)', fg: 'var(--sev-info-fg)' },
 };
 const threatSeverity = (v) => THREAT_SEVERITY[String(v || '').toLowerCase()] || null;
 
@@ -546,179 +552,49 @@ const normalizeReflectionStatus = (data) => {
   };
 };
 
-const LaunchPadModal = lazy(() => import('./modals/LaunchPadModal.js'));
 const ConfigUploadModal = lazy(() => import('./modals/ConfigUploadModal.js'));
 const APIIntegrationModal = lazy(() => import('./modals/APIIntegrationModal.js'));
 const GoogleDorkingModal = lazy(() => import('./modals/GoogleDorkingModal.js'));
 const MetaDataModal = lazy(() => import('./modals/MetaDataModal.js'));
 const ConfigureMetaDataModal = lazy(() => import('./modals/ConfigureMetaDataModal.js'));
 const ROIReport = lazy(() => import('./components/ROIReport'));
-const HelpMeLearnLazy = lazy(() => import('./components/HelpMeLearn'));
 // Lazy because it ships its own markdown renderer and nobody opens the reader on page load. Nothing
 // of it, code or content, is paid for until the book icon is clicked.
 const KnowledgeBaseModal = lazy(() => import('./components/KnowledgeBaseModal.js'));
 
-const HelpMeLearn = ({ section }) => (
-  <Suspense fallback={<div style={{ height: '24px' }} />}>
-    <HelpMeLearnLazy section={section} />
-  </Suspense>
-);
+// URLToolCard and FlowCardMetric moved to client/src/workspace/shared/ in Area 1c.
 
-// Kept for the scan-history views, which are genuinely about one run. The tool CARDS no longer use
-// it: see toolEndpointCounts. Parsing a per-run number and labelling it "Endpoints" is what made a
-// Katana card read 1 straight after a run that found 775, because the run after it was a one-host
-// probe and the card only ever showed the latest.
-//
-// Every URL-discovery tool writes the same summary sentence, so the count is parsed in one place
-// rather than five copies of the same regex.
-function countURLToolEndpoints(scan) {
-  if (!scan || !scan.result) return 0;
-  // TWO summary shapes are in play and this has to read both. The live-target crawlers write
-  // "Found N direct endpoints and M adjacent endpoints with parameters". The archive tools query
-  // several hosts per run and write "Found N direct and M adjacent endpoints across H of T hosts"
-  // so the host count has somewhere to live. Matching only the first shape reported 0 on both
-  // archive cards while their scans were finding hundreds of endpoints, which reads as a broken
-  // tool rather than a parser that stopped matching.
-  const match = String(scan.result).match(/Found (\d+) direct(?: endpoints)? and (\d+) adjacent endpoints/);
-  return match ? parseInt(match[1], 10) + parseInt(match[2], 10) : 0;
-}
-
-// One card for every tool in both URL-discovery rows. `onConfig` is optional: the archive tools
-// have nothing to configure because they never talk to the target.
-const URLToolCard = ({ tool }) => {
-  const count = tool.resultCount || 0;
-  const secondaryZero = !tool.secondaryCount || tool.secondaryCount === '-' || tool.secondaryCount === '0';
-  return (
-    <Col className="mb-3">
-      <Card
-        className={`h-100 text-center af-tool-card ${tool.isScanning ? 'af-card-running' : ''}`.trim()}
-        style={{ minHeight: '250px' }}
-      >
-        <Card.Body className="d-flex flex-column">
-          <Card.Title className="mb-2 fs-6">
-            <a
-              href={tool.link}
-              className="text-decoration-none"
-              style={{ color: 'var(--af-text)' }}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {tool.name}
-            </a>
-          </Card.Title>
-          <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-            {tool.description}
-          </Card.Text>
-          <div className="mt-auto">
-            <div className="af-metric-grid mb-3 card-metric">
-              {tool.secondaryLabel && (
-                <div className="af-metric-cell">
-                  <div className={`af-metric-val ${secondaryZero ? 'is-zero' : ''}`.trim()}>
-                    {tool.secondaryCount}
-                  </div>
-                  <div className="af-metric-label card-metric-label" title={tool.secondaryLabel}>
-                    {tool.secondaryLabel}
-                  </div>
-                </div>
-              )}
-              <div className="af-metric-cell">
-                <div className={`af-metric-val ${count > 0 ? '' : 'is-zero'}`.trim()}>
-                  {formatCount(count)}
-                </div>
-                <div className="af-metric-label card-metric-label" title={tool.resultLabel}>
-                  {tool.resultLabel}
-                </div>
-              </div>
-            </div>
-            <div className="af-card-actions">
-              {tool.onConfig && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  className="af-btn-secondary"
-                  onClick={tool.onConfig}
-                  disabled={!tool.isActive || tool.isScanning}
-                >
-                  Config
-                </Button>
-              )}
-              <Button
-                variant="secondary"
-                size="sm"
-                className="af-btn-secondary"
-                onClick={tool.onResults}
-                disabled={!(tool.resultCount > 0) && (!tool.status || tool.status !== 'success')}
-              >
-                Results
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                className="af-btn-scan"
-                onClick={tool.onScan}
-                disabled={!tool.isActive || tool.isScanning}
-              >
-                <span className="btn-content">
-                  {tool.isScanning ? <Spinner animation="border" size="sm" /> : 'Scan'}
-                </span>
-              </Button>
-            </div>
-          </div>
-        </Card.Body>
-      </Card>
-    </Col>
-  );
-};
-
-// One number in the Request Flow Replay card's metrics row.
-const FlowCardMetric = ({ metric, label, sub, sub2, title }) => {
-  const value = metric && metric.available ? metric.value : null;
-  const missing = value === null || value === undefined;
-  const tip = missing
-    ? (metric && metric.error
-      ? `This number could not be read: ${metric.error}`
-      : 'This number has not been read yet.')
-    : [title, metric.note].filter(Boolean).join(' ') || undefined;
-  return (
-    <div className="af-metric-cell" title={tip}>
-      <div className={`af-metric-val ${missing ? 'is-warning' : (value > 0 ? '' : 'is-zero')}`.trim()}>
-        {missing ? 'n/a' : formatCount(value)}
-      </div>
-      <div className="af-metric-label card-metric-label" title={label}>{label}</div>
-      {!missing && sub && (
-        <div className="af-mono" style={{ fontSize: '0.68rem', color: 'var(--af-text-tertiary)' }}>{sub}</div>
-      )}
-      {!missing && sub2 && (
-        <div className="af-mono" style={{ fontSize: '0.64rem', color: 'var(--af-text-tertiary)' }}>{sub2}</div>
-      )}
-    </div>
-  );
-};
+const URL_CRAWLER_KEYS = new Set(['waybackurls', 'gau-url', 'linkfinder-url', 'katana-url', 'gospider-url']);
 
 function App() {
   const [showScanHistoryModal, setShowScanHistoryModal] = useState(false);
-  const [showRawResultsModal, setShowRawResultsModal] = useState(false);
-  const [showDNSRecordsModal, setShowDNSRecordsModal] = useState(false);
+  const [runHistoryModal, setRunHistoryModal] = useState(null);
+  const [amassResultsTab, setAmassResultsTab] = useState(null);
   const [scanHistory, setScanHistory] = useState([]);
-  const [rawResults, setRawResults] = useState([]);
   const [dnsRecords, setDnsRecords] = useState([]);
   const [showModal, setShowModal] = useState(false);
-  const [showActiveModal, setShowActiveModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
+  const [exportInitialSelectedIds, setExportInitialSelectedIds] = useState(null);
   const [showImportModal, setShowImportModal] = useState(false);
-  const [showWelcomeModal, setShowWelcomeModal] = useState(false);
-  const [showLaunchPadModal, setShowLaunchPadModal] = useState(false);
   const [showConfigUploadModal, setShowConfigUploadModal] = useState(false);
+  const [configUploadFileType, setConfigUploadFileType] = useState('burp');
+  const [methodChooserIntent, setMethodChooserIntent] = useState(null);
   const [showAPIIntegrationModal, setShowAPIIntegrationModal] = useState(false);
   const [selections, setSelections] = useState({
-    type: '',
+    type: 'Wildcard',
     inputText: '',
   });
   const [scopeTargets, setScopeTargets] = useState([]);
+  const [targetsLoaded, setTargetsLoaded] = useState(false);
+  const [targetsLoadError, setTargetsLoadError] = useState(false);
   const [activeTarget, setActiveTarget] = useState(null);
   const [amassScans, setAmassScans] = useState([]);
   const [errorMessage, setErrorMessage] = useState('');
-  const [fadeIn, setFadeIn] = useState(false);
+  const { route, navigate, replace, lastWorkspaceHash, navReasonRef } = useHashRoute();
+  const userTargetSwitchRef = useRef(false);
+  // Section a job link asked for, used once when the target it belongs to becomes active.
+  const linkedSectionHashRef = useRef(null);
+  const prevActiveTargetIdRef = useRef(null);
   const [mostRecentAmassScanStatus, setMostRecentAmassScanStatus] = useState(null);
   const [mostRecentAmassScan, setMostRecentAmassScan] = useState(null);
   const [isScanning, setIsScanning] = useState(false);
@@ -731,15 +607,35 @@ function App() {
   const [amassIntelNetworkRanges, setAmassIntelNetworkRanges] = useState([]);
   const [metabigorNetworkRanges, setMetabigorNetworkRanges] = useState([]);
   const [subdomains, setSubdomains] = useState([]);
-  const [showSubdomainsModal, setShowSubdomainsModal] = useState(false);
   const [cloudDomains, setCloudDomains] = useState([]);
-  const [showCloudDomainsModal, setShowCloudDomainsModal] = useState(false);
-  const [showToast, setShowToast] = useState(false);
-  const [toastMessage, setToastMessage] = useState('');
-  const [toastTitle, setToastTitle] = useState('Success');
-  // Success or warning. The toast was success-only, so anything that went wrong had nowhere to go but
-  // a blocking alert() the operator had to dismiss before they could carry on.
-  const [toastVariant, setToastVariant] = useState('success');
+  const pendingToastRef = useRef({ title: 'Success', message: '', variant: 'success' });
+  const setToastTitle = useCallback((t) => {
+    pendingToastRef.current.title = t;
+  }, []);
+  const setToastMessage = useCallback((m) => {
+    pendingToastRef.current.message = m;
+  }, []);
+  const setToastVariant = useCallback((v) => {
+    pendingToastRef.current.variant = v;
+  }, []);
+  const setShowToast = useCallback((val) => {
+    if (!val) return;
+    if (typeof val === 'string') {
+      pushGlobalToast({ message: val, variant: 'info' });
+      return;
+    }
+    if (typeof val === 'object') {
+      pushGlobalToast(val);
+      return;
+    }
+    const { title, message, variant } = pendingToastRef.current;
+    pushGlobalToast({
+      title: title || '',
+      message: message || '',
+      variant: variant || 'success',
+    });
+    pendingToastRef.current = { title: 'Success', message: '', variant: 'success' };
+  }, []);
   const [showInfraModal, setShowInfraModal] = useState(false);
   const [httpxScans, setHttpxScans] = useState([]);
   const [mostRecentHttpxScanStatus, setMostRecentHttpxScanStatus] = useState(null);
@@ -762,7 +658,6 @@ function App() {
   const [isAssetfinderScanning, setIsAssetfinderScanning] = useState(false);
   const [showAssetfinderResultsModal, setShowAssetfinderResultsModal] = useState(false);
   const [showCTLResultsModal, setShowCTLResultsModal] = useState(false);
-  const [showCTLApiErrorModal, setShowCTLApiErrorModal] = useState(false);
   const [ctlScans, setCTLScans] = useState([]);
   const [isCTLScanning, setIsCTLScanning] = useState(false);
   const [mostRecentCTLScan, setMostRecentCTLScan] = useState(null);
@@ -816,7 +711,6 @@ function App() {
   const [mostRecentSubdomainizerScanStatus, setMostRecentSubdomainizerScanStatus] = useState(null);
   const [mostRecentSubdomainizerScan, setMostRecentSubdomainizerScan] = useState(null);
   const [isSubdomainizerScanning, setIsSubdomainizerScanning] = useState(false);
-  const [showScreenshotResultsModal, setShowScreenshotResultsModal] = useState(false);
   const [nucleiScreenshotScans, setNucleiScreenshotScans] = useState([]);
   const [mostRecentNucleiScreenshotScanStatus, setMostRecentNucleiScreenshotScanStatus] = useState(null);
   const [mostRecentNucleiScreenshotScan, setMostRecentNucleiScreenshotScan] = useState(null);
@@ -833,71 +727,47 @@ function App() {
   const [showAccountSecurityModal, setShowAccountSecurityModal] = useState(false);
   const [showTeamAdminModal, setShowTeamAdminModal] = useState(false);
   const [accessModalTarget, setAccessModalTarget] = useState(null);
-  const [showToolsModal, setShowToolsModal] = useState(false);
+  const showToolsModal = route.view === 'tools';
+  const setShowToolsModal = useCallback((open) => {
+    if (open) navigate('#/tools');
+    else replace(lastWorkspaceHash.current || '#/');
+  }, [navigate, replace, lastWorkspaceHash]);
   const [toolsModalInitialUrls, setToolsModalInitialUrls] = useState('');
   const [toolsModalInitialTab, setToolsModalInitialTab] = useState('url-populator');
-  const [isAutoScanning, setIsAutoScanning] = useState(false);
-  const [autoScanCurrentStep, setAutoScanCurrentStep] = useState(AUTO_SCAN_STEPS.IDLE);
-  const [autoScanTargetId, setAutoScanTargetId] = useState(null);
-  const [autoScanSessionId, setAutoScanSessionId] = useState(null);
-
-  // Auto-scan progress comes from the server, not from an in-page loop.
-  //
-  // This is what makes a refresh a non-event: on mount, and every few seconds after, the current
-  // step is read from auto_scan_state. A scan started in another tab, or before this page was
-  // reloaded, is adopted here rather than being invisible. Modelled on the fuzz-run poller for the
-  // same reason it was written that way -- the endpoint-scan poller only ever starts from a click,
-  // so its running flag is lost on refresh, which is exactly the bug being fixed.
-  useEffect(() => {
-    if (!activeTarget || activeTarget.type !== 'Wildcard') return undefined;
-    let cancelled = false;
-
-    const read = async () => {
-      try {
-        const res = await fetch(`/api/api/auto-scan-state/${activeTarget.id}`);
-        if (!res.ok || cancelled) return;
-        const state = await res.json();
-        const step = state.current_step || AUTO_SCAN_STEPS.IDLE;
-        setAutoScanCurrentStep(step);
-        setAutoScanTargetId(activeTarget.id);
-        // Running is derived, never remembered. A step that is neither idle nor completed means the
-        // server is mid-sequence, whoever started it and whatever this tab has been through.
-        const live = step !== AUTO_SCAN_STEPS.IDLE
-          && step !== AUTO_SCAN_STEPS.COMPLETED
-          && String(step).toLowerCase() !== 'idle'
-          && String(step).toLowerCase() !== 'completed';
-        setIsAutoScanning(live && !state.is_paused);
-
-        // Pause and cancel are server facts too, not just things this tab did. Deriving them here
-        // is what makes the controls correct after a refresh: previously both were React booleans,
-        // so a reloaded page showed a paused scan as running and offered Pause on a scan that was
-        // already stopping.
-        setIsAutoScanPaused(!!state.is_paused);
-        setIsAutoScanPausing(false);
-        // "Cancelling" is the window between the flag being set and the sequence noticing: the
-        // request is in, the current tool is still finishing. Once the run reaches a terminal step
-        // there is nothing left to cancel.
-        setIsAutoScanCancelling(!!state.is_cancelled && live);
-      } catch (err) {
-        // A failed poll is not a finished scan. Leaving the last known state alone is the honest
-        // reading; clearing it would make a network blip look like the run had ended.
-      }
-    };
-
-    read();
-    const timer = setInterval(read, 3000);
-    return () => { cancelled = true; clearInterval(timer); };
-  }, [activeTarget]);
+  const [, setAutoScanTargetId] = useState(null);
+  const [, setAutoScanSessionId] = useState(null);
+  const startAutoScanRef = useRef(null);
+  const openAutoScanHistoryRef = useRef(null);
+  const toolPreferences = useToolPreferencesState(activeTarget?.id || null);
+  const autoScan = useAutoScanState({
+    activeTarget,
+    consolidatedSubdomains,
+    mostRecentHttpxScan,
+    turnedOff: toolPreferences.turnedOffMap,
+    startAutoScan: () => startAutoScanRef.current?.(),
+    onOpenAutoScanHistory: () => openAutoScanHistoryRef.current?.(),
+  });
+  const isAutoScanning = autoScan.isRunning;
+  const isAutoScanPaused = autoScan.isPaused;
+  const isAutoScanPausing = autoScan.isPausing;
+  const isAutoScanCancelling = autoScan.isCancelling;
+  const autoScanCurrentStep = autoScan.currentStep;
+  const autoScanSessionId = autoScan.sessionId;
+  // Compatibility no-op setters for legacy helpers; useAutoScanState is the single source of truth.
+  const setIsAutoScanning = useCallback(() => {}, []);
+  const setAutoScanCurrentStep = useCallback(() => {}, []);
+  const setIsAutoScanPaused = useCallback(() => {}, []);
+  const setIsAutoScanPausing = useCallback(() => {}, []);
+  const setIsAutoScanCancelling = useCallback(() => {}, []);
   const [showAutoScanHistoryModal, setShowAutoScanHistoryModal] = useState(false);
   const [autoScanSessions, setAutoScanSessions] = useState([]);
-  // Add these state variables near the other auto scan related states
-  const [isAutoScanPaused, setIsAutoScanPaused] = useState(false);
-  const [isAutoScanPausing, setIsAutoScanPausing] = useState(false);
-  const [isAutoScanCancelling, setIsAutoScanCancelling] = useState(false);
 
-  const [showGlobalScansModal, setShowGlobalScansModal] = useState(false);
   const [showNotesModal, setShowNotesModal] = useState(false);
-  const [showKnowledgeBaseModal, setShowKnowledgeBaseModal] = useState(false);
+  const showKnowledgeBaseModal = route.view === 'knowledge-base';
+  const setShowKnowledgeBaseModal = useCallback((open) => {
+    if (open) navigate('#/knowledge-base');
+    else replace(lastWorkspaceHash.current || '#/');
+  }, [navigate, replace, lastWorkspaceHash]);
   const [isWildfireRunning, setIsWildfireRunning] = useState(false);
   const [, setWildfireCancelled] = useState(false);
   const [wildfireProgress, setWildfireProgress] = useState(null);
@@ -908,8 +778,10 @@ function App() {
   const [slowburnProgress, setSlowburnProgress] = useState(null);
   const slowburnCancelledRef = useRef(false);
   const activeTargetRef = useRef(null);
+  const scopeTargetsRef = useRef([]);
   const httpxScanConfigRef = useRef(null);
   activeTargetRef.current = activeTarget;
+  scopeTargetsRef.current = scopeTargets;
   httpxScanConfigRef.current = httpxScanConfig;
 
   const [ctlCompanyScans, setCTLCompanyScans] = useState([]);
@@ -929,11 +801,9 @@ function App() {
   const [mostRecentGoogleDorkingScan, setMostRecentGoogleDorkingScan] = useState(null);
   const [isGoogleDorkingScanning, setIsGoogleDorkingScanning] = useState(false);
   const [showGoogleDorkingResultsModal, setShowGoogleDorkingResultsModal] = useState(false);
-  const [showGoogleDorkingHistoryModal, setShowGoogleDorkingHistoryModal] = useState(false);
   const [showGoogleDorkingManualModal, setShowGoogleDorkingManualModal] = useState(false);
   const [googleDorkingDomains, setGoogleDorkingDomains] = useState([]);
   const [googleDorkingError, setGoogleDorkingError] = useState('');
-  const [showAPIKeysConfigModal, setShowAPIKeysConfigModal] = useState(false);
   const [settingsModalInitialTab, setSettingsModalInitialTab] = useState('rate-limits');
   const [showReverseWhoisResultsModal, setShowReverseWhoisResultsModal] = useState(false);
   const [showReverseWhoisManualModal, setShowReverseWhoisManualModal] = useState(false);
@@ -969,8 +839,7 @@ function App() {
   const [isShodanCompanyScanning, setIsShodanCompanyScanning] = useState(false);
   const [hasShodanApiKey, setHasShodanApiKey] = useState(false);
   const [showAddWildcardTargetsModal, setShowAddWildcardTargetsModal] = useState(false);
-  const [showTrimRootDomainsModal, setShowTrimRootDomainsModal] = useState(false);
-  const [showTrimNetworkRangesModal, setShowTrimNetworkRangesModal] = useState(false);
+  const [trimKind, setTrimKind] = useState(null);
   const [rootDomainsByTool, setRootDomainsByTool] = useState({});
   const [showLiveWebServersResultsModal, setShowLiveWebServersResultsModal] = useState(false);
   const [showAmassEnumConfigModal, setShowAmassEnumConfigModal] = useState(false);
@@ -985,7 +854,6 @@ function App() {
   const [mostRecentAmassEnumCompanyScanStatus, setMostRecentAmassEnumCompanyScanStatus] = useState(null);
   const [isAmassEnumCompanyScanning, setIsAmassEnumCompanyScanning] = useState(false);
   const [amassEnumCompanyCloudDomains, setAmassEnumCompanyCloudDomains] = useState([]);
-  const [showAmassIntelConfigModal, setShowAmassIntelConfigModal] = useState(false);
   const [amassIntelSelectedNetworkRangesCount, setAmassIntelSelectedNetworkRangesCount] = useState(0);
   const [showDNSxConfigModal, setShowDNSxConfigModal] = useState(false);
   // Removed unused DNSx wildcard targets variable - replaced with domains count below
@@ -1008,6 +876,16 @@ function App() {
   // through the wrapped setters below so the cache stays in sync with the mirror.
   const queryClient = useQueryClient();
 
+  const wildcardLeanQuery = useTargetURLs(activeTarget?.id, {
+    projection: 'lean',
+    enabled: activeTarget?.type === 'Wildcard',
+  });
+  const screenshotCount = useMemo(() => {
+    if (activeTarget?.type !== 'Wildcard') return null;
+    if (!Array.isArray(wildcardLeanQuery.data)) return null;
+    return wildcardLeanQuery.data.filter((u) => Boolean(u?.has_screenshot)).length;
+  }, [activeTarget?.type, wildcardLeanQuery.data]);
+
   const configureMetaDataQuery = useTargetURLs(activeTarget?.id, {
     projection: 'lean',
     enabled: showConfigureMetaDataModal,
@@ -1020,12 +898,6 @@ function App() {
     projection: 'no-screenshot',
     enabled: showROIReport,
   });
-
-  useEffect(() => {
-    if (showConfigureMetaDataModal && configureMetaDataQuery.data) {
-      setTargetURLs(configureMetaDataQuery.data);
-    }
-  }, [showConfigureMetaDataModal, configureMetaDataQuery.data]);
 
   useEffect(() => {
     if (showMetaDataModal && metaDataQuery.data) {
@@ -1064,6 +936,12 @@ function App() {
   useEffect(() => {
     return () => {
       cancelAllScanPolls();
+      // No load effect clears these for the next target; it sets them again for a run that is still going.
+      setIsNucleiScanning(false);
+      setIsWildcardNucleiScanning(false);
+      setIsIPPortScanning(false);
+      setIsAmassEnumCompanyScanning(false);
+      setIsDNSxCompanyScanning(false);
     };
   }, [activeTarget]);
 
@@ -1193,11 +1071,8 @@ function App() {
   const [mostRecentX8Scan, setMostRecentX8Scan] = useState(null);
   const [isX8Scanning, setIsX8Scanning] = useState(false);
   
-  const [showKatanaURLResultsModal, setShowKatanaURLResultsModal] = useState(false);
+  const [crawlerResultsTool, setCrawlerResultsTool] = useState(null);
   const [showLinkFinderURLResultsModal, setShowLinkFinderURLResultsModal] = useState(false);
-  const [showWaybackURLsResultsModal, setShowWaybackURLsResultsModal] = useState(false);
-  const [showGAUURLResultsModal, setShowGAUURLResultsModal] = useState(false);
-  const [showGoSpiderURLResultsModal, setShowGoSpiderURLResultsModal] = useState(false);
   const [showFFUFURLResultsModal, setShowFFUFURLResultsModal] = useState(false);
   const [showWAFProbeResultsModal, setShowWAFProbeResultsModal] = useState(false);
   const [showWAFProbeConfigModal, setShowWAFProbeConfigModal] = useState(false);
@@ -1215,29 +1090,6 @@ function App() {
   // server writes when the scan FINISHES. Mid-run it is empty, so the card would show "---" or, if
   // the row had not been replaced yet, the PREVIOUS scan's duration presented as the current one.
   // Elapsed time is derived from the running scan's created_at instead, and this tick is what makes
-  // it advance.
-  const [scanClockTick, setScanClockTick] = useState(0);
-  const amassScanRunning = isScanning || mostRecentAmassScanStatus === 'pending';
-  useEffect(() => {
-    if (!amassScanRunning) return undefined;
-    const t = setInterval(() => setScanClockTick((n) => n + 1), 1000);
-    return () => clearInterval(t);
-  }, [amassScanRunning]);
-
-  const amassElapsed = useMemo(() => {
-    if (!amassScanRunning) return null;
-    const startedAt = mostRecentAmassScan?.created_at;
-    if (!startedAt) return null;
-    const secs = Math.max(0, Math.floor((Date.now() - new Date(startedAt).getTime()) / 1000));
-    const h = Math.floor(secs / 3600);
-    const m = Math.floor((secs % 3600) / 60);
-    const s = secs % 60;
-    return h > 0
-      ? `${h}h ${String(m).padStart(2, '0')}m`
-      : `${m}m ${String(s).padStart(2, '0')}s`;
-    // scanClockTick is the whole point of the dependency: it is what re-renders the clock.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [amassScanRunning, mostRecentAmassScan, scanClockTick]);
   // Which crawler's config modal is open, or null. One piece of state for all three, since only
   // one can be open at a time.
   const [crawlerConfigTool, setCrawlerConfigTool] = useState(null);
@@ -1271,6 +1123,7 @@ function App() {
   const [showManualCrawlResultsModal, setShowManualCrawlResultsModal] = useState(false);
   const [showExtensionInstallModal, setShowExtensionInstallModal] = useState(false);
   const [manualCrawlConnected, setManualCrawlConnected] = useState(false);
+  const [manualCrawlLiveSession, setManualCrawlLiveSession] = useState(null);
   // Split the same way every other URL-workflow tool splits its results: direct is the scope
   // target's own host, adjacent is any other in-scope host (typically a separate API domain).
   // Previous liveness, so the card can refresh its counts the moment a recording stops rather
@@ -1403,9 +1256,7 @@ function App() {
   // that are fine.
   const [threatNotesBusyId, setThreatNotesBusyId] = useState('');
   const [threatNotesActionError, setThreatNotesActionError] = useState(null);
-  const [showAuthFlowModal, setShowAuthFlowModal] = useState(false);
-  const [authFlowCategory, setAuthFlowCategory] = useState('login');
-  const [showClientIdentityModal, setShowClientIdentityModal] = useState(false);
+  const [showClientIdentityPatternsModal, setShowClientIdentityPatternsModal] = useState(false);
   const [showPossibleAttacksModal, setShowPossibleAttacksModal] = useState(false);
   const [possibleAttacksCategory, setPossibleAttacksCategory] = useState(null);
   const [headerCookieCounts, setHeaderCookieCounts] = useState({ hidden_headers: 0, hidden_cookies: 0, client_side: 0, server_side: 0 });
@@ -1429,8 +1280,7 @@ function App() {
   // "-" is read as "no expiry", which is the opposite of an unmeasured lifetime.
   const [sessionTtl, setSessionTtl] = useState(() => summariseSessionTtl(null));
 
-  const handleCloseSubdomainsModal = () => setShowSubdomainsModal(false);
-  const handleCloseCloudDomainsModal = () => setShowCloudDomainsModal(false);
+  const handleCloseAmassResults = () => setAmassResultsTab(null);
   const handleCloseUniqueSubdomainsModal = () => setShowUniqueSubdomainsModal(false);
   const handleCloseMetaDataModal = () => setShowMetaDataModal(false);
   
@@ -1523,6 +1373,7 @@ function App() {
   };
   const handleCloseExportModal = () => {
     setShowExportModal(false);
+    setExportInitialSelectedIds(null);
   };
   const handleCloseSecurityTrailsCompanyResultsModal = () => setShowSecurityTrailsCompanyResultsModal(false);
   const handleOpenSecurityTrailsCompanyResultsModal = () => setShowSecurityTrailsCompanyResultsModal(true);
@@ -1546,11 +1397,9 @@ function App() {
   const handleCloseAddWildcardTargetsModal = () => setShowAddWildcardTargetsModal(false);
   const handleOpenAddWildcardTargetsModal = () => setShowAddWildcardTargetsModal(true);
 
-  const handleCloseTrimRootDomainsModal = () => setShowTrimRootDomainsModal(false);
-  const handleOpenTrimRootDomainsModal = () => setShowTrimRootDomainsModal(true);
-
-  const handleCloseTrimNetworkRangesModal = () => setShowTrimNetworkRangesModal(false);
-  const handleOpenTrimNetworkRangesModal = () => setShowTrimNetworkRangesModal(true);
+  const handleCloseTrimRecordsModal = () => setTrimKind(null);
+  const handleOpenTrimRootDomainsModal = () => setTrimKind('root_domains');
+  const handleOpenTrimNetworkRangesModal = () => setTrimKind('network_ranges');
 
   const handleCloseLiveWebServersResultsModal = () => setShowLiveWebServersResultsModal(false);
   const handleOpenLiveWebServersResultsModal = () => setShowLiveWebServersResultsModal(true);
@@ -1565,18 +1414,19 @@ function App() {
   const handleOpenAmassEnumCompanyHistoryModal = () => setShowAmassEnumCompanyHistoryModal(true);
 
   const handleAmassEnumConfigSave = async (config) => {
+    if (activeTargetRef.current?.id !== activeTarget?.id) return;
     if (config && config.domains) {
       setAmassEnumSelectedDomainsCount(config.domains.length);
     }
     // Reload the complete config to recalculate wildcard domains count
-    await loadAmassEnumConfig();
+    loadAmassEnumConfig();
   };
 
   const loadAmassEnumConfig = async () => {
     if (!activeTarget?.id) return;
 
     try {
-      const response = await fetch(
+      const response = await targetFetch(
         `/api/amass-enum-config/${activeTarget.id}`
       );
       
@@ -1592,7 +1442,7 @@ function App() {
         if (config.wildcard_domains && Array.isArray(config.wildcard_domains) && config.wildcard_domains.length > 0) {
           try {
             // Fetch all scope targets to find wildcard targets
-            const scopeTargetsResponse = await fetch(
+            const scopeTargetsResponse = await targetFetch(
               `/api/scopetarget/read`
             );
             
@@ -1617,7 +1467,7 @@ function App() {
                 // Count discovered domains from each wildcard target
                 for (const wildcardTarget of wildcardTargets) {
                   try {
-                    const liveWebServersResponse = await fetch(
+                    const liveWebServersResponse = await targetFetch(
                       `/api/api/scope-targets/${wildcardTarget.id}/target-urls`
                     );
                     
@@ -1679,7 +1529,7 @@ function App() {
       if (activeTarget && mostRecentAmassEnumCompanyScan && mostRecentAmassEnumCompanyScan.scan_id && !isAmassEnumCompanyScanning && mostRecentAmassEnumCompanyScanStatus === 'success') {
         try {
           // Fetch raw results count
-          const rawResultsResponse = await fetch(
+          const rawResultsResponse = await targetFetch(
             `/api/amass-enum-company/${mostRecentAmassEnumCompanyScan.scan_id}/raw-results`
           );
           if (rawResultsResponse.ok) {
@@ -1690,7 +1540,7 @@ function App() {
           }
 
           // Fetch cloud domains count
-          const cloudDomainsResponse = await fetch(
+          const cloudDomainsResponse = await targetFetch(
             `/api/amass-enum-company/${mostRecentAmassEnumCompanyScan.scan_id}/cloud-domains`
           );
           if (cloudDomainsResponse.ok) {
@@ -1720,7 +1570,7 @@ function App() {
           }
 
           // Fetch DNS records count
-          const dnsRecordsResponse = await fetch(
+          const dnsRecordsResponse = await targetFetch(
             `/api/dnsx-company/${mostRecentDNSxCompanyScan.scan_id}/dns-records`
           );
           if (dnsRecordsResponse.ok) {
@@ -1736,20 +1586,11 @@ function App() {
     updateDNSxScanResults();
   }, [mostRecentDNSxCompanyScan, mostRecentDNSxCompanyScanStatus]); // Removed activeTarget to prevent race condition
 
-  const handleCloseAmassIntelConfigModal = () => setShowAmassIntelConfigModal(false);
-  const handleOpenAmassIntelConfigModal = () => setShowAmassIntelConfigModal(true);
-
-  const handleAmassIntelConfigSave = (config) => {
-    if (config && config.network_ranges) {
-      setAmassIntelSelectedNetworkRangesCount(config.network_ranges.length);
-    }
-  };
-
   const loadAmassIntelConfig = async () => {
     if (!activeTarget?.id) return;
 
     try {
-      const response = await fetch(
+      const response = await targetFetch(
         `/api/amass-intel-config/${activeTarget.id}`
       );
       
@@ -1786,6 +1627,33 @@ function App() {
     }
   };
 
+  // A run found on load keeps being polled, unless the user has moved to another target meanwhile.
+  const isLiveScanOf = (target, scan) =>
+    isLiveStatus(scan?.status, { pendingMeans: 'running' }) && activeTargetRef.current?.id === target.id;
+
+  const watchIPPortScan = (scanId) => {
+    setIsIPPortScanning(true);
+    monitorIPPortScanStatus(
+      scanId,
+      (statusData) => {
+        // The whole row, not only its status: Cancel needs the scan_id of the live run.
+        setMostRecentIPPortScan(statusData);
+        setMostRecentIPPortScanStatus(statusData.status);
+        console.log('IP/Port scan status update:', statusData);
+      },
+      (completedData) => {
+        console.log('IP/Port scan completed:', completedData);
+        setIsIPPortScanning(false);
+        // Refresh IP/Port scans list
+        fetchIPPortScans(activeTarget, setIPPortScans, setMostRecentIPPortScan, setMostRecentIPPortScanStatus);
+      },
+      (error) => {
+        console.error('IP/Port scan error:', error);
+        setIsIPPortScanning(false);
+      }
+    );
+  };
+
   const handleDiscoverLiveIPs = async () => {
     if (!activeTarget) {
       console.warn('No active target available for IP/Port scan');
@@ -1799,28 +1667,13 @@ function App() {
 
       // Start monitoring the scan status
       if (response.scan_id) {
-        monitorIPPortScanStatus(
-          response.scan_id,
-          (statusData) => {
-            setMostRecentIPPortScanStatus(statusData);
-            console.log('IP/Port scan status update:', statusData);
-          },
-          (completedData) => {
-            console.log('IP/Port scan completed:', completedData);
-            setMostRecentIPPortScan(completedData);
-            setIsIPPortScanning(false);
-            // Refresh IP/Port scans list
-            fetchIPPortScans(activeTarget, setIPPortScans, setMostRecentIPPortScan, setMostRecentIPPortScanStatus);
-          },
-          (error) => {
-            console.error('IP/Port scan error:', error);
-            setIsIPPortScanning(false);
-          }
-        );
+        watchIPPortScan(response.scan_id);
       }
     } catch (error) {
+      notifyScanError('ip-port', error);
       console.error('Error initiating IP/Port scan:', error);
       setIsIPPortScanning(false);
+      return false;
     }
   };
 
@@ -1850,10 +1703,12 @@ function App() {
       } else {
         console.error('Failed to initiate Company metadata scan');
         setIsCompanyMetaDataScanning(false);
+        return false;
       }
     } catch (error) {
       console.error('Error initiating Company metadata scan:', error);
       setIsCompanyMetaDataScanning(false);
+      return false;
     }
   };
 
@@ -1862,7 +1717,7 @@ function App() {
   };
 
   const handleInvestigateRootDomains = () => {
-    initiateInvestigateScan(
+    return initiateInvestigateScan(
       activeTarget,
       monitorInvestigateScanStatus,
       setIsInvestigateScanning,
@@ -1870,10 +1725,6 @@ function App() {
       setMostRecentInvestigateScanStatus,
       setMostRecentInvestigateScan
     );
-  };
-
-  const handleValidateRootDomains = () => {
-    console.log('Validate Root Domains clicked');
   };
 
   const handleAddWildcardTarget = async (domain) => {
@@ -1907,7 +1758,7 @@ function App() {
   };
 
   useEffect(() => {
-    fetchScopeTargets();
+    fetchScopeTargets({ keepOpen: true });
   }, [isScanning]);
 
   useEffect(() => {
@@ -1960,10 +1811,12 @@ function App() {
       // [activeTarget?.id] effects above; the duplicate calls here were removed (storm cut).
       fetchGoogleDorkingDomains();
       fetchReverseWhoisDomains();
-      fetchIPPortScans(activeTarget, setIPPortScans, setMostRecentIPPortScan, setMostRecentIPPortScanStatus);
-      fetchNucleiScans(activeTarget, setNucleiScans, setMostRecentNucleiScan, setMostRecentNucleiScanStatus, setActiveNucleiScan);
+      fetchIPPortScans(activeTarget, setIPPortScans, setMostRecentIPPortScan, setMostRecentIPPortScanStatus).then((scan) => {
+        if (isLiveScanOf(activeTarget, scan)) watchIPPortScan(scan.scan_id);
+      });
+      fetchNucleiScans(activeTarget, setNucleiScans, setMostRecentNucleiScan, setMostRecentNucleiScanStatus, setActiveNucleiScan, setIsNucleiScanning);
       if (activeTarget.type === 'Wildcard') {
-        fetchNucleiScans(activeTarget, setWildcardNucleiScans, setMostRecentWildcardNucleiScan, setMostRecentWildcardNucleiScanStatus, setActiveWildcardNucleiScan);
+        fetchNucleiScans(activeTarget, setWildcardNucleiScans, setMostRecentWildcardNucleiScan, setMostRecentWildcardNucleiScanStatus, setActiveWildcardNucleiScan, setIsWildcardNucleiScanning);
       }
     }
   }, [activeTarget]);
@@ -2133,7 +1986,7 @@ function App() {
     if (activeTarget) {
       const fetchCustomShuffleDNSScans = async () => {
         try {
-          const response = await fetch(
+          const response = await targetFetch(
             `/api/api/scope-targets/${activeTarget.id}/shufflednscustom-scans`
           );
           if (!response.ok) {
@@ -2254,136 +2107,56 @@ function App() {
     setShowScanHistoryModal(true);
   };
 
-  const handleOpenRawResultsModal = () => {
+  const handleOpenAmassResults = async (tab = 'subdomains') => {
     if (amassScans.length > 0) {
       const mostRecentScan = amassScans.reduce((latest, scan) => {
         const scanDate = new Date(scan.created_at);
         return scanDate > new Date(latest.created_at) ? scan : latest;
       }, amassScans[0]);
 
-      const rawResults = mostRecentScan.result ? mostRecentScan.result.split('\n') : [];
-      setRawResults(rawResults);
-      setShowRawResultsModal(true);
-    } else {
-      setShowRawResultsModal(true);
-      console.warn("No scans available for raw results");
-    }
-  };
+      const scanId = mostRecentScan?.scan_id;
+      if (scanId) {
+        const [subRes, cloudRes, dnsRes] = await Promise.allSettled([
+          targetFetch(`/api/amass/${scanId}/subdomain`).then((r) => (r.ok ? r.json() : Promise.reject(r.status))),
+          targetFetch(`/api/amass/${scanId}/cloud`).then((r) => (r.ok ? r.json() : Promise.reject(r.status))),
+          targetFetch(`/api/amass/${scanId}/dns`).then((r) => (r.ok ? r.json() : Promise.reject(r.status))),
+        ]);
 
-  const handleOpenSubdomainsModal = async () => {
-    if (amassScans.length > 0) {
-      const mostRecentScan = amassScans.reduce((latest, scan) => {
-        const scanDate = new Date(scan.created_at);
-        return scanDate > new Date(latest.created_at) ? scan : latest;
-      }, amassScans[0]);
-
-      try {
-        const response = await fetch(
-          `/api/amass/${mostRecentScan.scan_id}/subdomain`
-        );
-        if (!response.ok) {
-          throw new Error('Failed to fetch subdomains');
+        if (subRes.status === 'fulfilled' && Array.isArray(subRes.value)) {
+          setSubdomains(subRes.value);
         }
-        const subdomainsData = await response.json();
-        setSubdomains(subdomainsData);
-        setShowSubdomainsModal(true);
-      } catch (error) {
-        setShowSubdomainsModal(true);
-        console.error("Error fetching subdomains:", error);
+        if (cloudRes.status === 'fulfilled' && cloudRes.value) {
+          const cloudData = cloudRes.value;
+          const formattedCloudDomains = [];
+          if (cloudData.aws_domains) {
+            formattedCloudDomains.push(...cloudData.aws_domains.map((name) => ({ type: 'AWS', name })));
+          }
+          if (cloudData.azure_domains) {
+            formattedCloudDomains.push(...cloudData.azure_domains.map((name) => ({ type: 'Azure', name })));
+          }
+          if (cloudData.gcp_domains) {
+            formattedCloudDomains.push(...cloudData.gcp_domains.map((name) => ({ type: 'GCP', name })));
+          }
+          setCloudDomains(formattedCloudDomains);
+        }
+        if (dnsRes.status === 'fulfilled') {
+          setDnsRecords(Array.isArray(dnsRes.value) ? dnsRes.value : []);
+        }
       }
-    } else {
-      setShowSubdomainsModal(true);
-      console.warn("No scans available for subdomains");
     }
+    setAmassResultsTab(tab || 'subdomains');
   };
 
-  const handleOpenCloudDomainsModal = async () => {
-    if (amassScans.length > 0) {
-      const mostRecentScan = amassScans.reduce((latest, scan) => {
-        const scanDate = new Date(scan.created_at);
-        return scanDate > new Date(latest.created_at) ? scan : latest;
-      }, amassScans[0]);
-
-      try {
-        const response = await fetch(
-          `/api/amass/${mostRecentScan.scan_id}/cloud`
-        );
-        if (!response.ok) {
-          throw new Error('Failed to fetch cloud domains');
-        }
-        const cloudData = await response.json();
-
-        const formattedCloudDomains = [];
-        if (cloudData.aws_domains) {
-          formattedCloudDomains.push(...cloudData.aws_domains.map((name) => ({ type: 'AWS', name })));
-        }
-        if (cloudData.azure_domains) {
-          formattedCloudDomains.push(...cloudData.azure_domains.map((name) => ({ type: 'Azure', name })));
-        }
-        if (cloudData.gcp_domains) {
-          formattedCloudDomains.push(...cloudData.gcp_domains.map((name) => ({ type: 'GCP', name })));
-        }
-
-        setCloudDomains(formattedCloudDomains);
-        setShowCloudDomainsModal(true);
-      } catch (error) {
-        setCloudDomains([]);
-        setShowCloudDomainsModal(true);
-        console.error("Error fetching cloud domains:", error);
-      }
-    } else {
-      setCloudDomains([]);
-      setShowCloudDomainsModal(true);
-      console.warn("No scans available for cloud domains");
-    }
-  };
-
-  const handleOpenDNSRecordsModal = async () => {
-    if (amassScans.length > 0) {
-      const mostRecentScan = amassScans.reduce((latest, scan) => {
-        const scanDate = new Date(scan.created_at);
-        return scanDate > new Date(latest.created_at) ? scan : latest;
-      }, amassScans[0]);
-
-      try {
-        const response = await fetch(
-          `/api/amass/${mostRecentScan.scan_id}/dns`
-        );
-        if (!response.ok) {
-          throw new Error('Failed to fetch DNS records');
-        }
-        const dnsData = await response.json();
-        if (dnsData !== null) {
-          setDnsRecords(dnsData);
-        } else {
-          setDnsRecords([]);
-        }
-        setShowDNSRecordsModal(true);
-      } catch (error) {
-        setShowDNSRecordsModal(true);
-        console.error("Error fetching DNS records:", error);
-      }
-    } else {
-      setShowDNSRecordsModal(true);
-      console.warn("No scans available for DNS records");
-    }
-  };
+  const handleOpenSubdomainsModal = () => handleOpenAmassResults('subdomains');
 
   const handleClose = () => {
     setShowModal(false);
     setErrorMessage('');
   };
 
-  const handleActiveModalClose = () => {
-    setShowActiveModal(false);
-  };
-
-  const handleActiveModalOpen = () => {
-    setShowActiveModal(true);
-  };
-
   const handleOpen = () => {
-    setSelections({ type: '', inputText: '' });
+    // The type the dialog shows as selected when it opens.
+    setSelections({ type: 'Wildcard', inputText: '' });
     setShowModal(true);
   };
 
@@ -2417,7 +2190,7 @@ function App() {
         await fetchScopeTargets();
         handleClose();
         setSelections({
-          type: '',
+          type: 'Wildcard',
           inputText: '',
         });
       } catch (error) {
@@ -2431,7 +2204,7 @@ function App() {
 
   const handleDelete = async (targetId = null) => {
     const idToDelete = targetId || activeTarget?.id;
-    if (!idToDelete) return;
+    if (!idToDelete) return { ok: false, error: 'No scope target selected.' };
 
     try {
       const response = await fetch(`/api/scopetarget/delete/${idToDelete}`, {
@@ -2439,74 +2212,79 @@ function App() {
       });
 
       if (!response.ok) {
-        throw new Error('Failed to delete scope target');
+        let errMsg = `HTTP ${response.status}`;
+        try {
+          const errBody = await response.json();
+          errMsg = errBody?.message || errBody?.error || errMsg;
+        } catch {
+          // keep status message
+        }
+        return { ok: false, error: errMsg };
       }
 
-      setScopeTargets((prev) => {
-        const updatedTargets = prev.filter((target) => target.id !== idToDelete);
-        
-        if (activeTarget?.id === idToDelete) {
-          const newActiveTarget = updatedTargets.length > 0 ? updatedTargets[0] : null;
-          setActiveTarget(newActiveTarget);
-          if (!newActiveTarget && showActiveModal) {
-            setShowActiveModal(false);
-            setShowModal(true);
-          }
-        }
-        
-        return updatedTargets;
-      });
+      // The refs, not the state: a bulk delete runs all its deletes from one render.
+      const updatedTargets = scopeTargetsRef.current.filter((target) => target.id !== idToDelete);
+      scopeTargetsRef.current = updatedTargets;
+      setScopeTargets(updatedTargets);
+      if (activeTargetRef.current?.id === idToDelete) {
+        switchActiveTarget(updatedTargets[0] || null);
+      }
+      return { ok: true };
     } catch (error) {
       console.error('Error deleting scope target:', error);
+      return { ok: false, error: error?.message || 'Failed to delete scope target.' };
     }
   };
 
-  const fetchScopeTargets = async () => {
+  // keepOpen: only refresh the list. The server may not know yet which target was opened last.
+  const fetchScopeTargets = async ({ keepOpen = false } = {}) => {
+    setTargetsLoadError(false);
+    const activeBefore = activeTargetRef.current?.id;
     try {
-      const response = await fetch(
-        `/api/scopetarget/read`
-      );
+      const response = await fetch(`/api/scopetarget/read`);
       if (!response.ok) {
         throw new Error('Failed to fetch scope targets');
       }
       const data = await response.json();
-      setScopeTargets(data || []);
-      setFadeIn(true);
-      
-      const bblpDismissed = localStorage.getItem('bblp_modal_dismissed');
-      if (!bblpDismissed) {
-        setShowLaunchPadModal(true);
+      let list = Array.isArray(data) ? data : [];
+      // A target the user opened while this list was loading stays open.
+      const activeNow = activeTargetRef.current?.id;
+      if ((keepOpen || activeNow !== activeBefore) && list.some((target) => target.id === activeNow)) {
+        list = list.map((target) => ({ ...target, active: target.id === activeNow }));
       }
+      setScopeTargets(list);
+      setTargetsLoaded(true);
 
-      if (data && data.length > 0) {
-        const activeTargets = data.filter(target => target.active);
-        
+      if (list.length > 0) {
+        const activeTargets = list.filter(target => target.active);
+
         if (activeTargets.length === 1) {
-          setActiveTarget(activeTargets[0]);
+          switchActiveTarget(activeTargets[0]);
         } else {
-          setActiveTarget(data[0]);
+          switchActiveTarget(list[0]);
           try {
-            await fetch(
-              `/api/scopetarget/${data[0].id}/activate`,
-              {
-                method: 'POST',
-              }
-            );
+            await fetch(`/api/scopetarget/${list[0].id}/activate`, {
+              method: 'POST',
+            });
           } catch (error) {
             console.error('Error setting active scope target:', error);
           }
         }
-      } else if (bblpDismissed) {
-        setShowWelcomeModal(true);
+      } else {
+        switchActiveTarget(null);
       }
     } catch (error) {
       console.error('Error fetching scope targets:', error);
-      setScopeTargets([]);
+      setTargetsLoadError(true);
+      setTargetsLoaded(true);
     }
   };
 
-  const handleActiveSelect = async (target) => {
-    // Reset all scan-related states
+  // Every state that belongs to one target. What is missing here shows, or sends, the last target's data.
+  const resetTargetState = () => {
+    leaveTarget();
+    setIsScanning(false);
+    setRunHistoryModal(null);
     setAmassScans([]);
     setAmassIntelScans([]);
     setDnsRecords([]);
@@ -2528,7 +2306,6 @@ function App() {
     setMostRecentGauScan(null);
     setMostRecentGauScanStatus(null);
     setScanHistory([]);
-    setRawResults([]);
     setConsolidatedCount(0);
     setNucleiScreenshotScans([]);
     setMostRecentNucleiScreenshotScan(null);
@@ -2564,8 +2341,6 @@ function App() {
     setGoogleDorkingError('');
     setReverseWhoisDomains([]);
     setReverseWhoisError('');
-    
-    // Reset company scan states
     setSecurityTrailsCompanyScans([]);
     setMostRecentSecurityTrailsCompanyScan(null);
     setMostRecentSecurityTrailsCompanyScanStatus(null);
@@ -2578,8 +2353,219 @@ function App() {
     setGitHubReconScans([]);
     setMostRecentGitHubReconScan(null);
     setMostRecentGitHubReconScanStatus(null);
-    
+    setIsAmassIntelScanning(false);
+    setIsHttpxScanning(false);
+    setIsGauScanning(false);
+    setSublist3rScans([]);
+    setMostRecentSublist3rScanStatus(null);
+    setMostRecentSublist3rScan(null);
+    setIsSublist3rScanning(false);
+    setAssetfinderScans([]);
+    setMostRecentAssetfinderScanStatus(null);
+    setMostRecentAssetfinderScan(null);
+    setIsAssetfinderScanning(false);
+    setCTLScans([]);
+    setIsCTLScanning(false);
+    setMostRecentCTLScan(null);
+    setMostRecentCTLScanStatus(null);
+    setSubfinderScans([]);
+    setMostRecentSubfinderScanStatus(null);
+    setMostRecentSubfinderScan(null);
+    setIsSubfinderScanning(false);
+    setIsShuffleDNSScanning(false);
+    setIsCeWLScanning(false);
+    setGoSpiderScans([]);
+    setMostRecentGoSpiderScanStatus(null);
+    setMostRecentGoSpiderScan(null);
+    setIsGoSpiderScanning(false);
+    setSubdomainizerScans([]);
+    setMostRecentSubdomainizerScanStatus(null);
+    setMostRecentSubdomainizerScan(null);
+    setIsSubdomainizerScanning(false);
+    setIsNucleiScreenshotScanning(false);
+    setInvestigateScans([]);
+    setMostRecentInvestigateScanStatus(null);
+    setMostRecentInvestigateScan(null);
+    setIsInvestigateScanning(false);
+    setCTLCompanyScans([]);
+    setMostRecentCTLCompanyScanStatus(null);
+    setMostRecentCTLCompanyScan(null);
+    setIsCTLCompanyScanning(false);
+    setMetabigorCompanyScans([]);
+    setIsMetabigorCompanyScanning(false);
+    setGoogleDorkingScans([]);
+    setMostRecentGoogleDorkingScanStatus(null);
+    setMostRecentGoogleDorkingScan(null);
+    setIsGoogleDorkingScanning(false);
+    setIsSecurityTrailsCompanyScanning(false);
+    setIsCensysCompanyScanning(false);
+    setIsGitHubReconScanning(false);
+    setIsShodanCompanyScanning(false);
+    setAmassEnumCompanyScans([]);
+    setMostRecentAmassEnumCompanyScan(null);
+    setMostRecentAmassEnumCompanyScanStatus(null);
+    setIsAmassEnumCompanyScanning(false);
+    setIPPortScans([]);
+    setMostRecentIPPortScan(null);
+    setMostRecentIPPortScanStatus(null);
+    setIsIPPortScanning(false);
+    setIsMetaDataScanning(false);
+    setCompanyMetaDataScans([]);
+    setMostRecentCompanyMetaDataScanStatus(null);
+    setMostRecentCompanyMetaDataScan(null);
+    setIsCompanyMetaDataScanning(false);
+    setDnsxCompanyScans([]);
+    setMostRecentDNSxCompanyScan(null);
+    setMostRecentDNSxCompanyScanStatus(null);
+    setIsDNSxCompanyScanning(false);
+    setCloudEnumScans([]);
+    setMostRecentCloudEnumScanStatus(null);
+    setMostRecentCloudEnumScan(null);
+    setIsCloudEnumScanning(false);
+    setIsNucleiScanning(false);
+    setIsWildcardNucleiScanning(false);
+    setKatanaCompanyScans([]);
+    setMostRecentKatanaCompanyScanStatus(null);
+    setMostRecentKatanaCompanyScan(null);
+    setIsKatanaCompanyScanning(false);
+    setKatanaURLScans([]);
+    setMostRecentKatanaURLScanStatus(null);
+    setMostRecentKatanaURLScan(null);
+    setIsKatanaURLScanning(false);
+    setLinkFinderURLScans([]);
+    setMostRecentLinkFinderURLScanStatus(null);
+    setMostRecentLinkFinderURLScan(null);
+    setIsLinkFinderURLScanning(false);
+    setWaybackURLsScans([]);
+    setMostRecentWaybackURLsScanStatus(null);
+    setMostRecentWaybackURLsScan(null);
+    setIsWaybackURLsScanning(false);
+    setGAUURLScans([]);
+    setMostRecentGAUURLScanStatus(null);
+    setMostRecentGAUURLScan(null);
+    setIsGAUURLScanning(false);
+    setGoSpiderURLScans([]);
+    setMostRecentGoSpiderURLScanStatus(null);
+    setMostRecentGoSpiderURLScan(null);
+    setIsGoSpiderURLScanning(false);
+    setFFUFURLScans([]);
+    setMostRecentFFUFURLScanStatus(null);
+    setMostRecentFFUFURLScan(null);
+    setIsFFUFURLScanning(false);
+    setWAFProbeScans([]);
+    setMostRecentWAFProbeScanStatus(null);
+    setMostRecentWAFProbeScan(null);
+    setIsWAFProbeScanning(false);
+    setArjunScans([]);
+    setMostRecentArjunScanStatus(null);
+    setMostRecentArjunScan(null);
+    setIsArjunScanning(false);
+    setX8Scans([]);
+    setMostRecentX8ScanStatus(null);
+    setMostRecentX8Scan(null);
+    setIsX8Scanning(false);
+    setConsolidatedSubdomains([]);
+    setIsConsolidating(false);
+    setConsolidatedCompanyDomains([]);
+    setConsolidatedCompanyDomainsCount(0);
+    setIsConsolidatingCompanyDomains(false);
+    setConsolidatedNetworkRanges([]);
+    setConsolidatedNetworkRangesCount(0);
+    setIsConsolidatingNetworkRanges(false);
+    setIsConsolidatingAttackSurface(false);
+    setIsInvestigatingFQDNs(false);
+    setConsolidatedAttackSurfaceResult(null);
+    setAttackSurfaceASNsCount(0);
+    setAttackSurfaceNetworkRangesCount(0);
+    setAttackSurfaceIPAddressesCount(0);
+    setAttackSurfaceLiveWebServersCount(0);
+    setAttackSurfaceCloudAssetsCount(0);
+    setAttackSurfaceFQDNsCount(0);
+    setHttpxScanConfig(null);
+    setNucleiConfig(null);
+    setWildcardNucleiConfig(null);
+    setTargetURLs([]);
+    setSelectedTargetURL(null);
+    setAmassEnumScannedDomainsCount(0);
+    setAmassEnumWildcardDomainsCount(0);
+    setAmassEnumCompanyCloudDomains([]);
+    setAmassIntelSelectedNetworkRangesCount(0);
+    setCompanyMetaDataResults([]);
+    setDnsxSelectedDomainsCount(0);
+    setDnsxScannedDomainsCount(0);
+    setDnsxWildcardDomainsCount(0);
+    setDnsxCompanyDnsRecords([]);
+    setKatanaCompanyCloudAssets([]);
+    setWafProbeRunError('');
+    setWafProbeTargetCount(null);
+    setArchiveHostCounts({ waybackurls: null, gau: null, katana: null, gospider: null });
+    setToolEndpointCounts({});
+    setLinkFinderJS(null);
+    setManualCrawlConnected(false);
+    setManualCrawlLiveSession(null);
+    setManualCrawlDirectCount(0);
+    setManualCrawlAdjacentCount(0);
+    setManualCrawlAdjacentHostCount(0);
+    setManualCrawlAuthHostCount(0);
+    setConsolidatedEndpointCount(0);
+    setIsConsolidatingEndpoints(false);
+    setEndpointValidation(null);
+    setEndpointScanRun(null);
+    setIsEndpointScanRunning(false);
+    setEndpointWorkflowError('');
+    setMechanismsForThreatModel([]);
+    setNotableObjectsForThreatModel([]);
+    setSecurityControlsForThreatModel([]);
+    setThreatModelCounts({ questions: 0, mechanisms: 0, notableObjects: 0, securityControls: 0 });
+    setThreatModelResults({});
+    setThreatFlowLinks([]);
+    setThreatFlowLinksError('');
+    setThreatFlowChoices([]);
+    setThreatFlowChoicesTotal(0);
+    setThreatFlowChoicesError('');
+    setThreatFlowChoicesLoading(false);
+    setThreatFlowBusyId('');
+    setThreatFlowActionError(null);
+    setAuthzCounts({ patterns: 0, parameter: 0, rules: 0, forbidden: 0 });
+    setAuthFlowCounts({ register: 0, login: 0, mfa_otp: 0, magic_link: 0, reset: 0, total: 0, recorded: 0 });
+    setSessionTokenCounts({ total: 0, active: 0, expired: 0 });
+    setSessionTtl(summariseSessionTtl(null));
+    setFfufFindingCount(null);
+    setFfufNotableCount(null);
+    setIsFFUFFlowRunning(false);
+    setFfufRun(null);
+    setFfufFlowSteps({ enabled: 0, total: 0 });
+    setParamTargetCounts({ arjun: null, x8: null });
+    setAttackVectorCounts({});
+    setAttackVectorCoverage(null);
+    setIsConsolidatingAttackVectors(false);
+    setAttackVectorReflection(null);
+    setAttackVectorReflectionError(null);
+    setIsProbingReflection(false);
+    setTriageRunStatus(null);
+    setTriageRunError(null);
+    setTriageAwaiting(false);
+    setBuilderInitialFlowId(null);
+    setRepeaterCaptureId(null);
+    setRepeaterRawRequest(null);
+    setFlowCardMetrics(null);
+    setDetectRun(null);
+    setDetectStarting(false);
+    setVectorToolStatus({});
+    endpointScanPollActiveRef.current = false;
+    probeWasRunning.current = false;
+    triageWasRunning.current = false;
+    triageExpectedUntil.current = 0;
+  };
+
+  const switchActiveTarget = (target) => {
+    if (activeTargetRef.current?.id !== target?.id) resetTargetState();
+    activeTargetRef.current = target;
     setActiveTarget(target);
+  };
+
+  const handleActiveSelect = async (target) => {
+    switchActiveTarget(target);
     
     // Update the backend to set this target as active
     try {
@@ -2592,16 +2578,25 @@ function App() {
       if (!response.ok) {
         throw new Error('Failed to update active scope target');
       }
+      if (activeTargetRef.current?.id !== target.id) return;
       // Update the local scope targets list to reflect the change
       setScopeTargets(prev => prev.map(t => ({
         ...t,
         active: t.id === target.id
       })));
 
-      // Fetch new scan data for the new active target
+      // Not awaited: Wildfire waits for this function, and these stop when the target changes again.
+      loadTargetScans(target);
+    } catch (error) {
+      console.error('Error updating active scope target:', error);
+    }
+  };
+
+  const loadTargetScans = async (target) => {
+    try {
       if (target.id) {
         // Fetch screenshot scans
-        const screenshotResponse = await fetch(
+        const screenshotResponse = await targetFetch(
           `/api/scopetarget/${target.id}/scans/nuclei-screenshot`
         );
         if (screenshotResponse.ok) {
@@ -2614,7 +2609,7 @@ function App() {
         }
 
         // Fetch metadata scans
-        const metadataResponse = await fetch(
+        const metadataResponse = await targetFetch(
           `/api/scopetarget/${target.id}/scans/metadata`
         );
         if (metadataResponse.ok) {
@@ -2627,7 +2622,7 @@ function App() {
         }
 
         // Fetch CEWL scans
-        const cewlResponse = await fetch(
+        const cewlResponse = await targetFetch(
           `/api/scopetarget/${target.id}/scans/cewl`
         );
         if (cewlResponse.ok) {
@@ -2640,7 +2635,7 @@ function App() {
         }
 
         // Fetch ShuffleDNS scans
-        const shufflednsResponse = await fetch(
+        const shufflednsResponse = await targetFetch(
           `/api/scopetarget/${target.id}/scans/shuffledns`
         );
         if (shufflednsResponse.ok) {
@@ -2653,7 +2648,7 @@ function App() {
         }
 
         // Fetch ShuffleDNS Custom scans
-        const shufflednsCustomResponse = await fetch(
+        const shufflednsCustomResponse = await targetFetch(
           `/api/api/scope-targets/${target.id}/shufflednscustom-scans`
         );
         if (shufflednsCustomResponse.ok) {
@@ -2666,7 +2661,7 @@ function App() {
         }
 
         // Fetch SecurityTrails Company scans
-        const securitytrailsResponse = await fetch(
+        const securitytrailsResponse = await targetFetch(
           `/api/scopetarget/${target.id}/scans/securitytrails-company`
         );
         if (securitytrailsResponse.ok) {
@@ -2685,7 +2680,7 @@ function App() {
         }
 
         // Fetch Censys Company scans
-        const censysResponse = await fetch(
+        const censysResponse = await targetFetch(
           `/api/scopetarget/${target.id}/scans/censys-company`
         );
         if (censysResponse.ok) {
@@ -2704,7 +2699,7 @@ function App() {
         }
 
         // Fetch Shodan Company scans
-        const shodanResponse = await fetch(
+        const shodanResponse = await targetFetch(
           `/api/scopetarget/${target.id}/scans/shodan-company`
         );
         if (shodanResponse.ok) {
@@ -2723,7 +2718,7 @@ function App() {
         }
 
         // Fetch GitHub Recon scans
-        const githubResponse = await fetch(
+        const githubResponse = await targetFetch(
           `/api/scopetarget/${target.id}/scans/github-recon`
         );
         if (githubResponse.ok) {
@@ -2742,7 +2737,7 @@ function App() {
         }
       }
     } catch (error) {
-      console.error('Error updating active scope target:', error);
+      console.error('Error loading the scans of the scope target:', error);
     }
   };
 
@@ -2752,16 +2747,14 @@ function App() {
   };
 
   const handleCloseScanHistoryModal = () => setShowScanHistoryModal(false);
-  const handleCloseRawResultsModal = () => setShowRawResultsModal(false);
-  const handleCloseDNSRecordsModal = () => setShowDNSRecordsModal(false);
 
 
   const startAmassScan = () => {
-    initiateAmassScan(activeTarget, monitorScanStatus, setIsScanning, setAmassScans, setMostRecentAmassScanStatus, setDnsRecords, setSubdomains, setCloudDomains, setMostRecentAmassScan)
+    return initiateAmassScan(activeTarget, monitorScanStatus, setIsScanning, setAmassScans, setMostRecentAmassScanStatus, setDnsRecords, setSubdomains, setCloudDomains, setMostRecentAmassScan)
   }
 
   const startAmassIntelScan = () => {
-    initiateAmassIntelScan(activeTarget, monitorAmassIntelScanStatus, setIsAmassIntelScanning, setAmassIntelScans, setMostRecentAmassIntelScanStatus, setMostRecentAmassIntelScan, setAmassIntelNetworkRanges)
+    return initiateAmassIntelScan(activeTarget, monitorAmassIntelScanStatus, setIsAmassIntelScanning, setAmassIntelScans, setMostRecentAmassIntelScanStatus, setMostRecentAmassIntelScan, setAmassIntelNetworkRanges)
   }
 
   const handleOpenAmassIntelResultsModal = () => setShowAmassIntelResultsModal(true);
@@ -2827,6 +2820,7 @@ function App() {
       if (!sessionResp.ok) throw new Error('Failed to create auto scan session');
       const sessionData = await sessionResp.json();
       console.error(sessionData)
+      if (activeTargetRef.current?.id !== currentTarget.id) return;
       setAutoScanSessionId(sessionData.session_id);
 
       setIsAutoScanning(true);
@@ -2930,13 +2924,15 @@ function App() {
     setIsWildfireRunning(true);
     setWildfireCancelled(false);
     wildfireCancelledRef.current = false;
-    setShowGlobalScansModal(true);
+    navigate('#/global-scans');
 
+    const wildfireStartedAt = Date.now();
     setWildfireProgress({
       targets,
       totalTargets: targets.length,
       currentIndex: 0,
-      currentTarget: targets[0]
+      currentTarget: targets[0],
+      startedAt: wildfireStartedAt,
     });
 
     for (let i = 0; i < targets.length; i++) {
@@ -2948,12 +2944,14 @@ function App() {
       const target = targets[i];
       console.log(`[Wildfire] Starting target ${i + 1}/${targets.length}: ${target.scope_target}`);
 
-      setWildfireProgress({
+      setWildfireProgress((prev) => ({
+        ...(prev || {}),
         targets,
         totalTargets: targets.length,
         currentIndex: i,
-        currentTarget: target
-      });
+        currentTarget: target,
+        startedAt: prev?.startedAt || wildfireStartedAt,
+      }));
 
       await handleActiveSelect(target);
       await new Promise(resolve => setTimeout(resolve, 2000));
@@ -3022,7 +3020,7 @@ function App() {
     const { apiKey, bountyOnly } = config;
     setIsSlowburnRunning(true);
     slowburnCancelledRef.current = false;
-    setShowGlobalScansModal(true);
+    navigate('#/global-scans');
 
     setSlowburnProgress({
       programsScanned: 0,
@@ -3031,6 +3029,7 @@ function App() {
       currentTarget: null,
       scannedTargets: [],
       lastCompletedTarget: null,
+      startedAt: Date.now(),
       log: []
     });
 
@@ -3371,7 +3370,7 @@ function App() {
   };
 
   const startHttpxScan = () => {
-    initiateHttpxScan(
+    return initiateHttpxScan(
       activeTarget,
       monitorHttpxScanStatus,
       setIsHttpxScanning,
@@ -3384,7 +3383,7 @@ function App() {
   };
 
   const startGauScan = () => {
-    initiateGauScan(
+    return initiateGauScan(
       activeTarget,
       monitorGauScanStatus,
       setIsGauScanning,
@@ -3395,7 +3394,7 @@ function App() {
   };
 
   const startSublist3rScan = () => {
-    initiateSublist3rScan(
+    return initiateSublist3rScan(
       activeTarget,
       monitorSublist3rScanStatus,
       setIsSublist3rScanning,
@@ -3406,7 +3405,7 @@ function App() {
   };
 
   const startAssetfinderScan = () => {
-    initiateAssetfinderScan(
+    return initiateAssetfinderScan(
       activeTarget,
       monitorAssetfinderScanStatus,
       setIsAssetfinderScanning,
@@ -3417,7 +3416,7 @@ function App() {
   };
 
   const startCTLScan = () => {
-    initiateCTLScan(
+    return initiateCTLScan(
       activeTarget,
       monitorCTLScanStatus,
       setIsCTLScanning,
@@ -3428,7 +3427,7 @@ function App() {
   };
 
   const startCTLCompanyScan = () => {
-    initiateCTLCompanyScan(
+    return initiateCTLCompanyScan(
       activeTarget,
       monitorCTLCompanyScanStatus,
       setIsCTLCompanyScanning,
@@ -3439,7 +3438,7 @@ function App() {
   };
 
   const startCloudEnumScan = () => {
-    initiateCloudEnumScan(
+    return initiateCloudEnumScan(
       activeTarget,
       monitorCloudEnumScanStatus,
       setIsCloudEnumScanning,
@@ -3450,7 +3449,7 @@ function App() {
   };
 
   const startMetabigorCompanyScan = () => {
-    initiateMetabigorCompanyScan(
+    return initiateMetabigorCompanyScan(
       activeTarget,
       monitorMetabigorCompanyScanStatus,
       setIsMetabigorCompanyScanning,
@@ -3462,7 +3461,7 @@ function App() {
   };
 
   const startSubfinderScan = () => {
-    initiateSubfinderScan(
+    return initiateSubfinderScan(
       activeTarget,
       monitorSubfinderScanStatus,
       setIsSubfinderScanning,
@@ -3473,7 +3472,7 @@ function App() {
   };
 
   const startShuffleDNSScan = () => {
-    initiateShuffleDNSScan(
+    return initiateShuffleDNSScan(
       activeTarget,
       monitorShuffleDNSScanStatus,
       setIsShuffleDNSScanning,
@@ -3484,7 +3483,7 @@ function App() {
   };
 
   const startCeWLScan = () => {
-    initiateCeWLScan(
+    return initiateCeWLScan(
       activeTarget,
       monitorCeWLScanStatus, // poll the actual CeWL scan status so the spinner stops on completion
       setIsCeWLScanning,
@@ -3495,7 +3494,7 @@ function App() {
   };
 
   const startGoSpiderScan = () => {
-    initiateGoSpiderScan(
+    return initiateGoSpiderScan(
       activeTarget,
       monitorGoSpiderScanStatus,
       setIsGoSpiderScanning,
@@ -3506,7 +3505,7 @@ function App() {
   };
 
   const startSubdomainizerScan = () => {
-    initiateSubdomainizerScan(
+    return initiateSubdomainizerScan(
       activeTarget,
       monitorSubdomainizerScanStatus,
       setIsSubdomainizerScanning,
@@ -3545,7 +3544,7 @@ function App() {
             padding: '4px',
           }}
         >
-          <MdCopyAll size={14} />
+          <i className="bi bi-clipboard" aria-hidden="true" />
         </button>
       </span>
     );
@@ -3586,19 +3585,24 @@ function App() {
 
   const handleCloudEnumConfigSave = async (config) => {
     console.log('Cloud Enum configuration saved:', config);
-    // Configuration is already saved in the modal, just close it
-    setShowCloudEnumConfigModal(false);
   };
 
   const handleCloseNucleiConfigModal = () => setShowNucleiConfigModal(false);
   const handleOpenNucleiConfigModal = () => setShowNucleiConfigModal(true);
 
+  const fetchWildcardNucleiTargets = async (targetId) => {
+    const response = await targetFetch(`/api/scopetarget/${targetId}/wildcard-nuclei-targets`);
+    if (!response.ok) throw new Error(`Could not load the live web servers (HTTP ${response.status})`);
+    const data = await response.json();
+    return (data.targets || []).map((t) => t?.url).filter(Boolean);
+  };
+
   const loadNucleiConfig = async () => {
     if (!activeTarget?.id) return;
 
-
+    setNucleiConfig(null);
     try {
-      const response = await fetch(
+      const response = await targetFetch(
         `/api/nuclei-config/${activeTarget.id}`
       );
 
@@ -3616,13 +3620,9 @@ function App() {
           try {
             let autoTargets = [];
             if (activeTarget.type === 'Wildcard') {
-              const targetsResp = await fetch(`/api/scopetarget/${activeTarget.id}/wildcard-nuclei-targets`);
-              if (targetsResp.ok) {
-                const data = await targetsResp.json();
-                autoTargets = (data.targets || []).filter(Boolean);
-              }
+              autoTargets = await fetchWildcardNucleiTargets(activeTarget.id);
             } else {
-              const assetsResp = await fetch(`/api/attack-surface-assets/${activeTarget.id}`);
+              const assetsResp = await targetFetch(`/api/attack-surface-assets/${activeTarget.id}`);
               if (assetsResp.ok) {
                 const data = await assetsResp.json();
                 if (data.assets && Array.isArray(data.assets)) {
@@ -3633,20 +3633,23 @@ function App() {
 
             if (autoTargets.length > 0) {
               config.targets = autoTargets;
-              config.target_mode = activeTarget.type === 'Wildcard' ? 'httpx_targets' : 'attack_surface';
+              config.target_mode = activeTarget.type === 'Wildcard' ? 'httpx' : 'attack_surface';
 
-              await fetch(`/api/nuclei-config/${activeTarget.id}`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(config),
-              });
+              // A Wildcard list is saved by startWildcardNucleiScan, so later live servers still join it.
+              if (activeTarget.type !== 'Wildcard') {
+                await targetFetch(`/api/nuclei-config/${activeTarget.id}`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(config),
+                });
+              }
             }
           } catch (targetErr) {
             console.error('Error auto-populating Nuclei targets:', targetErr);
           }
         }
 
-        setNucleiConfig(config);
+        if (activeTargetRef.current?.id === activeTarget.id) setNucleiConfig(config);
       }
     } catch (error) {
       console.error('Error loading Nuclei config:', error);
@@ -3655,8 +3658,7 @@ function App() {
 
   const handleNucleiConfigSave = async (config) => {
     console.log('Nuclei configuration saved:', config);
-    setNucleiConfig(config);
-    setShowNucleiConfigModal(false);
+    if (activeTargetRef.current?.id === activeTarget?.id) setNucleiConfig(config);
   };
 
   const isNucleiScanDisabled = () => {
@@ -3760,48 +3762,37 @@ function App() {
   const loadWildcardNucleiConfig = async () => {
     if (!activeTarget?.id) return;
 
-
+    setWildcardNucleiConfig(null);
     try {
-      const response = await fetch(`/api/nuclei-config/${activeTarget.id}`);
+      const response = await targetFetch(`/api/nuclei-config/${activeTarget.id}`);
       if (response.ok) {
+        // unsaved and autoTargets stay in memory: the first Run saves what was filled in here.
         const config = await response.json();
-        let needsSave = false;
 
         if (!config.templates || config.templates.length === 0) {
           config.templates = DEFAULT_NUCLEI_TEMPLATES;
-          needsSave = true;
+          config.unsaved = true;
         }
         if (!config.severities || config.severities.length === 0) {
           config.severities = DEFAULT_NUCLEI_SEVERITIES;
-          needsSave = true;
+          config.unsaved = true;
         }
 
         if (!config.targets || config.targets.length === 0) {
           try {
-            const targetsResponse = await fetch(`/api/scopetarget/${activeTarget.id}/wildcard-nuclei-targets`);
-            if (targetsResponse.ok) {
-              const targetsData = await targetsResponse.json();
-              const httpxTargets = (targetsData.targets || []).filter(Boolean);
-              if (httpxTargets.length > 0) {
-                config.targets = httpxTargets;
-                config.target_mode = 'httpx_targets';
-                needsSave = true;
-              }
+            const httpxTargets = await fetchWildcardNucleiTargets(activeTarget.id);
+            if (httpxTargets.length > 0) {
+              config.targets = httpxTargets;
+              config.target_mode = 'httpx';
+              config.unsaved = true;
+              config.autoTargets = true;
             }
           } catch (targetErr) {
             console.error('Error auto-populating Nuclei targets:', targetErr);
           }
         }
 
-        if (needsSave && config.targets && config.targets.length > 0) {
-          await fetch(`/api/nuclei-config/${activeTarget.id}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(config),
-          });
-        }
-
-        setWildcardNucleiConfig(config);
+        if (activeTargetRef.current?.id === activeTarget.id) setWildcardNucleiConfig(config);
       }
     } catch (error) {
       console.error('Error loading Wildcard Nuclei config:', error);
@@ -3809,8 +3800,7 @@ function App() {
   };
 
   const handleWildcardNucleiConfigSave = async (config) => {
-    setWildcardNucleiConfig(config);
-    setShowWildcardNucleiConfigModal(false);
+    if (activeTargetRef.current?.id === activeTarget?.id) setWildcardNucleiConfig(config);
   };
 
   const isWildcardNucleiScanDisabled = () => {
@@ -3870,8 +3860,27 @@ function App() {
   const handleOpenWildcardNucleiHistoryModal = () => setShowWildcardNucleiHistoryModal(true);
   const handleCloseWildcardNucleiHistoryModal = () => setShowWildcardNucleiHistoryModal(false);
 
-  const startWildcardNucleiScan = () => {
-    initiateNucleiScan(
+  const startWildcardNucleiScan = async () => {
+    if (wildcardNucleiConfig?.unsaved) {
+      const { unsaved, autoTargets, ...config } = wildcardNucleiConfig;
+      try {
+        if (autoTargets) {
+          const latest = await fetchWildcardNucleiTargets(activeTarget.id);
+          if (latest.length > 0) config.targets = latest;
+        }
+        const response = await targetFetch(`/api/nuclei-config/${activeTarget.id}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(config),
+        });
+        if (!response.ok) throw new Error((await response.text()) || `HTTP ${response.status}`);
+      } catch (error) {
+        notifyScanError('nuclei', error);
+        return false;
+      }
+      if (activeTargetRef.current?.id === activeTarget.id) setWildcardNucleiConfig(config);
+    }
+    return initiateNucleiScan(
       activeTarget,
       monitorNucleiScanStatus,
       setIsWildcardNucleiScanning,
@@ -3913,7 +3922,7 @@ function App() {
     }
 
     try {
-      const response = await fetch(
+      const response = await targetFetch(
         `/api/katana-company-config/${activeTarget.id}`
       );
       
@@ -3923,7 +3932,7 @@ function App() {
         setToastMessage('Please configure domains in the Katana Company configuration before starting the scan.');
         setShowToast(true);
         setTimeout(() => setShowToast(false), 5000);
-        return;
+        return false;
       }
 
           const config = await response.json();
@@ -3941,10 +3950,10 @@ function App() {
       setToastMessage('Please select domains in the Katana Company configuration before starting the scan.');
       setShowToast(true);
       setTimeout(() => setShowToast(false), 5000);
-      return;
+      return false;
     }
 
-    await initiateKatanaCompanyScan(
+    return await initiateKatanaCompanyScan(
       activeTarget,
       allDomains,
         setIsKatanaCompanyScanning,
@@ -3959,6 +3968,7 @@ function App() {
       setToastMessage('Failed to start Katana Company scan. Please try again.');
       setShowToast(true);
       setTimeout(() => setShowToast(false), 5000);
+      return false;
     }
   };
 
@@ -3970,9 +3980,6 @@ function App() {
 
   const handleCloseGoogleDorkingResultsModal = () => setShowGoogleDorkingResultsModal(false);
   const handleOpenGoogleDorkingResultsModal = () => setShowGoogleDorkingResultsModal(true);
-  
-  const handleCloseGoogleDorkingHistoryModal = () => setShowGoogleDorkingHistoryModal(false);
-  const handleOpenGoogleDorkingHistoryModal = () => setShowGoogleDorkingHistoryModal(true);
 
   const handleCloseGoogleDorkingManualModal = () => setShowGoogleDorkingManualModal(false);
   const handleOpenGoogleDorkingManualModal = () => setShowGoogleDorkingManualModal(true);
@@ -3998,7 +4005,7 @@ function App() {
     }
 
     try {
-      const response = await fetch(`/api/api/google-dorking-domains`, {
+      const response = await targetFetch(`/api/api/google-dorking-domains`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -4031,7 +4038,7 @@ function App() {
     if (!activeTarget) return;
 
     try {
-      const response = await fetch(
+      const response = await targetFetch(
         `/api/api/google-dorking-domains/${activeTarget.id}`
       );
       if (response.ok) {
@@ -4043,12 +4050,12 @@ function App() {
     }
   };
 
-  const fetchNucleiScans = async (activeTarget, setNucleiScans, setMostRecentNucleiScan, setMostRecentNucleiScanStatus, setActiveNucleiScan) => {
+  const fetchNucleiScans = async (activeTarget, setNucleiScans, setMostRecentNucleiScan, setMostRecentNucleiScanStatus, setActiveNucleiScan, setIsNucleiScanning) => {
     if (!activeTarget) return;
 
     try {
       console.log('[fetchNucleiScans] Fetching nuclei scans for target:', activeTarget.id);
-      const response = await fetch(
+      const response = await targetFetch(
         `/api/scopetarget/${activeTarget.id}/scans/nuclei`
       );
 
@@ -4065,6 +4072,10 @@ function App() {
             setMostRecentNucleiScan(mostRecentScan);
             setMostRecentNucleiScanStatus(mostRecentScan.status);
             setActiveNucleiScan(mostRecentScan);
+            if (isLiveScanOf(activeTarget, mostRecentScan)) {
+              setIsNucleiScanning(true);
+              monitorNucleiScanStatus(mostRecentScan.scan_id, setIsNucleiScanning, setNucleiScans, setMostRecentNucleiScanStatus, setMostRecentNucleiScan, activeTarget.id, setActiveNucleiScan);
+            }
           } else {
             console.log('[fetchNucleiScans] No nuclei scans found');
             setMostRecentNucleiScan(null);
@@ -4082,7 +4093,7 @@ function App() {
 
   const deleteGoogleDorkingDomain = async (domainId) => {
     try {
-      const response = await fetch(
+      const response = await targetFetch(
         `/api/api/google-dorking-domains/${domainId}`,
         { method: 'DELETE' }
       );
@@ -4157,7 +4168,7 @@ function App() {
         
         // Fetch updated counts after consolidation
         try {
-          const response = await fetch(
+          const response = await targetFetch(
             `/api/attack-surface-asset-counts/${activeTarget.id}`,
             {
               method: 'GET',
@@ -4198,7 +4209,7 @@ function App() {
         
         // Fetch updated counts after investigation
         try {
-          const response = await fetch(
+          const response = await targetFetch(
             `/api/attack-surface-asset-counts/${activeTarget.id}`,
             {
               method: 'GET',
@@ -4231,33 +4242,38 @@ function App() {
   const handleOpenUniqueSubdomainsModal = () => setShowUniqueSubdomainsModal(true);
   const handleOpenConfigureHttpxModal = () => setShowConfigureHttpxModal(true);
   const handleCloseConfigureHttpxModal = () => setShowConfigureHttpxModal(false);
+  // Answers whether the server stored it.
   const handleSaveHttpxConfig = async (config) => {
-    setHttpxScanConfig(config);
-    if (activeTarget?.id) {
-      try {
-        await fetch(`/api/httpx-config/${activeTarget.id}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(config),
-        });
-      } catch (err) {
-        console.error('Error saving HTTPX config to server:', err);
-      }
+    if (!activeTarget?.id) return false;
+    try {
+      const response = await fetch(`/api/httpx-config/${activeTarget.id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(config),
+      });
+      if (!response.ok) return false;
+    } catch (err) {
+      console.error('Error saving httpx config to server:', err);
+      return false;
     }
+    if (activeTargetRef.current?.id === activeTarget.id) setHttpxScanConfig(config);
+    return true;
   };
 
   const loadHttpxConfig = async () => {
     if (!activeTarget?.id) return;
+    // Cleared first: the last target's headers must never be sent to this one.
+    setHttpxScanConfig(null);
     try {
-      const response = await fetch(`/api/httpx-config/${activeTarget.id}`);
+      const response = await targetFetch(`/api/httpx-config/${activeTarget.id}`);
       if (response.ok) {
         const config = await response.json();
-        if (config && Object.keys(config).length > 0) {
-          setHttpxScanConfig(config);
+        if (activeTargetRef.current?.id === activeTarget.id) {
+          setHttpxScanConfig(config && Object.keys(config).length > 0 ? config : null);
         }
       }
     } catch (err) {
-      console.error('Error loading HTTPX config:', err);
+      console.error('Error loading httpx config:', err);
     }
   };
 
@@ -4322,11 +4338,8 @@ function App() {
   // G1.8: removed a duplicate Metabigor company monitor effect here - it was identical to the
   // one in the main monitor cluster above and doubled Metabigor polling on every target switch.
 
-  const handleCloseScreenshotResultsModal = () => setShowScreenshotResultsModal(false);
-  const handleOpenScreenshotResultsModal = () => setShowScreenshotResultsModal(true);
-
   const startNucleiScreenshotScan = () => {
-    initiateNucleiScreenshotScan(
+    return initiateNucleiScreenshotScan(
       activeTarget,
       monitorNucleiScreenshotScanStatus,
       setIsNucleiScreenshotScanning,
@@ -4381,7 +4394,7 @@ function App() {
     console.log('[DEBUG] Starting new metadata scan...');
 
     const config = activeTarget ? metaDataScanConfigs[activeTarget.id] : null;
-    initiateMetaDataScan(
+    return initiateMetaDataScan(
       activeTarget,
       monitorMetaDataScanStatus,
       setIsMetaDataScanning,
@@ -4404,24 +4417,6 @@ function App() {
       );
     }
   }, [activeTarget]);
-
-  const [metaDataElapsedTime, setMetaDataElapsedTime] = useState('0m 00s');
-
-  useEffect(() => {
-    let intervalId;
-    if ((mostRecentMetaDataScanStatus === 'running' || mostRecentMetaDataScanStatus === 'pending' || mostRecentMetaDataScanStatus === 'cancelling') && 
-        mostRecentMetaDataScan && mostRecentMetaDataScan.created_at) {
-      intervalId = setInterval(() => {
-        const elapsed = Math.floor((new Date() - new Date(mostRecentMetaDataScan.created_at)) / 1000);
-        const minutes = Math.floor(elapsed / 60);
-        const seconds = elapsed % 60;
-        setMetaDataElapsedTime(`${minutes}m ${seconds.toString().padStart(2, '0')}s`);
-      }, 1000);
-    }
-    return () => {
-      if (intervalId) clearInterval(intervalId);
-    };
-  }, [mostRecentMetaDataScanStatus, mostRecentMetaDataScan]);
 
   useEffect(() => {
     if (activeTarget && activeTarget.id) {
@@ -4456,16 +4451,17 @@ function App() {
   };
 
   const handleOpenToolsModal = () => {
-    setShowToolsModal(true);
+    navigate('#/tools');
   };
 
   const handleOpenToolsModalWithUrls = (urls) => {
-    setToolsModalInitialUrls(urls);
+    setToolsModalInitialUrls(Array.isArray(urls) ? urls.join('\n') : urls);
     setToolsModalInitialTab('url-populator');
-    setShowToolsModal(true);
+    navigate('#/tools');
   };
 
-  const handleOpenExportModal = () => {
+  const handleOpenExportModal = (initialIds = null) => {
+    setExportInitialSelectedIds(Array.isArray(initialIds) ? initialIds : null);
     setShowExportModal(true);
   };
 
@@ -4477,15 +4473,9 @@ function App() {
     setShowImportModal(false);
   };
 
-  const handleCloseWelcomeModal = () => {
-    setShowWelcomeModal(false);
-  };
-
-  const handleCloseLaunchPadModal = () => {
-    setShowLaunchPadModal(false);
-    if (scopeTargets.length === 0) {
-      setShowWelcomeModal(true);
-    }
+  const openConfigUpload = (fileType = 'burp') => {
+    setConfigUploadFileType(fileType);
+    setShowConfigUploadModal(true);
   };
 
   const handleCloseConfigUploadModal = () => {
@@ -4494,26 +4484,6 @@ function App() {
 
   const handleCloseAPIIntegrationModal = () => {
     setShowAPIIntegrationModal(false);
-  };
-
-  const handleWelcomeAddScopeTarget = () => {
-    setShowWelcomeModal(false);
-    setShowModal(true);
-  };
-
-  const handleWelcomeImportData = () => {
-    setShowWelcomeModal(false);
-    setShowImportModal(true);
-  };
-
-  const handleWelcomeUploadConfig = () => {
-    setShowWelcomeModal(false);
-    setShowConfigUploadModal(true);
-  };
-
-  const handleWelcomeUseAPI = () => {
-    setShowWelcomeModal(false);
-    setShowAPIIntegrationModal(true);
   };
 
   const handleImportSuccess = async (result) => {
@@ -4528,49 +4498,16 @@ function App() {
     await fetchScopeTargets();
   };
 
-  const handleBackToWelcome = () => {
-    setShowModal(false);
-    setShowImportModal(false);
-    setShowConfigUploadModal(false);
-    setShowAPIIntegrationModal(false);
-    setShowWelcomeModal(true);
-  };
-
-  const handleOpenSettingsOnAPIKeysTab = () => {
-    setShowAPIKeysConfigModal(false);
+  const handleOpenSettingsApiKeys = () => {
     setSettingsModalInitialTab('api-keys');
     setShowSettingsModal(true);
   };
-
-  // Add scroll position restoration
-  useEffect(() => {
-    const handleBeforeUnload = () => {
-      sessionStorage.setItem('scrollPosition', window.scrollY.toString());
-    };
-
-    const restoreScrollPosition = () => {
-      const scrollPosition = sessionStorage.getItem('scrollPosition');
-      if (scrollPosition) {
-        window.scrollTo({
-          top: parseInt(scrollPosition, 10),
-          behavior: 'smooth'
-        });
-      }
-    };
-
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    restoreScrollPosition();
-
-    return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-    };
-  }, []);
 
   const fetchAutoScanState = async (targetId) => {
     if (!targetId) return;
     
     try {
-      const response = await fetch(
+      const response = await targetFetch(
         `/api/api/auto-scan-state/${targetId}`
       );
       
@@ -4594,7 +4531,7 @@ function App() {
   const handleOpenAutoScanHistoryModal = async () => {
     if (!activeTarget || !activeTarget.id) return;
     try {
-      const response = await fetch(
+      const response = await targetFetch(
         `/api/api/auto-scan/sessions?target_id=${activeTarget.id}`
       );
       if (response.ok) {
@@ -4684,52 +4621,125 @@ function App() {
 
   const handleCloseAutoScanHistoryModal = () => setShowAutoScanHistoryModal(false);
 
-  // Add this useEffect to poll for auto scan state changes
-  useEffect(() => {
-    if (isAutoScanning && activeTarget && activeTarget.id) {
-      const interval = setInterval(async () => {
-        try {
-          const response = await fetch(
-            `/api/api/auto-scan-state/${activeTarget.id}`
-          );
-          
-          if (response.ok) {
-            const data = await response.json();
-            
-            // Update pause state
-            if (data.is_paused && !isAutoScanPaused) {
-              setIsAutoScanPaused(true);
-              setIsAutoScanPausing(false);
-            } else if (!data.is_paused && isAutoScanPaused) {
-              setIsAutoScanPaused(false);
-            }
-            
-            // Update cancel state - reset to false when the scan is no longer running
-            // This will switch the button back to "Cancel" after successful cancellation
-            if (data.is_cancelled && !isAutoScanCancelling) {
-              setIsAutoScanCancelling(true);
-            } else if (!isAutoScanning && isAutoScanCancelling) {
-              setIsAutoScanCancelling(false);
-            }
-            
-            // If scan completed, reset states
-            if (data.current_step === AUTO_SCAN_STEPS.COMPLETED) {
-              setIsAutoScanPaused(false);
-              setIsAutoScanPausing(false);
-              setIsAutoScanCancelling(false);
-            }
-          }
-        } catch (error) {
-          console.error('Error polling auto scan state:', error);
-        }
-      }, 2000);
-      
-      return () => clearInterval(interval);
-    } else if (!isAutoScanning && isAutoScanCancelling) {
-      // Reset the cancelling state when the scan is no longer running
-      setIsAutoScanCancelling(false);
+  startAutoScanRef.current = startAutoScan;
+  openAutoScanHistoryRef.current = handleOpenAutoScanHistoryModal;
+
+  const selectTarget = async (target, sectionHash = null) => {
+    if (!target) return;
+    if (activeTarget?.id === target.id) {
+      const wf = workflowForTargetType(target.type);
+      navigate(sectionHash || lastWorkspaceHash.current || `#/${wf}/overview`);
+      return;
     }
-  }, [isAutoScanning, activeTarget, isAutoScanPaused, isAutoScanPausing, isAutoScanCancelling]);
+    userTargetSwitchRef.current = true;
+    linkedSectionHashRef.current = sectionHash;
+    // The route effect stays on Scope targets, because a delete there changes the target too.
+    if (route.view === 'targets') {
+      const wf = workflowForTargetType(target.type);
+      navigate(sectionHash || `#/${wf}/${resolveRememberedSection(wf, target.id)}`);
+    }
+    await handleActiveSelect(target);
+  };
+
+  // Keep hash route aligned with targets/active target, remember section, scroll top, focus h1, set title (1.5.2, 1.5.5).
+  useEffect(() => {
+    if (!targetsLoaded || targetsLoadError) return;
+    if (route.view === 'targets') {
+      document.title = 'Scope targets \u00b7 Ars0n Framework';
+      if (typeof window.scrollTo === 'function') {
+        window.scrollTo(0, 0);
+      }
+      return;
+    }
+    if (scopeTargets.length === 0) {
+      prevActiveTargetIdRef.current = null;
+      document.title = 'Ars0n Framework';
+      if (route.view === 'workspace' && window.location.hash && window.location.hash !== '#/') {
+        replace('#/');
+      }
+      return;
+    }
+    if (!activeTarget) return;
+
+    const wf = workflowForTargetType(activeTarget.type);
+    const prevId = prevActiveTargetIdRef.current;
+    const targetChanged = prevId !== null && prevId !== activeTarget.id;
+
+    if (prevId === null) {
+      prevActiveTargetIdRef.current = activeTarget.id;
+    } else if (targetChanged) {
+      prevActiveTargetIdRef.current = activeTarget.id;
+      const linked = parseHashRoute(linkedSectionHashRef.current);
+      linkedSectionHashRef.current = null;
+      const nextSection = linked.workflow === wf && isValidSectionId(wf, linked.sectionId)
+        ? linked.sectionId
+        : resolveRememberedSection(wf, activeTarget.id);
+      const nextHash = `#/${wf}/${nextSection}`;
+      const isUserSwitch = userTargetSwitchRef.current;
+      userTargetSwitchRef.current = false;
+      if (route.view === 'global-scans' || route.view === 'knowledge-base' || route.view === 'tools') {
+        lastWorkspaceHash.current = nextHash;
+        return;
+      }
+      // On the same hash nothing would run this effect again, so go on and set the title now.
+      if (serializeHashRoute(route) !== nextHash) {
+        if (isUserSwitch) {
+          navigate(nextHash);
+        } else {
+          replace(nextHash);
+        }
+        return;
+      }
+    }
+
+    if (route.view !== 'workspace') return;
+
+    if (route.workflow !== wf) {
+      const remembered = resolveRememberedSection(wf, activeTarget.id);
+      replace(`#/${wf}/${remembered}`);
+      return;
+    }
+
+    const secId = route.sectionId || 'overview';
+    if (!isValidSectionId(wf, secId)) {
+      replace(`#/${wf}/overview`);
+      return;
+    }
+
+    writeLastSection(activeTarget.id, secId);
+    const sec = secId === 'overview' ? null : getSection(wf, secId);
+    const titlePrefix = sec ? sec.title : 'Overview';
+    document.title = `${titlePrefix} \u00b7 ${activeTarget.scope_target} \u00b7 Ars0n Framework`;
+
+    if (typeof window.scrollTo === 'function') {
+      window.scrollTo(0, 0);
+    }
+    if (navReasonRef.current !== 'initial') {
+      const focusHeading = () => {
+        const h1 = document.getElementById('af-section-title');
+        if (h1 && typeof h1.focus === 'function') {
+          h1.focus({ preventScroll: true });
+        }
+      };
+      if (typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(focusHeading);
+      } else {
+        focusHeading();
+      }
+    }
+  }, [
+    targetsLoaded,
+    targetsLoadError,
+    scopeTargets.length,
+    activeTarget,
+    route.view,
+    route.workflow,
+    route.sectionId,
+    navigate,
+    replace,
+    lastWorkspaceHash,
+    navReasonRef,
+  ]);
 
   const handleCloseReverseWhoisResultsModal = () => setShowReverseWhoisResultsModal(false);
   const handleOpenReverseWhoisResultsModal = () => setShowReverseWhoisResultsModal(true);
@@ -4758,7 +4768,7 @@ function App() {
     }
 
     try {
-      const response = await fetch(`/api/api/reverse-whois-domains`, {
+      const response = await targetFetch(`/api/api/reverse-whois-domains`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -4791,7 +4801,7 @@ function App() {
     if (!activeTarget) return;
 
     try {
-      const response = await fetch(
+      const response = await targetFetch(
         `/api/api/reverse-whois-domains/${activeTarget.id}`
       );
       if (response.ok) {
@@ -4805,7 +4815,7 @@ function App() {
 
   const deleteReverseWhoisDomain = async (domainId) => {
     try {
-      const response = await fetch(
+      const response = await targetFetch(
         `/api/api/reverse-whois-domains/${domainId}`,
         { method: 'DELETE' }
       );
@@ -4827,7 +4837,7 @@ function App() {
   };
 
   const startSecurityTrailsCompanyScan = () => {
-    initiateSecurityTrailsCompanyScan(
+    return initiateSecurityTrailsCompanyScan(
       activeTarget,
       monitorSecurityTrailsCompanyScanStatus,
       setIsSecurityTrailsCompanyScanning,
@@ -4841,7 +4851,7 @@ function App() {
     if (activeTarget) {
       const fetchSecurityTrailsCompanyScans = async () => {
         try {
-          const response = await fetch(
+          const response = await targetFetch(
             `/api/scopetarget/${activeTarget.id}/scans/securitytrails-company`
           );
           if (!response.ok) {
@@ -5033,7 +5043,7 @@ function App() {
     if (activeTarget) {
       const fetchCensysCompanyScans = async () => {
         try {
-          const response = await fetch(
+          const response = await targetFetch(
             `/api/scopetarget/${activeTarget.id}/scans/censys-company`
           );
           if (!response.ok) {
@@ -5063,7 +5073,7 @@ function App() {
     if (activeTarget) {
       const fetchShodanCompanyScans = async () => {
         try {
-          const response = await fetch(
+          const response = await targetFetch(
             `/api/scopetarget/${activeTarget.id}/scans/shodan-company`
           );
           if (!response.ok) {
@@ -5100,7 +5110,7 @@ function App() {
     if (activeTarget && !isAmassEnumCompanyScanning) { // Only fetch when not actively scanning
       const fetchAmassEnumCompanyScans = async () => {
         try {
-          const response = await fetch(
+          const response = await targetFetch(
             `/api/scopetarget/${activeTarget.id}/scans/amass-enum-company`
           );
           if (!response.ok) {
@@ -5116,10 +5126,14 @@ function App() {
               }, scans[0]);
               setMostRecentAmassEnumCompanyScan(mostRecentScan);
               setMostRecentAmassEnumCompanyScanStatus(mostRecentScan.status);
+              if (isLiveScanOf(activeTarget, mostRecentScan)) {
+                setIsAmassEnumCompanyScanning(true);
+                monitorAmassEnumCompanyScanStatus(mostRecentScan.scan_id, setIsAmassEnumCompanyScanning, setAmassEnumCompanyScans, setMostRecentAmassEnumCompanyScan, setMostRecentAmassEnumCompanyScanStatus, setAmassEnumCompanyCloudDomains, activeTarget);
+              }
               
               // Fetch raw results to get actual scanned domains count
               if (mostRecentScan.scan_id) {
-                const rawResultsResponse = await fetch(
+                const rawResultsResponse = await targetFetch(
                   `/api/amass-enum-company/${mostRecentScan.scan_id}/raw-results`
                 );
                 if (rawResultsResponse.ok) {
@@ -5132,7 +5146,7 @@ function App() {
                 }
 
                 // Fetch cloud domains for the main card display
-                const cloudDomainsResponse = await fetch(
+                const cloudDomainsResponse = await targetFetch(
                   `/api/amass-enum-company/${mostRecentScan.scan_id}/cloud-domains`
                 );
                 if (cloudDomainsResponse.ok) {
@@ -5165,7 +5179,7 @@ function App() {
     if (activeTarget) {
       const fetchDNSxCompanyScans = async () => {
         try {
-          const response = await fetch(
+          const response = await targetFetch(
             `/api/scopetarget/${activeTarget.id}/scans/dnsx-company`
           );
           if (!response.ok) {
@@ -5179,6 +5193,10 @@ function App() {
               const mostRecentScan = scans[0];
               setMostRecentDNSxCompanyScan(mostRecentScan);
               setMostRecentDNSxCompanyScanStatus(mostRecentScan.status);
+              if (isLiveScanOf(activeTarget, mostRecentScan)) {
+                setIsDNSxCompanyScanning(true);
+                monitorDNSxCompanyScanStatus(mostRecentScan.scan_id, setIsDNSxCompanyScanning, setDnsxCompanyScans, setMostRecentDNSxCompanyScan, setMostRecentDNSxCompanyScanStatus, setDnsxCompanyDnsRecords);
+              }
               
               // Fetch raw results to get actual scanned domains count
               if (mostRecentScan.scan_id) {
@@ -5191,7 +5209,7 @@ function App() {
                 }
 
                 // Fetch DNS records for the main card display
-                const dnsRecordsResponse = await fetch(
+                const dnsRecordsResponse = await targetFetch(
                   `/api/dnsx-company/${mostRecentScan.scan_id}/dns-records`
                 );
                 if (dnsRecordsResponse.ok) {
@@ -5303,7 +5321,7 @@ function App() {
     if (activeTarget) {
       const fetchKatanaCompanyScans = async () => {
         try {
-          const response = await fetch(
+          const response = await targetFetch(
             `/api/scopetarget/${activeTarget.id}/scans/katana-company`
           );
           if (!response.ok) {
@@ -5319,7 +5337,7 @@ function App() {
               
               // Fetch accumulated cloud assets from the backend API
               try {
-                const assetsResponse = await fetch(
+                const assetsResponse = await targetFetch(
                   `/api/katana-company/${mostRecentScan.scan_id}/cloud-assets`
                 );
                 if (assetsResponse.ok) {
@@ -5357,7 +5375,7 @@ function App() {
   }, [activeTarget]);
 
   const startNucleiScan = () => {
-    initiateNucleiScan(
+    return initiateNucleiScan(
       activeTarget,
       monitorNucleiScanStatus,
       setIsNucleiScanning,
@@ -5369,7 +5387,7 @@ function App() {
   };
 
   const startCensysCompanyScan = () => {
-    initiateCensysCompanyScan(
+    return initiateCensysCompanyScan(
       activeTarget,
       monitorCensysCompanyScanStatus,
       setIsCensysCompanyScanning,
@@ -5380,7 +5398,7 @@ function App() {
   };
 
   const startShodanCompanyScan = () => {
-    initiateShodanCompanyScan(
+    return initiateShodanCompanyScan(
       activeTarget,
       monitorShodanCompanyScanStatus,
       setIsShodanCompanyScanning,
@@ -5391,7 +5409,7 @@ function App() {
   };
 
   const startGitHubReconScan = () => {
-    initiateGitHubReconScan(
+    return initiateGitHubReconScan(
       activeTarget,
       monitorGitHubReconScanStatus,
       setIsGitHubReconScanning,
@@ -5402,7 +5420,7 @@ function App() {
   };
 
   const startKatanaURLScan = () => {
-    initiateKatanaURLScan(
+    return initiateKatanaURLScan(
       activeTarget,
       setIsKatanaURLScanning,
       setKatanaURLScans,
@@ -5412,7 +5430,7 @@ function App() {
   };
 
   const startLinkFinderURLScan = () => {
-    initiateLinkFinderURLScan(
+    return initiateLinkFinderURLScan(
       activeTarget,
       setIsLinkFinderURLScanning,
       setLinkFinderURLScans,
@@ -5422,7 +5440,7 @@ function App() {
   };
 
   const startWaybackURLsScan = () => {
-    initiateWaybackURLsScan(
+    return initiateWaybackURLsScan(
       activeTarget,
       setIsWaybackURLsScanning,
       setWaybackURLsScans,
@@ -5432,7 +5450,7 @@ function App() {
   };
 
   const startGAUURLScan = () => {
-    initiateGAUURLScan(
+    return initiateGAUURLScan(
       activeTarget,
       setIsGAUURLScanning,
       setGAUURLScans,
@@ -5442,7 +5460,7 @@ function App() {
   };
 
   const startGoSpiderURLScan = () => {
-    initiateGoSpiderURLScan(
+    return initiateGoSpiderURLScan(
       activeTarget,
       setIsGoSpiderURLScanning,
       setGoSpiderURLScans,
@@ -5452,7 +5470,7 @@ function App() {
   };
 
   const startFFUFURLScan = () => {
-    initiateFFUFURLScan(
+    return initiateFFUFURLScan(
       activeTarget,
       setIsFFUFURLScanning,
       setFFUFURLScans,
@@ -5466,7 +5484,7 @@ function App() {
   const loadWAFProbeTargetCount = useCallback(async () => {
     if (!activeTarget?.id) { setWafProbeTargetCount(null); return; }
     try {
-      const res = await fetch(`/api/waf-probe/config/${activeTarget.id}`);
+      const res = await targetFetch(`/api/waf-probe/config/${activeTarget.id}`);
       if (!res.ok) { setWafProbeTargetCount(0); return; }
       const cfg = await res.json();
       setWafProbeTargetCount((cfg?.targets || []).filter((t) => t && t.url).length);
@@ -5480,7 +5498,7 @@ function App() {
 
   const startWAFProbeScan = (configOverride = null) => {
     setWafProbeRunError('');
-    initiateWAFProbeScan(
+    return initiateWAFProbeScan(
       activeTarget,
       setIsWAFProbeScanning,
       setWAFProbeScans,
@@ -5621,7 +5639,7 @@ function App() {
     try {
       // limit=1 because only the counts are wanted here; the summary is computed over the whole set
       // server-side, so pulling rows to throw away would be waste.
-      const res = await fetch(`/api/fuzz/${activeTarget.id}/findings?tool=ffuf&limit=1`);
+      const res = await targetFetch(`/api/fuzz/${activeTarget.id}/findings?tool=ffuf&limit=1`);
       if (res.ok) {
         const data = await res.json();
         setFfufFindingCount(data.total || 0);
@@ -5661,7 +5679,7 @@ function App() {
   const loadFuzzRunState = useCallback(async () => {
     if (!activeTarget) return null;
     try {
-      const res = await fetch(`/api/fuzz/${activeTarget.id}/latest-run`);
+      const res = await targetFetch(`/api/fuzz/${activeTarget.id}/latest-run`);
       if (!res.ok) return null;
       const data = await res.json();
       setFfufFlowSteps({ enabled: data.enabled_steps || 0, total: data.total_steps || 0 });
@@ -5704,7 +5722,7 @@ function App() {
     const next = {};
     await Promise.all(['arjun', 'x8'].map(async (tool) => {
       try {
-        const res = await fetch(`/api/param-enum/${activeTarget.id}/targets?tool=${tool}`);
+        const res = await targetFetch(`/api/param-enum/${activeTarget.id}/targets?tool=${tool}`);
         if (res.ok) {
           const data = await res.json();
           next[tool] = { enabled: data.enabled || 0, total: data.total || 0 };
@@ -5722,7 +5740,7 @@ function App() {
   const startFFUFFlow = async () => {
     if (!activeTarget) return;
     const go = async (acknowledge) => {
-      const res = await fetch(`/api/fuzz/${activeTarget.id}/run`, {
+      const res = await targetFetch(`/api/fuzz/${activeTarget.id}/run`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tool: 'ffuf', acknowledge }),
@@ -5754,8 +5772,8 @@ function App() {
     };
 
     setIsFFUFFlowRunning(true);
-    const started = await go(false);
-    if (!started) { setIsFFUFFlowRunning(false); return; }
+    const started = await go(false).catch((err) => { setIsFFUFFlowRunning(false); throw err; });
+    if (!started) { setIsFFUFFlowRunning(false); return false; }
 
     // Steps refused before the run started were reported here and thrown away, so a three-step flow
     // that ran one step looked like a clean run. Saying it at the moment the operator clicked is the
@@ -5775,7 +5793,7 @@ function App() {
   };
 
   const startArjunScan = () => {
-    initiateArjunScan(
+    return initiateArjunScan(
       activeTarget,
       setIsArjunScanning,
       setArjunScans,
@@ -5785,7 +5803,7 @@ function App() {
   };
 
   const startX8Scan = () => {
-    initiateX8Scan(
+    return initiateX8Scan(
       activeTarget,
       setIsX8Scanning,
       setX8Scans,
@@ -5794,12 +5812,10 @@ function App() {
     );
   };
 
-  const handleOpenKatanaURLResultsModal = () => setShowKatanaURLResultsModal(true);
-  const handleCloseKatanaURLResultsModal = () => setShowKatanaURLResultsModal(false);
+  const handleOpenKatanaURLResultsModal = () => setCrawlerResultsTool('katana');
   const handleOpenLinkFinderURLResultsModal = () => setShowLinkFinderURLResultsModal(true);
   const handleCloseLinkFinderURLResultsModal = () => setShowLinkFinderURLResultsModal(false);
-  const handleOpenWaybackURLsResultsModal = () => setShowWaybackURLsResultsModal(true);
-  const handleCloseWaybackURLsResultsModal = () => setShowWaybackURLsResultsModal(false);
+  const handleOpenWaybackURLsResultsModal = () => setCrawlerResultsTool('waybackurls');
   
   const handleOpenArjunConfigModal = () => setShowArjunConfigModal(true);
   const handleCloseArjunConfigModal = () => setShowArjunConfigModal(false);
@@ -5811,10 +5827,8 @@ function App() {
   const handleCloseX8ConfigModal = () => setShowX8ConfigModal(false);
   const handleOpenX8ResultsModal = () => setShowX8ResultsModal(true);
   const handleCloseX8ResultsModal = () => setShowX8ResultsModal(false);
-  const handleOpenGAUURLResultsModal = () => setShowGAUURLResultsModal(true);
-  const handleCloseGAUURLResultsModal = () => setShowGAUURLResultsModal(false);
-  const handleOpenGoSpiderURLResultsModal = () => setShowGoSpiderURLResultsModal(true);
-  const handleCloseGoSpiderURLResultsModal = () => setShowGoSpiderURLResultsModal(false);
+  const handleOpenGAUURLResultsModal = () => setCrawlerResultsTool('gau');
+  const handleOpenGoSpiderURLResultsModal = () => setCrawlerResultsTool('gospider');
   const handleOpenFFUFURLResultsModal = () => setShowFFUFURLResultsModal(true);
   const handleCloseFFUFURLResultsModal = () => setShowFFUFURLResultsModal(false);
   // Header/Cookie fuzzing modes for FFUF. Backend wiring for these modes is pending;
@@ -5844,7 +5858,7 @@ function App() {
     setIsConsolidatingEndpoints(true);
     setEndpointWorkflowError('');
     try {
-      const response = await fetch(`/api/consolidated-endpoints/${activeTarget.id}/consolidate`, {
+      const response = await targetFetch(`/api/consolidated-endpoints/${activeTarget.id}/consolidate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' }
       });
@@ -5853,8 +5867,9 @@ function App() {
       const { scan_id: scanId } = await response.json();
 
       const poll = async () => {
+        if (activeTargetRef.current?.id !== activeTarget.id) return;
         try {
-          const statusResp = await fetch(
+          const statusResp = await targetFetch(
             `/api/consolidated-endpoints/${activeTarget.id}/status/${scanId}`);
           if (!statusResp.ok) throw new Error('Lost track of the consolidation run');
           const status = await statusResp.json();
@@ -5893,7 +5908,7 @@ function App() {
     setIsEndpointScanRunning(true);
     setEndpointWorkflowError('');
     try {
-      const response = await fetch(`/api/endpoint-scan/${activeTarget.id}`, {
+      const response = await targetFetch(`/api/endpoint-scan/${activeTarget.id}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ acknowledge })
@@ -5906,7 +5921,7 @@ function App() {
         try { reason = JSON.parse(reason).reason || reason; } catch (e) { /* plain text */ }
         setEndpointWorkflowError(reason);
         setIsEndpointScanRunning(false);
-        return;
+        return false;
       }
       if (!response.ok) throw new Error(await response.text() || 'Failed to start the endpoint scan');
 
@@ -5917,6 +5932,7 @@ function App() {
     } catch (err) {
       setEndpointWorkflowError(err.message);
       setIsEndpointScanRunning(false);
+      return false;
     }
   };
 
@@ -5926,7 +5942,7 @@ function App() {
     const runId = endpointScanRun?.run_id;
     if (!activeTarget || !runId) return;
     try {
-      await fetch(`/api/endpoint-scan/${activeTarget.id}/cancel/${runId}`, { method: 'POST' });
+      await targetFetch(`/api/endpoint-scan/${activeTarget.id}/cancel/${runId}`, { method: 'POST' });
     } catch (err) {
       setEndpointWorkflowError(err.message);
     }
@@ -5967,18 +5983,6 @@ function App() {
   //
   // Both counters advance a WHOLE GROUP at a time, not per endpoint: arjunUtils.go:265 and
   // x8Utils.go:220 both do `processed += len(g.Targets)` after the group's process exits. So the
-  // number sits at 0 for a long first pass and then jumps. That is why this falls back to words
-  // rather than rendering "0/64", which reads as stuck -- the same reason the Investigate label
-  // below says "Validating..." until it has a real count. The spinner beside it carries liveness;
-  // the number carries progress only once there is progress to report.
-  const paramScanProgressLabel = useCallback((scan) => {
-    const total = scan?.total_endpoints;
-    const done = scan?.processed_endpoints;
-    if (!total) return 'Scanning...';
-    if (!done) return `Scanning 0/${total}`;
-    return `Scanned ${done}/${total}`;
-  }, []);
-
   const endpointScanProgressLabel = useMemo(() => {
     if (!isEndpointScanRunning) return '';
     const phase = endpointScanRun?.phase;
@@ -6015,7 +6019,7 @@ function App() {
   const loadEndpointValidationSummary = useCallback(async () => {
     if (!activeTarget) return;
     try {
-      const resp = await fetch(`/api/endpoint-validation/${activeTarget.id}/latest`);
+      const resp = await targetFetch(`/api/endpoint-validation/${activeTarget.id}/latest`);
       if (resp.ok) setEndpointValidation(await resp.json());
     } catch (err) {
       // A target that has never been validated is the normal case, not an error.
@@ -6031,8 +6035,9 @@ function App() {
     endpointScanPollActiveRef.current = true;
     setIsEndpointScanRunning(true);
     const poll = async () => {
+      if (activeTargetRef.current?.id !== activeTarget.id) return;
       try {
-        const statusResp = await fetch(`/api/endpoint-scan/${activeTarget.id}/status/${runId}`);
+        const statusResp = await targetFetch(`/api/endpoint-scan/${activeTarget.id}/status/${runId}`);
         if (!statusResp.ok) throw new Error('Lost track of the endpoint scan');
         const status = await statusResp.json();
         setEndpointScanRun(status);
@@ -6059,7 +6064,7 @@ function App() {
   const loadEndpointScanRun = useCallback(async () => {
     if (!activeTarget) return;
     try {
-      const resp = await fetch(`/api/endpoint-scan/${activeTarget.id}/latest`);
+      const resp = await targetFetch(`/api/endpoint-scan/${activeTarget.id}/latest`);
       if (resp.ok) {
         const run = await resp.json();
         setEndpointScanRun(run.status === 'not_run' ? null : run);
@@ -6102,7 +6107,7 @@ function App() {
     if (!activeTarget) return;
     
     try {
-      const response = await fetch(`/api/consolidated-endpoints/${activeTarget.id}`);
+      const response = await targetFetch(`/api/consolidated-endpoints/${activeTarget.id}`);
       if (response.ok) {
         const data = await response.json();
         setConsolidatedEndpointCount(data.length || 0);
@@ -6114,7 +6119,7 @@ function App() {
   
   const handleOpenTargetUrl = () => {
     if (activeTarget && activeTarget.scope_target) {
-      window.open(activeTarget.scope_target, '_blank');
+      window.open(activeTarget.scope_target, '_blank', 'noopener,noreferrer');
     }
   };
 
@@ -6129,8 +6134,8 @@ function App() {
 
     try {
       const [hostsResponse, endpointsResponse] = await Promise.all([
-        fetch(`/api/manual-crawl/hosts/${activeTarget.id}`),
-        fetch(`/api/manual-crawl/endpoints/${activeTarget.id}`)
+        targetFetch(`/api/manual-crawl/hosts/${activeTarget.id}`),
+        targetFetch(`/api/manual-crawl/endpoints/${activeTarget.id}`)
       ]);
 
       if (hostsResponse.ok) {
@@ -6166,13 +6171,14 @@ function App() {
   const checkManualCrawlConnection = async () => {
     if (!activeTarget) return;
     try {
-      const response = await fetch(`/api/manual-crawl/sessions/${activeTarget.id}`);
+      const response = await targetFetch(`/api/manual-crawl/sessions/${activeTarget.id}`);
       if (response.ok) {
         const sessions = await response.json();
         // `is_live` is heartbeat-derived, not just status='active'. A browser extension whose MV3
         // service worker was terminated leaves the row 'active' forever, which used to make this
         // card claim it was recording when nothing was being captured.
-        const hasLive = Array.isArray(sessions) && sessions.some(s => s.is_live);
+        const liveSession = Array.isArray(sessions) ? (sessions.find(s => s.is_live) || null) : null;
+        const hasLive = Boolean(liveSession);
 
         // Recording just ended. Pull the counts immediately, then once more shortly after: the
         // extension flushes its remaining queue around the same moment it stops, so the last batch
@@ -6185,13 +6191,16 @@ function App() {
         manualCrawlWasLiveRef.current = hasLive;
 
         setManualCrawlConnected(hasLive);
+        setManualCrawlLiveSession(liveSession);
       } else {
         manualCrawlWasLiveRef.current = false;
         setManualCrawlConnected(false);
+        setManualCrawlLiveSession(null);
       }
     } catch (err) {
       console.error('Error checking manual crawl connection:', err);
       setManualCrawlConnected(false);
+      setManualCrawlLiveSession(null);
     }
   };
 
@@ -6234,7 +6243,7 @@ function App() {
     setShowThreatModelModal(true);
     if (activeTarget) {
       try {
-        const mechanismsResponse = await fetch(
+        const mechanismsResponse = await targetFetch(
           `/api/mechanisms/${activeTarget.id}/examples`
         );
         if (mechanismsResponse.ok) {
@@ -6247,7 +6256,7 @@ function App() {
       }
       
       try {
-        const objectsResponse = await fetch(
+        const objectsResponse = await targetFetch(
           `/api/notable-objects/${activeTarget.id}`
         );
         if (objectsResponse.ok) {
@@ -6260,7 +6269,7 @@ function App() {
       }
 
       try {
-        const controlsResponse = await fetch(
+        const controlsResponse = await targetFetch(
           `/api/security-controls/${activeTarget.id}/notes`
         );
         if (controlsResponse.ok) {
@@ -6347,7 +6356,7 @@ function App() {
   const loadFlowCardMetrics = useCallback(async () => {
     if (!activeTarget) { setFlowCardMetrics(null); return; }
     try {
-      const res = await fetch(`/api/flow-metrics/${activeTarget.id}`);
+      const res = await targetFetch(`/api/flow-metrics/${activeTarget.id}`);
       if (!res.ok) { setFlowCardMetrics(null); return; }
       setFlowCardMetrics(await res.json());
     } catch {
@@ -6391,7 +6400,7 @@ function App() {
 
   const pollDetectStatus = useCallback(async (targetId) => {
     try {
-      const res = await fetch(`/api/flow-detection/${targetId}/status`);
+      const res = await targetFetch(`/api/flow-detection/${targetId}/status`);
       if (!res.ok) return;
       const s = await res.json();
       setDetectRun(s);
@@ -6414,7 +6423,7 @@ function App() {
     try {
       // EMPTY BODY. The server reads that as "use the saved config", which is what the Configure
       // modal wrote. Sending a config inline here would be a second source of truth for the run.
-      const res = await fetch(`/api/flow-detection/${targetId}/run`, {
+      const res = await targetFetch(`/api/flow-detection/${targetId}/run`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: '',
@@ -6451,7 +6460,7 @@ function App() {
   const handleCancelDetectFlows = useCallback(async () => {
     if (!activeTarget) return;
     try {
-      await fetch(`/api/flow-detection/${activeTarget.id}/cancel`, { method: 'POST' });
+      await targetFetch(`/api/flow-detection/${activeTarget.id}/cancel`, { method: 'POST' });
     } catch {
       // Ignore: the poll picks up the cancelling -> cancelled transition either way.
     }
@@ -6469,7 +6478,7 @@ function App() {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch(`/api/flow-detection/${targetId}/status`);
+        const res = await targetFetch(`/api/flow-detection/${targetId}/status`);
         if (!res.ok || cancelled) return;
         const s = await res.json();
         if (cancelled) return;
@@ -6487,87 +6496,6 @@ function App() {
   const detectRunLive = Boolean(detectRun
     && ['starting', 'running', 'pending', 'cancelling'].includes(detectRun.status));
 
-  // The run panel under the card's buttons. Live runs get a progress bar; finished ones get a one-line
-  // summary the operator can dismiss. Nothing here sends a request - it reads /status.
-  const renderDetectRunStatus = () => {
-    const s = detectRun || {};
-    const planned = Number(s.planned || 0);
-    const sent = Number(s.sent || 0);
-    const pct = planned > 0 ? Math.min(100, Math.round((sent / planned) * 100)) : 0;
-    const dismiss = () => { stopDetectPolling(); setDetectRun(null); };
-
-    // Running or starting: one compact centered line with a slim progress bar, the same shape the
-    // Consolidate Attack Vectors card uses for its probe, and a link-style cancel rather than a button.
-    if (s.status === 'starting' || detectRunLive) {
-      const cancelling = s.status === 'cancelling';
-      return (
-        <div className="small text-center w-100">
-          <div className="text-white-50 mb-1">
-            <Spinner animation="border" size="sm" className="me-2" />
-            {s.status === 'starting'
-              ? 'starting active flow detection'
-              : cancelling
-                ? 'cancelling'
-                : `detecting flows ${sent.toLocaleString()}${planned ? ` of ${planned.toLocaleString()}` : ''}`}
-            {s.status !== 'starting' && !cancelling && s.redirects
-              ? `, ${Number(s.redirects).toLocaleString()} redirects` : ''}
-            {s.status !== 'starting' && !cancelling && (
-              <Button
-                variant="link"
-                className="p-0 ms-2 text-danger small align-baseline"
-                onClick={handleCancelDetectFlows}
-              >
-                cancel
-              </Button>
-            )}
-          </div>
-          <ProgressBar
-            now={planned > 0 ? pct : 100}
-            striped
-            animated
-            variant={cancelling ? 'warning' : 'danger'}
-            style={{ height: '6px' }}
-          />
-        </div>
-      );
-    }
-
-    // Terminal: one coloured line with a dismiss link, not a full alert box.
-    let color = 'rgba(255,255,255,0.55)';
-    let text = '';
-    if (s.status === 'completed') {
-      color = '#20c997';
-      text = `detection complete: ${sent.toLocaleString()} request${sent === 1 ? '' : 's'} sent`
-        + (s.redirects ? `, ${Number(s.redirects).toLocaleString()} redirect${s.redirects === 1 ? '' : 's'}` : '')
-        + (s.errors ? `, ${Number(s.errors).toLocaleString()} error${s.errors === 1 ? '' : 's'}` : '');
-    } else if (s.status === 'aborted') {
-      color = '#fd7e14';
-      text = `detection aborted after ${sent.toLocaleString()} request${sent === 1 ? '' : 's'}`
-        + (s.abort_reason ? `: ${s.abort_reason}` : '');
-    } else if (s.status === 'cancelled') {
-      text = `detection cancelled after ${sent.toLocaleString()} request${sent === 1 ? '' : 's'}`;
-    } else if (s.status === 'error') {
-      color = '#dc3545';
-      text = s.last_error || 'the detection run failed';
-    } else {
-      // idle after a run we were showing - nothing to say.
-      return null;
-    }
-
-    return (
-      <div className="small text-center w-100" style={{ color }}>
-        {text}
-        <Button
-          variant="link"
-          className="p-0 ms-2 text-white-50 small align-baseline"
-          onClick={dismiss}
-        >
-          dismiss
-        </Button>
-      </div>
-    );
-  };
-
   // XSS. One status object per tool, keyed by tool key, holding both the eligibility figures (which
   // exist before any scan has run, so the card can say 27/71 up front) and the latest run.
   const [vectorToolStatus, setVectorToolStatus] = useState({});
@@ -6578,11 +6506,11 @@ function App() {
   const loadAttackVectorCounts = useCallback(async () => {
     if (!activeTarget) return;
     try {
-      const res = await fetch(`/api/attack-vectors/${activeTarget.id}/summary`);
+      const res = await targetFetch(`/api/attack-vectors/${activeTarget.id}/summary`);
       if (res.ok) setAttackVectorCounts(await res.json());
       // Coverage is fetched alongside the totals because a total on its own is misleading: 54
       // vectors reads as thorough right up until you notice that none of them is a header.
-      const cov = await fetch(`/api/attack-vectors/${activeTarget.id}/coverage`);
+      const cov = await targetFetch(`/api/attack-vectors/${activeTarget.id}/coverage`);
       if (cov.ok) setAttackVectorCoverage(await cov.json());
     } catch {
       // A target that has never been consolidated has no summary, which the card shows as dashes.
@@ -6608,7 +6536,7 @@ function App() {
     // warning about a target the operator has moved away from is worse than no warning.
     if (!activeTarget) { setAttackVectorReflection(null); setAttackVectorReflectionError(null); return; }
     try {
-      const res = await fetch(`/api/attack-vectors/${activeTarget.id}/reflection-probe/status`);
+      const res = await targetFetch(`/api/attack-vectors/${activeTarget.id}/reflection-probe/status`);
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         setAttackVectorReflection(null);
@@ -6663,7 +6591,7 @@ function App() {
     setIsProbingReflection(true);
     setAttackVectorReflectionError(null);
     try {
-      const res = await fetch(`/api/attack-vectors/${activeTarget.id}/reflection-probe`,
+      const res = await targetFetch(`/api/attack-vectors/${activeTarget.id}/reflection-probe`,
         { method: 'POST' });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -6673,7 +6601,7 @@ function App() {
         notify('Reflection probe failed', why, 'warning');
         setAttackVectorReflectionError(why);
         setIsProbingReflection(false);
-        return;
+        return false;
       }
       // The start is ALWAYS asynchronous: the handler inserts the run and returns {run_id, status},
       // and the probing happens in a goroutine. So there is no "finished inside the request" case
@@ -6693,6 +6621,7 @@ function App() {
       notify('Reflection probe failed', err.message, 'warning');
       setAttackVectorReflectionError(err.message);
       setIsProbingReflection(false);
+      return false;
     }
   };
 
@@ -6703,7 +6632,7 @@ function App() {
   const handleCancelReflectionProbe = async () => {
     if (!activeTarget) return;
     try {
-      const res = await fetch(`/api/attack-vectors/${activeTarget.id}/reflection-probe/cancel`,
+      const res = await targetFetch(`/api/attack-vectors/${activeTarget.id}/reflection-probe/cancel`,
         { method: 'POST' });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -6742,7 +6671,7 @@ function App() {
   const loadTriageRunStatus = useCallback(async () => {
     if (!activeTarget) { setTriageRunStatus(null); setTriageRunError(null); return; }
     try {
-      const res = await fetch(`/api/triage/${activeTarget.id}/run/status`);
+      const res = await targetFetch(`/api/triage/${activeTarget.id}/run/status`);
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         setTriageRunStatus(null);
@@ -6807,13 +6736,20 @@ function App() {
     }
     : triageCardLine(triageRunStatus);
 
+  const handleStartTriageRun = async () => {
+    if (!activeTarget) return null;
+    const data = await apiPost(`/api/triage/${activeTarget.id}/run`, {});
+    if (activeTargetRef.current?.id === activeTarget.id) await loadTriageRunStatus();
+    return data;
+  };
+
   // Cooperative on the server, same as the reflection cancel: every pair the run has not reached
   // is written as UNTESTED with a reason when the loop unwinds. A killed process would leave those
   // rows absent instead, and an absence reads as coverage nobody has.
   const handleCancelTriageRun = async () => {
     if (!activeTarget) return;
     try {
-      const res = await fetch(`/api/triage/${activeTarget.id}/run/cancel`, { method: 'POST' });
+      const res = await targetFetch(`/api/triage/${activeTarget.id}/run/cancel`, { method: 'POST' });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         notify('Cancel failed', data.message || 'No triage run is running for this target.',
@@ -6829,7 +6765,7 @@ function App() {
     if (!activeTarget) return;
     setIsConsolidatingAttackVectors(true);
     try {
-      const res = await fetch(`/api/attack-vectors/${activeTarget.id}/consolidate`, { method: 'POST' });
+      const res = await targetFetch(`/api/attack-vectors/${activeTarget.id}/consolidate`, { method: 'POST' });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         notify('Consolidation failed', data.message || 'Attack vectors could not be consolidated.',
@@ -6853,7 +6789,7 @@ function App() {
     const category = VECTOR_TOOL_CATEGORY.get(toolKey);
     if (!activeTarget || !category) return;
     try {
-      const res = await fetch(`/api/${category}/${activeTarget.id}/${toolKey}/status`);
+      const res = await targetFetch(`/api/${category}/${activeTarget.id}/${toolKey}/status`);
       if (!res.ok) return;
       const data = await res.json();
       setVectorToolStatus((prev) => ({ ...prev, [toolKey]: data }));
@@ -6886,33 +6822,27 @@ function App() {
     return () => clearInterval(timer);
   }, [activeTarget, anyVectorToolRunning, loadVectorToolStatus]);
 
-  // The tools that are actually built. Everything else still says so rather than opening an empty
-  // modal, because a Config screen with no settings in it is harder to read than a message.
   const startVectorToolScan = async (tool) => {
     const category = VECTOR_TOOL_CATEGORY.get(tool.key);
-    if (!activeTarget || !category) return;
-    try {
-      const res = await fetch(`/api/${category}/${activeTarget.id}/${tool.key}/scan`, { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) {
-        notify(`${tool.name} scan failed`, data.message || 'The scan could not be started.', 'warning');
-        return;
-      }
-      await loadVectorToolStatus(tool.key);
-    } catch (err) {
-      notify(`${tool.name} scan failed`, err.message, 'warning');
-    }
+    if (!activeTarget || !category) return null;
+    const data = await apiPost(`/api/${category}/${activeTarget.id}/${tool.key}/scan`, {});
+    if (activeTargetRef.current?.id === activeTarget.id) await loadVectorToolStatus(tool.key);
+    return data;
   };
 
   const handleAttackToolAction = (action, tool) => {
-    if (VECTOR_TOOL_CATEGORY.has(tool.key)) {
-      if (action === 'Config') { setVectorTool(tool); setShowVectorConfigModal(true); return; }
-      if (action === 'Results') { setVectorTool(tool); setShowVectorResultsModal(true); return; }
-      startVectorToolScan(tool);
-      return;
+    if (!VECTOR_TOOL_CATEGORY.has(tool.key)) return null;
+    if (action === 'Config') {
+      setVectorTool(tool);
+      setShowVectorConfigModal(true);
+      return null;
     }
-    notify(`${tool.name}: ${action} not wired up yet`,
-      `The card is in place; ${action.toLowerCase()} for ${tool.name} is not built yet.`, 'warning');
+    if (action === 'Results') {
+      setVectorTool(tool);
+      setShowVectorResultsModal(true);
+      return null;
+    }
+    return startVectorToolScan(tool);
   };
 
   const handleAddAttackVectorManually = () => setShowAddAttackVectorModal(true);
@@ -7008,12 +6938,6 @@ function App() {
     setBuilderInitialFlowId(String(flowId));
     setShowRequestFlowBuilderModal(true);
   };
-  const handleOpenAuthFlowModal = (categoryKey) => {
-    setAuthFlowCategory(categoryKey);
-    setShowAuthFlowModal(true);
-  };
-  const handleCloseAuthFlowModal = () => setShowAuthFlowModal(false);
-
   // The four Authentication buttons. Each close refreshes the counts on the card, because every one
   // of these modals can change them and a stale card is how an operator concludes nothing happened.
   const handleOpenRecordAuthFlowsModal = () => setShowRecordAuthFlowsModal(true);
@@ -7039,15 +6963,15 @@ function App() {
   const handleCloseSessionInvestigateModal = () => {
     setShowSessionInvestigateModal(false); fetchSessionTokenCounts();
   };
-  const handleOpenClientIdentityModal = () => setShowClientIdentityModal(true);
-  const handleCloseClientIdentityModal = () => { setShowClientIdentityModal(false); fetchAuthzCounts(); };
+  const handleOpenClientIdentityModal = () => setShowClientIdentityPatternsModal(true);
+  const handleCloseClientIdentityModal = () => { setShowClientIdentityPatternsModal(false); fetchAuthzCounts(); };
   // Possible IDOR Targets = saved client identifiers; Possible ACV Targets is a placeholder until the
   // access-control (Policy/Role/Discretionary) work lands.
   const fetchAuthzCounts = async (targetId) => {
     const id = targetId || (activeTarget && activeTarget.id);
     if (!id) { setAuthzCounts({ patterns: 0, parameter: 0, rules: 0, forbidden: 0 }); return; }
     try {
-      const res = await fetch(`/api/authz/summary/${id}`);
+      const res = await targetFetch(`/api/authz/summary/${id}`);
       if (!res.ok) return;
       const d = await res.json();
       const ip = d.identity_patterns || {};
@@ -7086,7 +7010,7 @@ function App() {
       return;
     }
     try {
-      const res = await fetch(`/api/auth-flows/${id}`);
+      const res = await targetFetch(`/api/auth-flows/${id}`);
       if (res.ok) {
         const data = await res.json();
         const counts = { register: 0, login: 0, mfa_otp: 0, magic_link: 0, reset: 0, total: 0, recorded: 0 };
@@ -7121,7 +7045,7 @@ function App() {
     // said and the tile reading UNKNOWN, because "0 session tokens" is a statement of fact and a
     // failed fetch is not in a position to make one.
     try {
-      const res = await fetch(`/api/session-tokens/target/${id}/investigate`);
+      const res = await targetFetch(`/api/session-tokens/target/${id}/investigate`);
       if (res.ok) {
         const report = await res.json();
         const counts = (report && report.counts) || {};
@@ -7149,28 +7073,28 @@ function App() {
     }
     const counts = { questions: 0, mechanisms: 0, notableObjects: 0, securityControls: 0 };
     try {
-      const res = await fetch(`/api/application-questions/${id}/answers`);
+      const res = await targetFetch(`/api/application-questions/${id}/answers`);
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data)) counts.questions = new Set(data.map((a) => a.question)).size;
       }
     } catch (error) { console.error('Error fetching application questions count:', error); }
     try {
-      const res = await fetch(`/api/mechanisms/${id}/examples`);
+      const res = await targetFetch(`/api/mechanisms/${id}/examples`);
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data)) counts.mechanisms = new Set(data.map((m) => m.mechanism)).size;
       }
     } catch (error) { console.error('Error fetching mechanisms count:', error); }
     try {
-      const res = await fetch(`/api/notable-objects/${id}`);
+      const res = await targetFetch(`/api/notable-objects/${id}`);
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data)) counts.notableObjects = data.length;
       }
     } catch (error) { console.error('Error fetching notable objects count:', error); }
     try {
-      const res = await fetch(`/api/security-controls/${id}/notes`);
+      const res = await targetFetch(`/api/security-controls/${id}/notes`);
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data)) counts.securityControls = new Set(data.map((c) => c.control_name)).size;
@@ -7207,7 +7131,7 @@ function App() {
     const next = {};
     await Promise.all(['waybackurls', 'gau', 'katana', 'gospider'].map(async (tool) => {
       try {
-        const res = await fetch(`/api/scan-hosts/${tool}/${id}`);
+        const res = await targetFetch(`/api/scan-hosts/${tool}/${id}`);
         if (!res.ok) { next[tool] = null; return; }
         const data = await res.json();
         next[tool] = { selected: data.selected_count ?? 0, total: data.total ?? 0 };
@@ -7219,14 +7143,14 @@ function App() {
     setArchiveHostCounts(next);
 
     try {
-      const res = await fetch(`/api/linkfinder-js-files/${id}`);
+      const res = await targetFetch(`/api/linkfinder-js-files/${id}`);
       setLinkFinderJS(res.ok ? await res.json() : null);
     } catch (error) {
       setLinkFinderJS(null);
     }
 
     try {
-      const res = await fetch(`/api/tool-endpoint-counts/${id}`);
+      const res = await targetFetch(`/api/tool-endpoint-counts/${id}`);
       setToolEndpointCounts(res.ok ? await res.json() : {});
     } catch (error) {
       setToolEndpointCounts({});
@@ -7240,7 +7164,7 @@ function App() {
       return;
     }
     try {
-      const res = await fetch(`/api/threat-model/${id}`);
+      const res = await targetFetch(`/api/threat-model/${id}`);
       if (!res.ok) throw new Error(`threat model request failed: ${res.status}`);
       const data = await res.json();
       const grouped = {};
@@ -7430,7 +7354,7 @@ function App() {
       return [];
     }
     try {
-      const res = await fetch(`/api/flow-threat-links/${id}`);
+      const res = await targetFetch(`/api/flow-threat-links/${id}`);
       if (!res.ok) throw new Error(`flow-threat links request failed: ${res.status}`);
       const data = await res.json();
       const rows = Array.isArray(data && data.links) ? data.links : [];
@@ -7464,7 +7388,7 @@ function App() {
     }
     setThreatFlowChoicesLoading(true);
     try {
-      const res = await fetch(`/api/replay-request/${id}/flows?limit=${THREAT_FLOW_LIMIT}`);
+      const res = await targetFetch(`/api/replay-request/${id}/flows?limit=${THREAT_FLOW_LIMIT}`);
       if (!res.ok) throw new Error(`flow list request failed: ${res.status}`);
       const data = await res.json();
       const rows = Array.isArray(data && data.flows) ? data.flows : [];
@@ -7537,7 +7461,7 @@ function App() {
         if (action === 'skip') return true;
         body.note = '';
       }
-      const res = await fetch(`/api/flow-threat-links/${id}`, {
+      const res = await targetFetch(`/api/flow-threat-links/${id}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -7716,7 +7640,7 @@ function App() {
         // Refresh DNSx Company scans
         const fetchDNSxCompanyScansRefresh = async () => {
           try {
-            const response = await fetch(
+            const response = await targetFetch(
               `/api/scopetarget/${activeTarget.id}/scans/dnsx-company`
             );
             if (!response.ok) {
@@ -7740,7 +7664,7 @@ function App() {
         // Refresh Katana Company scans
         const fetchKatanaCompanyScansRefresh = async () => {
           try {
-            const response = await fetch(
+            const response = await targetFetch(
               `/api/scopetarget/${activeTarget.id}/scans/katana-company`
             );
             if (!response.ok) {
@@ -7756,7 +7680,7 @@ function App() {
                 
                 // Fetch accumulated cloud assets for the card count
                 try {
-                  const assetsResponse = await fetch(
+                  const assetsResponse = await targetFetch(
                     `/api/katana-company/target/${activeTarget.id}/cloud-assets`
                   );
                   if (assetsResponse.ok) {
@@ -7789,18 +7713,19 @@ function App() {
   const handleOpenDNSxConfigModal = () => setShowDNSxConfigModal(true);
 
   const handleDNSxConfigSave = async (config) => {
+    if (activeTargetRef.current?.id !== activeTarget?.id) return;
     if (config && config.domains) {
       setDnsxSelectedDomainsCount(config.domains.length);
     }
     // Reload the complete config to recalculate wildcard domains count
-    await loadDNSxConfig();
+    loadDNSxConfig();
   };
 
   const loadDNSxConfig = async () => {
     if (!activeTarget?.id) return;
 
     try {
-      const response = await fetch(
+      const response = await targetFetch(
         `/api/dnsx-config/${activeTarget.id}`
       );
       
@@ -7816,7 +7741,7 @@ function App() {
         if (config.wildcard_domains && Array.isArray(config.wildcard_domains) && config.wildcard_domains.length > 0) {
           try {
             // Fetch all scope targets to find wildcard targets
-            const scopeTargetsResponse = await fetch(
+            const scopeTargetsResponse = await targetFetch(
               `/api/scopetarget/read`
             );
             
@@ -7841,7 +7766,7 @@ function App() {
                 // Count discovered domains from each wildcard target
                 for (const wildcardTarget of wildcardTargets) {
                   try {
-                    const liveWebServersResponse = await fetch(
+                    const liveWebServersResponse = await targetFetch(
                       `/api/api/scope-targets/${wildcardTarget.id}/target-urls`
                     );
                     
@@ -7911,7 +7836,7 @@ function App() {
     }
 
     try {
-      const response = await fetch(
+      const response = await targetFetch(
         `/api/dnsx-config/${activeTarget.id}`
       );
       
@@ -7921,7 +7846,7 @@ function App() {
         setToastMessage('Please configure domains in the DNSx configuration before starting the scan.');
         setShowToast(true);
         setTimeout(() => setShowToast(false), 5000);
-        return;
+        return false;
       }
 
       const config = await response.json();
@@ -7932,10 +7857,10 @@ function App() {
         setToastMessage('Please select domains in the DNSx configuration before starting the scan.');
         setShowToast(true);
         setTimeout(() => setShowToast(false), 5000);
-        return;
+        return false;
       }
 
-      await initiateDNSxCompanyScan(
+      return await initiateDNSxCompanyScan(
         activeTarget,
         config.domains,
         setIsDNSxCompanyScanning,
@@ -7950,6 +7875,7 @@ function App() {
       setToastMessage('Failed to start DNSx scan. Please try again.');
       setShowToast(true);
       setTimeout(() => setShowToast(false), 5000);
+      return false;
     }
   };
 
@@ -7964,7 +7890,7 @@ function App() {
     }
 
     try {
-      const response = await fetch(
+      const response = await targetFetch(
         `/api/amass-enum-config/${activeTarget.id}`
       );
       
@@ -7974,7 +7900,7 @@ function App() {
         setToastMessage('Please configure domains in the Amass Enum configuration before starting the scan.');
         setShowToast(true);
         setTimeout(() => setShowToast(false), 5000);
-        return;
+        return false;
       }
 
       const config = await response.json();
@@ -7985,10 +7911,10 @@ function App() {
         setToastMessage('Please select domains in the Amass Enum configuration before starting the scan.');
         setShowToast(true);
         setTimeout(() => setShowToast(false), 5000);
-        return;
+        return false;
       }
 
-      await initiateAmassEnumCompanyScan(
+      return await initiateAmassEnumCompanyScan(
         activeTarget,
         config.domains,
         setIsAmassEnumCompanyScanning,
@@ -8003,6 +7929,7 @@ function App() {
       setToastMessage('Failed to start Amass Enum scan. Please try again.');
       setShowToast(true);
       setTimeout(() => setShowToast(false), 5000);
+      return false;
     }
   };
 
@@ -8010,67 +7937,916 @@ function App() {
   // were exact copies of the canonical "Amass Enum Company scans useEffect" above and fired the
   // same ~3 network calls each on every target switch). The canonical one remains.
 
+  const scanStore = useMemo(() => createScanStore(), []);
+  const openActivityRef = useRef(null);
+  const scanSources = buildScanSources({
+    activeTarget,
+    autoScan,
+    autoScanCurrentStep,
+    isWildfireRunning,
+    wildfireProgress,
+    isSlowburnRunning,
+    slowburnProgress,
+    // Company
+    amassIntelScans,
+    mostRecentAmassIntelScan,
+    mostRecentAmassIntelScanStatus,
+    isAmassIntelScanning,
+    amassIntelNetworkRanges,
+    handleOpenAmassIntelResultsModal,
+    metabigorCompanyScans,
+    mostRecentMetabigorCompanyScan,
+    mostRecentMetabigorCompanyScanStatus,
+    isMetabigorCompanyScanning,
+    metabigorNetworkRanges,
+    handleOpenMetabigorCompanyResultsModal,
+    ipPortScans,
+    mostRecentIPPortScan,
+    mostRecentIPPortScanStatus,
+    isIPPortScanning,
+    handleOpenLiveWebServersResultsModal,
+    companyMetaDataScans,
+    mostRecentCompanyMetaDataScan,
+    isCompanyMetaDataScanning,
+    ctlCompanyScans,
+    mostRecentCTLCompanyScan,
+    mostRecentCTLCompanyScanStatus,
+    isCTLCompanyScanning,
+    handleOpenCTLCompanyResultsModal,
+    securityTrailsCompanyScans,
+    mostRecentSecurityTrailsCompanyScan,
+    mostRecentSecurityTrailsCompanyScanStatus,
+    isSecurityTrailsCompanyScanning,
+    handleOpenSecurityTrailsCompanyResultsModal,
+    gitHubReconScans,
+    mostRecentGitHubReconScan,
+    mostRecentGitHubReconScanStatus,
+    isGitHubReconScanning,
+    handleOpenGitHubReconResultsModal,
+    shodanCompanyScans,
+    mostRecentShodanCompanyScan,
+    mostRecentShodanCompanyScanStatus,
+    isShodanCompanyScanning,
+    handleOpenShodanCompanyResultsModal,
+    censysCompanyScans,
+    mostRecentCensysCompanyScan,
+    mostRecentCensysCompanyScanStatus,
+    isCensysCompanyScanning,
+    handleOpenCensysCompanyResultsModal,
+    investigateScans,
+    mostRecentInvestigateScan,
+    mostRecentInvestigateScanStatus,
+    isInvestigateScanning,
+    consolidatedCompanyDomainsCount,
+    amassEnumCompanyScans,
+    mostRecentAmassEnumCompanyScan,
+    mostRecentAmassEnumCompanyScanStatus,
+    isAmassEnumCompanyScanning,
+    amassEnumCompanyCloudDomains,
+    handleOpenAmassEnumCompanyResultsModal,
+    dnsxCompanyScans,
+    mostRecentDNSxCompanyScan,
+    mostRecentDNSxCompanyScanStatus,
+    isDNSxCompanyScanning,
+    dnsxCompanyDnsRecords,
+    handleOpenDNSxCompanyResultsModal,
+    cloudEnumScans,
+    mostRecentCloudEnumScan,
+    mostRecentCloudEnumScanStatus,
+    isCloudEnumScanning,
+    handleOpenCloudEnumResultsModal,
+    katanaCompanyScans,
+    mostRecentKatanaCompanyScan,
+    mostRecentKatanaCompanyScanStatus,
+    isKatanaCompanyScanning,
+    katanaCompanyCloudAssets,
+    handleOpenKatanaCompanyResultsModal,
+    nucleiScans,
+    mostRecentNucleiScan,
+    mostRecentNucleiScanStatus,
+    isNucleiScanning,
+    nucleiTotalFindings: getNucleiTotalFindings(),
+    handleOpenNucleiResultsModal,
+    // Wildcard
+    amassScans,
+    mostRecentAmassScan,
+    mostRecentAmassScanStatus,
+    isScanning,
+    subdomains,
+    handleOpenSubdomainsModal,
+    sublist3rScans,
+    mostRecentSublist3rScan,
+    mostRecentSublist3rScanStatus,
+    isSublist3rScanning,
+    handleOpenSublist3rResultsModal,
+    assetfinderScans,
+    mostRecentAssetfinderScan,
+    mostRecentAssetfinderScanStatus,
+    isAssetfinderScanning,
+    handleOpenAssetfinderResultsModal,
+    gauScans,
+    mostRecentGauScan,
+    mostRecentGauScanStatus,
+    isGauScanning,
+    handleOpenGauResultsModal,
+    ctlScans,
+    mostRecentCTLScan,
+    mostRecentCTLScanStatus,
+    isCTLScanning,
+    handleOpenCTLResultsModal,
+    subfinderScans,
+    mostRecentSubfinderScan,
+    mostRecentSubfinderScanStatus,
+    isSubfinderScanning,
+    handleOpenSubfinderResultsModal,
+    httpxScans,
+    mostRecentHttpxScan,
+    mostRecentHttpxScanStatus,
+    isHttpxScanning,
+    handleOpenHttpxResultsModal,
+    shuffleDNSScans,
+    mostRecentShuffleDNSScan,
+    mostRecentShuffleDNSScanStatus,
+    isShuffleDNSScanning,
+    handleOpenShuffleDNSResultsModal,
+    cewlScans,
+    mostRecentCeWLScan,
+    mostRecentCeWLScanStatus,
+    isCeWLScanning,
+    shuffleDNSCustomScans,
+    mostRecentShuffleDNSCustomScan,
+    mostRecentShuffleDNSCustomScanStatus,
+    handleOpenCeWLResultsModal,
+    gospiderScans,
+    mostRecentGoSpiderScan,
+    mostRecentGoSpiderScanStatus,
+    isGoSpiderScanning,
+    handleOpenGoSpiderResultsModal,
+    subdomainizerScans,
+    mostRecentSubdomainizerScan,
+    mostRecentSubdomainizerScanStatus,
+    isSubdomainizerScanning,
+    handleOpenSubdomainizerResultsModal,
+    MetaDataScans,
+    mostRecentMetaDataScan,
+    isMetaDataScanning,
+    handleOpenMetaDataModal,
+    nucleiScreenshotScans,
+    mostRecentNucleiScreenshotScan,
+    mostRecentNucleiScreenshotScanStatus,
+    isNucleiScreenshotScanning,
+    wildcardNucleiScans,
+    mostRecentWildcardNucleiScan,
+    mostRecentWildcardNucleiScanStatus,
+    isWildcardNucleiScanning,
+    wildcardNucleiTotalFindings: getWildcardNucleiTotalFindings(),
+    handleOpenWildcardNucleiResultsModal,
+    // URL
+    wafProbeScans,
+    mostRecentWAFProbeScan,
+    isWAFProbeScanning,
+    wafProbeRunError,
+    handleOpenWAFProbeResultsModal,
+    detectRun,
+    flowCardMetrics,
+    handleOpenRequestFlowsModal,
+    toolEndpointCounts,
+    waybackURLsScans,
+    mostRecentWaybackURLsScan,
+    mostRecentWaybackURLsScanStatus,
+    isWaybackURLsScanning,
+    handleOpenWaybackURLsResultsModal,
+    linkFinderURLScans,
+    mostRecentLinkFinderURLScan,
+    mostRecentLinkFinderURLScanStatus,
+    isLinkFinderURLScanning,
+    handleOpenLinkFinderURLResultsModal,
+    gauURLScans,
+    mostRecentGAUURLScan,
+    mostRecentGAUURLScanStatus,
+    isGAUURLScanning,
+    handleOpenGAUURLResultsModal,
+    katanaURLScans,
+    mostRecentKatanaURLScan,
+    mostRecentKatanaURLScanStatus,
+    isKatanaURLScanning,
+    handleOpenKatanaURLResultsModal,
+    goSpiderURLScans,
+    mostRecentGoSpiderURLScan,
+    mostRecentGoSpiderURLScanStatus,
+    isGoSpiderURLScanning,
+    handleOpenGoSpiderURLResultsModal,
+    endpointScanRun,
+    isEndpointScanRunning,
+    consolidatedEndpointCount,
+    handleOpenEndpointScanResultsModal,
+    arjunScans,
+    mostRecentArjunScan,
+    mostRecentArjunScanStatus,
+    isArjunScanning,
+    handleOpenArjunResultsModal,
+    x8Scans,
+    mostRecentX8Scan,
+    mostRecentX8ScanStatus,
+    isX8Scanning,
+    handleOpenX8ResultsModal,
+    ffufRun,
+    isFFUFRunning,
+    ffufFindingCount,
+    handleOpenFFUFURLResultsModal,
+    attackVectorReflection,
+    isProbingReflection,
+    attackVectorReflectionError,
+    handleOpenUniqueAttackVectorsModal,
+    triageRunStatus,
+    triageRunError,
+    handleOpenTriageRunModal: () => setShowTriageRunModal(true),
+    vectorToolStatus,
+    handleOpenVectorToolResults: (tool) => {
+      setVectorTool(tool);
+      setShowVectorResultsModal(true);
+    },
+  });
+  useScanBridge(scanStore, scanSources, activeTarget?.id);
+
+  // Invalidate lean target-URL screenshot count when metadata or nuclei-screenshot ends (BUILD-SPEC 1.11.1, Q15).
+  useEffect(() => {
+    if (!activeTarget?.id || activeTarget.type !== 'Wildcard') return undefined;
+    const targetIdForEffect = activeTarget.id;
+    return scanStore.onTransition((event) => {
+      const key = event?.scan?.toolKey;
+      if (key === 'metadata' || key === 'nuclei-screenshot') {
+        queryClient.invalidateQueries({ queryKey: targetURLsKey(targetIdForEffect, 'lean') });
+      }
+    });
+  }, [scanStore, queryClient, activeTarget?.id, activeTarget?.type]);
+
+  // The endpoint totals of the URL crawlers only move when one of them finishes.
+  useEffect(() => {
+    if (!activeTarget?.id || activeTarget.type !== 'URL') return undefined;
+    return scanStore.onTransition((event) => {
+      if (URL_CRAWLER_KEYS.has(event?.scan?.toolKey)) fetchArchiveHostCounts();
+    });
+  }, [scanStore, activeTarget?.id, activeTarget?.type]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const openRunHistory = useCallback(
+    async (toolKey, opts = {}) => {
+      const toolRec = TOOL_NAMES[toolKey];
+      const name = toolRec?.name || toolKey;
+      const targetName = activeTarget?.scope_target || '';
+      const targetPrefix = targetName ? `${targetName} \u00b7 ` : '';
+
+      const localMap = {
+        sublist3r: {
+          runs: sublist3rScans,
+          section: 'Subdomain scraping',
+          foundLabel: 'Subdomains',
+          foundValue: (s) => countLines(s?.result) ?? 0,
+        },
+        assetfinder: {
+          runs: assetfinderScans,
+          section: 'Subdomain scraping',
+          foundLabel: 'Subdomains',
+          foundValue: (s) => countLines(s?.result) ?? 0,
+        },
+        gau: {
+          runs: gauScans,
+          section: 'Subdomain scraping',
+          foundLabel: 'Subdomains',
+          foundValue: (s) => gauSubdomainCount(s) ?? 0,
+        },
+        ctl: {
+          runs: ctlScans,
+          section: 'Subdomain scraping',
+          foundLabel: 'Subdomains',
+          foundValue: (s) => countLines(s?.result) ?? 0,
+        },
+        subfinder: {
+          runs: subfinderScans,
+          section: 'Subdomain scraping',
+          foundLabel: 'Subdomains',
+          foundValue: (s) => countLines(s?.result) ?? 0,
+        },
+        shuffledns: {
+          runs: shuffleDNSScans,
+          section: 'Brute force',
+          foundLabel: 'Subdomains',
+          foundValue: (s) => countLines(s?.result) ?? 0,
+        },
+        cewl: {
+          runs: shuffleDNSCustomScans?.length ? shuffleDNSCustomScans : cewlScans,
+          section: 'Brute force',
+          foundLabel: 'Subdomains',
+          foundValue: (s) => countLines(s?.result) ?? 0,
+        },
+        gospider: {
+          runs: gospiderScans,
+          section: 'JavaScript and link discovery',
+          foundLabel: 'Subdomains',
+          foundValue: (s) => countLines(s?.result) ?? 0,
+        },
+        subdomainizer: {
+          runs: subdomainizerScans,
+          section: 'JavaScript and link discovery',
+          foundLabel: 'Subdomains',
+          foundValue: (s) => countLines(s?.result) ?? 0,
+        },
+        metadata: {
+          runs: MetaDataScans,
+          section: 'Decision point',
+          foundLabel: 'Web servers',
+          foundValue: (s) => Number(s?.total_urls ?? 0),
+        },
+        waybackurls: {
+          runs: waybackURLsScans,
+          section: 'Archive and JavaScript mining',
+          foundLabel: 'Endpoints',
+          foundValue: countURLToolEndpoints,
+        },
+        'linkfinder-url': {
+          runs: linkFinderURLScans,
+          section: 'Archive and JavaScript mining',
+          foundLabel: 'Endpoints',
+          foundValue: countURLToolEndpoints,
+        },
+        'gau-url': {
+          runs: gauURLScans,
+          section: 'Archive and JavaScript mining',
+          foundLabel: 'Endpoints',
+          foundValue: countURLToolEndpoints,
+        },
+        'katana-url': {
+          runs: katanaURLScans,
+          section: 'Live target crawling',
+          foundLabel: 'Endpoints',
+          foundValue: countURLToolEndpoints,
+        },
+        'gospider-url': {
+          runs: goSpiderURLScans,
+          section: 'Live target crawling',
+          foundLabel: 'Endpoints',
+          foundValue: countURLToolEndpoints,
+        },
+        arjun: {
+          runs: arjunScans,
+          section: 'Hidden vectors: chunking',
+          foundLabel: 'Parameters',
+          foundValue: (s) => Number(s?.parameters_found ?? 0),
+        },
+        x8: {
+          runs: x8Scans,
+          section: 'Hidden vectors: chunking',
+          foundLabel: 'Parameters',
+          foundValue: (s) => Number(s?.parameters_found ?? 0),
+        },
+      };
+
+      const entry = localMap[toolKey];
+      if (entry) {
+        setRunHistoryModal({
+          toolKey,
+          title: `${name} history`,
+          lead: `${targetPrefix}${entry.section} \u00b7 select a run to see it`,
+          runs: Array.isArray(entry.runs) ? entry.runs : [],
+          foundLabel: entry.foundLabel,
+          foundValue: entry.foundValue,
+          tableId: `${toolKey}-history`,
+          status: 'ready',
+          error: null,
+        });
+        return;
+      }
+
+      if (opts.category && activeTarget?.id) {
+        const secLabel = opts.sectionTitle || opts.category;
+        setRunHistoryModal({
+          toolKey,
+          title: `${name} history`,
+          lead: `${targetPrefix}${secLabel} \u00b7 select a run to see it`,
+          runs: [],
+          foundLabel: 'Findings',
+          foundValue: (s) => Number(s?.finding_count ?? 0),
+          targetsValue: (s) => Number(s?.eligible_vectors ?? 0),
+          tableId: `${toolKey}-history`,
+          status: 'loading',
+          error: null,
+        });
+        try {
+          const res = await targetFetch(
+            `/api/${encodeURIComponent(opts.category)}/${encodeURIComponent(activeTarget.id)}/${encodeURIComponent(toolKey)}/runs`
+          );
+          if (!res.ok) throw new Error(`Failed to load ${name} runs`);
+          const data = await res.json();
+          const list = Array.isArray(data) ? data : (Array.isArray(data?.runs) ? data.runs : []);
+          setRunHistoryModal((prev) =>
+            prev && prev.toolKey === toolKey
+              ? { ...prev, runs: list, status: 'ready', error: null }
+              : prev
+          );
+        } catch (err) {
+          setRunHistoryModal((prev) =>
+            prev && prev.toolKey === toolKey
+              ? { ...prev, status: 'error', error: err?.message || `We couldn't load ${name} run history.` }
+              : prev
+          );
+        }
+      }
+    },
+    [
+      activeTarget?.id,
+      activeTarget?.scope_target,
+      sublist3rScans,
+      assetfinderScans,
+      gauScans,
+      ctlScans,
+      subfinderScans,
+      shuffleDNSScans,
+      shuffleDNSCustomScans,
+      cewlScans,
+      gospiderScans,
+      subdomainizerScans,
+      MetaDataScans,
+      waybackURLsScans,
+      linkFinderURLScans,
+      gauURLScans,
+      katanaURLScans,
+      goSpiderURLScans,
+      arjunScans,
+      x8Scans,
+    ]
+  );
+
+  const autoScanMeta = useMemo(
+    () => ({
+      active: Boolean(autoScan?.isRunning || autoScan?.isPaused),
+      currentStep: autoScan?.currentStep || null,
+      enabledSteps: autoScan?.steps
+        ? new Set(autoScan.steps.filter((step) => step.state !== 'skipped').map((step) => step.key))
+        : null,
+    }),
+    [autoScan?.isRunning, autoScan?.isPaused, autoScan?.currentStep, autoScan?.steps]
+  );
+
+  const ws = {
+    WAF_POSTURE,
+    activeTarget,
+    amassEnumCompanyCloudDomains,
+    amassEnumScannedDomainsCount,
+    amassIntelNetworkRanges,
+    archiveHostCounts,
+    attackSurfaceASNsCount,
+    attackSurfaceCloudAssetsCount,
+    attackSurfaceFQDNsCount,
+    attackSurfaceIPAddressesCount,
+    attackSurfaceLiveWebServersCount,
+    attackSurfaceNetworkRangesCount,
+    attackVectorCounts,
+    attackVectorCoverage,
+    attackVectorReflection,
+    attackVectorReflectionError,
+    authFlowCounts,
+    authzCounts,
+    autoScan,
+    autoScanCurrentStep,
+    cloudDomains,
+    consolidatedCompanyDomains,
+    consolidatedCompanyDomainsCount,
+    consolidatedCount,
+    consolidatedEndpointCount,
+    consolidatedNetworkRanges,
+    consolidatedNetworkRangesCount,
+    consolidatedSubdomains,
+    createThreatNote,
+    deleteThreatNote,
+    detectRun,
+    detectRunLive,
+    dnsRecords,
+    dnsxCompanyDnsRecords,
+    dnsxScannedDomainsCount,
+    endpointScanProgress,
+    endpointScanRun,
+    endpointWorkflowError,
+    fetchScopeTargets,
+    fetchThreatNotes,
+    ffufFindingCount,
+    ffufFlowSteps,
+    ffufNotableCount,
+    ffufRun,
+    flowCardMetrics,
+    getNucleiEstimatedScanTime,
+    getNucleiImpactfulFindings,
+    getNucleiSelectedTargetsCount,
+    getNucleiSelectedTemplatesCount,
+    getNucleiTotalFindings,
+    getResultLength,
+    getWildcardNucleiImpactfulFindings,
+    getWildcardNucleiSelectedTargetsCount,
+    getWildcardNucleiSelectedTemplatesCount,
+    getWildcardNucleiTotalFindings,
+    googleDorkingDomains,
+    handleAddAttackVectorManually,
+    handleAttackToolAction,
+    handleCancelEndpointScan,
+    handleCancelReflectionProbe,
+    handleCancelTriageRun,
+    handleStartTriageRun,
+    handleConsolidate,
+    handleConsolidateAttackSurface,
+    handleConsolidateAttackVectors,
+    handleConsolidateCompanyDomains,
+    handleConsolidateEndpoints,
+    handleConsolidateNetworkRanges,
+    handleDelete,
+    handleDiscoverLiveIPs,
+    handleInvestigateEndpoints,
+    handleInvestigateFQDNs,
+    handleInvestigateRootDomains,
+    handleLiveWebServersResults,
+    handleOpen,
+    handleOpenAddWildcardTargetsModal,
+    handleOpenAmassEnumCompanyHistoryModal,
+    handleOpenAmassEnumCompanyResultsModal,
+    handleOpenAmassEnumConfigModal,
+    handleOpenAmassIntelHistoryModal,
+    handleOpenAmassIntelResultsModal,
+    handleOpenApplicationQuestionsModal,
+    handleOpenArjunConfigModal,
+    handleOpenArjunResultsModal,
+    handleOpenAssetfinderResultsModal,
+    handleOpenAttackSurfaceVisualizationModal,
+    handleOpenAttackVectorConfigureModal,
+    handleOpenCTLCompanyHistoryModal,
+    handleOpenCTLCompanyResultsModal,
+    handleOpenCTLResultsModal,
+    handleOpenCeWLResultsModal,
+    handleOpenCensysCompanyHistoryModal,
+    handleOpenCensysCompanyResultsModal,
+    handleOpenAmassResults,
+    handleOpenClientIdentityModal,
+    handleOpenCloudEnumConfigModal,
+    handleOpenCloudEnumHistoryModal,
+    handleOpenCloudEnumResultsModal,
+    handleOpenConfigureHttpxModal,
+    handleOpenConfigureMetaDataModal,
+    handleOpenDNSxCompanyHistoryModal,
+    handleOpenDNSxCompanyResultsModal,
+    handleOpenDNSxConfigModal,
+    handleOpenDiscretionaryAccessModal,
+    handleOpenEndpointScanResultsModal,
+    handleOpenExploreAttackSurfaceModal,
+    handleOpenExportModal,
+    handleOpenExtensionInstallModal,
+    handleOpenFFUFConfigModal,
+    handleOpenFFUFSettingsModal,
+    handleOpenFFUFURLResultsModal,
+    handleOpenFlowConfigureModal,
+    handleOpenGAUURLResultsModal,
+    handleOpenGauResultsModal,
+    handleOpenGitHubReconHistoryModal,
+    handleOpenGitHubReconResultsModal,
+    handleOpenGoSpiderResultsModal,
+    handleOpenGoSpiderURLResultsModal,
+    handleOpenGoogleDorkingResultsModal,
+    handleOpenHttpxResultsModal,
+    handleOpenImportModal,
+    handleOpenInfraModal,
+    handleOpenKatanaCompanyConfigModal,
+    handleOpenKatanaCompanyHistoryModal,
+    handleOpenKatanaCompanyResultsModal,
+    handleOpenKatanaURLResultsModal,
+    handleOpenLinkFinderURLResultsModal,
+    handleOpenManageAttackSurfaceModal,
+    handleOpenManageEndpointsModal,
+    handleOpenManageSessionsModal,
+    handleOpenManualAuthFlowModal,
+    handleOpenManualCrawlResultsModal,
+    handleOpenMechanismsModal,
+    handleOpenMetaDataModal,
+    handleOpenMetabigorCompanyHistoryModal,
+    handleOpenMetabigorCompanyResultsModal,
+    handleOpenNotableObjectsModal,
+    handleOpenNucleiConfigModal,
+    handleOpenNucleiHistoryModal,
+    handleOpenNucleiResultsModal,
+    handleOpenPointersModal,
+    handleOpenPolicyAccessModal,
+    handleOpenPossibleAttacksModal,
+    handleOpenROIReport,
+    handleOpenReconResultsModal,
+    handleOpenRecordAuthFlowsModal,
+    handleOpenRefreshSessionModal,
+    handleOpenReplayRequestsModal,
+    handleOpenRequestFlowBuilderModal,
+    handleOpenRequestFlowsModal,
+    handleOpenReverseWhoisResultsModal,
+    handleOpenRoleAccessModal,
+    handleOpenScanHistoryModal,
+    handleOpenSecurityControlsModal,
+    handleOpenSecurityTrailsCompanyHistoryModal,
+    handleOpenSecurityTrailsCompanyResultsModal,
+    handleOpenSessionInvestigateModal,
+    handleOpenSettingsModal,
+    handleOpenShodanCompanyHistoryModal,
+    handleOpenShodanCompanyResultsModal,
+    handleOpenShuffleDNSResultsModal,
+    handleOpenSubdomainizerResultsModal,
+    handleOpenSubdomainsModal,
+    handleOpenSubfinderResultsModal,
+    handleOpenSublist3rResultsModal,
+    handleOpenTargetUrl,
+    handleOpenThreatModelModal,
+    handleOpenTrimRootDomainsModal,
+    handleOpenUniqueAttackVectorsModal,
+    handleOpenUniqueSubdomainsModal,
+    handleOpenWAFProbeResultsModal,
+    handleOpenWaybackURLsResultsModal,
+    handleOpenWildcardNucleiConfigModal,
+    handleOpenWildcardNucleiHistoryModal,
+    handleOpenWildcardNucleiResultsModal,
+    handleOpenX8ConfigModal,
+    handleOpenX8ResultsModal,
+    handlePortScanning,
+    handleProbeReflection,
+    handleRunDetectFlows,
+    handleSetThreatTestStatus,
+    handleTrimNetworkRanges,
+    openRunHistory,
+    hasCensysApiKey,
+    hasGitHubApiKey,
+    hasSecurityTrailsApiKey,
+    hasShodanApiKey,
+    httpxScans,
+    isAmassEnumCompanyScanning,
+    isAmassIntelScanning,
+    isArjunScanning,
+    isAssetfinderScanning,
+    isAutoScanCancelling,
+    isAutoScanPaused,
+    isAutoScanPausing,
+    isAutoScanning,
+    isCTLCompanyScanning,
+    isCTLScanning,
+    isCeWLScanning,
+    isCensysCompanyScanning,
+    isCloudEnumScanning,
+    isCompanyMetaDataScanning,
+    isConsolidating,
+    isConsolidatingAttackSurface,
+    isConsolidatingAttackVectors,
+    isConsolidatingCompanyDomains,
+    isConsolidatingEndpoints,
+    isConsolidatingNetworkRanges,
+    isDNSxCompanyScanning,
+    isEndpointScanRunning,
+    isFFUFRunning,
+    isGAUURLScanning,
+    isGauScanning,
+    isGitHubReconScanning,
+    isGoSpiderScanning,
+    isGoSpiderURLScanning,
+    isGoogleDorkingScanning,
+    isHttpxScanning,
+    isIPPortScanning,
+    isInvestigateScanning,
+    isInvestigatingFQDNs,
+    isKatanaCompanyScanning,
+    isKatanaURLScanning,
+    isLinkFinderURLScanning,
+    isMetaDataScanning,
+    isMetabigorCompanyScanning,
+    isNucleiScanDisabled,
+    isNucleiScanning,
+    isProbingReflection,
+    isScanning,
+    isSecurityTrailsCompanyScanning,
+    isShodanCompanyScanning,
+    isShuffleDNSScanning,
+    isSlowburnRunning,
+    isSubdomainizerScanning,
+    isSubfinderScanning,
+    isSublist3rScanning,
+    isWAFProbeScanning,
+    isWaybackURLsScanning,
+    isWildcardNucleiScanDisabled,
+    isWildcardNucleiScanning,
+    isWildfireRunning,
+    isX8Scanning,
+    katanaCompanyCloudAssets,
+    lastWorkspaceHash,
+    linkFinderJS,
+    manualCrawlAdjacentCount,
+    manualCrawlAdjacentHostCount,
+    manualCrawlAuthHostCount,
+    manualCrawlConnected,
+    manualCrawlLiveSession,
+    manualCrawlDirectCount,
+    metabigorNetworkRanges,
+    methodChooserIntent,
+    mostRecentAmassEnumCompanyScan,
+    mostRecentAmassEnumCompanyScanStatus,
+    mostRecentAmassIntelScan,
+    mostRecentAmassIntelScanStatus,
+    mostRecentAmassScan,
+    mostRecentAmassScanStatus,
+    mostRecentArjunScan,
+    mostRecentArjunScanStatus,
+    mostRecentAssetfinderScan,
+    mostRecentAssetfinderScanStatus,
+    mostRecentCTLCompanyScan,
+    mostRecentCTLCompanyScanStatus,
+    mostRecentCTLScan,
+    mostRecentCTLScanStatus,
+    mostRecentCeWLScanStatus,
+    mostRecentCensysCompanyScan,
+    mostRecentCensysCompanyScanStatus,
+    mostRecentCloudEnumScan,
+    mostRecentCloudEnumScanStatus,
+    mostRecentCompanyMetaDataScanStatus,
+    mostRecentDNSxCompanyScan,
+    mostRecentDNSxCompanyScanStatus,
+    mostRecentGAUURLScanStatus,
+    mostRecentGauScan,
+    mostRecentGauScanStatus,
+    mostRecentGitHubReconScan,
+    mostRecentGitHubReconScanStatus,
+    mostRecentGoSpiderScan,
+    mostRecentGoSpiderScanStatus,
+    mostRecentGoSpiderURLScanStatus,
+    mostRecentGoogleDorkingScanStatus,
+    mostRecentHttpxScan,
+    mostRecentHttpxScanStatus,
+    mostRecentIPPortScan,
+    mostRecentKatanaCompanyScan,
+    mostRecentKatanaCompanyScanStatus,
+    mostRecentKatanaURLScanStatus,
+    mostRecentLinkFinderURLScanStatus,
+    mostRecentMetaDataScan,
+    mostRecentMetaDataScanStatus,
+    mostRecentMetabigorCompanyScan,
+    mostRecentMetabigorCompanyScanStatus,
+    mostRecentNucleiScan,
+    mostRecentNucleiScreenshotScan,
+    mostRecentSecurityTrailsCompanyScan,
+    mostRecentSecurityTrailsCompanyScanStatus,
+    mostRecentShodanCompanyScan,
+    mostRecentShodanCompanyScanStatus,
+    mostRecentShuffleDNSCustomScan,
+    mostRecentShuffleDNSScan,
+    mostRecentShuffleDNSScanStatus,
+    mostRecentSubdomainizerScan,
+    mostRecentSubdomainizerScanStatus,
+    mostRecentSubfinderScan,
+    mostRecentSubfinderScanStatus,
+    mostRecentSublist3rScan,
+    mostRecentSublist3rScanStatus,
+    mostRecentWaybackURLsScanStatus,
+    mostRecentWildcardNucleiScan,
+    mostRecentX8Scan,
+    mostRecentX8ScanStatus,
+    navigate,
+    needsSetupDetails: null,
+    needsSetupTools: null,
+    openConfigUpload,
+    paramTargetCounts,
+    replace,
+    reverseWhoisDomains,
+    route,
+    scanHistory,
+    scopeTargets,
+    screenshotCount,
+    selectTarget,
+    sessionTokenCounts,
+    sessionTtl,
+    setAccessModalTarget,
+    setCompanyConfigTool,
+    setCrawlerConfigTool,
+    setEndpointWorkflowError,
+    setMethodChooserIntent,
+    setShowAPIIntegrationModal,
+    handleOpenSettingsApiKeys,
+    setShowAccountSecurityModal,
+    setShowIPPortScanConfigModal,
+    setShowNotesModal,
+    setShowTeamAdminModal,
+    setShowTriageRunModal,
+    setShowWAFProbeConfigModal,
+    setThreatAuthFilter,
+    setThreatFlowLink,
+    setThreatSeverityFilter,
+    setThreatShowAnimation,
+    setThreatStatusFilter,
+    setWafProbeRunError,
+    setWildcardConfigTool,
+    slowburnProgress,
+    startAmassEnumCompanyScan,
+    startAmassIntelScan,
+    startAmassScan,
+    startArjunScan,
+    startAssetfinderScan,
+    startCTLCompanyScan,
+    startCTLScan,
+    startCeWLScan,
+    startCensysCompanyScan,
+    startCloudEnumScan,
+    startDNSxCompanyScan,
+    startFFUFFlow,
+    startGAUURLScan,
+    startGauScan,
+    startGitHubReconScan,
+    startGoSpiderScan,
+    startGoSpiderURLScan,
+    startGoogleDorkingManualScan,
+    startHttpxScan,
+    startKatanaCompanyScan,
+    startKatanaURLScan,
+    startLinkFinderURLScan,
+    startMetaDataScan,
+    startMetabigorCompanyScan,
+    startNucleiScan,
+    startReverseWhoisManualScan,
+    startSecurityTrailsCompanyScan,
+    startShodanCompanyScan,
+    startShuffleDNSScan,
+    startSlowburn,
+    cancelSlowburn,
+    startSubdomainizerScan,
+    startSubfinderScan,
+    startSublist3rScan,
+    startWAFProbeScan,
+    startWaybackURLsScan,
+    startWildcardNucleiScan,
+    startWildfire,
+    cancelWildfire,
+    startX8Scan,
+    subdomains,
+    targetsLoadError,
+    targetsLoaded,
+    threatAuthFilter,
+    threatFlowActionError,
+    threatFlowBusyId,
+    threatFlowChoices,
+    threatFlowChoicesById,
+    threatFlowChoicesError,
+    threatFlowChoicesLoading,
+    threatFlowChoicesTotal,
+    threatFlowLinksByThreat,
+    threatFlowLinksError,
+    threatModelCounts,
+    threatModelResultCount,
+    threatModelResults,
+    threatNotesActionError,
+    threatNotesBusyId,
+    threatNotesByThreat,
+    threatNotesError,
+    threatNotesLoaded,
+    threatNotesLoading,
+    threatSeverityFilter,
+    threatShowAnimation,
+    threatStatusCounts,
+    threatStatusFilter,
+    toolEndpointCounts,
+    toolPreferences,
+    isTurnedOff: toolPreferences.isTurnedOff,
+    triageLine,
+    triageRunError,
+    triageRunStatus,
+    triageRunning,
+    updateThreatNote,
+    vectorToolStatus,
+    verdictCount,
+    wafProbeCard,
+    wafProbeRunError,
+    wafProbeScans,
+    wafProbeTargetCount,
+    wildfireProgress,
+  };
+
   return (
-    <Container data-bs-theme="dark" className="App" style={{ padding: '20px' }}>
-      <Ars0nFrameworkHeader
-        onSettingsClick={handleOpenSettingsModal}
-        onToolsClick={handleOpenToolsModal}
-        onExportClick={handleOpenExportModal}
-        onImportClick={handleOpenImportModal}
-        onGlobalScansClick={() => setShowGlobalScansModal(true)}
-        onNotesClick={() => setShowNotesModal(true)}
-        onKnowledgeBaseClick={() => setShowKnowledgeBaseModal(true)}
-        onAccountSecurityClick={() => setShowAccountSecurityModal(true)}
-        onTeamAdminClick={() => setShowTeamAdminModal(true)}
-        isGlobalScanRunning={isWildfireRunning || isSlowburnRunning}
-      />
-      <main>
-
-      <ToastContainer 
-        position="bottom-center"
-        style={{ 
-          position: 'fixed', 
-          bottom: 20,
-          left: '50%',
-          transform: 'translateX(-50%)',
-          zIndex: 1000,
-          minWidth: '300px'
-        }}
+    <ScanStateProvider
+      store={scanStore}
+      targetId={activeTarget?.id || null}
+      targetLabel={activeTarget?.scope_target || ''}
+      targetType={activeTarget?.type || ''}
+      sectionLabelFor={sectionLabelFor}
+      autoScanMeta={autoScanMeta}
+      cancelCallbacks={{
+        wildfire: cancelWildfire,
+        slowburn: cancelSlowburn,
+      }}
+      onNavigateSection={(sectionKey) => navigate(`#/${sectionKey}`)}
+      onOpenActivity={(opts) => openActivityRef.current?.(opts)}
+    >
+      <ToolPreferencesProvider value={toolPreferences}>
+      <ActivityProvider
+        activeTarget={activeTarget}
+        scopeTargets={scopeTargets}
+        autoScan={autoScan}
+        onNavigateHash={navigate}
+        onSelectTarget={selectTarget}
+        hasSectionRoutes={true}
+        openDrawerRef={openActivityRef}
       >
-        <Toast 
-          show={showToast} 
-          onClose={() => setShowToast(false)}
-          className={`custom-toast ${!showToast ? 'hide' : ''}`}
-          autohide
-          delay={toastVariant === 'warning' ? 12000 : 3000}
-        >
-          <Toast.Header>
-            {toastVariant === 'warning' ? (
-              <MdWarning className="me-2" size={20} color="#ff0000" />
-            ) : (
-              <MdCheckCircle
-                className="success-icon me-2"
-                size={20}
-                color="#ff0000"
-              />
-            )}
-            <strong className="me-auto" style={{ 
-              color: '#ff0000',
-              fontSize: '0.95rem',
-              letterSpacing: '0.5px'
-            }}>
-              {toastTitle}
-            </strong>
-          </Toast.Header>
-          <Toast.Body style={{ color: '#ffffff' }}>
-            <div className="d-flex align-items-center">
-              {/* pre-wrap because a warning may name several steps, one per line. */}
-              <span style={{ whiteSpace: 'pre-wrap' }}>{toastMessage}</span>
-            </div>
-          </Toast.Body>
-        </Toast>
-      </ToastContainer>
-
+    <WorkspaceContext.Provider value={ws}>
       {showModal && (<Suspense fallback={null}><AddScopeTargetModal
         show={showModal}
         handleClose={handleClose}
@@ -8078,18 +8854,7 @@ function App() {
         handleSelect={handleSelect}
         handleFormSubmit={handleSubmit}
         errorMessage={errorMessage}
-        showBackButton={true}
-        onBackClick={handleBackToWelcome}
-      /></Suspense>)}
-
-      {showActiveModal && (<Suspense fallback={null}><SelectActiveScopeTargetModal
-        showActiveModal={showActiveModal}
-        handleActiveModalClose={handleActiveModalClose}
         scopeTargets={scopeTargets}
-        activeTarget={activeTarget}
-        handleActiveSelect={handleActiveSelect}
-        handleDelete={handleDelete}
-        onManageAccess={(target) => setAccessModalTarget(target)}
       /></Suspense>)}
 
       {showAccountSecurityModal && (<Suspense fallback={null}><AccountSecurityModal
@@ -8109,29 +8874,24 @@ function App() {
         onUpdated={fetchScopeTargets}
       /></Suspense>)}
 
-      {showGlobalScansModal && (<Suspense fallback={null}><GlobalScansModal
-        show={showGlobalScansModal}
-        handleClose={() => setShowGlobalScansModal(false)}
-        scopeTargets={scopeTargets}
-        isWildfireRunning={isWildfireRunning}
-        wildfireProgress={wildfireProgress}
-        onStartWildfire={startWildfire}
-        onCancelWildfire={cancelWildfire}
-        isSlowburnRunning={isSlowburnRunning}
-        slowburnProgress={slowburnProgress}
-        onStartSlowburn={startSlowburn}
-        onCancelSlowburn={cancelSlowburn}
-        setShowToast={setShowToast}
-        autoScanCurrentStep={autoScanCurrentStep}
-        consolidatedCount={consolidatedCount}
-        mostRecentHttpxScan={mostRecentHttpxScan}
-      /></Suspense>)}
-
       {showSettingsModal && (<Suspense fallback={null}><SettingsModal
         show={showSettingsModal}
         handleClose={handleCloseSettingsModal}
         initialTab={settingsModalInitialTab}
         onApiKeyDeleted={handleApiKeyDeleted}
+        onApiKeySelected={handleApiKeySelected}
+        onOpenImport={() => {
+          handleCloseSettingsModal();
+          handleOpenImportModal();
+        }}
+        onOpenExport={() => {
+          handleCloseSettingsModal();
+          handleOpenExportModal();
+        }}
+        onOpenTools={() => {
+          handleCloseSettingsModal();
+          handleOpenToolsModal();
+        }}
       /></Suspense>)}
 
       {showToolsModal && (<Suspense fallback={null}><ToolsModal
@@ -8145,6 +8905,7 @@ function App() {
         <ExportModal
           show={showExportModal}
           handleClose={handleCloseExportModal}
+          initialSelectedIds={exportInitialSelectedIds}
         />
       </Suspense>
 
@@ -8153,26 +8914,6 @@ function App() {
           show={showImportModal}
           handleClose={handleCloseImportModal}
           onSuccess={handleImportSuccess}
-          showBackButton={scopeTargets.length === 0}
-          onBackClick={handleBackToWelcome}
-        />
-      </Suspense>
-
-      <Suspense fallback={<div />}>
-        <LaunchPadModal
-          show={showLaunchPadModal}
-          handleClose={handleCloseLaunchPadModal}
-        />
-      </Suspense>
-
-      <Suspense fallback={<div />}>
-        <WelcomeModal
-          show={showWelcomeModal}
-          handleClose={handleCloseWelcomeModal}
-          onAddScopeTarget={handleWelcomeAddScopeTarget}
-          onImportData={handleWelcomeImportData}
-          onUploadConfig={handleWelcomeUploadConfig}
-          onUseAPI={handleWelcomeUseAPI}
         />
       </Suspense>
 
@@ -8181,8 +8922,7 @@ function App() {
           show={showConfigUploadModal}
           handleClose={handleCloseConfigUploadModal}
           onSuccess={handleConfigUploadSuccess}
-          showBackButton={scopeTargets.length === 0}
-          onBackClick={handleBackToWelcome}
+          initialFileType={configUploadFileType}
         />
       </Suspense>
 
@@ -8191,76 +8931,55 @@ function App() {
           show={showAPIIntegrationModal}
           handleClose={handleCloseAPIIntegrationModal}
           onSuccess={handleAPIIntegrationSuccess}
-          showBackButton={scopeTargets.length === 0}
-          onBackClick={handleBackToWelcome}
         />
       </Suspense>
 
-      <Modal data-bs-theme="dark" show={showScanHistoryModal} onHide={handleCloseScanHistoryModal} size="xl">
-        <Modal.Header closeButton>
-          <Modal.Title className='text-danger'>Scan History</Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          <Table striped bordered hover>
-            <thead>
-              <tr>
-                <th>Scan ID</th>
-                <th>Execution Time</th>
-                <th>Number of Results</th>
-                <th>Created At</th>
-              </tr>
-            </thead>
-            <tbody>
-              {scanHistory.map((scan) => (
-                <tr key={scan.scan_id}>
-                  <td>{scan.scan_id || "ERROR"}</td>
-                  <td>{getExecutionTime(scan.execution_time) || "---"}</td>
-                  <td>{getResultLength(scan) || "---"}</td>
-                  <td>{Date(scan.created_at) || "ERROR"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        </Modal.Body>
-      </Modal>
+      {showScanHistoryModal && (
+        <Suspense fallback={null}>
+          <AmassHistoryModal
+            show={showScanHistoryModal}
+            handleClose={handleCloseScanHistoryModal}
+            scans={scanHistory}
+            scopeTarget={activeTarget?.scope_target || ''}
+            getResultLength={getResultLength}
+          />
+        </Suspense>
+      )}
 
-      <Modal data-bs-theme="dark" show={showRawResultsModal} onHide={handleCloseRawResultsModal} size="lg">
-        <Modal.Header closeButton>
-          <Modal.Title className='text-danger'>Raw Results</Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          <ListGroup>
-            {rawResults.map((result, index) => (
-              <ListGroup.Item key={index} className="text-white bg-dark">
-                {result}
-              </ListGroup.Item>
-            ))}
-          </ListGroup>
-        </Modal.Body>
-      </Modal>
+      {runHistoryModal && (
+        <RunHistorySheet
+          show
+          onHide={() => setRunHistoryModal(null)}
+          title={runHistoryModal.title}
+          lead={runHistoryModal.lead}
+          runs={runHistoryModal.runs}
+          foundLabel={runHistoryModal.foundLabel}
+          foundValue={runHistoryModal.foundValue}
+          targetsValue={runHistoryModal.targetsValue}
+          tableId={runHistoryModal.tableId}
+          status={runHistoryModal.status}
+          error={runHistoryModal.error}
+          emptyTitle={`No ${runHistoryModal.title.replace(/ history$/, '')} runs yet`}
+          emptyDescription="Start a scan to see run history here."
+        />
+      )}
 
-      {showDNSRecordsModal && (<Suspense fallback={null}><DNSRecordsModal
-        showDNSRecordsModal={showDNSRecordsModal}
-        handleCloseDNSRecordsModal={handleCloseDNSRecordsModal}
-        dnsRecords={dnsRecords}
-      /></Suspense>)}
-
-      {showSubdomainsModal && (<Suspense fallback={null}><SubdomainsModal
-        showSubdomainsModal={showSubdomainsModal}
-        handleCloseSubdomainsModal={handleCloseSubdomainsModal}
+      {amassResultsTab && (<Suspense fallback={null}><AmassResultsSheet
+        show={Boolean(amassResultsTab)}
+        onHide={handleCloseAmassResults}
+        scopeTarget={activeTarget?.scope_target || ''}
+        scan={mostRecentAmassScan}
         subdomains={subdomains}
-      /></Suspense>)}
-
-      {showCloudDomainsModal && (<Suspense fallback={null}><CloudDomainsModal
-        showCloudDomainsModal={showCloudDomainsModal}
-        handleCloseCloudDomainsModal={handleCloseCloudDomainsModal}
+        dnsRecords={dnsRecords}
         cloudDomains={cloudDomains}
+        initialTab={amassResultsTab}
       /></Suspense>)}
 
       {showInfraModal && (<Suspense fallback={null}><InfrastructureMapModal
         showInfraModal={showInfraModal}
         handleCloseInfraModal={handleCloseInfraModal}
         scanId={getLatestScanId(amassScans)}
+        scopeTarget={activeTarget?.scope_target || ''}
       /></Suspense>)}
 
       {showAmassIntelResultsModal && (<Suspense fallback={null}><AmassIntelResultsModal
@@ -8306,47 +9025,6 @@ function App() {
         handleCloseCTLResultsModal={handleCloseCTLResultsModal}
         ctlResults={mostRecentCTLScan}
       /></Suspense>)}
-
-      <Modal data-bs-theme="dark" show={showCTLApiErrorModal} onHide={() => setShowCTLApiErrorModal(false)} centered>
-        <Modal.Header closeButton>
-          <Modal.Title className="d-flex align-items-center gap-2">
-            <i className="bi bi-exclamation-triangle-fill" style={{ color: 'var(--af-warning-icon)' }} aria-hidden="true" />
-            <span>CTL Scan - API Issue</span>
-          </Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          <p>
-            The CTL (Certificate Transparency Log) scan works by making an HTTP request to{' '}
-            <a href="https://crt.sh" target="_blank" rel="noopener noreferrer">crt.sh</a>,
-            a public API that indexes SSL/TLS certificates from Certificate Transparency logs.
-          </p>
-          <p>
-            The scan failed because the crt.sh API returned an error
-            {(() => {
-              const errScan = mostRecentCTLScan?.status === 'error' ? mostRecentCTLScan
-                : mostRecentCTLCompanyScan?.status === 'error' ? mostRecentCTLCompanyScan : null;
-              if (errScan?.stderr) {
-                const match = errScan.stderr.match(/status code[:\s]*(\d+)/i);
-                if (match) return <> (<code>HTTP {match[1]}</code>)</>;
-              }
-              return null;
-            })()}.
-            This typically happens when:
-          </p>
-          <ul>
-            <li><strong>Rate limiting (429)</strong> - Too many requests have been made to crt.sh in a short period.</li>
-            <li><strong>Server overload (503)</strong> - The crt.sh service is temporarily overwhelmed by traffic.</li>
-            <li><strong>Timeout</strong> - The API took too long to respond for a large domain.</li>
-          </ul>
-          <p className="mb-0">
-            This is not a bug in the framework. Simply <strong>wait a few minutes and try the scan again</strong>.
-            The crt.sh API is a free community resource and occasionally struggles under heavy load.
-          </p>
-        </Modal.Body>
-        <Modal.Footer>
-          <Button variant="light" className="af-btn-primary" onClick={() => setShowCTLApiErrorModal(false)}>Got it</Button>
-        </Modal.Footer>
-      </Modal>
 
       {showCTLCompanyResultsModal && (<Suspense fallback={null}><CTLCompanyResultsModal
         showCTLCompanyResultsModal={showCTLCompanyResultsModal}
@@ -8437,7 +9115,7 @@ function App() {
       {showConfigureHttpxModal && (<Suspense fallback={null}><ConfigureHttpxModal
         show={showConfigureHttpxModal}
         handleClose={handleCloseConfigureHttpxModal}
-        httpxConfig={httpxScanConfig}
+        activeTarget={activeTarget}
         onSaveConfig={handleSaveHttpxConfig}
       /></Suspense>)}
 
@@ -8459,3431 +9137,23 @@ function App() {
         subdomainizerResults={mostRecentSubdomainizerScan}
       /></Suspense>)}
 
-      {showScreenshotResultsModal && (<Suspense fallback={null}><ScreenshotResultsModal
-        showScreenshotResultsModal={showScreenshotResultsModal}
-        handleCloseScreenshotResultsModal={handleCloseScreenshotResultsModal}
-        activeTarget={activeTarget}
-        onPopulateBurp={handleOpenToolsModalWithUrls}
-      /></Suspense>)}
-
-      <Fade in={fadeIn}>
-        <ManageScopeTargets
-          handleOpen={handleOpen}
-          handleActiveModalOpen={handleActiveModalOpen}
-          activeTarget={activeTarget}
-          scopeTargets={scopeTargets}
-          getTypeIcon={getTypeIcon}
-          onAutoScan={startAutoScan}
-          isAutoScanning={isAutoScanning}
-          isAutoScanPaused={isAutoScanPaused}
-          isAutoScanPausing={isAutoScanPausing}
-          isAutoScanCancelling={isAutoScanCancelling}
-          setIsAutoScanPausing={setIsAutoScanPausing}
-          setIsAutoScanCancelling={setIsAutoScanCancelling}
-          autoScanCurrentStep={autoScanCurrentStep}
-          mostRecentGauScanStatus={mostRecentGauScanStatus}
-          consolidatedSubdomains={consolidatedSubdomains}
-          mostRecentHttpxScan={mostRecentHttpxScan}
-          onOpenAutoScanHistory={handleOpenAutoScanHistoryModal}
-        />
-      </Fade>
-
-      {activeTarget && (
-        <Fade className="mt-3" in={fadeIn}>
-          <div>
-            {activeTarget.type === 'Company' && (
-              <div className="mb-4">
-                <h3 className="fw-semibold mb-3" style={{ color: 'var(--af-text)', letterSpacing: '-0.02em' }}>Company</h3>
-                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">01</span>ASN (On-Prem) Network Ranges</h4>
-                <HelpMeLearn section="companyNetworkRanges" />
-                <Row className="mb-4 g-3">
-                  {[
-                    {
-                      name: 'Amass Intel',
-                      link: 'https://github.com/OWASP/Amass',
-                      description: 'Intelligence gathering and ASN enumeration for comprehensive network range discovery.',
-                      isActive: true,
-                      status: mostRecentAmassIntelScanStatus,
-                      isScanning: isAmassIntelScanning,
-                      onScan: startAmassIntelScan,
-                      onResults: handleOpenAmassIntelResultsModal,
-                      onHistory: handleOpenAmassIntelHistoryModal,
-                      resultCount: (() => {
-                        // If no scan exists, show 0 immediately
-                        if (!mostRecentAmassIntelScan) return 0;
-                        // If scan exists but state not yet populated, show 0 while fetching
-                        return amassIntelNetworkRanges.length;
-                      })(),
-                      resultLabel: 'Network Ranges',
-                      // The key this step is registered under in the server's Company tool registry.
-                      // The modal asks the server what this tool can be configured with; nothing
-                      // about its options lives in this file.
-                      configTool: { key: 'amass_intel', name: 'Amass Intel' }
-                    },
-                    {
-                      name: 'Metabigor',
-                      link: 'https://github.com/j3ssie/metabigor',
-                      description: 'OSINT tool for network intelligence gathering including ASN and IP range discovery.',
-                      isActive: true,
-                      status: mostRecentMetabigorCompanyScanStatus,
-                      isScanning: isMetabigorCompanyScanning,
-                      onScan: startMetabigorCompanyScan,
-                      onResults: handleOpenMetabigorCompanyResultsModal,
-                      onHistory: handleOpenMetabigorCompanyHistoryModal,
-                      resultCount: (() => {
-                        // If no scan exists, show 0 immediately  
-                        if (!mostRecentMetabigorCompanyScan) return 0;
-                        // If scan exists but state not yet populated, show 0 while fetching
-                        return metabigorNetworkRanges.length;
-                      })(),
-                      resultLabel: 'Network Ranges',
-                      configTool: { key: 'metabigor_company', name: 'Metabigor' }
-                    }
-                  ].map((tool, index) => (
-                    <Col md={6} key={index}>
-                      <Card className={`h-100 text-center af-tool-card ${tool.isScanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '250px' }}>
-                        <Card.Body className="d-flex flex-column">
-                          <Card.Title className="mb-2 fs-6">
-                            <a href={tool.link} className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                              {tool.name}
-                            </a>
-                          </Card.Title>
-                          <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                            {tool.description}
-                          </Card.Text>
-                          <div className="mt-auto">
-                            <div className="af-metric-grid mb-3 card-metric">
-                              <div className="af-metric-cell">
-                                <div className={`af-metric-val ${(tool.resultCount || 0) > 0 ? '' : 'is-zero'}`.trim()}>
-                                  {formatCount(tool.resultCount || 0)}
-                                </div>
-                                <div className="af-metric-label card-metric-label">{tool.resultLabel}</div>
-                              </div>
-                            </div>
-                            <div className="af-card-actions">
-                              <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onHistory}>History</Button>
-                              {tool.configTool && (
-                                <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={() => setCompanyConfigTool(tool.configTool)}>Config</Button>
-                              )}
-                              <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onResults}>Results</Button>
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                className="af-btn-scan"
-                                onClick={tool.onScan}
-                                disabled={!tool.isActive || tool.disabled || tool.isScanning}
-                                title={tool.disabledMessage}
-                              >
-                                <span className="btn-content">
-                                  {tool.isScanning ? <Spinner animation="border" size="sm" /> : 'Scan'}
-                                </span>
-                              </Button>
-                            </div>
-                          </div>
-                        </Card.Body>
-                      </Card>
-                    </Col>
-                  ))}
-                </Row>
-                
-                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">02</span>Discover Live Web Servers (On-Prem)</h4>
-                <HelpMeLearn section="companyLiveWebServers" />
-                <Row className="mb-4">
-                  <Col>
-                    <Card className={`h-100 text-center af-tool-card ${isIPPortScanning || isCompanyMetaDataScanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">Discover Live Web Servers (On-Prem)</Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Process discovered network ranges to identify live IP addresses and perform port scanning to discover active web servers within the organization's infrastructure.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${consolidatedNetworkRangesCount > 0 ? '' : 'is-zero'}`.trim()}>
-                                {formatCount(consolidatedNetworkRangesCount)}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Network Ranges</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className="af-metric-val">
-                                {calculateEstimatedScanTime(consolidatedNetworkRanges)}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Est. Scan Time</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(mostRecentIPPortScan?.live_web_servers_found || 0) > 0 ? '' : 'is-zero'}`.trim()}>
-                                {formatCount(mostRecentIPPortScan?.live_web_servers_found || 0)}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Live Web Servers</div>
-                            </div>
-                          </div>
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleTrimNetworkRanges}>Trim Network Ranges</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleConsolidateNetworkRanges} disabled={isConsolidatingNetworkRanges}>
-                              <span className="btn-content">
-                                {isConsolidatingNetworkRanges ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Consolidate'}
-                              </span>
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={() => setShowIPPortScanConfigModal(true)}>Configure</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleLiveWebServersResults} disabled={!mostRecentIPPortScan || !mostRecentIPPortScan.scan_id}>Results</Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-secondary"
-                              onClick={handlePortScanning}
-                              disabled={isCompanyMetaDataScanning ||
-                                       mostRecentCompanyMetaDataScanStatus === "pending" ||
-                                       mostRecentCompanyMetaDataScanStatus === "running" ||
-                                       !mostRecentIPPortScan?.live_web_servers_found ||
-                                       mostRecentIPPortScan?.live_web_servers_found === 0}
-                            >
-                              <span className="btn-content">
-                                {isCompanyMetaDataScanning || mostRecentCompanyMetaDataScanStatus === "pending" || mostRecentCompanyMetaDataScanStatus === "running" ? (
-                                  <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                                ) : 'Gather Metadata'}
-                              </span>
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-scan" onClick={handleDiscoverLiveIPs} disabled={isIPPortScanning}>
-                              <span className="btn-content">
-                                {isIPPortScanning ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'IP/Port Scan'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">03</span>Root Domain Discovery (No API Key)</h4>
-                <HelpMeLearn section="companyRootDomainDiscovery" />
-                <Row className="row-cols-1 row-cols-md-2 row-cols-lg-3 g-3 mb-4">
-                  {[
-                    { 
-                      name: 'Google Dorking', 
-                      link: 'https://www.google.com',
-                      description: 'Advanced Google search techniques to discover company domains, subdomains, and exposed information using search operators.',
-                      isActive: true,
-                      status: mostRecentGoogleDorkingScanStatus,
-                      isScanning: isGoogleDorkingScanning,
-                      onManual: startGoogleDorkingManualScan,
-                      onResults: handleOpenGoogleDorkingResultsModal,
-                      onHistory: handleOpenGoogleDorkingHistoryModal,
-                      resultCount: googleDorkingDomains.length,
-                      isGoogleDorking: true
-                    },
-                    { 
-                      name: 'CRT', 
-                      link: 'https://crt.sh',
-                      description: 'Certificate Transparency logs analysis for company domain discovery.',
-                      isActive: true,
-                      status: mostRecentCTLCompanyScanStatus,
-                      isScanning: isCTLCompanyScanning,
-                      onScan: startCTLCompanyScan,
-                      onResults: handleOpenCTLCompanyResultsModal,
-                      onHistory: handleOpenCTLCompanyHistoryModal,
-                      resultCount: mostRecentCTLCompanyScan && mostRecentCTLCompanyScan.result ? 
-                        mostRecentCTLCompanyScan.result.split('\n').filter(line => line.trim()).length : 0,
-                      apiError: mostRecentCTLCompanyScanStatus === 'error',
-                      onApiError: () => setShowCTLApiErrorModal(true)
-                    },
-                    { 
-                      name: 'Reverse Whois', 
-                      link: 'https://www.whoxy.com/reverse-whois/',
-                      description: 'Reverse WHOIS lookup using Whoxy to find other domains registered by the same entity or contact information.',
-                      isActive: true,
-                      status: null,
-                      isScanning: false,
-                      onManual: startReverseWhoisManualScan,
-                      onResults: handleOpenReverseWhoisResultsModal,
-                      resultCount: reverseWhoisDomains.length,
-                      isReverseWhois: true
-                    }
-                  ].map((tool, index) => (
-                    <Col key={index}>
-                      <Card className={`h-100 text-center af-tool-card ${tool.isScanning || tool.status === 'pending' ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '250px' }}>
-                        <Card.Body className="d-flex flex-column">
-                          <Card.Title className="mb-2 fs-6 d-flex align-items-center justify-content-center gap-2">
-                            <a href={tool.link} className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                              {tool.name}
-                            </a>
-                            {tool.apiError && (
-                              <i
-                                className="bi bi-exclamation-triangle-fill"
-                                style={{ color: 'var(--af-warning-icon)', cursor: 'pointer', fontSize: '1rem' }}
-                                title="API error - click for details"
-                                onClick={(e) => { e.stopPropagation(); tool.onApiError(); }}
-                              />
-                            )}
-                          </Card.Title>
-                          <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                            {tool.description}
-                          </Card.Text>
-                          <div className="mt-auto">
-                            <div className="af-metric-grid mb-3 card-metric">
-                              <div className="af-metric-cell">
-                                <div className={`af-metric-val ${(tool.resultCount || 0) > 0 ? '' : 'is-zero'}`.trim()}>
-                                  {formatCount(tool.resultCount || 0)}
-                                </div>
-                                <div className="af-metric-label card-metric-label">Domains</div>
-                              </div>
-                            </div>
-                            {tool.isGoogleDorking || tool.isReverseWhois ? (
-                              <div className="af-card-actions">
-                                <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onResults}>Results</Button>
-                                <Button variant="secondary" size="sm" className="af-btn-scan" onClick={tool.onManual}>Manual</Button>
-                              </div>
-                            ) : (
-                              <div className="af-card-actions">
-                                <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onHistory}>History</Button>
-                                <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onResults}>Results</Button>
-                                <Button
-                                  variant="secondary"
-                                  size="sm"
-                                  className="af-btn-scan"
-                                  onClick={tool.onScan}
-                                  disabled={tool.isScanning || tool.status === "pending"}
-                                >
-                                  <span className="btn-content">
-                                    {tool.isScanning || tool.status === "pending" ? (
-                                      <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                                    ) : 'Scan'}
-                                  </span>
-                                </Button>
-                              </div>
-                            )}
-                          </div>
-                        </Card.Body>
-                      </Card>
-                    </Col>
-                  ))}
-                </Row>
-
-                <div className="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-                  <h4 className="af-section-heading fs-5 mb-0"><span className="af-section-index">04</span>Root Domain Discovery (API Key)</h4>
-                  <Button
-                    variant="secondary"
-                    className="af-btn-secondary"
-                    size="sm"
-                    onClick={() => setShowAPIKeysConfigModal(true)}
-                  >
-                    Configure API Keys
-                  </Button>
-                </div>
-                <HelpMeLearn section="companyRootDomainDiscoveryAPI" />
-                <Row className="row-cols-1 row-cols-md-2 row-cols-xl-4 g-3 mb-4">
-                  {[
-                    { 
-                      name: 'SecurityTrails', 
-                      link: 'https://securitytrails.com',
-                      description: 'SecurityTrails is a comprehensive DNS, domain, and IP data provider that helps security teams discover and monitor their digital assets.',
-                      isActive: true,
-                      status: mostRecentSecurityTrailsCompanyScanStatus,
-                      isScanning: isSecurityTrailsCompanyScanning,
-                      onScan: startSecurityTrailsCompanyScan,
-                      onResults: handleOpenSecurityTrailsCompanyResultsModal,
-                      onHistory: handleOpenSecurityTrailsCompanyHistoryModal,
-                      resultCount: mostRecentSecurityTrailsCompanyScan && mostRecentSecurityTrailsCompanyScan.result ? 
-                        (() => {
-                          try {
-                            const parsed = JSON.parse(mostRecentSecurityTrailsCompanyScan.result);
-                            return parsed && parsed.domains ? parsed.domains.length : 0;
-                          } catch (e) {
-                            return 0;
-                          }
-                        })() : 0,
-                      disabled: !hasSecurityTrailsApiKey,
-                      disabledMessage: !hasSecurityTrailsApiKey ? 'SecurityTrails API key not configured' : null
-                    },
-                    { 
-                      name: 'GitHub Recon Tools', 
-                      link: 'https://github.com/gwen001/github-search',
-                      description: 'Looks for organization mentions and domain patterns in public GitHub repos to discover config files, email addresses, or links to other root domains.',
-                      isActive: true,
-                      status: mostRecentGitHubReconScanStatus,
-                      isScanning: isGitHubReconScanning,
-                      onScan: startGitHubReconScan,
-                      onResults: handleOpenGitHubReconResultsModal,
-                      onHistory: handleOpenGitHubReconHistoryModal,
-                      resultCount: mostRecentGitHubReconScan && mostRecentGitHubReconScan.result ? 
-                        (() => {
-                          try {
-                            // Handle null, undefined, or empty string cases
-                            if (!mostRecentGitHubReconScan.result || mostRecentGitHubReconScan.result === '' || 
-                                mostRecentGitHubReconScan.result === 'undefined' || mostRecentGitHubReconScan.result === 'null') {
-                              return 0;
-                            }
-                            
-                            const parsed = JSON.parse(mostRecentGitHubReconScan.result);
-                            
-                            // Handle different possible result structures
-                            if (Array.isArray(parsed)) {
-                              return parsed.length;
-                            } else if (parsed.domains && Array.isArray(parsed.domains)) {
-                              return parsed.domains.length;
-                            }
-                            
-                            return 0;
-                          } catch (e) {
-                            return 0;
-                          }
-                        })() : 0,
-                      disabled: !hasGitHubApiKey,
-                      disabledMessage: !hasGitHubApiKey ? 'GitHub API key not configured' : null
-                    },
-                    { 
-                      name: 'Shodan CLI / API', 
-                      link: 'https://shodan.io',
-                      description: 'Search engine for internet-connected devices and services.',
-                      isActive: true,
-                      status: mostRecentShodanCompanyScanStatus,
-                      isScanning: isShodanCompanyScanning,
-                      onScan: startShodanCompanyScan,
-                      onResults: handleOpenShodanCompanyResultsModal,
-                      onHistory: handleOpenShodanCompanyHistoryModal,
-                      resultCount: mostRecentShodanCompanyScan && mostRecentShodanCompanyScan.result ? 
-                        (() => {
-                          try {
-                            const parsed = JSON.parse(mostRecentShodanCompanyScan.result);
-                            return parsed && parsed.domains ? parsed.domains.length : 0;
-                          } catch (e) {
-                            return 0;
-                          }
-                        })() : 0,
-                      disabled: !hasShodanApiKey,
-                      disabledMessage: !hasShodanApiKey ? 'Shodan API key not configured' : null
-                    },
-                    { 
-                      name: 'Censys', 
-                      link: 'https://censys.io',
-                      description: 'Censys helps security teams discover, monitor, and analyze assets to prevent exposure and reduce risk.',
-                      isActive: true,
-                      status: mostRecentCensysCompanyScanStatus,
-                      isScanning: isCensysCompanyScanning,
-                      onScan: startCensysCompanyScan,
-                      onResults: handleOpenCensysCompanyResultsModal,
-                      onHistory: handleOpenCensysCompanyHistoryModal,
-                      resultCount: mostRecentCensysCompanyScan && mostRecentCensysCompanyScan.result ? 
-                        (() => {
-                          try {
-                            const parsed = JSON.parse(mostRecentCensysCompanyScan.result);
-                            return parsed && parsed.domains ? parsed.domains.length : 0;
-                          } catch (e) {
-                            return 0;
-                          }
-                        })() : 0,
-                      disabled: !hasCensysApiKey,
-                      disabledMessage: !hasCensysApiKey ? 'Censys API key not configured' : null
-                    },
-                  ].map((tool, index) => (
-                    <Col key={index}>
-                      <Card className={`h-100 text-center position-relative af-tool-card ${tool.isScanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '250px' }}>
-                        {(tool.name === 'Shodan CLI / API' || tool.name === 'Censys') && (
-                          <div className="position-absolute" style={{ top: '12px', right: '12px', zIndex: 1 }}>
-                            <i className="bi bi-currency-dollar" style={{ fontSize: '1.05rem', color: 'var(--af-warning-icon)' }} title="Requires paid API key" />
-                          </div>
-                        )}
-                        <Card.Body className="d-flex flex-column">
-                          <Card.Title className="mb-2 fs-6">
-                            <a href={tool.link} className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                              {tool.name}
-                            </a>
-                          </Card.Title>
-                          <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                            {tool.description}
-                          </Card.Text>
-                          <div className="mt-auto">
-                            <div className="af-metric-grid mb-3 card-metric">
-                              <div className="af-metric-cell">
-                                <div className={`af-metric-val ${(tool.resultCount || 0) > 0 ? '' : 'is-zero'}`.trim()}>
-                                  {formatCount(tool.resultCount || 0)}
-                                </div>
-                                <div className="af-metric-label card-metric-label">Domains</div>
-                              </div>
-                            </div>
-                            <div className="af-card-actions">
-                              <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onHistory}>History</Button>
-                              <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onResults}>Results</Button>
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                className="af-btn-scan"
-                                onClick={tool.onScan}
-                                disabled={!tool.isActive || tool.disabled || tool.isScanning}
-                                title={tool.disabledMessage}
-                              >
-                                <span className="btn-content">
-                                  {tool.isScanning ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Scan'}
-                                </span>
-                              </Button>
-                            </div>
-                          </div>
-                        </Card.Body>
-                      </Card>
-                    </Col>
-                  ))}
-                </Row>
-                
-                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">05</span>Consolidate Root Domains</h4>
-                <HelpMeLearn section="companyConsolidateRootDomains" />
-                <Row className="mb-4">
-                  <Col>
-                    <Card className={`h-100 text-center af-tool-card ${isConsolidatingCompanyDomains || isInvestigateScanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">Consolidate Root Domains</Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Each tool has discovered root domains for the company. Consolidate them into a single list of unique domains and then add them as Wildcard targets for subdomain enumeration.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          {(() => {
-                            const createdWildcards = scopeTargets.filter(target => {
-                              if (target.type !== 'Wildcard' || !target.scope_target) return false;
-                              const baseDomain = target.scope_target.startsWith('*.')
-                                ? target.scope_target.substring(2)
-                                : target.scope_target;
-                              return consolidatedCompanyDomains.some(item => {
-                                const domain = typeof item === 'string' ? item : item.domain;
-                                return domain && domain.toLowerCase() === baseDomain.toLowerCase();
-                              });
-                            }).length;
-                            return (
-                              <div className="af-metric-grid mb-3 card-metric">
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${consolidatedCompanyDomainsCount > 0 ? '' : 'is-zero'}`.trim()}>
-                                    {formatCount(consolidatedCompanyDomainsCount)}
-                                  </div>
-                                  <div className="af-metric-label card-metric-label">Unique Root Domains</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${createdWildcards > 0 ? '' : 'is-zero'}`.trim()}>
-                                    {formatCount(createdWildcards)}
-                                  </div>
-                                  <div className="af-metric-label card-metric-label">Wildcard Targets Created</div>
-                                </div>
-                              </div>
-                            );
-                          })()}
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenTrimRootDomainsModal}>Trim Root Domains</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleInvestigateRootDomains} disabled={consolidatedCompanyDomainsCount === 0 || isInvestigateScanning}>
-                              <span className="btn-content">
-                                {isInvestigateScanning ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Investigate'}
-                              </span>
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleValidateRootDomains} disabled={true}>Validate</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenAddWildcardTargetsModal} disabled={consolidatedCompanyDomainsCount === 0}>Add Wildcard Target</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-scan" onClick={handleConsolidateCompanyDomains} disabled={isConsolidatingCompanyDomains}>
-                              <span className="btn-content">
-                                {isConsolidatingCompanyDomains ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Consolidate'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-                
-                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">06</span>Cloud Asset Enumeration (DNS)</h4>
-                <HelpMeLearn section="companySubdomainEnumeration" />
-                <Row className="row-cols-1 row-cols-md-2 g-3 mb-4">
-                  <Col>
-                    <Card className={`h-100 text-center af-tool-card ${isAmassEnumCompanyScanning || mostRecentAmassEnumCompanyScanStatus === "pending" || mostRecentAmassEnumCompanyScanStatus === "running" ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '280px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">
-                          <a href="https://github.com/OWASP/Amass" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                            Amass Enum
-                          </a>
-                        </Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Advanced DNS enumeration and cloud asset discovery using multiple techniques including DNS brute-forcing, reverse DNS, and certificate transparency.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${amassEnumScannedDomainsCount > 0 ? '' : 'is-zero'}`.trim()}>
-                                {formatCount(amassEnumScannedDomainsCount)}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Company Domains Scanned</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(amassEnumCompanyCloudDomains?.length || 0) > 0 ? '' : 'is-zero'}`.trim()}>
-                                {formatCount(amassEnumCompanyCloudDomains?.length || 0)}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Cloud Assets Discovered</div>
-                            </div>
-                          </div>
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenAmassEnumCompanyHistoryModal}>History</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenAmassEnumConfigModal}>Config</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenAmassEnumCompanyResultsModal}>Results</Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-scan"
-                              onClick={startAmassEnumCompanyScan}
-                              disabled={isAmassEnumCompanyScanning || mostRecentAmassEnumCompanyScanStatus === "pending" || mostRecentAmassEnumCompanyScanStatus === "running"}
-                            >
-                              <span className="btn-content">
-                                {isAmassEnumCompanyScanning || mostRecentAmassEnumCompanyScanStatus === "pending" || mostRecentAmassEnumCompanyScanStatus === "running" ? (
-                                  <Spinner animation="border" size="sm" />
-                                ) : 'Scan'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                  <Col>
-                    <Card className={`h-100 text-center af-tool-card ${isDNSxCompanyScanning || mostRecentDNSxCompanyScanStatus === "pending" || mostRecentDNSxCompanyScanStatus === "running" ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '280px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">
-                          <a href="https://github.com/projectdiscovery/dnsx" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                            DNSx
-                          </a>
-                        </Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Fast and multi-purpose DNS toolkit for running multiple DNS queries and comprehensive DNS record discovery through advanced resolution techniques.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${dnsxScannedDomainsCount > 0 ? '' : 'is-zero'}`.trim()}>
-                                {formatCount(dnsxScannedDomainsCount)}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Company Domains Scanned</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(dnsxCompanyDnsRecords?.length || 0) > 0 ? '' : 'is-zero'}`.trim()}>
-                                {formatCount(dnsxCompanyDnsRecords?.length || 0)}
-                              </div>
-                              <div className="af-metric-label card-metric-label">DNS Records Discovered</div>
-                            </div>
-                          </div>
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenDNSxCompanyHistoryModal}>History</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenDNSxConfigModal}>Config</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenDNSxCompanyResultsModal}>Results</Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-scan"
-                              onClick={startDNSxCompanyScan}
-                              disabled={isDNSxCompanyScanning || mostRecentDNSxCompanyScanStatus === "pending" || mostRecentDNSxCompanyScanStatus === "running"}
-                            >
-                              <span className="btn-content">
-                                {isDNSxCompanyScanning || mostRecentDNSxCompanyScanStatus === "pending" || mostRecentDNSxCompanyScanStatus === "running" ? (
-                                  <Spinner animation="border" size="sm" />
-                                ) : 'Scan'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-
-                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">07</span>Cloud Asset Enumeration (Brute-Force & Crawl)</h4>
-                <HelpMeLearn section="companyBruteForceCrawl" />
-                <Row className="row-cols-1 row-cols-md-2 g-3 mb-4">
-                  <Col>
-                    <Card className={`h-100 text-center af-tool-card ${isCloudEnumScanning || mostRecentCloudEnumScanStatus === "pending" || mostRecentCloudEnumScanStatus === "running" ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '280px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">
-                          <a href="https://github.com/initstring/cloud_enum" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                            Cloud Enum
-                          </a>
-                        </Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Multi-cloud OSINT tool for enumerating public resources in AWS, Azure, and Google Cloud through brute-force techniques.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          {(() => {
-                            let cloudCount = 0;
-                            if (mostRecentCloudEnumScan?.result) {
-                              try {
-                                const cloudAssets = JSON.parse(mostRecentCloudEnumScan.result);
-                                if (Array.isArray(cloudAssets)) {
-                                  cloudCount = cloudAssets.filter(asset => asset.platform && asset.target).length;
-                                }
-                              } catch {
-                                cloudCount = 0;
-                              }
-                            }
-                            return (
-                              <div className="af-metric-grid mb-3 card-metric">
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${cloudCount > 0 ? '' : 'is-zero'}`.trim()}>
-                                    {formatCount(cloudCount)}
-                                  </div>
-                                  <div className="af-metric-label card-metric-label">Cloud Assets Discovered</div>
-                                </div>
-                              </div>
-                            );
-                          })()}
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenCloudEnumHistoryModal}>History</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenCloudEnumConfigModal}>Config</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenCloudEnumResultsModal}>Results</Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-scan"
-                              onClick={startCloudEnumScan}
-                              disabled={isCloudEnumScanning || mostRecentCloudEnumScanStatus === "pending" || mostRecentCloudEnumScanStatus === "running"}
-                            >
-                              {isCloudEnumScanning || mostRecentCloudEnumScanStatus === "pending" || mostRecentCloudEnumScanStatus === "running" ? (
-                                <Spinner animation="border" size="sm" />
-                              ) : 'Scan'}
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                  <Col>
-                    <Card className={`h-100 text-center af-tool-card ${isKatanaCompanyScanning || mostRecentKatanaCompanyScanStatus === "pending" || mostRecentKatanaCompanyScanStatus === "running" ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '280px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">
-                          <a href="https://github.com/projectdiscovery/katana" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                            Katana
-                          </a>
-                        </Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Next-generation crawling and spidering framework designed for comprehensive web asset discovery and enumeration through intelligent crawling techniques.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(katanaCompanyCloudAssets?.length || 0) > 0 ? '' : 'is-zero'}`.trim()}>
-                                {formatCount(katanaCompanyCloudAssets ? katanaCompanyCloudAssets.length : 0)}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Cloud Assets Discovered</div>
-                            </div>
-                          </div>
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenKatanaCompanyHistoryModal}>History</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenKatanaCompanyConfigModal}>Config</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenKatanaCompanyResultsModal}>Results</Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-scan"
-                              onClick={startKatanaCompanyScan}
-                              disabled={isKatanaCompanyScanning || mostRecentKatanaCompanyScanStatus === "pending" || mostRecentKatanaCompanyScanStatus === "running"}
-                            >
-                              {isKatanaCompanyScanning || mostRecentKatanaCompanyScanStatus === "pending" || mostRecentKatanaCompanyScanStatus === "running" ? (
-                                <Spinner animation="border" size="sm" />
-                              ) : 'Scan'}
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-
-                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">08</span>{activeTarget.scope_target}'s Full Attack Surface</h4>
-                <HelpMeLearn section="companyDecisionPoint" />
-                <Row className="mb-4">
-                  <Col>
-                    <Card className={`h-100 text-center af-tool-card ${isConsolidatingAttackSurface || isInvestigatingFQDNs ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">{activeTarget.scope_target}'s Full Attack Surface</Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Comprehensive attack surface management and analysis for your company's digital footprint across all discovered assets, domains, and cloud resources.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${attackSurfaceASNsCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(attackSurfaceASNsCount)}</div>
-                              <div className="af-metric-label card-metric-label">ASNs</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${attackSurfaceNetworkRangesCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(attackSurfaceNetworkRangesCount)}</div>
-                              <div className="af-metric-label card-metric-label">Network Ranges</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${attackSurfaceIPAddressesCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(attackSurfaceIPAddressesCount)}</div>
-                              <div className="af-metric-label card-metric-label">IP Addresses</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${attackSurfaceFQDNsCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(attackSurfaceFQDNsCount)}</div>
-                              <div className="af-metric-label card-metric-label">Domain Names</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${attackSurfaceCloudAssetsCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(attackSurfaceCloudAssetsCount)}</div>
-                              <div className="af-metric-label card-metric-label">Cloud Domains</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${attackSurfaceLiveWebServersCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(attackSurfaceLiveWebServersCount)}</div>
-                              <div className="af-metric-label card-metric-label">Live Web Servers</div>
-                            </div>
-                          </div>
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenManageAttackSurfaceModal}>Manage</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenExploreAttackSurfaceModal}>Explore</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenAttackSurfaceVisualizationModal}>Visualize</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleInvestigateFQDNs} disabled={isInvestigatingFQDNs}>
-                              {isInvestigatingFQDNs ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Investigate'}
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-scan" onClick={handleConsolidateAttackSurface} disabled={isConsolidatingAttackSurface}>
-                              {isConsolidatingAttackSurface ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Consolidate'}
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-
-                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">09</span>Nuclei Scanning</h4>
-                <HelpMeLearn section="companyNucleiScanning" />
-                <Row className="mb-4">
-                  <Col>
-                    <Card className={`h-100 text-center af-tool-card ${isNucleiScanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">
-                          <a href="https://github.com/projectdiscovery/nuclei" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                            Nuclei Scanning
-                          </a>
-                        </Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Comprehensive vulnerability scanning across your entire company attack surface using Nuclei templates to identify security issues and potential bug bounty targets.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          {(() => {
-                            const selTargets = getNucleiSelectedTargetsCount();
-                            const selTemplates = getNucleiSelectedTemplatesCount();
-                            const totalFindings = getNucleiTotalFindings();
-                            const impactful = getNucleiImpactfulFindings();
-                            return (
-                              <div className="af-metric-grid mb-3 card-metric">
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${selTargets > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(selTargets)}</div>
-                                  <div className="af-metric-label card-metric-label">Selected Targets</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${selTemplates > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(selTemplates)}</div>
-                                  <div className="af-metric-label card-metric-label">Selected Templates</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className="af-metric-val">{getNucleiEstimatedScanTime()}</div>
-                                  <div className="af-metric-label card-metric-label">Estimated Scan Time</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${totalFindings > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(totalFindings)}</div>
-                                  <div className="af-metric-label card-metric-label">Total Findings</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${impactful > 0 ? 'is-critical' : 'is-zero'}`.trim()}>{formatCount(impactful)}</div>
-                                  <div className="af-metric-label card-metric-label">Impactful Findings</div>
-                                </div>
-                              </div>
-                            );
-                          })()}
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenNucleiHistoryModal}>History</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={() => setCompanyConfigTool({ key: 'nuclei', name: 'Nuclei' })}>Settings</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenNucleiConfigModal}>Configure</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenNucleiResultsModal}>Results</Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-scan"
-                              disabled={isNucleiScanDisabled() || isNucleiScanning}
-                              onClick={startNucleiScan}
-                            >
-                              {isNucleiScanning ? <Spinner animation="border" size="sm" /> : 'Scan'}
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-              </div>
-            )}
-            {activeTarget.type === 'Wildcard' && (
-              <div className="mb-4">
-                <h3 className="fw-semibold mb-3" style={{ color: 'var(--af-text)', letterSpacing: '-0.02em' }}>Wildcard</h3>
-                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">01</span>Active Enumeration</h4>
-                <HelpMeLearn section="amass" />
-                <Row className="mb-4">
-                  <Col>
-                    <Card className={`af-tool-card ${amassScanRunning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '250px' }}>
-                      <Card.Body className="d-flex flex-column justify-content-between">
-                        <div>
-                          <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
-                            <div className="flex-grow-1 text-center">
-                              <Card.Title className="fs-4 mb-1">
-                                <a href="https://github.com/OWASP/Amass" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                                  Amass Enum
-                                </a>
-                              </Card.Title>
-                              <Card.Text className="small mb-2" style={{ color: 'var(--af-text-secondary)' }}>
-                                A powerful subdomain enumeration and OSINT tool for in-depth reconnaissance.
-                              </Card.Text>
-                              <div className="d-inline-flex align-items-center gap-2">
-                                <StatusPill
-                                  status={amassScanRunning ? 'running' : 'idle'}
-                                  label={amassScanRunning ? (amassElapsed ? `Scan Running (${amassElapsed})` : 'Scan Running') : 'No Scan Running'}
-                                />
-                                {amassScanRunning && <Spinner animation="border" size="sm" />}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="af-metric-grid mt-3 mb-3 card-metric">
-                            {(() => {
-                              const totalRes = getResultLength(scanHistory[scanHistory.length - 1]) || 0;
-                              return (
-                                <>
-                                  <div className="af-metric-cell">
-                                    <div className={`af-metric-val ${totalRes > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(totalRes)}</div>
-                                    <div className="af-metric-label card-metric-label">Total Results</div>
-                                  </div>
-                                  <div className="af-metric-cell">
-                                    <div className={`af-metric-val ${cloudDomains.length > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(cloudDomains.length || 0)}</div>
-                                    <div className="af-metric-label card-metric-label">Cloud Domains</div>
-                                  </div>
-                                  <div className="af-metric-cell">
-                                    <div className={`af-metric-val ${subdomains.length > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(subdomains.length || 0)}</div>
-                                    <div className="af-metric-label card-metric-label">Subdomains</div>
-                                  </div>
-                                  <div className="af-metric-cell">
-                                    <div className={`af-metric-val ${dnsRecords.length > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(dnsRecords.length || 0)}</div>
-                                    <div className="af-metric-label card-metric-label">DNS Records</div>
-                                  </div>
-                                </>
-                              );
-                            })()}
-                          </div>
-                        </div>
-                        <div className="af-card-actions mt-2">
-                          <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenScanHistoryModal}>History</Button>
-                          <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={() => setWildcardConfigTool({ key: 'amass', name: 'Amass' })}>Configure</Button>
-                          <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenRawResultsModal}>Raw Results</Button>
-                          <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenInfraModal}>Infrastructure</Button>
-                          <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenDNSRecordsModal}>DNS Records</Button>
-                          <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenSubdomainsModal}>Subdomains</Button>
-                          <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenCloudDomainsModal}>Cloud Domains</Button>
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            className="af-btn-scan"
-                            onClick={startAmassScan}
-                            disabled={isScanning || mostRecentAmassScanStatus === "pending"}
-                          >
-                            <span className="btn-content">
-                              {isScanning || mostRecentAmassScanStatus === "pending" ? (
-                                <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                              ) : 'Scan'}
-                            </span>
-                          </Button>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">02</span>Subdomain Scraping</h4>
-                <HelpMeLearn section="subdomainScraping" />
-                <Row className="row-cols-2 row-cols-md-3 row-cols-xl-5 g-3 mb-4">
-                  {[
-                    { name: 'Passive OSINT',
-                      link: 'https://sidxparab.gitbook.io/subdomain-enumeration-guide/passive-enumeration/passive-sources',
-                      isActive: true,
-                      // The key this step is registered under in the server's Wildcard tool registry.
-                      // The modal asks the server what that tool can be configured with; nothing about
-                      // its options is decided here.
-                      configTool: 'sublist3r',
-                      status: mostRecentSublist3rScanStatus,
-                      isScanning: isSublist3rScanning,
-                      onScan: startSublist3rScan,
-                      onResults: handleOpenSublist3rResultsModal,
-                      resultCount: mostRecentSublist3rScan && mostRecentSublist3rScan.result ? 
-                        mostRecentSublist3rScan.result.split('\n').filter(line => line.trim()).length : 0
-                    },
-                    { name: 'Assetfinder',
-                      link: 'https://github.com/tomnomnom/assetfinder',
-                      isActive: true,
-                      configTool: 'assetfinder',
-                      status: mostRecentAssetfinderScanStatus,
-                      isScanning: isAssetfinderScanning,
-                      onScan: startAssetfinderScan,
-                      onResults: handleOpenAssetfinderResultsModal,
-                      resultCount: mostRecentAssetfinderScan && mostRecentAssetfinderScan.result ? 
-                        mostRecentAssetfinderScan.result.split('\n').filter(line => line.trim()).length : 0
-                    },
-                    { 
-                      name: 'GAU',
-                      link: 'https://github.com/lc/gau',
-                      isActive: true,
-                      configTool: 'gau',
-                      status: mostRecentGauScanStatus,
-                      isScanning: isGauScanning,
-                      onScan: startGauScan,
-                      onResults: handleOpenGauResultsModal,
-                      resultCount: mostRecentGauScan && mostRecentGauScan.result ? 
-                        (() => {
-                          try {
-                            const results = mostRecentGauScan.result.split('\n')
-                              .filter(line => line.trim())
-                              .map(line => JSON.parse(line));
-                            const subdomainSet = new Set();
-                            results.forEach(result => {
-                              try {
-                                const url = new URL(result.url);
-                                subdomainSet.add(url.hostname);
-                              } catch (e) {}
-                            });
-                            return subdomainSet.size;
-                          } catch (e) {
-                            return 0;
-                          }
-                        })() : 0
-                    },
-                    { 
-                      name: 'CTL',
-                      link: 'https://github.com/hannob/tlshelpers',
-                      isActive: true,
-                      configTool: 'ctl',
-                      status: mostRecentCTLScanStatus,
-                      isScanning: isCTLScanning,
-                      onScan: startCTLScan,
-                      onResults: handleOpenCTLResultsModal,
-                      resultCount: mostRecentCTLScan && mostRecentCTLScan.result ? 
-                        mostRecentCTLScan.result.split('\n').filter(line => line.trim()).length : 0,
-                      apiError: mostRecentCTLScanStatus === 'error',
-                      onApiError: () => setShowCTLApiErrorModal(true)
-                    },
-                    { name: 'Subfinder',
-                      link: 'https://github.com/projectdiscovery/subfinder',
-                      isActive: true,
-                      configTool: 'subfinder',
-                      status: mostRecentSubfinderScanStatus,
-                      isScanning: isSubfinderScanning,
-                      onScan: startSubfinderScan,
-                      onResults: handleOpenSubfinderResultsModal,
-                      resultCount: mostRecentSubfinderScan && mostRecentSubfinderScan.result ? 
-                        mostRecentSubfinderScan.result.split('\n').filter(line => line.trim()).length : 0
-                    }
-                  ].map((tool, index) => (
-                    <Col key={index}>
-                      <Card className={`h-100 text-center af-tool-card ${tool.isScanning || tool.status === 'pending' ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '250px' }}>
-                        <Card.Body className="d-flex flex-column">
-                          <Card.Title className="mb-2 fs-6 d-flex align-items-center justify-content-center gap-2">
-                            <a href={tool.link} className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                              {tool.name}
-                            </a>
-                            {tool.apiError && (
-                              <i
-                                className="bi bi-exclamation-triangle-fill"
-                                style={{ color: 'var(--af-warning-icon)', cursor: 'pointer', fontSize: '1rem' }}
-                                title="API error - click for details"
-                                onClick={(e) => { e.stopPropagation(); tool.onApiError(); }}
-                              />
-                            )}
-                          </Card.Title>
-                          <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                            {tool.name === 'GAU' ? 'Get All URLs - Fetch known URLs from AlienVault\'s Open Threat Exchange, the Wayback Machine, and Common Crawl.' : tool.name === 'Passive OSINT' ? 'Unions subdomains from multiple free, key-less passive OSINT sources.' : 'A subdomain enumeration tool that uses OSINT techniques.'}
-                          </Card.Text>
-                          <div className="mt-auto">
-                            <div className="af-metric-grid mb-3 card-metric">
-                              <div className="af-metric-cell">
-                                <div className={`af-metric-val ${(tool.resultCount || 0) > 0 ? '' : 'is-zero'}`.trim()}>
-                                  {formatCount(tool.resultCount || 0)}
-                                </div>
-                                <div className="af-metric-label card-metric-label">Subdomains</div>
-                              </div>
-                            </div>
-                            {/* Equal-third icon buttons: Config -> Results -> Scan (anchored far right). */}
-                            <div className="af-card-actions btn-scrape-row">
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                className="btn-scrape af-btn-secondary"
-                                onClick={() => setWildcardConfigTool({ key: tool.configTool, name: tool.name })}
-                                disabled={!tool.isActive || !tool.configTool}
-                                title="Config"
-                                aria-label="Config"
-                              >
-                                <i className="bi bi-gear-fill" aria-hidden="true" />
-                              </Button>
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                className="btn-scrape af-btn-secondary"
-                                onClick={tool.onResults}
-                                disabled={!tool.isActive}
-                                title="Results"
-                                aria-label="Results"
-                              >
-                                <i className="bi bi-list-ul" aria-hidden="true" />
-                              </Button>
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                className="btn-scrape af-btn-scan"
-                                onClick={tool.onScan}
-                                disabled={!tool.isActive || tool.isScanning || tool.status === "pending"}
-                                title="Scan"
-                                aria-label="Scan"
-                              >
-                                <span className="btn-content">
-                                  {tool.isScanning || tool.status === "pending"
-                                    ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                                    : <i className="bi bi-play-fill" aria-hidden="true" />}
-                                </span>
-                              </Button>
-                            </div>
-                          </div>
-                        </Card.Body>
-                      </Card>
-                    </Col>
-                  ))}
-                </Row>
-                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">03</span>Consolidate Subdomains &amp; Discover Live Web Servers - Round 1</h4>
-                <HelpMeLearn section="consolidationRound1" />
-                <Row className="mb-4">
-                  <Col>
-                    <Card className={`h-100 text-center af-tool-card ${isConsolidating || isHttpxScanning || mostRecentHttpxScanStatus === 'pending' ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">Consolidate Subdomains &amp; Discover Live Web Servers</Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Each tool has discovered a list of subdomains. Review the results, consolidate them into a single list, and discover live web servers.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          {(() => {
-                            const liveCount = getHttpxResultsCount(mostRecentHttpxScan);
-                            return (
-                              <div className="af-metric-grid mb-3 card-metric">
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${consolidatedCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(consolidatedCount)}</div>
-                                  <div className="af-metric-label card-metric-label">Unique Subdomains</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${liveCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(liveCount)}</div>
-                                  <div className="af-metric-label card-metric-label">Live Web Servers</div>
-                                </div>
-                              </div>
-                            );
-                          })()}
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleConsolidate} disabled={isConsolidating}>
-                              <span className="btn-content">
-                                {isConsolidating ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Consolidate'}
-                              </span>
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenUniqueSubdomainsModal} disabled={consolidatedSubdomains.length === 0}>
-                              Unique Subdomains
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenConfigureHttpxModal}>
-                              Configure HTTPX
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenHttpxResultsModal}>
-                              Live Web Servers
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-scan"
-                              onClick={startHttpxScan}
-                              disabled={isHttpxScanning || mostRecentHttpxScanStatus === "pending" || consolidatedSubdomains.length === 0}
-                            >
-                              <span className="btn-content">
-                                {isHttpxScanning || mostRecentHttpxScanStatus === "pending" ? (
-                                  <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                                ) : 'HTTPX Scan'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">04</span>Brute-Force</h4>
-                <HelpMeLearn section="bruteForce" />
-                <Row className="justify-content-between mb-4">
-                  {[
-                    { 
-                      name: 'ShuffleDNS',
-                      link: 'https://github.com/projectdiscovery/shuffledns',
-                      isActive: true,
-                      configTool: 'shuffledns',
-                      status: mostRecentShuffleDNSScanStatus,
-                      isScanning: isShuffleDNSScanning,
-                      onScan: startShuffleDNSScan,
-                      onResults: handleOpenShuffleDNSResultsModal,
-                      resultCount: mostRecentShuffleDNSScan && mostRecentShuffleDNSScan.result ? 
-                        mostRecentShuffleDNSScan.result.split('\n').filter(line => line.trim()).length : 0
-                    },
-                    { 
-                      name: 'CeWL',
-                      link: 'https://github.com/digininja/CeWL',
-                      isActive: true,
-                      configTool: 'cewl',
-                      status: mostRecentCeWLScanStatus,
-                      isScanning: isCeWLScanning,
-                      onScan: startCeWLScan,
-                      onResults: handleOpenCeWLResultsModal,
-                      resultCount: mostRecentShuffleDNSCustomScan && mostRecentShuffleDNSCustomScan.result ? 
-                        mostRecentShuffleDNSCustomScan.result.split('\n').filter(line => line.trim()).length : 0
-                    }
-                  ].map((tool, index) => (
-                    <Col md={6} className="mb-3" key={index}>
-                      <Card className={`h-100 text-center af-tool-card ${tool.isScanning || tool.status === 'pending' ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '220px' }}>
-                        <Card.Body className="d-flex flex-column">
-                          <Card.Title className="mb-2 fs-6">
-                            <a href={tool.link} className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                              {tool.name}
-                            </a>
-                          </Card.Title>
-                          <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                            {tool.name === 'ShuffleDNS'
-                              ? 'A subdomain resolver tool that utilizes massdns for resolving subdomains.'
-                              : 'A custom word list generator for target-specific wordlists.'}
-                          </Card.Text>
-                          <div className="mt-auto">
-                            {tool.isActive && (
-                              <div className="af-metric-grid mb-3 card-metric">
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${(tool.resultCount || 0) > 0 ? '' : 'is-zero'}`.trim()}>
-                                    {formatCount(tool.resultCount || 0)}
-                                  </div>
-                                  <div className="af-metric-label card-metric-label">Subdomains</div>
-                                </div>
-                              </div>
-                            )}
-                            <div className="af-card-actions">
-                              <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={() => setWildcardConfigTool({ key: tool.configTool, name: tool.name })} disabled={!tool.configTool}>
-                                Config
-                              </Button>
-                              <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onResults} disabled={!tool.isActive || !tool.resultCount}>
-                                Results
-                              </Button>
-                              <Button variant="secondary" size="sm" className="af-btn-scan" onClick={tool.onScan} disabled={!tool.isActive || tool.isScanning || tool.status === "pending"}>
-                                <span className="btn-content">
-                                  {tool.isScanning || tool.status === "pending" ? (
-                                    <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                                  ) : 'Scan'}
-                                </span>
-                              </Button>
-                            </div>
-                          </div>
-                        </Card.Body>
-                      </Card>
-                    </Col>
-                  ))}
-                </Row>
-                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">05</span>Consolidate Subdomains &amp; Discover Live Web Servers - Round 2</h4>
-                <HelpMeLearn section="consolidationRound2" />
-                <Row className="mb-4">
-                  <Col>
-                    <Card className={`h-100 text-center af-tool-card ${isConsolidating || isHttpxScanning || mostRecentHttpxScanStatus === 'pending' ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">Consolidate Subdomains &amp; Discover Live Web Servers</Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Each tool has discovered a list of subdomains. Review the results, consolidate them into a single list, and discover live web servers.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          {(() => {
-                            const liveCount = getHttpxResultsCount(mostRecentHttpxScan);
-                            return (
-                              <div className="af-metric-grid mb-3 card-metric">
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${consolidatedCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(consolidatedCount)}</div>
-                                  <div className="af-metric-label card-metric-label">Unique Subdomains</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${liveCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(liveCount)}</div>
-                                  <div className="af-metric-label card-metric-label">Live Web Servers</div>
-                                </div>
-                              </div>
-                            );
-                          })()}
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleConsolidate} disabled={isConsolidating}>
-                              <span className="btn-content">
-                                {isConsolidating ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Consolidate'}
-                              </span>
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenUniqueSubdomainsModal} disabled={consolidatedSubdomains.length === 0}>
-                              Unique Subdomains
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenConfigureHttpxModal}>
-                              Configure HTTPX
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenHttpxResultsModal}>
-                              Live Web Servers
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-scan"
-                              onClick={startHttpxScan}
-                              disabled={isHttpxScanning || mostRecentHttpxScanStatus === "pending" || consolidatedSubdomains.length === 0}
-                            >
-                              <span className="btn-content">
-                                {isHttpxScanning || mostRecentHttpxScanStatus === "pending" ? (
-                                  <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                                ) : 'HTTPX Scan'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">06</span>JavaScript/Link Discovery</h4>
-                <HelpMeLearn section="javascriptDiscovery" />
-                <Row className="justify-content-between mb-4">
-                  {[
-                    { 
-                      name: 'GoSpider',
-                      link: 'https://github.com/jaeles-project/gospider',
-                      isActive: true,
-                      configTool: 'gospider',
-                      status: mostRecentGoSpiderScanStatus,
-                      isScanning: isGoSpiderScanning,
-                      onScan: startGoSpiderScan,
-                      onResults: handleOpenGoSpiderResultsModal,
-                      resultCount: mostRecentGoSpiderScan && mostRecentGoSpiderScan.result ? 
-                        mostRecentGoSpiderScan.result.split('\n').filter(line => line.trim()).length : 0
-                    },
-                    { 
-                      name: 'Subdomainizer',
-                      link: 'https://github.com/nsonaniya2010/SubDomainizer',
-                      isActive: true,
-                      configTool: 'subdomainizer',
-                      status: mostRecentSubdomainizerScanStatus,
-                      isScanning: isSubdomainizerScanning,
-                      onScan: startSubdomainizerScan,
-                      onResults: handleOpenSubdomainizerResultsModal,
-                      resultCount: mostRecentSubdomainizerScan && mostRecentSubdomainizerScan.result ? 
-                        mostRecentSubdomainizerScan.result.split('\n').filter(line => line.trim()).length : 0
-                    }
-                  ].map((tool, index) => (
-                    <Col md={6} className="mb-3" key={index}>
-                      <Card className={`h-100 text-center af-tool-card ${tool.isScanning || tool.status === 'pending' ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '220px' }}>
-                        <Card.Body className="d-flex flex-column">
-                          <Card.Title className="mb-2 fs-6">
-                            <a href={tool.link} className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                              {tool.name}
-                            </a>
-                          </Card.Title>
-                          <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                            {tool.name === 'Subdomainizer'
-                              ? 'Analyzes JavaScript files to discover hidden subdomains, cloud services, and sensitive endpoints.'
-                              : 'A fast web spider written in Go for web scraping and crawling.'}
-                          </Card.Text>
-                          <div className="mt-auto">
-                            {tool.isActive && (
-                              <div className="af-metric-grid mb-3 card-metric">
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${(tool.resultCount || 0) > 0 ? '' : 'is-zero'}`.trim()}>
-                                    {formatCount(tool.resultCount || 0)}
-                                  </div>
-                                  <div className="af-metric-label card-metric-label">Subdomains</div>
-                                </div>
-                              </div>
-                            )}
-                            <div className="af-card-actions">
-                              <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={() => setWildcardConfigTool({ key: tool.configTool, name: tool.name })} disabled={!tool.configTool}>
-                                Config
-                              </Button>
-                              <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={tool.onResults} disabled={!tool.isActive || !tool.resultCount}>
-                                Results
-                              </Button>
-                              <Button variant="secondary" size="sm" className="af-btn-scan" onClick={tool.onScan} disabled={!tool.isActive || tool.isScanning || tool.status === "pending"}>
-                                <span className="btn-content">
-                                  {tool.isScanning || tool.status === "pending" ? (
-                                    <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                                  ) : 'Scan'}
-                                </span>
-                              </Button>
-                            </div>
-                          </div>
-                        </Card.Body>
-                      </Card>
-                    </Col>
-                  ))}
-                </Row>
-                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">07</span>Consolidate Subdomains &amp; Discover Live Web Servers - Round 3</h4>
-                <HelpMeLearn section="consolidationRound3" />
-                <Row className="mb-4">
-                  <Col>
-                    <Card className={`h-100 text-center af-tool-card ${isConsolidating || isHttpxScanning || mostRecentHttpxScanStatus === 'pending' ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">Subdomain Discovery Results</Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Each tool has discovered additional subdomains through JavaScript analysis and link discovery. Review the results, consolidate them into a single list, and discover live web servers.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          {(() => {
-                            const liveCount = getHttpxResultsCount(mostRecentHttpxScan);
-                            return (
-                              <div className="af-metric-grid mb-3 card-metric">
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${consolidatedCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(consolidatedCount)}</div>
-                                  <div className="af-metric-label card-metric-label">Unique Subdomains</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${liveCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(liveCount)}</div>
-                                  <div className="af-metric-label card-metric-label">Live Web Servers</div>
-                                </div>
-                              </div>
-                            );
-                          })()}
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleConsolidate} disabled={isConsolidating}>
-                              <span className="btn-content">
-                                {isConsolidating ? <Spinner animation="border" size="sm" role="status" aria-hidden="true" /> : 'Consolidate'}
-                              </span>
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenUniqueSubdomainsModal} disabled={consolidatedSubdomains.length === 0}>
-                              Unique Subdomains
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenConfigureHttpxModal}>
-                              Configure HTTPX
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenHttpxResultsModal}>
-                              Live Web Servers
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-scan"
-                              onClick={startHttpxScan}
-                              disabled={isHttpxScanning || mostRecentHttpxScanStatus === "pending" || consolidatedSubdomains.length === 0}
-                            >
-                              <span className="btn-content">
-                                {isHttpxScanning || mostRecentHttpxScanStatus === "pending" ? (
-                                  <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                                ) : 'HTTPX Scan'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">08</span>Decision Point</h4>
-                <HelpMeLearn section="decisionPoint" />
-                <Row className="mb-4">
-                  <Col>
-                    <Card className="shadow-sm" style={{ minHeight: '250px' }}>
-                      <Card.Body className="d-flex flex-column justify-content-between">
-                        <div>
-                          <Card.Title className="text-danger fs-3 mb-3 text-center">MetaData Reconnaissance</Card.Title>
-                          <Card.Text className="text-white small fst-italic text-center mb-3">
-                            Gather comprehensive intelligence about each web application to identify high-value targets for bug bounty hunting.
-                          </Card.Text>
-                          
-                          {/* Show alert if viewing data from cancelled scan */}
-                          {mostRecentMetaDataScan && mostRecentMetaDataScan.status === 'cancelled' && (
-                            <Alert variant="warning" className="small mb-3 py-2">
-                              <i className="bi bi-info-circle me-2"></i>
-                              <strong>Partial Data:</strong> This scan was cancelled. You can view the data collected before cancellation.
-                            </Alert>
-                          )}
-                          
-                          {/* MetaData Scan Progress Section */}
-                          <div className="mb-3">
-                            <div className="d-flex justify-content-between align-items-center mb-2">
-                              <div className="d-flex flex-column">
-                                <div className="d-flex align-items-center mb-1">
-                                  <span className={`fw-bold text-${
-                                    mostRecentMetaDataScanStatus === 'running' || mostRecentMetaDataScanStatus === 'pending' ? 'danger' : 
-                                    mostRecentMetaDataScanStatus === 'cancelling' ? 'warning' :
-                                    mostRecentMetaDataScanStatus === 'success' ? 'success' : 
-                                    mostRecentMetaDataScanStatus === 'cancelled' ? 'secondary' :
-                                    mostRecentMetaDataScanStatus === 'error' || mostRecentMetaDataScanStatus === 'failed' ? 'danger' :
-                                    'secondary'
-                                  }`}>
-                                    Status: {
-                                      mostRecentMetaDataScanStatus === 'running' || mostRecentMetaDataScanStatus === 'pending' ? 'Running' :
-                                      mostRecentMetaDataScanStatus === 'cancelling' ? 'Cancelling' :
-                                      mostRecentMetaDataScanStatus === 'success' ? 'Completed' :
-                                      mostRecentMetaDataScanStatus === 'cancelled' ? 'Cancelled' :
-                                      mostRecentMetaDataScanStatus === 'error' || mostRecentMetaDataScanStatus === 'failed' ? 'Failed' :
-                                      'Ready'
-                                    }
-                                  </span>
-                                  {(mostRecentMetaDataScanStatus === 'running' || mostRecentMetaDataScanStatus === 'pending' || mostRecentMetaDataScanStatus === 'cancelling') && 
-                                    <Spinner animation="border" size="sm" variant="danger" className="ms-2" />
-                                  }
-                                </div>
-                                {mostRecentMetaDataScan && mostRecentMetaDataScan.created_at && (
-                                  <div className="mb-1">
-                                    <span className="text-white-50 small">Start Time: </span>
-                                    <span className="text-white small">{new Date(mostRecentMetaDataScan.created_at).toLocaleTimeString()}</span>
-                                  </div>
-                                )}
-                                {(mostRecentMetaDataScanStatus === 'running' || mostRecentMetaDataScanStatus === 'pending' || mostRecentMetaDataScanStatus === 'cancelling') && mostRecentMetaDataScan && mostRecentMetaDataScan.created_at && (
-                                  <div className="mb-1">
-                                    <span className="text-white-50 small">Elapsed: </span>
-                                    <span className="text-white small">{metaDataElapsedTime}</span>
-                                  </div>
-                                )}
-                              </div>
-                              <div className="text-end">
-                                {mostRecentMetaDataScan && mostRecentMetaDataScan.execution_time && (
-                                  <div className="text-white-50 small">
-                                    Duration: {mostRecentMetaDataScan.execution_time}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                            
-                            {/* Current Step and URL Display */}
-                            {(mostRecentMetaDataScanStatus === 'running' || mostRecentMetaDataScanStatus === 'pending' || mostRecentMetaDataScanStatus === 'cancelling') && (
-                              <div className="mt-2 mb-2">
-                                <div className="d-flex justify-content-between align-items-center">
-                                  <div className="text-white-50 small">
-                                    <span className={`text-${mostRecentMetaDataScanStatus === 'cancelling' ? 'warning' : 'danger'}`}>●</span>
-                                    {mostRecentMetaDataScan && mostRecentMetaDataScan.current_step && (
-                                      <span className="ms-2">
-                                        {mostRecentMetaDataScan.current_step === 'initializing' ? 'Initializing scan...' :
-                                         mostRecentMetaDataScan.current_step === 'screenshots' ? 'Capturing screenshots' :
-                                         mostRecentMetaDataScan.current_step === 'katana' ? 'Web crawling with Katana' :
-                                         mostRecentMetaDataScan.current_step === 'ssl' ? 'Analyzing SSL/TLS certificates' :
-                                         mostRecentMetaDataScan.current_step === 'technology' ? 'Detecting technologies' :
-                                         mostRecentMetaDataScan.current_step === 'ffuf' ? 'Directory fuzzing' :
-                                         mostRecentMetaDataScan.current_step}
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                                {mostRecentMetaDataScan && mostRecentMetaDataScan.current_url && (
-                                  <div className="text-white-50 small mt-1" style={{ 
-                                    overflow: 'hidden', 
-                                    textOverflow: 'ellipsis',
-                                    whiteSpace: 'nowrap'
-                                  }}>
-                                    <span className="text-secondary">↳</span> {mostRecentMetaDataScan.current_url}
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                            
-                            {/* Progress Bar */}
-                            {(mostRecentMetaDataScanStatus === 'running' || mostRecentMetaDataScanStatus === 'pending' || mostRecentMetaDataScanStatus === 'cancelling') && mostRecentMetaDataScan && (
-                              <div className="mt-2">
-                                <div className="d-flex justify-content-between mb-1">
-                                  <span className="text-white-50 small">Overall Progress</span>
-                                  <span className="text-white small">
-                                    {mostRecentMetaDataScan.total_urls > 0 
-                                      ? (() => {
-                                          let config = null;
-                                          try {
-                                            config = mostRecentMetaDataScan.config ? JSON.parse(mostRecentMetaDataScan.config) : null;
-                                          } catch (e) {
-                                            config = null;
-                                          }
-                                          
-                                          const enabledSteps = config?.steps || {
-                                            screenshots: true,
-                                            technology: true,
-                                            ssl: true,
-                                            katana: false,
-                                            ffuf: false
-                                          };
-                                          
-                                        const allStepWeights = {
-                                          'initializing': 2,
-                                          'screenshots': 25,
-                                          'katana': 30,
-                                          'technology': 15,
-                                          'ssl': 20,
-                                          'ffuf': 30
-                                        };
-                                        
-                                        const activeSteps = Object.keys(enabledSteps).filter(key => enabledSteps[key] && allStepWeights[key]);
-                                        const totalWeight = activeSteps.reduce((sum, step) => sum + allStepWeights[step], 0) + allStepWeights['initializing'];
-                                        
-                                        const normalizedWeights = {};
-                                        normalizedWeights['initializing'] = (allStepWeights['initializing'] / totalWeight) * 95;
-                                        activeSteps.forEach(step => {
-                                          normalizedWeights[step] = (allStepWeights[step] / totalWeight) * 95;
-                                        });
-                                        
-                                        const stepOrder = ['initializing', 'screenshots', 'katana', 'ssl', 'technology', 'ffuf'];
-                                        const activeStepOrder = ['initializing'].concat(stepOrder.slice(1).filter(s => activeSteps.includes(s)));
-                                        
-                                        const completedStepsProgress = {};
-                                        let accumulated = 0;
-                                        activeStepOrder.forEach(step => {
-                                          completedStepsProgress[step] = accumulated;
-                                          accumulated += normalizedWeights[step];
-                                        });
-                                        
-                                        const currentStep = mostRecentMetaDataScan.current_step || 'initializing';
-                                        const baseProgress = completedStepsProgress[currentStep] || 0;
-                                        const currentStepWeight = normalizedWeights[currentStep] || 0;
-                                        const stepProgress = mostRecentMetaDataScan.processed_urls > 0 
-                                          ? (mostRecentMetaDataScan.processed_urls / mostRecentMetaDataScan.total_urls) * currentStepWeight
-                                          : 0;
-                                        
-                                        return Math.min(Math.round(baseProgress + stepProgress), 95);
-                                        })()
-                                      : 5}%
-                                  </span>
-                                </div>
-                                <ProgressBar 
-                                  now={mostRecentMetaDataScan.total_urls > 0 
-                                    ? (() => {
-                                        let config = null;
-                                        try {
-                                          config = mostRecentMetaDataScan.config ? JSON.parse(mostRecentMetaDataScan.config) : null;
-                                        } catch (e) {
-                                          config = null;
-                                        }
-                                        
-                                        const enabledSteps = config?.steps || {
-                                          screenshots: true,
-                                          technology: true,
-                                          ssl: true,
-                                          katana: false,
-                                          ffuf: false
-                                        };
-                                        
-                                        const allStepWeights = {
-                                          'initializing': 2,
-                                          'screenshots': 25,
-                                          'katana': 30,
-                                          'technology': 15,
-                                          'ssl': 20,
-                                          'ffuf': 30
-                                        };
-                                        
-                                        const activeSteps = Object.keys(enabledSteps).filter(key => enabledSteps[key] && allStepWeights[key]);
-                                        const totalWeight = activeSteps.reduce((sum, step) => sum + allStepWeights[step], 0) + allStepWeights['initializing'];
-                                        
-                                        const normalizedWeights = {};
-                                        normalizedWeights['initializing'] = (allStepWeights['initializing'] / totalWeight) * 95;
-                                        activeSteps.forEach(step => {
-                                          normalizedWeights[step] = (allStepWeights[step] / totalWeight) * 95;
-                                        });
-                                        
-                                        const stepOrder = ['initializing', 'screenshots', 'katana', 'ssl', 'technology', 'ffuf'];
-                                        const activeStepOrder = ['initializing'].concat(stepOrder.slice(1).filter(s => activeSteps.includes(s)));
-                                        
-                                        const completedStepsProgress = {};
-                                        let accumulated = 0;
-                                        activeStepOrder.forEach(step => {
-                                          completedStepsProgress[step] = accumulated;
-                                          accumulated += normalizedWeights[step];
-                                        });
-                                        
-                                        const currentStep = mostRecentMetaDataScan.current_step || 'initializing';
-                                        const baseProgress = completedStepsProgress[currentStep] || 0;
-                                        const currentStepWeight = normalizedWeights[currentStep] || 0;
-                                        const stepProgress = mostRecentMetaDataScan.processed_urls > 0 
-                                          ? (mostRecentMetaDataScan.processed_urls / mostRecentMetaDataScan.total_urls) * currentStepWeight
-                                          : 0;
-                                        
-                                        return Math.min(Math.round(baseProgress + stepProgress), 95);
-                                      })()
-                                    : 5}
-                                  variant={mostRecentMetaDataScanStatus === 'cancelling' ? 'warning' : 'danger'}
-                                  className="bg-dark" 
-                                  style={{ height: '8px' }}
-                                  animated={mostRecentMetaDataScanStatus !== 'cancelling'}
-                                />
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                        
-                        {/* Action Buttons (Gather Metadata / Cancel Scan anchored far right) */}
-                        <div className="mt-3">
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenReconResultsModal}>Recon Results</Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-secondary"
-                              onClick={handleOpenConfigureMetaDataModal}
-                              disabled={!mostRecentHttpxScan ||
-                                      mostRecentHttpxScan.status !== "success" ||
-                                      !httpxScans ||
-                                      httpxScans.length === 0}
-                            >
-                              Configure
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-secondary"
-                              onClick={handleOpenMetaDataModal}
-                              disabled={!mostRecentMetaDataScan ||
-                                      (mostRecentMetaDataScan.status !== "success" &&
-                                       mostRecentMetaDataScan.status !== "cancelled")}
-                            >
-                              View Metadata
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-secondary"
-                              onClick={handleOpenROIReport}
-                              disabled={!mostRecentMetaDataScan ||
-                                      (mostRecentMetaDataScan.status !== "success" &&
-                                       mostRecentMetaDataScan.status !== "cancelled")}
-                            >
-                              ROI Report
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className={(isMetaDataScanning || mostRecentMetaDataScanStatus === "pending" || mostRecentMetaDataScanStatus === "running" || mostRecentMetaDataScanStatus === "cancelling") ? 'af-btn-cancel-scan' : 'af-btn-scan'}
-                              onClick={() => startMetaDataScan()}
-                              disabled={
-                                mostRecentMetaDataScanStatus === "cancelling" ? true :
-                                (isMetaDataScanning || mostRecentMetaDataScanStatus === "pending" || mostRecentMetaDataScanStatus === "running")
-                                  ? false
-                                  : (!mostRecentHttpxScan ||
-                                     mostRecentHttpxScan.status !== "success" ||
-                                     !httpxScans ||
-                                     httpxScans.length === 0)
-                              }
-                            >
-                              <span className="btn-content">
-                                {mostRecentMetaDataScanStatus === "cancelling" ? (
-                                  <>
-                                    <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                                    <span>Cancelling...</span>
-                                  </>
-                                ) : (isMetaDataScanning || mostRecentMetaDataScanStatus === "pending" || mostRecentMetaDataScanStatus === "running") ? (
-                                  <>
-                                    <Spinner animation="border" size="sm" role="status" aria-hidden="true" />
-                                    <span>Cancel Scan</span>
-                                  </>
-                                ) : 'Gather Metadata'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-
-                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">09</span>Nuclei Scanning</h4>
-                <HelpMeLearn section="wildcardNucleiScanning" />
-                <Row className="mb-4">
-                  <Col>
-                    <Card className={`h-100 text-center af-tool-card ${isWildcardNucleiScanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">
-                          <a href="https://github.com/projectdiscovery/nuclei" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                            Nuclei Scanning
-                          </a>
-                        </Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Scan your live web servers for vulnerabilities using Nuclei templates. Configure individual templates, categories, and advanced settings for targeted security testing.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          {(() => {
-                            const selTargets = getWildcardNucleiSelectedTargetsCount();
-                            const selTemplates = getWildcardNucleiSelectedTemplatesCount();
-                            const totalFindings = getWildcardNucleiTotalFindings();
-                            const impactful = getWildcardNucleiImpactfulFindings();
-                            return (
-                              <div className="af-metric-grid mb-3 card-metric">
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${selTargets > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(selTargets)}</div>
-                                  <div className="af-metric-label card-metric-label">Selected Targets</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${selTemplates > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(selTemplates)}</div>
-                                  <div className="af-metric-label card-metric-label">Selected Templates</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${totalFindings > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(totalFindings)}</div>
-                                  <div className="af-metric-label card-metric-label">Total Findings</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${impactful > 0 ? 'is-critical' : 'is-zero'}`.trim()}>{formatCount(impactful)}</div>
-                                  <div className="af-metric-label card-metric-label">Impactful Findings</div>
-                                </div>
-                              </div>
-                            );
-                          })()}
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenWildcardNucleiHistoryModal}>History</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={() => setWildcardConfigTool({ key: 'nuclei', name: 'Nuclei' })}>Settings</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenWildcardNucleiConfigModal}>Configure</Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenWildcardNucleiResultsModal}>Results</Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-scan"
-                              disabled={isWildcardNucleiScanDisabled() || isWildcardNucleiScanning}
-                              onClick={startWildcardNucleiScan}
-                            >
-                              {isWildcardNucleiScanning ? <Spinner animation="border" size="sm" /> : 'Scan'}
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-              </div>
-            )}
-            {activeTarget.type === 'URL' && (
-              <div className="mb-4">
-                <h3 className="fw-semibold mb-3" style={{ color: 'var(--af-text)', letterSpacing: '-0.02em' }}>URL</h3>
-                <h4 className="af-section-heading mb-3 fs-5"><span className="af-section-index">01</span>Starting Point</h4>
-                <HelpMeLearn section="urlManualCrawling" />
-                <Row className="mb-4 g-3">
-                  <Col md={6}>
-                    <Card className={`h-100 text-center af-tool-card ${manualCrawlConnected ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="mb-2 fs-6">Manual Crawling</Card.Title>
-                        <Card.Text className="small mb-2" style={{ color: 'var(--af-text-secondary)' }}>
-                          Manually browse the application to discover authenticated areas, dynamic content, and endpoints that automated tools miss. Navigate as a real user to capture hidden functionality and attack surfaces.
-                        </Card.Text>
-                        <div className="text-center mb-3">
-                          <StatusPill
-                            status={manualCrawlConnected ? 'completed' : 'idle'}
-                            label={manualCrawlConnected ? 'Actively Recording Session' : 'No Active Recording'}
-                          />
-                        </div>
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${manualCrawlDirectCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(manualCrawlDirectCount)}</div>
-                              <div className="af-metric-label card-metric-label">Direct Endpoints</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${manualCrawlAdjacentCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(manualCrawlAdjacentCount)}</div>
-                              <div className="af-metric-label card-metric-label">Adjacent Endpoints</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${manualCrawlAdjacentHostCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(manualCrawlAdjacentHostCount)}</div>
-                              <div className="af-metric-label card-metric-label">Adjacent Hosts</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${manualCrawlAuthHostCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(manualCrawlAuthHostCount)}</div>
-                              <div className="af-metric-label card-metric-label">Auth Hosts</div>
-                            </div>
-                          </div>
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenExtensionInstallModal}>
-                              Install Extension
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenManualCrawlResultsModal}>
-                              Results
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-scan"
-                              onClick={handleOpenTargetUrl}
-                              disabled={!activeTarget || !activeTarget.scope_target}
-                            >
-                              Crawl Target URL
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                  <Col md={6}>
-                    <Card className={`h-100 text-center af-tool-card ${isWAFProbeScanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="mb-2 fs-6">Routing &amp; WAF Probe</Card.Title>
-                        <Card.Text className="small mb-2" style={{ color: 'var(--af-text-secondary)' }}>
-                          Characterize how the target routes requests, handles volume, and blocks traffic, then apply the measured limits to every tool in the workflow.
-                        </Card.Text>
-                        <div className="text-center mt-1 mb-2">
-                          {isWAFProbeScanning ? (
-                            <div className="d-inline-flex align-items-center gap-2">
-                              <StatusPill status="running" label="Probing the target" />
-                              <Spinner animation="border" size="sm" />
-                            </div>
-                          ) : wafProbeCard.topBlocker ? (
-                            <div className="text-danger small fw-semibold">
-                              <i className="bi bi-exclamation-triangle-fill me-2" aria-hidden="true" />
-                              {wafProbeCard.topBlocker}
-                            </div>
-                          ) : wafProbeCard.state === 'ok' && wafProbeCard.blockers > 0 ? (
-                            <div className="text-danger small fw-semibold">
-                              <i className="bi bi-exclamation-triangle-fill me-2" aria-hidden="true" />
-                              {wafProbeCard.blockers} finding(s) will break your scans
-                            </div>
-                          ) : wafProbeCard.posture && WAF_POSTURE[wafProbeCard.posture] ? (
-                            <div className={`small fw-semibold ${WAF_POSTURE[wafProbeCard.posture].className}`}>
-                              <i className={`bi ${WAF_POSTURE[wafProbeCard.posture].icon} me-2`} aria-hidden="true" />
-                              {WAF_POSTURE[wafProbeCard.posture].text}
-                            </div>
-                          ) : (
-                            <StatusPill status="idle" label="Never probed" />
-                          )}
-                        </div>
-
-                        {wafProbeCard.state === 'ok' && (
-                          <div className="text-center mb-2 d-flex flex-column gap-1">
-                            {wafProbeCard.rateLimited !== null && (
-                              <div style={{ fontSize: '0.75rem', color: 'var(--af-text-secondary)' }}>
-                                <i className="bi bi-speedometer2 me-2" aria-hidden="true" />
-                                {wafProbeCard.rateLimited
-                                  ? 'Rate limiting observed under load'
-                                  : 'No rate limiting observed under load'}
-                                {wafProbeCard.concurrency
-                                  ? ` | throughput plateaus at ${wafProbeCard.concurrency} concurrent`
-                                  : ''}
-                              </div>
-                            )}
-                            {wafProbeCard.hostRoutingText && (
-                              <div style={{ fontSize: '0.75rem', color: 'var(--af-text-secondary)' }}>
-                                <i className="bi bi-diagram-3 me-2" aria-hidden="true" />
-                                {wafProbeCard.hostRoutingText}
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(wafProbeCard.targetsInFlightRun || wafProbeTargetCount) ? '' : 'is-zero'}`.trim()}>
-                                {wafProbeCard.targetsInFlightRun
-                                  ? formatCount(wafProbeCard.targetsInFlightRun)
-                                  : (wafProbeTargetCount === null ? '-' : formatCount(wafProbeTargetCount))}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Targets Configured</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${wafProbeCard.targetsScanned ? '' : 'is-zero'}`.trim()}>
-                                {wafProbeCard.targetsScanned ? formatCount(wafProbeCard.targetsScanned) : '-'}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Targets Scanned</div>
-                            </div>
-                            <div className="af-metric-cell" title={wafProbeCard.rateNote || undefined}>
-                              <div className={`af-metric-val ${wafProbeCard.rateMeasured ? '' : 'is-zero'}`.trim()}>
-                                {wafProbeCard.rate ? `${wafProbeCard.rate}` : '-'}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Recommended Req/s</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${wafProbeCard.blockers ? 'is-critical' : 'is-zero'}`.trim()}>
-                                {wafProbeCard.state === 'ok' ? formatCount(wafProbeCard.blockers) : '-'}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Blockers</div>
-                              {wafProbeCard.blockers > 0 && (
-                                <div style={{ fontSize: '0.68rem', color: 'var(--af-danger-text)' }}>
-                                  will break scans
-                                </div>
-                              )}
-                            </div>
-                          </div>
-
-                          {wafProbeRunError && (
-                            <Alert variant="danger" className="py-1 px-2 mb-2"
-                                   style={{ fontSize: '0.75rem' }}
-                                   dismissible onClose={() => setWafProbeRunError('')}>
-                              {wafProbeRunError}
-                            </Alert>
-                          )}
-                          <div className="af-card-actions">
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-secondary"
-                              onClick={() => setShowWAFProbeConfigModal(true)}
-                              disabled={!activeTarget || isWAFProbeScanning}
-                            >
-                              Configure
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-secondary"
-                              onClick={handleOpenWAFProbeResultsModal}
-                              disabled={!wafProbeScans.some((s) => s?.result)}
-                            >
-                              Results
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-scan"
-                              onClick={() => startWAFProbeScan()}
-                              disabled={!activeTarget || isWAFProbeScanning}
-                            >
-                              <span className="btn-content">
-                                {isWAFProbeScanning ? <Spinner animation="border" size="sm" /> : 'Scan'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-
-                <h4 className="af-section-heading mb-3 fs-5 mt-4"><span className="af-section-index">02</span>HTTP Request Flows</h4>
-                <HelpMeLearn section="urlHttpRequestFlows" />
-                <Row className="mb-4">
-                  <Col md={12}>
-                    <Card className={`h-100 text-center af-tool-card ${detectRunLive ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">Request Flow Replay</Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Every request the crawl recorded, and what you can do with it. Send one back to the target byte for byte, editing it first if you want to. Open the whole flow it belonged to: the navigation, the redirects it followed and the requests the page issued, drawn as one graph you can click through. Chain requests into a flow of your own, passing values from one response into the next. Or go and find the routing the crawl never walked, by sending for it, with whichever verbs you choose - a dry run is there when you want to see what would go out first, and nothing you have excluded or marked out of scope is ever touched.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <FlowCardMetric
-                              metric={flowCardMetrics?.endpoints}
-                              label="Endpoints"
-                              title="What Detect Flows would send to. Configure changes the selection; scope and your exclusions do the rest."
-                              sub={flowCardMetrics?.endpoints?.parts
-                                ? `of ${(flowCardMetrics.endpoints.parts.total || 0).toLocaleString()} discovered`
-                                : null}
-                              sub2={(() => {
-                                const p = flowCardMetrics?.endpoints?.parts;
-                                if (!p) return null;
-                                const held = [
-                                  p.deselected ? `${p.deselected.toLocaleString()} deselected` : '',
-                                  p.out_of_scope ? `${p.out_of_scope.toLocaleString()} out of scope` : '',
-                                  p.excluded ? `${p.excluded.toLocaleString()} excluded` : '',
-                                ].filter(Boolean);
-                                return held.length ? held.join(', ') : null;
-                              })()}
-                            />
-                            <FlowCardMetric
-                              metric={flowCardMetrics?.flows}
-                              label="Flows"
-                              title="Reconstructed from the captures this target has recorded."
-                              sub={flowCardMetrics?.flows?.parts
-                                && (flowCardMetrics.flows.parts.active || flowCardMetrics.flows.parts.both)
-                                ? `${flowCardMetrics.flows.parts.active || 0} active, ${flowCardMetrics.flows.parts.both || 0} both`
-                                : null}
-                            />
-                            <FlowCardMetric
-                              metric={flowCardMetrics?.built_flows}
-                              label="Built Flows"
-                              title="Assembled by hand in the Request Flow Builder."
-                              sub={flowCardMetrics?.built_flows?.parts
-                                ? `${(flowCardMetrics.built_flows.parts.steps || 0).toLocaleString()} steps`
-                                : null}
-                            />
-                            <FlowCardMetric
-                              metric={flowCardMetrics?.versions}
-                              label="Edits"
-                              title="Saved edits of recorded requests in the repeater. The recordings themselves are variants, opened from the sitemap."
-                              sub={flowCardMetrics?.versions?.parts
-                                ? `of ${(flowCardMetrics.versions.parts.total || 0).toLocaleString()} saved`
-                                : null}
-                            />
-                          </div>
-                          <div
-                            className="mb-2 d-flex flex-column justify-content-center"
-                            style={{ minHeight: '36px' }}
-                          >
-                            {detectRun && renderDetectRunStatus()}
-                          </div>
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenReplayRequestsModal} disabled={!activeTarget}>
-                              Replay Requests
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenFlowConfigureModal} disabled={!activeTarget}>
-                              Configure
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenRequestFlowBuilderModal} disabled={!activeTarget}>
-                              Request Flow Builder
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenRequestFlowsModal} disabled={!activeTarget}>
-                              Request Flows
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-scan"
-                              onClick={handleRunDetectFlows}
-                              disabled={!activeTarget || detectRunLive}
-                              title="Send for the routing the crawl never walked, using the verbs and guards saved in Configure. Configure it first if you have not."
-                            >
-                              {detectRunLive
-                                ? <><Spinner as="span" animation="border" size="sm" className="me-1" />Detecting</>
-                                : 'Detect Flows'}
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-
-                <h4 className="af-section-heading mb-3 fs-5 mt-4"><span className="af-section-index">03</span>Authentication</h4>
-                <HelpMeLearn section="urlAuthentication" />
-                <Row className="mb-4">
-                  <Col md={12}>
-                    <Card className="h-100 text-center af-tool-card" style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">Authentication</Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Record a real authentication against the target with the browser extension, or write the requests out by hand, then keep the session tokens those flows produce. Link a token to the login flow that issues it and the framework can re-mint it when the session dies instead of quietly testing a login wall; for a session with no replayable flow, refresh it by pasting a fresh value.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(authFlowCounts.total ?? 0) > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(authFlowCounts.total ?? 0)}</div>
-                              <div className="af-metric-label card-metric-label">Auth Flows</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(authFlowCounts.recorded ?? 0) > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(authFlowCounts.recorded ?? 0)}</div>
-                              <div className="af-metric-label card-metric-label">Recorded</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(sessionTokenCounts.total ?? 0) > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(sessionTokenCounts.total ?? 0)}</div>
-                              <div className="af-metric-label card-metric-label">Session Tokens</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${
-                                (sessionTokenCounts.active ?? 0) === 0
-                                  ? 'is-zero'
-                                  : (sessionTokenCounts.expired ?? 0) >= (sessionTokenCounts.active ?? 0)
-                                    ? 'is-warning'
-                                    : ''
-                              }`.trim()}>
-                                {formatCount(sessionTokenCounts.active ?? 0)}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Active</div>
-                              {(sessionTokenCounts.expired ?? 0) > 0 && (
-                                <div style={{ fontSize: '0.68rem', color: 'var(--af-danger-text)' }}>
-                                  {(sessionTokenCounts.expired ?? 0) >= (sessionTokenCounts.active ?? 0)
-                                    ? 'all expired - refresh'
-                                    : `${formatCount(sessionTokenCounts.expired)} expired`}
-                                </div>
-                              )}
-                            </div>
-                            <div className="af-metric-cell" title={sessionTtl.explain || ''}>
-                              <div className={`af-metric-val ${sessionTtl.known ? '' : 'is-zero'}`.trim()} style={!sessionTtl.known ? { fontSize: '1rem' } : undefined}>
-                                {sessionTtl.value}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Session TTL</div>
-                              {sessionTtl.detail && (
-                                <div style={{ fontSize: '0.68rem', color: 'var(--af-text-tertiary)' }}>
-                                  {sessionTtl.detail}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenRecordAuthFlowsModal} disabled={!activeTarget}>
-                              Record Auth Flows
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenManualAuthFlowModal} disabled={!activeTarget}>
-                              Manual Auth Flows
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenManageSessionsModal} disabled={!activeTarget}>
-                              Manage Sessions
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenSessionInvestigateModal} disabled={!activeTarget}>
-                              Investigate
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-scan" onClick={handleOpenRefreshSessionModal} disabled={!activeTarget}>
-                              Refresh Session
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-
-                <h4 className="af-section-heading mb-3 fs-5 mt-4"><span className="af-section-index">04</span>Authorization</h4>
-                <HelpMeLearn section="urlAuthorization" />
-                <Row className="mb-4">
-                  <Col md={12}>
-                    <Card className="h-100 text-center af-tool-card" style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">Authorization</Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Model how this application decides who may do what, so later testing knows what should have been refused. Identity patterns record how the server works out who is asking and how much of that the caller controls; the three access-control sections record the rules the application claims to enforce.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(authzCounts.parameter ?? 0) > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(authzCounts.parameter ?? 0)}</div>
-                              <div className="af-metric-label card-metric-label">Attacker-Controlled IDs</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(authzCounts.patterns ?? 0) > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(authzCounts.patterns ?? 0)}</div>
-                              <div className="af-metric-label card-metric-label">Identity Patterns</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(authzCounts.rules ?? 0) > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(authzCounts.rules ?? 0)}</div>
-                              <div className="af-metric-label card-metric-label">Access Rules Modelled</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(authzCounts.forbidden ?? 0) > 0 ? 'is-critical' : 'is-zero'}`.trim()}>{formatCount(authzCounts.forbidden ?? 0)}</div>
-                              <div className="af-metric-label card-metric-label">Forbidden Actions</div>
-                            </div>
-                          </div>
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenClientIdentityModal} disabled={!activeTarget}>
-                              Client Identity Patterns
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenPolicyAccessModal} disabled={!activeTarget}>
-                              Policy-Based Access Controls
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenRoleAccessModal} disabled={!activeTarget}>
-                              Role-Based Access Controls
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenDiscretionaryAccessModal} disabled={!activeTarget}>
-                              Discretionary Access Controls
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-
-                <h4 className="af-section-heading mb-3 fs-5 mt-4"><span className="af-section-index">05</span>Archive &amp; JavaScript Mining</h4>
-                <HelpMeLearn section="urlDiscovery" />
-                <Row className="mb-4">
-                  {[
-                    {
-                      name: 'Waybackurls',
-                      link: 'https://github.com/tomnomnom/waybackurls',
-                      description: 'Fetch every URL the Wayback Machine knows about. Configure which hosts it asks about: by default the direct host and every in-scope adjacent host, queried one at a time. Queries the archive, never the target.',
-                      isActive: true,
-                      status: mostRecentWaybackURLsScanStatus,
-                      isScanning: isWaybackURLsScanning,
-                      onScan: startWaybackURLsScan,
-                      onResults: handleOpenWaybackURLsResultsModal,
-                      onConfig: () => setCrawlerConfigTool('waybackurls'),
-                      secondaryLabel: 'Scan Targets',
-                      secondaryCount: (archiveHostCounts.waybackurls
-                        ? `${archiveHostCounts.waybackurls.selected} / ${archiveHostCounts.waybackurls.total}`
-                        : '-'),
-                      resultCount: toolEndpointCounts['waybackurls']?.total ?? 0,
-                      resultLabel: 'Endpoints'
-                    },
-                    {
-                      name: 'LinkFinder',
-                      link: 'https://github.com/GerbenJavado/LinkFinder',
-                      description: 'Reads crawled JS files',
-                      isActive: true,
-                      status: mostRecentLinkFinderURLScanStatus,
-                      isScanning: isLinkFinderURLScanning,
-                      onScan: startLinkFinderURLScan,
-                      onResults: handleOpenLinkFinderURLResultsModal,
-                      onConfig: () => setCrawlerConfigTool('linkfinder'),
-                      secondaryLabel: 'JS Files',
-                      // scanned / available, not available alone. LinkFinder reads discovered
-                      // JavaScript by default but stops at maxJsFiles and never says so, so the
-                      // ratio is the only place the truncation shows.
-                      secondaryCount: (linkFinderJS
-                        ? `${linkFinderJS.scanned} / ${linkFinderJS.available}`
-                        : '-'),
-                      resultCount: toolEndpointCounts['linkfinder']?.total ?? 0,
-                      resultLabel: 'Endpoints'
-                    },
-                    {
-                      name: 'GAU',
-                      link: 'https://github.com/lc/gau',
-                      description: 'Get All URLs - Fetch known URLs from AlienVault\'s OTX, Wayback Machine, and Common Crawl. Queries archives, never the target.',
-                      isActive: true,
-                      status: mostRecentGAUURLScanStatus,
-                      isScanning: isGAUURLScanning,
-                      onScan: startGAUURLScan,
-                      onResults: handleOpenGAUURLResultsModal,
-                      onConfig: () => setCrawlerConfigTool('gau'),
-                      secondaryLabel: 'Scan Targets',
-                      secondaryCount: (archiveHostCounts.gau
-                        ? `${archiveHostCounts.gau.selected} / ${archiveHostCounts.gau.total}`
-                        : '-'),
-                      resultCount: toolEndpointCounts['gau']?.total ?? 0,
-                      resultLabel: 'Endpoints'
-                    }
-                  ].map((tool) => (
-                    <URLToolCard key={tool.name} tool={tool} />
-                  ))}
-                </Row>
-
-                <h4 className="af-section-heading mb-3 fs-5 mt-4"><span className="af-section-index">06</span>Live Target Crawling</h4>
-                <HelpMeLearn section="urlDiscovery" />
-                <Row className="mb-4">
-                  {[
-                    {
-                      name: 'Katana',
-                      link: 'https://github.com/projectdiscovery/katana',
-                      description: 'A next-generation crawling and spidering framework for discovering URLs and endpoints. Every request hits the target, so pace it with the probe.',
-                      isActive: true,
-                      status: mostRecentKatanaURLScanStatus,
-                      isScanning: isKatanaURLScanning,
-                      onScan: startKatanaURLScan,
-                      onResults: handleOpenKatanaURLResultsModal,
-                      onConfig: () => setCrawlerConfigTool('katana'),
-                      secondaryLabel: 'Scan Targets',
-                      secondaryCount: (archiveHostCounts.katana
-                        ? `${archiveHostCounts.katana.selected} / ${archiveHostCounts.katana.total}`
-                        : '-'),
-                      resultCount: toolEndpointCounts['katana']?.total ?? 0,
-                      resultLabel: 'Endpoints'
-                    },
-                    {
-                      name: 'GoSpider',
-                      link: 'https://github.com/jaeles-project/gospider',
-                      description: 'Fast Go-based web crawler for large-scale link enumeration with concurrent crawling and third-party source integration.',
-                      isActive: true,
-                      status: mostRecentGoSpiderURLScanStatus,
-                      isScanning: isGoSpiderURLScanning,
-                      onScan: startGoSpiderURLScan,
-                      onResults: handleOpenGoSpiderURLResultsModal,
-                      onConfig: () => setCrawlerConfigTool('gospider'),
-                      secondaryLabel: 'Scan Targets',
-                      secondaryCount: (archiveHostCounts.gospider
-                        ? `${archiveHostCounts.gospider.selected} / ${archiveHostCounts.gospider.total}`
-                        : '-'),
-                      resultCount: toolEndpointCounts['gospider']?.total ?? 0,
-                      resultLabel: 'Endpoints'
-                    }
-                  ].map((tool) => (
-                    <URLToolCard key={tool.name} tool={tool} />
-                  ))}
-                </Row>
-
-                <h4 className="af-section-heading mb-3 fs-5 mt-4"><span className="af-section-index">07</span>Target URL Endpoints</h4>
-                <HelpMeLearn section="urlTargetEndpoints" />
-                <Row className="mb-4">
-                  <Col md={12}>
-                    <Card className={`h-100 text-center af-tool-card ${isConsolidatingEndpoints || isEndpointScanRunning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">Consolidate Endpoints</Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Fold everything the crawlers, the archives and the manual crawl found into one list of unique endpoint and verb combinations. Investigate then runs both halves as one scan: it validates each endpoint against a control taken from its own directory to separate real pages from the target's catch-all, then gathers detail on everything validation did not rule out.
-                        </Card.Text>
-
-                        {endpointWorkflowError && (
-                          <Alert variant="warning" className="py-2 small text-start mb-2"
-                                 dismissible onClose={() => setEndpointWorkflowError('')}>
-                            {endpointWorkflowError}
-                          </Alert>
-                        )}
-
-                        <div className="mt-auto">
-                          {(() => {
-                            const validN = verdictCount('valid');
-                            const unverifiedN = verdictCount('unverified');
-                            const ruledOutN = verdictCount('ruled_out');
-                            return (
-                              <div className="af-metric-grid mb-3 card-metric">
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${consolidatedEndpointCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(consolidatedEndpointCount)}</div>
-                                  <div className="af-metric-label card-metric-label">Endpoints</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${validN > 0 ? 'is-success' : 'is-zero'}`.trim()}>{formatCount(validN)}</div>
-                                  <div className="af-metric-label card-metric-label">Valid</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${unverifiedN > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(unverifiedN)}</div>
-                                  <div className="af-metric-label card-metric-label">Unverified</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${ruledOutN > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(ruledOutN)}</div>
-                                  <div className="af-metric-label card-metric-label">Ruled Out</div>
-                                </div>
-                              </div>
-                            );
-                          })()}
-
-                          {isEndpointScanRunning && (
-                            <div className="mb-3">
-                              <div className="d-flex justify-content-between align-items-center mb-1">
-                                <span className="small" style={{ color: 'var(--af-text-secondary)' }}>
-                                  {endpointScanProgress?.label || 'Starting...'}
-                                </span>
-                                <Button
-                                  variant="secondary"
-                                  size="sm"
-                                  className="af-btn-cancel-scan py-0 px-2"
-                                  style={{ fontSize: '0.75rem' }}
-                                  onClick={handleCancelEndpointScan}
-                                >
-                                  Cancel
-                                </Button>
-                              </div>
-                              <ProgressBar
-                                now={endpointScanProgress?.measured ? endpointScanProgress.pct : 8}
-                                variant="danger"
-                                style={{ height: '7px', backgroundColor: 'var(--af-surface-raised)' }}
-                                animated
-                              />
-                            </div>
-                          )}
-
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary"
-                              onClick={handleConsolidateEndpoints}
-                              disabled={!activeTarget || isConsolidatingEndpoints || isEndpointScanRunning}>
-                              <span className="btn-content">
-                                {isConsolidatingEndpoints ? <Spinner animation="border" size="sm" /> : 'Consolidate'}
-                              </span>
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary"
-                              onClick={handleOpenManageEndpointsModal}
-                              disabled={!activeTarget}>
-                              Manage Endpoints
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary"
-                              onClick={handleOpenEndpointScanResultsModal}
-                              disabled={!activeTarget || !endpointScanRun}>
-                              Results
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-scan"
-                              onClick={() => handleInvestigateEndpoints()}
-                              disabled={!activeTarget || isEndpointScanRunning || isConsolidatingEndpoints || consolidatedEndpointCount === 0}>
-                              <span className="btn-content">
-                                {isEndpointScanRunning ? <Spinner animation="border" size="sm" /> : 'Investigate'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-
-                <h4 className="af-section-heading mb-3 fs-5 mt-4"><span className="af-section-index">08</span>Hidden Attack Vector Fuzzing - Chunking</h4>
-                <HelpMeLearn section="urlHiddenAttackVectorFuzzingChunking" />
-                <Row className="mb-4 g-3">
-                  <Col md={6}>
-                    <Card className={`h-100 text-center af-tool-card ${isArjunScanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '250px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="mb-2 fs-6">
-                          <a href="https://github.com/s0md3v/Arjun" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                            Arjun
-                          </a>
-                        </Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Brute-forces hidden HTTP parameters (GET/POST/JSON/XML) using a large built-in wordlist. Fast and accurate.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${paramTargetCounts.arjun?.enabled ? '' : 'is-zero'}`.trim()}>
-                                {paramTargetCounts.arjun
-                                  ? `${formatCount(paramTargetCounts.arjun.enabled)}/${formatCount(paramTargetCounts.arjun.total)}`
-                                  : '-'}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Targets Enabled</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(mostRecentArjunScan?.parameters_found || 0) > 0 ? '' : 'is-zero'}`.trim()}>
-                                {formatCount(mostRecentArjunScan?.parameters_found || 0)}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Parameters Found</div>
-                            </div>
-                          </div>
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenArjunConfigModal} disabled={!activeTarget}>
-                              Config
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenArjunResultsModal} disabled={!activeTarget || mostRecentArjunScanStatus !== 'success'}>
-                              Results
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-scan" onClick={startArjunScan} disabled={!activeTarget || isArjunScanning}>
-                              <span className="btn-content">
-                                {isArjunScanning ? (
-                                  <><Spinner animation="border" size="sm" className="me-1" />{paramScanProgressLabel(mostRecentArjunScan)}</>
-                                ) : 'Scan'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-
-                  <Col md={6}>
-                    <Card className={`h-100 text-center af-tool-card ${isX8Scanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '250px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="mb-2 fs-6">
-                          <a href="https://github.com/Sh1Yo/x8" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                            x8
-                          </a>
-                        </Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Rust parameter fuzzer that injects candidates into the query, body, headers or cookies, learns the target's normal response variation, then bisects a batch to find which parameter caused a difference.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${paramTargetCounts.x8?.enabled ? '' : 'is-zero'}`.trim()}>
-                                {paramTargetCounts.x8
-                                  ? `${formatCount(paramTargetCounts.x8.enabled)}/${formatCount(paramTargetCounts.x8.total)}`
-                                  : '-'}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Targets Enabled</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(mostRecentX8Scan?.parameters_found || 0) > 0 ? '' : 'is-zero'}`.trim()}>
-                                {formatCount(mostRecentX8Scan?.parameters_found || 0)}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Parameters Found</div>
-                            </div>
-                          </div>
-                          {!isX8Scanning && mostRecentX8ScanStatus === 'partial' && (
-                            <div className="small text-center mb-2" style={{ color: 'var(--af-warning-text)' }}>
-                              Some passes failed
-                            </div>
-                          )}
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenX8ConfigModal} disabled={!activeTarget}>
-                              Config
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-secondary"
-                              onClick={handleOpenX8ResultsModal}
-                              disabled={!activeTarget || !mostRecentX8Scan ||
-                                mostRecentX8ScanStatus === 'pending' ||
-                                mostRecentX8ScanStatus === 'running'}
-                            >
-                              Results
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-scan" onClick={startX8Scan} disabled={!activeTarget || isX8Scanning}>
-                              <span className="btn-content">
-                                {isX8Scanning ? (
-                                  <><Spinner animation="border" size="sm" className="me-1" />{paramScanProgressLabel(mostRecentX8Scan)}</>
-                                ) : 'Scan'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-
-                <h4 className="af-section-heading mb-3 fs-5 mt-4"><span className="af-section-index">09</span>Hidden Attack Vector Fuzzing - Brute Force</h4>
-                <HelpMeLearn section="urlHiddenAttackVectorFuzzingBruteForce" />
-                <Row className="mb-4">
-                  <Col md={12}>
-                    <Card className={`h-100 text-center af-tool-card ${isFFUFRunning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '250px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">
-                          <a href="https://github.com/ffuf/ffuf" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                            FFUF
-                          </a>
-                        </Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Fast web fuzzer written in Go. Brute force endpoints, parameters, directories, and more with custom wordlists and extensive filtering options.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          {(() => {
-                            const ffufDisplay = ffufNotableCount === null ? (ffufFindingCount ?? 0) : ffufNotableCount;
-                            return (
-                              <div className="af-metric-grid mb-3 card-metric">
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${ffufFlowSteps.enabled > 0 ? '' : 'is-zero'}`.trim()}>
-                                    {ffufFlowSteps.total > 0
-                                      ? `${formatCount(ffufFlowSteps.enabled)}/${formatCount(ffufFlowSteps.total)}`
-                                      : '-'}
-                                  </div>
-                                  <div className="af-metric-label card-metric-label">Scans Enabled</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${ffufDisplay > 0 ? '' : 'is-zero'}`.trim()}>
-                                    {formatCount(ffufDisplay)}
-                                  </div>
-                                  <div className="af-metric-label card-metric-label">
-                                    {ffufNotableCount !== null && ffufNotableCount !== ffufFindingCount
-                                      ? `Worth Review (${formatCount(ffufFindingCount)} stored)`
-                                      : 'Findings'}
-                                  </div>
-                                </div>
-                              </div>
-                            );
-                          })()}
-
-                          {isFFUFRunning && (
-                            <div className="mb-3 text-start">
-                              <div className="d-flex justify-content-between align-items-baseline">
-                                <span className="small">
-                                  {ffufRun?.steps_total
-                                    ? `Scan ${Math.min((ffufRun.steps_done || 0) + 1, ffufRun.steps_total)} of ${ffufRun.steps_total}`
-                                    : 'Starting'}
-                                </span>
-                                <span className="af-mono" style={{ fontSize: '0.75rem', color: 'var(--af-text-secondary)' }}>
-                                  {ffufRun?.findings_new > 0 ? `${formatCount(ffufRun.findings_new)} new` : ''}
-                                </span>
-                              </div>
-                              {ffufRun?.current_step && (
-                                <div className="text-truncate af-mono"
-                                  style={{ fontSize: '0.72rem', color: 'var(--af-text-tertiary)' }}
-                                  title={`${ffufRun.current_step.name} on ${ffufRun.current_step.host}`}>
-                                  {ffufRun.current_step.name || 'unnamed step'}
-                                  {ffufRun.current_step.host ? ` on ${ffufRun.current_step.host}` : ''}
-                                </div>
-                              )}
-                              <div className="progress mt-1" style={{ height: '5px', backgroundColor: 'var(--af-surface-raised)' }}>
-                                <div className="progress-bar bg-danger"
-                                  style={{
-                                    width: `${ffufRun?.steps_total
-                                      ? Math.round(((ffufRun.steps_done || 0) / ffufRun.steps_total) * 100)
-                                      : 0}%`,
-                                  }} />
-                              </div>
-                            </div>
-                          )}
-
-                          {!isFFUFRunning && ffufRun && ffufRun.steps_blocked > 0 && (
-                            <div className="small text-center mb-2" style={{ color: 'var(--af-danger-text)' }}>
-                              {ffufRun.steps_blocked} step(s) were refused before the last run started
-                            </div>
-                          )}
-                          {!isFFUFRunning && ffufRun && ffufRun.status === 'error' && (
-                            <div className="small text-center mb-2" style={{ color: 'var(--af-danger-text)' }}>Last run failed</div>
-                          )}
-                          {!isFFUFRunning && ffufRun && ffufRun.status === 'cancelled' && (
-                            <div className="small text-center mb-2" style={{ color: 'var(--af-text-secondary)' }}>
-                              Last run was cancelled
-                            </div>
-                          )}
-
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenFFUFSettingsModal} disabled={!activeTarget}>
-                              Settings
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenFFUFConfigModal} disabled={!activeTarget}>
-                              Configure
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenFFUFURLResultsModal} disabled={!activeTarget}>
-                              Results
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-scan" onClick={startFFUFFlow} disabled={!activeTarget || isFFUFRunning}>
-                              <span className="btn-content">
-                                {isFFUFRunning ? <Spinner animation="border" size="sm" /> : 'Scan'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-
-                <h4 className="af-section-heading mb-3 fs-5 mt-4"><span className="af-section-index">10</span>Consolidate Attack Vectors</h4>
-                <HelpMeLearn section="urlConsolidateAttackVectors" />
-                <Row className="mb-4">
-                  <Col md={12}>
-                    <Card className={`h-100 text-center af-tool-card ${isConsolidatingAttackVectors || isProbingReflection || triageRunning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">Consolidate Attack Vectors</Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          An attack vector is one request carrying user-controlled input the application
-                          actually processes: a verb, a host, a path, the parameters in play, and the
-                          single place a payload goes. Consolidate folds everything the crawls, the
-                          archives, Arjun, x8 and FFUF found into one list of unique vectors to test.
-                          Investigate then sends a canary through each one and records what came
-                          back, so the scanners can be aimed at the vectors that already put your
-                          input into a response.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          {attackVectorCoverage && (
-                            <div className="af-metric-grid mb-3 card-metric">
-                              <div className="af-metric-cell">
-                                <div className={`af-metric-val ${attackVectorCounts.total > 0 ? '' : 'is-zero'}`.trim()}>
-                                  {formatCount(attackVectorCounts.total ?? 0)}
-                                </div>
-                                <div className="af-metric-label card-metric-label">Total</div>
-                              </div>
-                              {Array.from(new Set([
-                                ...(attackVectorCoverage.points || []),
-                                ...VECTOR_INSERTION_POINTS,
-                              ])).map((point) => {
-                                const n = (attackVectorCoverage.by_insertion_point || {})[point] ?? 0;
-                                const candidates = ((attackVectorReflection || {}).grades_by_point
-                                  || {})[point] || {};
-                                const high = candidates.xss_candidate_high ?? 0;
-                                const chain = candidates.xss_candidate_chain ?? 0;
-                                const low = candidates.xss_candidate_low ?? 0;
-                                const reflecting = high + chain + low;
-                                return (
-                                  <div className="af-metric-cell" key={point}>
-                                    <div
-                                      className={`af-metric-val ${reflecting > 0 ? 'is-critical card-metric-candidate' : (n > 0 ? '' : 'is-zero')}`.trim()}
-                                      title={reflecting > 0
-                                        ? `${reflecting} vector(s) here reflect a payload back unencoded. Open the results for the grade.`
-                                        : undefined}>
-                                      {formatCount(n)}
-                                    </div>
-                                    <div className="af-metric-label card-metric-label">
-                                      {insertionPointLabel(point)}
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-                          {attackVectorReflectionError && (
-                            <Alert variant="warning" className="py-2 small mb-3">
-                              {attackVectorReflectionError}
-                            </Alert>
-                          )}
-                          {attackVectorReflection && isProbingReflection && (
-                            <div className="small text-center mb-3 d-flex align-items-center justify-content-center gap-2 flex-wrap" style={{ color: 'var(--af-text-secondary)' }}>
-                              <Spinner animation="border" size="sm" />
-                              <span>
-                                {attackVectorReflection.cancelling
-                                  ? 'Cancelling'
-                                  : attackVectorReflection.phase === 'passive'
-                                    ? 'Reading stored responses'
-                                    : 'Probing'}
-                                {!attackVectorReflection.cancelling
-                                  && attackVectorReflection.phase !== 'passive'
-                                  && attackVectorReflection.progress
-                                  ? ` ${formatCount(attackVectorReflection.progress.done ?? 0)} of ${formatCount(attackVectorReflection.progress.total ?? 0)}`
-                                  : ''}
-                              </span>
-                              {!attackVectorReflection.cancelling && (
-                                <Button
-                                  variant="secondary"
-                                  size="sm"
-                                  className="af-btn-cancel-scan py-0 px-2"
-                                  style={{ fontSize: '0.75rem' }}
-                                  onClick={handleCancelReflectionProbe}
-                                >
-                                  Cancel
-                                </Button>
-                              )}
-                            </div>
-                          )}
-                          {triageRunError && (
-                            <Alert variant="warning" className="py-2 small mb-3">
-                              {triageRunError}
-                            </Alert>
-                          )}
-                          {triageLine && (
-                            <div className="small text-center mb-3 d-flex align-items-center justify-content-center gap-2 flex-wrap"
-                              style={{ color: triageLine.unknown ? 'var(--af-warning-text)' : 'var(--af-text-secondary)' }}>
-                              {triageLine.running && <Spinner animation="border" size="sm" />}
-                              <span>{triageLine.text}</span>
-                              <Button variant="link"
-                                className="p-0 small align-baseline"
-                                style={{ color: 'var(--af-info-icon)' }}
-                                data-triage-open="1"
-                                onClick={() => setShowTriageRunModal(true)}
-                                disabled={!activeTarget}>
-                                Triage Coverage
-                              </Button>
-                              {triageRunning && !(triageRunStatus && triageRunStatus.cancelling) && (
-                                <Button
-                                  variant="secondary"
-                                  size="sm"
-                                  className="af-btn-cancel-scan py-0 px-2"
-                                  style={{ fontSize: '0.75rem' }}
-                                  onClick={handleCancelTriageRun}
-                                >
-                                  Cancel
-                                </Button>
-                              )}
-                            </div>
-                          )}
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary"
-                              onClick={handleConsolidateAttackVectors}
-                              disabled={!activeTarget || isConsolidatingAttackVectors}>
-                              <span className="btn-content">
-                                {isConsolidatingAttackVectors ? <Spinner animation="border" size="sm" /> : 'Consolidate'}
-                              </span>
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary"
-                              onClick={handleOpenAttackVectorConfigureModal}
-                              disabled={!activeTarget}>
-                              Configure
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary"
-                              onClick={handleAddAttackVectorManually} disabled={!activeTarget}>
-                              Add Manually
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary"
-                              onClick={handleOpenUniqueAttackVectorsModal} disabled={!activeTarget}>
-                              Unique Attack Vectors
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary"
-                              onClick={handleOpenPointersModal} disabled={!activeTarget}>
-                              Pointers
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-scan"
-                              onClick={handleProbeReflection}
-                              disabled={!activeTarget || isProbingReflection || isConsolidatingAttackVectors}
-                              title="Three passes. Passive reads the requests and responses the crawl already stored and records every input whose value comes back, sending nothing. Active sends one canary per input on the SAFE verbs only; POST, PUT, PATCH and DELETE are never sent, and a body input is answered from the stored exchange instead. The classifier pass then probes each input for the attack classes enabled on the Configure tab, and it does not send a mutating (state-changing) request unless you raise the mutating allowance on the Configure tab, which is zero by default. Use the Configure tab to narrow which endpoints are in scope.">
-                              <span className="btn-content">
-                                {isProbingReflection ? <Spinner animation="border" size="sm" /> : 'Investigate'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-
-                {ATTACK_TOOL_SECTIONS.map((section, sectionIdx) => (
-                  <div key={section.key}>
-                    <div className="d-flex align-items-center justify-content-between mt-4 mb-3">
-                      <h4 className="af-section-heading fs-5 mb-0">
-                        <span className="af-section-index">{String(11 + sectionIdx).padStart(2, '0')}</span>
-                        {section.title}
-                      </h4>
-                    </div>
-                    <HelpMeLearn section={`attackTools:${section.key}`} />
-                    <Row className="mb-4 g-3">
-                      {section.tools.map((tool) => (
-                        <Col md={section.tools.length >= 3 ? 4 : 6} key={tool.key}>
-                          <AttackToolCard
-                            tool={tool}
-                            status={vectorToolStatus[tool.key]}
-                            disabled={!activeTarget}
-                            onConfig={(t) => handleAttackToolAction('Config', t)}
-                            onScan={(t) => handleAttackToolAction('Scan', t)}
-                            onResults={(t) => handleAttackToolAction('Results', t)}
-                          />
-                        </Col>
-                      ))}
-                    </Row>
-                  </div>
-                ))}
-
-                <h4 className="af-section-heading mb-3 fs-5 mt-4">
-                  <span className="af-section-index">{String(11 + ATTACK_TOOL_SECTIONS.length).padStart(2, '0')}</span>
-                  Threat Modeling
-                </h4>
-                <HelpMeLearn section="threatModeling" />
-                <Row className="mb-4">
-                  <Col md={12}>
-                    <Card className="h-100 text-center af-tool-card" style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">STRIDE Threat Model</Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Perform comprehensive threat modeling using the STRIDE methodology to identify security threats across six categories. The counts below reflect the threat-model details filled out for this target so far.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${threatModelCounts.questions > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(threatModelCounts.questions)}</div>
-                              <div className="af-metric-label card-metric-label">High-Level Questions</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${threatModelCounts.mechanisms > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(threatModelCounts.mechanisms)}</div>
-                              <div className="af-metric-label card-metric-label">Mechanisms</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${threatModelCounts.notableObjects > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(threatModelCounts.notableObjects)}</div>
-                              <div className="af-metric-label card-metric-label">Notable Objects</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${threatModelCounts.securityControls > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(threatModelCounts.securityControls)}</div>
-                              <div className="af-metric-label card-metric-label">Security Controls</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${threatModelResultCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(threatModelResultCount)}</div>
-                              <div className="af-metric-label card-metric-label">Results</div>
-                            </div>
-                          </div>
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenApplicationQuestionsModal}>
-                              High-Level Questions
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenMechanismsModal}>
-                              Mechanisms
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenNotableObjectsModal}>
-                              Notable Objects
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenSecurityControlsModal}>
-                              Security Controls
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-scan" onClick={handleOpenThreatModelModal}>
-                              Threat Model
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-
-                <div className="d-flex justify-content-between align-items-center mb-3 mt-4" style={{ gap: '0.75rem' }}>
-                  <div className="d-flex align-items-baseline flex-wrap" style={{ gap: '0.5rem' }}>
-                    <h4 className="af-section-heading fs-5 mb-0">
-                      <span className="af-section-index">{String(12 + ATTACK_TOOL_SECTIONS.length).padStart(2, '0')}</span>
-                      Threat Model Results
-                    </h4>
-                    {/* How much of the model has a flow behind it. Counted through visibleThreats,
-                        the same helper every other read of these lists goes through, so a narrowed
-                        filter moves this number with the per-category counts instead of contradicting
-                        them. Silent while the links are unreadable: a zero there would assert nothing
-                        is mapped, which is a claim about the server this client cannot make. */}
-                    {!threatFlowLinksError && (() => {
-                      const shown = Object.values(threatModelResults || {})
-                        .flatMap((list) => visibleThreats(list, threatStatusFilter, threatSeverityFilter, threatAuthFilter));
-                      if (shown.length === 0) return null;
-                      const mapped = shown.filter((t) => (threatFlowLinksByThreat[String(t.id)] || []).length > 0).length;
-                      return (
-                        <span
-                          className="text-white-50"
-                          style={{ fontSize: '0.78rem' }}
-                          title="A threat is demonstrated when a recorded or built request flow is mapped onto it."
-                        >
-                          {mapped} of {shown.length} shown have a flow mapped
-                        </span>
-                      );
-                    })()}
-                  </div>
-                  <div className="d-flex align-items-center flex-wrap justify-content-end" style={{ gap: '0.75rem' }}>
-                  {/* All three dropdowns are the same shape: a checkbox per option, all ticked by
-                      default, and autoClose="outside" so several can be unticked without the menu
-                      shutting after each click. The toggle button turns red when anything is off, so a
-                      narrowed filter is visible without opening it - a filter you cannot see is how a
-                      card comes to look empty for no apparent reason.
-
-                      STATUS SITS LAST, where the "Hide rejected" switch it replaces used to sit, so
-                      the control an operator reaches for by muscle memory is in the same place. It is
-                      the only one carrying per-option counts, because it is the only one that
-                      replaced a control which already showed them. */}
-                  {[
-                    { id: 'threat-severity-filter', title: 'Severity', options: THREAT_SEVERITY_FILTERS,
-                      value: threatSeverityFilter, set: setThreatSeverityFilter },
-                    { id: 'threat-auth-filter', title: 'Auth', options: THREAT_AUTH_FILTERS,
-                      value: threatAuthFilter, set: setThreatAuthFilter },
-                    { id: 'threat-status-filter', title: 'Status', options: THREAT_STATUS_FILTERS,
-                      value: threatStatusFilter, set: setThreatStatusFilter, counts: threatStatusCounts },
-                  ].map((f) => {
-                    // Grey when everything is on, red when anything is filtered out. The state worth
-                    // signalling is binary - "you are looking at a subset" - so the button says that
-                    // and nothing else; the boxes themselves say which options are off.
-                    const narrowed = f.options.some((o) => f.value[o.key] === false);
-                    return (
-                      <Dropdown key={f.id} autoClose="outside">
-                        <Dropdown.Toggle
-                          size="sm"
-                          variant={narrowed ? 'outline-danger' : 'outline-secondary'}
-                          id={f.id}
-                          style={{ fontSize: '0.8rem' }}
-                        >
-                          {f.title}
-                        </Dropdown.Toggle>
-                        <Dropdown.Menu variant="dark" style={{ minWidth: '13rem' }}>
-                          {f.options.map((o) => (
-                            <div key={o.key} className="px-3 py-1">
-                              <Form.Check
-                                type="checkbox"
-                                id={`${f.id}-${o.key}`}
-                                // Counted across the WHOLE model rather than per card, because the
-                                // filter is section-wide and the question it answers is "how much of
-                                // this section is settled". A zero is printed rather than hidden:
-                                // "Rejected (0)" is information, while a bare "Rejected" leaves the
-                                // operator wondering whether the box does anything at all.
-                                label={f.counts ? `${o.label} (${f.counts[o.key] || 0})` : o.label}
-                                style={{ fontSize: '0.85rem' }}
-                                checked={f.value[o.key] !== false}
-                                onChange={(e) => f.set((prev) => ({ ...prev, [o.key]: e.target.checked }))}
-                              />
-                            </div>
-                          ))}
-                          <Dropdown.Divider />
-                          <div className="px-3 pb-1">
-                            <Button
-                              variant="link"
-                              size="sm"
-                              className="p-0 text-info"
-                              style={{ fontSize: '0.78rem' }}
-                              onClick={() => f.set(allChecked(f.options))}
-                            >
-                              Select all
-                            </Button>
-                          </div>
-                        </Dropdown.Menu>
-                      </Dropdown>
-                    );
-                  })}
-                  {/* Not a fourth entry in the dropdown array above: those all share a
-                      {id,title,options,value,set} shape and this has no options to tick. It sits
-                      beside them because it belongs to the same "how am I looking at this list"
-                      group, even though it filters nothing. */}
-                  <Form.Check
-                    type="switch"
-                    id="threat-show-animation"
-                    className="text-white-50"
-                    style={{ fontSize: '0.85rem' }}
-                    label="Show Animation"
-                    title="Validated threats glow. Turn this off to keep the green outline without the motion."
-                    checked={threatShowAnimation}
-                    onChange={(e) => setThreatShowAnimation(e.target.checked)}
-                  />
-                  </div>
-                </div>
-                <HelpMeLearn section="urlThreatModelResults" />
-                {[
-                  { key: 'spoofing', label: '(S)poofing', desc: 'Impersonation of users, systems, or data' },
-                  { key: 'tampering', label: '(T)ampering', desc: 'Malicious modification of data or code' },
-                  { key: 'repudiation', label: '(R)epudiation', desc: 'Denial of actions without proper logging' },
-                  { key: 'information_disclosure', label: '(I)nformation Disclosure', desc: 'Exposure of sensitive information' },
-                  { key: 'denial_of_service', label: '(D)enial of Service', desc: 'Preventing legitimate access' },
-                  { key: 'elevation_of_privilege', label: '(E)levation of Privilege', desc: 'Gaining unauthorized elevated permissions' }
-                ].map((cat) => (
-                  <Row className="mb-4" key={cat.key}>
-                    <Col md={12}>
-                      <Card className="shadow-sm">
-                        <Card.Body>
-                          <div className="d-flex justify-content-between align-items-start mb-1">
-                            <Card.Title className="text-danger mb-0">
-                              {cat.label}
-                              {/* Naming what is hidden, so a shrunken count cannot be mistaken for
-                                  threats having disappeared from the model - and attributing each
-                                  hidden row to the filter that ACTUALLY hid it.
-
-                                  MEASURED CORRECTION, AND IT IS WHY THE SPLIT EXISTS. This used to
-                                  print `total - visible` under the label "rejected hidden", which is
-                                  only true when the rejected toggle is the only narrowed filter. On
-                                  the live target, with "Hide rejected" on and the Low severity box
-                                  unticked, the Denial of Service card read "1 rejected hidden" and
-                                  Repudiation read "2 rejected hidden", and both categories hold zero
-                                  rejected threats. Now that status is a four-option filter the label
-                                  says "hidden by status" rather than naming one value, which is the
-                                  same fix generalised: the number counts what the STATUS filter
-                                  removed and nothing else. */}
-                              {(() => {
-                                const all = threatModelResults[cat.key] || [];
-                                const shown = visibleThreats(all, threatStatusFilter, threatSeverityFilter, threatAuthFilter);
-                                if (shown.length === 0) return null;
-                                // Rows passing severity and auth with the status axis switched OFF.
-                                // The gap between this and `shown` is exactly what the status filter
-                                // removed; the gap between this and `all` is what the other two took.
-                                const passOthers = visibleThreats(all, null, threatSeverityFilter, threatAuthFilter);
-                                const parts = [`${shown.length} documented`];
-                                if (passOthers.length > shown.length) {
-                                  parts.push(`${passOthers.length - shown.length} hidden by status`);
-                                }
-                                if (all.length > passOthers.length) {
-                                  parts.push(`${all.length - passOthers.length} hidden by severity or auth`);
-                                }
-                                return (
-                                  <span className="text-white-50 ms-2" style={{ fontSize: '0.8rem', fontWeight: 400 }}>
-                                    {parts.join(', ')}
-                                  </span>
-                                );
-                              })()}
-                            </Card.Title>
-                            <Button
-                              variant="outline-danger"
-                              size="sm"
-                              onClick={() => handleOpenPossibleAttacksModal(cat)}
-                            >
-                              Possible Attacks
-                            </Button>
-                          </div>
-                          <Card.Text className="text-white-50 small fst-italic mb-3">
-                            {cat.desc}
-                          </Card.Text>
-                          {visibleThreats(threatModelResults[cat.key], threatStatusFilter, threatSeverityFilter, threatAuthFilter).length === 0 ? (
-                            <div className="text-center text-white-50 py-4">
-                              {/* A category emptied BY THE FILTER must not claim there are no results:
-                                  that sentence would be false, and it is the reading that makes an
-                                  operator think the model lost data. */}
-                              {(() => {
-                                const all = (threatModelResults[cat.key] || []);
-                                if (all.length === 0) {
-                                  return 'There are currently no Threat Model results for this section.';
-                                }
-                                // Name the filter that is ACTUALLY responsible. Blaming the status
-                                // filter when a severity box did the hiding sends the operator to the
-                                // wrong control, and they conclude that control is broken.
-                                const causes = [];
-                                if (all.some((t) => threatStatusFilter[threatStatusKey(t)] === false)) {
-                                  causes.push('the Status filter');
-                                }
-                                if (all.some((t) => threatSeverityFilter[threatSeverityKey(t)] === false)) {
-                                  causes.push('the Severity filter');
-                                }
-                                if (all.some((t) => threatAuthFilter[threatAuthKey(t)] === false)) {
-                                  causes.push('the Auth filter');
-                                }
-                                const n = `${all.length} result${all.length === 1 ? '' : 's'}`;
-                                return causes.length
-                                  ? `All ${n} in this section are hidden by ${causes.join(' and ')}. Change that to read them.`
-                                  : `All ${n} in this section are hidden by the current filters.`;
-                              })()}
-                            </div>
-                          ) : (
-                            <Accordion data-bs-theme="dark" alwaysOpen>
-                              {visibleThreats(threatModelResults[cat.key], threatStatusFilter, threatSeverityFilter, threatAuthFilter).map((threat, threatIndex) => (
-                                <Accordion.Item
-                                  // Keyed on the threat's own id rather than its position. The list is
-                                  // now filterable, so an index-based eventKey would move an OPEN panel
-                                  // onto a different threat the moment a Status box is unticked.
-                                  eventKey={String(threat.id || threatIndex)}
-                                  key={threat.id || threatIndex}
-                                  // COMPOSED, never emptied. Two other places branch on this class
-                                  // being truthy: an inline 1px border for the quiet states, and the
-                                  // threat-body-panel wrapper. Clearing it to stop the glow would
-                                  // silently thin the border and drop the panel behind the prose.
-                                  className={[
-                                    threatTestStatus(threat.test_status).className,
-                                    threatTestStatus(threat.test_status).className && !threatShowAnimation
-                                      ? 'threat-static'
-                                      : '',
-                                  ].filter(Boolean).join(' ')}
-                                  style={{
-                                    // The glowing state owns its own border in CSS, so only the two
-                                    // quiet states set one here.
-                                    ...(threatTestStatus(threat.test_status).className
-                                      ? {}
-                                      : { border: `1px solid ${threatTestStatus(threat.test_status).border}` }),
-                                    marginBottom: '0.5rem',
-                                  }}
-                                >
-                                  <Accordion.Header>
-                                    <div className="d-flex justify-content-between align-items-start w-100 pe-2" style={{ gap: '12px' }}>
-                                      <div className="d-flex flex-column text-start">
-                                        {/* Severity and authentication sit side by side on one row above the
-                                            mechanism, so this strip lays out horizontally while the column
-                                            around it keeps stacking. It wraps rather than squeezing the
-                                            badges when the header is narrow. */}
-                                        {/* threat_code widens this guard: it is present on every row, so
-                                            without it the strip would still be hidden on threats that have
-                                            neither a severity nor a decided authenticated, which is most of
-                                            the backfilled ones, and the code is exactly what those rows need
-                                            most to be referrable. */}
-                                        {(threat.threat_code || threatSeverity(threat.severity) || typeof threat.authenticated === 'boolean') && (
-                                          <div className="d-flex flex-wrap align-items-center mb-1" style={{ gap: '0.25rem' }}>
-                                            {/* First in the strip and monospaced, because it is an
-                                                identifier to be read back out loud or typed into a
-                                                prompt, not a label to be skimmed. */}
-                                            {threat.threat_code && (
-                                              <span
-                                                title={'Reference this threat by its code, for example: "validate ' + threat.threat_code + '"'}
-                                                style={{
-                                                  backgroundColor: '#3a3f44',
-                                                  color: '#e9ecef',
-                                                  fontSize: '0.68rem',
-                                                  fontWeight: 700,
-                                                  letterSpacing: '0.08em',
-                                                  padding: '0.15rem 0.5rem',
-                                                  borderRadius: '0.25rem',
-                                                  fontFamily: 'var(--bs-font-monospace, monospace)',
-                                                }}
-                                              >
-                                                {threat.threat_code}
-                                              </span>
-                                            )}
-                                            {threatSeverity(threat.severity) && (
-                                              <span
-                                                style={{
-                                                  backgroundColor: threatSeverity(threat.severity).bg,
-                                                  color: threatSeverity(threat.severity).fg,
-                                                  fontSize: '0.68rem',
-                                                  fontWeight: 700,
-                                                  letterSpacing: '0.06em',
-                                                  padding: '0.15rem 0.5rem',
-                                                  borderRadius: '0.25rem',
-                                                  textTransform: 'uppercase',
-                                                }}
-                                              >
-                                                {threatSeverity(threat.severity).label}
-                                              </span>
-                                            )}
-                                            {/* Only a real boolean renders. A null means nobody has decided yet,
-                                                and a green "Unauthenticated" badge would assert the attack needs
-                                                no credential rather than admit the question is still open. */}
-                                            {typeof threat.authenticated === 'boolean' && (
-                                              <span
-                                                style={{
-                                                  backgroundColor: threat.authenticated ? '#7f1d1d' : '#14532d',
-                                                  color: threat.authenticated ? '#fecaca' : '#bbf7d0',
-                                                  fontSize: '0.68rem',
-                                                  fontWeight: 700,
-                                                  letterSpacing: '0.06em',
-                                                  padding: '0.15rem 0.5rem',
-                                                  borderRadius: '0.25rem',
-                                                  textTransform: 'uppercase',
-                                                }}
-                                                title={threat.authenticated
-                                                  ? 'The attacker must already hold an authenticated session'
-                                                  : 'Reachable with no credential at all'}
-                                              >
-                                                {threat.authenticated ? 'Auth Required' : 'Unauthenticated'}
-                                              </span>
-                                            )}
-                                          </div>
-                                        )}
-                                        <span className="text-danger" style={{ fontSize: '0.9rem' }}>
-                                          {threatTitle(threat)}
-                                        </span>
-                                        <span className="text-white-50" style={{ fontSize: '0.75rem', wordBreak: 'break-all' }}>
-                                          {threat.url}
-                                        </span>
-                                      </div>
-                                      <Badge
-                                        bg={threatTestStatus(threat.test_status).badge}
-                                        // Only the amber state carries one, and it has to: Bootstrap
-                                        // leaves a .bg-warning badge white, which is white on #ffc107
-                                        // and unreadable. Undefined everywhere else, which is the
-                                        // default white the other three already rely on.
-                                        text={threatTestStatus(threat.test_status).text}
-                                        className="flex-shrink-0 d-flex align-items-center gap-1"
-                                        style={threat.test_status === 'validated'
-                                          ? {
-                                              // Explicit colour rather than bg="success": the glow uses the
-                                              // brighter #20c997 because #198754 barely reads on the dark
-                                              // card, and a badge in a different green to its own halo
-                                              // looks like a mistake.
-                                              backgroundColor: '#20c997',
-                                              color: '#04231a',
-                                              fontWeight: 600,
-                                              fontSize: '0.8rem',
-                                              padding: '0.4em 0.7em',
-                                              // Gated on the toggle as well as the status: this
-                                              // halo is inline, so no CSS class can reach it and it
-                                              // would otherwise keep glowing with animation off.
-                                              boxShadow: threatShowAnimation
-                                                ? '0 0 12px rgba(32,201,151,0.95)'
-                                                : 'none',
-                                            }
-                                          : undefined}
-                                      >
-                                        {threat.test_status === 'validated' && (
-                                          <i className="bi bi-trophy-fill" />
-                                        )}
-                                        {threatTestStatus(threat.test_status).label}
-                                      </Badge>
-                                    </div>
-                                  </Accordion.Header>
-                                  <Accordion.Body className="bg-dark">
-                                    {/* Only the glowing state needs the panel; on a quiet item it would
-                                        be a box around nothing. */}
-                                    <div className={threatTestStatus(threat.test_status).className ? 'threat-body-panel' : ''}>
-                                    {/* Deliberately repeats the accordion header. Once the item is open the
-                                        header is easy to lose track of, especially on the long entries, so
-                                        the reader gets told again what they are looking at. Rendered on
-                                        every item, not just the glowing ones, so the layout does not
-                                        change shape depending on test status. */}
-                                    <div className="mb-3 pb-2 border-bottom border-secondary">
-                                      <div className="text-danger" style={{ fontSize: '0.95rem', fontWeight: 600 }}>
-                                        {threatTitle(threat)}
-                                      </div>
-                                    </div>
-                                    {/* The two reader-facing sections come FIRST. Before these, the only
-                                        way to learn what a threat actually was involved reading a
-                                        numbered attack procedure, which is a lot of work for a
-                                        question that deserves one line. */}
-                                    {threat.one_sentence && (
-                                      <div className="mb-3">
-                                        <div className="text-white-50 mb-1" style={{ fontSize: '0.72rem', letterSpacing: '0.04em' }}>
-                                          DESCRIBE THE ATTACK IN ONE SENTENCE
-                                        </div>
-                                        <div className="text-white" style={{ fontSize: '0.95rem', fontWeight: 500, lineHeight: 1.5 }}>
-                                          {threat.one_sentence}
-                                        </div>
-                                      </div>
-                                    )}
-                                    {threat.summary && (
-                                      <div className="mb-3">
-                                        <div className="text-white-50 mb-1" style={{ fontSize: '0.72rem', letterSpacing: '0.04em' }}>
-                                          SUMMARY
-                                        </div>
-                                        <div className="text-white" style={{ fontSize: '0.85rem', lineHeight: 1.6 }}>
-                                          {threat.summary}
-                                        </div>
-                                      </div>
-                                    )}
-                                    {threat.url && (
-                                      <div className="mb-3">
-                                        <div className="text-white-50 mb-1" style={{ fontSize: '0.72rem', letterSpacing: '0.04em' }}>
-                                          WHERE
-                                        </div>
-                                        <a
-                                          href={threat.url}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          className="text-info"
-                                          style={{ fontSize: '0.8rem', wordBreak: 'break-all' }}
-                                        >
-                                          {threat.url}
-                                        </a>
-                                      </div>
-                                    )}
-                                    {threat.steps.length > 0 && (
-                                      <div className="mb-3">
-                                        <div className="text-white-50 mb-1" style={{ fontSize: '0.72rem', letterSpacing: '0.04em' }}>
-                                          HOW THE ATTACK IS CARRIED OUT
-                                        </div>
-                                        <ol className="text-white ps-3 mb-0" style={{ fontSize: '0.82rem' }}>
-                                          {threat.steps.map((step, stepIndex) => (
-                                            <li key={stepIndex} className="mb-2">{step}</li>
-                                          ))}
-                                        </ol>
-                                      </div>
-                                    )}
-                                    {(threat.impact_customer_data || threat.impact_attacker_scope || threat.impact_company_reputation) && (
-                                      <div className="mb-3">
-                                        <div className="text-white-50 mb-2" style={{ fontSize: '0.72rem', letterSpacing: '0.04em' }}>
-                                          IMPACT
-                                        </div>
-                                        {[
-                                          { label: 'Customer data', text: threat.impact_customer_data },
-                                          { label: 'Attacker scope', text: threat.impact_attacker_scope },
-                                          { label: 'Company reputation', text: threat.impact_company_reputation },
-                                        ].filter((row) => row.text).map((row) => (
-                                          <div key={row.label} className="mb-2">
-                                            <div className="text-warning" style={{ fontSize: '0.74rem' }}>{row.label}</div>
-                                            <div className="text-white" style={{ fontSize: '0.82rem' }}>{row.text}</div>
-                                          </div>
-                                        ))}
-                                      </div>
-                                    )}
-                                    {threat.security_controls.length > 0 && (
-                                      <div>
-                                        <div className="text-white-50 mb-2" style={{ fontSize: '0.72rem', letterSpacing: '0.04em' }}>
-                                          SECURITY CONTROLS IN THE WAY
-                                        </div>
-                                        {threat.security_controls.map((sc, scIndex) => (
-                                          <div key={scIndex} className="mb-2">
-                                            <div className="text-warning" style={{ fontSize: '0.74rem' }}>
-                                              {sc.control || 'Unnamed control'}
-                                            </div>
-                                            {sc.explanation && (
-                                              <div className="text-white" style={{ fontSize: '0.82rem' }}>{sc.explanation}</div>
-                                            )}
-                                          </div>
-                                        ))}
-                                      </div>
-                                    )}
-                                    {/* Which recorded or built sequence demonstrates this threat.
-                                        In the BODY and not the header: the header already carries
-                                        severity, auth and test status, and this is a control the
-                                        operator uses while reading the threat rather than while
-                                        scanning the list. */}
-                                    <ThreatFlowLinks
-                                      threat={threat}
-                                      links={threatFlowLinksByThreat[String(threat.id)] || []}
-                                      flows={threatFlowChoices}
-                                      flowsById={threatFlowChoicesById}
-                                      flowsTotal={threatFlowChoicesTotal}
-                                      flowsLoading={threatFlowChoicesLoading}
-                                      flowsError={threatFlowChoicesError}
-                                      linksError={threatFlowLinksError}
-                                      actionError={threatFlowActionError
-                                        && threatFlowActionError.threat_id === String(threat.id)
-                                        ? threatFlowActionError.message
-                                        : ''}
-                                      busy={threatFlowBusyId === String(threat.id)}
-                                      onLink={(threatId, flowId) => setThreatFlowLink(threatId, flowId, false)}
-                                      onUnlink={(threatId, flowId) => setThreatFlowLink(threatId, flowId, true)}
-                                      onSetNote={(threatId, flowId, note) =>
-                                        setThreatFlowLink(threatId, flowId, false, note)}
-                                    />
-                                    {/* The operator's own notes on this threat, after the evidence
-                                        and before the verdict. Collapsed and unfetched until opened:
-                                        the list route is per threat, so anything eager here is one
-                                        request per threat on a 193-threat target. */}
-                                    <ThreatNotes
-                                      threat={threat}
-                                      notes={threatNotesByThreat[String(threat.id)] || []}
-                                      loaded={threatNotesLoaded[String(threat.id)] === true}
-                                      loading={threatNotesLoading[String(threat.id)] === true}
-                                      error={threatNotesError[String(threat.id)] || ''}
-                                      actionError={threatNotesActionError
-                                        && threatNotesActionError.threat_id === String(threat.id)
-                                        ? threatNotesActionError.message
-                                        : ''}
-                                      busy={threatNotesBusyId === String(threat.id)}
-                                      onOpen={fetchThreatNotes}
-                                      onCreate={createThreatNote}
-                                      onUpdate={updateThreatNote}
-                                      onDelete={deleteThreatNote}
-                                    />
-                                    {/* THE VERDICT ROW STAYS LAST. It is the control clicked most and
-                                        it has to be findable at the bottom of the body without
-                                        reading past anything; that is why the notes block above is
-                                        collapsed by default.
-
-                                        flex-wrap because there are now three verdict buttons plus
-                                        Clear on one row, and "Not Enough Info" is the widest label
-                                        of the set. Un-wrapped, a narrow card pushes Clear off the
-                                        end rather than shrinking anything. */}
-                                    <div className="d-flex align-items-center flex-wrap gap-2 mt-3 pt-3 border-top border-secondary">
-                                      <span className="text-white-50" style={{ fontSize: '0.72rem', letterSpacing: '0.04em' }}>
-                                        TESTED?
-                                      </span>
-                                      <Button
-                                        variant={threat.test_status === 'validated' ? 'success' : 'outline-success'}
-                                        size="sm"
-                                        onClick={() => handleSetThreatTestStatus(threat.id, 'validated')}
-                                      >
-                                        Validate
-                                      </Button>
-                                      <Button
-                                        variant={threat.test_status === 'rejected' ? 'danger' : 'outline-danger'}
-                                        size="sm"
-                                        onClick={() => handleSetThreatTestStatus(threat.id, 'rejected')}
-                                      >
-                                        Reject
-                                      </Button>
-                                      {/* Labelled with the status rather than an imperative, because
-                                          Validate and Reject are things you concluded and this one is
-                                          not: there is no verb for "I ran it and still do not know".
-                                          It matches the badge word for word so the click and its
-                                          result are recognisably the same thing. */}
-                                      <Button
-                                        variant={threat.test_status === 'not_enough_info' ? 'warning' : 'outline-warning'}
-                                        size="sm"
-                                        onClick={() => handleSetThreatTestStatus(threat.id, 'not_enough_info')}
-                                        title="The test was attempted and could not be settled: a missing precondition, an ambiguous refusal, or a control arm that did not pass. This is not a rejection."
-                                      >
-                                        Not Enough Info
-                                      </Button>
-                                      {threat.test_status && threat.test_status !== 'untested' && (
-                                        <Button
-                                          variant="outline-secondary"
-                                          size="sm"
-                                          onClick={() => handleSetThreatTestStatus(threat.id, 'untested')}
-                                        >
-                                          Clear
-                                        </Button>
-                                      )}
-                                    </div>
-                                    </div>
-                                  </Accordion.Body>
-                                </Accordion.Item>
-                              ))}
-                            </Accordion>
-                          )}
-                        </Card.Body>
-                      </Card>
-                    </Col>
-                  </Row>
-                ))}
-              </div>
-            )}
-          </div>
-        </Fade>
-      )}
+      <AppShell
+        route={route}
+        navigate={navigate}
+        lastWorkspaceHash={lastWorkspaceHash}
+      >
+        {activeTarget?.type === 'Company' && <CompanyWorkflow />}
+        {activeTarget?.type === 'Wildcard' && <WildcardWorkflow />}
+        {activeTarget?.type === 'URL' && <URLWorkflow />}
+      </AppShell>
       <Suspense fallback={<div />}>
         <MetaDataModal
           showMetaDataModal={showMetaDataModal}
           handleCloseMetaDataModal={handleCloseMetaDataModal}
           metaDataResults={mostRecentMetaDataScan}
           targetURLs={targetURLs}
+          loading={metaDataQuery.isLoading}
+          error={metaDataQuery.isLoadingError ? metaDataQuery.error : null}
           setTargetURLs={setMetaDataTargetURLs}
           fetchScopeTargets={fetchScopeTargets}
           onPopulateBurp={handleOpenToolsModalWithUrls}
@@ -11891,9 +9161,13 @@ function App() {
       </Suspense>
       <Suspense fallback={<div />}>
         <ConfigureMetaDataModal
+          key={activeTarget?.id}
           show={showConfigureMetaDataModal}
           handleClose={handleCloseConfigureMetaDataModal}
-          targetURLs={targetURLs}
+          activeTarget={activeTarget}
+          targetURLs={configureMetaDataQuery.data}
+          loading={configureMetaDataQuery.isLoading}
+          error={configureMetaDataQuery.isLoadingError ? configureMetaDataQuery.error : null}
           onSaveConfig={handleSaveMetaDataConfig}
           currentConfig={activeTarget ? metaDataScanConfigs[activeTarget.id] : null}
         />
@@ -11903,89 +9177,22 @@ function App() {
           show={showROIReport}
           onHide={handleCloseROIReport}
           targetURLs={targetURLs}
+          loading={roiReportQuery.isLoading}
+          error={roiReportQuery.isLoadingError ? roiReportQuery.error : null}
           setTargetURLs={setRoiTargetURLs}
           fetchScopeTargets={fetchScopeTargets}
         />
       </Suspense>
-      <Modal data-bs-theme="dark" show={showAutoScanHistoryModal} onHide={handleCloseAutoScanHistoryModal} size="xl" dialogClassName="modal-90w">
-        <Modal.Header closeButton>
-          <Modal.Title className='text-danger'>Auto Scan History</Modal.Title>
-        </Modal.Header>
-        <Modal.Body style={{overflowX: 'auto'}}>
-          <Table striped bordered hover responsive>
-            <thead>
-              <tr>
-                <th className="text-center">Start Time</th>
-                <th className="text-center">Duration</th>
-                <th className="text-center">Status</th>
-                <th className="text-center">Consolidated Subdomains</th>
-                <th className="text-center">Live Web Servers</th>
-                <th colSpan={6} className="text-center bg-dark border-danger">Subdomain Scraping</th>
-                <th className="text-center bg-dark border-danger">R1</th>
-                <th colSpan={2} className="text-center bg-dark border-danger">Brute Force</th>
-                <th className="text-center bg-dark border-danger">R2</th>
-                <th colSpan={2} className="text-center bg-dark border-danger">JS/Link Discovery</th>
-                <th className="text-center bg-dark border-danger">R3</th>
-                <th className="text-center bg-dark border-danger">Metadata</th>
-              </tr>
-              <tr>
-                <th colSpan={5}></th>
-                <th className="text-center" style={{width: '40px'}}>AM</th>
-                <th className="text-center" style={{width: '40px'}}>SL3</th>
-                <th className="text-center" style={{width: '40px'}}>AF</th>
-                <th className="text-center" style={{width: '40px'}}>GAU</th>
-                <th className="text-center" style={{width: '40px'}}>CTL</th>
-                <th className="text-center" style={{width: '40px'}}>SF</th>
-                <th className="text-center" style={{width: '40px'}}>HX1</th>
-                <th className="text-center" style={{width: '40px'}}>SDS</th>
-                <th className="text-center" style={{width: '40px'}}>CWL</th>
-                <th className="text-center" style={{width: '40px'}}>HX2</th>
-                <th className="text-center" style={{width: '40px'}}>GS</th>
-                <th className="text-center" style={{width: '40px'}}>SDZ</th>
-                <th className="text-center" style={{width: '40px'}}>HX3</th>
-                <th className="text-center" style={{width: '40px'}}>MD</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(!autoScanSessions || autoScanSessions.length === 0) ? (
-                <tr>
-                  <td colSpan={19} className="text-center text-white-50">
-                    No auto scan sessions found for this target.
-                  </td>
-                </tr>
-              ) : (
-                autoScanSessions.map((session) => (
-                  <tr key={session.session_id}>
-                    <td>{session.start_time}</td>
-                    <td>{session.duration || '-'}</td>
-                    <td>
-                      <span className={`text-${session.status === 'completed' ? 'success' : session.status === 'cancelled' ? 'warning' : 'primary'}`}>
-                        {session.status.charAt(0).toUpperCase() + session.status.slice(1)}
-                      </span>
-                    </td>
-                    <td className="text-center"><strong>{session.final_consolidated_subdomains || '0'}</strong></td>
-                    <td className="text-center"><strong>{session.final_live_web_servers || '0'}</strong></td>
-                    <td className="text-center">{session.config?.amass ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.sublist3r ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.assetfinder ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.gau ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.ctl ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.subfinder ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.httpx_round1 ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.shuffledns ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.cewl ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.httpx_round2 ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.gospider ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.subdomainizer ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{session.config?.httpx_round3 ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                    <td className="text-center">{(session.config?.metadata || session.config?.nuclei_screenshot) ? <i className="bi bi-check2 text-success" aria-label="Enabled" /> : <span className="text-secondary">-</span>}</td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </Table>
-        </Modal.Body>
-      </Modal>
+      {showAutoScanHistoryModal && (
+        <Suspense fallback={null}>
+          <AutoScanHistoryModal
+            show={showAutoScanHistoryModal}
+            handleClose={handleCloseAutoScanHistoryModal}
+            sessions={autoScanSessions}
+            scopeTarget={activeTarget?.scope_target || ''}
+          />
+        </Suspense>
+      )}
 
       {showMetabigorCompanyResultsModal && (<Suspense fallback={null}><MetabigorCompanyResultsModal
         showMetabigorCompanyResultsModal={showMetabigorCompanyResultsModal}
@@ -12000,126 +9207,25 @@ function App() {
         metabigorCompanyScans={metabigorCompanyScans}
       /></Suspense>)}
 
-      <Modal data-bs-theme="dark" show={showGoogleDorkingResultsModal} onHide={handleCloseGoogleDorkingResultsModal} size="lg">
-        <Modal.Header closeButton>
-          <Modal.Title className='text-danger'>Google Dorking Results</Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          {googleDorkingDomains.length === 0 ? (
-            <div className="text-center py-4">
-              <p className="text-white">No domains discovered yet.</p>
-              <p className="text-white-50 small">
-                Use the Manual Google Dorking tool to discover and add company domains.
-              </p>
-            </div>
-          ) : (
-            <div>
-              <p className="text-white mb-3">
-                Discovered domains for <strong>{activeTarget?.scope_target}</strong>:
-              </p>
-              <ListGroup variant="flush">
-                {googleDorkingDomains.map((domainData) => (
-                  <ListGroup.Item 
-                    key={domainData.id} 
-                    className="bg-dark border-secondary d-flex justify-content-between align-items-center"
-                  >
-                    <div>
-                      <span className="text-white">{domainData.domain}</span>
-                      <br />
-                      <div className="text-muted small card-metric-label">
-                        Added: {new Date(domainData.created_at).toLocaleDateString()}
-                      </div>
-                    </div>
-                    <Button 
-                      variant="outline-danger" 
-                      size="sm"
-                      onClick={() => deleteGoogleDorkingDomain(domainData.id)}
-                      title="Delete domain"
-                    >
-                      <i className="bi bi-trash"></i>
-                    </Button>
-                  </ListGroup.Item>
-                ))}
-              </ListGroup>
-              <div className="mt-3 text-center">
-                <div className="text-muted small card-metric-label">
-                  Total domains discovered: {googleDorkingDomains.length}
-                </div>
-              </div>
-            </div>
-          )}
-        </Modal.Body>
-        <Modal.Footer>
-          <Button variant="secondary" onClick={handleCloseGoogleDorkingResultsModal}>
-            Close
-          </Button>
-        </Modal.Footer>
-      </Modal>
+      {showGoogleDorkingResultsModal && (<Suspense fallback={null}><ManualDomainResultsModal
+        show={showGoogleDorkingResultsModal}
+        onHide={handleCloseGoogleDorkingResultsModal}
+        source="google_dorking"
+        scopeTarget={activeTarget?.scope_target || ''}
+        domains={googleDorkingDomains}
+        onDeleteDomain={deleteGoogleDorkingDomain}
+        onOpenManualTool={handleOpenGoogleDorkingManualModal}
+      /></Suspense>)}
 
-      <Modal data-bs-theme="dark" show={showReverseWhoisResultsModal} onHide={handleCloseReverseWhoisResultsModal} size="lg">
-        <Modal.Header closeButton>
-          <Modal.Title className='text-danger'>Reverse Whois Results</Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          {reverseWhoisDomains.length === 0 ? (
-            <div className="text-center py-4">
-              <p className="text-white">No domains discovered yet.</p>
-              <p className="text-white-50 small">
-                Use the Manual Reverse Whois tool to discover and add company domains.
-              </p>
-            </div>
-          ) : (
-            <div>
-              <p className="text-white mb-3">
-                Discovered domains for <strong>{activeTarget?.scope_target}</strong>:
-              </p>
-              <ListGroup variant="flush">
-                {reverseWhoisDomains.map((domainData) => (
-                  <ListGroup.Item 
-                    key={domainData.id} 
-                    className="bg-dark border-secondary d-flex justify-content-between align-items-center"
-                  >
-                    <div>
-                      <span className="text-white">{domainData.domain}</span>
-                      <br />
-                      <div className="text-muted small card-metric-label">
-                        Added: {new Date(domainData.created_at).toLocaleDateString()}
-                      </div>
-                    </div>
-                    <Button 
-                      variant="outline-danger" 
-                      size="sm"
-                      onClick={() => deleteReverseWhoisDomain(domainData.id)}
-                      title="Delete domain"
-                    >
-                      <i className="bi bi-trash"></i>
-                    </Button>
-                  </ListGroup.Item>
-                ))}
-              </ListGroup>
-              <div className="mt-3 text-center">
-                <div className="text-muted small card-metric-label">
-                  Total domains discovered: {reverseWhoisDomains.length}
-                </div>
-              </div>
-            </div>
-          )}
-        </Modal.Body>
-        <Modal.Footer>
-          <Button variant="secondary" onClick={handleCloseReverseWhoisResultsModal}>
-            Close
-          </Button>
-        </Modal.Footer>
-      </Modal>
-
-      <Modal data-bs-theme="dark" show={showGoogleDorkingHistoryModal} onHide={handleCloseGoogleDorkingHistoryModal} size="lg">
-        <Modal.Header closeButton>
-          <Modal.Title className='text-danger'>Google Dorking History</Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          <p className="text-white">Google Dorking scan history will be displayed here once functionality is implemented.</p>
-        </Modal.Body>
-      </Modal>
+      {showReverseWhoisResultsModal && (<Suspense fallback={null}><ManualDomainResultsModal
+        show={showReverseWhoisResultsModal}
+        onHide={handleCloseReverseWhoisResultsModal}
+        source="reverse_whois"
+        scopeTarget={activeTarget?.scope_target || ''}
+        domains={reverseWhoisDomains}
+        onDeleteDomain={deleteReverseWhoisDomain}
+        onOpenManualTool={handleOpenReverseWhoisManualModal}
+      /></Suspense>)}
 
       <Suspense fallback={<div />}>
         <GoogleDorkingModal
@@ -12139,17 +9245,6 @@ function App() {
         onDomainAdd={handleReverseWhoisDomainAdd}
         error={reverseWhoisError}
         onClearError={() => setReverseWhoisError('')}
-      /></Suspense>)}
-
-      {showAPIKeysConfigModal && (<Suspense fallback={null}><APIKeysConfigModal
-        show={showAPIKeysConfigModal}
-        handleClose={() => setShowAPIKeysConfigModal(false)}
-        onOpenSettings={() => {
-          setShowAPIKeysConfigModal(false);
-          setSettingsModalInitialTab('api-keys');
-          setShowSettingsModal(true);
-        }}
-        onApiKeySelected={handleApiKeySelected}
       /></Suspense>)}
 
       {showSecurityTrailsCompanyResultsModal && (
@@ -12209,17 +9304,12 @@ function App() {
         fetchScopeTargets={fetchScopeTargets}
         investigateResults={mostRecentInvestigateScan?.result ? JSON.parse(mostRecentInvestigateScan.result) : []}
       /></Suspense>)}
-      {showTrimRootDomainsModal && (<Suspense fallback={null}><TrimRootDomainsModal
-        show={showTrimRootDomainsModal}
-        handleClose={handleCloseTrimRootDomainsModal}
+      {trimKind && (<Suspense fallback={null}><TrimRecordsModal
+        show={Boolean(trimKind)}
+        onHide={handleCloseTrimRecordsModal}
         activeTarget={activeTarget}
-        onDomainsDeleted={handleDomainsDeleted}
-      /></Suspense>)}
-      {showTrimNetworkRangesModal && (<Suspense fallback={null}><TrimNetworkRangesModal
-        show={showTrimNetworkRangesModal}
-        handleClose={handleCloseTrimNetworkRangesModal}
-        activeTarget={activeTarget}
-        onDomainsDeleted={handleDomainsDeleted}
+        initialKind={trimKind}
+        onRecordsDeleted={handleDomainsDeleted}
       /></Suspense>)}
       {showLiveWebServersResultsModal && (<Suspense fallback={null}><LiveWebServersResultsModal
         show={showLiveWebServersResultsModal}
@@ -12236,13 +9326,6 @@ function App() {
         consolidatedCompanyDomains={consolidatedCompanyDomains}
         onSaveConfig={handleAmassEnumConfigSave}
       /></Suspense>)}
-      {showAmassIntelConfigModal && (<Suspense fallback={null}><AmassIntelConfigModal
-        show={showAmassIntelConfigModal}
-        handleClose={handleCloseAmassIntelConfigModal}
-        activeTarget={activeTarget}
-        consolidatedNetworkRanges={consolidatedNetworkRanges}
-        onSaveConfig={handleAmassIntelConfigSave}
-      /></Suspense>)}
       {showDNSxConfigModal && (<Suspense fallback={null}><DNSxConfigModal
         show={showDNSxConfigModal}
         handleClose={handleCloseDNSxConfigModal}
@@ -12253,6 +9336,7 @@ function App() {
       /></Suspense>)}
 
       {showCloudEnumConfigModal && (<Suspense fallback={null}><CloudEnumConfigModal
+        key={activeTarget?.id}
         show={showCloudEnumConfigModal}
         handleClose={handleCloseCloudEnumConfigModal}
         activeTarget={activeTarget}
@@ -12260,6 +9344,7 @@ function App() {
       /></Suspense>)}
 
       {showNucleiConfigModal && (<Suspense fallback={null}><NucleiConfigModal
+        key={activeTarget?.id}
         show={showNucleiConfigModal}
         handleClose={handleCloseNucleiConfigModal}
         activeTarget={activeTarget}
@@ -12268,10 +9353,12 @@ function App() {
       /></Suspense>)}
 
       {showWildcardNucleiConfigModal && (<Suspense fallback={null}><NucleiConfigModal
+        key={activeTarget?.id}
         show={showWildcardNucleiConfigModal}
         handleClose={handleCloseWildcardNucleiConfigModal}
         activeTarget={activeTarget}
         onSaveConfig={handleWildcardNucleiConfigSave}
+        autoTargets={wildcardNucleiConfig?.autoTargets ? wildcardNucleiConfig.targets : []}
         mode="wildcard"
       /></Suspense>)}
 
@@ -12296,11 +9383,20 @@ function App() {
         scans={katanaCompanyScans}
       /></Suspense>)}
 
-      {showKatanaURLResultsModal && (<Suspense fallback={null}><KatanaURLResultsModal
-        show={showKatanaURLResultsModal}
-        handleClose={handleCloseKatanaURLResultsModal}
+      {crawlerResultsTool && (<Suspense fallback={null}><CrawlerResultsSheet
+        show={Boolean(crawlerResultsTool)}
+        onHide={() => setCrawlerResultsTool(null)}
         activeTarget={activeTarget}
-        mostRecentKatanaURLScan={mostRecentKatanaURLScan}
+        tool={crawlerResultsTool}
+        scan={
+          crawlerResultsTool === 'katana'
+            ? mostRecentKatanaURLScan
+            : crawlerResultsTool === 'waybackurls'
+              ? mostRecentWaybackURLsScan
+              : crawlerResultsTool === 'gospider'
+                ? mostRecentGoSpiderURLScan
+                : mostRecentGAUURLScan
+        }
       /></Suspense>)}
 
       {showLinkFinderURLResultsModal && (<Suspense fallback={null}><LinkFinderURLResultsModal
@@ -12310,28 +9406,8 @@ function App() {
         mostRecentLinkFinderURLScan={mostRecentLinkFinderURLScan}
       /></Suspense>)}
 
-      {showWaybackURLsResultsModal && (<Suspense fallback={null}><WaybackURLsResultsModal
-        show={showWaybackURLsResultsModal}
-        handleClose={handleCloseWaybackURLsResultsModal}
-        activeTarget={activeTarget}
-        mostRecentWaybackURLsScan={mostRecentWaybackURLsScan}
-      /></Suspense>)}
-
-      {showGAUURLResultsModal && (<Suspense fallback={null}><GAUURLResultsModal
-        show={showGAUURLResultsModal}
-        handleClose={handleCloseGAUURLResultsModal}
-        activeTarget={activeTarget}
-        mostRecentGAUURLScan={mostRecentGAUURLScan}
-      /></Suspense>)}
-
-      {showGoSpiderURLResultsModal && (<Suspense fallback={null}><GoSpiderURLResultsModal
-        show={showGoSpiderURLResultsModal}
-        handleClose={handleCloseGoSpiderURLResultsModal}
-        activeTarget={activeTarget}
-        mostRecentGoSpiderURLScan={mostRecentGoSpiderURLScan}
-      /></Suspense>)}
-
       {showArjunConfigModal && (<Suspense fallback={null}><ArjunConfigModal
+        key={activeTarget?.id}
         show={showArjunConfigModal}
         handleClose={handleCloseArjunConfigModal}
         activeTarget={activeTarget}
@@ -12345,6 +9421,7 @@ function App() {
       /></Suspense>)}
 
       {showX8ConfigModal && (<Suspense fallback={null}><X8ConfigModal
+        key={activeTarget?.id}
         show={showX8ConfigModal}
         handleClose={handleCloseX8ConfigModal}
         activeTarget={activeTarget}
@@ -12377,6 +9454,7 @@ function App() {
       /></Suspense>)}
 
       {showWAFProbeConfigModal && (<Suspense fallback={null}><WAFProbeConfigModal
+        key={activeTarget?.id}
         show={showWAFProbeConfigModal}
         handleClose={() => setShowWAFProbeConfigModal(false)}
         activeTarget={activeTarget}
@@ -12387,6 +9465,7 @@ function App() {
       /></Suspense>)}
 
       {!!crawlerConfigTool && (<Suspense fallback={null}><CrawlerConfigModal
+        key={activeTarget?.id}
         show={!!crawlerConfigTool}
         handleClose={() => setCrawlerConfigTool(null)}
         activeTarget={activeTarget}
@@ -12427,14 +9506,6 @@ function App() {
         securityControls={securityControlsForThreatModel}
       /></Suspense>)}
 
-      {showAuthFlowModal && (<Suspense fallback={null}><AuthFlowModal
-        show={showAuthFlowModal}
-        handleClose={handleCloseAuthFlowModal}
-        category={authFlowCategory}
-        activeTarget={activeTarget}
-        onFlowsChange={fetchAuthFlowCounts}
-      /></Suspense>)}
-
       {showRecordAuthFlowsModal && (<Suspense fallback={null}><RecordAuthFlowsModal
         show={showRecordAuthFlowsModal}
         handleClose={handleCloseRecordAuthFlowsModal}
@@ -12470,8 +9541,8 @@ function App() {
         scopeTargetUrl={activeTarget?.scope_target}
       /></Suspense>)}
 
-      {showClientIdentityModal && (<Suspense fallback={null}><ClientIdentityPatternsModal
-        show={showClientIdentityModal}
+      {showClientIdentityPatternsModal && (<Suspense fallback={null}><ClientIdentityPatternsModal
+        show={showClientIdentityPatternsModal}
         handleClose={handleCloseClientIdentityModal}
         scopeTargetId={activeTarget?.id}
         scopeTargetUrl={activeTarget?.scope_target}
@@ -12627,15 +9698,8 @@ function App() {
         activeTarget={activeTarget}
         tool={vectorTool}
         category={vectorTool ? VECTOR_TOOL_CATEGORY.get(vectorTool.key) : undefined}
-        // A save used to leave the modal open with a line of grey text under the tabs, which on the
-        // Webhook tab meant an operator could type a callback URL, press Save and have no idea
-        // whether it took. The toast is the app's existing one, so this reads like every other save.
-        onSaved={(message, variant) => {
-          setToastTitle(variant === 'warning' ? 'Check this' : 'Saved');
-          setToastVariant(variant || 'success');
-          setToastMessage(message);
-          setShowToast(true);
-          setTimeout(() => setShowToast(false), variant === 'warning' ? 7000 : 4000);
+        onSaved={() => {
+          if (vectorTool) loadVectorToolStatus(vectorTool.key);
         }}
       /></Suspense>)}
 
@@ -12721,6 +9785,12 @@ function App() {
         show={showNucleiHistoryModal}
         handleClose={handleCloseNucleiHistoryModal}
         scans={nucleiScans}
+        scopeTarget={activeTarget?.scope_target || ''}
+        onOpenRun={(run) => {
+          setActiveNucleiScan(run);
+          handleCloseNucleiHistoryModal();
+          setShowNucleiResultsModal(true);
+        }}
       /></Suspense>)}
 
       {showWildcardNucleiResultsModal && (<Suspense fallback={null}><NucleiResultsModal
@@ -12737,6 +9807,12 @@ function App() {
         show={showWildcardNucleiHistoryModal}
         handleClose={handleCloseWildcardNucleiHistoryModal}
         scans={wildcardNucleiScans}
+        scopeTarget={activeTarget?.scope_target || ''}
+        onOpenRun={(run) => {
+          setActiveWildcardNucleiScan(run);
+          handleCloseWildcardNucleiHistoryModal();
+          setShowWildcardNucleiResultsModal(true);
+        }}
       /></Suspense>)}
 
       {/* Reached from the header rather than a target card, so it takes the whole target list and
@@ -12760,8 +9836,10 @@ function App() {
           />
         </Suspense>
       )}
-      </main>
-    </Container>
+    </WorkspaceContext.Provider>
+      </ActivityProvider>
+      </ToolPreferencesProvider>
+    </ScanStateProvider>
   );
 }
 

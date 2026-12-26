@@ -28,7 +28,7 @@ beforeEach(() => {
     json: () => Promise.resolve({ findings: rows, total: rows.length, truncated: false }),
   });
 });
-afterEach(() => { document.body.innerHTML = ''; });
+afterEach(() => { document.body.innerHTML = ''; sessionStorage.clear(); });
 
 async function mount() {
   document.body.innerHTML = '';
@@ -51,7 +51,15 @@ const columnText = (body, index) => bodyRows(body).map(
 
 async function clickHeader(body, label) {
   const th = [...body.querySelectorAll('thead th')].find((h) => h.textContent.includes(label));
-  await act(async () => { th.click(); });
+  const btn = th.querySelector('button') || th;
+  await act(async () => { btn.click(); });
+}
+
+async function openMoreFilters(body) {
+  const btn = [...body.querySelectorAll('button')].find((b) => b.textContent.includes('More filters'));
+  if (btn && btn.getAttribute('aria-expanded') !== 'true') {
+    await act(async () => { btn.click(); });
+  }
 }
 
 test('the columns are the ones worth seeing, with step last', async () => {
@@ -89,17 +97,17 @@ test('the payload column shows the word, not the keyword', async () => {
 test('any column can be sorted, both ways', async () => {
   const body = await mount();
   await clickHeader(body, 'Size');
-  expect(columnText(body, 4)).toEqual(['900', '500', '250', '30', '10']);
-  await clickHeader(body, 'Size');
   expect(columnText(body, 4)).toEqual(['10', '30', '250', '500', '900']);
+  await clickHeader(body, 'Size');
+  expect(columnText(body, 4)).toEqual(['900', '500', '250', '30', '10']);
 
+  await clickHeader(body, 'Step');
   await clickHeader(body, 'Step');
   expect(columnText(body, 6)[0]).toBe('7');
 });
 
 test('status, method and size can be filtered', async () => {
   const body = await mount();
-  const selects = [...body.querySelectorAll('select')];
   const setSelect = async (select, value) => {
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(
@@ -109,16 +117,20 @@ test('status, method and size can be filtered', async () => {
     });
   };
 
-  await setSelect(selects[0], '200');
+  const statusSel = body.querySelector('select[aria-label="Status"]');
+  await setSelect(statusSel, '200');
   expect(bodyRows(body)).toHaveLength(2);
 
-  await setSelect(selects[1], 'POST');
+  await openMoreFilters(body);
+  const methodSel = body.querySelector('select[aria-label="Method"]');
+  await setSelect(methodSel, 'POST');
   expect(bodyRows(body)).toHaveLength(1);
   expect(columnText(body, 3)).toEqual(['admin']);
 });
 
 test('size is filtered as a range', async () => {
   const body = await mount();
+  await openMoreFilters(body);
   const numbers = [...body.querySelectorAll('input[type=number]')];
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(
@@ -159,10 +171,10 @@ test('a finding whose canary answers differently is called out', async () => {
   });
   const body = await mount();
   const text = await expandRow(body);
-  expect(text).toContain('FFUF STATUS');
-  expect(text).toContain('BASELINE STATUS');
-  expect(text).toContain('FFUF SIZE');
-  expect(text).toContain('BASELINE SIZE');
+  expect(text).toContain('ffuf status');
+  expect(text).toContain('Baseline status');
+  expect(text).toContain('ffuf size');
+  expect(text).toContain('Baseline size');
   expect(text).toContain('differs from baseline');
 });
 
@@ -240,9 +252,9 @@ test('the strip shows the real ffuf status and size, not dashes', async () => {
   expect(text).toContain('182');
   expect(text).toContain('154');
   // Four labelled figures, none of them unknown.
-  ['FFUF STATUS', 'BASELINE STATUS', 'FFUF SIZE', 'BASELINE SIZE'].forEach((l) =>
+  ['ffuf status', 'Baseline status', 'ffuf size', 'Baseline size'].forEach((l) =>
     expect(text).toContain(l));
-  const strip = body.querySelector('.rounded.p-2.mb-3');
+  const strip = body.querySelector('[data-ffuf-baseline-strip]');
   expect(strip.textContent).not.toContain('-');
 });
 
@@ -278,6 +290,7 @@ test('rows can be filtered to the ones that differ from their control', async ()
     json: () => Promise.resolve({ findings: withBaseline, total: withBaseline.length, truncated: false }),
   });
   const body = await mount();
+  await openMoreFilters(body);
   const select = [...body.querySelectorAll('select')].find(
     (sel) => [...sel.options].some((o) => o.value === 'differs'));
   expect([...select.options].map((o) => o.textContent)).toContain('Differs from baseline (3)');
@@ -310,7 +323,7 @@ test('the top of the accordion shows the triage state', async () => {
     const body = await mount();
     const row = [...body.querySelectorAll('tbody tr')].find((tr) => tr.querySelectorAll('td').length > 1);
     await act(async () => { row.click(); });
-    const strip = body.querySelector('.rounded.p-2.mb-3');
+    const strip = body.querySelector('[data-ffuf-baseline-strip]');
     expect(strip.textContent).toContain(state);
     document.body.innerHTML = '';
   }

@@ -168,11 +168,11 @@ test('the form is built from the served vocabulary, not from a list in the clien
   expect(screen.getByText('Epsilon ports')).toBeInTheDocument();
 });
 
-test('the tabs are the groups the server declares, in that order', async () => {
+test('the groups are rendered in the order the server declares', async () => {
   openGeneric();
-  await waitFor(() => expect(screen.getByText('Invented Group A (2)')).toBeInTheDocument());
-  const first = screen.getByText('Invented Group A (2)');
-  const second = screen.getByText('Invented Group B (4)');
+  await waitFor(() => expect(screen.getByText('Invented Group A')).toBeInTheDocument());
+  const first = screen.getByText('Invented Group A');
+  const second = screen.getByText('Invented Group B');
   // Node.DOCUMENT_POSITION_FOLLOWING === 4.
   expect(first.compareDocumentPosition(second) & 4).toBeTruthy();
 });
@@ -211,6 +211,8 @@ test('the measured caveats and advisories are kept, as help text rather than as 
 
 test('the framework-owned values are listed read-only, with the reason', async () => {
   openGeneric();
+  await waitFor(() => expect(screen.getByRole('tab', { name: 'What runs' })).toBeInTheDocument());
+  fireEvent.click(screen.getByRole('tab', { name: 'What runs' }));
   await waitFor(() => expect(screen.getByText('-ownedflag')).toBeInTheDocument());
   expect(screen.getByText(/OWNED REASON/)).toBeInTheDocument();
   expect(screen.getByText(/refused on save/)).toBeInTheDocument();
@@ -262,7 +264,7 @@ test('saving posts typed values to the company endpoint and replaces the whole s
   fireEvent.change(document.getElementById('company-faketool-betaMinutes'), { target: { value: '7' } });
   // A fractional pause must NOT be truncated to 0, which for a pause means "no pause at all".
   fireEvent.change(document.getElementById('company-faketool-gammaPause'), { target: { value: '0.5' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
   await waitFor(() => expect(calls.some((c) => c.init && c.init.method === 'POST')).toBe(true));
   const post = calls.find((c) => c.init && c.init.method === 'POST');
@@ -292,7 +294,7 @@ test("the server's refusal is shown verbatim", async () => {
   mockFetch({ saveOk: false, saveResponse: { message: 'hostDiscoveryPorts needs at least 1 entry.' } });
   openGeneric();
   await waitFor(() => expect(screen.getByText('Alpha switch')).toBeInTheDocument());
-  fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(
     screen.getAllByText('hostDiscoveryPorts needs at least 1 entry.').length).toBeGreaterThan(0));
 });
@@ -306,7 +308,7 @@ test("a refusal that names a field is attached to that field", async () => {
   });
   openGeneric();
   await waitFor(() => expect(screen.getByText('Alpha switch')).toBeInTheDocument());
-  fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
   await waitFor(() => expect(screen.getByTestId('error-betaMinutes')).toBeInTheDocument());
   expect(screen.getByTestId('error-betaMinutes').textContent).toMatch(/must be at most 10 minutes/);
@@ -379,16 +381,16 @@ test('a list with too few entries is refused inline and blocks Save', async () =
 
   // Empty is not an error: it means "not set", it is not sent, and the tool uses its own list.
   expect(screen.queryByTestId('error-ordinaryNames')).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Save Settings' })).not.toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Save' })).not.toBeDisabled();
 
   fireEvent.click(screen.getByLabelText('alpha'));
   await waitFor(() => expect(screen.getByTestId('error-ordinaryNames')).toBeInTheDocument());
   expect(screen.getByTestId('error-ordinaryNames').textContent).toMatch(/at least 2 entries/);
-  expect(screen.getByRole('button', { name: 'Save Settings' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
 
   fireEvent.click(screen.getByLabelText('beta'));
   await waitFor(() => expect(screen.queryByTestId('error-ordinaryNames')).not.toBeInTheDocument());
-  expect(screen.getByRole('button', { name: 'Save Settings' })).not.toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Save' })).not.toBeDisabled();
 });
 
 // A free list is a control that knows it is a list, not a textarea split on newlines.
@@ -407,7 +409,7 @@ test('a free list adds and removes entries and posts them as an array', async ()
   await waitFor(() => expect(screen.getByLabelText('remove 3000')).toBeInTheDocument());
 
   fireEvent.click(screen.getByLabelText('remove 8443'));
-  fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
   await waitFor(() => expect(calls.some((c) => c.init && c.init.method === 'POST')).toBe(true));
   const sent = JSON.parse(calls.find((c) => c.init && c.init.method === 'POST').init.body);
@@ -427,7 +429,7 @@ test('a free list entry containing a comma stays one entry', async () => {
   fireEvent.keyDown(input, { key: 'Enter' });
   await waitFor(() => expect(screen.getByLabelText('remove Accept: text/html,application/xhtml')).toBeInTheDocument());
 
-  fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(calls.some((c) => c.init && c.init.method === 'POST')).toBe(true));
   const sent = JSON.parse(calls.find((c) => c.init && c.init.method === 'POST').init.body);
   expect(sent.settings.ordinaryPorts).toEqual(['Accept: text/html,application/xhtml']);
@@ -443,10 +445,9 @@ const openIPPortScan = (props = {}) => render(
 
 test('the on-prem scanner says what it really is and names no nmap tab', async () => {
   openIPPortScan();
-  // The tab titles are the SERVER's groups. Nothing here is called nmap.
-  await waitFor(() => expect(screen.getByText('Invented Range Group (1)')).toBeInTheDocument());
-  expect(screen.getByText(/there is no nmap here/i)).toBeInTheDocument();
-  expect(screen.queryByText(/nmap options to set/i)).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole('tab', { name: /Options/ })).toBeInTheDocument());
+  fireEvent.click(screen.getByRole('tab', { name: /Options/ }));
+  await waitFor(() => expect(screen.getByText('Invented Range Group')).toBeInTheDocument());
   expect(document.body.textContent).not.toMatch(/nmap scan|nmap settings|nmap configuration/i);
 });
 
@@ -476,7 +477,10 @@ test('the targets tab does not pretend a per-range selection exists', async () =
 test('changing the per-range limit updates the coverage preview before anything is saved', async () => {
   openIPPortScan();
   await waitFor(() => expect(screen.getByText('10.0.0.0/23')).toBeInTheDocument());
+  fireEvent.click(screen.getByRole('tab', { name: /Options/ }));
+  await waitFor(() => expect(document.getElementById('company-ip_port_scan-maxIpsPerRange')).toBeInTheDocument());
   fireEvent.change(document.getElementById('company-ip_port_scan-maxIpsPerRange'), { target: { value: '510' } });
+  fireEvent.click(screen.getByRole('tab', { name: /Targets/ }));
   await waitFor(() => expect(screen.getByText(/10\.0\.0\.1\s.+\s10\.0\.1\.254/)).toBeInTheDocument());
   expect(screen.queryByText(/never dialled/)).not.toBeInTheDocument();
 });
@@ -502,7 +506,7 @@ test('the Amass Enum domain picker still works when the company registry is miss
   // body above, so once it settles the saved domain is selected. Asserting right after the first
   // render would only see the empty selection from before the saved config arrived.
   await waitFor(() => expect(
-    screen.getByRole('button', { name: /Save Configuration \(1 domains\)/ }),
+    screen.getByRole('button', { name: /Save \(1 domain\)/ }),
   ).toBeInTheDocument());
 });
 
@@ -515,11 +519,13 @@ test('the Amass Enum modal carries the served settings as extra tabs beside its 
       consolidatedCompanyDomains={['invented-domain.example']}
     />,
   );
-  await waitFor(() => expect(screen.getByText('Domains (0)')).toBeInTheDocument());
-  expect(screen.getByText('Invented Group A (2)')).toBeInTheDocument();
-  expect(screen.getByText('What runs & what is fixed')).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole('tab', { name: /Targets/ })).toBeInTheDocument());
+  expect(screen.getByRole('tab', { name: /Options/ })).toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: 'What runs' })).toBeInTheDocument();
   // And the picker itself is still the first thing on screen.
   expect(screen.getByText('invented-domain.example')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('tab', { name: /Options/ }));
+  await waitFor(() => expect(screen.getByText('Invented Group A')).toBeInTheDocument());
 });
 
 // The other two pickers took the identical edit, and the failure mode being guarded against is a
@@ -533,9 +539,10 @@ test('the DNSx picker mounts with its settings tabs', async () => {
       consolidatedCompanyDomains={['invented-domain.example']}
     />,
   );
-  await waitFor(() => expect(screen.getByText('Invented Group B (4)')).toBeInTheDocument());
-  expect(screen.getByText('Domains (0)')).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole('tab', { name: /Targets/ })).toBeInTheDocument());
   expect(screen.getByText('invented-domain.example')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('tab', { name: /Options/ }));
+  await waitFor(() => expect(screen.getByText('Invented Group B')).toBeInTheDocument());
 });
 
 test('the Katana picker mounts with its settings tabs', async () => {
@@ -547,6 +554,7 @@ test('the Katana picker mounts with its settings tabs', async () => {
       consolidatedCompanyDomains={['invented-domain.example']}
     />,
   );
-  await waitFor(() => expect(screen.getByText('Invented Group A (2)')).toBeInTheDocument());
-  expect(screen.getByText('Targets (0)')).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole('tab', { name: /Targets/ })).toBeInTheDocument());
+  fireEvent.click(screen.getByRole('tab', { name: /Options/ }));
+  await waitFor(() => expect(screen.getByText('Invented Group A')).toBeInTheDocument());
 });

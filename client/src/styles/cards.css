@@ -1,0 +1,743 @@
+/* ==========================================================================
+   ToolCard, CardGrid, MetricGrid, RunStrip, StepList, ActionBar, OverflowMenu
+   BUILD-SPEC sections 2.4 through 2.10.
+   ========================================================================== */
+
+/* CardGrid (2.4.5, 2.4.8) */
+.af-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+  gap: var(--space-4);
+}
+.af-cards > .is-wide {
+  grid-column: 1 / -1;
+}
+
+.af-cards-endrow {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.af-cards-endrow.is-info {
+  background: var(--info-bg);
+  color: var(--info-text);
+  border-color: var(--border-hairline);
+}
+.af-cards-endrow-details {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.af-load-error-item {
+  padding: var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+  font-size: 13px;
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.af-load-error-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* ToolCard (2.4.5) */
+.af-tool {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  background: var(--surface-panel);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+}
+.af-tool.is-live {
+  border-color: var(--border-subtle);
+}
+.af-tool-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.af-tool-titles {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.af-tool-name-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.af-tool-name {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text);
+}
+.af-tool-name-link {
+  color: var(--text);
+  text-decoration: none;
+}
+.af-tool-name-link:hover {
+  text-decoration: underline;
+}
+.af-tool-repo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  color: var(--text-tertiary);
+  text-decoration: none;
+  border-radius: var(--radius-sm);
+}
+.af-tool-repo:hover {
+  color: var(--text);
+}
+.af-tool-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.af-tool-head > .af-pill {
+  margin-left: auto;
+  flex: none;
+}
+.af-tool-extra {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.af-tool.is-stale .af-stat-v {
+  opacity: 0.6;
+}
+.af-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+.af-tool-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.af-run-note {
+  font-size: 13px;
+  color: var(--text-secondary);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.af-run-note.is-warning {
+  color: var(--warning-text);
+}
+
+/* MetricGrid (2.5) */
+.af-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+.af-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.af-stat-l {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.af-stat-v {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.af-stat-v.is-zero,
+.af-stat-v.is-empty {
+  color: var(--text-tertiary);
+  font-weight: 500;
+}
+.af-stat-v.is-critical {
+  color: var(--severity-critical);
+}
+.af-stat-of {
+  font-weight: 500;
+  color: var(--text-tertiary);
+}
+.af-stat-sub {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.af-stat-skel {
+  width: 3rem;
+  height: 12px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  display: inline-block;
+}
+.af-stats.is-kpi {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 1px;
+  background: var(--border-hairline);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.af-stats.is-kpi .af-stat {
+  background: var(--surface-panel);
+  padding: var(--space-4);
+  gap: var(--space-1);
+}
+.af-stats.is-kpi .af-stat-l {
+  font-size: 13px;
+}
+.af-stats.is-kpi .af-stat-v {
+  font-size: 24px;
+  letter-spacing: -0.02em;
+}
+.af-stats.is-strip {
+  gap: var(--space-4);
+  padding: var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-canvas);
+}
+
+/* RunStrip (2.6) */
+.af-run {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.af-run-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.af-run-line .af-sep::before {
+  content: "\00B7";
+  color: var(--text-tertiary);
+}
+.af-run-item {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.af-run-cancel {
+  margin-left: auto;
+}
+.af-run-approval-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.af-run-reach {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+.af-bar {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  overflow: hidden;
+}
+.af-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--info-icon);
+}
+.af-bar.is-indeterminate > span {
+  width: 30%;
+  opacity: 0.6;
+}
+.af-bar.is-cancelling > span,
+.af-bar.is-paused > span {
+  background: var(--border-control);
+}
+.af-well {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-canvas);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: auto;
+}
+.af-well-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px var(--space-3);
+  margin: 0 0 var(--space-2);
+  font-size: 12px;
+}
+.af-well-facts dt {
+  color: var(--text-tertiary);
+  font-weight: 500;
+}
+.af-well-facts dd {
+  margin: 0;
+  color: var(--text);
+}
+
+/* Spinner (2.6) */
+.af-spin {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  animation: af-spin 0.8s linear infinite;
+}
+@keyframes af-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .af-spin {
+    animation: none;
+  }
+}
+
+/* StepList (2.7) */
+.af-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.af-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 52px;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border-hairline);
+}
+.af-step:last-child {
+  border-bottom: 0;
+}
+.af-step-n {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--border-subtle);
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  flex: none;
+}
+.af-step-n.is-done {
+  background: var(--success-bg);
+  border-color: transparent;
+  color: var(--success-icon);
+}
+.af-step-n.is-now {
+  border-color: var(--text);
+  color: var(--text);
+}
+.af-step-n.is-failed {
+  background: var(--danger-bg);
+  border-color: transparent;
+  color: var(--danger-icon);
+}
+.af-step-main {
+  flex: 1 1 200px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.af-step-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+.af-step-meta {
+  font-size: 13px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.af-step-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.af-step-collapse-row {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--surface-canvas);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+/* ActionBar (2.8.1) */
+.af-actions {
+  position: relative;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: auto;
+  min-width: 0;
+}
+.af-actions.is-wrap {
+  flex-wrap: wrap;
+}
+.af-actions-measure {
+  position: absolute;
+  inset: 0 auto auto 0;
+  visibility: hidden;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.af-actions-meta {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+.af-swap {
+  display: inline-grid;
+}
+.af-swap > span {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+}
+.af-swap > span[aria-hidden="true"] {
+  visibility: hidden;
+}
+
+/* OverflowMenu extensions (2.8.2) */
+.af-menu-panel.af-menu-panel--above {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+.af-menu-item-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.af-menu-item-reason {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  line-height: 1.3;
+  white-space: normal;
+}
+
+/* StatusPill & SeveritySummary (2.9.3, 2.10) */
+.af-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--text);
+  white-space: nowrap;
+}
+.af-pill-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+  flex: none;
+}
+.af-pill.is-off .af-pill-dot {
+  background: transparent;
+  border: 1px solid var(--text-tertiary);
+}
+.af-pill.is-success .af-pill-dot {
+  background: var(--success-icon);
+}
+.af-pill.is-warning .af-pill-dot {
+  background: var(--warning-icon);
+}
+.af-pill.is-danger .af-pill-dot {
+  background: var(--danger-icon);
+}
+.af-sev-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.af-sev.is-chip {
+  cursor: pointer;
+}
+.af-sev.is-chip[aria-pressed="true"] {
+  box-shadow: 0 0 0 1px var(--surface-canvas), 0 0 0 2px var(--red-tint);
+}
+
+/* Turn off dialog body */
+.af-turnoff-scope {
+  margin-top: var(--space-3);
+}
+
+/* Threat model results panels (2.16.5) */
+.af-threat-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+.af-threat-panel {
+  padding: var(--space-4);
+  background: var(--surface-panel);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  margin-bottom: var(--space-4);
+}
+.af-threat-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+}
+.af-threat-panel-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+.af-threat-panel-count {
+  margin-left: var(--space-2);
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+.af-threat-panel-desc {
+  margin: 0 0 var(--space-3);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.af-threat-empty {
+  text-align: center;
+  color: var(--text-secondary);
+  padding: var(--space-4) 0;
+  font-size: 13px;
+}
+.af-threat-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.af-threat-item {
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-canvas);
+  overflow: hidden;
+}
+.af-threat-item.is-validated {
+  border-color: var(--success-icon);
+}
+.af-threat-item.is-rejected {
+  border-color: var(--border-subtle);
+}
+.af-threat-item.is-not-enough-info {
+  border-color: var(--warning-icon);
+}
+.af-threat-summary {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-3);
+  background: transparent;
+  border: 0;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+}
+.af-threat-summary:hover {
+  background: var(--surface-raised);
+}
+.af-threat-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+}
+.af-threat-code {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+.af-threat-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+.af-threat-url {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-secondary);
+  word-break: break-all;
+}
+.af-threat-body {
+  padding: var(--space-3);
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  font-size: 13px;
+  color: var(--text);
+}
+.af-threat-field-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: var(--space-1);
+}
+.af-threat-verdict-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-hairline);
+}
+.af-threat-filter-menu {
+  padding: var(--space-2) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.af-threat-filter-opt {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+.af-waf-posture {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.af-waf-posture-lead {
+  color: var(--text);
+  font-weight: 500;
+}
+.af-waf-posture-lead.is-danger {
+  color: var(--danger-text);
+}
+
+/* Eligible vectors panel under Attack tools grids (2.16.4) */
+.af-eligible-panel {
+  margin-top: var(--space-4);
+  padding: var(--space-4);
+  background: var(--surface-panel);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.af-eligible-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.af-eligible-panel-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+.af-eligible-panel-note {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.af-eligible-panel-empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-tertiary);
+}
+
+

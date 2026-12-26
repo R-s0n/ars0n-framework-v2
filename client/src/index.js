@@ -10,6 +10,9 @@ import 'bootstrap-icons/font/bootstrap-icons.css';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
 import './styles/tokens.css';
+import './styles/cards.css';
+import './styles/shell.css';
+import './styles/tables.css';
 import './index.css';
 
 // Configure browser to remember scroll position on refresh

@@ -71,6 +71,115 @@
   --severity-low: #6cb6ff;
   --severity-info: #a6a6a6;
 
+  /* Chain and highlight tokens for reflection and pointer triage */
+  --af-chain-bg: #2e2040;
+  --af-chain-text: #d7b8ff;
+  --af-chain-border: #a370f7;
+  --af-mark-bg: #4c3b15;
+  --af-mark-fg: #ffe08a;
+
+  /* Severity badge surface and text pairs */
+  --sev-critical-bg: #7f1d1d;
+  --sev-critical-fg: #fecaca;
+  --sev-high-bg: #9a3412;
+  --sev-high-fg: #fed7aa;
+  --sev-medium-bg: #854d0e;
+  --sev-medium-fg: #fde68a;
+  --sev-low-bg: #1e3a5f;
+  --sev-low-fg: #bfdbfe;
+  --sev-info-bg: #334155;
+  --sev-info-fg: #cbd5e1;
+
+  /* Attack surface graph and RBAC matrix tokens */
+  --graph-asn: #ff6b6b;
+  --graph-network: #4ecdc4;
+  --graph-ip: #45b7d1;
+  --graph-server: #96ceb4;
+  --graph-cloud: #feca57;
+  --graph-fqdn: #ff9ff3;
+  --graph-link-host: #28a745;
+  --graph-link-run: #fd7e14;
+  --graph-link-cloud: #e83e8c;
+  --graph-link-resolve: #17a2b8;
+  --graph-link-service: #ffc107;
+  --graph-fallback: #666666;
+  --graph-label-bg: rgba(0, 0, 0, 0.8);
+  --rbac-can-bg: #146c43;
+  --rbac-forbidden-border: #ff8a8a;
+  --af-light-paper: #ffffff;
+
+  /* Workbench and flow visualization surface/accent tokens */
+  --af-spinner-track: rgba(242, 242, 242, 0.24);
+  --af-validated-top: rgba(92, 201, 143, 0.14);
+  --af-validated-bottom: rgba(92, 201, 143, 0.04);
+  --af-validated-glow-lo: rgba(92, 201, 143, 0.4);
+  --af-validated-glow-hi: rgba(92, 201, 143, 0.72);
+  --af-validated-glow-static: rgba(92, 201, 143, 0.55);
+  --af-validated-inset-lo: rgba(92, 201, 143, 0.08);
+  --af-validated-inset-hi: rgba(92, 201, 143, 0.18);
+  --af-validated-sweep: rgba(92, 201, 143, 0.24);
+  --af-validated-border: rgba(92, 201, 143, 0.3);
+  --af-transparent-white: rgba(255, 255, 255, 0);
+  --af-kb-flash: rgba(255, 92, 92, 0.22);
+  --af-cand-glow-lo: rgba(255, 92, 92, 0.7);
+  --af-cand-glow-hi: rgba(255, 92, 92, 0.95);
+  --af-cand-glow-far: rgba(255, 92, 92, 0.3);
+  --af-cand-glow-far-hi: rgba(255, 92, 92, 0.52);
+  --af-cand-glow-static: rgba(255, 92, 92, 0.85);
+  --af-cand-glow-static-far: rgba(255, 92, 92, 0.45);
+  --flow-canvas-deep: #101418;
+  --flow-card-bg: #212529;
+  --flow-card-bg-alt: #2b3035;
+  --flow-border: #495057;
+  --flow-muted: #8a94a6;
+  --flow-cyan: #0dcaf0;
+  --flow-cyan-bg: #04252b;
+  --flow-purple: #b18ae0;
+  --flow-orange: #fd7e14;
+  --flow-slate: #565d66;
+  --flow-silver: #adb5bd;
+  --flow-code-bg: #0f1215;
+  --flow-code-bg-alt: #14181c;
+  --flow-diff-add-bg: rgba(25, 135, 84, 0.22);
+  --flow-diff-del-bg: rgba(220, 53, 69, 0.22);
+  --flow-diff-chg-bg: rgba(255, 193, 7, 0.18);
+  --flow-subtle-bg: rgba(255, 255, 255, 0.03);
+  --flow-subtle-border: rgba(255, 255, 255, 0.1);
+  --flow-info-bg: rgba(13, 202, 240, 0.12);
+  --flow-info-border: rgba(13, 202, 240, 0.35);
+  --flow-warn-bg: rgba(255, 193, 7, 0.12);
+  --flow-warn-border: rgba(255, 193, 7, 0.35);
+  --flow-success-bg: rgba(25, 135, 84, 0.16);
+  --flow-success-border: rgba(25, 135, 84, 0.45);
+  --flow-danger-bg: rgba(220, 53, 69, 0.16);
+  --flow-danger-border: rgba(220, 53, 69, 0.45);
+  --flow-purple-bg: rgba(177, 138, 224, 0.14);
+  --flow-purple-border: rgba(177, 138, 224, 0.4);
+  --flow-editor-bg: #1e1e1e;
+  --flow-panel-deep: #1b1e21;
+  --flow-panel-darker: #191c1f;
+  --flow-warn-surface: #2b2410;
+  --flow-warn-deep: #332701;
+  --flow-warn-amber: #5a4300;
+  --flow-warn-border-strong: #997404;
+  --flow-danger-surface: #2b1215;
+  --flow-info-surface: #11242b;
+  --flow-badge-light: #e9ecef;
+
+  /* HTTP and JSON syntax highlighting tokens */
+  --syn-method: #4ec9b0;
+  --syn-text: #d4d4d4;
+  --syn-muted: #808080;
+  --syn-keyword: #569cd6;
+  --syn-string: #ce9178;
+  --syn-error: #f14c4c;
+  --syn-key: #9cdcfe;
+  --syn-number: #b5cea8;
+  --syn-dim: #6a6a6a;
+  --syn-light: #d0d0d0;
+  --syn-caret: #f8f9fa;
+  --syn-highlight-danger: rgba(255, 99, 99, 0.30);
+
   /* Type. Inter for the UI; JetBrains Mono only for technical values. */
   --font-ui: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas,
@@ -135,6 +244,10 @@
   --rail-w-collapsed: 64px;
   --pane-max: 1600px;
   --drawer-w: 420px;
+  --af-table-head-bg: var(--surface-panel);
+  --af-detail-w: 28rem;
+  --af-md-list-w: 22rem;
+  --af-md-third-w: 20rem;
   --modal-sm: 34rem;
   --modal-md: 45rem;
   --modal-lg: 64rem;
@@ -205,7 +318,6 @@
   --af-text-tertiary: var(--text-tertiary);
   --af-text-muted: var(--text-secondary);
   --af-text-subtle: var(--text-tertiary);
-  --af-text-dim: #6b6b6b; /* retired: deleted in PR 6c */
 
   /* --------------------------------------------------------------------------
    * 4. Legacy --af-* Action Tiers & Semantic Aliases
@@ -214,23 +326,15 @@
   --af-primary-bg-hover: var(--primary-bg-hover);
   --af-primary-fg: var(--primary-fg);
 
-  --af-scan-bg: #2a1f1f; /* retired: deleted in PR 6c */
-  --af-scan-bg-hover: #3a2323; /* retired: deleted in PR 6c */
-  --af-scan-fg: #ffb4b4; /* retired: deleted in PR 6c */
-  --af-scan-border: rgba(255, 92, 92, 0.48); /* retired: deleted in PR 6c */
-
-  --af-cancel-bg: #3b2020; /* retired: deleted in PR 6c */
-  --af-cancel-bg-hover: #4a2626; /* retired: deleted in PR 6c */
-  --af-cancel-fg: #ffb4b4; /* retired: deleted in PR 6c */
-  --af-cancel-border: rgba(255, 92, 92, 0.45); /* retired: deleted in PR 6c */
-
-  --af-danger-solid-bg: #9e1c1c; /* retired: deleted in PR 6c */
-  --af-danger-solid-hover: #b52222; /* retired: deleted in PR 6c */
-  --af-danger-solid-fg: #ffffff; /* retired: deleted in PR 6c */
-
-  --af-target-card-bg: #2a1f1f; /* retired: deleted in PR 6c */
-  --af-target-card-border: rgba(255, 92, 92, 0.34); /* retired: deleted in PR 6c */
-  --af-running-rail: #ff5c5c; /* retired: deleted in PR 6c */
+  --af-danger-border: rgba(255, 92, 92, 0.35);
+  --af-danger-border-strong: rgba(255, 92, 92, 0.45);
+  --af-warning-border: rgba(240, 181, 74, 0.35);
+  --af-success-border: rgba(92, 201, 143, 0.35);
+  --af-info-border: rgba(143, 184, 240, 0.35);
+  --af-focus-shadow: rgba(242, 242, 242, 0.18);
+  --af-hover-row: rgba(255, 255, 255, 0.04);
+  --af-hover-header: rgba(255, 255, 255, 0.06);
+  --af-icon-active-bg: rgba(255, 92, 92, 0.12);
 
   --af-red: var(--red);
   --af-red-tint: var(--red-tint);
@@ -426,21 +530,10 @@ html,
   border-color: var(--af-border-subtle);
 }
 
-/* Quiet legacy Bootstrap red card outlines into subtle hairlines */
-.card.border-danger {
-  border-color: var(--af-border-subtle) !important;
-}
-
 .card-title {
   color: var(--af-text);
   font-weight: 600;
   letter-spacing: -0.015em;
-}
-
-/* Keep card titles crisp white even on untouched legacy cards */
-.card-title.text-danger,
-.modal-title.text-danger {
-  color: var(--af-text) !important;
 }
 
 .af-tool-card {
@@ -452,23 +545,6 @@ html,
 
 .af-tool-card:hover {
   border-color: var(--af-border-subtle);
-}
-
-.af-tool-card.af-card-running,
-.card.af-card-running {
-  box-shadow: inset 3px 0 0 var(--af-running-rail);
-  border-color: rgba(255, 92, 92, 0.34);
-}
-
-/* Tactical Ars0n Active Scope Target Banner */
-.af-scope-card {
-  background-color: var(--af-target-card-bg) !important;
-  border: 1px solid var(--af-target-card-border) !important;
-  border-radius: var(--af-radius-lg);
-}
-
-.af-scope-card:hover {
-  border-color: rgba(255, 92, 92, 0.5) !important;
 }
 
 /* Section Headers with Tactical Monospace Index Chips (01..09) */
@@ -486,7 +562,7 @@ html,
   align-items: center;
   justify-content: center;
   font-family: var(--af-font-mono);
-  font-size: 0.72rem;
+  font-size: var(--font-size-12);
   font-weight: 600;
   padding: 2px 7px;
   border-radius: var(--af-radius-xs);
@@ -634,114 +710,21 @@ html,
   opacity: 0.85;
 }
 
-/* Tactical Ars0n Card Scan CTA (anchored far right on workflow cards) */
-.af-btn-scan,
-.btn.af-btn-scan {
-  background-color: var(--af-scan-bg);
-  border-color: var(--af-scan-border);
-  color: var(--af-scan-fg);
-  font-weight: 600;
-}
-
-.af-btn-scan:hover,
-.btn.af-btn-scan:hover,
-.af-btn-scan:focus-visible,
-.btn.af-btn-scan:focus-visible {
-  background-color: var(--af-scan-bg-hover);
-  border-color: var(--af-red-tint);
-  color: #ffffff;
-}
-
-.af-btn-scan:disabled,
-.btn.af-btn-scan:disabled {
-  background-color: var(--af-surface-raised);
-  border-color: var(--af-border-subtle);
-  color: var(--af-text-tertiary);
-  opacity: 0.85;
-}
-
-/* Toned-down crimson Cancel CTA for running scans (replaces harsh solid red) */
-.af-btn-cancel-scan,
-.btn.af-btn-cancel-scan,
-.btn-danger {
-  background-color: var(--af-cancel-bg);
-  border-color: var(--af-cancel-border);
-  color: var(--af-cancel-fg);
-  font-weight: 600;
-}
-
-.af-btn-cancel-scan:hover,
-.btn.af-btn-cancel-scan:hover,
-.btn-danger:hover,
-.btn-danger:focus-visible {
-  background-color: var(--af-cancel-bg-hover);
-  border-color: var(--af-danger-icon);
-  color: #ffffff;
-}
-
-.btn-danger:disabled,
-.af-btn-cancel-scan:disabled {
-  background-color: var(--af-surface-raised);
-  border-color: var(--af-border-subtle);
-  color: var(--af-text-tertiary);
-  opacity: 0.8;
-}
-
-/* Final irreversible destructive confirm (ConfirmModal delete confirm only) */
-.af-btn-danger-solid,
-.btn.af-btn-danger-solid {
-  background-color: var(--af-danger-solid-bg);
-  border-color: rgba(255, 92, 92, 0.35);
-  color: var(--af-danger-solid-fg);
-  font-weight: 600;
-}
-
-.af-btn-danger-solid:hover,
-.btn.af-btn-danger-solid:hover {
-  background-color: var(--af-danger-solid-hover);
-  border-color: var(--af-red-tint);
-  color: #ffffff;
-}
-
-/* Unified Quiet Secondary (upgrades all legacy outline-danger / secondary buttons) */
-.af-btn-secondary,
-.btn-outline-danger,
-.btn-secondary,
-.btn-outline-secondary,
-.btn-outline-light {
+/* Quiet Secondary */
+.af-btn-secondary {
   background-color: var(--af-surface-raised);
   border-color: var(--af-border-control);
   color: var(--af-text);
 }
 
 .af-btn-secondary:hover,
-.af-btn-secondary:focus-visible,
-.btn-outline-danger:hover,
-.btn-outline-danger:focus-visible,
-.btn-secondary:hover,
-.btn-secondary:focus-visible,
-.btn-outline-secondary:hover,
-.btn-outline-secondary:focus-visible,
-.btn-outline-light:hover,
-.btn-outline-light:focus-visible {
+.af-btn-secondary:focus-visible {
   background-color: var(--af-surface-overlay);
   border-color: var(--af-text-secondary);
-  color: #ffffff;
+  color: var(--link-hover);
 }
 
-.btn-outline-danger:active,
-.btn-outline-danger.active,
-.btn-secondary:active,
-.btn-outline-secondary:active {
-  background-color: #3e3e3e !important;
-  border-color: var(--af-text) !important;
-  color: #ffffff !important;
-}
-
-.af-btn-secondary:disabled,
-.btn-outline-danger:disabled,
-.btn-secondary:disabled,
-.btn-outline-secondary:disabled {
+.af-btn-secondary:disabled {
   background-color: var(--af-surface-raised);
   border-color: var(--af-border-subtle);
   color: var(--af-text-tertiary);
@@ -784,7 +767,7 @@ html,
 
 .af-btn-icon.is-active {
   color: var(--af-red-tint);
-  background-color: rgba(255, 92, 92, 0.12);
+  background-color: var(--af-icon-active-bg);
 }
 
 /* ============================================================================
@@ -794,29 +777,50 @@ html,
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 10px;
+  padding: 2px 10px;
   border-radius: var(--af-radius-pill);
   background-color: var(--af-surface-raised);
   border: 1px solid var(--af-border-hairline);
-  font-size: 0.78rem;
+  font-size: 13px;
   font-weight: 500;
   color: var(--af-text);
   white-space: nowrap;
-  line-height: 1.3;
+  line-height: 1.2;
 }
 
 .af-pill-dot {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   border-radius: 999px;
   background-color: var(--af-text-tertiary);
   flex: none;
 }
 
+.af-pill-spin {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  border: 2px solid var(--af-border-subtle);
+  border-top-color: var(--af-text);
+  flex: none;
+  animation: af-spin 0.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .af-pill-spin {
+    animation: none;
+  }
+}
+
+.af-pill.is-off .af-pill-dot,
+.af-pill.is-muted .af-pill-dot {
+  background-color: transparent;
+  border: 1px solid var(--af-text-tertiary);
+}
 .af-pill.is-success .af-pill-dot { background-color: var(--af-success-icon); }
-.af-pill.is-running .af-pill-dot { background-color: var(--af-info-icon); }
 .af-pill.is-warning .af-pill-dot { background-color: var(--af-warning-icon); }
 .af-pill.is-danger .af-pill-dot { background-color: var(--af-danger-icon); }
+.af-pill.is-off,
 .af-pill.is-muted { color: var(--af-text-secondary); }
 
 .af-sev {
@@ -827,10 +831,26 @@ html,
   border-radius: var(--af-radius-sm);
   background-color: var(--af-surface-canvas);
   border: 1px solid currentColor;
-  font-size: 0.74rem;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.3;
   white-space: nowrap;
+}
+
+.af-sev.is-chip {
+  cursor: pointer;
+  min-height: 28px;
+}
+
+.af-sev.is-chip[aria-pressed='true'] {
+  box-shadow: 0 0 0 1px var(--surface-canvas), 0 0 0 2px var(--red-tint);
+}
+
+.af-sev-summary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .af-sev.critical { color: var(--af-sev-critical); }
@@ -841,18 +861,13 @@ html,
 
 .af-status-code {
   display: inline-block;
-  padding: 2px 7px;
-  border-radius: var(--af-radius-xs);
   font-family: var(--af-font-mono);
-  font-size: 0.76rem;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
   line-height: 1.3;
+  color: var(--af-text);
+  font-variant-numeric: tabular-nums;
 }
-
-.af-status-code.s2 { background-color: var(--af-success-bg); color: var(--af-success-text); }
-.af-status-code.s3 { background-color: var(--af-info-bg); color: var(--af-info-text); }
-.af-status-code.s4 { background-color: var(--af-warning-bg); color: var(--af-warning-text); }
-.af-status-code.s5 { background-color: var(--af-danger-bg); color: var(--af-danger-text); }
 
 .af-tag {
   display: inline-flex;
@@ -861,7 +876,7 @@ html,
   border-radius: var(--af-radius-sm);
   background-color: var(--af-surface-raised);
   border: 1px solid var(--af-border-hairline);
-  font-size: 0.74rem;
+  font-size: var(--font-size-12);
   color: var(--af-text-secondary);
   white-space: nowrap;
 }
@@ -869,25 +884,25 @@ html,
 /* Quiet semantic alerts */
 .alert-danger {
   background-color: var(--af-danger-bg);
-  border-color: rgba(255, 92, 92, 0.35);
+  border-color: var(--af-danger-border);
   color: var(--af-danger-text);
 }
 
 .alert-warning {
   background-color: var(--af-warning-bg);
-  border-color: rgba(240, 181, 74, 0.35);
+  border-color: var(--af-warning-border);
   color: var(--af-warning-text);
 }
 
 .alert-success {
   background-color: var(--af-success-bg);
-  border-color: rgba(92, 201, 143, 0.35);
+  border-color: var(--af-success-border);
   color: var(--af-success-text);
 }
 
 .alert-info {
   background-color: var(--af-info-bg);
-  border-color: rgba(143, 184, 240, 0.35);
+  border-color: var(--af-info-border);
   color: var(--af-info-text);
 }
 
@@ -909,7 +924,7 @@ html,
   background-color: var(--af-surface-canvas);
   color: var(--af-text);
   border-color: var(--af-focus-ring);
-  box-shadow: 0 0 0 0.15rem rgba(242, 242, 242, 0.18);
+  box-shadow: 0 0 0 0.15rem var(--af-focus-shadow);
 }
 
 .form-control::placeholder,
@@ -949,7 +964,7 @@ html,
 .form-check-input:focus,
 .form-switch .form-check-input:focus {
   border-color: var(--af-focus-ring);
-  box-shadow: 0 0 0 0.2rem rgba(242, 242, 242, 0.2);
+  box-shadow: 0 0 0 0.2rem var(--af-focus-shadow);
 }
 
 /* ============================================================================
@@ -1117,7 +1132,7 @@ html,
 .af-chip.is-active {
   background-color: var(--af-surface-overlay);
   border-color: var(--af-border-overlay-control);
-  color: #ffffff;
+  color: var(--link-hover);
 }
 
 .af-bulk-bar {
@@ -1130,7 +1145,7 @@ html,
   margin-bottom: 12px;
   border-radius: var(--af-radius-md);
   background-color: var(--af-red-panel);
-  border: 1px solid var(--af-target-card-border);
+  border: 1px solid var(--border-subtle);
   font-size: 0.84rem;
 }
 
@@ -1335,7 +1350,7 @@ html,
 }
 
 .sortable-header:hover {
-  background-color: rgba(255, 255, 255, 0.06);
+  background-color: var(--af-hover-header);
   transition: background-color 150ms ease-out;
 }
 
@@ -1404,7 +1419,7 @@ html,
 }
 
 .st-row:hover {
-  background-color: rgba(255, 255, 255, 0.04);
+  background-color: var(--af-hover-row);
 }
 
 .st-row.st-active {
@@ -1474,7 +1489,7 @@ html,
   padding: 0.15rem 0.5rem;
   border-radius: var(--af-radius-pill);
   background: var(--af-danger-bg);
-  border: 1px solid rgba(255, 92, 92, 0.38);
+  border: 1px solid var(--af-danger-border);
   color: var(--af-danger-text);
 }
 
@@ -1522,7 +1537,7 @@ html,
 
 .af-toast-card.af-toast-danger {
   background-color: var(--af-danger-bg);
-  border-color: rgba(255, 92, 92, 0.45);
+  border-color: var(--af-danger-border-strong);
   border-left: 3px solid var(--af-danger-icon);
   color: var(--af-danger-text);
 }

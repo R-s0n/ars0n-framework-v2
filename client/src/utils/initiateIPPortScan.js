@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 const initiateIPPortScan = async (scopeTargetId, autoScanSessionId = null) => {
   const API_BASE_URL = '/api';
 
@@ -10,7 +11,7 @@ const initiateIPPortScan = async (scopeTargetId, autoScanSessionId = null) => {
   }
 
   try {
-    const response = await fetch(`${API_BASE_URL}/ip-port-scan/run`, {
+    const response = await targetFetch(`${API_BASE_URL}/ip-port-scan/run`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

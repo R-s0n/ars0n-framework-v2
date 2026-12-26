@@ -69,8 +69,8 @@ export const contentDiscoveryLessons = {
   },
 
   urlContentDiscoveryFfuf: {
-    title: "Driving FFUF Well",
-    overview: "FFUF sends one request per wordlist entry and shows you which ones came back interesting. Everything that separates a useful run from a wall of noise is in how you decide what interesting means, and that decision has to be made against the target's own baseline rather than from a template.",
+    title: "Driving ffuf Well",
+    overview: "ffuf sends one request per wordlist entry and shows you which ones came back interesting. Everything that separates a useful run from a wall of noise is in how you decide what interesting means, and that decision has to be made against the target's own baseline rather than from a template.",
     sections: [
       {
         title: "Baseline First, Filters Second, Volume Last",
@@ -101,7 +101,7 @@ export const contentDiscoveryLessons = {
         title: "Auto-Calibration, and When It Lies",
         icon: "fa-scale-balanced",
         content: [
-          "The -ac flag makes FFUF send a handful of deliberately random paths first, measure what the target returns for them, and filter anything matching that shape. It is the fastest way to get a clean result on a target with a soft not-found page, and it is the right default.",
+          "The -ac flag makes ffuf send a handful of deliberately random paths first, measure what the target returns for them, and filter anything matching that shape. It is the fastest way to get a clean result on a target with a soft not-found page, and it is the right default.",
           "It is also capable of hiding real findings. Auto-calibration suppresses responses that RESEMBLE the baseline, so on an application whose genuine content resembles its own not-found page, real results get filtered away silently. This has been measured on this framework in the opposite direction too: turning calibration off on one bypass tool took a clean report to three bypasses that did not exist.",
           "The habit worth building is to run once with calibration and once without on anything important, and to compare the counts. A large difference is telling you something about the target's response shapes that you want to know."
         ],
@@ -148,7 +148,7 @@ export const contentDiscoveryLessons = {
     ],
     furtherReading: [
       {
-        title: "Everything you need to know about FFUF - Codingo",
+        title: "Everything you need to know about ffuf - Codingo",
         url: "https://codingo.com/posts/2020-08-29-everything-you-need-to-know-about-ffuf/",
         description: "Calibration, filtering and pacing, from the tool's own community"
       },

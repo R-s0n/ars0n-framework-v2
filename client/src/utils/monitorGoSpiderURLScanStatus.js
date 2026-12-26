@@ -1,4 +1,4 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
 export const monitorActiveScan = async (
   scanId,
   setIsGoSpiderURLScanning,
@@ -7,29 +7,34 @@ export const monitorActiveScan = async (
   setMostRecentGoSpiderURLScanStatus,
   activeTarget
 ) => {
+  const poll = (delay) =>
+    pollTimeout(
+      () =>
+        monitorActiveScan(
+          scanId,
+          setIsGoSpiderURLScanning,
+          setGoSpiderURLScans,
+          setMostRecentGoSpiderURLScan,
+          setMostRecentGoSpiderURLScanStatus,
+          activeTarget
+        ),
+      delay
+    );
+
   try {
-    const response = await fetch(`/api/gospider-url/status/${scanId}`);
+    const response = await targetFetch(`/api/gospider-url/status/${scanId}`);
     if (!response.ok) {
       throw new Error('Failed to fetch GoSpider URL scan status');
     }
 
     const scanStatus = await response.json();
     console.log('[GOSPIDER-URL] Scan status:', scanStatus.status);
+    setMostRecentGoSpiderURLScan(scanStatus);
+    setMostRecentGoSpiderURLScanStatus(scanStatus.status);
 
     if (scanStatus.status === 'running' || scanStatus.status === 'pending') {
-      pollTimeout(
-        () =>
-          monitorActiveScan(
-            scanId,
-            setIsGoSpiderURLScanning,
-            setGoSpiderURLScans,
-            setMostRecentGoSpiderURLScan,
-            setMostRecentGoSpiderURLScanStatus,
-            activeTarget
-          ),
-        2000
-      );
-    } else if (scanStatus.status === 'success' || scanStatus.status === 'error') {
+      poll(2000);
+    } else {
       setIsGoSpiderURLScanning(false);
       await monitorGoSpiderURLScanStatus(
         activeTarget,
@@ -41,7 +46,7 @@ export const monitorActiveScan = async (
     }
   } catch (error) {
     console.error('[GOSPIDER-URL] Error monitoring active scan:', error);
-    setIsGoSpiderURLScanning(false);
+    poll(5000);
   }
 };
 
@@ -57,7 +62,7 @@ const monitorGoSpiderURLScanStatus = async (
   }
 
   try {
-    const response = await fetch(`/api/scopetarget/${activeTarget.id}/scans/gospider-url`);
+    const response = await targetFetch(`/api/scopetarget/${activeTarget.id}/scans/gospider-url`);
     if (!response.ok) {
       throw new Error('Failed to fetch GoSpider URL scans');
     }

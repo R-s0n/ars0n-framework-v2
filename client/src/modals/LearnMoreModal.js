@@ -1,122 +1,102 @@
 import React from 'react';
-import { Modal, Button } from 'react-bootstrap';
+import { AppModal, Callout } from '../components/ui';
 
-const LearnMoreModal = ({ show, handleClose, lesson }) => {
+function formatExternalHost(url) {
+  if (!url) return '';
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return '';
+  }
+}
+
+export default function LearnMoreModal({ show, handleClose, onHide, lesson }) {
+  const closeFn = onHide || handleClose;
   if (!lesson) return null;
 
   return (
-    <Modal 
-      show={show} 
-      onHide={handleClose} 
-      size="lg" 
-      data-bs-theme="dark"
-      centered
+    <AppModal
+      show={show}
+      onHide={closeFn}
+      size="md"
+      surface="dialog"
+      title={lesson.title || 'Learn more'}
+      lead={lesson.overview || undefined}
+      closeInFooter
     >
-      <Modal.Header closeButton className="bg-dark border-danger">
-        <Modal.Title className="text-danger fs-4">
-          <i className="fas fa-graduation-cap me-2"></i>
-          {lesson.title}
-        </Modal.Title>
-      </Modal.Header>
-      
-      <Modal.Body className="bg-dark text-light">
-        <div className="mb-4">
-          <h5 className="text-danger mb-3">
-            <i className="fas fa-info-circle me-2"></i>
-            Overview
-          </h5>
-          <p className="lead">{lesson.overview}</p>
-        </div>
+      <div className="af-a10-prose">
+        {Array.isArray(lesson.sections) &&
+          lesson.sections.map((section, index) => (
+            <section key={index} className="af-a5-stack">
+              <h3>{section.title}</h3>
+              {Array.isArray(section.content) &&
+                section.content.map((paragraph, pIndex) => (
+                  <p key={pIndex}>{paragraph}</p>
+                ))}
 
-        {lesson.sections && lesson.sections.map((section, index) => (
-          <div key={index} className="mb-4">
-            <h5 className="text-danger mb-3">
-              <i className={`fas ${section.icon} me-2`}></i>
-              {section.title}
-            </h5>
-            {section.content.map((paragraph, pIndex) => (
-              <p key={pIndex} className="mb-3">{paragraph}</p>
-            ))}
-            
-            {section.keyPoints && (
-              <div className="mb-3">
-                <h6 className="text-warning mb-2">Key Points:</h6>
-                <ul className="text-light">
-                  {section.keyPoints.map((point, pointIndex) => (
-                    <li key={pointIndex} className="mb-1">{point}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {section.examples && (
-              <div className="mb-3">
-                <h6 className="text-warning mb-2">Examples:</h6>
-                <div className="bg-secondary p-3 rounded">
-                  {section.examples.map((example, exIndex) => (
-                    <div key={exIndex} className="mb-2">
-                      <code className="text-info">{example.code}</code>
-                      {example.description && (
-                        <small className="d-block text-muted mt-1">{example.description}</small>
-                      )}
-                    </div>
-                  ))}
+              {Array.isArray(section.keyPoints) && section.keyPoints.length > 0 && (
+                <div className="af-a5-stack">
+                  <strong className="af-a5-card-title">Key points</strong>
+                  <ul>
+                    {section.keyPoints.map((point, pointIndex) => (
+                      <li key={pointIndex}>{point}</li>
+                    ))}
+                  </ul>
                 </div>
-              </div>
-            )}
-          </div>
-        ))}
+              )}
 
-        {lesson.practicalTips && (
-          <div className="mb-4">
-            <h5 className="text-danger mb-3">
-              <i className="fas fa-lightbulb me-2"></i>
-              Practical Tips for Bug Bounty Hunters
-            </h5>
-            <div className="bg-dark border border-warning p-3 rounded">
+              {Array.isArray(section.examples) && section.examples.length > 0 && (
+                <div className="af-a5-stack">
+                  <strong className="af-a5-card-title">Examples</strong>
+                  <div className="af-a5-card">
+                    {section.examples.map((example, exIndex) => (
+                      <div key={exIndex} className="af-a5-stack">
+                        <pre className="af-a5-well">
+                          <code>{example.code}</code>
+                        </pre>
+                        {example.description && (
+                          <span className="af-a5-hint">{example.description}</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+          ))}
+
+        {Array.isArray(lesson.practicalTips) && lesson.practicalTips.length > 0 && (
+          <Callout tone="info" title="Practical tips">
+            <ul className="mb-0">
               {lesson.practicalTips.map((tip, tipIndex) => (
-                <div key={tipIndex} className="mb-2">
-                  <i className="fas fa-arrow-right text-warning me-2"></i>
-                  <span>{tip}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-
-
-        {lesson.furtherReading && (
-          <div className="mb-4">
-            <h5 className="text-danger mb-3">
-              <i className="fas fa-book-open me-2"></i>
-              Further Reading
-            </h5>
-            <ul className="list-unstyled">
-              {lesson.furtherReading.map((resource, resIndex) => (
-                <li key={resIndex} className="mb-2">
-                  <a href={resource.url} target="_blank" rel="noopener noreferrer" className="text-info text-decoration-none">
-                    <i className="fas fa-external-link-alt me-2"></i>
-                    {resource.title}
-                  </a>
-                  {resource.description && (
-                    <small className="d-block text-muted ms-4">{resource.description}</small>
-                  )}
-                </li>
+                <li key={tipIndex}>{tip}</li>
               ))}
             </ul>
-          </div>
+          </Callout>
         )}
-      </Modal.Body>
-      
-      <Modal.Footer className="bg-dark border-danger">
-        <Button variant="outline-danger" onClick={handleClose}>
-          <i className="fas fa-times me-2"></i>
-          Close
-        </Button>
-      </Modal.Footer>
-    </Modal>
-  );
-};
 
-export default LearnMoreModal; 
+        {Array.isArray(lesson.furtherReading) && lesson.furtherReading.length > 0 && (
+          <section className="af-a5-stack">
+            <h3>Further reading</h3>
+            <ul className="af-a5-stack" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+              {lesson.furtherReading.map((resource, resIndex) => {
+                const host = formatExternalHost(resource.url);
+                const label = host ? `${resource.title} (${host})` : resource.title;
+                return (
+                  <li key={resIndex}>
+                    <a href={resource.url} target="_blank" rel="noopener noreferrer">
+                      {label}
+                    </a>
+                    {resource.description && (
+                      <div className="af-a5-hint">{resource.description}</div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+      </div>
+    </AppModal>
+  );
+}

@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateAssetfinderScan = async (
   activeTarget,
@@ -23,7 +24,7 @@ const initiateAssetfinderScan = async (
     setIsAssetfinderScanning(true);
     const body = { fqdn: domain };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/assetfinder/run`,
       {
         method: 'POST',
@@ -59,7 +60,7 @@ const initiateAssetfinderScan = async (
     setIsAssetfinderScanning(false);
     setMostRecentAssetfinderScan(null);
     setMostRecentAssetfinderScanStatus(null);
-    return { success: false, error: error.message };
+    return false;
   }
 };
 

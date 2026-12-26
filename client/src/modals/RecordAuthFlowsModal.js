@@ -1,6 +1,18 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Modal, Button, Nav, Form, Spinner, Badge, ListGroup, Alert, Row, Col } from 'react-bootstrap';
-import { confirmDialog } from '../components/ui';
+import { Form } from 'react-bootstrap';
+import {
+  AppModal,
+  Button,
+  Callout,
+  EmptyState,
+  HttpStatusCode,
+  InlineConfirm,
+  LoadingState,
+  MasterDetail,
+  PanelHead,
+  StatusPill,
+  Tabs,
+} from '../components/ui';
 
 // Records a real authentication against the target with the browser extension, and reviews what
 // was already captured.
@@ -271,12 +283,18 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
     }
   };
 
-  const deleteFlow = async (flowId) => {
-    if (!(await confirmDialog({ title: 'Delete Auth Flow', message: 'Delete this auth flow and all of its steps?', confirmLabel: 'Delete' }))) return;
+  const [pendingDelete, setPendingDelete] = useState(null);
+  const [listFilter, setListFilter] = useState('');
+
+  const confirmDeleteFlow = async (flowId) => {
     setBusy('delete-flow');
     try {
       const res = await fetch(`/api/auth-flows/flow/${flowId}`, { method: 'DELETE' });
-      if (!res.ok) { setError(`Could not delete the flow (${res.status})`); return; }
+      if (!res.ok) {
+        setError(`Could not delete the flow (${res.status})`);
+        return;
+      }
+      setPendingDelete(null);
       setSelection(null);
       setSteps([]);
       await fetchLists();
@@ -288,12 +306,15 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
     }
   };
 
-  const deleteRecording = async (recordingId) => {
-    if (!(await confirmDialog({ title: 'Delete Recording', message: 'Delete this recording and every request captured in it?', confirmLabel: 'Delete' }))) return;
+  const confirmDeleteRecording = async (recordingId) => {
     setBusy('delete-recording');
     try {
       const res = await fetch(`/api/auth-recording/${recordingId}`, { method: 'DELETE' });
-      if (!res.ok) { setError(`Could not delete the recording (${res.status})`); return; }
+      if (!res.ok) {
+        setError(`Could not delete the recording (${res.status})`);
+        return;
+      }
+      setPendingDelete(null);
       setSelection(null);
       setRequests([]);
       await fetchLists();
@@ -377,339 +398,390 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
   const activeInAnotherTab = activeRecording && activeRecording.category !== activeTab;
   const includedCount = requests.filter((r) => r.included).length;
 
+  const combinedListItems = useMemo(() => {
+    const q = listFilter.trim().toLowerCase();
+    const list = [
+      ...tabFlows.map((f) => ({
+        key: `flow:${f.id}`,
+        kind: 'flow',
+        id: f.id,
+        name: f.name,
+        raw: f,
+      })),
+      ...tabRecordings.map((r) => ({
+        key: `recording:${r.id}`,
+        kind: 'recording',
+        id: r.id,
+        name: r.name,
+        raw: r,
+      })),
+    ];
+    if (!q) return list;
+    return list.filter((item) => String(item.name || '').toLowerCase().includes(q));
+  }, [tabFlows, tabRecordings, listFilter]);
+
   return (
-    <Modal data-bs-theme="dark" show={show} onHide={handleClose} size="xl" dialogClassName="modal-90w">
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">
-          <i className="bi bi-record-circle me-2" />
-          Record Auth Flows
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="text-white" style={{ minHeight: '70vh' }}>
-        {!scopeTargetId ? (
-          <div className="text-center text-white-50 py-5">Select a scope target first.</div>
-        ) : (
-          <>
-            <Nav variant="pills" className="mb-3">
-              {CATEGORIES.map((c) => {
+    <AppModal
+      show={show}
+      onHide={handleClose}
+      size="full"
+      surface="workspace"
+      bodyFlush
+      title="Record auth flows"
+      lead={scopeTargetUrl || 'Capture live authentication flows with the browser extension'}
+      headerActions={
+        scopeTargetId ? (
+          activeRecording ? (
+            <Button
+              tier="danger"
+              size="sm"
+              busy={busy === 'stop'}
+              disabled={busy === 'stop'}
+              onClick={stopRecording}
+            >
+              Stop recording
+            </Button>
+          ) : (
+            <Button
+              tier="primary"
+              size="sm"
+              busy={busy === 'start'}
+              disabled={busy === 'start'}
+              onClick={startRecording}
+            >
+              Start recording
+            </Button>
+          )
+        ) : null
+      }
+    >
+      {!scopeTargetId ? (
+        <div className="af-a6-scroll">
+          <EmptyState icon="bi-record-circle" title="No scope target selected" body="Select a URL scope target first." />
+        </div>
+      ) : (
+        <div className="af-a6-body">
+          <div className="af-a6-bar" style={{ paddingBottom: 0, paddingTop: 'var(--space-2)' }}>
+            <Tabs
+              tabs={CATEGORIES.map((c) => {
                 const flowCount = flows.filter((f) => f.category === c.value).length;
-                // A recording that has already been imported IS one of the flows counted above, so
-                // counting it again here made an imported recording read as two artifacts in the tab.
                 const recCount = recordings.filter((r) => r.category === c.value && !r.auth_flow_id).length;
-                return (
-                  <Nav.Item key={c.value}>
-                    <Nav.Link
-                      active={activeTab === c.value}
-                      onClick={() => { setActiveTab(c.value); setSelection(null); setSteps([]); setRequests([]); }}
-                      className={activeTab === c.value ? 'bg-danger' : 'text-danger'}
-                    >
-                      {c.label} ({flowCount + recCount})
-                    </Nav.Link>
-                  </Nav.Item>
-                );
+                return { id: c.value, label: c.label, count: flowCount + recCount };
               })}
-            </Nav>
+              active={activeTab}
+              onChange={(val) => {
+                setActiveTab(val);
+                setSelection(null);
+                setPendingDelete(null);
+                setSteps([]);
+                setRequests([]);
+              }}
+            />
+          </div>
 
-            {error && <Alert variant="danger" dismissible onClose={() => setError('')} className="py-2">{error}</Alert>}
-            {notice && <Alert variant="info" dismissible onClose={() => setNotice('')} className="py-2 small">{notice}</Alert>}
-
-            {/* Record with the extension */}
-            <div className="border border-secondary rounded p-3 mb-3">
-              <div className="d-flex justify-content-between align-items-center mb-2">
-                <span className="text-white-50 small text-uppercase">Record with extension</span>
-                <Badge bg="secondary">{tabLabel}</Badge>
-              </div>
-
-              {activeRecording ? (
-                <>
-                  <div className="d-flex align-items-center gap-3 flex-wrap">
-                    <Spinner animation="grow" size="sm" variant="danger" />
-                    <div>
-                      <div className="fw-bold">{activeRecording.name}</div>
-                      <div className="text-white-50 small">
-                        {CATEGORY_LABELS[activeRecording.category] || activeRecording.category}
-                        {activeRecording.started_at ? ` · started ${formatWhen(activeRecording.started_at)}` : ''}
-                      </div>
-                    </div>
-                    <div className="ms-auto d-flex align-items-center gap-3">
-                      <div className="text-end">
-                        <div className="fs-4 fw-bold text-danger">{activeRecording.request_count || 0}</div>
-                        <div className="text-white-50 small">requests captured</div>
-                      </div>
-                      <Button variant="outline-danger" onClick={stopRecording} disabled={busy === 'stop'}>
-                        {busy === 'stop' ? <Spinner size="sm" animation="border" /> : 'Stop Recording'}
-                      </Button>
-                    </div>
-                  </div>
-                  {recordingStale ? (
-                    <Alert variant="warning" className="py-2 small mt-3 mb-0">
-                      The extension has not checked in for over {Math.round(STALE_AFTER_MS / 1000)} seconds. The
-                      recording is still open on this side, but nothing is feeding it. Check that the extension is
-                      installed, enabled on this target, and that the browser tab is open.
-                    </Alert>
-                  ) : (
-                    <div className="text-white-50 small mt-3">
-                      Go to the browser and drive the {tabLabel.toLowerCase()} flow yourself: type the credentials,
-                      answer the MFA prompt, click the emailed link. Everything the browser sends is captured as it
-                      happens. Come back and hit Stop when the flow is finished.
-                    </div>
-                  )}
-                </>
-              ) : (
-                <>
-                  <Row className="g-2 align-items-end">
-                    <Col md={7}>
-                      <Form.Label className="text-white small mb-1">Recording name</Form.Label>
-                      <Form.Control
-                        size="sm"
-                        className="bg-dark text-white border-secondary"
-                        value={recordName}
-                        onChange={(e) => setRecordName(e.target.value)}
-                        placeholder={`${tabLabel} recording`}
-                      />
-                    </Col>
-                    <Col md={5}>
-                      <Button
-                        variant="danger"
-                        className="w-100"
-                        onClick={startRecording}
-                        disabled={busy === 'start'}
-                      >
-                        {busy === 'start' ? <Spinner size="sm" animation="border" /> : <><i className="bi bi-record-circle me-2" />Start Recording</>}
-                      </Button>
-                    </Col>
-                  </Row>
-                  <div className="text-white-50 small mt-2">
-                    Starting opens a recording against {scopeTargetUrl || 'this target'} in the {tabLabel} category.
-                    The extension polls the framework, sees it, and streams every request the browser makes into it.
-                    Nothing is automated: you sign in by hand and the capture follows along.
-                  </div>
-                </>
-              )}
-
-              {activeInAnotherTab && (
-                <Alert variant="secondary" className="py-2 small mt-3 mb-0">
-                  This recording was started under {CATEGORY_LABELS[activeRecording.category] || activeRecording.category}.
-                  Only one recording is open per target, so stop it before recording a {tabLabel.toLowerCase()} flow.
-                </Alert>
-              )}
-            </div>
-
-            <Row>
-              {/* LEFT: flows and recordings in this category */}
-              <Col md={5} className="border-end border-secondary">
-                <div className="d-flex justify-content-between align-items-center mb-2">
-                  <span className="text-white-50 small text-uppercase">{tabLabel} flows and recordings</span>
-                  <Button size="sm" variant="outline-secondary" onClick={fetchLists} disabled={loadingList}>
-                    {loadingList ? <Spinner size="sm" animation="border" /> : 'Refresh'}
+          <div className="af-a6-bar">
+            {activeRecording ? (
+              <div className="af-a5-split-head" style={{ width: '100%' }}>
+                <div className="af-a5-inline">
+                  <StatusPill status="running" label="Recording" />
+                  <strong>{activeRecording.name}</strong>
+                  <span className="af-a5-hint">
+                    {CATEGORY_LABELS[activeRecording.category] || activeRecording.category}
+                    {activeRecording.started_at ? ` \u00b7 started ${formatWhen(activeRecording.started_at)}` : ''}
+                  </span>
+                </div>
+                <div className="af-a5-inline">
+                  <span className="af-a5-hint af-tabular">
+                    <strong>{activeRecording.request_count || 0}</strong> requests captured
+                  </span>
+                  <Button
+                    tier="danger"
+                    size="sm"
+                    busy={busy === 'stop'}
+                    disabled={busy === 'stop'}
+                    onClick={stopRecording}
+                  >
+                    Stop recording
                   </Button>
                 </div>
+              </div>
+            ) : (
+              <div className="af-a5-inline" style={{ width: '100%' }}>
+                <Form.Control
+                  size="sm"
+                  aria-label="Recording name"
+                  value={recordName}
+                  onChange={(e) => setRecordName(e.target.value)}
+                  placeholder={`${tabLabel} recording`}
+                  style={{ maxWidth: '22rem' }}
+                />
+                <Button
+                  tier="primary"
+                  size="sm"
+                  busy={busy === 'start'}
+                  disabled={busy === 'start'}
+                  onClick={startRecording}
+                >
+                  Start recording
+                </Button>
+                <span className="af-a5-hint">
+                  Opens a {tabLabel} recording for the browser extension on {scopeTargetUrl || 'this target'}.
+                </span>
+              </div>
+            )}
+          </div>
 
-                {loadingList ? (
-                  <div className="text-center py-4"><Spinner animation="border" variant="danger" /></div>
-                ) : tabFlows.length === 0 && tabRecordings.length === 0 ? (
-                  <div className="text-white-50 small fst-italic py-3">
-                    Nothing captured for {tabLabel.toLowerCase()} yet. Record one above, or write the requests out by
-                    hand in Manual Auth Flows.
-                  </div>
-                ) : (
-                  <ListGroup variant="flush" style={{ maxHeight: '46vh', overflowY: 'auto' }}>
-                    {tabFlows.map((f) => {
-                      // Older rows predate the source column, so fall back to the link back to a
-                      // recording before assuming a flow was typed by hand.
-                      const source = f.source || (f.recording_id ? 'recorded' : 'manual');
-                      return (
-                        <ListGroup.Item
-                          key={`flow-${f.id}`}
-                          action
-                          active={selection && selection.kind === 'flow' && selection.id === f.id}
-                          onClick={() => select('flow', f.id)}
-                          className="bg-dark text-white border-secondary"
-                        >
-                          <div className="d-flex align-items-center gap-2">
-                            <Badge bg={source === 'recorded' ? 'danger' : 'secondary'}>{source}</Badge>
-                            <span className="text-truncate flex-grow-1">{f.name}</span>
-                            <Badge bg="secondary" title="Steps">{f.step_count || 0}</Badge>
-                          </div>
-                          <div className="text-white-50" style={{ fontSize: '0.7rem' }}>
-                            flow · captured {formatWhen(f.created_at)}
-                          </div>
-                        </ListGroup.Item>
-                      );
-                    })}
+          {(error || notice || recordingStale || activeInAnotherTab) && (
+            <div style={{ padding: 'var(--space-2) var(--space-4) 0' }} className="af-a5-stack">
+              {error && <Callout tone="danger" compact>{error}</Callout>}
+              {notice && <Callout tone="info" compact>{notice}</Callout>}
+              {recordingStale && (
+                <Callout tone="warning" compact>
+                  The extension has not checked in for over {Math.round(STALE_AFTER_MS / 1000)} seconds. Check that it is enabled on this target.
+                </Callout>
+              )}
+              {activeInAnotherTab && (
+                <Callout tone="info" compact>
+                  The active recording belongs to {CATEGORY_LABELS[activeRecording.category] || activeRecording.category}. Stop it before starting a {tabLabel.toLowerCase()} recording.
+                </Callout>
+              )}
+            </div>
+          )}
 
-                    {tabRecordings.map((r) => (
-                      <ListGroup.Item
-                        key={`rec-${r.id}`}
-                        action
-                        active={selection && selection.kind === 'recording' && selection.id === r.id}
-                        onClick={() => select('recording', r.id)}
-                        className="bg-dark text-white border-secondary"
-                      >
-                        <div className="d-flex align-items-center gap-2">
-                          <Badge bg={r.status === 'active' ? 'danger' : 'dark'} className={r.status === 'active' ? '' : 'border border-secondary text-white-50'}>
-                            {r.status || 'stopped'}
-                          </Badge>
-                          <span className="text-truncate flex-grow-1">{r.name}</span>
-                          <Badge bg="secondary" title="Captured requests">{r.request_count || 0}</Badge>
-                        </div>
-                        <div className="text-white-50" style={{ fontSize: '0.7rem' }}>
-                          recording · captured {formatWhen(r.started_at || r.created_at)}
-                          {r.auth_flow_id ? ' · imported' : ' · not imported'}
-                        </div>
-                      </ListGroup.Item>
-                    ))}
-                  </ListGroup>
-                )}
-              </Col>
-
-              {/* RIGHT: detail for whatever is selected */}
-              <Col md={7}>
-                {!selection ? (
-                  <div className="text-center text-white-50 py-5">
-                    Select a flow to see its ordered steps, or a recording to pick which captured requests become
-                    steps.
-                  </div>
-                ) : loadingDetail ? (
-                  <div className="text-center py-5"><Spinner animation="border" variant="danger" /></div>
-                ) : selection.kind === 'flow' ? (
-                  <>
-                    <div className="d-flex justify-content-between align-items-center mb-2">
-                      <span className="text-white-50 small text-uppercase">
-                        {selectedFlow ? selectedFlow.name : 'Flow'} · {steps.length} step(s)
-                      </span>
-                      <Button
-                        size="sm"
-                        variant="outline-danger"
-                        onClick={() => deleteFlow(selection.id)}
-                        disabled={busy === 'delete-flow'}
-                      >
-                        Delete Flow
-                      </Button>
+          <MasterDetail
+            items={combinedListItems}
+            itemKey={(item) => item.key}
+            selectedKey={selection ? `${selection.kind}:${selection.id}` : null}
+            onSelect={(_, item) => {
+              setPendingDelete(null);
+              select(item.kind, item.id);
+            }}
+            listHead={{
+              title: `${tabLabel} flows and recordings`,
+              emptyText: listFilter.trim()
+                ? 'No flows or recordings match this filter.'
+                : `Nothing captured for ${tabLabel.toLowerCase()} yet. Record one above, or write the requests by hand in Manual auth flows.`,
+              extraActions: (
+                <Button tier="ghost" size="sm" icon="bi-arrow-clockwise" onClick={fetchLists} disabled={loadingList} aria-label="Refresh list" />
+              ),
+            }}
+            filter={{
+              query: listFilter,
+              onQueryChange: setListFilter,
+              placeholder: 'Filter flows and recordings...',
+            }}
+            renderItem={(item) => {
+              if (item.kind === 'flow') {
+                const f = item.raw;
+                const source = f.source || (f.recording_id ? 'recorded' : 'manual');
+                return (
+                  <div className="af-a5-stack" style={{ gap: '2px' }}>
+                    <div className="af-a5-split-head">
+                      <strong>{f.name}</strong>
+                      <span className="af-a5-tag">{f.step_count || 0} steps</span>
                     </div>
+                    <div className="af-a5-hint">
+                      flow ({source}) &middot; {formatWhen(f.created_at)}
+                    </div>
+                  </div>
+                );
+              }
+              const r = item.raw;
+              return (
+                <div className="af-a5-stack" style={{ gap: '2px' }}>
+                  <div className="af-a5-split-head">
+                    <strong>{r.name}</strong>
+                    <span className="af-a5-tag">{r.request_count || 0} req</span>
+                  </div>
+                  <div className="af-a5-hint">
+                    recording ({r.status || 'stopped'}) &middot; {r.auth_flow_id ? 'imported' : 'not imported'}
+                  </div>
+                </div>
+              );
+            }}
+            detail={
+              <div className="af-a6-scroll">
+                {loadingList && combinedListItems.length === 0 ? (
+                  <LoadingState label="Loading flows and recordings..." />
+                ) : !selection ? (
+                  <EmptyState
+                    icon="bi-record-circle"
+                    title="Select a flow or recording"
+                    body="Choose a flow to review its ordered steps, or a recording to choose which captured requests become steps."
+                  />
+                ) : loadingDetail ? (
+                  <LoadingState label="Loading details..." />
+                ) : selection.kind === 'flow' ? (
+                  <div className="af-a5-stack">
+                    <PanelHead
+                      title={selectedFlow ? selectedFlow.name : 'Flow'}
+                      lead={`${steps.length} ${steps.length === 1 ? 'step' : 'steps'} · nothing is re-sent until replayed`}
+                      actions={
+                        <Button
+                          tier="secondary"
+                          size="sm"
+                          disabled={busy === 'delete-flow'}
+                          onClick={() => setPendingDelete({ kind: 'flow', id: selection.id })}
+                        >
+                          Delete flow
+                        </Button>
+                      }
+                    />
+
+                    <InlineConfirm
+                      open={pendingDelete?.kind === 'flow' && pendingDelete.id === selection.id}
+                      tone="danger"
+                      title="Delete this auth flow?"
+                      body="This deletes the flow and all of its steps. The recording it came from stays untouched."
+                      confirmLabel="Delete flow"
+                      pending={busy === 'delete-flow'}
+                      pendingLabel="Deleting..."
+                      onCancel={() => setPendingDelete(null)}
+                      onConfirm={() => confirmDeleteFlow(selection.id)}
+                    />
+
                     {steps.length === 0 ? (
-                      <div className="text-white-50 small fst-italic">This flow has no steps.</div>
+                      <span className="af-a5-hint">This flow has no steps.</span>
                     ) : (
-                      <ListGroup variant="flush" style={{ maxHeight: '46vh', overflowY: 'auto' }}>
-                        {steps.map((s) => {
-                          const summary = summariseRawRequest(s.raw_request);
-                          return (
-                            <ListGroup.Item key={s.id} className="bg-dark text-white border-secondary py-2">
-                              <div className="d-flex align-items-center gap-2">
-                                <Badge bg="secondary">{s.step_order}</Badge>
-                                <Badge bg="dark" className="border border-secondary">{summary.method || '?'}</Badge>
-                                <code className="text-info text-truncate flex-grow-1" style={{ fontSize: '0.75rem' }} title={summary.url}>
+                      steps.map((s) => {
+                        const summary = summariseRawRequest(s.raw_request);
+                        return (
+                          <div key={s.id} className="af-a5-card">
+                            <div className="af-a5-split-head">
+                              <div className="af-a5-inline">
+                                <span className="af-a5-tag">#{s.step_order}</span>
+                                <span className="af-a5-tag">{summary.method || '?'}</span>
+                                <code className="af-mono" style={{ wordBreak: 'break-all' }}>
                                   {summary.url || '(unparsed request)'}
                                 </code>
-                                <Badge bg={statusVariant(s.response_status)}>{s.response_status || '-'}</Badge>
                               </div>
-                              {s.name ? <div className="text-white-50" style={{ fontSize: '0.7rem' }}>{s.name}</div> : null}
-                              {s.error ? <div className="text-danger" style={{ fontSize: '0.7rem' }}>{s.error}</div> : null}
-                            </ListGroup.Item>
-                          );
-                        })}
-                      </ListGroup>
+                              {s.response_status ? (
+                                <HttpStatusCode code={s.response_status} />
+                              ) : (
+                                <span className="af-a5-hint">-</span>
+                              )}
+                            </div>
+                            {s.name && <div className="af-a5-hint">{s.name}</div>}
+                            {s.error && <Callout tone="danger" compact>{s.error}</Callout>}
+                          </div>
+                        );
+                      })
                     )}
-                  </>
+                  </div>
                 ) : (
-                  <>
-                    <div className="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
-                      <span className="text-white-50 small text-uppercase">
-                        {selectedRecording ? selectedRecording.name : 'Recording'} · {includedCount}/{requests.length} included
-                      </span>
-                      <div className="d-flex gap-2">
-                        <Button size="sm" variant="outline-secondary" onClick={dropStaticAssets} disabled={busy === 'include'}>
-                          Drop static assets
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline-danger"
-                          onClick={() => selectedRecording && reimportRecording(selectedRecording)}
-                          disabled={busy === 'import' || includedCount === 0 || !selectedRecording}
-                        >
-                          {busy === 'import' ? <Spinner size="sm" animation="border" /> : 'Re-import'}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline-danger"
-                          onClick={() => deleteRecording(selection.id)}
-                          disabled={busy === 'delete-recording'}
-                        >
-                          Delete
-                        </Button>
-                      </div>
-                    </div>
-                    <div className="text-white-50 small mb-2">
-                      Only the ticked requests become steps. Re-import builds a fresh flow from the current
-                      selection, so trimming the noise and importing again is cheaper than editing the steps later.
+                  <div className="af-a5-stack">
+                    <PanelHead
+                      title={selectedRecording ? selectedRecording.name : 'Recording'}
+                      lead={`${includedCount} of ${requests.length} requests included`}
+                      actions={
+                        <div className="af-a5-inline">
+                          <Button
+                            tier="secondary"
+                            size="sm"
+                            disabled={busy === 'include'}
+                            onClick={dropStaticAssets}
+                          >
+                            Drop static assets
+                          </Button>
+                          <Button
+                            tier="primary"
+                            size="sm"
+                            busy={busy === 'import'}
+                            disabled={busy === 'import' || includedCount === 0 || !selectedRecording}
+                            onClick={() => selectedRecording && reimportRecording(selectedRecording)}
+                          >
+                            Re-import
+                          </Button>
+                          <Button
+                            tier="secondary"
+                            size="sm"
+                            disabled={busy === 'delete-recording'}
+                            onClick={() => setPendingDelete({ kind: 'recording', id: selection.id })}
+                          >
+                            Delete
+                          </Button>
+                        </div>
+                      }
+                    />
+
+                    <InlineConfirm
+                      open={pendingDelete?.kind === 'recording' && pendingDelete.id === selection.id}
+                      tone="danger"
+                      title="Delete this recording?"
+                      body="This deletes the recording and every request captured in it. Any flow already imported stays."
+                      confirmLabel="Delete recording"
+                      pending={busy === 'delete-recording'}
+                      pendingLabel="Deleting..."
+                      onCancel={() => setPendingDelete(null)}
+                      onConfirm={() => confirmDeleteRecording(selection.id)}
+                    />
+
+                    <div className="af-a5-hint">
+                      Only checked requests become steps when you click Re-import. Click a row to inspect the captured raw request.
                     </div>
 
                     {requests.length === 0 ? (
-                      <div className="text-white-50 small fst-italic">
-                        No requests captured in this recording.
-                      </div>
+                      <span className="af-a5-hint">No requests captured in this recording.</span>
                     ) : (
                       <>
-                        <ListGroup variant="flush" style={{ maxHeight: '30vh', overflowY: 'auto' }}>
+                        <div className="af-a5-stack" style={{ maxHeight: '22rem', overflowY: 'auto' }}>
                           {requests.map((req) => (
-                            <ListGroup.Item
+                            <div
                               key={req.id}
-                              className="bg-dark text-white border-secondary py-2"
-                              style={{ cursor: 'pointer' }}
-                              active={previewId === req.id}
+                              className={`af-a5-card${previewId === req.id ? ' is-selected' : ''}`}
+                              style={{ cursor: 'pointer', padding: 'var(--space-2) var(--space-3)' }}
                               onClick={() => setPreviewId(previewId === req.id ? null : req.id)}
                             >
-                              <div className="d-flex align-items-center gap-2">
-                                <Form.Check
-                                  type="checkbox"
-                                  checked={!!req.included}
-                                  onChange={() => patchIncluded([req.id], !req.included)}
-                                  onClick={(e) => e.stopPropagation()}
-                                  aria-label={`Include ${req.method} ${req.url}`}
-                                />
-                                <Badge bg="secondary">{req.seq}</Badge>
-                                <Badge bg="dark" className="border border-secondary">{req.method}</Badge>
-                                <code className="text-info text-truncate flex-grow-1" style={{ fontSize: '0.72rem' }} title={req.url}>
-                                  {req.url}
-                                </code>
-                                {req.resource_type ? (
-                                  <span className="text-white-50" style={{ fontSize: '0.65rem' }}>{req.resource_type}</span>
-                                ) : null}
-                                <Badge bg={statusVariant(req.response_status)}>{req.response_status || '-'}</Badge>
+                              <div className="af-a5-split-head">
+                                <div className="af-a5-inline">
+                                  <Form.Check
+                                    type="checkbox"
+                                    checked={!!req.included}
+                                    onChange={() => patchIncluded([req.id], !req.included)}
+                                    onClick={(e) => e.stopPropagation()}
+                                    aria-label={`Include ${req.method} ${req.url}`}
+                                  />
+                                  <span className="af-a5-tag">#{req.seq}</span>
+                                  <span className="af-a5-tag">{req.method}</span>
+                                  <code className="af-mono" style={{ wordBreak: 'break-all' }}>
+                                    {req.url}
+                                  </code>
+                                </div>
+                                <div className="af-a5-inline">
+                                  {req.resource_type && <span className="af-a5-hint">{req.resource_type}</span>}
+                                  {req.response_status ? (
+                                    <HttpStatusCode code={req.response_status} />
+                                  ) : (
+                                    <span className="af-a5-hint">-</span>
+                                  )}
+                                </div>
                               </div>
-                            </ListGroup.Item>
+                            </div>
                           ))}
-                        </ListGroup>
+                        </div>
 
-                        <div className="text-white-50 small text-uppercase mt-3 mb-1">Raw request</div>
-                        {!previewId ? (
-                          <div className="text-white-50 small fst-italic">
-                            Click a row to see exactly what was captured, headers, cookies and body included.
-                          </div>
-                        ) : (
-                          <pre
-                            className="bg-black text-white p-2 rounded"
-                            style={{ fontSize: '0.72rem', maxHeight: '18vh', overflowY: 'auto', whiteSpace: 'pre-wrap' }}
-                          >
-                            {(requests.find((r) => r.id === previewId) || {}).raw_request || '(nothing captured)'}
-                          </pre>
-                        )}
+                        <div className="af-a5-stack">
+                          <strong className="af-a5-card-title">Raw request</strong>
+                          {!previewId ? (
+                            <span className="af-a5-hint">
+                              Click a row above to inspect headers, cookies, and body.
+                            </span>
+                          ) : (
+                            <pre className="af-a5-well" style={{ maxHeight: '14rem', overflowY: 'auto' }}>
+                              {(requests.find((r) => r.id === previewId) || {}).raw_request || '(nothing captured)'}
+                            </pre>
+                          )}
+                        </div>
                       </>
                     )}
-                  </>
+                  </div>
                 )}
-              </Col>
-            </Row>
-          </>
-        )}
-      </Modal.Body>
-      <Modal.Footer>
-        <span className="text-white-50 small me-auto">
-          Recorded steps keep the response the target actually returned. Nothing is re-sent until a flow is replayed.
-        </span>
-        <Button variant="outline-secondary" onClick={handleClose}>Close</Button>
-      </Modal.Footer>
-    </Modal>
+              </div>
+            }
+          />
+        </div>
+      )}
+    </AppModal>
   );
 };
 

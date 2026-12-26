@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 const fetchAmassIntelScans = async (
   activeTarget,
   setAmassIntelScans,
@@ -8,7 +9,7 @@ const fetchAmassIntelScans = async (
   if (!activeTarget || !activeTarget.id) return;
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/amass-intel`
     );
     if (!response.ok) {
@@ -25,7 +26,7 @@ const fetchAmassIntelScans = async (
       // Fetch network ranges for the most recent scan
       if (mostRecentScan.scan_id && setAmassIntelNetworkRanges) {
         try {
-          const networkRangesResponse = await fetch(
+          const networkRangesResponse = await targetFetch(
             `/api/amass-intel/${mostRecentScan.scan_id}/networks`
           );
           if (networkRangesResponse.ok) {

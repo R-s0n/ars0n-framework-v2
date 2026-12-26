@@ -1,4 +1,4 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
 const monitorSecurityTrailsCompanyScanStatus = async (
   activeTarget,
   setSecurityTrailsCompanyScans,
@@ -11,7 +11,7 @@ const monitorSecurityTrailsCompanyScanStatus = async (
   try {
     console.log('[SECURITYTRAILS-COMPANY] Monitoring scan status for target:', activeTarget.id);
     
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/securitytrails-company`
     );
 

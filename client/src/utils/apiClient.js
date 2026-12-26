@@ -1,4 +1,5 @@
 import { showToast } from '../components/ui/ToastProvider';
+import { TOOL_NAMES } from '../data/toolNames';
 
 export class ApiError extends Error {
   constructor(message, status, body = null) {
@@ -62,13 +63,16 @@ export const apiDelete = (url, options = {}) => apiFetch(url, { ...options, meth
 
 /**
  * Surfaces scan initiation / API errors consistently via the global toast stack.
+ * Resolves tool keys through TOOL_NAMES so display names stay canonical (BUILD-SPEC 2.13).
  */
-export function notifyScanError(toolName, error) {
+export function notifyScanError(toolKeyOrName, error) {
+  const display = TOOL_NAMES[toolKeyOrName]?.name || toolKeyOrName || 'Scan';
   const raw = error?.message || String(error || 'Unknown error');
   const clean = raw.length > 220 ? `${raw.slice(0, 217)}...` : raw;
   showToast({
-    title: `${toolName} failed`,
+    title: `${display} didn't start`,
     message: clean,
     variant: 'danger',
+    duration: 0,
   });
 }

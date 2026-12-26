@@ -1,0 +1,205 @@
+import React from 'react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import AttackSurfaceVisualizationModal from './AttackSurfaceVisualizationModal';
+import ExploreAttackSurfaceModal from './ExploreAttackSurfaceModal';
+import { HttpxResultsModal } from './httpxModals';
+import LiveWebServersResultsModal from './LiveWebServersResultsModal';
+import MetaDataModal from './MetaDataModal';
+import VectorToolResultsModal from './VectorToolResultsModal';
+import { WAFProbeResultsModal } from './WAFProbeResultsModal';
+import ROIReport from '../components/ROIReport';
+
+// The graph draws on a canvas, which jsdom does not have.
+vi.mock('react-force-graph-2d', () => ({ default: () => null }));
+
+const TARGET = { id: 't1', type: 'Company', scope_target: 'Example' };
+const json = (body) => ({ ok: true, status: 200, json: async () => body, text: async () => '' });
+
+// Answers by the end of the path. Everything else is an empty list.
+const stubFetch = (answers = {}) => {
+  global.fetch = vi.fn(async (url) => {
+    const hit = Object.keys(answers).find((k) => String(url).split('?')[0].endsWith(k));
+    return hit ? answers[hit] : json([]);
+  });
+};
+
+beforeEach(() => {
+  window.sessionStorage.clear();
+  stubFetch();
+});
+
+const typeFilter = (value) => fireEvent.change(screen.getByRole('searchbox'), { target: { value } });
+
+describe('Explore attack surface', () => {
+  const assets = [
+    { id: 'w1', asset_type: 'live_web_server', asset_identifier: 'https://dev.example', url: 'https://dev.example' },
+    { id: 'w2', asset_type: 'live_web_server', asset_identifier: 'https://prod.example', url: 'https://prod.example' },
+    { id: 'n1', asset_type: 'network_range', asset_identifier: '192.0.2.0/24', cidr_block: '192.0.2.0/24', asn_country: 'NL' },
+    {
+      id: 'f1', asset_type: 'fqdn', asset_identifier: 'a.example', fqdn: 'a.example', registrar: 'Gandi',
+      ssl_issuer: "Let's Encrypt", ssl_expiry_date: '2020-01-01T00:00:00Z',
+    },
+    { id: 'f2', asset_type: 'fqdn', asset_identifier: 'b.example', fqdn: 'b.example', registrar: 'Namecheap' },
+  ];
+
+  test('the filter box narrows the rows and what Send to Burp sends', async () => {
+    stubFetch({ '/api/attack-surface-assets/t1': json({ assets }) });
+    render(<ExploreAttackSurfaceModal show handleClose={() => {}} activeTarget={TARGET} />);
+    fireEvent.click(await screen.findByRole('tab', { name: /Live web servers/ }));
+    await screen.findByText('https://prod.example');
+    typeFilter('-prod');
+    expect(screen.queryByText('https://prod.example')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Copy 1' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Burp' }));
+    await waitFor(() => {
+      const call = global.fetch.mock.calls.find(([u]) => String(u).endsWith('/burpsuite/populate'));
+      expect(JSON.parse(call[1].body)).toEqual({ urls: ['https://dev.example'] });
+    });
+  });
+
+  test('ranges show the country, and domains are found by registrar with the certificate day unchanged', async () => {
+    stubFetch({ '/api/attack-surface-assets/t1': json({ assets }) });
+    render(<ExploreAttackSurfaceModal show handleClose={() => {}} activeTarget={TARGET} />);
+    fireEvent.click(await screen.findByRole('tab', { name: /Network ranges/ }));
+    expect(await screen.findByText('NL')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Domain names/ }));
+    expect(await screen.findByText(/^Expired, Jan 1, 2020/)).toBeInTheDocument();
+    typeFilter('gandi');
+    expect(screen.getByText('a.example')).toBeInTheDocument();
+    expect(screen.queryByText('b.example')).toBeNull();
+  });
+});
+
+test('httpx hands only the filtered rows to the URL populator', () => {
+  const onPopulateBurp = vi.fn();
+  const result = ['https://dev.example', 'https://prod.example'].map((url) => JSON.stringify({ url })).join('\n');
+  render(
+    <HttpxResultsModal
+      showHttpxResultsModal
+      handleCloseHttpxResultsModal={() => {}}
+      httpxResults={{ result }}
+      onPopulateBurp={onPopulateBurp}
+    />
+  );
+  typeFilter('dev');
+  fireEvent.click(screen.getByRole('button', { name: 'Send to URL populator' }));
+  expect(onPopulateBurp).toHaveBeenCalledWith(['https://dev.example']);
+});
+
+describe('Live web servers, tab Metadata', () => {
+  const open = async () => {
+    render(
+      <LiveWebServersResultsModal
+        show onHide={() => {}} activeTarget={TARGET} mostRecentIPPortScan={{ scan_id: 's1' }}
+        consolidatedNetworkRanges={[{ cidr_block: '192.0.2.0/24', scan_type: 'netblock' }]}
+      />
+    );
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledWith('/api/ip-port-scan/s1/metadata-results'));
+  };
+
+  test('SSL issues, DNS records, crawled URLs and endpoints are sections of the detail', async () => {
+    stubFetch({
+      '/metadata-results': json([{
+        id: 'm1', url: 'https://a.example', status_code: 200, has_expired_ssl: true, dns_a_records: ['192.0.2.7'],
+        katana_results: '["https://a.example/crawled"]',
+        ffuf_results: '{"endpoints":[{"path":"admin","status":403,"size":2048}]}',
+      }]),
+    });
+    await open();
+    fireEvent.click(screen.getByRole('tab', { name: /Network ranges/ }));
+    expect(screen.getByText('netblock')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /Metadata/ }));
+    expect(screen.getByRole('searchbox')).toBeInTheDocument();
+    fireEvent.click(await screen.findByText('https://a.example'));
+    expect(screen.getByText('Expired SSL')).toBeInTheDocument();
+    expect(screen.getByText('192.0.2.7')).toBeInTheDocument();
+    expect(screen.getByText('https://a.example/crawled')).toBeInTheDocument();
+    expect(screen.getByText(/^\/admin \(403, 2/)).toBeInTheDocument();
+    expect(screen.queryByText('IP address')).toBeNull();
+  });
+
+  test('a failed request is an error, not an empty list', async () => {
+    stubFetch({ '/metadata-results': { ok: false, status: 500, json: async () => ({}) } });
+    await open();
+    fireEvent.click(screen.getByRole('tab', { name: /Metadata/ }));
+    expect(await screen.findByText('Could not load the metadata results.')).toBeInTheDocument();
+    expect(screen.queryByText('No metadata captured yet')).toBeNull();
+  });
+});
+
+test('Metadata and ROI say that they are loading or failed, not that there is nothing', () => {
+  const { rerender } = render(<MetaDataModal showMetaDataModal targetURLs={[]} loading />);
+  expect(screen.getByText('Loading URLs\u2026')).toBeInTheDocument();
+  expect(screen.queryByText('No metadata captured yet')).toBeNull();
+  rerender(<MetaDataModal showMetaDataModal targetURLs={[]} error />);
+  expect(screen.getByText("We couldn't load these URLs.")).toBeInTheDocument();
+
+  const noUrls = [];
+  rerender(<ROIReport show targetURLs={noUrls} loading />);
+  expect(screen.getByText('Loading targets\u2026')).toBeInTheDocument();
+  rerender(<ROIReport show targetURLs={noUrls} error />);
+  expect(screen.getByText("We couldn't load these targets.")).toBeInTheDocument();
+  rerender(<ROIReport show targetURLs={noUrls} />);
+  expect(screen.getByText('No targets to score yet')).toBeInTheDocument();
+});
+
+test('a vector tool finding shows its caveat, URL and composed request', async () => {
+  const finding = {
+    id: 'f1', tool: 'domdig', kind: 'V', kind_label: 'Executed', url: '', domain: 'a.example', vector_path: '/x',
+    explain: { title: 'DOM XSS', what_it_proved: 'It ran', references: ['https://ref.example/dom'], validation_steps: ['Generic step'] },
+    reproduction: {
+      url: 'https://a.example/x?q=1', caveat: 'Rebuilt from the vector.', raw_request: 'GET /x?q=1 HTTP/1.1\nHost: a.example\n\n',
+      steps: ['Open the URL above in a browser'],
+    },
+  };
+  stubFetch({ '/results': json({ findings: [finding], skipped: [], untested: [], traces: [] }), '/status': json({}) });
+  render(<VectorToolResultsModal show handleClose={() => {}} activeTarget={TARGET} tool={{ key: 'domdig', name: 'domdig' }} category="xss" />);
+  fireEvent.click((await screen.findAllByText('GET a.example/x'))[0]);
+
+  expect(screen.getByText('Rebuilt from the vector.')).toBeInTheDocument();
+  expect(screen.getByText('https://a.example/x?q=1')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Open in browser' })).toHaveAttribute('href', 'https://a.example/x?q=1');
+  expect(screen.getByText('Request (composed, not captured)')).toBeInTheDocument();
+  expect(screen.getByText('https://ref.example/dom')).toBeInTheDocument();
+  expect(screen.queryByText('Generic step')).toBeNull();
+});
+
+test('the WAF probe names the edge and marks an assumed rate', () => {
+  const verdict = {
+    safe_rps: 5, safe_rps_confidence: 'assumed',
+    edge: { vendors: ['Cloudflare'], bot_manager: null, is_challenge_wall: true },
+  };
+  render(
+    <WAFProbeResultsModal
+      show handleClose={() => {}} activeTarget={TARGET}
+      mostRecentWAFProbeScan={{ scan_id: 'p1', status: 'success', result: JSON.stringify({ verdict, run: {} }) }}
+    />
+  );
+  expect(screen.getByText('5 req/s (assumed)')).toBeInTheDocument();
+  expect(screen.getByText('Cloudflare (challenge page)')).toBeInTheDocument();
+});
+
+test('a measured but not verified WAF probe rate is not called assumed', () => {
+  const verdict = { safe_rps: 40, safe_rps_confidence: 'inferred' };
+  render(
+    <WAFProbeResultsModal
+      show handleClose={() => {}} activeTarget={TARGET}
+      mostRecentWAFProbeScan={{ scan_id: 'p1', status: 'success', result: JSON.stringify({ verdict, run: {} }) }}
+    />
+  );
+  expect(screen.getByText('40 req/s (inferred)')).toBeInTheDocument();
+});
+
+test('the attack surface graph counts the assets the filter leaves and can clear it', async () => {
+  const assets = ['a.example', 'b.example'].map((name) => ({ id: name, asset_type: 'fqdn', asset_identifier: name }));
+  stubFetch({ '/api/attack-surface-assets/t1': json({ assets }) });
+  render(<AttackSurfaceVisualizationModal show onHide={() => {}} scopeTargetId="t1" />);
+  expect(await screen.findByText('2 assets')).toBeInTheDocument();
+  typeFilter('a.example');
+  const counter = document.querySelector('.af-filter-meta-count');
+  expect(counter).toHaveTextContent('1 of 2');
+  fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+  expect(counter).toHaveTextContent('2 assets');
+});

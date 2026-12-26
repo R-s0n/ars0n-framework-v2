@@ -1,5 +1,15 @@
-import { useState, useEffect } from 'react';
-import { Modal, Button, Form, ListGroup, Badge, Spinner, Alert, Card } from 'react-bootstrap';
+import { useState, useEffect, useMemo } from 'react';
+import { Form } from 'react-bootstrap';
+import {
+  AppModal,
+  Button,
+  Callout,
+  InlineConfirm,
+  LoadingState,
+  MasterDetail,
+  PanelHead,
+} from '../components/ui';
+import { formatTimestamp } from '../utils/formatters';
 
 const SECURITY_CONTROLS = [
   {
@@ -296,6 +306,8 @@ const SECURITY_CONTROLS = [
   }
 ];
 
+const LOAD_ERROR = 'Failed to load notes';
+
 export const SecurityControlsModal = ({ 
   show, 
   handleClose, 
@@ -320,12 +332,6 @@ export const SecurityControlsModal = ({
       fetchNotes();
     }
   }, [show, activeTarget]);
-
-  useEffect(() => {
-    if (selectedControl && notes[selectedControl]) {
-      setNewNoteText('');
-    }
-  }, [selectedControl, notes]);
 
   const fetchNotes = async () => {
     if (!activeTarget) return;
@@ -357,14 +363,14 @@ export const SecurityControlsModal = ({
       setNotes(notesMap);
     } catch (error) {
       console.error('Error fetching notes:', error);
-      setError('Failed to load notes');
+      setError(LOAD_ERROR);
     } finally {
       setLoading(false);
     }
   };
 
   const handleSaveNote = async () => {
-    if (!selectedControl || !newNoteText.trim() || !activeTarget) return;
+    if (!selectedControl || !newNoteText.trim() || !activeTarget) return false;
 
     setSaving(true);
     setError(null);
@@ -398,16 +404,18 @@ export const SecurityControlsModal = ({
       });
 
       setNewNoteText('');
+      return true;
     } catch (error) {
       console.error('Error saving note:', error);
       setError('Failed to save note');
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
   const handleUpdateNote = async (noteId) => {
-    if (!editNoteText.trim()) return;
+    if (!editNoteText.trim()) return false;
 
     setSaving(true);
     setError(null);
@@ -442,9 +450,11 @@ export const SecurityControlsModal = ({
 
       setEditingNoteId(null);
       setEditNoteText('');
+      return true;
     } catch (error) {
       console.error('Error updating note:', error);
       setError('Failed to update note');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -505,9 +515,30 @@ export const SecurityControlsModal = ({
     setEditNoteText('');
   };
 
+  const editingNote = (notes[selectedControl] || []).find((n) => n.id === editingNoteId);
+  const editDirty = Boolean(editingNote) && editNoteText !== editingNote.note;
+  const newDirty = Boolean(newNoteText.trim());
+  const blockedReason = editDirty && !editNoteText.trim() ? 'A note cannot be empty.' : null;
+
+  const discardDrafts = () => {
+    handleCancelEdit();
+    setNewNoteText('');
+  };
+
+  const saveDrafts = async () =>
+    (!newDirty || (await handleSaveNote())) &&
+    (!editDirty || (await handleUpdateNote(editingNoteId)));
+
+  const openControl = (control) => {
+    handleCancelDelete();
+    discardDrafts();
+    setError((prev) => (prev === LOAD_ERROR ? prev : null));
+    setSelectedControl(control);
+  };
+
   const handleAddCustomControl = () => {
     if (!newControlName.trim()) return;
-    setSelectedControl(newControlName.trim());
+    openControl(newControlName.trim());
     setShowAddControl(false);
     setNewControlName('');
   };
@@ -521,401 +552,245 @@ export const SecurityControlsModal = ({
     return 'Unknown';
   };
 
+  const controlGroups = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    const builtIn = SECURITY_CONTROLS.map((category, catIndex) => {
+      const items = category.controls
+        .filter((c) => !q || c.toLowerCase().includes(q))
+        .map((c) => ({ name: c, category: category.category }));
+      return { key: String(catIndex), label: category.category, items };
+    }).filter((g) => g.items.length > 0);
+
+    const allBuiltIn = new Set(SECURITY_CONTROLS.flatMap((cat) => cat.controls));
+    const customNames = Object.keys(notes)
+      .filter((c) => !allBuiltIn.has(c))
+      .sort()
+      .filter((c) => !q || c.toLowerCase().includes(q));
+    if (customNames.length > 0) {
+      builtIn.push({
+        key: 'custom',
+        label: 'Custom controls',
+        items: customNames.map((c) => ({ name: c, category: 'Custom controls' })),
+      });
+    }
+    return builtIn;
+  }, [searchTerm, notes]);
+
   return (
     <>
-    <Modal 
-      show={show} 
-      onHide={handleClose} 
-      fullscreen
-      data-bs-theme="dark"
-    >
-      <Modal.Header closeButton className="bg-dark border-danger">
-        <Modal.Title className="text-danger">
-          Security Controls
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="p-0">
-        <div className="d-flex h-100" style={{ height: 'calc(100vh - 120px)' }}>
-          <div 
-            className="border-end border-danger" 
-            style={{ 
-              width: '400px', 
-              minWidth: '400px',
-              maxWidth: '400px',
-              flexShrink: 0,
-              overflowY: 'auto', 
-              backgroundColor: '#1a1a1a' 
-            }}
-          >
-            <div className="p-3 bg-dark border-bottom border-danger d-flex justify-content-between align-items-center">
-              <h6 className="text-danger mb-0">Controls by Category</h6>
-              <Button 
-                variant="outline-danger" 
-                size="sm"
-                onClick={() => setShowAddControl(true)}
-              >
-                Add Custom
-              </Button>
-            </div>
-            <div className="p-3 border-bottom border-secondary">
-              <Form.Control
-                type="text"
-                placeholder="Search controls..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                data-bs-theme="dark"
-                size="sm"
-              />
-            </div>
-            {SECURITY_CONTROLS.map((category, catIndex) => {
-              const filteredControls = category.controls.filter(c => 
-                c.toLowerCase().includes(searchTerm.toLowerCase())
-              );
-              if (filteredControls.length === 0) return null;
-              return (
-              <div key={catIndex} className="border-bottom border-secondary">
-                <div className="p-2 bg-dark">
-                  <strong className="text-danger small">{category.category}</strong>
-                </div>
-                <ListGroup variant="flush">
-                  {filteredControls.map((control, cIndex) => {
-                    const hasNotes = notes[control] && notes[control].length > 0;
-                    const isSelected = selectedControl === control;
-                    return (
-                      <ListGroup.Item
-                        key={cIndex}
-                        action
-                        active={isSelected}
-                        onClick={() => setSelectedControl(control)}
-                        className={`bg-dark text-white ${isSelected ? 'border-start border-3 border-danger' : ''}`}
-                        style={{ 
-                          cursor: 'pointer',
-                          backgroundColor: isSelected ? '#2a1a1a' : undefined,
-                          border: 'none',
-                          borderBottom: '1px solid #333'
-                        }}
-                      >
-                        <div className="d-flex justify-content-between align-items-start" style={{ gap: '8px' }}>
-                          <span className="small" style={{ flex: '1 1 auto', minWidth: 0, wordWrap: 'break-word' }}>{control}</span>
-                          {hasNotes && (
-                            <Badge bg="success" className="flex-shrink-0" style={{ minWidth: '24px', textAlign: 'center' }}>
-                              {notes[control].length}
-                            </Badge>
-                          )}
-                        </div>
-                      </ListGroup.Item>
-                    );
-                  })}
-                </ListGroup>
+      <AppModal
+        show={show}
+        onHide={handleClose}
+        size="full"
+        surface="workspace"
+        bodyFlush
+        title="Security controls"
+        lead={activeTarget?.scope_target || 'Assess defensive controls, gaps, and bypasses'}
+        dirty={editDirty || newDirty}
+        onSaveFromGuard={saveDrafts}
+        onDiscardFromGuard={discardDrafts}
+        guardBlockedReason={blockedReason}
+      >
+        <MasterDetail
+          groups={controlGroups}
+          itemKey={(item) => item.name}
+          selectedKey={selectedControl}
+          onSelect={(_, item) => openControl(item.name)}
+          dirty={editDirty || newDirty}
+          onSaveBeforeSwitch={saveDrafts}
+          onDiscardBeforeSwitch={discardDrafts}
+          guardBlockedReason={blockedReason}
+          listHead={{
+            title: 'Controls by category',
+            createLabel: 'New control',
+            onCreate: () => setShowAddControl(true),
+            emptyText: 'No controls match this search.',
+          }}
+          filter={{
+            query: searchTerm,
+            onQueryChange: setSearchTerm,
+            placeholder: 'Search controls...',
+          }}
+          renderItem={(item) => {
+            const count = notes[item.name]?.length || 0;
+            return (
+              <div className="af-a5-split-head" style={{ alignItems: 'flex-start' }}>
+                <span style={{ fontSize: 'var(--font-size-13)' }}>{item.name}</span>
+                {count > 0 && <span className="af-a5-tag is-success">{count}</span>}
               </div>
-              );
-            })}
-            {(() => {
-              const allControlNames = SECURITY_CONTROLS.flatMap(cat => cat.controls);
-              const customControls = Object.keys(notes).filter(c => !allControlNames.includes(c)).sort();
-              const filteredCustomControls = customControls.filter(c => 
-                c.toLowerCase().includes(searchTerm.toLowerCase())
-              );
-              if (filteredCustomControls.length > 0) {
-                return (
-                  <div className="border-bottom border-secondary">
-                    <div className="p-2 bg-dark">
-                      <strong className="text-danger small">Custom Controls</strong>
-                    </div>
-                    <ListGroup variant="flush">
-                      {filteredCustomControls.map((control, cIndex) => {
-                        const hasNotes = notes[control] && notes[control].length > 0;
-                        const isSelected = selectedControl === control;
-                        return (
-                          <ListGroup.Item
-                            key={cIndex}
-                            action
-                            active={isSelected}
-                            onClick={() => setSelectedControl(control)}
-                            className={`bg-dark text-white ${isSelected ? 'border-start border-3 border-danger' : ''}`}
-                            style={{ 
-                              cursor: 'pointer',
-                              backgroundColor: isSelected ? '#2a1a1a' : undefined,
-                              border: 'none',
-                              borderBottom: '1px solid #333'
-                            }}
-                          >
-                            <div className="d-flex justify-content-between align-items-start" style={{ gap: '8px' }}>
-                              <span className="small" style={{ flex: '1 1 auto', minWidth: 0, wordWrap: 'break-word' }}>{control}</span>
-                              {hasNotes && (
-                                <Badge bg="success" className="flex-shrink-0" style={{ minWidth: '24px', textAlign: 'center' }}>
-                                  {notes[control].length}
-                                </Badge>
-                              )}
-                            </div>
-                          </ListGroup.Item>
-                        );
-                      })}
-                    </ListGroup>
-                  </div>
-                );
-              }
-              return null;
-            })()}
-          </div>
+            );
+          }}
+          detail={
+            <div className="af-a6-scroll">
+              {loading ? (
+                <LoadingState label="Loading security control notes..." />
+              ) : selectedControl ? (
+                <div className="af-a5-stack">
+                  {error && <Callout tone="danger" compact>{error}</Callout>}
 
-          <div className="flex-fill p-4" style={{ overflowY: 'auto' }}>
-            {loading ? (
-              <div className="text-center py-5">
-                <Spinner animation="border" variant="danger">
-                  <span className="visually-hidden">Loading...</span>
-                </Spinner>
-              </div>
-            ) : selectedControl ? (
-              <>
-                {error && (
-                  <Alert variant="danger" dismissible onClose={() => setError(null)}>
-                    {error}
-                  </Alert>
-                )}
+                  <PanelHead
+                    title={selectedControl}
+                    lead={getControlCategory(selectedControl)}
+                  />
 
-                <div className="mb-4">
-                  <h5 className="text-danger mb-2">{selectedControl}</h5>
-                  <Badge bg="secondary" className="mb-3">
-                    {getControlCategory(selectedControl)}
-                  </Badge>
-                </div>
+                  <InlineConfirm
+                    open={showDeleteConfirm}
+                    tone="danger"
+                    title="Delete this note?"
+                    body="This action cannot be undone."
+                    confirmLabel="Delete note"
+                    pending={saving}
+                    pendingLabel="Deleting..."
+                    onCancel={handleCancelDelete}
+                    onConfirm={handleConfirmDelete}
+                  />
 
-                <div className="mb-4">
-                  <h6 className="text-white mb-3">Notes & Findings</h6>
-                  {notes[selectedControl] && notes[selectedControl].length > 0 ? (
-                    <div className="space-y-3">
-                      {notes[selectedControl].map((note) => (
-                        <div key={note.id} className="border border-secondary rounded p-3 mb-3 bg-dark">
+                  <div className="af-a5-stack">
+                    <strong className="af-a5-card-title">Notes and findings</strong>
+                    {notes[selectedControl] && notes[selectedControl].length > 0 ? (
+                      notes[selectedControl].map((note) => (
+                        <div key={note.id} className="af-a5-card">
                           {editingNoteId === note.id ? (
-                            <div>
+                            <div className="af-a5-stack">
                               <Form.Control
                                 as="textarea"
                                 rows={4}
                                 value={editNoteText}
                                 onChange={(e) => setEditNoteText(e.target.value)}
-                                className="mb-2"
-                                data-bs-theme="dark"
                               />
-                              <div className="d-flex gap-2">
+                              <div className="af-a5-inline">
                                 <Button
-                                  variant="success"
+                                  tier="primary"
                                   size="sm"
-                                  onClick={() => handleUpdateNote(note.id)}
+                                  busy={saving}
                                   disabled={saving || !editNoteText.trim()}
+                                  onClick={() => handleUpdateNote(note.id)}
                                 >
-                                  {saving ? <Spinner animation="border" size="sm" /> : 'Save'}
+                                  Save
                                 </Button>
                                 <Button
-                                  variant="secondary"
+                                  tier="link"
                                   size="sm"
-                                  onClick={handleCancelEdit}
                                   disabled={saving}
+                                  onClick={handleCancelEdit}
                                 >
                                   Cancel
                                 </Button>
                               </div>
                             </div>
                           ) : (
-                            <div>
-                              <p className="text-white mb-2" style={{ whiteSpace: 'pre-wrap' }}>{note.note}</p>
-                              <div className="d-flex gap-2">
-                                <Button
-                                  variant="outline-warning"
-                                  size="sm"
-                                  onClick={() => handleStartEdit(note)}
-                                >
-                                  Edit
-                                </Button>
-                                <Button
-                                  variant="outline-danger"
-                                  size="sm"
-                                  onClick={() => handleDeleteClick(note.id)}
-                                >
-                                  Delete
-                                </Button>
+                            <div className="af-a5-stack">
+                              <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{note.note}</p>
+                              <div className="af-a5-split-head">
+                                <div className="af-a5-inline">
+                                  <Button
+                                    tier="secondary"
+                                    size="sm"
+                                    onClick={() => handleStartEdit(note)}
+                                  >
+                                    Edit
+                                  </Button>
+                                  <Button
+                                    tier="secondary"
+                                    size="sm"
+                                    onClick={() => handleDeleteClick(note.id)}
+                                  >
+                                    Delete
+                                  </Button>
+                                </div>
+                                {note.created_at && (
+                                  <span className="af-a5-hint">{formatTimestamp(note.created_at)}</span>
+                                )}
                               </div>
-                              {note.created_at && (
-                                <small className="text-white-50 d-block mt-2">
-                                  {new Date(note.created_at).toLocaleString()}
-                                </small>
-                              )}
                             </div>
                           )}
                         </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-white-50">No notes yet. Add your first note below.</p>
-                  )}
-                </div>
-
-                <div className="border-top border-secondary pt-4">
-                  <h6 className="text-white mb-3">Add New Note</h6>
-                  <Form.Control
-                    as="textarea"
-                    rows={5}
-                    value={newNoteText}
-                    onChange={(e) => setNewNoteText(e.target.value)}
-                    placeholder="Document your findings about this security control: Is it present? How is it configured? Any weaknesses or bypasses discovered? Version information? Testing observations?"
-                    className="mb-3"
-                    data-bs-theme="dark"
-                  />
-                  <Button
-                    variant="danger"
-                    onClick={handleSaveNote}
-                    disabled={saving || !newNoteText.trim()}
-                  >
-                    {saving ? (
-                      <>
-                        <Spinner animation="border" size="sm" className="me-2" />
-                        Saving...
-                      </>
+                      ))
                     ) : (
-                      'Save Note'
+                      <span className="af-a5-hint">No notes yet. Add your first note below.</span>
                     )}
-                  </Button>
+                  </div>
+
+                  <div className="af-a5-card">
+                    <strong className="af-a5-card-title">Add new note</strong>
+                    <Form.Control
+                      as="textarea"
+                      rows={5}
+                      value={newNoteText}
+                      onChange={(e) => setNewNoteText(e.target.value)}
+                      placeholder="Document configuration, gaps, bypasses, and observations..."
+                    />
+                    <div>
+                      <Button
+                        tier="primary"
+                        size="md"
+                        busy={saving}
+                        disabled={saving || !newNoteText.trim()}
+                        onClick={handleSaveNote}
+                      >
+                        Save note
+                      </Button>
+                    </div>
+                  </div>
                 </div>
-              </>
-            ) : (
-              <div className="py-4 px-4">
-                <Card className="bg-dark border-danger">
-                  <Card.Body>
-                    <h4 className="text-danger mb-4">Security Controls</h4>
-                    
-                    <div className="text-white mb-4">
-                      <h5 className="text-danger mb-3">Defensive Posture Assessment</h5>
-                      <p>
-                        Security Controls represent the defensive layer that mitigates STRIDE threats. Documenting what controls 
-                        exist, how they're configured, and their weaknesses is essential for accurate threat modeling. Missing or 
-                        misconfigured controls directly translate to exploitable threats, while strong controls reduce threat impact 
-                        and likelihood.
-                      </p>
-                    </div>
+              ) : (
+                <div className="af-a10-prose">
+                  <h3>Defensive posture assessment</h3>
+                  <p>
+                    Security controls represent the defensive layer that mitigates STRIDE threats.
+                    Missing or weak controls directly indicate exploitable paths.
+                  </p>
+                  <Callout tone="info" compact>
+                    Select a security control on the left to record findings, or click New control to add a custom entry.
+                  </Callout>
+                </div>
+              )}
+            </div>
+          }
+        />
+      </AppModal>
 
-                    <div className="text-white mb-4">
-                      <h5 className="text-danger mb-3">Controls as Threat Mitigations</h5>
-                      <ul className="mb-2">
-                        <li><strong>Spoofing</strong> - Authentication controls (MFA, session management) prevent identity theft</li>
-                        <li><strong>Tampering</strong> - Integrity controls (checksums, signatures, validation) detect/prevent data modification</li>
-                        <li><strong>Repudiation</strong> - Audit logging and monitoring ensure accountability and non-repudiation</li>
-                        <li><strong>Information Disclosure</strong> - Encryption, access controls, and data masking protect sensitive data</li>
-                        <li><strong>Denial of Service</strong> - Rate limiting, resource quotas, and DDoS protection maintain availability</li>
-                        <li><strong>Elevation of Privilege</strong> - Authorization controls and privilege separation limit unauthorized access</li>
-                      </ul>
-                    </div>
-
-                    <div className="text-white mb-3">
-                      <h5 className="text-danger mb-3">Threat Modeling Workflow</h5>
-                      <ol className="mb-2">
-                        <li className="mb-2">
-                          <strong>Enumerate controls</strong> - Identify which security controls are present or absent
-                        </li>
-                        <li className="mb-2">
-                          <strong>Assess implementation</strong> - Document configuration, strength, and any weaknesses
-                        </li>
-                        <li className="mb-2">
-                          <strong>Identify gaps</strong> - Missing controls indicate unmitigated threats in your model
-                        </li>
-                        <li className="mb-2">
-                          <strong>Test bypasses</strong> - Weak or bypassable controls remain exploitable threats
-                        </li>
-                        <li className="mb-2">
-                          <strong>Map to threats</strong> - Reference controls when assessing threat likelihood and impact
-                        </li>
-                      </ol>
-                    </div>
-
-                    <Alert variant="info" className="mb-0 mt-4">
-                      <strong>Get started:</strong> Select a security control from the left sidebar to begin documenting. 
-                      We've included 100+ security controls across 15 categories covering the complete security spectrum.
-                    </Alert>
-                  </Card.Body>
-                </Card>
-              </div>
-            )}
-          </div>
-        </div>
-      </Modal.Body>
-      <Modal.Footer className="bg-dark border-danger">
-        <Button variant="outline-danger" onClick={handleClose}>
-          Close
-        </Button>
-      </Modal.Footer>
-    </Modal>
-
-    <Modal 
-      show={showDeleteConfirm} 
-      onHide={handleCancelDelete}
-      centered
-      data-bs-theme="dark"
-    >
-      <Modal.Header closeButton className="bg-dark border-danger">
-        <Modal.Title className="text-danger">Confirm Delete</Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="bg-dark text-white">
-        Are you sure you want to delete this note? This action cannot be undone.
-      </Modal.Body>
-      <Modal.Footer className="bg-dark border-danger">
-        <Button variant="outline-secondary" onClick={handleCancelDelete}>
-          Cancel
-        </Button>
-        <Button variant="danger" onClick={handleConfirmDelete} disabled={saving}>
-          {saving ? (
-            <>
-              <Spinner animation="border" size="sm" className="me-2" />
-              Deleting...
-            </>
-          ) : (
-            'Delete'
-          )}
-        </Button>
-      </Modal.Footer>
-    </Modal>
-
-    <Modal 
-      show={showAddControl} 
-      onHide={() => setShowAddControl(false)}
-      centered
-      data-bs-theme="dark"
-    >
-      <Modal.Header closeButton className="bg-dark border-danger">
-        <Modal.Title className="text-danger">Add Custom Security Control</Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="bg-dark">
+      <AppModal
+        show={showAddControl}
+        onHide={() => setShowAddControl(false)}
+        size="sm"
+        surface="dialog"
+        title="Add custom security control"
+        lead="Create a custom security control entry for this target."
+        footer={
+          <>
+            <Button
+              tier="primary"
+              size="lg"
+              disabled={!newControlName.trim()}
+              onClick={handleAddCustomControl}
+            >
+              Add control
+            </Button>
+            <Button tier="link" size="lg" onClick={() => setShowAddControl(false)}>
+              Cancel
+            </Button>
+          </>
+        }
+      >
         <Form.Group>
-          <Form.Label className="text-white">Control Name</Form.Label>
+          <Form.Label htmlFor="af-new-control-name">Control name</Form.Label>
           <Form.Control
+            id="af-new-control-name"
             type="text"
+            autoFocus
             value={newControlName}
             onChange={(e) => setNewControlName(e.target.value)}
-            placeholder="e.g., Custom Validation Rule, Special Protection"
-            data-bs-theme="dark"
-            onKeyPress={(e) => {
+            placeholder="Custom validation rule or protection"
+            onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();
                 handleAddCustomControl();
               }
             }}
           />
-          <Form.Text className="text-white-50">
-            Enter a descriptive name for this custom security control
-          </Form.Text>
         </Form.Group>
-      </Modal.Body>
-      <Modal.Footer className="bg-dark border-danger">
-        <Button variant="outline-secondary" onClick={() => setShowAddControl(false)}>
-          Cancel
-        </Button>
-        <Button 
-          variant="danger" 
-          onClick={handleAddCustomControl} 
-          disabled={!newControlName.trim()}
-        >
-          Add Control
-        </Button>
-      </Modal.Footer>
-    </Modal>
+      </AppModal>
     </>
   );
 };

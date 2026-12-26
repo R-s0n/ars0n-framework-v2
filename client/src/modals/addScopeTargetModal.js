@@ -1,175 +1,223 @@
-import { Modal, Button, Form, Card, Row, Col } from 'react-bootstrap';
-import { useEffect } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Form } from 'react-bootstrap';
+import { AppModal, Button, Callout } from '../components/ui';
+import { TARGET_TYPES, targetTypeById } from '../data/targetTypes';
 
-function AddScopeTargetModal({
+/**
+ * AddScopeTargetModal (BUILD-SPEC 3.15.1 row 3, 3.20.2).
+ * A7 Form dialog with TARGET_TYPES radio cards, inline validation, duplicate callout,
+ * and Restrict visibility checkbox.
+ */
+export default function AddScopeTargetModal({
   show,
   handleClose,
-  selections,
+  onHide,
+  selections = {},
   handleSelect,
   handleFormSubmit,
-  errorMessage,
-  showBackButton,
-  onBackClick,
+  errorMessage = '',
+  scopeTargets = [],
 }) {
-  useEffect(() => {
-    if (show) {
-      const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
-      document.body.style.paddingRight = `${scrollbarWidth}px`;
-    } else {
-      document.body.style.paddingRight = '';
-    }
-    return () => {
-      document.body.style.paddingRight = '';
-    };
-  }, [show]);
+  const closeFn = onHide || handleClose;
+  const radioRefs = useRef([]);
+  const [inlineError, setInlineError] = useState('');
+  const [duplicateError, setDuplicateError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
-  const getPlaceholder = () => {
-    switch (selections.type) {
-      case 'Company':
-        return 'Example: Google';
-      case 'Wildcard':
-        return 'Example: *.google.com';
-      case 'URL':
-        return 'Example: https://app.example.com';
-      default:
-        return 'Choose your scope target...';
+  const selectedTypeId = selections.type || 'Wildcard';
+  const selectedRec = useMemo(
+    () => targetTypeById(selectedTypeId) || TARGET_TYPES[0],
+    [selectedTypeId]
+  );
+
+  const availableRecords = useMemo(
+    () => TARGET_TYPES.filter((r) => r.status !== 'coming-soon'),
+    []
+  );
+
+  const existingIdentityKeys = useMemo(() => {
+    const set = new Set();
+    for (const t of Array.isArray(scopeTargets) ? scopeTargets : []) {
+      const rec = targetTypeById(t?.type);
+      if (rec && t?.scope_target) {
+        set.add(rec.identityKey(t.scope_target));
+      }
+    }
+    return set;
+  }, [scopeTargets]);
+
+  const handleSelectType = (typeId) => {
+    setInlineError('');
+    setDuplicateError('');
+    handleSelect?.('type', typeId);
+  };
+
+  const handleRadioKeyDown = (event, index) => {
+    if (!['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft'].includes(event.key)) return;
+    event.preventDefault();
+    const delta = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : -1;
+    const nextIdx = (index + delta + availableRecords.length) % availableRecords.length;
+    const nextRec = availableRecords[nextIdx];
+    if (nextRec) {
+      handleSelectType(nextRec.id);
+      radioRefs.current[nextIdx]?.focus?.();
     }
   };
 
-  const handleSubmit = () => {
-    if (handleFormSubmit && typeof handleFormSubmit === 'function') {
-      handleFormSubmit();
+  const handleSubmit = async (e) => {
+    if (e) e.preventDefault();
+    setInlineError('');
+    setDuplicateError('');
+
+    const rawVal = String(selections.inputText || '').trim();
+    if (!selections.type) {
+      handleSelect?.('type', selectedRec.id);
+    }
+
+    const check = selectedRec.validate(rawVal);
+    if (!check.valid) {
+      setInlineError(check.message);
+      return;
+    }
+
+    const key = selectedRec.identityKey(rawVal);
+    if (existingIdentityKeys.has(key)) {
+      setDuplicateError(`${rawVal} is already a scope target. Open it from the target switcher.`);
+      return;
+    }
+
+    if (typeof handleFormSubmit === 'function') {
+      setSubmitting(true);
+      try {
+        await handleFormSubmit();
+      } finally {
+        setSubmitting(false);
+      }
     }
   };
 
-  const targetTypes = [
-    {
-      type: 'Company',
-      description: 'Any asset owned by an organization',
-      disabled: false,
-    },
-    {
-      type: 'Wildcard',
-      description: 'Any subdomain under the root domain',
-      disabled: false,
-    },
-    {
-      type: 'URL',
-      description: 'Any attack vector targeting a single domain',
-      disabled: false,
-    },
-  ];
+  const isRestricted = selections.visibility === 'restricted';
+  const combinedBannerError = duplicateError || errorMessage;
 
   return (
-    <Modal
+    <AppModal
       show={show}
-      onHide={handleClose}
-      backdrop="static"
-      keyboard={false}
-      animation={true}
+      onHide={closeFn}
       size="md"
       centered
-      data-bs-theme="dark"
-    >
-      <Modal.Header closeButton>
-        <div className="d-flex align-items-center gap-3">
-          <img
-            src="/images/logo.avif"
-            alt="Ars0n Framework"
-            style={{ width: '36px', height: '36px', objectFit: 'contain' }}
-          />
-          <div>
-            <Modal.Title className="fs-5 mb-0">Add Scope Target</Modal.Title>
-            <div className="af-modal-subtitle">Select a workflow type and enter your scope</div>
-          </div>
-        </div>
-      </Modal.Header>
-      <Modal.Body>
-        {errorMessage && (
-          <div className="alert alert-danger py-2 small mb-3" role="alert">
-            {errorMessage}
-          </div>
-        )}
-        <Row className="g-2 mb-3">
-          {targetTypes.map((target) => {
-            const isSelected = selections.type === target.type;
-            return (
-              <Col xs={12} key={target.type}>
-                <Card
-                  onClick={() => !target.disabled && handleSelect('type', target.type)}
-                  style={{
-                    cursor: target.disabled ? 'not-allowed' : 'pointer',
-                    opacity: target.disabled ? 0.5 : 1,
-                    backgroundColor: isSelected ? 'var(--af-target-card-bg)' : 'var(--af-surface-canvas)',
-                    borderColor: isSelected ? 'rgba(255, 92, 92, 0.55)' : 'var(--af-border-hairline)',
-                  }}
-                >
-                  <Card.Body className="d-flex align-items-center py-2 px-3">
-                    <img
-                      src={`/images/${target.type}.png`}
-                      alt={target.type}
-                      style={{ width: '38px', height: '38px', marginRight: '14px' }}
-                    />
-                    <div>
-                      <div className="fw-semibold">{target.type}</div>
-                      <div className="small" style={{ color: 'var(--af-text-secondary)' }}>
-                        {target.description}
-                      </div>
-                    </div>
-                  </Card.Body>
-                </Card>
-              </Col>
-            );
-          })}
-        </Row>
-        <Form.Group className="mb-3" controlId="scopeTargetInput">
-          <Form.Label className="small fw-medium mb-1">Scope Target</Form.Label>
-          <Form.Control
-            type="text"
-            className="custom-input"
-            placeholder={getPlaceholder()}
-            value={selections.inputText}
-            onChange={(e) => handleSelect('inputText', e.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                handleFormSubmit();
-              }
-            }}
-          />
-        </Form.Group>
-        <Form.Group controlId="scopeTargetVisibility">
-          <Form.Label className="small fw-medium mb-1">Collaboration Visibility</Form.Label>
-          <Form.Select
-            size="sm"
-            value={selections.visibility || 'workspace'}
-            onChange={(e) => handleSelect('visibility', e.target.value)}
+      title="Add scope target"
+      lead="Choose a target type and enter the scope as written in the program."
+      footerActions={
+        <>
+          <Button
+            tier="primary"
+            size="lg"
+            busy={submitting}
+            busyLabel="Adding…"
+            disabled={submitting || !String(selections.inputText || '').trim()}
+            onClick={handleSubmit}
           >
-            <option value="workspace">Workspace (shared with all authenticated teammates)</option>
-            <option value="restricted">Restricted (only you, invited collaborators, and admins)</option>
-          </Form.Select>
-        </Form.Group>
-      </Modal.Body>
-      <Modal.Footer className="justify-content-between">
-        <div>
-          {showBackButton && (
-            <Button variant="secondary" className="af-btn-secondary" onClick={onBackClick}>
-              <i className="bi bi-arrow-left me-1" aria-hidden="true" />
-              Back
-            </Button>
-          )}
-        </div>
-        <div className="d-flex gap-2 ms-auto">
-          <Button variant="secondary" className="af-btn-secondary" onClick={handleClose}>
+            Add scope target
+          </Button>
+          <Button tier="link" size="lg" disabled={submitting} onClick={closeFn}>
             Cancel
           </Button>
-          <Button variant="light" className="af-btn-primary" onClick={handleSubmit}>
-            Add Scope Target
-          </Button>
+        </>
+      }
+    >
+      <Form className="af-form-stack" onSubmit={handleSubmit}>
+        <div>
+          <div id="af-target-type-label" className="af-a5-muted mb-2">
+            Target type
+          </div>
+          <div
+            className="af-radio-cards"
+            role="radiogroup"
+            aria-labelledby="af-target-type-label"
+            aria-label="Target type"
+          >
+            {TARGET_TYPES.map((rec) => {
+              const isComingSoon = rec.status === 'coming-soon';
+              const isSelected = !isComingSoon && selectedTypeId === rec.id;
+              const availIdx = availableRecords.findIndex((a) => a.id === rec.id);
+
+              if (isComingSoon) {
+                return (
+                  <div key={rec.id} className="af-radio-card is-coming-soon" aria-disabled="true">
+                    <div className="af-radio-card-copy">
+                      <span className="af-radio-card-title">{rec.label}</span>
+                      <span className="af-radio-card-desc">{rec.oneLine}</span>
+                      <span className="af-radio-card-unlocks">Not available yet</span>
+                    </div>
+                  </div>
+                );
+              }
+
+              return (
+                <button
+                  key={rec.id}
+                  ref={(el) => {
+                    if (availIdx >= 0) radioRefs.current[availIdx] = el;
+                  }}
+                  type="button"
+                  role="radio"
+                  aria-checked={isSelected}
+                  tabIndex={isSelected ? 0 : -1}
+                  className="af-radio-card"
+                  onClick={() => handleSelectType(rec.id)}
+                  onKeyDown={(e) => handleRadioKeyDown(e, availIdx)}
+                >
+                  <span className="af-radio-dot" aria-hidden="true" />
+                  <span className="af-radio-card-copy">
+                    <span className="af-radio-card-title">{rec.label}</span>
+                    <span className="af-radio-card-desc">{rec.oneLine}</span>
+                    {rec.unlocks && (
+                      <span className="af-radio-card-unlocks">{rec.unlocks}</span>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </Modal.Footer>
-    </Modal>
+
+        <Form.Group controlId="scopeTargetInput">
+          <Form.Label className="af-a5-muted mb-1">Scope target</Form.Label>
+          <Form.Control
+            type="text"
+            placeholder={selectedRec.placeholder}
+            value={selections.inputText || ''}
+            isInvalid={Boolean(inlineError)}
+            onChange={(e) => {
+              setInlineError('');
+              setDuplicateError('');
+              handleSelect?.('inputText', e.target.value);
+            }}
+          />
+          {inlineError ? (
+            <Form.Control.Feedback type="invalid">{inlineError}</Form.Control.Feedback>
+          ) : (
+            <div className="af-a5-hint mt-1">{selectedRec.inputHint}</div>
+          )}
+        </Form.Group>
+
+        <Form.Check
+          type="checkbox"
+          id="scopeTargetRestricted"
+          className="af-a5-muted"
+          label="Restrict this target to me, invited collaborators and admins"
+          checked={isRestricted}
+          onChange={(e) =>
+            handleSelect?.('visibility', e.target.checked ? 'restricted' : 'workspace')
+          }
+        />
+
+        {combinedBannerError && (
+          <Callout tone="danger" compact>
+            {combinedBannerError}
+          </Callout>
+        )}
+      </Form>
+    </AppModal>
   );
 }
-
-export default AddScopeTargetModal;

@@ -1,4 +1,4 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
 const monitorMetabigorCompanyScanStatus = async (
   activeTarget,
   setMetabigorCompanyScans,
@@ -18,7 +18,7 @@ const monitorMetabigorCompanyScanStatus = async (
   try {
     console.log('[METABIGOR-COMPANY] Monitoring scan status for target:', activeTarget.id);
     
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/metabigor-company`
     );
     if (!response.ok) {
@@ -53,7 +53,7 @@ const monitorMetabigorCompanyScanStatus = async (
       // Fetch network ranges for the most recent scan
       if (mostRecentScan.scan_id && setMetabigorNetworkRanges) {
         try {
-          const networkRangesResponse = await fetch(
+          const networkRangesResponse = await targetFetch(
             `/api/metabigor-company/${mostRecentScan.scan_id}/networks`
           );
           if (networkRangesResponse.ok) {

@@ -100,7 +100,7 @@ async function openModal(rows = ROWS) {
 // Clicking the saved-token entry loads it into the editor, which is the path that used to copy the
 // credential into component state.
 async function clickSavedToken(name) {
-  const item = [...document.querySelectorAll('.list-group-item')]
+  const item = [...document.querySelectorAll('.af-md-item')]
     .find((el) => (el.textContent || '').includes(name));
   if (!item) throw new Error(`no saved token entry for ${name}`);
   await act(async () => {

@@ -1,6 +1,17 @@
-import React, { useMemo } from 'react';
-import { AppModal, DataTable, StatusPill, EmptyState, ErrorBanner } from '../components/ui';
-import { formatCount, formatDuration, formatEmpty } from '../utils/formatters';
+import React, { useMemo, useState } from 'react';
+import {
+  AppModal,
+  Button,
+  DataTable,
+  EmptyState,
+  ErrorBanner,
+  FilterBar,
+  RunHistorySheet,
+  StatusPill,
+  Tabs,
+  standardRowActions,
+} from '../components/ui';
+import { formatCount, formatDuration, formatTimestamp, matchesQuery } from '../utils/formatters';
 
 function parseGitHubDomains(result) {
   if (!result || result === '' || result === 'undefined' || result === 'null') return [];
@@ -18,93 +29,160 @@ function parseGitHubDomains(result) {
   }
 }
 
-export const GitHubReconResultsModal = ({
-  show,
-  handleClose,
-  scan,
-}) => {
+export const GitHubReconResultsModal = ({ show, handleClose, scan }) => {
+  const [activeTab, setActiveTab] = useState('domains');
+  const [rawQuery, setRawQuery] = useState('');
+  const [rawCopied, setRawCopied] = useState(false);
+  const [footerMeta, setFooterMeta] = useState('');
+
   const rows = useMemo(
-    () => parseGitHubDomains(scan?.result).map((domain, idx) => ({ id: idx + 1, domain })),
+    () =>
+      parseGitHubDomains(scan?.result).map((domain, idx) => ({
+        id: `${domain}-${idx}`,
+        domain,
+      })),
     [scan]
   );
 
-  const columns = useMemo(() => [
-    { key: 'id', label: '#', sortable: true, width: '68px', cellClassName: 'af-mono text-secondary' },
-    { key: 'domain', label: 'Domain', sortable: true, cellClassName: 'af-mono' },
-  ], []);
+  const rawLines = useMemo(() => {
+    if (typeof scan?.stdout !== 'string' || !scan.stdout) return [];
+    return scan.stdout.split(/\r?\n/).filter((line) => line.length > 0);
+  }, [scan?.stdout]);
+
+  const filteredRawLines = useMemo(() => {
+    if (!rawQuery.trim()) return rawLines;
+    return rawLines.filter((line) => matchesQuery(line, rawQuery));
+  }, [rawLines, rawQuery]);
+
+  const columns = useMemo(
+    () => [{ key: 'domain', label: 'Domain', type: 'host' }],
+    []
+  );
+
+  const tabs = useMemo(() => {
+    const list = [{ key: 'domains', label: 'Domains', count: rows.length }];
+    if (rawLines.length > 0) {
+      list.push({ key: 'raw', label: 'Raw output' });
+    }
+    return list;
+  }, [rows.length, rawLines.length]);
+
+  const leadParts = [];
+  if (scan?.company_name) leadParts.push(scan.company_name);
+  if (scan?.created_at) leadParts.push(`completed ${formatTimestamp(scan.created_at)}`);
+
+  const effectiveFooterMeta =
+    activeTab === 'raw'
+      ? `${formatCount(filteredRawLines.length)} ${filteredRawLines.length === 1 ? 'line' : 'lines'}`
+      : footerMeta;
 
   return (
     <AppModal
       show={show}
       onHide={handleClose}
-      title="GitHub Recon Results"
-      subtitle={scan?.company_name ? `Company: ${scan.company_name}` : null}
-      badge={<span className="af-tag af-num">{formatCount(rows.length)} domains</span>}
-      size="xl"
+      title="GitHub Recon Tools results"
+      lead={leadParts.join(' \u00b7 ') || null}
+      badge={scan ? <StatusPill status={scan.status} /> : null}
+      size="lg"
+      surface="sheet"
       showDefaultClose
+      footerMeta={scan ? effectiveFooterMeta : null}
+      tabs={
+        scan && tabs.length > 1 ? (
+          <Tabs
+            tabs={tabs}
+            active={activeTab}
+            onChange={setActiveTab}
+            pinnedLast="raw"
+            ariaLabel="GitHub Recon Tools result views"
+          />
+        ) : null
+      }
     >
       {scan ? (
         <>
           <div className="af-metric-grid mb-3">
             <div className="af-metric-cell">
-              <div className="af-metric-val" style={{ fontSize: '1rem' }}><StatusPill status={scan.status} /></div>
+              <div className="af-metric-val">
+                <StatusPill status={scan.status} />
+              </div>
               <div className="af-metric-label">Status</div>
             </div>
             <div className="af-metric-cell">
-              <div className={`af-metric-val ${rows.length > 0 ? '' : 'is-zero'}`}>{formatCount(rows.length)}</div>
-              <div className="af-metric-label">Domains Found</div>
-            </div>
-            <div className="af-metric-cell">
-              <div className="af-metric-val" style={{ fontSize: '1.05rem' }}>{formatDuration(scan.execution_time)}</div>
-              <div className="af-metric-label">Execution Time</div>
-            </div>
-            <div className="af-metric-cell">
-              <div className="af-metric-val" style={{ fontSize: '0.88rem' }}>
-                {scan.created_at ? new Date(scan.created_at).toLocaleString() : '-'}
+              <div className={`af-metric-val ${rows.length > 0 ? '' : 'is-zero'}`}>
+                {formatCount(rows.length)}
               </div>
-              <div className="af-metric-label">Created At</div>
+              <div className="af-metric-label">Domains</div>
+            </div>
+            <div className="af-metric-cell">
+              <div className="af-metric-val">{formatDuration(scan.execution_time)}</div>
+              <div className="af-metric-label">Duration</div>
+            </div>
+            <div className="af-metric-cell">
+              <div className="af-metric-val">{formatTimestamp(scan.created_at)}</div>
+              <div className="af-metric-label">Started</div>
             </div>
           </div>
 
           {scan.error && <ErrorBanner error={scan.error} />}
 
-          <DataTable
-            columns={columns}
-            rows={rows}
-            searchable
-            searchPlaceholder="Filter domains... (use -term to exclude)"
-            copyable
-            copyAccessor={(r) => r.domain}
-            exportable
-            exportFilename="github-recon-domains.csv"
-            initialSort={{ key: 'domain', dir: 'asc' }}
-            emptyTitle="No domains found"
-            emptyDescription="No domains were extracted from public GitHub results."
-          />
-
-          {scan.stdout && (
-            <details className="mt-3">
-              <summary className="small fw-semibold" style={{ color: 'var(--af-text-secondary)', cursor: 'pointer' }}>
-                Raw Tool Output
-              </summary>
-              <pre
-                className="p-3 mt-2 rounded small af-mono"
-                style={{
-                  maxHeight: '220px',
-                  overflow: 'auto',
-                  backgroundColor: 'var(--af-surface-sunken)',
-                  border: '1px solid var(--af-border-hairline)',
-                }}
-              >
-                {scan.stdout}
-              </pre>
-            </details>
+          {activeTab === 'raw' && rawLines.length > 0 ? (
+            <div>
+              <FilterBar
+                preset="simple"
+                searchValue={rawQuery}
+                onSearchChange={setRawQuery}
+                searchPlaceholder="Filter raw output lines... (-term to exclude)"
+                totalCount={rawLines.length}
+                filteredCount={filteredRawLines.length}
+                noun={{ one: 'line', many: 'lines' }}
+                hasActiveFilters={Boolean(rawQuery.trim())}
+                onClearFilters={() => setRawQuery('')}
+                extraActions={
+                  <Button
+                    tier="secondary"
+                    size="sm"
+                    disabled={filteredRawLines.length === 0}
+                    onClick={() => {
+                      navigator.clipboard?.writeText(filteredRawLines.join('\n')).catch(() => {});
+                      setRawCopied(true);
+                      setTimeout(() => setRawCopied(false), 1800);
+                    }}
+                  >
+                    {rawCopied ? 'Copied' : 'Copy all'}
+                  </Button>
+                }
+              />
+              <div className="af-well af-mono" style={{ maxHeight: '50vh', overflow: 'auto' }}>
+                {filteredRawLines.map((line, idx) => (
+                  <div key={idx}>{line}</div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <DataTable
+              tableId="github-recon-domains"
+              noun={{ one: 'domain', many: 'domains' }}
+              columns={columns}
+              rows={rows}
+              rowKey={(r) => r.id}
+              filter={{ preset: 'simple', placeholder: 'Filter domains... (-term to exclude)' }}
+              rowActions={standardRowActions({ copy: (r) => r.domain })}
+              copyAccessor={(r) => r.domain}
+              exportFilename="github-recon-domains"
+              initialSort={{ key: 'domain', dir: 'asc' }}
+              onFooterMetaChange={setFooterMeta}
+              empty={{
+                title: 'No domains yet',
+                description: 'Run GitHub Recon Tools to discover domains mentioned in public repositories.',
+              }}
+            />
           )}
         </>
       ) : (
         <EmptyState
-          title="No scan data available"
-          description="Run a GitHub Recon scan to discover domains mentioned in public repositories."
+          title="No domains yet"
+          description="Run GitHub Recon Tools to discover domains mentioned in public repositories."
         />
       )}
     </AppModal>
@@ -115,72 +193,21 @@ export const GitHubReconHistoryModal = ({
   show,
   handleClose,
   scans = [],
+  scopeTarget = '',
 }) => {
-  const rows = useMemo(() => {
-    const list = Array.isArray(scans) ? scans : [];
-    return list.map((scan, idx) => ({
-      ...scan,
-      id: scan.scan_id ?? idx,
-      domainCount: parseGitHubDomains(scan.result).length,
-    }));
-  }, [scans]);
-
-  const columns = useMemo(() => [
-    { key: 'company_name', label: 'Company Name', sortable: true, accessor: (r) => formatEmpty(r.company_name) },
-    {
-      key: 'status',
-      label: 'Status',
-      sortable: true,
-      width: '140px',
-      render: (r) => <StatusPill status={r.status} />,
-    },
-    {
-      key: 'domainCount',
-      label: 'Domains',
-      sortable: true,
-      width: '110px',
-      cellClassName: 'af-mono',
-      render: (r) => formatCount(r.domainCount),
-    },
-    {
-      key: 'execution_time',
-      label: 'Execution Time',
-      sortable: true,
-      width: '140px',
-      accessor: (r) => formatDuration(r.execution_time),
-      cellClassName: 'af-mono text-secondary',
-    },
-    {
-      key: 'created_at',
-      label: 'Created At',
-      sortable: true,
-      sortValue: (r) => (r.created_at ? new Date(r.created_at).getTime() : 0),
-      render: (r) => (r.created_at ? new Date(r.created_at).toLocaleString() : '-'),
-      cellClassName: 'af-mono text-secondary',
-    },
-    { key: 'scan_id', label: 'Scan ID', sortable: true, accessor: (r) => formatEmpty(r.scan_id), cellClassName: 'af-mono small text-secondary' },
-  ], []);
-
+  const targetPrefix = scopeTarget ? `${scopeTarget} \u00b7 ` : '';
   return (
-    <AppModal
+    <RunHistorySheet
       show={show}
       onHide={handleClose}
-      title="GitHub Recon Scan History"
-      badge={<span className="af-tag af-num">{formatCount(rows.length)}</span>}
-      size="xl"
-      showDefaultClose
-    >
-      <DataTable
-        columns={columns}
-        rows={rows}
-        searchable
-        searchPlaceholder="Filter GitHub Recon history..."
-        exportable
-        exportFilename="github-recon-history.csv"
-        initialSort={{ key: 'created_at', dir: 'desc' }}
-        emptyTitle="No scan history available"
-        emptyDescription="Run a GitHub Recon scan to see scan history here."
-      />
-    </AppModal>
+      title="GitHub Recon Tools history"
+      lead={`${targetPrefix}Root domains (API sources) \u00b7 select a run to see it`}
+      runs={scans}
+      foundLabel="Domains"
+      foundValue={(scan) => parseGitHubDomains(scan?.result).length}
+      tableId="github-recon-history"
+      emptyTitle="No GitHub Recon Tools runs yet"
+      emptyDescription="Run a GitHub Recon Tools scan to see run history here."
+    />
   );
 };

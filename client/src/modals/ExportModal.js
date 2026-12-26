@@ -1,346 +1,216 @@
-import { Modal, Button, Spinner, Tab, Tabs, Form, Table, Badge } from 'react-bootstrap';
-import { useState, useEffect } from 'react';
-import { showToast } from '../components/ui';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Form } from 'react-bootstrap';
+import {
+  AppModal,
+  Button,
+  Callout,
+  PickerTable,
+  SegmentedControl,
+  showToast,
+} from '../components/ui';
+import { formatCount, formatDate } from '../utils/formatters';
 
-function ExportModal({ show, handleClose }) {
-  const [activeTab, setActiveTab] = useState('csv');
-  
-  // CSV export is now schema-driven and complete (one CSV per table, grouped by workflow), so the old
-  // 26 per-tool checkboxes are gone. The only choices are which targets and whether to drop the long
-  // recon tail. Coverage comes from the same engine as the .rs0n bundle, so it can never go stale.
+export default function ExportModal({ show, handleClose, onHide, initialSelectedIds = null }) {
+  const closeFn = onHide || handleClose;
+
+  const [format, setFormat] = useState('csv');
   const [curatedOnly, setCuratedOnly] = useState(false);
-
   const [isExporting, setIsExporting] = useState(false);
-  
-  const [scopeTargets, setScopeTargets] = useState([]);
-  const [selectedScopeTargets, setSelectedScopeTargets] = useState(new Set());
-  const [loadingScopeTargets, setLoadingScopeTargets] = useState(false);
-  const [isDatabaseExporting, setIsDatabaseExporting] = useState(false);
+  const [error, setError] = useState('');
 
-  // Both tabs choose scope targets now, so load them whenever the modal opens.
+  const [scopeTargets, setScopeTargets] = useState([]);
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [loadingTargets, setLoadingTargets] = useState(false);
+
+  const fetchScopeTargets = useCallback(async () => {
+    setLoadingTargets(true);
+    setError('');
+    try {
+      const response = await fetch('/api/api/scope-targets-for-export');
+      if (!response.ok) throw new Error(`Could not load scope targets (HTTP ${response.status})`);
+      const targets = await response.json();
+      const list = Array.isArray(targets) ? targets : [];
+      setScopeTargets(list);
+
+      const allIds = new Set(list.map((t) => String(t.id)));
+      if (Array.isArray(initialSelectedIds) && initialSelectedIds.length > 0) {
+        const filtered = initialSelectedIds.map(String).filter((id) => allIds.has(id));
+        setSelectedIds(filtered.length > 0 ? new Set(filtered) : allIds);
+      } else {
+        setSelectedIds(allIds);
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoadingTargets(false);
+    }
+  }, [initialSelectedIds]);
+
   useEffect(() => {
     if (show) {
       fetchScopeTargets();
     }
-  }, [show]);
-
-  const fetchScopeTargets = async () => {
-    setLoadingScopeTargets(true);
-    try {
-      const response = await fetch(`/api/api/scope-targets-for-export`);
-      if (response.ok) {
-        const targets = await response.json();
-        setScopeTargets(targets);
-        
-        const allIds = new Set(targets.map(target => target.id));
-        setSelectedScopeTargets(allIds);
-      } else {
-        console.error('Failed to fetch scope targets');
-      }
-    } catch (error) {
-      console.error('Error fetching scope targets:', error);
-    } finally {
-      setLoadingScopeTargets(false);
-    }
-  };
-
-
-  // Both tabs select scope targets now, so these act on the same set.
-  const handleSelectAll = () => {
-    setSelectedScopeTargets(new Set(scopeTargets.map(target => target.id)));
-  };
-
-  const handleDeselectAll = () => {
-    setSelectedScopeTargets(new Set());
-  };
-
-  const handleScopeTargetToggle = (targetId) => {
-    setSelectedScopeTargets(prev => {
-      const newSet = new Set(prev);
-      if (newSet.has(targetId)) {
-        newSet.delete(targetId);
-      } else {
-        newSet.add(targetId);
-      }
-      return newSet;
-    });
-  };
+  }, [show, fetchScopeTargets]);
 
   const handleExport = async () => {
-    if (selectedScopeTargets.size === 0) {
-      showToast('Please select at least one scope target to export.', 'warning');
-      return;
-    }
+    if (selectedIds.size === 0) return;
+    setIsExporting(true);
+    setError('');
     try {
-      setIsExporting(true);
-      const response = await fetch(`/api/api/export-data`, {
+      const ids = Array.from(selectedIds);
+      const endpoint = format === 'csv' ? '/api/api/export-data' : '/api/api/database-export';
+      const body =
+        format === 'csv'
+          ? { scope_target_ids: ids, curated_only: curatedOnly }
+          : { scope_target_ids: ids };
+      const response = await fetch(endpoint, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          scope_target_ids: Array.from(selectedScopeTargets),
-          curated_only: curatedOnly,
-        })
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
       });
-
       if (!response.ok) {
         const errorText = await response.text();
-        throw new Error(`Export failed: ${errorText}`);
+        throw new Error(errorText || `Export failed (HTTP ${response.status})`);
       }
 
       const blob = await response.blob();
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
+      const stamp = new Date().toISOString().slice(0, 19).replace(/:/g, '-');
       a.href = url;
-      a.download = `ars0n-csv-export-${new Date().toISOString().slice(0,19).replace(/:/g, '-')}.zip`;
+      a.download =
+        format === 'csv' ? `ars0n-csv-export-${stamp}.zip` : `rs0n-export-${stamp}.rs0n`;
       document.body.appendChild(a);
       a.click();
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
 
-      handleClose();
-    } catch (error) {
-      console.error('Export failed:', error);
-      showToast('Failed to export data. Please try again. Error: ' + error.message, 'danger');
+      showToast({
+        variant: 'success',
+        title: `Exported ${formatCount(ids.length)} ${ids.length === 1 ? 'target' : 'targets'}`,
+      });
+      closeFn?.();
+    } catch (err) {
+      setError(`Export failed: ${err.message}`);
     } finally {
       setIsExporting(false);
     }
   };
 
-  const handleDatabaseExport = async () => {
-    if (selectedScopeTargets.size === 0) {
-      showToast('Please select at least one scope target to export.', 'warning');
-      return;
-    }
-
-    try {
-      setIsDatabaseExporting(true);
-      const response = await fetch(`/api/api/database-export`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ scope_target_ids: Array.from(selectedScopeTargets) })
-      });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`Database export failed: ${errorText}`);
-      }
-
-      const blob = await response.blob();
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `rs0n-export-${new Date().toISOString().slice(0,19).replace(/:/g, '-')}.rs0n`;
-      document.body.appendChild(a);
-      a.click();
-      window.URL.revokeObjectURL(url);
-      document.body.removeChild(a);
-
-      handleClose();
-    } catch (error) {
-      console.error('Database export failed:', error);
-      showToast('Failed to export database. Please try again. Error: ' + error.message, 'danger');
-    } finally {
-      setIsDatabaseExporting(false);
-    }
-  };
-
-
-  // Shared scope-target picker: both CSV and .rs0n export choose targets the same way now.
-  const renderScopeTargetTable = () => (
-    loadingScopeTargets ? (
-      <div className="text-center py-4">
-        <Spinner animation="border" variant="danger" />
-        <p className="text-white mt-3">Loading scope targets...</p>
-      </div>
-    ) : (
-      <div style={{ maxHeight: '50vh', overflowY: 'auto' }}>
-        <Table striped variant="dark" hover>
-          <thead>
-            <tr>
-              <th style={{ width: '40px' }}>
-                <Form.Check
-                  type="checkbox"
-                  checked={selectedScopeTargets.size === scopeTargets.length && scopeTargets.length > 0}
-                  onChange={() => {
-                    if (selectedScopeTargets.size === scopeTargets.length) {
-                      setSelectedScopeTargets(new Set());
-                    } else {
-                      setSelectedScopeTargets(new Set(scopeTargets.map(target => target.id)));
-                    }
-                  }}
-                />
-              </th>
-              <th>Type</th>
-              <th>Scope Target</th>
-              <th>Status</th>
-              <th>Created</th>
-            </tr>
-          </thead>
-          <tbody>
-            {scopeTargets.map((target) => (
-              <tr key={target.id}>
-                <td>
-                  <Form.Check
-                    type="checkbox"
-                    checked={selectedScopeTargets.has(target.id)}
-                    onChange={() => handleScopeTargetToggle(target.id)}
-                  />
-                </td>
-                <td>
-                  <Badge bg={target.type === 'Company' ? 'warning' : target.type === 'Wildcard' ? 'info' : 'secondary'}>
-                    {target.type}
-                  </Badge>
-                </td>
-                <td className="text-white">{target.scope_target}</td>
-                <td>
-                  <Badge bg={target.active ? 'success' : 'secondary'}>
-                    {target.active ? 'Active' : 'Inactive'}
-                  </Badge>
-                </td>
-                <td className="text-white-50 small">
-                  {new Date(target.created_at).toLocaleDateString()}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      </div>
-    )
-  );
-
-  const renderCSVExport = () => (
-    <>
-      <div className="mb-3">
-        <p className="text-white-50 mb-2">
-          A ZIP of CSVs for the selected targets: one file per database table, grouped by workflow
-          (auth, urls, findings, threat, config, recon), with a manifest. This covers everything the
-          target holds, not just recon.
-        </p>
-        <div className="d-flex justify-content-between align-items-center">
-          <span className="text-white">
-            <strong>{selectedScopeTargets.size}</strong> of <strong>{scopeTargets.length}</strong> targets selected
+  const columns = useMemo(
+    () => [
+      {
+        key: 'scope_target',
+        label: 'Scope target',
+        type: 'text',
+        mono: true,
+      },
+      {
+        key: 'type',
+        label: 'Type',
+        render: (t) => <span className="af-a5-tag">{t.type}</span>,
+      },
+      {
+        key: 'active',
+        label: 'Status',
+        accessor: (t) => (t.active ? 'Active' : 'Inactive'),
+        render: (t) => (
+          <span className={`af-a5-tag${t.active ? ' is-success' : ''}`}>
+            {t.active ? 'Active' : 'Inactive'}
           </span>
-          <Form.Check
-            type="switch"
-            id="csv-curated-only"
-            className="text-white-50"
-            checked={curatedOnly}
-            onChange={(e) => setCuratedOnly(e.target.checked)}
-            label="Curated only (skip the long recon table dump)"
-          />
-        </div>
-      </div>
-      {renderScopeTargetTable()}
-    </>
+        ),
+      },
+      {
+        key: 'created_at',
+        label: 'Created',
+        type: 'timestamp',
+        render: (t) => (t.created_at ? formatDate(t.created_at) : '-'),
+      },
+    ],
+    []
   );
 
-  const renderDatabaseExport = () => (
-    <>
-      <div className="mb-4">
-        <p className="text-white-50 mb-2">
-          Export the complete database for the selected targets: every table and every FK-linked child
-          row, so the whole target (recon and the full URL workflow) moves to another install intact.
-        </p>
-        <div className="d-flex justify-content-between align-items-center">
-          <span className="text-white">
-            <strong>{selectedScopeTargets.size}</strong> of <strong>{scopeTargets.length}</strong> targets selected
-          </span>
-          <Badge bg="info" className="p-2">
-            File format: .rs0n (compressed)
-          </Badge>
-        </div>
-      </div>
-      {renderScopeTargetTable()}
-    </>
-  );
-
-  const isDisabled = () => {
-    if (activeTab === 'csv') {
-      return selectedScopeTargets.size === 0 || isExporting || loadingScopeTargets;
-    } else if (activeTab === 'database') {
-      return selectedScopeTargets.size === 0 || isDatabaseExporting || loadingScopeTargets;
-    }
-    return true;
-  };
-
-  const getButtonText = () => {
-    if (activeTab === 'csv') {
-      return isExporting ? (
-        <>
-          <Spinner as="span" animation="border" size="sm" role="status" aria-hidden="true" className="me-2" />
-          Exporting...
-        </>
-      ) : 'Export to CSV';
-    } else if (activeTab === 'database') {
-      return isDatabaseExporting ? (
-        <>
-          <Spinner as="span" animation="border" size="sm" role="status" aria-hidden="true" className="me-2" />
-          Exporting...
-        </>
-      ) : 'Export Database (.rs0n)';
-    }
-  };
-
-  const handleButtonClick = () => {
-    if (activeTab === 'csv') {
-      handleExport();
-    } else if (activeTab === 'database') {
-      handleDatabaseExport();
-    }
-  };
+  const selectedCount = selectedIds.size;
+  const targetWord = selectedCount === 1 ? 'target' : 'targets';
+  const footerMeta = `${formatCount(selectedCount)} of ${formatCount(scopeTargets.length)} selected`;
 
   return (
-    <Modal data-bs-theme="dark" show={show} onHide={handleClose} size="xl">
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">Export Data</Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        <Tabs
-          activeKey={activeTab}
-          onSelect={(k) => setActiveTab(k)}
-          className="mb-3"
-          variant="pills"
-        >
-          <Tab eventKey="csv" title="CSV Export">
-            {renderCSVExport()}
-          </Tab>
-          <Tab eventKey="database" title="Database Export">
-            {renderDatabaseExport()}
-          </Tab>
-        </Tabs>
-      </Modal.Body>
-      <Modal.Footer>
-        <div className="d-flex gap-2 me-auto">
-          <Button variant="outline-light" onClick={handleSelectAll}>
-            Select All
-          </Button>
-          <Button variant="outline-light" onClick={handleDeselectAll}>
-            Deselect All
-          </Button>
-        </div>
-        <div className="d-flex gap-2">
-          <Button 
-            variant="secondary" 
-            onClick={handleClose} 
-            disabled={isExporting || isDatabaseExporting}
+    <AppModal
+      show={show}
+      onHide={closeFn}
+      size="lg"
+      title="Export data"
+      lead="Export selected scope targets as a CSV bundle or a portable .rs0n database file."
+      footerMeta={footerMeta}
+      footerActions={
+        <>
+          <Button
+            tier="primary"
+            size="lg"
+            busy={isExporting}
+            busyLabel="Exporting…"
+            disabled={selectedCount === 0 || isExporting || loadingTargets}
+            onClick={handleExport}
           >
+            Export {formatCount(selectedCount)} {targetWord}
+          </Button>
+          <Button tier="link" size="lg" disabled={isExporting} onClick={closeFn}>
             Cancel
           </Button>
-          <Button 
-            variant="danger" 
-            onClick={handleButtonClick}
-            disabled={isDisabled()}
-          >
-            {getButtonText()}
-          </Button>
+        </>
+      }
+    >
+      <div className="af-form-stack">
+        <div className="af-a5-split-head">
+          <SegmentedControl
+            label="Export format"
+            value={format}
+            onChange={setFormat}
+            options={[
+              { value: 'csv', label: 'CSV' },
+              { value: 'database', label: 'Database (.rs0n)' },
+            ]}
+          />
+
+          {format === 'csv' && (
+            <Form.Check
+              type="switch"
+              id="csv-curated-only"
+              className="af-a5-muted"
+              checked={curatedOnly}
+              onChange={(e) => setCuratedOnly(e.target.checked)}
+              label="Curated only (skip long recon tables)"
+            />
+          )}
         </div>
-      </Modal.Footer>
-    </Modal>
+
+        <div className="af-a5-muted">
+          {format === 'csv'
+            ? 'Downloads a ZIP of CSVs for the selected targets: one file per database table grouped by workflow, with a manifest.'
+            : 'Downloads a compressed .rs0n database archive containing every table and child row so targets move to another install intact.'}
+        </div>
+
+        <PickerTable
+          tableId="export-targets-picker"
+          noun={{ one: 'target', many: 'targets' }}
+          rows={scopeTargets}
+          columns={columns}
+          rowKey={(t) => String(t.id)}
+          selection={selectedIds}
+          onSelectionChange={setSelectedIds}
+          searchPlaceholder="Filter targets…"
+          status={loadingTargets ? 'loading' : error && scopeTargets.length === 0 ? 'error' : 'ready'}
+          error={error}
+          onRetry={fetchScopeTargets}
+          maxHeight="44vh"
+          empty={{
+            title: 'No scope targets to export',
+            description: 'Add a scope target before exporting data.',
+          }}
+        />
+
+        {error && <Callout tone="danger" compact>{error}</Callout>}
+      </div>
+    </AppModal>
   );
 }
-
-export default ExportModal; 

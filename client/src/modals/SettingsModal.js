@@ -1,47 +1,126 @@
-import { useState, useEffect } from 'react';
-import { Modal, Button, Form, Row, Col, Spinner, Accordion, Nav, Tab } from 'react-bootstrap';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Form } from 'react-bootstrap';
+import {
+  AppModal,
+  Button,
+  Callout,
+  DataTable,
+  ErrorBanner,
+  InlineConfirm,
+  LoadingState,
+  PanelHead,
+  SegmentedControl,
+  standardRowActions,
+} from '../components/ui';
+import { useAuth } from '../contexts/AuthContext';
+import AddApiKeyModal from './AddApiKeyModal';
+import {
+  KEY_PROVIDERS,
+  KEY_PROVIDER_CATEGORIES,
+  formatUsedBySummary,
+  keyProviderByToolName,
+  toolsUsingProvider,
+} from '../data/keyProviders';
+import { formatCount, formatDate } from '../utils/formatters';
 
-function SettingsModal({ show, handleClose, initialTab = 'rate-limits', onApiKeyDeleted }) {
-  const [settings, setSettings] = useState({});
+const DEFAULT_SETTINGS = {
+  amass_rate_limit: 10,
+  httpx_rate_limit: 150,
+  subfinder_rate_limit: 20,
+  gau_rate_limit: 10,
+  sublist3r_rate_limit: 10,
+  ctl_rate_limit: 10,
+  shuffledns_rate_limit: 10000,
+  cewl_rate_limit: 10,
+  gospider_rate_limit: 5,
+  subdomainizer_rate_limit: 5,
+  nuclei_screenshot_rate_limit: 20,
+  custom_user_agent: '',
+  custom_header: '',
+  burp_proxy_ip: '127.0.0.1',
+  burp_proxy_port: 8080,
+  burp_api_ip: '127.0.0.1',
+  burp_api_port: 1337,
+  burp_api_key: '',
+};
+
+const RATE_LIMIT_SLIDERS = [
+  { key: 'amass', label: 'Amass', min: 1, max: 50, step: 1, desc: 'Requests per second for DNS queries.' },
+  { key: 'httpx', label: 'httpx', min: 50, max: 500, step: 10, desc: 'Concurrent HTTP probing requests.' },
+  { key: 'subfinder', label: 'Subfinder', min: 1, max: 100, step: 1, desc: 'API request rate for passive sources.' },
+  { key: 'gau', label: 'GAU', min: 1, max: 50, step: 1, desc: 'Requests to web archive sources.' },
+  { key: 'sublist3r', label: 'Passive OSINT', min: 1, max: 50, step: 1, desc: 'Request rate for public passive sources.' },
+  { key: 'ctl', label: 'CTL', min: 1, max: 50, step: 1, desc: 'CT log queries (above 10 may trigger temporary IP blocks).' },
+  { key: 'shuffledns', label: 'ShuffleDNS', min: 1000, max: 20000, step: 1000, desc: 'Concurrent massdns resolves.' },
+  { key: 'cewl', label: 'CeWL', min: 1, max: 50, step: 1, desc: 'Requests when crawling pages for wordlists.' },
+  { key: 'gospider', label: 'GoSpider', min: 1, max: 20, step: 1, desc: 'Concurrent crawling threads.' },
+  { key: 'subdomainizer', label: 'Subdomainizer', min: 1, max: 20, step: 1, desc: 'JavaScript analysis request rate.' },
+  { key: 'nuclei_screenshot', label: 'Nuclei screenshot', min: 1, max: 100, step: 1, desc: 'Concurrent screenshot captures.' },
+];
+
+// Which request fills each tab. A tab whose request failed shows defaults, so it must not be saved.
+const TAB_SOURCE = {
+  'rate-limits': 'settings',
+  'custom-http': 'settings',
+  integrations: 'settings',
+  'oob-webhook': 'oob',
+  'mcp-server': 'mcp',
+};
+
+const RECON_PROVIDERS = KEY_PROVIDERS.filter((p) => p.store === 'api-keys');
+
+function validateKeyValues(providerId, keyObj) {
+  if (!keyObj?.key_values) return false;
+  if (providerId === 'censys') {
+    return Boolean(keyObj.key_values.app_id && keyObj.key_values.app_secret);
+  }
+  return Boolean(keyObj.key_values.api_key);
+}
+
+function normalizeInitialTab(tab) {
+  if (tab === 'ai-api-keys') return 'api-keys';
+  if (tab === 'burp-suite') return 'integrations';
+  return tab || 'rate-limits';
+}
+
+export default function SettingsModal({
+  show,
+  handleClose,
+  onHide,
+  initialTab = 'rate-limits',
+  onApiKeyDeleted,
+  onApiKeySelected,
+  onOpenImport,
+  onOpenExport,
+  onOpenTools,
+}) {
+  const closeFn = onHide || handleClose;
+  const { isAdmin } = useAuth();
+
+  const [activeTab, setActiveTab] = useState(() => normalizeInitialTab(initialTab));
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [saveSuccess, setSaveSuccess] = useState(false);
-  const [activeTab, setActiveTab] = useState(initialTab);
+  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const [loadErrors, setLoadErrors] = useState({});
+  const [panelFeedback, setPanelFeedback] = useState({});
+  const [savingPanel, setSavingPanel] = useState('');
+
+  // API keys (both recon + AI stores unified)
   const [apiKeys, setApiKeys] = useState([]);
-  const [apiKeyLoading, setApiKeyLoading] = useState(false);
-  const [newApiKey, setNewApiKey] = useState({
-    toolName: '',
-    name: '',
-    apiKey: '',
-    appId: '',
-    appSecret: ''
-  });
-  const [saving, setSaving] = useState(false);
-  const [showToast, setShowToast] = useState(false);
-  const [toastMessage, setToastMessage] = useState('');
-  const [toastVariant, setToastVariant] = useState('success');
-
   const [aiApiKeys, setAiApiKeys] = useState([]);
-  const [aiApiKeyLoading, setAiApiKeyLoading] = useState(false);
-  const [newAiApiKey, setNewAiApiKey] = useState({
-    provider: '',
-    name: '',
-    apiKey: '',
-    organizationId: '',
-    projectId: '',
-    endpoint: ''
-  });
+  const [keysLoading, setKeysLoading] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState('All');
+  const [addKeyModalState, setAddKeyModalState] = useState({ open: false, provider: null });
+  const [pendingDeleteKey, setPendingDeleteKey] = useState(null);
+  const [deletingKey, setDeletingKey] = useState(false);
 
-  const [mcpConfig, setMcpConfig] = useState({
-    enabled: true,
-    port: 3001,
-    max_results: 50,
-    result_truncation_length: 3000,
-  });
-  const [mcpStatus, setMcpStatus] = useState(null);
-  const [mcpStatusLoading, setMcpStatusLoading] = useState(false);
+  // "Which key each tool uses" draft & saved state
+  const [savedKeyChoices, setSavedKeyChoices] = useState({});
+  const [draftKeyChoices, setDraftKeyChoices] = useState({});
 
-  // Global Out-of-Band (OOB) & Webhook receiver state (rs0n.io, Webhook.site, Interactsh, Burp, Custom)
+  // Integrations (Burp Suite)
+  const [burpExpanded, setBurpExpanded] = useState(false);
+
+  // OOB & Webhooks
   const [oobConfig, setOobConfig] = useState({
     provider: '',
     listening_url: '',
@@ -67,203 +146,284 @@ function SettingsModal({ show, handleClose, initialTab = 'rate-limits', onApiKey
   const [oobBusy, setOobBusy] = useState(false);
   const [oobFeedback, setOobFeedback] = useState(null);
 
-  useEffect(() => {
-    if (show) {
-      fetchSettings();
-      fetchApiKeys();
-      fetchAiApiKeys();
-      fetchMcpConfig();
-      fetchOobWebhook();
-      setSaveSuccess(false);
-    }
-  }, [show]);
+  // MCP server
+  const [mcpConfig, setMcpConfig] = useState({
+    enabled: true,
+    port: 3001,
+    max_results: 50,
+    result_truncation_length: 3000,
+  });
+  const [mcpStatus, setMcpStatus] = useState(null);
+  const [mcpStatusLoading, setMcpStatusLoading] = useState(false);
 
-  useEffect(() => {
-    setActiveTab(initialTab);
-  }, [initialTab]);
+  const setFeedbackFor = useCallback((panel, tone, text) => {
+    setPanelFeedback((prev) => ({ ...prev, [panel]: text ? { tone, text } : null }));
+  }, []);
 
-  const fetchSettings = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await fetch(
-        `/api/user/settings`
-      );
-      
-      if (!response.ok) {
-        throw new Error('Failed to fetch settings');
+  const setLoadErrorFor = useCallback((source, text) => {
+    setLoadErrors((prev) => ({ ...prev, [source]: text }));
+  }, []);
+
+  const syncKeyChoicesFromList = useCallback(
+    (reconKeys) => {
+      const next = {};
+      for (const provider of RECON_PROVIDERS) {
+        const providerKeys = reconKeys.filter((k) => k.tool_name === provider.toolName);
+        const storedName = localStorage.getItem(`selectedApiKey_${provider.toolName}`);
+        const validStored =
+          storedName &&
+          storedName !== 'null' &&
+          providerKeys.some((k) => k.api_key_name === storedName)
+            ? storedName
+            : '';
+
+        if (providerKeys.length === 1 && !validStored) {
+          // Single-key auto-select (BUILD-SPEC 3.15.1 row 16)
+          const sole = providerKeys[0];
+          localStorage.setItem(`selectedApiKey_${provider.toolName}`, sole.api_key_name);
+          next[provider.toolName] = sole.api_key_name;
+          onApiKeySelected?.(validateKeyValues(provider.id, sole), provider.id);
+        } else if (validStored) {
+          next[provider.toolName] = validStored;
+          const match = providerKeys.find((k) => k.api_key_name === validStored);
+          onApiKeySelected?.(validateKeyValues(provider.id, match), provider.id);
+        } else {
+          if (storedName) {
+            localStorage.removeItem(`selectedApiKey_${provider.toolName}`);
+          }
+          next[provider.toolName] = '';
+          onApiKeySelected?.(false, provider.id);
+        }
       }
-      
-      const data = await response.json();
-      
-      // Default settings
-      const defaultSettings = {
-        amass_rate_limit: 10,
-        httpx_rate_limit: 150,
-        subfinder_rate_limit: 20,
-        gau_rate_limit: 10,
-        sublist3r_rate_limit: 10,
-        ctl_rate_limit: 10,
-        shuffledns_rate_limit: 10000,
-        cewl_rate_limit: 10,
-        gospider_rate_limit: 5,
-        subdomainizer_rate_limit: 5,
-        nuclei_screenshot_rate_limit: 20,
-        burp_proxy_ip: '127.0.0.1',
-        burp_proxy_port: 8080,
-        burp_api_ip: '127.0.0.1',
-        burp_api_port: 1337,
-        burp_api_key: ''
-      };
-      
-      // Check if data is empty or missing expected properties
-      const hasSettings = data && Object.keys(data).length > 0;
-      
-      // Use data if it has settings, otherwise use defaults
-      setSettings(hasSettings ? data : defaultSettings);
-    } catch (error) {
-      console.error('Error fetching settings:', error);
-      setError('Failed to load settings. Please try again.');
-      // Set default values if fetch fails
-      setSettings({
-        amass_rate_limit: 10,
-        httpx_rate_limit: 150,
-        subfinder_rate_limit: 20,
-        gau_rate_limit: 10,
-        sublist3r_rate_limit: 10,
-        ctl_rate_limit: 10,
-        shuffledns_rate_limit: 10000,
-        cewl_rate_limit: 10,
-        gospider_rate_limit: 5,
-        subdomainizer_rate_limit: 5,
-        nuclei_screenshot_rate_limit: 20,
-        burp_proxy_ip: '127.0.0.1',
-        burp_proxy_port: 8080,
-        burp_api_ip: '127.0.0.1',
-        burp_api_port: 1337,
-        burp_api_key: ''
-      });
+      setSavedKeyChoices(next);
+      setDraftKeyChoices(next);
+    },
+    [onApiKeySelected]
+  );
+
+  const fetchSettings = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch('/api/user/settings');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setSettings(data && Object.keys(data).length > 0 ? { ...DEFAULT_SETTINGS, ...data } : DEFAULT_SETTINGS);
+      setLoadErrorFor('settings', '');
+    } catch (err) {
+      setSettings(DEFAULT_SETTINGS);
+      setLoadErrorFor('settings', `Could not load your settings: ${err.message}`);
     } finally {
       setLoading(false);
     }
-  };
+  }, [setLoadErrorFor]);
 
-  const handleChange = (field, value) => {
-    setSaveSuccess(false);
-    setSettings(prev => ({
-      ...prev,
-      [field]: value
-    }));
-  };
-
-  const handleSave = async () => {
-    setSaving(true);
+  const fetchAllKeys = useCallback(async () => {
+    setKeysLoading(true);
     try {
-      if (activeTab === 'api-keys') {
-        // For API keys, just close the modal after successful save
-        await handleCreateApiKey();
-        handleClose();
-      } else if (activeTab === 'oob-webhook') {
-        const ok = await saveOobWebhook();
-        if (ok) {
-          setShowToast(true);
-          setTimeout(() => {
-            setShowToast(false);
-          }, 2000);
-        }
-      } else {
-        // For other settings, show the success toast
-        const response = await fetch(
-          `/api/user/settings`,
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(settings),
-          }
-        );
-
-        if (!response.ok) {
-          throw new Error('Failed to save settings');
-        }
-
-        setShowToast(true);
-        setTimeout(() => {
-          setShowToast(false);
-          handleClose();
-        }, 2000);
+      const [reconRes, aiRes] = await Promise.all([
+        fetch('/api/api/api-keys'),
+        fetch('/api/api/ai-api-keys'),
+      ]);
+      if (reconRes.ok) {
+        const reconList = await reconRes.json();
+        const safeRecon = Array.isArray(reconList) ? reconList : [];
+        setApiKeys(safeRecon);
+        syncKeyChoicesFromList(safeRecon);
       }
-    } catch (error) {
-      console.error('Error saving settings:', error);
-      setShowToast(true);
-      setToastMessage('Error saving settings');
-      setToastVariant('danger');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const fetchApiKeys = async () => {
-    setApiKeyLoading(true);
-    try {
-      const response = await fetch(
-        `/api/api/api-keys`
-      );
-      
-      if (!response.ok) {
-        throw new Error('Failed to fetch API keys');
+      if (aiRes.ok) {
+        const aiList = await aiRes.json();
+        setAiApiKeys(Array.isArray(aiList) ? aiList : []);
       }
-      
-      const data = await response.json();
-      setApiKeys(data || []);
-    } catch (error) {
-      console.error('Error fetching API keys:', error);
-      setError('Failed to load API keys. Please try again.');
-    } finally {
-      setApiKeyLoading(false);
-    }
-  };
-
-  const fetchAiApiKeys = async () => {
-    setAiApiKeyLoading(true);
-    try {
-      const response = await fetch(
-        `/api/api/ai-api-keys`
-      );
-      
-      if (!response.ok) {
-        throw new Error('Failed to fetch AI API keys');
-      }
-      
-      const data = await response.json();
-      setAiApiKeys(data || []);
-    } catch (error) {
-      console.error('Error fetching AI API keys:', error);
-      setError('Failed to load AI API keys. Please try again.');
-    } finally {
-      setAiApiKeyLoading(false);
-    }
-  };
-
-  const fetchOobWebhook = async () => {
-    try {
-      const response = await fetch('/api/oob-webhook');
-      if (response.ok) {
-        const data = await response.json();
-        if (data && data.settings) {
-          setOobConfig(data.settings);
-          setOobApiKeyInput('');
-          setOobAuthHeaderInput('');
-          setOobFeedback(null);
-          setOobNeedsCreate(false);
-        }
+      const failed = [reconRes, aiRes].find((r) => !r.ok);
+      if (failed) {
+        throw new Error(failed.status === 403 ? 'only an admin can see them.' : `HTTP ${failed.status}`);
       }
     } catch (err) {
-      console.error('Error fetching OOB webhook settings:', err);
+      setFeedbackFor('api-keys', 'danger', `Could not load API keys: ${err.message}`);
+    } finally {
+      setKeysLoading(false);
+    }
+  }, [syncKeyChoicesFromList, setFeedbackFor]);
+
+  const fetchOobWebhook = useCallback(async () => {
+    try {
+      const res = await fetch('/api/oob-webhook');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (data?.settings) {
+        setOobConfig(data.settings);
+        setOobApiKeyInput('');
+        setOobAuthHeaderInput('');
+        setOobFeedback(null);
+        setOobNeedsCreate(false);
+      }
+      setLoadErrorFor('oob', '');
+    } catch (err) {
+      setLoadErrorFor('oob', `Could not load the OOB settings: ${err.message}`);
+    }
+  }, [setLoadErrorFor]);
+
+  const fetchMcpConfig = useCallback(async () => {
+    try {
+      const res = await fetch('/api/mcp-config');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setMcpConfig(await res.json());
+      setLoadErrorFor('mcp', '');
+    } catch (err) {
+      setLoadErrorFor('mcp', `Could not load the MCP settings: ${err.message}`);
+    }
+  }, [setLoadErrorFor]);
+
+  useEffect(() => {
+    if (show) {
+      setPanelFeedback({});
+      setPendingDeleteKey(null);
+      fetchSettings();
+      fetchAllKeys();
+      fetchOobWebhook();
+      fetchMcpConfig();
+    }
+  }, [show, fetchSettings, fetchAllKeys, fetchOobWebhook, fetchMcpConfig]);
+
+  useEffect(() => {
+    setActiveTab(normalizeInitialTab(initialTab));
+  }, [initialTab]);
+
+  const saveUserSettingsPanel = async (panelId, successText) => {
+    setSavingPanel(panelId);
+    setFeedbackFor(panelId, null, '');
+    try {
+      const res = await fetch('/api/user/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(settings),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setFeedbackFor(panelId, 'success', successText);
+    } catch (err) {
+      setFeedbackFor(panelId, 'danger', `Could not save settings: ${err.message}`);
+    } finally {
+      setSavingPanel('');
     }
   };
 
+  // Unified API keys rows across recon + AI stores
+  const unifiedKeys = useMemo(() => {
+    const reconRows = apiKeys.map((k) => {
+      const provider = keyProviderByToolName(k.tool_name);
+      return {
+        id: `recon-${k.id}`,
+        rawId: k.id,
+        store: 'api-keys',
+        providerId: provider?.id || String(k.tool_name || '').toLowerCase(),
+        providerName: provider?.name || k.tool_name,
+        toolName: k.tool_name,
+        category: provider?.category || 'Recon data',
+        name: k.api_key_name,
+        created_at: k.created_at,
+      };
+    });
+    const aiRows = aiApiKeys.map((k) => {
+      const provider = keyProviderByToolName(k.provider);
+      return {
+        id: `ai-${k.id}`,
+        rawId: k.id,
+        store: 'ai-api-keys',
+        providerId: provider?.id || String(k.provider || '').toLowerCase(),
+        providerName: provider?.name || k.provider,
+        toolName: k.provider,
+        category: provider?.category || 'AI',
+        name: k.api_key_name,
+        created_at: k.created_at,
+      };
+    });
+    return [...reconRows, ...aiRows];
+  }, [apiKeys, aiApiKeys]);
+
+  const categoryCounts = useMemo(() => {
+    const counts = new Map();
+    for (const row of unifiedKeys) {
+      counts.set(row.category, (counts.get(row.category) || 0) + 1);
+    }
+    return counts;
+  }, [unifiedKeys]);
+
+  const visibleKeyRows = useMemo(() => {
+    if (categoryFilter === 'All') return unifiedKeys;
+    return unifiedKeys.filter((r) => r.category === categoryFilter);
+  }, [unifiedKeys, categoryFilter]);
+
+  const distinctProvidersCount = useMemo(
+    () => new Set(unifiedKeys.map((r) => r.providerName)).size,
+    [unifiedKeys]
+  );
+
+  const handleConfirmDeleteKey = async () => {
+    if (!pendingDeleteKey) return;
+    setDeletingKey(true);
+    setFeedbackFor('api-keys', null, '');
+    try {
+      const endpoint =
+        pendingDeleteKey.store === 'api-keys'
+          ? `/api/api/api-keys/${pendingDeleteKey.rawId}`
+          : `/api/api/ai-api-keys/${pendingDeleteKey.rawId}`;
+      const res = await fetch(endpoint, { method: 'DELETE' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+      if (pendingDeleteKey.store === 'api-keys') {
+        const selected = localStorage.getItem(`selectedApiKey_${pendingDeleteKey.toolName}`);
+        if (selected === pendingDeleteKey.name) {
+          localStorage.removeItem(`selectedApiKey_${pendingDeleteKey.toolName}`);
+        }
+        onApiKeyDeleted?.();
+      }
+      setPendingDeleteKey(null);
+      await fetchAllKeys();
+      setFeedbackFor('api-keys', 'success', `Deleted key "${pendingDeleteKey.name}".`);
+    } catch (err) {
+      setFeedbackFor('api-keys', 'danger', `Could not delete key: ${err.message}`);
+    } finally {
+      setDeletingKey(false);
+    }
+  };
+
+  // Providers needing an explicit choice: 0 keys OR 2+ keys (BUILD-SPEC 3.15.1 row 16)
+  const providersNeedingChoice = useMemo(() => {
+    return RECON_PROVIDERS.map((provider) => {
+      const keys = apiKeys.filter((k) => k.tool_name === provider.toolName);
+      return { provider, keys };
+    }).filter((entry) => entry.keys.length === 0 || entry.keys.length >= 2);
+  }, [apiKeys]);
+
+  const unsavedKeyChoiceCount = useMemo(() => {
+    let diff = 0;
+    for (const { provider } of providersNeedingChoice) {
+      if ((draftKeyChoices[provider.toolName] || '') !== (savedKeyChoices[provider.toolName] || '')) {
+        diff += 1;
+      }
+    }
+    return diff;
+  }, [providersNeedingChoice, draftKeyChoices, savedKeyChoices]);
+
+  const handleSaveKeyChoices = () => {
+    for (const provider of RECON_PROVIDERS) {
+      const chosenName = draftKeyChoices[provider.toolName] || '';
+      if (chosenName) {
+        localStorage.setItem(`selectedApiKey_${provider.toolName}`, chosenName);
+        const match = apiKeys.find(
+          (k) => k.tool_name === provider.toolName && k.api_key_name === chosenName
+        );
+        onApiKeySelected?.(validateKeyValues(provider.id, match), provider.id);
+      } else {
+        localStorage.removeItem(`selectedApiKey_${provider.toolName}`);
+        onApiKeySelected?.(false, provider.id);
+      }
+    }
+    setSavedKeyChoices({ ...draftKeyChoices });
+    setFeedbackFor('key-choices', 'success', 'Saved key choices.');
+  };
+
+  // OOB handlers
   const selectOobProvider = (providerId) => {
     setOobFeedback(null);
     setOobNeedsCreate(false);
@@ -309,13 +469,13 @@ function SettingsModal({ show, handleClose, initialTab = 'rate-limits', onApiKey
       });
       const data = await res.json();
       if (!res.ok) {
-        setOobFeedback({ variant: 'danger', text: data.message || 'Could not reach api.rs0n.io.' });
+        setOobFeedback({ tone: 'danger', text: data.message || 'Could not reach api.rs0n.io.' });
         return;
       }
       if (!data.has_collector) {
         setOobRs0nLabels([]);
         setOobNeedsCreate(true);
-        setOobFeedback({ variant: 'info', text: data.message || 'API key verified. Create a collector subdomain below.' });
+        setOobFeedback({ tone: 'info', text: data.message || 'API key verified. Create a collector subdomain below.' });
         return;
       }
       const labels = Array.isArray(data.labels) ? data.labels : [];
@@ -335,11 +495,11 @@ function SettingsModal({ show, handleClose, initialTab = 'rate-limits', onApiKey
         }));
       }
       setOobFeedback({
-        variant: data.warning ? 'warning' : 'success',
-        text: data.warning || `Synced ${labels.length} collector subdomain${labels.length === 1 ? '' : 's'} from rs0n.io (${data.encryption_mode || 'server'} mode). Click Save OOB Settings to apply.`,
+        tone: data.warning ? 'warning' : 'success',
+        text: data.warning || `Synced ${labels.length} collector ${labels.length === 1 ? 'subdomain' : 'subdomains'} from rs0n.io. Save OOB settings to apply.`,
       });
     } catch (err) {
-      setOobFeedback({ variant: 'danger', text: `Sync failed: ${err.message}` });
+      setOobFeedback({ tone: 'danger', text: `Sync failed: ${err.message}` });
     } finally {
       setOobBusy(false);
     }
@@ -348,7 +508,7 @@ function SettingsModal({ show, handleClose, initialTab = 'rate-limits', onApiKey
   const createRs0nCollector = async () => {
     const label = oobNewLabel.trim().toLowerCase();
     if (!label) {
-      setOobFeedback({ variant: 'warning', text: 'Enter a subdomain label (3-32 lowercase letters, numbers, or hyphens).' });
+      setOobFeedback({ tone: 'warning', text: 'Enter a subdomain label (3-32 lowercase letters, numbers, or hyphens).' });
       return;
     }
     setOobBusy(true);
@@ -361,7 +521,7 @@ function SettingsModal({ show, handleClose, initialTab = 'rate-limits', onApiKey
       });
       const data = await res.json();
       if (!res.ok) {
-        setOobFeedback({ variant: 'danger', text: data.message || 'Could not provision collector subdomain.' });
+        setOobFeedback({ tone: 'danger', text: data.message || 'Could not provision collector subdomain.' });
         return;
       }
       const labels = Array.isArray(data.labels) ? data.labels : [];
@@ -382,9 +542,9 @@ function SettingsModal({ show, handleClose, initialTab = 'rate-limits', onApiKey
           poll_after_param: 'after',
         }));
       }
-      setOobFeedback({ variant: 'success', text: `Provisioned https://${created ? created.host : label} (server mode). Click Save OOB Settings to store it.` });
+      setOobFeedback({ tone: 'success', text: `Provisioned https://${created ? created.host : label}. Save OOB settings to store it.` });
     } catch (err) {
-      setOobFeedback({ variant: 'danger', text: `Create failed: ${err.message}` });
+      setOobFeedback({ tone: 'danger', text: `Create failed: ${err.message}` });
     } finally {
       setOobBusy(false);
     }
@@ -414,17 +574,15 @@ function SettingsModal({ show, handleClose, initialTab = 'rate-limits', onApiKey
       });
       const data = await res.json();
       if (!res.ok) {
-        setOobFeedback({ variant: 'danger', text: data.message || 'Could not save OOB webhook settings.' });
-        return false;
+        setOobFeedback({ tone: 'danger', text: data.message || 'Could not save OOB webhook settings.' });
+        return;
       }
       if (data.settings) setOobConfig(data.settings);
       setOobApiKeyInput('');
       setOobAuthHeaderInput('');
-      setOobFeedback({ variant: 'success', text: 'Global OOB webhook settings saved. SSRF & Open Redirect scans across all targets will inherit this receiver unless overridden per target.' });
-      return true;
+      setOobFeedback({ tone: 'success', text: 'Global OOB webhook settings saved.' });
     } catch (err) {
-      setOobFeedback({ variant: 'danger', text: `Save failed: ${err.message}` });
-      return false;
+      setOobFeedback({ tone: 'danger', text: `Save failed: ${err.message}` });
     } finally {
       setOobBusy(false);
     }
@@ -449,61 +607,29 @@ function SettingsModal({ show, handleClose, initialTab = 'rate-limits', onApiKey
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        setOobFeedback({ variant: 'danger', text: data.error || data.message || 'Webhook test failed.' });
+        setOobFeedback({ tone: 'danger', text: data.error || data.message || 'Webhook test failed.' });
         return;
       }
       if (data.round_trip_ok) {
-        setOobFeedback({ variant: 'success', text: data.message || 'Round-trip callback test succeeded.' });
+        setOobFeedback({ tone: 'success', text: data.message || 'Round-trip callback test succeeded.' });
         fetchOobWebhook();
       } else {
-        setOobFeedback({ variant: 'warning', text: data.message || 'Inbox is reachable, but round-trip canary was not observed within 3s.' });
+        setOobFeedback({ tone: 'warning', text: data.message || 'Inbox is reachable, but round-trip canary was not observed.' });
       }
     } catch (err) {
-      setOobFeedback({ variant: 'danger', text: `Test failed: ${err.message}` });
+      setOobFeedback({ tone: 'danger', text: `Test failed: ${err.message}` });
     } finally {
       setOobBusy(false);
-    }
-  };
-
-  const fetchMcpConfig = async () => {
-    try {
-      const response = await fetch('/api/mcp-config');
-      if (response.ok) {
-        const data = await response.json();
-        setMcpConfig(data);
-      }
-    } catch (error) {
-      console.error('Error fetching MCP config:', error);
-    }
-  };
-
-  const saveMcpConfig = async () => {
-    try {
-      const response = await fetch('/api/mcp-config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(mcpConfig),
-      });
-      if (!response.ok) throw new Error('Failed to save MCP config');
-      const data = await response.json();
-      setMcpConfig(data);
-    } catch (error) {
-      console.error('Error saving MCP config:', error);
     }
   };
 
   const checkMcpStatus = async () => {
     setMcpStatusLoading(true);
     try {
-      const response = await fetch('/api/mcp-config/health', { signal: AbortSignal.timeout(4000) });
-      if (response.ok) {
-        const data = await response.json();
-        setMcpStatus({
-          online: Boolean(data.online),
-          tools: data.tools,
-          version: data.version,
-          transports: data.transports,
-        });
+      const res = await fetch('/api/mcp-config/health', { signal: AbortSignal.timeout(4000) });
+      if (res.ok) {
+        const data = await res.json();
+        setMcpStatus({ online: Boolean(data.online), tools: data.tools, version: data.version });
       } else {
         setMcpStatus({ online: false });
       }
@@ -514,1335 +640,1037 @@ function SettingsModal({ show, handleClose, initialTab = 'rate-limits', onApiKey
     }
   };
 
-  const handleMcpChange = (field, value) => {
-    setMcpConfig(prev => ({ ...prev, [field]: value }));
-  };
-
-  const getKeyFieldsForTool = (toolName) => {
-    switch (toolName) {
-      case 'Censys':
-        return [
-          { name: 'app_id', label: 'App ID', type: 'text' },
-          { name: 'app_secret', label: 'App Secret', type: 'text' }
-        ];
-      default:
-        return [
-          { name: 'api_key', label: 'API Key', type: 'text' }
-        ];
-    }
-  };
-
-  const getAiKeyFieldsForProvider = (provider) => {
-    switch (provider) {
-      case 'OpenAI':
-        return [
-          { name: 'api_key', label: 'API Key', type: 'text', required: true },
-          { name: 'organization_id', label: 'Organization ID', type: 'text', required: false }
-        ];
-      case 'Anthropic':
-        return [
-          { name: 'api_key', label: 'API Key', type: 'text', required: true }
-        ];
-      case 'Google':
-        return [
-          { name: 'api_key', label: 'API Key', type: 'text', required: true },
-          { name: 'project_id', label: 'Project ID', type: 'text', required: false }
-        ];
-      case 'Azure OpenAI':
-        return [
-          { name: 'api_key', label: 'API Key', type: 'text', required: true },
-          { name: 'endpoint', label: 'Endpoint URL', type: 'text', required: true }
-        ];
-      case 'Cohere':
-      case 'Hugging Face':
-      case 'Replicate':
-      case 'Together AI':
-      case 'Perplexity':
-      case 'Mistral AI':
-      default:
-        return [
-          { name: 'api_key', label: 'API Key', type: 'text', required: true }
-        ];
-    }
-  };
-
-  const handleCreateApiKey = async () => {
-    if (!newApiKey.toolName || !newApiKey.name) {
-      setToastMessage('Please fill in all required fields');
-      setToastVariant('danger');
-      setShowToast(true);
-      return;
-    }
-
-    // Validate key values based on tool type
-    if ((newApiKey.toolName === 'SecurityTrails' || newApiKey.toolName === 'GitHub' || newApiKey.toolName === 'Shodan') && !newApiKey.apiKey) {
-      setToastMessage('API Key is required for this tool');
-      setToastVariant('danger');
-      setShowToast(true);
-      return;
-    }
-
-    if (newApiKey.toolName === 'Censys' && (!newApiKey.appId || !newApiKey.appSecret)) {
-      setToastMessage('App ID and App Secret are required for Censys');
-      setToastVariant('danger');
-      setShowToast(true);
-      return;
-    }
-
-    // Check if this is the first key for this tool
-    const existingKeysForTool = apiKeys.filter(key => key.tool_name === newApiKey.toolName);
-    const isFirstKeyForTool = existingKeysForTool.length === 0;
-    const hasExistingSelection = localStorage.getItem(`selectedApiKey_${newApiKey.toolName}`);
-
+  const saveMcpConfig = async () => {
+    setSavingPanel('mcp-server');
+    setFeedbackFor('mcp-server', null, '');
     try {
-      const keyValues = {};
-      
-      if (newApiKey.toolName === 'SecurityTrails' || newApiKey.toolName === 'GitHub' || newApiKey.toolName === 'Shodan') {
-        keyValues.api_key = newApiKey.apiKey;
-      } else if (newApiKey.toolName === 'Censys') {
-        keyValues.app_id = newApiKey.appId;
-        keyValues.app_secret = newApiKey.appSecret;
-      }
-
-      const response = await fetch(
-        `/api/api/api-keys`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            tool_name: newApiKey.toolName,
-            api_key_name: newApiKey.name,
-            key_values: keyValues,
-          }),
-        }
-      );
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.message || 'Failed to create API key');
-      }
-
-      // If this is the first key for the tool OR there's no existing selection, make it the default
-      if (isFirstKeyForTool || !hasExistingSelection) {
-        localStorage.setItem(`selectedApiKey_${newApiKey.toolName}`, newApiKey.name);
-        
-        // Notify parent component about the new default selection
-        if (newApiKey.toolName === 'SecurityTrails') {
-          onApiKeyDeleted?.(); // This will trigger a re-check of all API keys
-        } else if (newApiKey.toolName === 'GitHub') {
-          onApiKeyDeleted?.();
-        } else if (newApiKey.toolName === 'Censys') {
-          onApiKeyDeleted?.();
-        } else if (newApiKey.toolName === 'Shodan') {
-          onApiKeyDeleted?.();
-        }
-      }
-
-      // Reset form
-      setNewApiKey({
-        toolName: '',
-        name: '',
-        apiKey: '',
-        appId: '',
-        appSecret: ''
+      const res = await fetch('/api/mcp-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(mcpConfig),
       });
-
-      // Refresh the API keys list
-      await fetchApiKeys();
-
-      setToastMessage(`API key "${newApiKey.name}" created successfully${(isFirstKeyForTool || !hasExistingSelection) ? ' and set as default' : ''}`);
-      setToastVariant('success');
-      setShowToast(true);
-    } catch (error) {
-      console.error('Error creating API key:', error);
-      setToastMessage(error.message || 'Error creating API key');
-      setToastVariant('danger');
-      setShowToast(true);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setMcpConfig(data);
+      setFeedbackFor('mcp-server', 'success', 'MCP server settings saved.');
+    } catch (err) {
+      setFeedbackFor('mcp-server', 'danger', `Could not save MCP settings: ${err.message}`);
+    } finally {
+      setSavingPanel('');
     }
   };
 
-  const handleCreateAiApiKey = async () => {
-    if (!newAiApiKey.provider || !newAiApiKey.name) {
-      setToastMessage('Please fill in all required fields');
-      setToastVariant('danger');
-      setShowToast(true);
-      return;
-    }
-
-    // Validate required fields based on provider
-    const requiredFields = getAiKeyFieldsForProvider(newAiApiKey.provider).filter(field => field.required);
-    for (const field of requiredFields) {
-      const fieldValue = getAiFieldValue(field.name);
-      if (!fieldValue) {
-        setToastMessage(`${field.label} is required for ${newAiApiKey.provider}`);
-        setToastVariant('danger');
-        setShowToast(true);
-        return;
-      }
-    }
-
-    try {
-      const keyValues = {};
-      
-      // Build key values based on provider
-      if (newAiApiKey.apiKey) keyValues.api_key = newAiApiKey.apiKey;
-      if (newAiApiKey.organizationId) keyValues.organization_id = newAiApiKey.organizationId;
-      if (newAiApiKey.projectId) keyValues.project_id = newAiApiKey.projectId;
-      if (newAiApiKey.endpoint) keyValues.endpoint = newAiApiKey.endpoint;
-
-      const response = await fetch(
-        `/api/api/ai-api-keys`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            provider: newAiApiKey.provider,
-            api_key_name: newAiApiKey.name,
-            key_values: keyValues,
-          }),
-        }
-      );
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.message || 'Failed to create AI API key');
-      }
-
-      // Reset form
-      setNewAiApiKey({
-        provider: '',
-        name: '',
-        apiKey: '',
-        organizationId: '',
-        projectId: '',
-        endpoint: ''
-      });
-
-      // Refresh the AI API keys list
-      await fetchAiApiKeys();
-
-      setToastMessage(`AI API key "${newAiApiKey.name}" created successfully`);
-      setToastVariant('success');
-      setShowToast(true);
-    } catch (error) {
-      console.error('Error creating AI API key:', error);
-      setToastMessage(error.message || 'Error creating AI API key');
-      setToastVariant('danger');
-      setShowToast(true);
-    }
-  };
-
-  const getAiFieldValue = (fieldName) => {
-    switch (fieldName) {
-      case 'api_key':
-        return newAiApiKey.apiKey;
-      case 'organization_id':
-        return newAiApiKey.organizationId;
-      case 'project_id':
-        return newAiApiKey.projectId;
-      case 'endpoint':
-        return newAiApiKey.endpoint || '';
-      default:
-        return '';
-    }
-  };
-
-  const handleAiFieldChange = (fieldName, value) => {
-    switch (fieldName) {
-      case 'api_key':
-        setNewAiApiKey(prev => ({ ...prev, apiKey: value }));
-        break;
-      case 'organization_id':
-        setNewAiApiKey(prev => ({ ...prev, organizationId: value }));
-        break;
-      case 'project_id':
-        setNewAiApiKey(prev => ({ ...prev, projectId: value }));
-        break;
-      case 'endpoint':
-        setNewAiApiKey(prev => ({ ...prev, endpoint: value }));
-        break;
-    }
-  };
-
-  const handleDeleteApiKey = async (id) => {
-    try {
-      // Find the key being deleted to check if it's currently selected
-      const keyToDelete = apiKeys.find(key => key.id === id);
-      const selectedKeyName = keyToDelete ? localStorage.getItem(`selectedApiKey_${keyToDelete.tool_name}`) : null;
-      
-      const response = await fetch(
-        `/api/api/api-keys/${id}`,
-        {
-          method: 'DELETE',
-        }
-      );
-
-      if (!response.ok) {
-        throw new Error('Failed to delete API key');
-      }
-
-      // If the deleted key was the selected one, remove it from localStorage
-      if (keyToDelete && selectedKeyName === keyToDelete.api_key_name) {
-        localStorage.removeItem(`selectedApiKey_${keyToDelete.tool_name}`);
-      }
-
-      // Notify parent component to re-check API keys
-      onApiKeyDeleted?.();
-
-      // Refresh the API keys list
-      await fetchApiKeys();
-    } catch (error) {
-      console.error('Error deleting API key:', error);
-      setShowToast(true);
-      setToastMessage('Error deleting API key');
-      setToastVariant('danger');
-    }
-  };
-
-  const handleDeleteAiApiKey = async (id) => {
-    try {
-      const response = await fetch(
-        `/api/api/ai-api-keys/${id}`,
-        {
-          method: 'DELETE',
-        }
-      );
-
-      if (!response.ok) {
-        throw new Error('Failed to delete AI API key');
-      }
-
-      // Refresh the AI API keys list
-      await fetchAiApiKeys();
-
-      setToastMessage('AI API key deleted successfully');
-      setToastVariant('success');
-      setShowToast(true);
-    } catch (error) {
-      console.error('Error deleting AI API key:', error);
-      setShowToast(true);
-      setToastMessage('Error deleting AI API key');
-      setToastVariant('danger');
-    }
-  };
-
-  const renderSlider = (tool, label, min, max, step, description) => (
-    <Form.Group as={Row} className="mb-4 align-items-center">
-      <Form.Label column sm={4} className="text-white">
-        {label} Rate Limit
-      </Form.Label>
-      <Col sm={6}>
-        <Form.Range
-          min={min}
-          max={max}
-          step={step}
-          value={settings[`${tool}_rate_limit`] || min}
-          onChange={(e) => handleChange(`${tool}_rate_limit`, e.target.value)}
-        />
-        <p className="text-white-50 small mt-1">{description}</p>
-      </Col>
-      <Col sm={2} className="text-white text-center">
-        {settings[`${tool}_rate_limit`] || min}
-      </Col>
-    </Form.Group>
+  const keyColumns = useMemo(
+    () => [
+      { key: 'providerName', label: 'Provider', sortable: true },
+      { key: 'category', label: 'Category', sortable: true },
+      { key: 'name', label: 'Name', sortable: true },
+      {
+        key: 'usedBy',
+        label: 'Used by',
+        sortable: false,
+        render: (row) => {
+          const used = formatUsedBySummary(row.providerId);
+          if (used.empty) {
+            return (
+              <span className="af-cell-muted" title="No tool uses it yet">
+                -
+              </span>
+            );
+          }
+          return <span title={used.all.join(', ')}>{used.text}</span>;
+        },
+      },
+      {
+        key: 'created_at',
+        label: 'Added',
+        type: 'timestamp',
+        render: (row) => (row.created_at ? formatDate(row.created_at) : '-'),
+      },
+    ],
+    []
   );
 
-  // Tool descriptions
-  const toolDescriptions = {
-    amass: "Controls requests per second for DNS queries. Higher values may trigger rate limiting by DNS servers.",
-    httpx: "Limits concurrent HTTP requests. Higher values increase speed but may trigger WAF blocks or IP bans.",
-    subfinder: "Controls API request rate for passive sources. Higher values may exceed API rate limits.",
-    gau: "Limits requests to archive.org and other sources. Higher values may trigger temporary IP blocks.",
-    sublist3r: "Controls API request rate for multiple sources. Higher values may exceed API rate limits.",
-    ctl: "Controls requests to Certificate Transparency logs. IMPORTANT: Values above 10 may result in temporary IP blocks from CT log providers.",
-    shuffledns: "Controls concurrent massdns resolves. Default is 10000 as per shuffledns documentation.",
-    cewl: "Limits requests when crawling web pages for words. Higher values may trigger WAF blocks.",
-    gospider: "Controls concurrent crawling threads. Higher values may trigger anti-bot measures.",
-    subdomainizer: "Limits requests when analyzing JavaScript files. Higher values may trigger rate limiting.",
-    nuclei_screenshot: "Controls concurrent screenshot requests. Higher values increase speed but may trigger anti-bot measures."
-  };
+  const keyRowActions = useMemo(
+    () =>
+      standardRowActions({
+        onDelete: (row) => setPendingDeleteKey(row),
+        deleteLabel: 'Delete key',
+      }),
+    []
+  );
 
-  const truncateApiKey = (key, maxLength = 20) => {
-    if (!key || key.length <= maxLength) {
-      return key;
-    }
-    
-    const prefixLength = Math.floor(maxLength / 3);
-    const suffixLength = Math.floor(maxLength / 3);
-    const prefix = key.substring(0, prefixLength);
-    const suffix = key.substring(key.length - suffixLength);
-    
-    return `${prefix}...${suffix}`;
-  };
+  const burpIsSet = Boolean(
+    String(settings.burp_proxy_ip || '').trim() && Number(settings.burp_proxy_port) > 0
+  );
 
-  const renderApiKeyValue = (apiKey) => {
-    if (apiKey.tool_name === 'Censys') {
-      return `${truncateApiKey(apiKey.key_values.app_id)}:${truncateApiKey(apiKey.key_values.app_secret)}`;
+  const integrationRows = useMemo(
+    () => [
+      {
+        id: 'burp-suite',
+        name: 'Burp Suite',
+        statusText: burpIsSet ? 'Set' : 'Not set',
+        isSet: burpIsSet,
+      },
+    ],
+    [burpIsSet]
+  );
+
+  const integrationColumns = useMemo(
+    () => [
+      { key: 'name', label: 'Integration', sortable: false },
+      {
+        key: 'statusText',
+        label: 'Status',
+        sortable: false,
+        render: (row) => (
+          <span className={row.isSet ? 'af-a5-muted' : 'af-a5-hint'}>{row.statusText}</span>
+        ),
+      },
+      {
+        key: 'configure',
+        label: '',
+        sortable: false,
+        align: 'right',
+        render: () => (
+          <Button
+            tier="secondary"
+            size="sm"
+            onClick={(e) => {
+              e.stopPropagation();
+              setBurpExpanded((v) => !v);
+            }}
+          >
+            {burpExpanded ? 'Hide' : 'Configure'}
+          </Button>
+        ),
+      },
+    ],
+    [burpExpanded]
+  );
+
+  const pendingDeleteTools = useMemo(() => {
+    if (!pendingDeleteKey) return [];
+    const { required, optional } = toolsUsingProvider(pendingDeleteKey.providerId);
+    return [...required, ...optional];
+  }, [pendingDeleteKey]);
+
+  const railItems = useMemo(() => {
+    const items = [
+      { id: 'rate-limits', label: 'Rate limits' },
+      { id: 'custom-http', label: 'Custom HTTP' },
+      { id: 'api-keys', label: 'API keys', count: unifiedKeys.length },
+      { id: 'integrations', label: 'Integrations' },
+      { id: 'oob-webhook', label: 'OOB and webhooks' },
+      { id: 'mcp-server', label: 'MCP server' },
+    ];
+    if (isAdmin) {
+      items.push({ id: 'data', label: 'Data', badge: 'Admin' });
     }
-    return truncateApiKey(apiKey.key_values.api_key);
+    return items;
+  }, [unifiedKeys.length, isAdmin]);
+
+  const tabSource = TAB_SOURCE[activeTab];
+  const tabLoadError = loadErrors[tabSource] || '';
+  const retryTabLoad = { settings: fetchSettings, oob: fetchOobWebhook, mcp: fetchMcpConfig }[tabSource];
+
+  const handleOpenToolsDestination = () => {
+    closeFn?.();
+    if (typeof onOpenTools === 'function') {
+      onOpenTools();
+    } else {
+      window.location.hash = '#/tools';
+    }
   };
 
   return (
-    <Modal 
-      show={show} 
-      onHide={handleClose} 
-      size="xl"
-      data-bs-theme="dark"
-    >
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">Settings</Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
+    <>
+      <AppModal
+        show={show}
+        onHide={closeFn}
+        size="xl"
+        bodyFlush
+        title="Settings"
+        lead="Applies to every scope target."
+        closeInFooter
+        footerMeta="Each panel saves on its own"
+      >
         {loading ? (
-          <div className="text-center py-4">
-            <Spinner animation="border" variant="danger" />
-            <p className="text-white mt-3">Loading settings...</p>
+          <div className="af-md-empty-wrap">
+            <LoadingState label="Loading settings…" />
           </div>
-        ) : error ? (
-          <div className="alert alert-danger">{error}</div>
-        ) : saveSuccess ? (
-          <div className="alert alert-success">Settings saved successfully!</div>
         ) : (
-          <Tab.Container activeKey={activeTab} onSelect={setActiveTab}>
-            <Row>
-              <Col sm={3}>
-                <Nav variant="pills" className="flex-column af-settings-pills">
-                  <Nav.Item>
-                    <Nav.Link eventKey="rate-limits">Rate Limits</Nav.Link>
-                  </Nav.Item>
-                  <Nav.Item>
-                    <Nav.Link eventKey="custom-http">Custom HTTP</Nav.Link>
-                  </Nav.Item>
-                  <Nav.Item>
-                    <Nav.Link eventKey="api-keys">API Keys</Nav.Link>
-                  </Nav.Item>
-                  <Nav.Item>
-                    <Nav.Link eventKey="burp-suite">Burp Suite</Nav.Link>
-                  </Nav.Item>
-                  <Nav.Item>
-                    <Nav.Link eventKey="ai-api-keys">AI API Keys</Nav.Link>
-                  </Nav.Item>
-                  <Nav.Item>
-                    <Nav.Link eventKey="oob-webhook">OOB &amp; Webhooks</Nav.Link>
-                  </Nav.Item>
-                  <Nav.Item>
-                    <Nav.Link eventKey="mcp-server">MCP Server</Nav.Link>
-                  </Nav.Item>
-                </Nav>
-              </Col>
-              <Col sm={9}>
-                <Tab.Content>
-                  <Tab.Pane eventKey="rate-limits">
-            <h5 className="text-danger mb-3">Tool Rate Limits</h5>
-            <p className="text-white-50 small mb-4">
-              Adjust the rate limits for each tool to balance between speed and avoiding rate limiting by target servers.
-              Higher values = faster scans, but may trigger rate limiting or IP blocks.
-            </p>
-            
-            <Accordion className="mb-4">
-              <Accordion.Item eventKey="0">
-                <Accordion.Header>About Rate Limiting</Accordion.Header>
-                <Accordion.Body>
-                  <p className="text-white-50 small">
-                    Rate limiting controls how aggressively each tool sends requests to target servers or APIs. 
-                    Setting appropriate rate limits is crucial for:
-                  </p>
-                  <ul className="text-white-50 small">
-                    <li><strong>Avoiding IP blocks:</strong> Many services will temporarily block your IP if you send too many requests too quickly</li>
-                    <li><strong>Bypassing WAFs:</strong> Web Application Firewalls often trigger on high-volume scanning</li>
-                    <li><strong>Respecting API limits:</strong> Many tools use APIs with strict rate limits</li>
-                    <li><strong>Staying stealthy:</strong> Lower rate limits help avoid detection during security testing</li>
-                  </ul>
-                  <p className="text-white-50 small">
-                    <strong>Note:</strong> The exact implementation of rate limiting varies by tool. Some use requests per second, 
-                    others use concurrent connections, and some use a combination of both.
-                  </p>
-                </Accordion.Body>
-              </Accordion.Item>
-            </Accordion>
-            
-            {renderSlider('amass', 'Amass', 1, 50, 1, toolDescriptions.amass)}
-            {renderSlider('httpx', 'HTTPX', 50, 500, 10, toolDescriptions.httpx)}
-            {renderSlider('subfinder', 'Subfinder', 1, 100, 1, toolDescriptions.subfinder)}
-            {renderSlider('gau', 'GAU', 1, 50, 1, toolDescriptions.gau)}
-            {renderSlider('sublist3r', 'Passive OSINT', 1, 50, 1, toolDescriptions.sublist3r)}
-            {renderSlider('ctl', 'CTL', 1, 50, 1, toolDescriptions.ctl)}
-            {renderSlider('shuffledns', 'ShuffleDNS', 1000, 20000, 1000, toolDescriptions.shuffledns)}
-            {renderSlider('cewl', 'CeWL', 1, 50, 1, toolDescriptions.cewl)}
-            {renderSlider('gospider', 'GoSpider', 1, 20, 1, toolDescriptions.gospider)}
-            {renderSlider('subdomainizer', 'Subdomainizer', 1, 20, 1, toolDescriptions.subdomainizer)}
-            {renderSlider('nuclei_screenshot', 'Nuclei Screenshot', 1, 100, 1, toolDescriptions.nuclei_screenshot)}
-                  </Tab.Pane>
-                  <Tab.Pane eventKey="custom-http">
-                    <h5 className="text-danger mb-3">Custom HTTP Settings</h5>
-                    <p className="text-white-50 small mb-4">
-                      Configure custom HTTP headers and user agent strings that will be used by the tools when making requests.
-                    </p>
-                    
-                    <Accordion className="mb-4">
-                      <Accordion.Item eventKey="0">
-                        <Accordion.Header>About Custom HTTP Settings</Accordion.Header>
-                        <Accordion.Body>
-                          <p className="text-white-50 small">
-                            Custom HTTP headers and User Agents are only applicable to tools that make direct HTTP requests. 
-                            These settings will be used by the following tools:
-                          </p>
-                          <ul className="text-white-50 small">
-                            <li>
-                              <strong>HTTPX:</strong> Supports both custom headers and user agents
-                              <br/>
-                              <span className="fst-italic">Used for: HTTP request fingerprinting and web server discovery</span>
-                            </li>
-                            <li>
-                              <strong>GoSpider:</strong> Supports both custom headers and user agents
-                              <br/>
-                              <span className="fst-italic">Used for: Web crawling and JavaScript analysis</span>
-                            </li>
-                            <li>
-                              <strong>Nuclei:</strong> Supports custom headers (user agent via header)
-                              <br/>
-                              <span className="fst-italic">Used for: Taking screenshots of web applications</span>
-                            </li>
-                            <li>
-                              <strong>CeWL:</strong> Supports custom user agent only
-                              <br/>
-                              <span className="fst-italic">Used for: Web crawling to generate custom wordlists</span>
-                            </li>
-                          </ul>
-                          <p className="text-white-50 small mt-3">
-                            <strong>Tools that don't use HTTP settings:</strong>
-                          </p>
-                          <ul className="text-white-50 small">
-                            <li>
-                              <strong>Amass:</strong> Focuses on DNS enumeration and network mapping
-                              <br/>
-                              <span className="fst-italic">Doesn't make direct HTTP requests - uses DNS protocols and APIs</span>
-                            </li>
-                            <li>
-                              <strong>Subfinder:</strong> Performs passive subdomain enumeration
-                              <br/>
-                              <span className="fst-italic">Uses APIs and search engines rather than direct HTTP requests</span>
-                            </li>
-                            <li>
-                              <strong>ShuffleDNS:</strong> DNS resolver and subdomain brute-forcer
-                              <br/>
-                              <span className="fst-italic">Works at the DNS protocol level, not HTTP</span>
-                            </li>
-                            <li>
-                              <strong>Passive OSINT:</strong> Passive subdomain enumeration
-                              <br/>
-                              <span className="fst-italic">Unions free public sources (RapidDNS, URLScan.io, OTX, HackerTarget) - no API keys</span>
-                            </li>
-                            <li>
-                              <strong>Subdomainizer:</strong> Parses JavaScript files locally after downloading
-                              <br/>
-                              <span className="fst-italic">Uses basic Python requests without custom HTTP settings</span>
-                            </li>
-                            <li>
-                              <strong>GAU:</strong> URL fetching from web archives
-                              <br/>
-                              <span className="fst-italic">Uses its own HTTP client settings, doesn't support custom headers/UA</span>
-                            </li>
-                          </ul>
-                          <p className="text-white-50 small mt-3">
-                            <strong>Note:</strong> Tools that don't support custom HTTP settings typically operate at the DNS level 
-                            or use third-party APIs for data collection. These tools focus on network-level reconnaissance rather 
-                            than direct web application interaction.
-                          </p>
-                        </Accordion.Body>
-                      </Accordion.Item>
-                    </Accordion>
-                    
-                    <Form.Group className="mb-4">
-                      <Form.Label className="text-white">Custom User Agent</Form.Label>
+          <div className="af-a9-layout">
+            <nav className="af-a9-rail" aria-label="Settings sections">
+              {railItems.map((item) => {
+                const selected = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`af-a9-rail-item${selected ? ' is-selected' : ''}`}
+                    aria-current={selected ? 'page' : undefined}
+                    onClick={() => setActiveTab(item.id)}
+                  >
+                    <span>{item.label}</span>
+                    {item.count !== undefined && (
+                      <span className="af-config-rail-count af-tabular">
+                        {formatCount(item.count)}
+                      </span>
+                    )}
+                    {item.badge && <span className="af-a5-tag">{item.badge}</span>}
+                  </button>
+                );
+              })}
+
+              <div className="af-a9-rail-sep" role="separator" />
+
+              <button
+                type="button"
+                className="af-a9-rail-item"
+                onClick={handleOpenToolsDestination}
+              >
+                <span>
+                  Tools
+                  <span className="visually-hidden">, opens Tools and utilities</span>
+                </span>
+                <i className="bi bi-arrow-up-right" aria-hidden="true" />
+              </button>
+            </nav>
+
+            <section className="af-a9-panel">
+              {tabLoadError && (
+                <ErrorBanner error={tabLoadError} onRetry={retryTabLoad} compact className="mb-0" />
+              )}
+              {activeTab === 'rate-limits' && (
+                <>
+                  <PanelHead
+                    title="Rate limits"
+                    lead="Balance scan speed against target rate limits and WAF blocks."
+                  />
+                  {panelFeedback['rate-limits'] && (
+                    <Callout tone={panelFeedback['rate-limits'].tone} compact>
+                      {panelFeedback['rate-limits'].text}
+                    </Callout>
+                  )}
+                  <div>
+                    {RATE_LIMIT_SLIDERS.map((s) => {
+                      const val = settings[`${s.key}_rate_limit`] ?? s.min;
+                      return (
+                        <div key={s.key} className="af-a9-rate-row">
+                          <div>
+                            <strong>{s.label}</strong>
+                            <div className="af-a5-hint">{s.desc}</div>
+                          </div>
+                          <Form.Range
+                            aria-label={`${s.label} rate limit`}
+                            min={s.min}
+                            max={s.max}
+                            step={s.step}
+                            value={val}
+                            onChange={(e) =>
+                              setSettings((prev) => ({
+                                ...prev,
+                                [`${s.key}_rate_limit`]: Number(e.target.value),
+                              }))
+                            }
+                          />
+                          <span className="af-tabular" style={{ textAlign: 'right' }}>
+                            {formatCount(Number(val))}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="af-a9-savebar">
+                    <Button
+                      tier="primary"
+                      size="md"
+                      busy={savingPanel === 'rate-limits'}
+                      busyLabel="Saving…"
+                      disabled={Boolean(tabLoadError)}
+                      onClick={() => saveUserSettingsPanel('rate-limits', 'Rate limits saved.')}
+                    >
+                      Save rate limits
+                    </Button>
+                  </div>
+                </>
+              )}
+
+              {activeTab === 'custom-http' && (
+                <>
+                  <PanelHead
+                    title="Custom HTTP"
+                    lead="User-Agent and custom header sent by HTTP-capable tools (httpx, GoSpider, Nuclei, CeWL)."
+                  />
+                  {panelFeedback['custom-http'] && (
+                    <Callout tone={panelFeedback['custom-http'].tone} compact>
+                      {panelFeedback['custom-http'].text}
+                    </Callout>
+                  )}
+                  <div className="af-form-stack">
+                    <Form.Group controlId="af-settings-ua">
+                      <Form.Label className="af-a5-muted mb-1">Custom user agent</Form.Label>
                       <Form.Control
                         type="text"
-                        placeholder="Example: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                        placeholder="Mozilla/5.0 ..."
                         value={settings.custom_user_agent || ''}
-                        onChange={(e) => handleChange('custom_user_agent', e.target.value)}
-                        className="custom-input"
+                        onChange={(e) =>
+                          setSettings((prev) => ({ ...prev, custom_user_agent: e.target.value }))
+                        }
                       />
                     </Form.Group>
-
-                    <Form.Group className="mb-4">
-                      <Form.Label className="text-white">Custom Header</Form.Label>
+                    <Form.Group controlId="af-settings-hdr">
+                      <Form.Label className="af-a5-muted mb-1">Custom header</Form.Label>
                       <Form.Control
                         type="text"
-                        placeholder="Example: X-Custom-Header: my-custom-value"
+                        placeholder="X-Bug-Bounty: researcher"
                         value={settings.custom_header || ''}
-                        onChange={(e) => handleChange('custom_header', e.target.value)}
-                        className="custom-input"
+                        onChange={(e) =>
+                          setSettings((prev) => ({ ...prev, custom_header: e.target.value }))
+                        }
                       />
                     </Form.Group>
-                  </Tab.Pane>
-                  <Tab.Pane eventKey="api-keys">
-                    <h5 className="text-danger mb-3">API Keys Management</h5>
-                    <p className="text-white-50 small mb-4">
-                      Manage API keys for the Domain Discovery tools. These keys will be used to enhance the capabilities of the tools.
-                    </p>
-                    
-                    <div className="mb-4">
-                      <h6 className="text-white mb-3">Add New API Key</h6>
-                      <Row className="mb-3">
-                        <Col md={6}>
-                          <Form.Group>
-                            <Form.Label className="text-white">Tool</Form.Label>
-                            <Form.Select
-                              value={newApiKey.toolName}
-                              onChange={(e) => setNewApiKey(prev => ({ ...prev, toolName: e.target.value }))}
-                              className="custom-input"
-                            >
-                              <option value="">Select a tool</option>
-                              <option value="SecurityTrails">SecurityTrails</option>
-                              <option value="Censys">Censys</option>
-                              <option value="Shodan">Shodan</option>
-                              <option value="GitHub">GitHub</option>
-                            </Form.Select>
-                          </Form.Group>
-                        </Col>
-                        <Col md={6}>
-                          <Form.Group>
-                            <Form.Label className="text-white">Key Name</Form.Label>
-                            <Form.Control
-                              type="text"
-                              value={newApiKey.name}
-                              onChange={(e) => setNewApiKey(prev => ({ ...prev, name: e.target.value }))}
-                              placeholder="Enter a name for this API key"
-                              className="custom-input"
-                            />
-                          </Form.Group>
-                        </Col>
-                      </Row>
-                      <Row className="mb-3">
-                        {getKeyFieldsForTool(newApiKey.toolName).map((field) => {
-                          const getFieldValue = (fieldName) => {
-                            switch (fieldName) {
-                              case 'api_key':
-                                return newApiKey.apiKey;
-                              case 'app_id':
-                                return newApiKey.appId;
-                              case 'app_secret':
-                                return newApiKey.appSecret;
-                              default:
-                                return '';
-                            }
-                          };
+                  </div>
+                  <div className="af-a9-savebar">
+                    <Button
+                      tier="primary"
+                      size="md"
+                      busy={savingPanel === 'custom-http'}
+                      busyLabel="Saving…"
+                      disabled={Boolean(tabLoadError)}
+                      onClick={() => saveUserSettingsPanel('custom-http', 'Custom HTTP settings saved.')}
+                    >
+                      Save custom HTTP
+                    </Button>
+                  </div>
+                </>
+              )}
 
-                          const handleFieldChange = (fieldName, value) => {
-                            switch (fieldName) {
-                              case 'api_key':
-                                setNewApiKey(prev => ({ ...prev, apiKey: value }));
-                                break;
-                              case 'app_id':
-                                setNewApiKey(prev => ({ ...prev, appId: value }));
-                                break;
-                              case 'app_secret':
-                                setNewApiKey(prev => ({ ...prev, appSecret: value }));
-                                break;
-                            }
-                          };
+              {activeTab === 'api-keys' && (
+                <>
+                  <PanelHead
+                    title="API keys"
+                    lead="Stored encrypted. A key shows only its name after you save it."
+                    actions={
+                      <Button
+                        tier="primary"
+                        size="sm"
+                        icon="bi-plus-lg"
+                        onClick={() => setAddKeyModalState({ open: true, provider: null })}
+                      >
+                        Add API key
+                      </Button>
+                    }
+                  />
 
+                  {panelFeedback['api-keys'] && (
+                    <Callout tone={panelFeedback['api-keys'].tone} compact>
+                      {panelFeedback['api-keys'].text}
+                    </Callout>
+                  )}
+
+                  <InlineConfirm
+                    open={Boolean(pendingDeleteKey)}
+                    tone="danger"
+                    title={pendingDeleteKey ? `Delete "${pendingDeleteKey.name}"?` : ''}
+                    body={
+                      pendingDeleteTools.length > 0
+                        ? `This can't be undone. Tools that lose this key: ${pendingDeleteTools.join(', ')}.`
+                        : "This can't be undone."
+                    }
+                    confirmLabel="Delete key"
+                    pending={deletingKey}
+                    pendingLabel="Deleting…"
+                    onCancel={() => {
+                      if (deletingKey) return;
+                      setPendingDeleteKey(null);
+                    }}
+                    onConfirm={handleConfirmDeleteKey}
+                  />
+
+                  <div className="af-a5-split-head">
+                    <div className="af-a5-inline" role="group" aria-label="Key category">
+                      <button
+                        type="button"
+                        className={`af-chip${categoryFilter === 'All' ? ' is-active' : ''}`}
+                        aria-pressed={categoryFilter === 'All'}
+                        onClick={() => setCategoryFilter('All')}
+                      >
+                        <span>All</span>
+                        <span className="af-chip-n">{formatCount(unifiedKeys.length)}</span>
+                      </button>
+                      {KEY_PROVIDER_CATEGORIES.filter((cat) => (categoryCounts.get(cat) || 0) > 0).map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          className={`af-chip${categoryFilter === cat ? ' is-active' : ''}`}
+                          aria-pressed={categoryFilter === cat}
+                          onClick={() => setCategoryFilter(cat)}
+                        >
+                          <span>{cat}</span>
+                          <span className="af-chip-n">{formatCount(categoryCounts.get(cat) || 0)}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <span className="af-a5-hint af-tabular">
+                      {formatCount(unifiedKeys.length)} {unifiedKeys.length === 1 ? 'key' : 'keys'} from{' '}
+                      {formatCount(distinctProvidersCount)} {distinctProvidersCount === 1 ? 'provider' : 'providers'}
+                    </span>
+                  </div>
+
+                  <DataTable
+                    columns={keyColumns}
+                    rows={visibleKeyRows}
+                    rowKey={(r) => r.id}
+                    filter={false}
+                    rowActions={keyRowActions}
+                    status={keysLoading ? 'loading' : 'ready'}
+                    maxHeight="20rem"
+                    persist={false}
+                    emptyTitle="No API keys saved yet"
+                    emptyDescription="Add a key for recon data or AI providers."
+                  />
+
+                  <div className="af-a5-stack">
+                    <PanelHead
+                      title="Which key each tool uses"
+                      lead="Providers with a single key are selected automatically. Only providers with no key or multiple keys need a choice."
+                    />
+                    {panelFeedback['key-choices'] && (
+                      <Callout tone={panelFeedback['key-choices'].tone} compact>
+                        {panelFeedback['key-choices'].text}
+                      </Callout>
+                    )}
+
+                    {providersNeedingChoice.length === 0 ? (
+                      <div className="af-a5-muted">
+                        Every recon provider has a single saved key and is selected automatically.
+                      </div>
+                    ) : (
+                      <div className="af-a5-stack">
+                        {providersNeedingChoice.map(({ provider, keys }) => {
+                          const used = formatUsedBySummary(provider.id);
+                          const currentVal = draftKeyChoices[provider.toolName] || '';
                           return (
-                            <Col key={field.name} md={field.name === 'api_key' ? 12 : 6}>
-                              <Form.Group>
-                                <Form.Label className="text-white">{field.label}</Form.Label>
-                                <Form.Control
-                                  type={field.type}
-                                  value={getFieldValue(field.name)}
-                                  onChange={(e) => handleFieldChange(field.name, e.target.value)}
-                                  placeholder={`Enter ${field.label}`}
-                                  className="custom-input"
+                            <div key={provider.id} className="af-a9-key-choice-row">
+                              <div>
+                                <strong>{provider.name}</strong>
+                                <div className="af-a5-hint">
+                                  {used.empty ? 'No tool uses it yet' : `Used by ${used.text}`}
+                                </div>
+                              </div>
+                              {keys.length === 0 ? (
+                                <div className="af-a5-inline">
+                                  <span className="af-a5-hint">No {provider.name} key yet</span>
+                                  <Button
+                                    tier="link"
+                                    size="sm"
+                                    onClick={() =>
+                                      setAddKeyModalState({ open: true, provider: provider.id })
+                                    }
+                                  >
+                                    Add {provider.name} key
+                                  </Button>
+                                </div>
+                              ) : keys.length <= 4 ? (
+                                <SegmentedControl
+                                  label={`Key for ${provider.name}`}
+                                  size="sm"
+                                  value={currentVal}
+                                  onChange={(val) =>
+                                    setDraftKeyChoices((prev) => ({
+                                      ...prev,
+                                      [provider.toolName]: val,
+                                    }))
+                                  }
+                                  options={keys.map((k) => ({
+                                    value: k.api_key_name,
+                                    label: k.api_key_name,
+                                  }))}
                                 />
-                              </Form.Group>
-                            </Col>
+                              ) : (
+                                <Form.Select
+                                  size="sm"
+                                  style={{ maxWidth: '16rem' }}
+                                  aria-label={`Key for ${provider.name}`}
+                                  value={currentVal}
+                                  onChange={(e) =>
+                                    setDraftKeyChoices((prev) => ({
+                                      ...prev,
+                                      [provider.toolName]: e.target.value,
+                                    }))
+                                  }
+                                >
+                                  <option value="">No key selected</option>
+                                  {keys.map((k) => (
+                                    <option key={k.id} value={k.api_key_name}>
+                                      {k.api_key_name}
+                                    </option>
+                                  ))}
+                                </Form.Select>
+                              )}
+                            </div>
                           );
                         })}
-                      </Row>
-                      <Button 
-                        variant="danger" 
-                        onClick={handleCreateApiKey}
-                        disabled={apiKeyLoading}
-                      >
-                        {apiKeyLoading ? 'Adding...' : 'Add API Key'}
-                      </Button>
-                    </div>
 
-                    <div className="mb-4">
-                      <h6 className="text-white mb-3">Existing API Keys</h6>
-                      {apiKeyLoading ? (
-                        <div className="text-center py-3">
-                          <div className="spinner-border text-danger" role="status">
-                            <span className="visually-hidden">Loading...</span>
+                        {providersNeedingChoice.some((e) => e.keys.length >= 2) && (
+                          <div className="af-a9-savebar">
+                            <Button
+                              tier="primary"
+                              size="md"
+                              disabled={unsavedKeyChoiceCount === 0}
+                              onClick={handleSaveKeyChoices}
+                            >
+                              Save key choices
+                            </Button>
+                            {unsavedKeyChoiceCount > 0 && (
+                              <span className="af-a5-hint">
+                                {formatCount(unsavedKeyChoiceCount)} unsaved{' '}
+                                {unsavedKeyChoiceCount === 1 ? 'change' : 'changes'}
+                              </span>
+                            )}
                           </div>
-                        </div>
-                      ) : apiKeys.length === 0 ? (
-                        <p className="text-white-50">No API keys configured yet.</p>
-                      ) : (
-                        <div className="list-group" style={{ maxHeight: '300px', overflowY: 'auto' }}>
-                          {apiKeys.map((apiKey) => (
-                            <div key={apiKey.id} className="list-group-item bg-dark border-secondary d-flex justify-content-between align-items-center">
-                              <div style={{ minWidth: 0, flex: 1 }}>
-                                <strong className="text-danger">{apiKey.tool_name}</strong>
-                                <br />
-                                <span className="text-white">
-                                  {apiKey.api_key_name}: {
-                                    apiKey.tool_name === 'Censys' 
-                                      ? `${truncateApiKey(apiKey.key_values.app_id)}:${truncateApiKey(apiKey.key_values.app_secret)}`
-                                      : truncateApiKey(apiKey.key_values.api_key)
-                                  }
-                                </span>
-                                <br />
-                                <small className="text-white-50">
-                                  Added: {new Date(apiKey.created_at).toLocaleDateString()}
-                                </small>
-                              </div>
-                              <Button 
-                                variant="outline-danger" 
-                                size="sm"
-                                onClick={() => handleDeleteApiKey(apiKey.id)}
-                                disabled={apiKeyLoading}
-                                style={{ flexShrink: 0, marginLeft: '10px' }}
-                              >
-                                Delete
-                              </Button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </Tab.Pane>
-                  <Tab.Pane eventKey="burp-suite">
-                    <h5 className="text-danger mb-3">Burp Suite Configuration</h5>
-                    <p className="text-white-50 small mb-4">
-                      Configure your Burp Suite proxy and API settings for integration with the reconnaissance tools.
-                    </p>
-                    
-                    <Accordion className="mb-4">
-                      <Accordion.Item eventKey="0">
-                        <Accordion.Header>About Burp Suite Integration</Accordion.Header>
-                        <Accordion.Body>
-                          <p className="text-white-50 small">
-                            Burp Suite integration allows you to route HTTP traffic through your Burp proxy for analysis 
-                            and to use Burp's API for advanced features:
-                          </p>
-                          <ul className="text-white-50 small">
-                            <li><strong>Proxy Settings:</strong> Route tool traffic through Burp for request inspection and modification</li>
-                            <li><strong>API Integration:</strong> Use Burp's REST API for automated scanning and analysis</li>
-                            <li><strong>Traffic Analysis:</strong> Capture and analyze all HTTP requests from reconnaissance tools</li>
-                            <li><strong>Custom Extensions:</strong> Leverage Burp extensions for enhanced functionality</li>
-                          </ul>
-                          <p className="text-white-50 small">
-                            <strong>Note:</strong> Make sure Burp Suite is running and the proxy/API are properly configured 
-                            before using these settings.
-                          </p>
-                        </Accordion.Body>
-                      </Accordion.Item>
-                    </Accordion>
-                    
-                    <Row>
-                      <Col md={6}>
-                        <h6 className="text-white mb-3">Proxy Configuration</h6>
-                        <Form.Group className="mb-3">
-                          <Form.Label className="text-white">Proxy IP Address</Form.Label>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {activeTab === 'integrations' && (
+                <>
+                  <PanelHead
+                    title="Integrations"
+                    lead="External proxies and tools connected to the framework."
+                  />
+                  {panelFeedback.integrations && (
+                    <Callout tone={panelFeedback.integrations.tone} compact>
+                      {panelFeedback.integrations.text}
+                    </Callout>
+                  )}
+
+                  <DataTable
+                    columns={integrationColumns}
+                    rows={integrationRows}
+                    rowKey={(r) => r.id}
+                    filter={false}
+                    onRowClick={() => setBurpExpanded((v) => !v)}
+                    persist={false}
+                  />
+
+                  {burpExpanded && (
+                    <div className="af-a5-card">
+                      <strong className="af-a5-card-title">Burp Suite configuration</strong>
+                      <div className="af-a5-form-grid">
+                        <div>
+                          <Form.Label htmlFor="af-burp-pip" className="af-a5-muted mb-1">
+                            Proxy IP address
+                          </Form.Label>
                           <Form.Control
-                            type="text"
+                            id="af-burp-pip"
+                            size="sm"
                             placeholder="127.0.0.1"
                             value={settings.burp_proxy_ip || ''}
-                            onChange={(e) => handleChange('burp_proxy_ip', e.target.value)}
-                            className="custom-input"
+                            onChange={(e) =>
+                              setSettings((prev) => ({ ...prev, burp_proxy_ip: e.target.value }))
+                            }
                           />
-                          <Form.Text className="text-white-50">
-                            IP address where Burp proxy is listening (default: 127.0.0.1)
-                          </Form.Text>
-                        </Form.Group>
-
-                        <Form.Group className="mb-3">
-                          <Form.Label className="text-white">Proxy Port</Form.Label>
+                        </div>
+                        <div>
+                          <Form.Label htmlFor="af-burp-pport" className="af-a5-muted mb-1">
+                            Proxy port
+                          </Form.Label>
                           <Form.Control
+                            id="af-burp-pport"
+                            size="sm"
                             type="number"
-                            placeholder="8080"
+                            min={1}
+                            max={65535}
                             value={settings.burp_proxy_port || ''}
-                            onChange={(e) => handleChange('burp_proxy_port', parseInt(e.target.value) || '')}
-                            className="custom-input"
-                            min="1"
-                            max="65535"
+                            onChange={(e) =>
+                              setSettings((prev) => ({
+                                ...prev,
+                                burp_proxy_port: parseInt(e.target.value, 10) || '',
+                              }))
+                            }
                           />
-                          <Form.Text className="text-white-50">
-                            Port where Burp proxy is listening (default: 8080)
-                          </Form.Text>
-                        </Form.Group>
-                      </Col>
-
-                      <Col md={6}>
-                        <h6 className="text-white mb-3">API Configuration</h6>
-                        <Form.Group className="mb-3">
-                          <Form.Label className="text-white">API IP Address</Form.Label>
+                        </div>
+                        <div>
+                          <Form.Label htmlFor="af-burp-aip" className="af-a5-muted mb-1">
+                            API IP address
+                          </Form.Label>
                           <Form.Control
-                            type="text"
+                            id="af-burp-aip"
+                            size="sm"
                             placeholder="127.0.0.1"
                             value={settings.burp_api_ip || ''}
-                            onChange={(e) => handleChange('burp_api_ip', e.target.value)}
-                            className="custom-input"
+                            onChange={(e) =>
+                              setSettings((prev) => ({ ...prev, burp_api_ip: e.target.value }))
+                            }
                           />
-                          <Form.Text className="text-white-50">
-                            IP address where Burp API is listening (default: 127.0.0.1)
-                          </Form.Text>
-                        </Form.Group>
-
-                        <Form.Group className="mb-3">
-                          <Form.Label className="text-white">API Port</Form.Label>
-                          <Form.Control
-                            type="number"
-                            placeholder="1337"
-                            value={settings.burp_api_port || ''}
-                            onChange={(e) => handleChange('burp_api_port', parseInt(e.target.value) || '')}
-                            className="custom-input"
-                            min="1"
-                            max="65535"
-                          />
-                          <Form.Text className="text-white-50">
-                            Port where Burp API is listening (default: 1337)
-                          </Form.Text>
-                        </Form.Group>
-                      </Col>
-                    </Row>
-
-                    <Form.Group className="mb-4">
-                      <Form.Label className="text-white">API Key</Form.Label>
-                      <Form.Control
-                        type="password"
-                        autoComplete="off"
-                        placeholder="Enter your Burp Suite API key (optional)"
-                        value={settings.burp_api_key || ''}
-                        onChange={(e) => handleChange('burp_api_key', e.target.value)}
-                        className="custom-input"
-                      />
-                      <Form.Text className="text-white-50">
-                        API key for authenticating with Burp Suite's REST API (leave as ******** to keep the saved key, or clear to remove)
-                      </Form.Text>
-                    </Form.Group>
-                  </Tab.Pane>
-                  <Tab.Pane eventKey="ai-api-keys">
-                    <h5 className="text-danger mb-3">AI API Keys Management</h5>
-                    <p className="text-white-50 small mb-4">
-                      Manage API keys for AI services like OpenAI, Anthropic, Google, and others for enhanced automation and analysis capabilities.
-                    </p>
-                    
-                    <Accordion className="mb-4">
-                      <Accordion.Item eventKey="0">
-                        <Accordion.Header>About AI Integration</Accordion.Header>
-                        <Accordion.Body>
-                          <p className="text-white-50 small">
-                            AI API integration enables advanced automation and analysis features:
-                          </p>
-                          <ul className="text-white-50 small">
-                            <li><strong>Automated Analysis:</strong> Use AI to analyze reconnaissance results and identify patterns</li>
-                            <li><strong>Content Generation:</strong> Generate reports, summaries, and documentation automatically</li>
-                            <li><strong>Smart Filtering:</strong> Use AI to prioritize and categorize findings</li>
-                            <li><strong>Natural Language Queries:</strong> Query your data using natural language</li>
-                            <li><strong>Enhanced Reporting:</strong> Generate executive summaries and technical reports</li>
-                          </ul>
-                          <p className="text-white-50 small">
-                            <strong>Supported Providers:</strong> OpenAI (GPT), Anthropic (Claude), Google (Gemini), Azure OpenAI, Cohere, Hugging Face, Replicate, Together AI, Perplexity, and Mistral AI.
-                          </p>
-                        </Accordion.Body>
-                      </Accordion.Item>
-                    </Accordion>
-                    
-                    <div className="mb-4">
-                      <h6 className="text-white mb-3">Add New AI API Key</h6>
-                      <Row className="mb-3">
-                        <Col md={6}>
-                          <Form.Group>
-                            <Form.Label className="text-white">AI Provider</Form.Label>
-                            <Form.Select
-                              value={newAiApiKey.provider}
-                              onChange={(e) => setNewAiApiKey(prev => ({ ...prev, provider: e.target.value }))}
-                              className="custom-input"
-                            >
-                              <option value="">Select an AI provider</option>
-                              <option value="OpenAI">OpenAI (GPT)</option>
-                              <option value="Anthropic">Anthropic (Claude)</option>
-                              <option value="Google">Google (Gemini)</option>
-                              <option value="Azure OpenAI">Azure OpenAI</option>
-                              <option value="Cohere">Cohere</option>
-                              <option value="Hugging Face">Hugging Face</option>
-                              <option value="Replicate">Replicate</option>
-                              <option value="Together AI">Together AI</option>
-                              <option value="Perplexity">Perplexity</option>
-                              <option value="Mistral AI">Mistral AI</option>
-                            </Form.Select>
-                          </Form.Group>
-                        </Col>
-                        <Col md={6}>
-                          <Form.Group>
-                            <Form.Label className="text-white">Key Name</Form.Label>
-                            <Form.Control
-                              type="text"
-                              value={newAiApiKey.name}
-                              onChange={(e) => setNewAiApiKey(prev => ({ ...prev, name: e.target.value }))}
-                              placeholder="Enter a name for this API key"
-                              className="custom-input"
-                            />
-                          </Form.Group>
-                        </Col>
-                      </Row>
-                      <Row className="mb-3">
-                        {getAiKeyFieldsForProvider(newAiApiKey.provider).map((field) => (
-                          <Col key={field.name} md={field.name === 'api_key' ? 12 : 6}>
-                            <Form.Group>
-                              <Form.Label className="text-white">
-                                {field.label}
-                                {field.required && <span className="text-danger">*</span>}
-                              </Form.Label>
-                              <Form.Control
-                                type={field.type}
-                                value={getAiFieldValue(field.name)}
-                                onChange={(e) => handleAiFieldChange(field.name, e.target.value)}
-                                placeholder={`Enter ${field.label}`}
-                                className="custom-input"
-                              />
-                            </Form.Group>
-                          </Col>
-                        ))}
-                      </Row>
-                      <Button 
-                        variant="danger" 
-                        onClick={handleCreateAiApiKey}
-                        disabled={aiApiKeyLoading}
-                      >
-                        {aiApiKeyLoading ? 'Adding...' : 'Add AI API Key'}
-                      </Button>
-                    </div>
-
-                    <div className="mb-4">
-                      <h6 className="text-white mb-3">Existing AI API Keys</h6>
-                      {aiApiKeyLoading ? (
-                        <div className="text-center py-3">
-                          <div className="spinner-border text-danger" role="status">
-                            <span className="visually-hidden">Loading...</span>
-                          </div>
                         </div>
-                      ) : aiApiKeys.length === 0 ? (
-                        <p className="text-white-50">No AI API keys configured yet.</p>
-                      ) : (
-                        <div className="list-group" style={{ maxHeight: '300px', overflowY: 'auto' }}>
-                          {aiApiKeys.map((aiApiKey) => (
-                            <div key={aiApiKey.id} className="list-group-item bg-dark border-secondary d-flex justify-content-between align-items-center">
-                              <div style={{ minWidth: 0, flex: 1 }}>
-                                <strong className="text-danger">{aiApiKey.provider}</strong>
-                                <br />
-                                <span className="text-white">
-                                  {aiApiKey.api_key_name}: {truncateApiKey(aiApiKey.key_values.api_key)}
-                                  {aiApiKey.key_values.organization_id && (
-                                    <><br /><small className="text-white-50">Org: {truncateApiKey(aiApiKey.key_values.organization_id, 15)}</small></>
-                                  )}
-                                  {aiApiKey.key_values.project_id && (
-                                    <><br /><small className="text-white-50">Project: {truncateApiKey(aiApiKey.key_values.project_id, 15)}</small></>
-                                  )}
-                                  {aiApiKey.key_values.endpoint && (
-                                    <><br /><small className="text-white-50">Endpoint: {truncateApiKey(aiApiKey.key_values.endpoint, 30)}</small></>
-                                  )}
-                                </span>
-                                <br />
-                                <small className="text-white-50">
-                                  Added: {new Date(aiApiKey.created_at).toLocaleDateString()}
-                                </small>
-                              </div>
-                              <Button 
-                                variant="outline-danger" 
-                                size="sm"
-                                onClick={() => handleDeleteAiApiKey(aiApiKey.id)}
-                                disabled={aiApiKeyLoading}
-                                style={{ flexShrink: 0, marginLeft: '10px' }}
-                              >
-                                Delete
-                              </Button>
-                            </div>
-                          ))}
+                        <div>
+                          <Form.Label htmlFor="af-burp-aport" className="af-a5-muted mb-1">
+                            API port
+                          </Form.Label>
+                          <Form.Control
+                            id="af-burp-aport"
+                            size="sm"
+                            type="number"
+                            min={1}
+                            max={65535}
+                            value={settings.burp_api_port || ''}
+                            onChange={(e) =>
+                              setSettings((prev) => ({
+                                ...prev,
+                                burp_api_port: parseInt(e.target.value, 10) || '',
+                              }))
+                            }
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <Form.Label htmlFor="af-burp-key" className="af-a5-muted mb-1">
+                          API key (optional)
+                        </Form.Label>
+                        <Form.Control
+                          id="af-burp-key"
+                          size="sm"
+                          type="password"
+                          autoComplete="off"
+                          placeholder="Leave as ******** to keep the saved key"
+                          value={settings.burp_api_key || ''}
+                          onChange={(e) =>
+                            setSettings((prev) => ({ ...prev, burp_api_key: e.target.value }))
+                          }
+                        />
+                      </div>
+                      <div className="af-a9-savebar">
+                        <Button
+                          tier="primary"
+                          size="md"
+                          busy={savingPanel === 'integrations'}
+                          busyLabel="Saving…"
+                          disabled={Boolean(tabLoadError)}
+                          onClick={() =>
+                            saveUserSettingsPanel('integrations', 'Burp Suite settings saved.')
+                          }
+                        >
+                          Save Burp Suite settings
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {activeTab === 'oob-webhook' && (
+                <>
+                  <PanelHead
+                    title="OOB and webhooks"
+                    lead="Global callback receiver inherited by blind SSRF and out-of-band scans across all targets."
+                    meta={
+                      oobConfig.configured
+                        ? oobConfig.verified_at
+                          ? 'Configured and verified'
+                          : 'Configured'
+                        : 'Not configured'
+                    }
+                  />
+
+                  <SegmentedControl
+                    label="Callback provider"
+                    value={oobConfig.provider || ''}
+                    onChange={selectOobProvider}
+                    options={[
+                      { value: 'rs0n_io', label: 'rs0n.io OAST' },
+                      { value: 'webhook_site', label: 'Webhook.site' },
+                      { value: 'interactsh', label: 'Interactsh' },
+                      { value: 'burp_collaborator', label: 'Burp Collaborator' },
+                      { value: 'custom', label: 'Custom' },
+                    ]}
+                  />
+
+                  {oobFeedback && (
+                    <Callout tone={oobFeedback.tone} compact>
+                      {oobFeedback.text}
+                    </Callout>
+                  )}
+
+                  {oobConfig.provider === 'rs0n_io' && (
+                    <div className="af-a5-card">
+                      <div className="af-a5-muted">
+                        Paste an rs0n.io API key with <code>webhook:collector.get</code> and{' '}
+                        <code>webhook:captures.poll</code> scopes to configure your{' '}
+                        <code>*.rs0n.observer</code> collector.
+                      </div>
+                      <div>
+                        <Form.Label className="af-a5-muted mb-1">
+                          rs0n.io API key{' '}
+                          {oobConfig.has_api_key && (
+                            <span className="af-a5-tag is-success">
+                              Saved: {oobConfig.api_key_preview}
+                            </span>
+                          )}
+                        </Form.Label>
+                        <div className="af-a5-inline">
+                          <Form.Control
+                            size="sm"
+                            type="password"
+                            autoComplete="off"
+                            style={{ flex: '1 1 16rem' }}
+                            value={oobApiKeyInput}
+                            onChange={(e) => setOobApiKeyInput(e.target.value)}
+                            placeholder={
+                              oobConfig.has_api_key
+                                ? 'Leave blank to keep saved key, or paste a new key'
+                                : 'rsk_live_...'
+                            }
+                          />
+                          <Button
+                            tier="secondary"
+                            size="sm"
+                            busy={oobBusy}
+                            disabled={oobBusy}
+                            onClick={syncRs0nCollector}
+                          >
+                            Sync collector
+                          </Button>
+                        </div>
+                      </div>
+
+                      {oobRs0nLabels.length > 0 && (
+                        <div>
+                          <Form.Label className="af-a5-muted mb-1">Active collector subdomain</Form.Label>
+                          <Form.Select
+                            size="sm"
+                            value={oobConfig.collector_host || ''}
+                            onChange={(e) => {
+                              const picked = oobRs0nLabels.find((l) => l.host === e.target.value);
+                              if (picked) {
+                                setOobConfig((prev) => ({
+                                  ...prev,
+                                  collector_label: picked.label,
+                                  collector_host: picked.host,
+                                  listening_url: `https://${picked.host}`,
+                                }));
+                              }
+                            }}
+                          >
+                            {oobRs0nLabels.map((l) => (
+                              <option key={l.id || l.host} value={l.host}>
+                                https://{l.host}
+                              </option>
+                            ))}
+                          </Form.Select>
                         </div>
                       )}
-                    </div>
-                  </Tab.Pane>
-                  <Tab.Pane eventKey="oob-webhook">
-                    <div className="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
-                      <div>
-                        <h5 className="text-danger mb-1">Out-of-Band (OOB) &amp; Webhook Receivers</h5>
-                        <p className="text-white-50 small mb-0">
-                          Configure a global callback receiver once for blind SSRF and out-of-band scans across all targets. Per-target overrides still work on REcollapse&apos;s Webhook tab.
-                        </p>
-                      </div>
-                      <span className={`badge ${oobConfig.configured ? 'bg-success' : 'bg-secondary'}`}>
-                        {oobConfig.configured ? (oobConfig.verified_at ? 'Configured & Verified' : 'Configured') : 'Not Configured'}
-                      </span>
-                    </div>
 
-                    <div className="mb-3">
-                      <Form.Label className="text-white small fw-semibold">Callback Provider</Form.Label>
-                      <div className="d-flex flex-wrap gap-2">
-                        {[
-                          { id: 'rs0n_io', label: 'rs0n.io OAST' },
-                          { id: 'webhook_site', label: 'Webhook.site' },
-                          { id: 'interactsh', label: 'Interactsh' },
-                          { id: 'burp_collaborator', label: 'Burp Collaborator' },
-                          { id: 'custom', label: 'Custom / Self-Hosted' },
-                        ].map((p) => (
-                          <Button
-                            key={p.id}
-                            size="sm"
-                            variant={oobConfig.provider === p.id ? 'danger' : 'outline-secondary'}
-                            onClick={() => selectOobProvider(p.id)}
-                          >
-                            {p.label}
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {oobFeedback && (
-                      <div className={`alert alert-${oobFeedback.variant} py-2 small`}>{oobFeedback.text}</div>
-                    )}
-
-                    {oobConfig.provider === 'rs0n_io' && (
-                      <div className="p-3 mb-3 rounded" style={{ backgroundColor: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.12)' }}>
-                        <p className="text-white-50 small mb-3">
-                          Works with any OOB receiver above. If you already use{' '}
-                          <a href="https://rs0n.io/docs/api" target="_blank" rel="noopener noreferrer" className="text-danger">
-                            rs0n.io
-                          </a>
-                          , paste an API key with <code>webhook:collector.get</code> and <code>webhook:captures.poll</code> scopes to auto-configure your encrypted <code>*.rs0n.observer</code> collector (DNS, HTTP, and HTTPS with wildcard sub-label canaries).
-                        </p>
-                        <Form.Group className="mb-3">
-                          <Form.Label className="text-white small">
-                            rs0n.io API Key {oobConfig.has_api_key && <span className="text-success ms-2">Saved: {oobConfig.api_key_preview}</span>}
-                          </Form.Label>
-                          <div className="d-flex gap-2">
+                      {oobNeedsCreate && (
+                        <div>
+                          <Form.Label className="af-a5-muted mb-1">Provision collector subdomain</Form.Label>
+                          <div className="af-a5-inline">
                             <Form.Control
-                              type="password"
-                              value={oobApiKeyInput}
-                              onChange={(e) => setOobApiKeyInput(e.target.value)}
-                              placeholder={oobConfig.has_api_key ? 'Leave blank to keep saved key, or paste a new rsk_live_... key' : 'rsk_live_...'}
-                              className="custom-input"
-                              autoComplete="off"
+                              size="sm"
+                              style={{ flex: '1 1 14rem' }}
+                              value={oobNewLabel}
+                              onChange={(e) => setOobNewLabel(e.target.value)}
+                              placeholder="my-hunter-box"
                             />
-                            <Button variant="outline-danger" size="sm" onClick={syncRs0nCollector} disabled={oobBusy} style={{ whiteSpace: 'nowrap' }}>
-                              {oobBusy ? 'Syncing...' : 'Sync Collector'}
+                            <Button tier="primary" size="sm" disabled={oobBusy} onClick={createRs0nCollector}>
+                              Create collector
                             </Button>
                           </div>
-                        </Form.Group>
-
-                        {oobRs0nLabels.length > 0 && (
-                          <Form.Group className="mb-3">
-                            <Form.Label className="text-white small">Active Collector Subdomain</Form.Label>
-                            <Form.Select
-                              value={oobConfig.collector_host || ''}
-                              onChange={(e) => {
-                                const picked = oobRs0nLabels.find((l) => l.host === e.target.value);
-                                if (picked) {
-                                  setOobConfig((prev) => ({
-                                    ...prev,
-                                    collector_label: picked.label,
-                                    collector_host: picked.host,
-                                    listening_url: `https://${picked.host}`,
-                                  }));
-                                }
-                              }}
-                              className="custom-input"
-                            >
-                              {oobRs0nLabels.map((l) => (
-                                <option key={l.id || l.host} value={l.host}>
-                                  https://{l.host}
-                                </option>
-                              ))}
-                            </Form.Select>
-                          </Form.Group>
-                        )}
-
-                        {oobNeedsCreate && (
-                          <Form.Group className="mb-3">
-                            <Form.Label className="text-white small">Provision Collector Subdomain (server mode)</Form.Label>
-                            <div className="d-flex gap-2">
-                              <Form.Control
-                                type="text"
-                                value={oobNewLabel}
-                                onChange={(e) => setOobNewLabel(e.target.value)}
-                                placeholder="e.g. my-hunter-box (3-32 lowercase chars)"
-                                className="custom-input"
-                              />
-                              <Button variant="danger" size="sm" onClick={createRs0nCollector} disabled={oobBusy} style={{ whiteSpace: 'nowrap' }}>
-                                Create Collector
-                              </Button>
-                            </div>
-                          </Form.Group>
-                        )}
-                      </div>
-                    )}
-
-                    {oobConfig.provider === 'webhook_site' && (
-                      <Form.Group className="mb-3">
-                        <Form.Label className="text-white small">Webhook.site Token ID (quick fill)</Form.Label>
-                        <Form.Control
-                          type="text"
-                          value={oobWebhookSiteId}
-                          onChange={(e) => applyWebhookSiteToken(e.target.value)}
-                          placeholder="Paste your UUID or https://webhook.site/<uuid> URL to auto-fill both endpoints"
-                          className="custom-input"
-                        />
-                      </Form.Group>
-                    )}
-
-                    {oobConfig.provider === 'burp_collaborator' && (
-                      <div className="alert alert-secondary py-2 small">
-                        Burp Collaborator does not expose a direct HTTP polling API unless fronted by a custom polling proxy. Enter your Collaborator URL below to generate payloads, and optionally pair a Results URL if you run a polling bridge.
-                      </div>
-                    )}
-
-                    <Row>
-                      <Col md={6}>
-                        <Form.Group className="mb-3">
-                          <Form.Label className="text-white small">Listening Webhook URL</Form.Label>
-                          <Form.Control
-                            type="text"
-                            value={oobConfig.listening_url || ''}
-                            onChange={(e) => setOobConfig((prev) => ({ ...prev, listening_url: e.target.value }))}
-                            placeholder={oobConfig.provider === 'rs0n_io' ? 'https://<label>.rs0n.observer' : 'https://your-oob-receiver.example/hook'}
-                            className="custom-input"
-                          />
-                          <Form.Text className="text-white-50">
-                            Internet-reachable URL targets call out to (localhost is refused).
-                          </Form.Text>
-                        </Form.Group>
-                      </Col>
-                      <Col md={6}>
-                        <Form.Group className="mb-3">
-                          <Form.Label className="text-white small">Results Polling URL</Form.Label>
-                          <Form.Control
-                            type="text"
-                            value={oobConfig.results_url || ''}
-                            onChange={(e) => setOobConfig((prev) => ({ ...prev, results_url: e.target.value }))}
-                            placeholder={oobConfig.provider === 'rs0n_io' ? 'https://api.rs0n.io/v1/webhook/captures' : 'https://your-oob-receiver.example/requests'}
-                            className="custom-input"
-                          />
-                          <Form.Text className="text-white-50">
-                            Endpoint polled after probing to match canary tokens (JSON or plain text).
-                          </Form.Text>
-                        </Form.Group>
-                      </Col>
-                    </Row>
-
-                    {oobConfig.provider !== 'rs0n_io' && (
-                      <Row>
-                        <Col md={8}>
-                          <Form.Group className="mb-3">
-                            <Form.Label className="text-white small">
-                              Results Auth Header (optional){' '}
-                              {oobConfig.has_auth_header && <span className="text-success ms-2">Saved: {oobConfig.auth_header_preview}</span>}
-                            </Form.Label>
-                            <Form.Control
-                              type="password"
-                              value={oobAuthHeaderInput}
-                              onChange={(e) => setOobAuthHeaderInput(e.target.value)}
-                              placeholder={oobConfig.has_auth_header ? 'Leave blank to keep saved header, or enter new Header: value' : 'Api-Key: abc123 or Authorization: Bearer ...'}
-                              className="custom-input"
-                              autoComplete="off"
-                            />
-                          </Form.Group>
-                        </Col>
-                        <Col md={4}>
-                          <Form.Group className="mb-3">
-                            <Form.Label className="text-white small">Cursor Param (optional)</Form.Label>
-                            <Form.Control
-                              type="text"
-                              value={oobConfig.poll_after_param || ''}
-                              onChange={(e) => setOobConfig((prev) => ({ ...prev, poll_after_param: e.target.value }))}
-                              placeholder="e.g. after"
-                              className="custom-input"
-                            />
-                          </Form.Group>
-                        </Col>
-                      </Row>
-                    )}
-
-                    <Form.Group className="mb-3">
-                      <Form.Check
-                        type="switch"
-                        id="oob-wildcard-dns-switch"
-                        label="Enable wildcard DNS sub-label canaries (http://<canary>.<host>/ for DNS-only blind SSRF)"
-                        checked={Boolean(oobConfig.wildcard_dns)}
-                        onChange={(e) => setOobConfig((prev) => ({ ...prev, wildcard_dns: e.target.checked }))}
-                        className="text-white-50 small"
-                      />
-                    </Form.Group>
-
-                    <div className="d-flex flex-wrap gap-2">
-                      <Button variant="danger" size="sm" onClick={() => saveOobWebhook()} disabled={oobBusy}>
-                        {oobBusy ? 'Working...' : 'Save OOB Settings'}
-                      </Button>
-                      <Button variant="outline-light" size="sm" onClick={testOobWebhook} disabled={oobBusy || (!oobConfig.results_url && oobConfig.provider !== 'rs0n_io')}>
-                        Test Round-Trip Capture
-                      </Button>
-                      {(oobConfig.has_api_key || oobConfig.has_auth_header) && (
-                        <Button variant="outline-secondary" size="sm" onClick={() => saveOobWebhook({ clearSecret: true })} disabled={oobBusy}>
-                          Clear Saved Secret
-                        </Button>
+                        </div>
                       )}
                     </div>
-                  </Tab.Pane>
-                  <Tab.Pane eventKey="mcp-server">
-                    <h5 className="text-danger mb-3">MCP Server Configuration</h5>
-                    <p className="text-white-50 small mb-4">
-                      Configure the Model Context Protocol (MCP) server that allows Claude Code to query your scan data directly.
-                    </p>
+                  )}
 
-                    <Accordion className="mb-4">
-                      <Accordion.Item eventKey="0">
-                        <Accordion.Header>About MCP Server Integration</Accordion.Header>
-                        <Accordion.Body>
-                          <p className="text-white-50 small">
-                            The MCP server exposes your Ars0n Framework scan data to Claude Code via the Model Context Protocol.
-                            Once connected, you can ask Claude Code natural language questions about your reconnaissance data:
-                          </p>
-                          <ul className="text-white-50 small">
-                            <li><strong>"What subdomains did we find for *.example.com?"</strong></li>
-                            <li><strong>"Show me all high-severity Nuclei findings"</strong></li>
-                            <li><strong>"Which targets have interesting technologies like Jenkins or Swagger?"</strong></li>
-                            <li><strong>"List all URLs with SSL issues"</strong></li>
-                          </ul>
-                          <p className="text-white-50 small mt-3">
-                            <strong>Setup:</strong> Mint a scoped MCP token in Account Security (shield icon in the header) and register the Streamable HTTP endpoint (or use OAuth 2.1 discovery on HTTPS deployments):
-                          </p>
-                          <pre className="text-white-50 small" style={{ backgroundColor: 'var(--af-bg-canvas)', padding: '10px', borderRadius: '4px', overflowX: 'auto' }}>
-{`claude mcp add --transport http ars0n http://127.0.0.1:${mcpConfig.port || 3001}/mcp --header "Authorization: Bearer <your_ars0n_mcp_token>"`}
-                          </pre>
-                          <p className="text-white-50 small mt-2">
-                            Then restart your MCP client and verify with <code>claude mcp list</code> or <code>/mcp</code> inside a session.
-                          </p>
-                          <p className="text-white-50 small mt-2">
-                            <strong>Access Scopes:</strong> Capabilities are strictly governed by the token scope you mint: <code>mcp:read</code> (query scan data only), <code>mcp:hunt</code> (run scans, manage targets/workflows), and <code>mcp:secrets</code> (admin-only configuration access).
-                          </p>
-                        </Accordion.Body>
-                      </Accordion.Item>
-                    </Accordion>
+                  {oobConfig.provider === 'webhook_site' && (
+                    <div>
+                      <Form.Label className="af-a5-muted mb-1">Webhook.site token ID</Form.Label>
+                      <Form.Control
+                        size="sm"
+                        value={oobWebhookSiteId}
+                        onChange={(e) => applyWebhookSiteToken(e.target.value)}
+                        placeholder="Paste your UUID or https://webhook.site/<uuid>"
+                      />
+                    </div>
+                  )}
 
-                    <div className="mb-4">
-                      <div className="d-flex align-items-center mb-3">
-                        <h6 className="text-white mb-0 me-3">Server Status</h6>
-                        <Button
-                          variant="outline-danger"
+                  {oobConfig.provider === 'burp_collaborator' && (
+                    <Callout tone="info" compact>
+                      Burp Collaborator does not expose a direct HTTP polling API unless fronted by a polling proxy. Enter your Collaborator URL below to generate payloads.
+                    </Callout>
+                  )}
+
+                  <div className="af-a5-form-grid">
+                    <div>
+                      <Form.Label className="af-a5-muted mb-1">Listening webhook URL</Form.Label>
+                      <Form.Control
+                        size="sm"
+                        value={oobConfig.listening_url || ''}
+                        onChange={(e) =>
+                          setOobConfig((prev) => ({ ...prev, listening_url: e.target.value }))
+                        }
+                        placeholder="https://your-oob-receiver.example/hook"
+                      />
+                    </div>
+                    <div>
+                      <Form.Label className="af-a5-muted mb-1">Results polling URL</Form.Label>
+                      <Form.Control
+                        size="sm"
+                        value={oobConfig.results_url || ''}
+                        onChange={(e) =>
+                          setOobConfig((prev) => ({ ...prev, results_url: e.target.value }))
+                        }
+                        placeholder="https://your-oob-receiver.example/requests"
+                      />
+                    </div>
+                  </div>
+
+                  {oobConfig.provider !== 'rs0n_io' && (
+                    <div className="af-a5-form-grid">
+                      <div>
+                        <Form.Label className="af-a5-muted mb-1">
+                          Results auth header (optional){' '}
+                          {oobConfig.has_auth_header && (
+                            <span className="af-a5-tag is-success">
+                              Saved: {oobConfig.auth_header_preview}
+                            </span>
+                          )}
+                        </Form.Label>
+                        <Form.Control
                           size="sm"
-                          onClick={checkMcpStatus}
-                          disabled={mcpStatusLoading}
-                        >
-                          {mcpStatusLoading ? 'Checking...' : 'Check Status'}
-                        </Button>
-                        {mcpStatus && (
-                          <span className={`ms-3 small ${mcpStatus.online ? 'text-success' : 'text-warning'}`}>
-                            {mcpStatus.online ? `Online (${mcpStatus.tools} tools available)` : 'Offline - make sure the container is running'}
-                          </span>
-                        )}
+                          type="password"
+                          autoComplete="off"
+                          value={oobAuthHeaderInput}
+                          onChange={(e) => setOobAuthHeaderInput(e.target.value)}
+                          placeholder="Authorization: Bearer ..."
+                        />
+                      </div>
+                      <div>
+                        <Form.Label className="af-a5-muted mb-1">Cursor param (optional)</Form.Label>
+                        <Form.Control
+                          size="sm"
+                          value={oobConfig.poll_after_param || ''}
+                          onChange={(e) =>
+                            setOobConfig((prev) => ({ ...prev, poll_after_param: e.target.value }))
+                          }
+                          placeholder="after"
+                        />
                       </div>
                     </div>
+                  )}
 
-                    <Row>
-                      <Col md={6}>
-                        <Form.Group className="mb-3">
-                          <Form.Label className="text-white">Server Enabled</Form.Label>
-                          <Form.Check
-                            type="switch"
-                            checked={mcpConfig.enabled}
-                            onChange={(e) => handleMcpChange('enabled', e.target.checked)}
-                            label={mcpConfig.enabled ? 'Enabled' : 'Disabled'}
-                            className="text-white-50"
-                          />
-                          <Form.Text className="text-white-50">
-                            Enable or disable the MCP server
-                          </Form.Text>
-                        </Form.Group>
+                  <Form.Check
+                    type="switch"
+                    id="oob-wildcard-dns-switch"
+                    className="af-a5-muted"
+                    label="Enable wildcard DNS sub-label canaries"
+                    checked={Boolean(oobConfig.wildcard_dns)}
+                    onChange={(e) =>
+                      setOobConfig((prev) => ({ ...prev, wildcard_dns: e.target.checked }))
+                    }
+                  />
 
-                        <Form.Group className="mb-3">
-                          <Form.Label className="text-white">Port</Form.Label>
-                          <Form.Control
-                            type="number"
-                            value={mcpConfig.port || 3001}
-                            onChange={(e) => handleMcpChange('port', parseInt(e.target.value) || 3001)}
-                            className="custom-input"
-                            min="1024"
-                            max="65535"
-                          />
-                          <Form.Text className="text-white-50">
-                            Port the MCP server listens on (default: 3001)
-                          </Form.Text>
-                        </Form.Group>
-                      </Col>
-
-                      <Col md={6}>
-                        <Form.Group className="mb-3">
-                          <Form.Label className="text-white">Max Results Per Query</Form.Label>
-                          <Form.Control
-                            type="number"
-                            value={mcpConfig.max_results || 50}
-                            onChange={(e) => handleMcpChange('max_results', parseInt(e.target.value) || 50)}
-                            className="custom-input"
-                            min="10"
-                            max="500"
-                          />
-                          <Form.Text className="text-white-50">
-                            Maximum number of results returned per tool call (default: 50). Lower values preserve Claude's context window.
-                          </Form.Text>
-                        </Form.Group>
-
-                        <Form.Group className="mb-3">
-                          <Form.Label className="text-white">Result Truncation Length</Form.Label>
-                          <Form.Control
-                            type="number"
-                            value={mcpConfig.result_truncation_length || 3000}
-                            onChange={(e) => handleMcpChange('result_truncation_length', parseInt(e.target.value) || 3000)}
-                            className="custom-input"
-                            min="500"
-                            max="10000"
-                            step="500"
-                          />
-                          <Form.Text className="text-white-50">
-                            Max character length for raw scan result text (default: 3000). Prevents large outputs from overwhelming the context window.
-                          </Form.Text>
-                        </Form.Group>
-                      </Col>
-                    </Row>
-
-                    <div className="mt-3">
+                  <div className="af-a9-savebar">
+                    <Button
+                      tier="primary"
+                      size="md"
+                      busy={oobBusy}
+                      busyLabel="Saving…"
+                      disabled={Boolean(tabLoadError)}
+                      onClick={() => saveOobWebhook()}
+                    >
+                      Save OOB settings
+                    </Button>
+                    <Button
+                      tier="secondary"
+                      size="md"
+                      disabled={oobBusy || (!oobConfig.results_url && oobConfig.provider !== 'rs0n_io')}
+                      onClick={testOobWebhook}
+                    >
+                      Test round-trip capture
+                    </Button>
+                    {(oobConfig.has_api_key || oobConfig.has_auth_header) && (
                       <Button
-                        variant="outline-danger"
-                        size="sm"
-                        onClick={saveMcpConfig}
+                        tier="secondary"
+                        size="md"
+                        disabled={oobBusy || Boolean(tabLoadError)}
+                        onClick={() => saveOobWebhook({ clearSecret: true })}
                       >
-                        Save MCP Settings
+                        Clear saved secret
                       </Button>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {activeTab === 'mcp-server' && (
+                <>
+                  <PanelHead
+                    title="MCP server"
+                    lead="Expose framework scan data and tools to MCP clients."
+                    actions={
+                      <Button
+                        tier="secondary"
+                        size="sm"
+                        busy={mcpStatusLoading}
+                        onClick={checkMcpStatus}
+                      >
+                        Check status
+                      </Button>
+                    }
+                  />
+
+                  {panelFeedback['mcp-server'] && (
+                    <Callout tone={panelFeedback['mcp-server'].tone} compact>
+                      {panelFeedback['mcp-server'].text}
+                    </Callout>
+                  )}
+
+                  {mcpStatus && (
+                    <Callout tone={mcpStatus.online ? 'success' : 'warning'} compact>
+                      {mcpStatus.online
+                        ? `Online (${mcpStatus.tools} tools available)`
+                        : 'Offline - verify the MCP container is running.'}
+                    </Callout>
+                  )}
+
+                  <pre className="af-a5-well">
+                    {`claude mcp add --transport http ars0n http://127.0.0.1:${mcpConfig.port || 3001}/mcp --header "Authorization: Bearer <your_ars0n_mcp_token>"`}
+                  </pre>
+
+                  <Form.Check
+                    type="switch"
+                    id="af-mcp-enabled"
+                    className="af-a5-muted"
+                    label={mcpConfig.enabled ? 'MCP server enabled' : 'MCP server disabled'}
+                    checked={Boolean(mcpConfig.enabled)}
+                    onChange={(e) => setMcpConfig((prev) => ({ ...prev, enabled: e.target.checked }))}
+                  />
+
+                  <div className="af-a5-form-grid">
+                    <div>
+                      <Form.Label htmlFor="af-mcp-port" className="af-a5-muted mb-1">Port</Form.Label>
+                      <Form.Control
+                        id="af-mcp-port"
+                        size="sm"
+                        type="number"
+                        min={1024}
+                        max={65535}
+                        value={mcpConfig.port || 3001}
+                        onChange={(e) =>
+                          setMcpConfig((prev) => ({ ...prev, port: parseInt(e.target.value, 10) || 3001 }))
+                        }
+                      />
                     </div>
-                  </Tab.Pane>
-                </Tab.Content>
-              </Col>
-            </Row>
-          </Tab.Container>
+                    <div>
+                      <Form.Label htmlFor="af-mcp-max" className="af-a5-muted mb-1">
+                        Max results per query
+                      </Form.Label>
+                      <Form.Control
+                        id="af-mcp-max"
+                        size="sm"
+                        type="number"
+                        min={10}
+                        max={500}
+                        value={mcpConfig.max_results || 50}
+                        onChange={(e) =>
+                          setMcpConfig((prev) => ({
+                            ...prev,
+                            max_results: parseInt(e.target.value, 10) || 50,
+                          }))
+                        }
+                      />
+                    </div>
+                    <div>
+                      <Form.Label htmlFor="af-mcp-trunc" className="af-a5-muted mb-1">
+                        Result truncation length
+                      </Form.Label>
+                      <Form.Control
+                        id="af-mcp-trunc"
+                        size="sm"
+                        type="number"
+                        min={500}
+                        max={10000}
+                        step={500}
+                        value={mcpConfig.result_truncation_length || 3000}
+                        onChange={(e) =>
+                          setMcpConfig((prev) => ({
+                            ...prev,
+                            result_truncation_length: parseInt(e.target.value, 10) || 3000,
+                          }))
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="af-a9-savebar">
+                    <Button
+                      tier="primary"
+                      size="md"
+                      busy={savingPanel === 'mcp-server'}
+                      busyLabel="Saving…"
+                      disabled={Boolean(tabLoadError)}
+                      onClick={saveMcpConfig}
+                    >
+                      Save MCP settings
+                    </Button>
+                  </div>
+                </>
+              )}
+
+              {activeTab === 'data' && isAdmin && (
+                <>
+                  <PanelHead
+                    title="Data"
+                    lead="Move this install's data in and out. Admins only."
+                  />
+
+                  <div className="af-a9-data-row">
+                    <div>
+                      <strong>Import database</strong>
+                      <div className="af-a5-hint">
+                        Restore scope targets and scan records from an exported .rs0n archive.
+                      </div>
+                    </div>
+                    <Button tier="secondary" size="md" onClick={onOpenImport}>
+                      Import database
+                    </Button>
+                  </div>
+
+                  <div className="af-a9-data-row">
+                    <div>
+                      <strong>Export data</strong>
+                      <div className="af-a5-hint">
+                        Download selected targets as a CSV bundle or a portable .rs0n archive.
+                      </div>
+                    </div>
+                    <Button tier="secondary" size="md" onClick={onOpenExport}>
+                      Export data
+                    </Button>
+                  </div>
+                </>
+              )}
+            </section>
+          </div>
         )}
-      </Modal.Body>
-      <Modal.Footer>
-        <Button variant="secondary" onClick={handleClose}>
-          Cancel
-        </Button>
-        <Button 
-          variant="danger" 
-          onClick={handleSave} 
-          disabled={loading || saving}
-        >
-          {loading ? 'Saving...' : saving ? 'Saving...' : 'Save Settings'}
-        </Button>
-      </Modal.Footer>
-    </Modal>
+      </AppModal>
+
+      <AddApiKeyModal
+        show={addKeyModalState.open}
+        onHide={() => setAddKeyModalState({ open: false, provider: null })}
+        initialProvider={addKeyModalState.provider}
+        existingKeys={apiKeys}
+        onSaved={async (provider, name) => {
+          await fetchAllKeys();
+          onApiKeyDeleted?.();
+          setFeedbackFor('api-keys', 'success', `Added ${provider.name} key "${name}".`);
+        }}
+      />
+    </>
   );
 }
-
-export default SettingsModal;

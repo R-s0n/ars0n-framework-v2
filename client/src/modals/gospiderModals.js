@@ -1,18 +1,23 @@
-import { useMemo } from 'react';
-import { AppModal, DataTable } from '../components/ui';
-import { formatCount } from '../utils/formatters';
+import React, { useMemo, useState } from 'react';
+import { AppModal, DataTable, StatusPill, standardRowActions } from '../components/ui';
+import { formatTimestamp } from '../utils/formatters';
 
 export const GoSpiderResultsModal = ({
   showGoSpiderResultsModal,
   handleCloseGoSpiderResultsModal,
   gospiderResults,
 }) => {
+  const [footerMeta, setFooterMeta] = useState('');
+
   const rows = useMemo(() => {
     if (!gospiderResults || (!gospiderResults.result && !gospiderResults.stdout)) return [];
     try {
       let list = [];
       if (gospiderResults.result) {
-        list = gospiderResults.result.split('\n').map((line) => line.trim()).filter(Boolean);
+        list = gospiderResults.result
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean);
       } else if (gospiderResults.stdout) {
         const subdomains = new Set();
         gospiderResults.stdout.split('\n').forEach((line) => {
@@ -26,39 +31,51 @@ export const GoSpiderResultsModal = ({
         });
         list = Array.from(subdomains);
       }
-      return list.map((subdomain, idx) => ({ id: idx + 1, subdomain }));
+      return list.map((subdomain, idx) => ({ id: `${subdomain}-${idx}`, subdomain }));
     } catch (error) {
       console.error('Error parsing GoSpider results:', error);
       return [];
     }
   }, [gospiderResults]);
 
-  const columns = useMemo(() => [
-    { key: 'id', label: '#', sortable: true, width: '68px', cellClassName: 'af-mono text-secondary' },
-    { key: 'subdomain', label: 'Subdomain', sortable: true, cellClassName: 'af-mono' },
-  ], []);
+  const columns = useMemo(
+    () => [{ key: 'subdomain', label: 'Subdomain', type: 'host' }],
+    []
+  );
+
+  const leadParts = ['JavaScript discovery'];
+  if (gospiderResults?.created_at) {
+    leadParts.push(`completed ${formatTimestamp(gospiderResults.created_at)}`);
+  }
 
   return (
     <AppModal
       show={showGoSpiderResultsModal}
       onHide={handleCloseGoSpiderResultsModal}
-      title="GoSpider Results"
-      badge={<span className="af-tag af-num">{formatCount(rows.length)}</span>}
-      size="xl"
+      title="GoSpider results"
+      lead={leadParts.join(' \u00b7 ')}
+      badge={gospiderResults ? <StatusPill status={gospiderResults.status} /> : null}
+      size="lg"
+      surface="sheet"
       showDefaultClose
+      footerMeta={footerMeta}
     >
       <DataTable
+        tableId="gospider-results"
+        noun={{ one: 'subdomain', many: 'subdomains' }}
         columns={columns}
         rows={rows}
-        searchable
-        searchPlaceholder="Filter subdomains... (use -term to exclude)"
-        copyable
+        rowKey={(r) => r.id}
+        filter={{ preset: 'simple', placeholder: 'Filter subdomains... (-term to exclude)' }}
+        rowActions={standardRowActions({ copy: (r) => r.subdomain })}
         copyAccessor={(r) => r.subdomain}
-        exportable
-        exportFilename="gospider-subdomains.csv"
+        exportFilename="gospider-subdomains"
         initialSort={{ key: 'subdomain', dir: 'asc' }}
-        emptyTitle="No subdomains found"
-        emptyDescription="Run a GoSpider crawl to discover subdomains from links and pages."
+        onFooterMetaChange={setFooterMeta}
+        empty={{
+          title: 'No subdomains yet',
+          description: 'Run a GoSpider crawl to discover subdomains from links and pages.',
+        }}
       />
     </AppModal>
   );

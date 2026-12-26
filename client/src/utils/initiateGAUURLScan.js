@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 import { notifyScanError } from './apiClient';
 import { monitorActiveScan } from './monitorGAUURLScanStatus.js';
 
@@ -16,7 +17,7 @@ export const initiateGAUURLScan = async (
   setIsGAUURLScanning(true);
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/gau-url/run`, 
       {
         method: 'POST',
@@ -47,6 +48,7 @@ export const initiateGAUURLScan = async (
     notifyScanError('GAUURL scan', error);
     console.error('[GAU-URL] Error initiating GAU URL scan:', error);
     setIsGAUURLScanning(false);
+    return false;
   }
 };
 

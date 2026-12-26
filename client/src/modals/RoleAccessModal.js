@@ -1,6 +1,14 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Modal, Row, Col, Button, Form, Spinner, Badge, Alert } from 'react-bootstrap';
-import { confirmDialog } from '../components/ui';
+import { Form } from 'react-bootstrap';
+import {
+  AppModal,
+  Button,
+  Callout,
+  DataTable,
+  EmptyState,
+  InlineConfirm,
+  LoadingState,
+} from '../components/ui';
 
 // Role based access control, modelled as a grid: roles down one axis, actions across the other,
 // one verdict per cell.
@@ -21,25 +29,25 @@ const VALUE_META = {
   can_do: {
     label: 'Can Do',
     short: 'CAN',
-    bg: '#146c43',
-    color: '#ffffff',
+    bg: 'var(--rbac-can-bg)',
+    color: 'var(--red-fg)',
     border: 'transparent',
     weight: 500,
   },
   cannot_do: {
     label: 'Can Not Do',
     short: 'CANNOT',
-    bg: '#343a40',
-    color: '#adb5bd',
-    border: '#495057',
+    bg: 'var(--surface-raised)',
+    color: 'var(--text-secondary)',
+    border: 'var(--border-subtle)',
     weight: 400,
   },
   forbidden_to_do: {
     label: 'Forbidden To Do',
     short: 'FORBIDDEN',
-    bg: '#dc3545',
-    color: '#ffffff',
-    border: '#ff8a8a',
+    bg: 'var(--red)',
+    color: 'var(--red-fg)',
+    border: 'var(--rbac-forbidden-border)',
     weight: 700,
   },
 };
@@ -51,8 +59,8 @@ const UNSET_META = {
   label: 'Not recorded',
   short: '-',
   bg: 'transparent',
-  color: '#6c757d',
-  border: '#343a40',
+  color: 'var(--text-tertiary)',
+  border: 'var(--surface-raised)',
   weight: 400,
 };
 
@@ -265,15 +273,15 @@ const RoleAccessModal = ({ show, handleClose, scopeTargetId }) => {
     }
   };
 
-  const deleteItem = async (kind, item) => {
-    const noun = kind === 'role' ? 'role' : 'action';
-    if (!(await confirmDialog({ title: `Delete ${noun}`, message: `Delete the ${noun} "${item.name}"? Every cell in its ${kind === 'role' ? 'row' : 'column'} goes with it.`, confirmLabel: 'Delete' }))) return;
+  const [pendingDeleteItem, setPendingDeleteItem] = useState(null);
+
+  const confirmDeleteItem = async () => {
+    if (!pendingDeleteItem) return;
+    const { kind, item } = pendingDeleteItem;
     setBusy(true);
     try {
       const res = await fetch(`/api/authz/rbac/${kind}/${item.id}`, { method: 'DELETE' });
       if (!res.ok) throw new Error((await res.text()) || `Delete failed (${res.status})`);
-      // Any queued edit that pointed at the deleted row or column would be sent against an id the
-      // server no longer has, so drop those before the next save.
       setPending((prev) => {
         const copy = {};
         Object.entries(prev).forEach(([k, v]) => {
@@ -283,6 +291,7 @@ const RoleAccessModal = ({ show, handleClose, scopeTargetId }) => {
         return copy;
       });
       setSelected(null);
+      setPendingDeleteItem(null);
       await fetchAll();
     } catch (e) {
       setError(e.message);
@@ -339,23 +348,6 @@ const RoleAccessModal = ({ show, handleClose, scopeTargetId }) => {
     return { role, action, ...cellState(role.id, action.id) };
   }, [selected, roles, actions, cellState]);
 
-  // The role column is sticky, which means it scrolls over the cells to its right. Sticky cells
-  // need an opaque background or the content underneath shows through, and table-bordered borders
-  // are painted by the cell that scrolls away, so the right hand edge is drawn with an inset shadow
-  // instead of a border.
-  const stickyCol = {
-    position: 'sticky',
-    left: 0,
-    zIndex: 2,
-    backgroundColor: '#212529',
-    boxShadow: 'inset -1px 0 0 #495057',
-    minWidth: '190px',
-    maxWidth: '190px',
-  };
-
-  const stickyHead = { position: 'sticky', top: 0, zIndex: 3, backgroundColor: '#212529' };
-  const stickyCorner = { ...stickyCol, ...stickyHead, zIndex: 4 };
-
   const renderNameCell = (kind, item, index, list) => {
     const isEditing = editing && editing.kind === kind && editing.id === item.id;
     if (isEditing) {
@@ -367,302 +359,367 @@ const RoleAccessModal = ({ show, handleClose, scopeTargetId }) => {
           onChange={(e) => setEditing({ ...editing, value: e.target.value })}
           onBlur={renameItem}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') { e.preventDefault(); renameItem(); }
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              renameItem();
+            }
             if (e.key === 'Escape') setEditing(null);
           }}
         />
       );
     }
     return (
-      <div className="d-flex align-items-center justify-content-between gap-1">
-        {/* minWidth 0 is what makes text-truncate work here: a flex item refuses to shrink below
-            its content width without it, so a long action name would push the arrows off the cell
-            instead of ellipsing. */}
+      <div className="af-a5-split-head" style={{ gap: 'var(--space-1)' }}>
         <span
           role="button"
-          className="text-white text-truncate"
-          style={{ minWidth: 0 }}
+          tabIndex={0}
+          style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
           title={item.description ? `${item.name}: ${item.description}` : `${item.name} (click to rename)`}
           onClick={() => setEditing({ kind, id: item.id, value: item.name })}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setEditing({ kind, id: item.id, value: item.name });
+            }
+          }}
         >
           {item.name}
         </span>
-        <span className="d-flex align-items-center flex-shrink-0" style={{ fontSize: '0.7rem' }}>
-          <i
-            role="button"
-            className={`bi ${kind === 'role' ? 'bi-arrow-up' : 'bi-arrow-left'} text-white-50 px-1`}
-            title="Move earlier"
+        <span className="af-a5-inline" style={{ flexShrink: 0, gap: '2px' }}>
+          <button
+            type="button"
+            className="af-ui-btn af-ui-btn--ghost af-ui-btn--sm"
+            aria-label={`Move ${item.name} earlier`}
+            disabled={index === 0 || busy}
             onClick={() => moveItem(kind, index, -1)}
-            style={{ opacity: index === 0 ? 0.25 : 1 }}
-          />
-          <i
-            role="button"
-            className={`bi ${kind === 'role' ? 'bi-arrow-down' : 'bi-arrow-right'} text-white-50 px-1`}
-            title="Move later"
+          >
+            <i className={`bi ${kind === 'role' ? 'bi-arrow-up' : 'bi-arrow-left'}`} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="af-ui-btn af-ui-btn--ghost af-ui-btn--sm"
+            aria-label={`Move ${item.name} later`}
+            disabled={index === list.length - 1 || busy}
             onClick={() => moveItem(kind, index, 1)}
-            style={{ opacity: index === list.length - 1 ? 0.25 : 1 }}
-          />
-          <i
-            role="button"
-            className="bi bi-trash text-danger px-1"
-            title={`Delete ${kind}`}
-            onClick={() => deleteItem(kind, item)}
-          />
+          >
+            <i className={`bi ${kind === 'role' ? 'bi-arrow-down' : 'bi-arrow-right'}`} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="af-ui-btn af-ui-btn--ghost af-ui-btn--sm"
+            aria-label={`Delete ${kind} ${item.name}`}
+            disabled={busy}
+            onClick={() => setPendingDeleteItem({ kind, item })}
+          >
+            <i className="bi bi-trash" aria-hidden="true" />
+          </button>
         </span>
       </div>
     );
   };
 
-  const renderCell = (role, action) => {
+  const renderCellControl = (role, action) => {
     const state = cellState(role.id, action.id);
-    // A cell the server has never had written to it renders as not-recorded even though it carries
-    // a cannot_do value, because "nobody has decided" and "decided this role may not" are different
-    // things to an operator working out what still needs modelling.
-    const meta = (state.value && state.recorded !== false) ? VALUE_META[state.value] : UNSET_META;
+    const meta = state.value && state.recorded !== false ? VALUE_META[state.value] : UNSET_META;
     const isSelected = selected && selected.roleId === role.id && selected.actionId === action.id;
     return (
-      <td
-        key={action.id}
-        className="p-1 align-middle text-center"
-        style={{ minWidth: '124px', backgroundColor: '#212529' }}
+      <button
+        type="button"
+        onClick={(e) => cycleCell(role.id, action.id, e.shiftKey)}
+        title={`${role.name} / ${action.name}: ${meta.label}. Click to cycle, shift-click to go back.`}
+        style={{
+          width: '100%',
+          minWidth: '7rem',
+          backgroundColor: meta.bg,
+          color: meta.color,
+          fontWeight: meta.weight,
+          border: `1px solid ${meta.border}`,
+          outline: isSelected ? '2px solid var(--info-icon)' : 'none',
+          borderRadius: 'var(--radius-sm)',
+          padding: '4px 6px',
+          fontSize: 'var(--font-size-12)',
+          letterSpacing: state.value === 'forbidden_to_do' ? '0.04em' : 'normal',
+          position: 'relative',
+          cursor: 'pointer',
+        }}
       >
-        <div
-          role="button"
-          onClick={(e) => cycleCell(role.id, action.id, e.shiftKey)}
-          title={`${role.name} / ${action.name}: ${meta.label}. Click to cycle, shift click to go back.`}
-          style={{
-            backgroundColor: meta.bg,
-            color: meta.color,
-            fontWeight: meta.weight,
-            border: `1px solid ${meta.border}`,
-            outline: isSelected ? '2px solid #0dcaf0' : 'none',
-            borderRadius: '4px',
-            padding: '4px 2px',
-            fontSize: '0.68rem',
-            letterSpacing: state.value === 'forbidden_to_do' ? '0.06em' : 'normal',
-            position: 'relative',
-            userSelect: 'none',
-          }}
-        >
-          {state.value === 'forbidden_to_do' && <i className="bi bi-shield-exclamation me-1" />}
-          {meta.short}
-          {/* An unsaved cell has to be findable in a grid that may be far wider than the screen,
-              so the pending marker lives on the cell itself and not only in the counter. */}
-          {state.dirty && (
-            <span
-              title="Unsaved"
-              style={{
-                position: 'absolute',
-                top: '1px',
-                right: '3px',
-                width: '5px',
-                height: '5px',
-                borderRadius: '50%',
-                backgroundColor: '#ffc107',
-              }}
-            />
-          )}
-          {state.notes && <i className="bi bi-sticky-fill ms-1" style={{ fontSize: '0.6rem', opacity: 0.8 }} />}
-        </div>
-      </td>
+        {state.value === 'forbidden_to_do' && <i className="bi bi-shield-exclamation me-1" aria-hidden="true" />}
+        {meta.short}
+        {state.dirty && (
+          <span
+            title="Unsaved"
+            aria-label="Unsaved"
+            style={{
+              position: 'absolute',
+              top: '2px',
+              right: '3px',
+              width: '6px',
+              height: '6px',
+              borderRadius: '50%',
+              backgroundColor: 'var(--warning-icon)',
+            }}
+          />
+        )}
+        {state.notes && <i className="bi bi-sticky-fill ms-1" aria-hidden="true" />}
+      </button>
     );
   };
 
+  const matrixColumns = useMemo(() => {
+    const cols = [
+      {
+        key: 'role',
+        label: 'Role / Action',
+        sticky: 'start',
+        sortable: false,
+        render: (role) => {
+          const idx = roles.findIndex((r) => r.id === role.id);
+          return renderNameCell('role', role, idx, roles);
+        },
+      },
+      ...actions.map((action, idx) => ({
+        key: `action_${action.id}`,
+        label: action.name,
+        headerRender: () => renderNameCell('action', action, idx, actions),
+        sortable: false,
+        render: (role) => renderCellControl(role, action),
+      })),
+    ];
+    return cols;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roles, actions, editing, busy, selected, cellState]);
+
+  const leadParts = [
+    `${roles.length} ${roles.length === 1 ? 'role' : 'roles'}`,
+    `${actions.length} ${actions.length === 1 ? 'action' : 'actions'}`,
+    `${forbiddenCount} forbidden`,
+  ];
+  if (pendingCount > 0) {
+    leadParts.push(`${pendingCount} unsaved ${pendingCount === 1 ? 'cell' : 'cells'}`);
+  }
+
   return (
-    <Modal data-bs-theme="dark" show={show} onHide={handleClose} size="xl" dialogClassName="modal-90w">
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">Role Based Access Control</Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="text-white" style={{ minHeight: '72vh' }}>
-        {!scopeTargetId ? (
-          <div className="text-center text-white-50 py-5">Select a scope target first.</div>
-        ) : (
+    <AppModal
+      show={show}
+      onHide={handleClose}
+      size="full"
+      surface="workspace"
+      bodyFlush
+      title="Role-based access control"
+      lead={leadParts.join(' \u00b7 ')}
+      dirty={pendingCount > 0}
+      dirtySubject="Role-based access control"
+      onSave={async () => {
+        await saveMatrix();
+        return true;
+      }}
+      onDiscard={() => setPending({})}
+      headerActions={
+        scopeTargetId ? (
           <>
-            {error && <Alert variant="danger" dismissible onClose={() => setError('')}>{error}</Alert>}
-            {notice && <Alert variant="info" dismissible onClose={() => setNotice('')} className="py-2 small">{notice}</Alert>}
+            <Button
+              tier="primary"
+              size="sm"
+              busy={busy}
+              disabled={busy || pendingCount === 0}
+              onClick={saveMatrix}
+            >
+              {pendingCount === 0
+                ? 'Save changes'
+                : `Save ${pendingCount} ${pendingCount === 1 ? 'change' : 'changes'}`}
+            </Button>
+            <Button
+              tier="secondary"
+              size="sm"
+              disabled={busy || pendingCount === 0}
+              onClick={() => setPending({})}
+            >
+              Discard
+            </Button>
+            <Button
+              tier="ghost"
+              size="sm"
+              icon="bi-arrow-clockwise"
+              disabled={loading || busy}
+              onClick={fetchAll}
+              aria-label="Reload matrix"
+            />
+          </>
+        ) : null
+      }
+    >
+      {!scopeTargetId ? (
+        <div className="af-a6-scroll">
+          <EmptyState icon="bi-grid-3x3" title="No scope target selected" body="Select a URL scope target first." />
+        </div>
+      ) : (
+        <div className="af-a6-body">
+          <div className="af-a6-bar">
+            <div className="af-a5-inline">
+              <Form.Control
+                size="sm"
+                aria-label="Add role"
+                placeholder="Add role (e.g. viewer, editor, billing admin)"
+                value={newRole}
+                onChange={(e) => setNewRole(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addItem('role', newRole);
+                  }
+                }}
+                style={{ width: '17rem' }}
+              />
+              <Button
+                tier="secondary"
+                size="sm"
+                icon="bi-plus-lg"
+                disabled={busy || !newRole.trim()}
+                onClick={() => addItem('role', newRole)}
+              >
+                Add role
+              </Button>
+              <Form.Control
+                size="sm"
+                aria-label="Add action"
+                placeholder="Add action (e.g. delete invoice)"
+                value={newAction}
+                onChange={(e) => setNewAction(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addItem('action', newAction);
+                  }
+                }}
+                style={{ width: '17rem' }}
+              />
+              <Button
+                tier="secondary"
+                size="sm"
+                icon="bi-plus-lg"
+                disabled={busy || !newAction.trim()}
+                onClick={() => addItem('action', newAction)}
+              >
+                Add action
+              </Button>
+            </div>
+          </div>
 
-            <Row className="g-2 align-items-end mb-3">
-              <Col md={3}>
-                <Form.Label className="text-white small mb-1">Add role</Form.Label>
-                <Form.Control
-                  size="sm"
-                  placeholder="e.g. viewer, editor, billing admin"
-                  value={newRole}
-                  onChange={(e) => setNewRole(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addItem('role', newRole); } }}
-                />
-              </Col>
-              <Col md="auto">
-                <Button size="sm" variant="outline-danger" disabled={busy || !newRole.trim()} onClick={() => addItem('role', newRole)}>
-                  <i className="bi bi-plus-lg me-1" />Role
-                </Button>
-              </Col>
-              <Col md={3}>
-                <Form.Label className="text-white small mb-1">Add action</Form.Label>
-                <Form.Control
-                  size="sm"
-                  placeholder="e.g. delete invoice, export users"
-                  value={newAction}
-                  onChange={(e) => setNewAction(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addItem('action', newAction); } }}
-                />
-              </Col>
-              <Col md="auto">
-                <Button size="sm" variant="outline-danger" disabled={busy || !newAction.trim()} onClick={() => addItem('action', newAction)}>
-                  <i className="bi bi-plus-lg me-1" />Action
-                </Button>
-              </Col>
-              <Col className="d-flex align-items-center justify-content-end gap-2">
-                {pendingCount > 0 && (
-                  <Badge bg="warning" text="dark">{pendingCount} unsaved cell{pendingCount === 1 ? '' : 's'}</Badge>
-                )}
-                <Button size="sm" variant="danger" disabled={busy || pendingCount === 0} onClick={saveMatrix}>
-                  {busy
-                    ? <Spinner size="sm" animation="border" />
-                    : (pendingCount === 0 ? 'Save changes' : `Save ${pendingCount} change${pendingCount === 1 ? '' : 's'}`)}
-                </Button>
-                <Button size="sm" variant="outline-secondary" disabled={busy || pendingCount === 0} onClick={() => setPending({})}>
-                  Discard
-                </Button>
-                <Button size="sm" variant="outline-secondary" disabled={loading || busy} onClick={fetchAll}>
-                  {loading ? <Spinner size="sm" animation="border" /> : 'Reload'}
-                </Button>
-              </Col>
-            </Row>
+          <div className="af-a6-scroll">
+            {error && <Callout tone="danger" compact>{error}</Callout>}
+            {notice && <Callout tone="info" compact>{notice}</Callout>}
 
-            {/* The legend carries the point of the whole screen, so it sits above the grid rather
-                than under it. */}
-            <div className="border border-secondary rounded p-2 mb-2">
-              <div className="d-flex flex-wrap align-items-center gap-3">
+            <InlineConfirm
+              open={Boolean(pendingDeleteItem)}
+              tone="danger"
+              title={
+                pendingDeleteItem
+                  ? `Delete ${pendingDeleteItem.kind} "${pendingDeleteItem.item.name}"?`
+                  : ''
+              }
+              body={
+                pendingDeleteItem
+                  ? `Every cell in its ${pendingDeleteItem.kind === 'role' ? 'row' : 'column'} goes with it. This action cannot be undone.`
+                  : ''
+              }
+              confirmLabel={`Delete ${pendingDeleteItem?.kind || 'item'}`}
+              pending={busy}
+              pendingLabel="Deleting..."
+              onCancel={() => setPendingDeleteItem(null)}
+              onConfirm={confirmDeleteItem}
+            />
+
+            <div className="af-a5-card">
+              <div className="af-a5-inline">
                 {CELL_ORDER.map((v) => (
-                  <span key={v} className="d-flex align-items-center gap-2">
-                    <span style={{
-                      backgroundColor: VALUE_META[v].bg,
-                      color: VALUE_META[v].color,
-                      border: `1px solid ${VALUE_META[v].border}`,
-                      fontWeight: VALUE_META[v].weight,
-                      borderRadius: '4px',
-                      padding: '2px 8px',
-                      fontSize: '0.68rem',
-                    }}>
-                      {v === 'forbidden_to_do' && <i className="bi bi-shield-exclamation me-1" />}
+                  <span key={v} className="af-a5-inline">
+                    <span
+                      style={{
+                        backgroundColor: VALUE_META[v].bg,
+                        color: VALUE_META[v].color,
+                        border: `1px solid ${VALUE_META[v].border}`,
+                        fontWeight: VALUE_META[v].weight,
+                        borderRadius: 'var(--radius-sm)',
+                        padding: '2px 8px',
+                        fontSize: 'var(--font-size-12)',
+                      }}
+                    >
+                      {v === 'forbidden_to_do' && <i className="bi bi-shield-exclamation me-1" aria-hidden="true" />}
                       {VALUE_META[v].short}
                     </span>
-                    <span className="text-white-50 small">{VALUE_META[v].label}</span>
+                    <span className="af-a5-hint">{VALUE_META[v].label}</span>
                   </span>
                 ))}
-                <span className="d-flex align-items-center gap-2">
-                  <span style={{
-                    color: UNSET_META.color,
-                    border: `1px solid ${UNSET_META.border}`,
-                    borderRadius: '4px',
-                    padding: '2px 10px',
-                    fontSize: '0.68rem',
-                  }}>-</span>
-                  <span className="text-white-50 small">Not recorded yet</span>
-                </span>
-                <span className="text-white-50 small ms-auto">
-                  {roles.length} role(s), {actions.length} action(s), {forbiddenCount} forbidden cell(s)
-                </span>
-              </div>
-              <div className="text-white-50 mt-2" style={{ fontSize: '0.72rem' }}>
-                Forbidden To Do is drawn loudest because it is the only value whose violation is a
-                finding. Can Not Do is an action the role was simply never given, so reaching it is
-                usually a permissions bug. Forbidden To Do must never be reachable by that role for
-                any reason, and an application that only greys the button out looks exactly the same
-                in both cases. Click a cell to cycle it, shift click to go back.
+                <span className="af-a5-hint">Click a cell to cycle, shift-click to step back.</span>
               </div>
             </div>
 
             {loading ? (
-              <div className="text-center py-5"><Spinner animation="border" variant="danger" /></div>
+              <LoadingState label="Loading access matrix..." />
             ) : roles.length === 0 || actions.length === 0 ? (
-              <div className="text-white-50 small fst-italic py-4 text-center">
-                Add at least one role and one action to build the matrix. Roles are who the
-                application thinks is asking; actions are the individual things it decides about.
-              </div>
+              <EmptyState
+                icon="bi-grid-3x3"
+                title="Add at least one role and one action"
+                body="Roles represent who is asking; actions represent the operations the application decides about."
+              />
             ) : (
-              // The grid gets its own scroll container so a matrix wider than the screen never
-              // drags the modal body sideways with it.
-              <div style={{ overflowX: 'auto', overflowY: 'auto', maxHeight: '46vh', border: '1px solid #495057', borderRadius: '4px' }}>
-                <table className="table table-dark table-bordered mb-0" style={{ fontSize: '0.75rem', width: 'auto', minWidth: '100%' }}>
-                  <thead>
-                    <tr>
-                      <th style={stickyCorner} className="align-middle">
-                        <span className="text-white-50 text-uppercase" style={{ fontSize: '0.68rem' }}>Role / Action</span>
-                      </th>
-                      {actions.map((a, i) => (
-                        <th key={a.id} style={{ ...stickyHead, minWidth: '124px' }} className="align-middle">
-                          {renderNameCell('action', a, i, actions)}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {roles.map((r, i) => (
-                      <tr key={r.id}>
-                        <td style={stickyCol} className="align-middle">
-                          {renderNameCell('role', r, i, roles)}
-                        </td>
-                        {actions.map((a) => renderCell(r, a))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <DataTable
+                tableId="rbac-matrix"
+                rows={roles}
+                columns={matrixColumns}
+                rowKey={(r) => r.id}
+                columnCap={matrixColumns.length}
+                filter={false}
+              />
             )}
 
-            {/* The selected cell gets a detail strip so a value can be picked directly rather than
-                cycled to, and so the per cell note has somewhere to live without a second modal. */}
             {selectedInfo && (
-              <div className="border border-secondary rounded p-2 mt-2">
-                <Row className="g-2 align-items-end">
-                  <Col md={3}>
-                    <div className="text-white-50 text-uppercase" style={{ fontSize: '0.66rem' }}>Selected cell</div>
-                    <div className="text-white text-truncate" title={`${selectedInfo.role.name} / ${selectedInfo.action.name}`}>
-                      {selectedInfo.role.name} <span className="text-white-50">/</span> {selectedInfo.action.name}
-                    </div>
-                  </Col>
-                  <Col md={3}>
-                    <Form.Label className="text-white small mb-1">Verdict</Form.Label>
+              <div className="af-a5-card">
+                <div className="af-a5-field-grid">
+                  <div>
+                    <div className="af-a5-hint">Selected cell</div>
+                    <strong>
+                      {selectedInfo.role.name} / {selectedInfo.action.name}
+                    </strong>
+                  </div>
+                  <Form.Group>
+                    <Form.Label htmlFor="rbac-cell-verdict">Verdict</Form.Label>
                     <Form.Select
+                      id="rbac-cell-verdict"
                       size="sm"
                       value={selectedInfo.value || ''}
                       onChange={(e) => setCell(selectedInfo.role.id, selectedInfo.action.id, e.target.value)}
                     >
                       <option value="" disabled>Not recorded</option>
-                      {CELL_ORDER.map((v) => <option key={v} value={v}>{VALUE_META[v].label}</option>)}
+                      {CELL_ORDER.map((v) => (
+                        <option key={v} value={v}>{VALUE_META[v].label}</option>
+                      ))}
                     </Form.Select>
-                  </Col>
-                  <Col md={6}>
-                    <Form.Label className="text-white small mb-1">Note</Form.Label>
+                  </Form.Group>
+                  <Form.Group>
+                    <Form.Label htmlFor="rbac-cell-note">Note</Form.Label>
                     <Form.Control
+                      id="rbac-cell-note"
                       size="sm"
                       placeholder="Where this was confirmed, which account proved it, what the UI does"
                       value={selectedInfo.notes}
-                      onChange={(e) => setCell(
-                        selectedInfo.role.id,
-                        selectedInfo.action.id,
-                        selectedInfo.value || 'cannot_do',
-                        e.target.value
-                      )}
+                      onChange={(e) =>
+                        setCell(
+                          selectedInfo.role.id,
+                          selectedInfo.action.id,
+                          selectedInfo.value || 'cannot_do',
+                          e.target.value
+                        )
+                      }
                     />
-                  </Col>
-                </Row>
+                  </Form.Group>
+                </div>
               </div>
             )}
-          </>
-        )}
-      </Modal.Body>
-      <Modal.Footer>
-        {pendingCount > 0 && (
-          <span className="text-warning small me-auto">
-            {pendingCount} cell(s) still unsaved. Closing loses them.
-          </span>
-        )}
-        <Button variant="outline-secondary" onClick={handleClose}>Close</Button>
-      </Modal.Footer>
-    </Modal>
+          </div>
+        </div>
+      )}
+    </AppModal>
   );
 };
 

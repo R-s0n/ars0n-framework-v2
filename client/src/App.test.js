@@ -1,0 +1,373 @@
+import React from 'react';
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import App from './App';
+import { AuthProvider } from './contexts/AuthContext';
+import { ConfirmProvider, ToastProvider } from './components/ui';
+import { cancelAllScanPolls } from './utils/scanPolling';
+
+const url = (id, name, active = false) => ({ id, type: 'URL', scope_target: name, active });
+const company = (id, name, active = false) => ({ id, type: 'Company', scope_target: name, active });
+const wildcard = (id, name, active = false) => ({ id, type: 'Wildcard', scope_target: name, active });
+
+let server;
+let writes;
+
+// A small server: exact paths answer from `server`, everything else answers an empty object.
+function installFetch() {
+  writes = [];
+  vi.stubGlobal('fetch', vi.fn(async (input, init = {}) => {
+    const path = String(input).replace(/^https?:\/\/[^/]+/, '');
+    const method = init.method || 'GET';
+    if (method !== 'GET') writes.push({ method, path, body: init.body ? JSON.parse(init.body) : null });
+    const key = `${method} ${path.split('?')[0]}`;
+    let answer = server[key];
+    if (typeof answer === 'function') answer = await answer(init.body ? JSON.parse(init.body) : null);
+    if (answer === undefined && path.split('?')[0].endsWith('/target-urls')) answer = [];
+    const { status = 200, body = answer ?? {} } = answer && answer.status ? answer : {};
+    return {
+      ok: status < 400,
+      status,
+      statusText: '',
+      headers: { get: () => 'application/json' },
+      json: async () => structuredClone(body),
+      text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),
+    };
+  }));
+}
+
+async function renderApp(targets, hash = '#/', answers = {}) {
+  let list = targets;
+  server = {
+    'GET /api/scopetarget/read': () => list,
+    'POST /api/scopetarget/add': (body) => {
+      list = [...list, { id: `t-${list.length}`, active: false, ...body }];
+      return {};
+    },
+    ...Object.fromEntries(targets.map((t) => [
+      `DELETE /api/scopetarget/delete/${t.id}`,
+      () => {
+        list = list.filter((x) => x.id !== t.id);
+        return {};
+      },
+    ])),
+    ...answers,
+  };
+  installFetch();
+  window.history.replaceState(null, '', hash);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await act(async () => {
+    render(
+      <ToastProvider>
+        <ConfirmProvider>
+          <QueryClientProvider client={client}>
+            <AuthProvider>
+              <App />
+            </AuthProvider>
+          </QueryClientProvider>
+        </ConfirmProvider>
+      </ToastProvider>
+    );
+  });
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+  window.scrollTo = () => {};
+  ['log', 'warn', 'error'].forEach((k) => vi.spyOn(console, k).mockImplementation(() => {}));
+});
+
+afterEach(() => {
+  cancelAllScanPolls();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const A = url('t-a', 'https://a.example', true);
+const B = url('t-b', 'https://b.example');
+const C = url('t-c', 'https://c.example');
+const targetBar = () => screen.getByRole('button', { name: /^Switch scope target/ });
+const click = (el) => act(async () => { fireEvent.click(el); });
+const openTarget = async (name) => {
+  await click(targetBar());
+  await click(await screen.findByText(name));
+  await waitFor(() => expect(targetBar()).toHaveAccessibleName(new RegExp(name.replace(/[*.]/g, '\\$&'))));
+};
+const deferred = () => {
+  let resolve;
+  const promise = new Promise((r) => { resolve = r; });
+  return { promise, resolve };
+};
+
+describe('App', () => {
+  test('Add scope target works on the first click with the preselected type', async () => {
+    await renderApp([A]);
+    await click(screen.getByRole('button', { name: 'Add scope target' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '*.new.example' } });
+    await click(within(dialog).getByRole('button', { name: 'Add scope target' }));
+    await waitFor(() => expect(writes).toContainEqual(expect.objectContaining({
+      path: '/api/scopetarget/add',
+      body: expect.objectContaining({ type: 'Wildcard', scope_target: '*.new.example' }),
+    })));
+  });
+
+  test.each([
+    ['#/url/overview'],
+    ['#/url/archive-js-mining'],
+  ])('a job link in Activity for another target opens its section and sets the title, from %s', async (from) => {
+    localStorage.setItem('ars0n.workspace.lastSection.t-b', 'endpoints');
+    await renderApp([A, B], from, {
+      'GET /api/activity': {
+        server_time: new Date().toISOString(),
+        running_count: 1,
+        items: [{
+          key: 'gau_url:r-1',
+          kind: 'gau_url',
+          tool: 'gau',
+          label: 'GAU',
+          workflow: 'url',
+          section: 'url/archive-js-mining',
+          run_id: 'r-1',
+          scope_target: { id: 't-b', name: 'https://b.example', type: 'URL', restricted: false },
+          state: 'running',
+          started_at: new Date().toISOString(),
+          cancel: { allowed: false },
+        }],
+      },
+    });
+    await click(await screen.findByRole('button', { name: 'Activity, 1 running' }));
+    const drawer = document.getElementById('af-activity-drawer');
+    await click(within(drawer).getByRole('button', { name: 'Expand https://b.example' }));
+    const link = drawer.querySelector('a[href="#/url/archive-js-mining"]');
+    await click(link);
+    await waitFor(() => expect(targetBar()).toHaveAccessibleName(/b\.example/));
+    await waitFor(() => expect(document.title).toMatch(/^Archive and JavaScript mining .* https:\/\/b\.example /));
+    expect(window.location.hash).toBe('#/url/archive-js-mining');
+  });
+
+  test('a bulk delete that includes the active target ends on a target that still exists', async () => {
+    await renderApp([A, B, C], '#/targets');
+    await click(await screen.findByRole('checkbox', { name: 'Select https://a.example' }));
+    await click(screen.getByRole('checkbox', { name: 'Select https://b.example' }));
+    await click(screen.getByRole('button', { name: 'Delete 2 targets' }));
+    const confirm = screen.getAllByRole('button', { name: /^Delete 2 / }).pop();
+    await click(confirm);
+    await waitFor(() => expect(writes.filter((w) => w.method === 'DELETE')).toHaveLength(2));
+    await waitFor(() => expect(targetBar()).toHaveAccessibleName(/c\.example/));
+    expect(window.location.hash).toBe('#/targets');
+  });
+
+  test('a click on a target on the Scope targets page opens its workspace', async () => {
+    localStorage.setItem('ars0n.workspace.lastSection.t-b', 'endpoints');
+    await renderApp([A, B], '#/targets');
+    await click(await screen.findByText('https://b.example'));
+    await waitFor(() => expect(window.location.hash).toBe('#/url/endpoints'));
+    await waitFor(() => expect(document.title).toContain('https://b.example'));
+  });
+
+  test('the auto-filled Nuclei list of a Wildcard target is saved at the first Run, not on load', async () => {
+    let live = [{ url: 'https://one.example.com' }];
+    await renderApp([wildcard('t-w', '*.example.com', true)], '#/wildcard/nuclei', {
+      'GET /api/nuclei-config/t-w': { targets: [], templates: ['cves'], severities: ['high'], created_at: null },
+      'GET /api/scopetarget/t-w/wildcard-nuclei-targets': () => ({ targets: live }),
+      'POST /api/scopetarget/t-w/scans/nuclei/start': { scan_id: 'n-1' },
+      'GET /api/nuclei-scan/n-1/status': { scan_id: 'n-1', status: 'running' },
+    });
+    const run = await screen.findByRole('button', { name: /^(Run|Scan|Start)/ });
+    await waitFor(() => expect(run).toBeEnabled());
+    expect(writes.filter((w) => w.path.startsWith('/api/nuclei-config'))).toEqual([]);
+
+    live = [...live, { url: 'https://two.example.com' }];
+    await click(run);
+    await waitFor(() => expect(writes.at(-1).path).toBe('/api/scopetarget/t-w/scans/nuclei/start'));
+    const saved = writes.filter((w) => w.path === '/api/nuclei-config/t-w');
+    expect(saved).toHaveLength(1);
+    expect(saved[0].body).toMatchObject({
+      targets: ['https://one.example.com', 'https://two.example.com'],
+      templates: ['cves'],
+      target_mode: 'httpx',
+    });
+  });
+
+  test('httpx settings of one target are not sent for another target without settings', async () => {
+    await renderApp(
+      [wildcard('t-1', '*.one.example', true), wildcard('t-2', '*.two.example')],
+      '#/wildcard/consolidate-round-1',
+      {
+        'GET /api/httpx-config/t-1': { customHeaders: 'X-Test: one' },
+        'GET /api/consolidated-subdomains/t-2': { subdomains: ['a.two.example'], count: 1 },
+        'POST /api/httpx/run': { scan_id: 'h-1' },
+      }
+    );
+    localStorage.setItem('ars0n.workspace.lastSection.t-2', 'consolidate-round-1');
+    await openTarget('*.two.example');
+    const probe = await screen.findByRole('button', { name: 'Probe' });
+    await waitFor(() => expect(probe).toBeEnabled());
+    await click(probe);
+    await waitFor(() => expect(writes.some((w) => w.path === '/api/httpx/run')).toBe(true));
+    expect(writes.find((w) => w.path === '/api/httpx/run').body).not.toHaveProperty('config');
+  });
+
+  test('IP/Port results of one target do not show on another target, by a switch or a delete', async () => {
+    const scan = { scan_id: 'ip-1', status: 'success', live_web_servers_found: 12, created_at: '2026-12-26T10:00:00Z' };
+    const start = () => renderApp(
+      [company('c-1', 'One Corp', true), company('c-2', 'Two Corp')],
+      '#/company/live-web-servers',
+      {
+        'GET /api/scopetarget/c-1/scans/ip-port': { scans: [scan] },
+        'GET /api/ip-port-scan/status/ip-1': { status: 200, body: scan },
+        'GET /api/scopetarget/c-2/scans/ip-port': { status: 500 },
+        ...Object.fromEntries(['c-1', 'c-2'].map((id) => [
+          `GET /api/consolidated-network-ranges/${id}`,
+          { network_ranges: [{ cidr_block: '192.0.2.0/24' }], count: 1 },
+        ])),
+      }
+    );
+    localStorage.setItem('ars0n.workspace.lastSection.c-2', 'live-web-servers');
+    await start();
+    await screen.findByText(/12 live web servers/);
+    await openTarget('Two Corp');
+    await waitFor(() => expect(window.location.hash).toBe('#/company/live-web-servers'));
+    await waitFor(() => expect(screen.getAllByText(/Not run yet/).length).toBeGreaterThan(0));
+    expect(screen.queryByText(/12 live web servers/)).toBeNull();
+    cleanup();
+
+    await start();
+    await screen.findByText(/12 live web servers/);
+    await click(targetBar());
+    await click(await screen.findByRole('checkbox', { name: 'Select One Corp' }));
+    await click(screen.getByRole('button', { name: 'Delete 1 target' }));
+    await click(screen.getAllByRole('button', { name: /^Delete / }).pop());
+    await waitFor(() => expect(targetBar()).toHaveAccessibleName(/Two Corp/));
+    await click(targetBar());
+    await waitFor(() => expect(screen.getAllByText(/Not run yet/).length).toBeGreaterThan(0));
+    expect(screen.queryByText(/12 live web servers/)).toBeNull();
+  });
+
+  test('an answer for the old target that arrives after a switch is dropped', async () => {
+    const late = deferred();
+    await renderApp([A, B], '#/url/overview', {
+      'GET /api/consolidated-endpoints/t-a': () => late.promise,
+      'GET /api/consolidated-endpoints/t-b': { status: 500 },
+    });
+    localStorage.setItem('ars0n.workspace.lastSection.t-b', 'endpoints');
+    await openTarget('https://b.example');
+    await waitFor(() => expect(window.location.hash).toBe('#/url/endpoints'));
+    await act(async () => {
+      late.resolve(Array.from({ length: 4321 }, (_, i) => ({ id: i })));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(screen.queryByText(/4,321/)).toBeNull();
+  });
+
+  test('a probe that runs on the old target raises no finish message on the new one', async () => {
+    await renderApp([A, B], '#/url/attack-vectors', {
+      'GET /api/attack-vectors/t-a/reflection-probe/status': { run: { status: 'running' } },
+      'GET /api/triage/t-a/run/status': { run: { run_id: 'r-1', status: 'running' } },
+    });
+    localStorage.setItem('ars0n.workspace.lastSection.t-b', 'attack-vectors');
+    await openTarget('https://b.example');
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(screen.queryByText('Reflection probe complete')).toBeNull();
+    expect(screen.queryByText('Triage classifiers complete')).toBeNull();
+  });
+
+  test('leaving a target while Amass runs on it stays on the new target and reports no finish', async () => {
+    const run = (id, status) => [{ scan_id: id, status, created_at: '2026-12-26T10:00:00Z' }];
+    await renderApp([wildcard('t-a', '*.a.example', true), wildcard('t-b', '*.b.example')], '#/wildcard/overview', {
+      'GET /api/scopetarget/t-a/scans/amass': run('m-1', 'running'),
+      'GET /api/scopetarget/t-b/scans/amass': run('m-0', 'success'),
+      // The server still calls the old target active, as while the switch is being saved.
+      'POST /api/scopetarget/t-b/activate': () => new Promise(() => {}),
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    await openTarget('*.b.example');
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(targetBar()).toHaveAccessibleName(/b\.example/);
+    expect(screen.queryByText(/Amass Enum.*(complete|finished)/i)).toBeNull();
+  });
+
+  test('a list that loads during a switch does not bring the old target back', async () => {
+    await renderApp([A, B], '#/targets');
+    const list = deferred();
+    server['GET /api/scopetarget/read'] = () => list.promise;
+    await click(screen.getAllByRole('button', { name: 'Add scope target' })[0]);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '*.new.example' } });
+    await click(within(dialog).getByRole('button', { name: 'Add scope target' }));
+    await click(screen.getByText('https://b.example'));
+    await act(async () => { list.resolve([A, B]); });
+    await waitFor(() => expect(targetBar()).toHaveAccessibleName(/b\.example/));
+  });
+
+  test('Send to URL populator fills in one URL per line', async () => {
+    const scan = {
+      scan_id: 'h-1',
+      status: 'success',
+      created_at: '2026-12-26T10:00:00Z',
+      result: { Valid: true, String: ['one', 'two'].map((n) => JSON.stringify({ url: `https://${n}.x.example` })).join('\n') },
+    };
+    await renderApp([wildcard('t-w', '*.x.example', true)], '#/wildcard/consolidate-round-1', {
+      'GET /api/consolidated-subdomains/t-w': { subdomains: ['one.x.example'], count: 1 },
+      'GET /api/scopetarget/t-w/scans/httpx': { scans: [scan] },
+      'GET /api/httpx/h-1': { status: 200, body: scan },
+    });
+    const results = await screen.findByRole('button', { name: 'Live web servers' });
+    await waitFor(() => expect(results).toBeEnabled());
+    await click(results);
+    await click((await screen.findAllByRole('button', { name: 'Send to URL populator' }))[0]);
+    await waitFor(() => expect(window.location.hash).toBe('#/tools'));
+    const box = await waitFor(() => screen.getAllByRole('textbox').find((el) => /one\.x/.test(el.value)));
+    expect(box.value).toBe('https://one.x.example\nhttps://two.x.example');
+  });
+
+  test('a tool that is switched off in Auto scan can be started while Auto scan runs', async () => {
+    await renderApp([wildcard('t-w', '*.x.example', true)], '#/wildcard/subdomain-scraping', {
+      'GET /api/api/auto-scan-state/t-w': { current_step: 'amass' },
+      'GET /api/api/auto-scan/sessions': [{
+        id: 's-1',
+        status: 'running',
+        scope_target_id: 't-w',
+        started_at: new Date().toISOString(),
+        config_snapshot: { amass: true, sublist3r: true, gau: false },
+      }],
+    });
+    const card = (tool) => within(document.querySelector(`[data-card="wildcard/subdomain-scraping/${tool}"]`));
+    await waitFor(() => expect(card('sublist3r').getByText(/^Waiting for Amass/)).toBeInTheDocument());
+    expect(card('gau').queryByText(/^Waiting for/)).toBeNull();
+    expect(card('gau').getByRole('button', { name: /^(Run|Scan|Start)/ })).toBeEnabled();
+  });
+
+  test('the history of a URL crawler shows the endpoints its summary names', async () => {
+    const run = (id, result) => ({ scan_id: id, status: 'success', result, created_at: '2026-12-26T10:00:00Z' });
+    await renderApp([A], '#/url/live-crawling', {
+      'GET /api/scopetarget/t-a/scans/katana-url': [
+        run('k-1', 'Found 700 direct endpoints and 75 adjacent endpoints with parameters'),
+      ],
+    });
+    const card = within(document.querySelector('[data-card="url/live-crawling/katana-url"]'));
+    await click(await card.findByRole('button', { name: /^History/ }));
+    expect(await within(await screen.findByRole('dialog')).findByText('775')).toBeInTheDocument();
+  });
+
+  test('httpx settings that the server refused are neither called saved nor used', async () => {
+    await renderApp([wildcard('t-w', '*.x.example', true)], '#/wildcard/consolidate-round-1', {
+      'GET /api/consolidated-subdomains/t-w': { subdomains: ['one.x.example'], count: 1 },
+      'GET /api/httpx-config/undefined': { status: 500 },
+      'POST /api/httpx-config/t-w': { status: 500 },
+      'POST /api/httpx/run': { scan_id: 'h-1' },
+    });
+    await click(await screen.findByRole('button', { name: 'Configure' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const number = await waitFor(() => dialog.getAllByRole('spinbutton')[0]);
+    fireEvent.change(number, { target: { value: '77' } });
+    await click(dialog.getByRole('button', { name: /^Save/ }));
+    expect(await dialog.findByText('Could not save the httpx settings.')).toBeInTheDocument();
+    await click(screen.getByRole('button', { name: 'Probe', hidden: true }));
+    await waitFor(() => expect(writes.some((w) => w.path === '/api/httpx/run')).toBe(true));
+    expect(writes.find((w) => w.path === '/api/httpx/run').body).not.toHaveProperty('config');
+  });
+});

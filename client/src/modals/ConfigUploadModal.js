@@ -1,284 +1,246 @@
-import { Modal, Button, Form, Spinner, Alert, Card, Tabs, Tab, ButtonGroup, Badge, Table } from 'react-bootstrap';
-import { FaArrowLeft, FaFileUpload, FaCheckCircle, FaExclamationTriangle, FaFile, FaTimes } from '../components/ui/icons';
-import { useState, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AppModal,
+  Button,
+  Callout,
+  PickerTable,
+  SegmentedControl,
+} from '../components/ui';
+import { formatBytes, formatCount } from '../utils/formatters';
 
-function ConfigUploadModal({ show, handleClose, onSuccess, showBackButton, onBackClick }) {
-  const [activeTab, setActiveTab] = useState('hackerone');
-  const [fileType, setFileType] = useState('burp');
+const COMMON_TLDS = ['com', 'net', 'org', 'io', 'app'];
+
+function expandTLDWildcard(target) {
+  if (target.type === 'Wildcard' && target.scope_target.endsWith('.*')) {
+    const basePattern = target.scope_target.slice(0, -2);
+    return COMMON_TLDS.map((tld) => ({
+      ...target,
+      scope_target: `${basePattern}.${tld}`,
+      original: target.scope_target,
+    }));
+  }
+  return [target];
+}
+
+function parseBurpConfig(jsonData) {
+  const scopeTargets = [];
+  const include = jsonData?.target?.scope?.include || [];
+  const seenHosts = new Set();
+
+  for (const item of include) {
+    if (!item.enabled || !item.host) continue;
+    let host = item.host;
+    host = host.replace(/^\^/, '').replace(/\$$/, '');
+    host = host.replace(/\\\./g, '.');
+    host = host.replace(/\.\*/g, '*');
+    if (host.startsWith('.*\\.')) {
+      host = '*.' + host.substring(4);
+    }
+    if (seenHosts.has(host)) continue;
+    seenHosts.add(host);
+
+    if (host.includes('*')) {
+      scopeTargets.push(
+        ...expandTLDWildcard({ type: 'Wildcard', scope_target: host, mode: 'Passive', active: false })
+      );
+    } else {
+      const protocol = item.protocol || 'https';
+      const port = item.port?.replace(/^\^/, '').replace(/\$$/, '') || '443';
+      let url = `${protocol}://${host}`;
+      if ((protocol === 'http' && port !== '80') || (protocol === 'https' && port !== '443')) {
+        url += `:${port}`;
+      }
+      scopeTargets.push({ type: 'URL', scope_target: url, mode: 'Passive', active: false });
+    }
+  }
+  return scopeTargets;
+}
+
+function parseCSV(csvText) {
+  const scopeTargets = [];
+  const lines = csvText.split('\n');
+  if (lines.length < 2) throw new Error('CSV file is empty or invalid');
+
+  const headers = lines[0].split(',').map((h) => h.trim());
+  const identifierIndex = headers.indexOf('identifier');
+  const assetTypeIndex = headers.indexOf('asset_type');
+  if (identifierIndex === -1 || assetTypeIndex === -1) {
+    throw new Error('CSV must contain "identifier" and "asset_type" columns');
+  }
+
+  for (let i = 1; i < lines.length; i += 1) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    const cols = line.split(',');
+    if (cols.length <= Math.max(identifierIndex, assetTypeIndex)) continue;
+    const identifier = cols[identifierIndex].trim();
+    const assetType = cols[assetTypeIndex].trim();
+    if (!identifier || !assetType) continue;
+
+    if (assetType === 'WILDCARD') {
+      scopeTargets.push(
+        ...expandTLDWildcard({ type: 'Wildcard', scope_target: identifier, mode: 'Passive', active: false })
+      );
+    } else if (assetType === 'URL') {
+      scopeTargets.push({ type: 'URL', scope_target: identifier, mode: 'Passive', active: false });
+    }
+  }
+  return scopeTargets;
+}
+
+function Stepper({ step }) {
+  const steps = [
+    { id: 1, label: 'Choose file' },
+    { id: 2, label: 'Review' },
+  ];
+  return (
+    <ol className="af-stepper" aria-label="Import progress">
+      {steps.map((s, idx) => {
+        const done = step > s.id;
+        const active = step === s.id;
+        return (
+          <React.Fragment key={s.id}>
+            <li
+              className={`af-stepper-item${active ? ' is-active' : ''}${done ? ' is-done' : ''}`}
+              aria-current={active ? 'step' : undefined}
+            >
+              <span className="af-stepper-num">
+                {done ? <i className="bi bi-check2" aria-hidden="true" /> : s.id}
+              </span>
+              <span>{s.label}</span>
+            </li>
+            {idx < steps.length - 1 && (
+              <li className="af-stepper-sep" aria-hidden="true">/</li>
+            )}
+          </React.Fragment>
+        );
+      })}
+    </ol>
+  );
+}
+
+export default function ConfigUploadModal({
+  show,
+  handleClose,
+  onHide,
+  onSuccess,
+  initialFileType = 'burp',
+  showBackButton = false,
+  onBackClick = null,
+}) {
+  const closeFn = onHide || handleClose;
+
+  const [fileType, setFileType] = useState(initialFileType || 'burp');
   const [selectedFile, setSelectedFile] = useState(null);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadResult, setUploadResult] = useState(null);
   const [error, setError] = useState('');
   const [isDragOver, setIsDragOver] = useState(false);
-  const [showConfirmation, setShowConfirmation] = useState(false);
+  const [step, setStep] = useState(1);
   const [parsedTargets, setParsedTargets] = useState([]);
-  const [selectedTargets, setSelectedTargets] = useState(new Set());
+  const [selectedTargets, setSelectedTargets] = useState(() => new Set());
   const fileInputRef = useRef(null);
 
-  const COMMON_TLDS = ['com', 'net', 'org', 'io', 'app'];
+  useEffect(() => {
+    if (show) {
+      setFileType(initialFileType || 'burp');
+    }
+  }, [show, initialFileType]);
 
-  const handleFileSelect = (event) => {
-    const file = event.target.files[0];
-    handleFileSelection(file);
+  const handleReset = () => {
+    setSelectedFile(null);
+    setError('');
+    setUploadResult(null);
+    setIsDragOver(false);
+    setStep(1);
+    setParsedTargets([]);
+    setSelectedTargets(new Set());
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handleModalClose = () => {
+    if (isUploading) return;
+    handleReset();
+    setFileType(initialFileType || 'burp');
+    closeFn?.();
   };
 
   const handleFileSelection = (file) => {
     setError('');
     setUploadResult(null);
-    
-    if (file) {
-      if (fileType === 'burp' && !file.name.endsWith('.json')) {
-        setError('Invalid file type. Please select a JSON file for Burp configuration.');
-        setSelectedFile(null);
-        return;
-      }
-      
-      if (fileType === 'csv' && !file.name.endsWith('.csv')) {
-        setError('Invalid file type. Please select a CSV file.');
-        setSelectedFile(null);
-        return;
-      }
-      
-      if (file.size > 50 * 1024 * 1024) {
-        setError('File is too large. Maximum size is 50MB.');
-        setSelectedFile(null);
-        return;
-      }
-      
-      setSelectedFile(file);
-    }
-  };
-
-  const handleDragOver = (event) => {
-    event.preventDefault();
-    setIsDragOver(true);
-  };
-
-  const handleDragLeave = (event) => {
-    event.preventDefault();
-    setIsDragOver(false);
-  };
-
-  const handleDrop = (event) => {
-    event.preventDefault();
-    setIsDragOver(false);
-    
-    const files = event.dataTransfer.files;
-    if (files.length > 0) {
-      handleFileSelection(files[0]);
-    }
-  };
-
-  const expandTLDWildcard = (target) => {
-    const expanded = [];
-    
-    if (target.type === 'Wildcard' && target.scope_target.endsWith('.*')) {
-      const basePattern = target.scope_target.slice(0, -2);
-      
-      for (const tld of COMMON_TLDS) {
-        expanded.push({
-          ...target,
-          scope_target: `${basePattern}.${tld}`,
-          original: target.scope_target
-        });
-      }
-    } else {
-      expanded.push(target);
-    }
-    
-    return expanded;
-  };
-
-  const parseBurpConfig = (jsonData) => {
-    const scopeTargets = [];
-    
-    try {
-      const include = jsonData?.target?.scope?.include || [];
-      const seenHosts = new Set();
-      
-      for (const item of include) {
-        if (!item.enabled || !item.host) continue;
-        
-        let host = item.host;
-        host = host.replace(/^\^/, '').replace(/\$$/, '');
-        host = host.replace(/\\\./g, '.');
-        host = host.replace(/\.\*/g, '*');
-        
-        if (host.startsWith('.*\\.')) {
-          host = '*.' + host.substring(4);
-        }
-        
-        if (seenHosts.has(host)) continue;
-        seenHosts.add(host);
-        
-        if (host.includes('*')) {
-          const target = {
-            type: 'Wildcard',
-            scope_target: host,
-            mode: 'Passive',
-            active: false
-          };
-          
-          const expandedTargets = expandTLDWildcard(target);
-          scopeTargets.push(...expandedTargets);
-        } else {
-          const protocol = item.protocol || 'https';
-          const port = item.port?.replace(/^\^/, '').replace(/\$$/, '') || '443';
-          
-          let url = `${protocol}://${host}`;
-          if ((protocol === 'http' && port !== '80') || (protocol === 'https' && port !== '443')) {
-            url += `:${port}`;
-          }
-          
-          scopeTargets.push({
-            type: 'URL',
-            scope_target: url,
-            mode: 'Passive',
-            active: false
-          });
-        }
-      }
-    } catch (err) {
-      throw new Error(`Failed to parse Burp configuration: ${err.message}`);
-    }
-    
-    return scopeTargets;
-  };
-
-  const parseCSV = (csvText) => {
-    const scopeTargets = [];
-    
-    try {
-      const lines = csvText.split('\n');
-      if (lines.length < 2) {
-        throw new Error('CSV file is empty or invalid');
-      }
-      
-      const headers = lines[0].split(',').map(h => h.trim());
-      const identifierIndex = headers.indexOf('identifier');
-      const assetTypeIndex = headers.indexOf('asset_type');
-      
-      if (identifierIndex === -1 || assetTypeIndex === -1) {
-        throw new Error('CSV must contain "identifier" and "asset_type" columns');
-      }
-      
-      for (let i = 1; i < lines.length; i++) {
-        const line = lines[i].trim();
-        if (!line) continue;
-        
-        const columns = line.split(',');
-        if (columns.length <= Math.max(identifierIndex, assetTypeIndex)) continue;
-        
-        const identifier = columns[identifierIndex].trim();
-        const assetType = columns[assetTypeIndex].trim();
-        
-        if (!identifier || !assetType) continue;
-        
-        if (assetType === 'WILDCARD') {
-          const target = {
-            type: 'Wildcard',
-            scope_target: identifier,
-            mode: 'Passive',
-            active: false
-          };
-          
-          const expandedTargets = expandTLDWildcard(target);
-          scopeTargets.push(...expandedTargets);
-        } else if (assetType === 'URL') {
-          scopeTargets.push({
-            type: 'URL',
-            scope_target: identifier,
-            mode: 'Passive',
-            active: false
-          });
-        }
-      }
-    } catch (err) {
-      throw new Error(`Failed to parse CSV: ${err.message}`);
-    }
-    
-    return scopeTargets;
-  };
-
-  const handleUpload = async () => {
-    if (!selectedFile) {
-      setError('Please select a file to upload.');
+    if (!file) return;
+    if (fileType === 'burp' && !file.name.endsWith('.json')) {
+      setError('Select a JSON file for Burp configuration.');
+      setSelectedFile(null);
       return;
     }
+    if (fileType === 'csv' && !file.name.endsWith('.csv')) {
+      setError('Select a CSV file.');
+      setSelectedFile(null);
+      return;
+    }
+    if (file.size > 50 * 1024 * 1024) {
+      setError('File is too large. Maximum size is 50 MB.');
+      setSelectedFile(null);
+      return;
+    }
+    setSelectedFile(file);
+  };
 
+  const handleParseFile = async () => {
+    if (!selectedFile) return;
     setIsUploading(true);
     setError('');
     setUploadResult(null);
-
     try {
-      const fileContent = await selectedFile.text();
-      let scopeTargets = [];
-
-      if (fileType === 'burp') {
-        const jsonData = JSON.parse(fileContent);
-        scopeTargets = parseBurpConfig(jsonData);
-      } else if (fileType === 'csv') {
-        scopeTargets = parseCSV(fileContent);
+      const content = await selectedFile.text();
+      const targets =
+        fileType === 'burp' ? parseBurpConfig(JSON.parse(content)) : parseCSV(content);
+      if (targets.length === 0) {
+        throw new Error('No valid scope targets found in this file.');
       }
-
-      if (scopeTargets.length === 0) {
-        throw new Error('No valid scope targets found in the file');
-      }
-
-      const targetsWithIds = scopeTargets.map((target, idx) => ({
-        ...target,
-        id: `target-${idx}`
-      }));
-
-      setParsedTargets(targetsWithIds);
-      setSelectedTargets(new Set(targetsWithIds.map(t => t.id)));
-      setShowConfirmation(true);
-
+      const withIds = targets.map((t, idx) => ({ ...t, id: `target-${idx}` }));
+      setParsedTargets(withIds);
+      setSelectedTargets(new Set(withIds.map((t) => t.id)));
+      setStep(2);
     } catch (err) {
-      console.error('Upload failed:', err);
-      setError(`Upload failed: ${err.message}`);
+      setError(`Could not parse file: ${err.message}`);
     } finally {
       setIsUploading(false);
     }
   };
 
   const handleConfirmImport = async () => {
+    const targetsToImport = parsedTargets.filter((t) => selectedTargets.has(t.id));
+    if (targetsToImport.length === 0) return;
+
     setIsUploading(true);
     setError('');
     setUploadResult(null);
 
     try {
-      const targetsToImport = parsedTargets.filter(t => selectedTargets.has(t.id));
-
-      if (targetsToImport.length === 0) {
-        throw new Error('No targets selected for import');
-      }
-
       let successCount = 0;
       let failCount = 0;
       const errors = [];
 
       for (const target of targetsToImport) {
         try {
-          const { id, original, ...targetData } = target;
-          
-          const response = await fetch(`/api/scopetarget/add`, {
+          const { id, original, ...payload } = target;
+          // eslint-disable-next-line no-await-in-loop
+          const response = await fetch('/api/scopetarget/add', {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(targetData),
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
           });
-
           if (response.ok) {
-            successCount++;
+            successCount += 1;
           } else {
-            failCount++;
-            const errorText = await response.text();
-            errors.push(`${target.scope_target}: ${errorText}`);
+            failCount += 1;
+            // eslint-disable-next-line no-await-in-loop
+            errors.push(`${target.scope_target}: ${(await response.text()) || response.status}`);
           }
         } catch (err) {
-          failCount++;
+          failCount += 1;
           errors.push(`${target.scope_target}: ${err.message}`);
         }
       }
@@ -287,451 +249,238 @@ function ConfigUploadModal({ show, handleClose, onSuccess, showBackButton, onBac
         total: targetsToImport.length,
         success: successCount,
         failed: failCount,
-        errors: errors.slice(0, 5)
+        errors: errors.slice(0, 5),
       });
-
-      setShowConfirmation(false);
+      setStep(1);
       setSelectedFile(null);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
-      }
-
-      if (onSuccess && typeof onSuccess === 'function') {
-        onSuccess({ imported_targets: successCount });
-      }
-
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      onSuccess?.({ imported_targets: successCount });
     } catch (err) {
-      console.error('Import failed:', err);
       setError(`Import failed: ${err.message}`);
     } finally {
       setIsUploading(false);
     }
   };
 
-  const toggleTargetSelection = (targetId) => {
-    setSelectedTargets(prev => {
-      const newSet = new Set(prev);
-      if (newSet.has(targetId)) {
-        newSet.delete(targetId);
-      } else {
-        newSet.add(targetId);
-      }
-      return newSet;
-    });
-  };
-
-  const toggleAllTargets = () => {
-    if (selectedTargets.size === parsedTargets.length) {
-      setSelectedTargets(new Set());
-    } else {
-      setSelectedTargets(new Set(parsedTargets.map(t => t.id)));
-    }
-  };
-
-  const handleReset = () => {
-    setSelectedFile(null);
-    setError('');
-    setUploadResult(null);
-    setIsDragOver(false);
-    setShowConfirmation(false);
-    setParsedTargets([]);
-    setSelectedTargets(new Set());
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
-  };
-
-  const handleModalClose = () => {
-    handleReset();
-    setActiveTab('hackerone');
-    setFileType('burp');
-    handleClose();
-  };
-
-  const formatFileSize = (bytes) => {
-    if (bytes === 0) return '0 Bytes';
-    const k = 1024;
-    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
-  };
-
-  const renderUnderConstruction = (platform) => (
-    <div className="text-center py-5">
-      <div className="mb-4">
-        <i className="bi bi-cone-striped text-warning" style={{ fontSize: '80px' }}></i>
-      </div>
-      <h4 className="text-white mb-3">Under Construction</h4>
-      <p className="text-white-50 mb-0">
-        {platform} integration is coming soon! Stay tuned for updates.
-      </p>
-    </div>
-  );
-
-  const renderConfirmationView = () => (
-    <>
-      <Alert variant="info">
-        <FaCheckCircle className="me-2" />
-        <strong>Review Scope Targets</strong>
-        <p className="mb-0 mt-2 small">
-          {parsedTargets.length} target{parsedTargets.length !== 1 ? 's' : ''} found. 
-          Review and uncheck any you don't want to import.
-          {parsedTargets.some(t => t.original) && (
-            <span className="d-block mt-1 text-warning">
-              <i className="bi bi-info-circle me-1"></i>
-              TLD wildcards (*.domain.*) have been expanded to common TLDs: {COMMON_TLDS.join(', ')}
-            </span>
-          )}
-        </p>
-      </Alert>
-
-      <div className="mb-3 d-flex justify-content-between align-items-center">
-        <div className="text-white">
-          <strong>{selectedTargets.size}</strong> of <strong>{parsedTargets.length}</strong> selected
-        </div>
-        <Button 
-          variant="outline-danger" 
-          size="sm"
-          onClick={toggleAllTargets}
-        >
-          {selectedTargets.size === parsedTargets.length ? 'Deselect All' : 'Select All'}
-        </Button>
-      </div>
-
-      <div style={{ maxHeight: '400px', overflowY: 'auto' }}>
-        <Table striped bordered hover variant="dark" size="sm">
-          <thead style={{ position: 'sticky', top: 0, backgroundColor: '#212529', zIndex: 1 }}>
-            <tr>
-              <th style={{ width: '50px' }}>
-                <Form.Check
-                  type="checkbox"
-                  checked={selectedTargets.size === parsedTargets.length && parsedTargets.length > 0}
-                  onChange={toggleAllTargets}
-                />
-              </th>
-              <th>Type</th>
-              <th>Scope Target</th>
-              <th style={{ width: '80px' }}>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {parsedTargets.map((target) => (
-              <tr key={target.id}>
-                <td>
-                  <Form.Check
-                    type="checkbox"
-                    checked={selectedTargets.has(target.id)}
-                    onChange={() => toggleTargetSelection(target.id)}
-                  />
-                </td>
-                <td>
-                  <Badge bg={target.type === 'Wildcard' ? 'warning' : 'info'}>
-                    {target.type}
-                  </Badge>
-                  {target.original && (
-                    <Badge bg="secondary" className="ms-1" title={`Expanded from ${target.original}`}>
-                      <i className="bi bi-arrow-down-up"></i>
-                    </Badge>
-                  )}
-                </td>
-                <td className="font-monospace small">{target.scope_target}</td>
-                <td>
-                  <Button
-                    variant="link"
-                    size="sm"
-                    className="text-danger p-0"
-                    onClick={() => toggleTargetSelection(target.id)}
-                    title={selectedTargets.has(target.id) ? 'Deselect' : 'Select'}
-                  >
-                    {selectedTargets.has(target.id) ? <FaTimes /> : <FaCheckCircle />}
-                  </Button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      </div>
-    </>
-  );
-
-  const renderHackerOneTab = () => (
-    <>
-      {error && (
-        <Alert variant="danger" dismissible onClose={() => setError('')}>
-          <FaExclamationTriangle className="me-2" />
-          {error}
-        </Alert>
-      )}
-
-      {uploadResult && (
-        <Alert variant={uploadResult.failed > 0 ? 'warning' : 'success'} dismissible onClose={() => setUploadResult(null)}>
-          <FaCheckCircle className="me-2" />
-          <strong>Import Complete!</strong>
-          <ul className="mt-2 mb-0">
-            <li>Total targets processed: {uploadResult.total}</li>
-            <li>Successfully imported: {uploadResult.success}</li>
-            {uploadResult.failed > 0 && <li>Failed: {uploadResult.failed}</li>}
-          </ul>
-          {uploadResult.errors.length > 0 && (
-            <div className="mt-2">
-              <small>First few errors:</small>
-              <ul className="mb-0">
-                {uploadResult.errors.map((err, idx) => (
-                  <li key={idx}><small>{err}</small></li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </Alert>
-      )}
-
-      {showConfirmation ? renderConfirmationView() : (
-      <>
-        <div className="mb-4">
-          <h6 className="text-white mb-2">
-            <FaFileUpload className="me-2" />
-            HackerOne Scope Import
-          </h6>
-          <p className="text-white-50 small mb-3">
-            Import scope targets from HackerOne using either a Burp Suite configuration file 
-            or a CSV export from the platform.
-          </p>
-          
-          <div className="mb-3">
-            <ButtonGroup className="w-100">
-              <Button
-                variant={fileType === 'burp' ? 'danger' : 'outline-danger'}
-                onClick={() => { setFileType('burp'); handleReset(); }}
-                className="d-flex align-items-center justify-content-center"
-              >
-                <FaFile className="me-2" />
-                Burp Configuration (JSON)
-              </Button>
-              <Button
-                variant={fileType === 'csv' ? 'danger' : 'outline-danger'}
-                onClick={() => { setFileType('csv'); handleReset(); }}
-                className="d-flex align-items-center justify-content-center"
-              >
-                <FaFile className="me-2" />
-                CSV Export
-              </Button>
-            </ButtonGroup>
+  const reviewColumns = useMemo(
+    () => [
+      { key: 'scope_target', label: 'Scope target', type: 'text', mono: true },
+      {
+        key: 'type',
+        label: 'Type',
+        render: (t) => (
+          <div className="af-a5-inline">
+            <span className="af-a5-tag">{t.type}</span>
+            {t.original && (
+              <span className="af-a5-hint" title={`Expanded from ${t.original}`}>
+                from {t.original}
+              </span>
+            )}
           </div>
-        </div>
-
-        <Card 
-          className={`mb-4 border-2 ${isDragOver ? 'border-danger bg-danger bg-opacity-10' : selectedFile ? 'border-success' : 'border-dashed border-secondary'}`}
-          style={{ 
-            cursor: 'pointer',
-            transition: 'all 0.2s ease-in-out',
-            borderStyle: selectedFile ? 'solid' : 'dashed'
-          }}
-          onDragOver={handleDragOver}
-          onDragLeave={handleDragLeave}
-          onDrop={handleDrop}
-          onClick={() => fileInputRef.current?.click()}
-        >
-          <Card.Body className="text-center py-5">
-            {selectedFile ? (
-              <div>
-                <FaCheckCircle className="text-success mb-3" size={48} />
-                <h5 className="text-white mb-2">{selectedFile.name}</h5>
-                <p className="text-white-50 mb-2">
-                  Size: {formatFileSize(selectedFile.size)}
-                </p>
-                <Badge bg="success" className="p-2">
-                  <FaFileUpload className="me-1" />
-                  Ready to Upload
-                </Badge>
-              </div>
-            ) : (
-              <div>
-                <FaFileUpload className={`mb-3 ${isDragOver ? 'text-danger' : 'text-white-50'}`} size={48} />
-                <h5 className={`mb-2 ${isDragOver ? 'text-danger' : 'text-white'}`}>
-                  {isDragOver ? `Drop your ${fileType === 'burp' ? 'JSON' : 'CSV'} file here` : `Select or drag a ${fileType === 'burp' ? 'JSON' : 'CSV'} file`}
-                </h5>
-                <p className="text-white-50 mb-0">
-                  Click here or drag and drop your {fileType === 'burp' ? 'Burp configuration' : 'CSV export'} file
-                </p>
-              </div>
-            )}
-          </Card.Body>
-        </Card>
-
-        <Form.Control
-          ref={fileInputRef}
-          type="file"
-          accept={fileType === 'burp' ? '.json' : '.csv'}
-          onChange={handleFileSelect}
-          style={{ display: 'none' }}
-        />
-
-        <Card className="bg-dark border-secondary">
-          <Card.Body className="py-3">
-            <h6 className="text-white mb-2">File Requirements:</h6>
-            {fileType === 'burp' ? (
-              <ul className="text-white-50 small mb-0">
-                <li>Must be a valid Burp Suite JSON configuration file</li>
-                <li>File must contain target scope with include rules</li>
-                <li>Maximum file size: 50MB</li>
-                <li>Wildcard domains and specific URLs will be automatically detected</li>
-              </ul>
-            ) : (
-              <ul className="text-white-50 small mb-0">
-                <li>Must be a valid CSV file with header row</li>
-                <li>Required columns: identifier, asset_type</li>
-                <li>Maximum file size: 50MB</li>
-                <li>asset_type should be either WILDCARD or URL</li>
-              </ul>
-            )}
-          </Card.Body>
-        </Card>
-      </>
-      )}
-    </>
+        ),
+      },
+    ],
+    []
   );
+
+  const selectedCount = selectedTargets.size;
+  const targetWord = selectedCount === 1 ? 'target' : 'targets';
+  const footerMeta =
+    step === 2
+      ? `${formatCount(selectedCount)} of ${formatCount(parsedTargets.length)} selected`
+      : selectedFile
+        ? formatBytes(selectedFile.size)
+        : 'HackerOne Burp JSON or CSV';
 
   return (
-    <>
-
-      <Modal data-bs-theme="dark" show={show} onHide={handleModalClose} size="lg">
-        <Modal.Header closeButton>
-        <Modal.Title className="text-danger">
-          {showConfirmation ? (
-            <>
-              <FaCheckCircle className="me-2" />
-              Review & Confirm Targets
-            </>
-          ) : (
-            <>
-              <FaFileUpload className="me-2" />
-              Upload Configuration File
-            </>
-          )}
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        <Tabs
-          activeKey={activeTab}
-          onSelect={(k) => setActiveTab(k)}
-          className="mb-4"
-          variant="pills"
-        >
-          <Tab eventKey="hackerone" title="HackerOne" className="pt-3">
-            {renderHackerOneTab()}
-          </Tab>
-          <Tab eventKey="bugcrowd" title="Bugcrowd" className="pt-3">
-            {renderUnderConstruction('Bugcrowd')}
-          </Tab>
-          <Tab eventKey="yeswehack" title="YesWeHack" className="pt-3">
-            {renderUnderConstruction('YesWeHack')}
-          </Tab>
-          <Tab eventKey="intigriti" title="Intigriti" className="pt-3">
-            {renderUnderConstruction('Intigriti')}
-          </Tab>
-        </Tabs>
-      </Modal.Body>
-      
-      <Modal.Footer>
-        <div className="d-flex justify-content-between w-100">
-          <div className="d-flex gap-2">
-            {showConfirmation && activeTab === 'hackerone' ? (
-              <Button
-                variant="outline-danger"
-                onClick={() => {
-                  setShowConfirmation(false);
-                  setParsedTargets([]);
-                  setSelectedTargets(new Set());
-                }}
-                disabled={isUploading}
-              >
-                <FaArrowLeft className="me-1" />
-                Back to File Selection
-              </Button>
-            ) : (
-              <>
-                {showBackButton && (
-                  <Button
-                    variant="outline-danger"
-                    onClick={onBackClick}
-                    disabled={isUploading}
-                  >
-                    <FaArrowLeft className="me-1" />
-                    Back
-                  </Button>
-                )}
-                {selectedFile && activeTab === 'hackerone' && (
-                  <Button variant="outline-light" onClick={handleReset} disabled={isUploading}>
-                    Clear Selection
-                  </Button>
-                )}
-              </>
-            )}
-          </div>
-          <div className="d-flex gap-2">
-            <Button variant="secondary" onClick={handleModalClose} disabled={isUploading}>
+    <AppModal
+      show={show}
+      onHide={handleModalClose}
+      size="lg"
+      title="Upload scope"
+      lead="Import scope targets from a HackerOne Burp JSON or CSV export."
+      tools={<Stepper step={step} />}
+      footerMeta={footerMeta}
+      footerActions={
+        step === 2 ? (
+          <>
+            <Button
+              tier="primary"
+              size="lg"
+              busy={isUploading}
+              busyLabel="Importing…"
+              disabled={selectedCount === 0 || isUploading}
+              onClick={handleConfirmImport}
+            >
+              Import {formatCount(selectedCount)} {targetWord}
+            </Button>
+            <Button
+              tier="secondary"
+              size="lg"
+              disabled={isUploading}
+              onClick={() => {
+                setStep(1);
+                setParsedTargets([]);
+                setSelectedTargets(new Set());
+              }}
+            >
+              Back
+            </Button>
+            <Button tier="link" size="lg" disabled={isUploading} onClick={handleModalClose}>
               Cancel
             </Button>
-            {activeTab === 'hackerone' && (
-              showConfirmation ? (
-                <Button 
-                  variant="danger" 
-                  onClick={handleConfirmImport}
-                  disabled={selectedTargets.size === 0 || isUploading}
-                >
-                  {isUploading ? (
-                    <>
-                      <Spinner
-                        as="span"
-                        animation="border"
-                        size="sm"
-                        role="status"
-                        aria-hidden="true"
-                        className="me-2"
-                      />
-                      Importing...
-                    </>
-                  ) : (
-                    <>
-                      <FaCheckCircle className="me-2" />
-                      Import {selectedTargets.size} Target{selectedTargets.size !== 1 ? 's' : ''}
-                    </>
-                  )}
-                </Button>
-              ) : (
-                <Button 
-                  variant="danger" 
-                  onClick={handleUpload}
-                  disabled={!selectedFile || isUploading}
-                >
-                  {isUploading ? (
-                    <>
-                      <Spinner
-                        as="span"
-                        animation="border"
-                        size="sm"
-                        role="status"
-                        aria-hidden="true"
-                        className="me-2"
-                      />
-                      Processing...
-                    </>
-                  ) : (
-                    <>
-                      <FaFileUpload className="me-2" />
-                      Parse & Review
-                    </>
-                  )}
-                </Button>
-              )
+          </>
+        ) : (
+          <>
+            <Button
+              tier="primary"
+              size="lg"
+              busy={isUploading}
+              busyLabel="Parsing…"
+              disabled={!selectedFile || isUploading}
+              onClick={handleParseFile}
+            >
+              Parse and review
+            </Button>
+            {showBackButton && onBackClick && (
+              <Button tier="secondary" size="lg" disabled={isUploading} onClick={onBackClick}>
+                Back
+              </Button>
             )}
-          </div>
-        </div>
-      </Modal.Footer>
-    </Modal>
-    </>
+            <Button tier="link" size="lg" disabled={isUploading} onClick={handleModalClose}>
+              Cancel
+            </Button>
+          </>
+        )
+      }
+    >
+      <div className="af-form-stack">
+        {uploadResult && (
+          <Callout tone={uploadResult.failed > 0 ? 'warning' : 'success'} compact>
+            <strong>Import complete.</strong> Imported {uploadResult.success} of {uploadResult.total}{' '}
+            targets.
+            {uploadResult.errors.length > 0 && (
+              <ul className="af-drawer-md-list mt-1 mb-0">
+                {uploadResult.errors.map((e, idx) => (
+                  <li key={idx}>{e}</li>
+                ))}
+              </ul>
+            )}
+          </Callout>
+        )}
+
+        {step === 1 ? (
+          <>
+            <SegmentedControl
+              label="File format"
+              value={fileType}
+              onChange={(next) => {
+                setFileType(next);
+                handleReset();
+              }}
+              options={[
+                { value: 'burp', label: 'Burp JSON' },
+                { value: 'csv', label: 'HackerOne CSV' },
+              ]}
+            />
+
+            <div
+              role="button"
+              tabIndex={0}
+              className={`af-dropzone${isDragOver ? ' is-dragover' : ''}${selectedFile ? ' has-file' : ''}`}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragOver(true);
+              }}
+              onDragLeave={(e) => {
+                e.preventDefault();
+                setIsDragOver(false);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragOver(false);
+                if (e.dataTransfer.files?.length > 0) {
+                  handleFileSelection(e.dataTransfer.files[0]);
+                }
+              }}
+              onClick={() => fileInputRef.current?.click()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  fileInputRef.current?.click();
+                }
+              }}
+            >
+              <i
+                className={`bi ${selectedFile ? 'bi-check-circle' : 'bi-file-earmark-arrow-up'}`}
+                style={{ fontSize: 'var(--font-size-20)' }}
+                aria-hidden="true"
+              />
+              {selectedFile ? (
+                <>
+                  <strong>{selectedFile.name}</strong>
+                  <div className="af-a5-inline">
+                    <span className="af-a5-muted">{formatBytes(selectedFile.size)}</span>
+                    <Button
+                      tier="link"
+                      size="sm"
+                      disabled={isUploading}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleReset();
+                      }}
+                    >
+                      Clear
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <strong>
+                    {isDragOver
+                      ? `Drop your ${fileType === 'burp' ? 'JSON' : 'CSV'} file here`
+                      : `Select or drag a ${fileType === 'burp' ? 'Burp JSON' : 'HackerOne CSV'} file`}
+                  </strong>
+                  <span className="af-a5-hint">
+                    {fileType === 'burp'
+                      ? 'Burp Suite target scope JSON (maximum 50 MB).'
+                      : 'CSV with identifier and asset_type columns (maximum 50 MB).'}
+                  </span>
+                </>
+              )}
+            </div>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={fileType === 'burp' ? '.json' : '.csv'}
+              style={{ display: 'none' }}
+              onChange={(e) => handleFileSelection(e.target.files?.[0] || null)}
+            />
+          </>
+        ) : (
+          <>
+            {parsedTargets.some((t) => t.original) && (
+              <Callout tone="info" compact>
+                TLD wildcards (*.domain.*) were expanded to common TLDs: {COMMON_TLDS.join(', ')}.
+              </Callout>
+            )}
+            <PickerTable
+              tableId="config-upload-review"
+              noun={{ one: 'target', many: 'targets' }}
+              rows={parsedTargets}
+              columns={reviewColumns}
+              rowKey={(t) => t.id}
+              selection={selectedTargets}
+              onSelectionChange={setSelectedTargets}
+              searchPlaceholder="Filter parsed targets…"
+              maxHeight="44vh"
+            />
+          </>
+        )}
+
+        {error && <Callout tone="danger" compact>{error}</Callout>}
+      </div>
+    </AppModal>
   );
 }
-
-export default ConfigUploadModal;
-

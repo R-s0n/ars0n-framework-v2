@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 import { notifyScanError } from './apiClient';
 export const initiateAmassIntelScan = async (activeTarget, monitorScanStatus, setIsScanning, setAmassIntelScans, setMostRecentAmassIntelScanStatus, setMostRecentAmassIntelScan, setAmassIntelNetworkRanges, autoScanSessionId) => {
     if (!activeTarget || activeTarget.type !== 'Company') return;
@@ -10,7 +11,7 @@ export const initiateAmassIntelScan = async (activeTarget, monitorScanStatus, se
         const body = { company_name: companyName };
         if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
         
-        const response = await fetch(`/api/amass-intel/run`, {
+        const response = await targetFetch(`/api/amass-intel/run`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
@@ -25,6 +26,7 @@ export const initiateAmassIntelScan = async (activeTarget, monitorScanStatus, se
     } catch (error) {
         notifyScanError('Amass Intel scan', error);
         console.error('Error initiating Amass Intel scan:', error);
+        return false;
     }
 };
 

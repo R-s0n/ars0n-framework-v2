@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 import { notifyScanError } from './apiClient';
 import { monitorActiveScan } from './monitorKatanaURLScanStatus.js';
 
@@ -16,7 +17,7 @@ export const initiateKatanaURLScan = async (
   setIsKatanaURLScanning(true);
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/katana-url/run`, 
       {
         method: 'POST',
@@ -47,6 +48,7 @@ export const initiateKatanaURLScan = async (
     notifyScanError('Katana URL scan', error);
     console.error('[KATANA-URL] Error initiating Katana URL scan:', error);
     setIsKatanaURLScanning(false);
+    return false;
   }
 };
 
