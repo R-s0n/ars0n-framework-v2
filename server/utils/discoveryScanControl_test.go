@@ -54,10 +54,10 @@ func TestDiscoveryStatusUpdatesKeepCancelled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	update := regexp.MustCompile("UPDATE\\s+([a-z0-9_]+)\\s+SET\\s+status\\s*=\\s*\\$1[^`]*`")
+	update := regexp.MustCompile("UPDATE\\s+([a-z0-9_]+)\\s+SET\\s+status\\s*=\\s*\\$1[^`]*`(?:\\s*\\+\\s*scanStatusGuard\\w+)?")
 	found := map[string]int{}
 	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") || f == "discoveryScanControl.go" {
+		if strings.HasSuffix(f, "_test.go") || f == "discoveryScanControl.go" || f == "scanCancel.go" {
 			continue
 		}
 		src, err := os.ReadFile(f)
@@ -69,7 +69,7 @@ func TestDiscoveryStatusUpdatesKeepCancelled(t *testing.T) {
 				continue
 			}
 			found[m[1]]++
-			if !strings.Contains(m[0], "IS DISTINCT FROM 'cancelled'") {
+			if !strings.Contains(m[0], "IS DISTINCT FROM 'cancelled'") && !strings.Contains(m[0], "scanStatusGuard") {
 				t.Errorf("%s: status update on %s does not keep 'cancelled': %s", f, m[1], m[0])
 			}
 		}
@@ -172,15 +172,15 @@ func TestTagDiscoveryDockerArgs(t *testing.T) {
 // clear the registry while the others are alive, or a delete would be let through mid-run.
 func TestDiscoveryRunnersAreReferenceCounted(t *testing.T) {
 	const id = "refcount-test-scan"
-	first := trackDiscoveryRunner(id)
-	second := trackDiscoveryRunner(id)
-	done, ok := discoveryRunnerDone(id)
-	if !ok || !discoveryRunnerAlive(id) {
+	_, first := BeginScanRun("cewl", id)
+	_, second := BeginScanRun("cewl", id)
+	done, ok := ScanRunDone(id)
+	if !ok || !ScanRunAlive(id) {
 		t.Fatal("a tracked runner must read as alive")
 	}
 	first()
 	first() // a second call of the same release must not count twice
-	if !discoveryRunnerAlive(id) {
+	if !ScanRunAlive(id) {
 		t.Fatal("the scan read as finished while one of its two runners was still alive")
 	}
 	select {
@@ -189,7 +189,7 @@ func TestDiscoveryRunnersAreReferenceCounted(t *testing.T) {
 	default:
 	}
 	second()
-	if discoveryRunnerAlive(id) {
+	if ScanRunAlive(id) {
 		t.Fatal("the scan still reads as alive after its last runner returned")
 	}
 	select {
@@ -199,13 +199,12 @@ func TestDiscoveryRunnersAreReferenceCounted(t *testing.T) {
 	}
 }
 
-// Every runner must register itself, tag the commands it spawns, and check for a cancel before it
-// spawns; the loop runners must check on every pass. A runner that skips one of these is a scan a
-// cancel cannot stop, which is the failure this file exists to end, so the source is checked.
+// Every runner must register itself with BeginScanRun, tag commands via NewTaggedDockerCommand,
+// and check ScanStopped before spawning and in loops.
 func TestEveryDiscoveryRunnerRegistersTagsAndChecks(t *testing.T) {
 	type runner struct {
 		file, fn, tool string
-		spawns         bool // runs a docker command (ctl and sublist3r run in-process)
+		spawns         bool
 	}
 	runners := []runner{
 		{"amassUtils.go", "ExecuteAndParseAmassScan", "amass", true},
@@ -237,17 +236,26 @@ func TestEveryDiscoveryRunnerRegistersTagsAndChecks(t *testing.T) {
 		if end >= 0 {
 			body = text[start : start+1+end]
 		}
-		if !strings.Contains(body, "defer trackDiscoveryRunner(scanID)()") {
-			t.Errorf("%s does not register itself with trackDiscoveryRunner", r.fn)
+		if !strings.Contains(body, `BeginScanRun("`+r.tool+`", scanID)`) {
+			t.Errorf("%s does not register itself with BeginScanRun(%q, scanID)", r.fn, r.tool)
+		}
+		if !strings.Contains(body, `ScanStopped(ctx, "`+r.tool+`", scanID)`) {
+			t.Errorf("%s never checks ScanStopped(ctx, %q, scanID)", r.fn, r.tool)
+		}
+		if strings.Contains(body, "WithTimeout(context.Background()") {
+			t.Errorf("%s still derives timeout from context.Background()", r.fn)
+		}
+		if strings.Contains(body, `exec.Command("docker"`) {
+			t.Errorf("%s still calls raw exec.Command(\"docker\"...)", r.fn)
 		}
 		if !r.spawns {
 			continue
 		}
-		if !strings.Contains(body, "tagDiscoveryDockerArgs(") {
-			t.Errorf("%s spawns a docker command without tagging it with the scan id", r.fn)
+		if !strings.Contains(body, "NewTaggedDockerCommand(") {
+			t.Errorf("%s spawns a docker command without NewTaggedDockerCommand", r.fn)
 		}
-		if !strings.Contains(body, `discoveryScanCancelled("`+r.tool+`", scanID)`) {
-			t.Errorf("%s never checks discoveryScanCancelled(%q, scanID) before spawning", r.fn, r.tool)
+		if strings.Contains(body, "ScanWallClockTimeout(") && !strings.Contains(body, "RunWithTimeLimit(") {
+			t.Errorf("%s uses ScanWallClockTimeout without RunWithTimeLimit", r.fn)
 		}
 	}
 
@@ -257,9 +265,9 @@ func TestEveryDiscoveryRunnerRegistersTagsAndChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"defer trackDiscoveryRunner(shuffleDNSScanID)()",
-		"tagDiscoveryDockerArgs(shuffleArgv, shuffleDNSScanID)",
-		`discoveryScanCancelled("shufflednscustom", shuffleDNSScanID)`,
+		`BeginScanRun("shufflednscustom", shuffleDNSScanID)`,
+		`NewTaggedDockerCommand(shuffleCtx, shuffleDNSScanID, shuffleArgv)`,
+		`ScanStopped(shuffleBaseCtx, "shufflednscustom", shuffleDNSScanID)`,
 	} {
 		if !strings.Contains(string(src), want) {
 			t.Errorf("the CeWL-fed ShuffleDNS run is missing %s", want)

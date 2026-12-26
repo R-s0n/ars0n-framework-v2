@@ -231,14 +231,16 @@ const DISCOVERY_SCAN_TOOLS = ['amass', 'sublist3r', 'assetfinder', 'gau', 'ctl',
 
 const cancelScanSchema = z.object({
   scan_id: z.string().uuid().describe('The scan UUID to cancel'),
-  tool: z.enum(['metadata', ...DISCOVERY_SCAN_TOOLS]).optional().describe(
-    'Which tool the scan belongs to. Omit, or "metadata", for a metadata scan. Any Wildcard discovery tool ' +
-    '(' + DISCOVERY_SCAN_TOOLS.join(', ') + ') is stopped by killing its process; the response says how many ' +
-    'processes were stopped, and zero is reported as zero.'),
+  tool: z.string().trim().min(1).optional().describe(
+    'Which scan kind the run belongs to (any registered scan kind key or alias, e.g. subfinder, katana_url, ' +
+    'nuclei, amass_intel, metadata, auto_scan). Omit, or pass "metadata", for a metadata scan. The server ' +
+    'validates the key against the scan kind registry and lists valid keys on unknown_tool. Cancelling ' +
+    'auto_scan stops it after the current step; single-tool runs are stopped immediately or cooperatively ' +
+    'depending on the kind, and the response reports processes stopped and whether results were kept or discarded.'),
 });
 
 function cancelScanPath(tool, scanId) {
-  return tool === 'metadata' ? `/metadata/${scanId}/cancel` : `/scans/${tool}/${scanId}/cancel`;
+  return `/scans/${encodeURIComponent(tool)}/${encodeURIComponent(scanId)}/cancel`;
 }
 
 async function cancelScan(params) {

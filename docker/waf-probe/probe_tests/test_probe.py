@@ -512,6 +512,41 @@ class TestGovernorLatencyFloor(unittest.TestCase):
         self.assertIsNone(g.aborted, "an already-slow target must not abort on its normal latency")
 
 
+class TestRecoveryCheckStopsOnAbort(unittest.TestCase):
+    """After SIGTERM no request goes out any more, so waiting for a healthy answer only outlasts
+    the backend's grace period, and the finished document is lost."""
+
+    def test_aborted_probe_does_not_wait_for_recovery(self):
+        from unittest import mock
+        from probe import governor
+
+        class Recorder:
+            calls = 0
+
+            def get(self, *args, **kwargs):
+                Recorder.calls += 1
+                raise AssertionError("no request may be sent after an abort")
+
+        cfg = config.default_config()
+        g = governor.Governor(cfg)
+        g.aborted = {"rule_id": "operator_abort"}
+        canary = governor.Canary(cfg, Recorder(), g, "http://127.0.0.1/")
+        with mock.patch.object(governor.time, "sleep"):
+            result = canary.recovery_check()
+        self.assertEqual(Recorder.calls, 0)
+        self.assertFalse(result["recovered"])
+
+        class Ctx:
+            pass
+
+        ctx = Ctx()
+        ctx.canary, ctx.governor = canary, g
+        g.aborted = None
+        g.kill()
+        with mock.patch.object(governor.time, "sleep"):
+            self.assertEqual(tests_load.post_load_health(ctx)["verdict"], "unknown")
+
+
 class TestNewCharacterisationTests(unittest.TestCase):
     """Decision logic for the four tests added when everything became on-by-default.
 
@@ -580,6 +615,41 @@ class TestNewCharacterisationTests(unittest.TestCase):
 
         def skip(self, test_id, reason):
             self.skipped.append({"test": test_id, "reason": reason})
+
+    # ---- recovery polling after a stop ---------------------------------------------------
+
+    def _refused(self):
+        r = self._Resp(0, "error", 0)
+        r.error = "budget:aborted"
+        return r
+
+    def test_load_recovery_claims_nothing_after_a_stop_or_a_dropped_connection(self):
+        limited = {"load_ramp": {"verdict": "rate_limited"}}
+        script = [self._Resp(429, "rate_limited"), self._refused()]
+        out = tests_load.load_recovery(self._Ctx(limited, lambda *_: script.pop(0)))
+        self.assertEqual((out["verdict"], out["recommended_backoff_s"], len(out["polls"])),
+                         ("unknown", None, 1))
+
+        script = [self._Resp(0, "error"), self._Resp(429, "rate_limited"), self._Resp()]
+        out = tests_load.load_recovery(self._Ctx(limited, lambda *_: script.pop(0)))
+        self.assertEqual((out["verdict"], out["recovered_after_s"]), ("recovered", 15.0))
+
+    def test_stickiness_claims_nothing_after_a_stop(self):
+        matrix = {"waf_class_matrix": {"classes_inspected": ["sqli_error"]}}
+
+        def run(*answers):
+            script = list(answers)
+            return tests_waf.waf_stickiness(self._Ctx(matrix, lambda *_: script.pop(0)))
+
+        blocked, ok = self._Resp(403, "blocked"), self._Resp()
+        self.assertEqual(run(blocked, self._refused())["verdict"], "unknown")
+
+        out = run(blocked, blocked, blocked, blocked, blocked, blocked, self._refused())
+        self.assertEqual((out["verdict"], out["recovery"]["recovered"]), ("sticky", None))
+
+        out = run(blocked, blocked, blocked, blocked, blocked, blocked, blocked, ok)
+        self.assertEqual((out["verdict"], out["recovery"]["recovered"]), ("sticky", True))
+        self.assertEqual(run(blocked, ok, blocked, ok, blocked, ok)["verdict"], "per_request")
 
     # ---- waf_surface_matrix ------------------------------------------------------------
 

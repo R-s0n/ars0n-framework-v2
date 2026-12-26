@@ -586,6 +586,21 @@ func mergeMaps(dst, src map[string]interface{}) {
 
 // ExecuteAndParseWAFProbeScan drives the probe container and stores the result.
 func ExecuteAndParseWAFProbeScan(scanID, targetURL, scopeTargetID string, cfgJSON []byte) {
+	baseCtx, finishRun := BeginScanRun("waf_probe", scanID)
+	defer finishRun()
+	if baseCtx.Err() != nil {
+		return
+	}
+
+	// Claim the row in one step, after the runner is registered. A cancel marks the row first and looks
+	// for a runner second, so it either makes this claim fail or finds the runner to stop.
+	claimed, err := dbPool.Exec(context.Background(),
+		`UPDATE waf_probe_scans SET status = 'running' WHERE scan_id = $1 AND status = 'pending'`, scanID)
+	if err != nil || claimed.RowsAffected() == 0 {
+		log.Printf("[PROBE] Not starting scan %s for %s: it is no longer pending (error: %v)", scanID, targetURL, err)
+		return
+	}
+
 	defer func() {
 		if rec := recover(); rec != nil {
 			log.Printf("[PROBE] panic in scan %s: %v", scanID, rec)
@@ -595,7 +610,6 @@ func ExecuteAndParseWAFProbeScan(scanID, targetURL, scopeTargetID string, cfgJSO
 
 	log.Printf("[PROBE] Starting probe for %s (scan %s)", targetURL, scanID)
 	start := time.Now()
-	UpdateWAFProbeScanStatus(scanID, "running", "", "", "", "", "", "")
 
 	timeout := probeTimeout(cfgJSON)
 	checkpoint := fmt.Sprintf("/tmp/%s.partial.json", scanID)
@@ -604,7 +618,7 @@ func ExecuteAndParseWAFProbeScan(scanID, targetURL, scopeTargetID string, cfgJSO
 		"--config", "-", "--scan-id", scanID, "--checkpoint", checkpoint}
 
 	// The schema has well over a hundred knobs, so the config goes in on stdin rather than argv.
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(baseCtx, timeout)
 	defer cancel()
 	cmd, stopWatch := NewTaggedDockerCommand(ctx, scanID, append([]string{"docker"}, args...))
 	cmd.Stdin = bytes.NewReader(cfgJSON)
@@ -614,16 +628,29 @@ func ExecuteAndParseWAFProbeScan(scanID, targetURL, scopeTargetID string, cfgJSO
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	err := cmd.Run()
+	err = cmd.Run()
 	stopWatch()
 	execTime := time.Since(start).String()
 	out, errOut := stdout.String(), stderr.String()
+
+	// A document that arrived whole is stored below, even if the run was cancelled just after it. A
+	// probe can also die without one while the abort still waits for it: the row says so then, not baseCtx.
+	if !json.Valid(stdout.Bytes()) && (baseCtx.Err() != nil || wafProbeAborted(scanID)) {
+		log.Printf("[PROBE] Probe aborted for %s (scan %s)", targetURL, scanID)
+		if partial := recoverCheckpoint(checkpoint, "aborted", "operator_kill", "stopped by the operator"); partial != "" {
+			storeProbeResult(scanID, scopeTargetID, "aborted", partial, cmdStr, execTime, out, errOut)
+			return
+		}
+		UpdateWAFProbeScanStatus(scanID, "aborted", "", "", out, errOut, cmdStr, execTime)
+		return
+	}
 
 	if ctx.Err() == context.DeadlineExceeded {
 		// v1 wrote an empty error row here and the operator lost everything. Recover whatever the
 		// probe checkpointed and store it as a partial result instead.
 		log.Printf("[PROBE] Probe timed out for %s after %s", targetURL, timeout)
-		if partial := recoverCheckpoint(checkpoint); partial != "" {
+		if partial := recoverCheckpoint(checkpoint, "partial", "backend_timeout",
+			"the backend timeout expired; this is what the probe had learned by then"); partial != "" {
 			storeProbeResult(scanID, scopeTargetID, "partial", partial, cmdStr, execTime, out, errOut)
 			return
 		}
@@ -666,6 +693,14 @@ func ExecuteAndParseWAFProbeScan(scanID, targetURL, scopeTargetID string, cfgJSO
 	storeProbeResult(scanID, scopeTargetID, status, strings.TrimSpace(out), cmdStr, execTime, out, errOut)
 }
 
+// wafProbeAborted reports whether an operator has aborted this probe.
+func wafProbeAborted(scanID string) bool {
+	var aborted bool
+	err := dbPool.QueryRow(context.Background(),
+		`SELECT status IN ('aborted', 'cancelled') FROM waf_probe_scans WHERE scan_id = $1`, scanID).Scan(&aborted)
+	return err == nil && aborted
+}
+
 func probeTimeout(cfgJSON []byte) time.Duration {
 	var env probeConfigEnvelope
 	_ = json.Unmarshal(cfgJSON, &env)
@@ -687,7 +722,7 @@ func probeTimeout(cfgJSON []byte) time.Duration {
 	return time.Duration(seconds) * time.Second
 }
 
-func recoverCheckpoint(path string) string {
+func recoverCheckpoint(path, status, ruleID, detail string) string {
 	out, err := exec.Command("docker", "exec", wafProbeContainer, "cat", path).Output()
 	if err != nil {
 		return ""
@@ -697,10 +732,10 @@ func recoverCheckpoint(path string) string {
 		return ""
 	}
 	probe["run"] = map[string]interface{}{
-		"status": "partial",
+		"status": status,
 		"abort_reason": map[string]interface{}{
-			"rule_id": "backend_timeout",
-			"detail":  "the backend timeout expired; this is what the probe had learned by then",
+			"rule_id": ruleID,
+			"detail":  detail,
 		},
 	}
 	recovered, err := json.Marshal(probe)
@@ -713,8 +748,10 @@ func recoverCheckpoint(path string) string {
 func storeProbeResult(scanID, scopeTargetID, status, result, cmdStr, execTime, stdout, stderr string) {
 	posture, requests, trips := probeSummary(result)
 
+	// A probe can finish just as it is aborted. The row stays aborted then, but keeps the result.
 	query := `UPDATE waf_probe_scans
-	          SET status = $1, result = $2, error = '', stdout = $3, stderr = $4, command = $5,
+	          SET status = CASE WHEN status IN ('aborted', 'cancelled') THEN status ELSE $1 END,
+	              result = $2, error = '', stdout = $3, stderr = $4, command = $5,
 	              execution_time = $6, posture = $7, requests_sent = $8, trips_used = $9,
 	              schema_version = 2
 	          WHERE scan_id = $10`
@@ -869,13 +906,19 @@ func DryRunWAFProbe(w http.ResponseWriter, r *http.Request) {
 // SIGTERM, so an aborted run still yields everything it had learned.
 func AbortWAFProbeScan(w http.ResponseWriter, r *http.Request) {
 	scanID := mux.Vars(r)["scan_id"]
-
-	_ = exec.Command("docker", "exec", wafProbeContainer,
-		"pkill", "-TERM", "-f", scanID).Run()
-
-	_, _ = dbPool.Exec(context.Background(),
-		`UPDATE waf_probe_scans SET status = 'aborted' WHERE scan_id = $1 AND status IN ('pending','running')`,
-		scanID)
+	_, statusCode, err := CancelScan(
+		r.Context(),
+		AuthUserFromContext(r.Context()),
+		"waf_probe",
+		scanID,
+		ClientIPFromRequest(r),
+		CancelOptions{},
+	)
+	if err != nil {
+		_, msg := cancelErrInfo(err)
+		http.Error(w, msg, statusCode)
+		return
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"status": "abort_requested"})
@@ -921,12 +964,18 @@ func GetWAFProbeScanStatus(w http.ResponseWriter, r *http.Request) {
 		TripsUsed     int       `json:"trips_used"`
 		SchemaVersion int       `json:"schema_version"`
 	}
+	alive := ScanRunAlive(scanID) // read before the row, so a result stored in between is not missed
 	if err := dbPool.QueryRow(context.Background(), query, scanID).Scan(
 		&scan.ScanID, &scan.URL, &scan.Status, &scan.Result, &scan.Error, &scan.Command,
 		&scan.ExecutionTime, &scan.CreatedAt, &scan.Posture, &scan.RequestsSent,
 		&scan.TripsUsed, &scan.SchemaVersion); err != nil {
 		http.Error(w, "Scan not found", http.StatusNotFound)
 		return
+	}
+	// An aborted probe still prints its document. Callers poll this route until the status is final
+	// and then read the result, so the status is not final before the runner has stored it.
+	if alive && scan.Status == "aborted" {
+		scan.Status = "running"
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -963,6 +1012,9 @@ func GetWAFProbeScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 			&createdAt, &posture, &requestsSent, &tripsUsed, &schemaVer, &runID, &endpointLabel); err != nil {
 			continue
 		}
+		if status == "aborted" && ScanRunAlive(scanID) {
+			status = "running" // its document is still on the way, as in GetWAFProbeScanStatus
+		}
 		scans = append(scans, map[string]interface{}{
 			"scan_id": scanID, "url": url, "status": status, "result": result,
 			"error": scanErr, "command": command, "execution_time": execTime,
@@ -994,6 +1046,11 @@ func GetWAFProbeRunResults(w http.ResponseWriter, r *http.Request) {
 	                 execution_time, created_at, COALESCE(posture,''),
 	                 COALESCE(requests_sent,0), COALESCE(trips_used,0)
 	          FROM waf_probe_scans WHERE run_id = $1 ORDER BY created_at ASC`
+	// Read before the rows, so a probe that stores its result in between still counts as in progress.
+	live := map[string]bool{}
+	for _, run := range LiveScanRuns() {
+		live[run.RunID] = true
+	}
 	rows, err := dbPool.Query(context.Background(), query, runID)
 	if err != nil {
 		http.Error(w, "Failed to fetch run", http.StatusInternalServerError)
@@ -1017,8 +1074,9 @@ func GetWAFProbeRunResults(w http.ResponseWriter, r *http.Request) {
 		totalRequests += requestsSent
 		totalTrips += tripsUsed
 		// pending and running are the only states still to come; everything else is terminal,
-		// including error and aborted, which are finished outcomes rather than progress.
-		if status != "pending" && status != "running" {
+		// including error and aborted, which are finished outcomes rather than progress. An aborted
+		// probe whose runner is alive has not stored its document yet.
+		if status != "pending" && status != "running" && !live[scanID] {
 			done++
 		}
 		endpoints = append(endpoints, map[string]interface{}{
@@ -1048,7 +1106,8 @@ func GetWAFProbeRunResults(w http.ResponseWriter, r *http.Request) {
 
 func UpdateWAFProbeScanStatus(scanID, status, result, errorMsg, stdout, stderr, command, execTime string) {
 	query := `UPDATE waf_probe_scans SET status = $1, result = $2, error = $3, stdout = $4,
-	          stderr = $5, command = $6, execution_time = $7 WHERE scan_id = $8`
+	          stderr = $5, command = $6, execution_time = $7 WHERE scan_id = $8
+	          AND (status NOT IN ('aborted', 'cancelled') OR $1 IN ('aborted', 'cancelled'))`
 	if _, err := dbPool.Exec(context.Background(), query, status, result, errorMsg,
 		truncateForLog(stdout), truncateForLog(stderr), command, execTime, scanID); err != nil {
 		log.Printf("[PROBE] Failed to update scan status: %v", err)

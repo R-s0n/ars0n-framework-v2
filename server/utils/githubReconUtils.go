@@ -88,6 +88,11 @@ func RunGitHubReconScan(w http.ResponseWriter, r *http.Request) {
 func ExecuteGitHubReconScan(scanID, companyName string) {
 	log.Printf("[GITHUB-RECON] [INFO] Starting GitHub Recon scan execution for company %s (scan ID: %s)", companyName, scanID)
 	startTime := time.Now()
+	ctx, finishRun := BeginScanRun("github_recon", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "github_recon", scanID) {
+		return
+	}
 
 	// Get GitHub API key from database
 	var keyRowID, rawKeyValue string
@@ -134,7 +139,6 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 	// FOUR OF THIS TOOL'S OPTIONS CANNOT BE HONOURED HERE AT ALL - they are values inside the vendored
 	// python script, not flags on it - and companyUnwireableNotes puts that on the scan row rather than
 	// letting a saved setting quietly do nothing.
-	ctx := context.Background()
 	scopeTargetID := companyScopeTargetForScan(ctx, "github_recon_scans", scanID, "github_recon")
 	tool, settings, notes := companyRunnerSettings(scopeTargetID, "github_recon")
 	plan := githubReconPlanFor(companyName, companyFirstConsolidatedRootDomain(ctx, scopeTargetID), settings)
@@ -151,8 +155,10 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 		companyName, domainName, plan.SeedMode)
 
 	// First, check if the GitHub recon container is running
-	checkCmd := exec.Command("docker", "ps", "--filter", "name=ars0n-framework-v2-github-recon-1", "--format", "{{.Status}}")
+	hkCtx, hkCancel := scanHousekeepingCtx(ctx)
+	checkCmd := exec.CommandContext(hkCtx, "docker", "ps", "--filter", "name=ars0n-framework-v2-github-recon-1", "--format", "{{.Status}}")
 	checkOutput, err := checkCmd.Output()
+	hkCancel()
 	if err != nil {
 		log.Printf("[GITHUB-RECON] [ERROR] Failed to check container status: %v", err)
 		UpdateGitHubReconScanStatus(scanID, "error", "", "", fmt.Sprintf("Failed to check container status: %v", err), "", time.Since(startTime).String())
@@ -169,8 +175,10 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 	}
 
 	// Debug: Check what's in the container
-	debugCmd := exec.Command("docker", "exec", "ars0n-framework-v2-github-recon-1", "ls", "-la", "/app/github-search")
+	hkCtx2, hkCancel2 := scanHousekeepingCtx(ctx)
+	debugCmd := exec.CommandContext(hkCtx2, "docker", "exec", "ars0n-framework-v2-github-recon-1", "ls", "-la", "/app/github-search")
 	debugOutput, debugErr := debugCmd.Output()
+	hkCancel2()
 	if debugErr != nil {
 		log.Printf("[GITHUB-RECON] [DEBUG] Failed to list directory contents: %v", debugErr)
 	} else {
@@ -178,8 +186,10 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 	}
 
 	// Debug: Check if the Python script exists
-	pythonCheckCmd := exec.Command("docker", "exec", "ars0n-framework-v2-github-recon-1", "ls", "-la", plan.ScriptPath)
+	hkCtx3, hkCancel3 := scanHousekeepingCtx(ctx)
+	pythonCheckCmd := exec.CommandContext(hkCtx3, "docker", "exec", "ars0n-framework-v2-github-recon-1", "ls", "-la", plan.ScriptPath)
 	pythonCheckOutput, pythonCheckErr := pythonCheckCmd.Output()
+	hkCancel3()
 	if pythonCheckErr != nil {
 		log.Printf("[GITHUB-RECON] [DEBUG] Python script check failed: %v", pythonCheckErr)
 	} else {
@@ -187,12 +197,18 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 	}
 
 	// Debug: Check the script help to see available parameters
-	helpCmd := exec.Command("docker", "exec", "ars0n-framework-v2-github-recon-1", "python3", plan.ScriptPath, "-h")
+	hkCtx4, hkCancel4 := scanHousekeepingCtx(ctx)
+	helpCmd := exec.CommandContext(hkCtx4, "docker", "exec", "ars0n-framework-v2-github-recon-1", "python3", plan.ScriptPath, "-h")
 	helpOutput, helpErr := helpCmd.Output()
+	hkCancel4()
 	if helpErr != nil {
 		log.Printf("[GITHUB-RECON] [DEBUG] Failed to get help output: %v", helpErr)
 	} else {
 		log.Printf("[GITHUB-RECON] [DEBUG] Script help output:\n%s", string(helpOutput))
+	}
+
+	if ScanStopped(ctx, "github_recon", scanID) {
+		return
 	}
 
 	// Construct the command with unbuffered Python output.
@@ -209,7 +225,7 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 	// The wall-clock deadline (default 120s unless a target overrides it). NewTaggedDockerCommand
 	// tags the exec with ARS0N_SCAN_ID and kills the Python process inside the container if the
 	// deadline expires so timed-out scans cannot keep spending GitHub API rate limits.
-	scanCtx, cancel := context.WithTimeout(context.Background(), plan.ScanTimeout)
+	scanCtx, cancel := RunWithTimeLimit(ctx, plan.ScanTimeout)
 	defer cancel()
 	cmd, stopWatch := NewTaggedDockerCommand(scanCtx, scanID, argv)
 	cmd.Stdout = &stdout
@@ -235,6 +251,16 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 	storedCommand := redactedCommand
 	if preamble := companySettingsPreamble(tool, scopeTargetID, settings, notes); preamble != "" {
 		storedCommand += "\n" + preamble
+	}
+
+	if cause, ok := ScanStopCauseOf(scanCtx); ok && cause.By == "limit" {
+		RecordScanStop(context.Background(), "github_recon", scanID, cause)
+		UpdateGitHubReconScanStatus(scanID, "cancelled", "", stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
+		return
+	}
+	if ScanStopped(ctx, "github_recon", scanID) {
+		UpdateGitHubReconScanStatus(scanID, "cancelled", "", stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
+		return
 	}
 
 	if err != nil {
@@ -312,13 +338,17 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 	if plan.Configured || len(notes) > 0 {
 		successCommand = storedCommand
 	}
+	if ScanStopped(ctx, "github_recon", scanID) {
+		return
+	}
+
 	UpdateGitHubReconScanStatus(scanID, "success", string(resultJSON), string(stdoutStr), "", successCommand, time.Since(startTime).String())
 	log.Printf("[GITHUB-RECON] [INFO] Successfully completed GitHub Recon scan for company %s (scan ID: %s)", companyName, scanID)
 }
 
 func UpdateGitHubReconScanStatus(scanID, status, result, stdout, stderr, command, execTime string) {
 	log.Printf("[GITHUB-RECON] [INFO] Updating GitHub Recon scan status for scan ID %s to %s", scanID, status)
-	query := `UPDATE github_recon_scans SET status = $1, result = $2, stdout = $3, stderr = $4, command = $5, execution_time = $6 WHERE scan_id = $7`
+	query := `UPDATE github_recon_scans SET status = $1, result = $2, stdout = $3, stderr = $4, command = $5, execution_time = $6 WHERE scan_id = $7` + scanStatusGuardParam
 
 	_, err := dbPool.Exec(context.Background(), query, status, result, stdout, stderr, command, execTime, scanID)
 	if err != nil {

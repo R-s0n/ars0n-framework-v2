@@ -225,6 +225,26 @@ func TestSchemaResilientInsertOmitsMissingNotNullDefaultColumns(t *testing.T) {
 	}
 }
 
+func TestBundleInsertLeavesOutInstallLocalUserIDs(t *testing.T) {
+	schema := &bundleSchema{
+		importableTables: map[string]bool{"scope_targets": true, "tool_preferences": true},
+		pk:               map[string][]string{"scope_targets": {"id"}, "tool_preferences": {"id"}},
+		columns: map[string][]string{
+			"scope_targets":    {"id", "scope_target", "created_by"},
+			"tool_preferences": {"id", "scope_target_id", "tool_key", "turned_off", "updated_by"},
+		},
+	}
+	for table, col := range map[string]string{"scope_targets": "created_by", "tool_preferences": "updated_by"} {
+		sqlText, known, err := buildBundleInsertSQL(schema, table)
+		if err != nil || !known {
+			t.Fatalf("buildBundleInsertSQL(%q): known=%v err=%v", table, known, err)
+		}
+		if strings.Contains(sqlText, col) {
+			t.Errorf("import writes %s.%s, a user id of the other install: %s", table, col, sqlText)
+		}
+	}
+}
+
 func TestTryEnableReplicaRoleFallsBackCleanlyForNonSuperuser(t *testing.T) {
 	var seen []string
 	tx := &bundleFakeTx{exec: func(sql string, _ []byte) (pgconn.CommandTag, error) {

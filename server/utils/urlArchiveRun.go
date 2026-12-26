@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 // Running an archive tool across every host an operator selected.
@@ -43,12 +41,21 @@ type archiveHostRun struct {
 // the archive, and summing twelve 300ms failures produces 3.6s, which would clear a run-level floor
 // while every single query in it had failed.
 func runArchiveHosts(
+	ctx context.Context,
+	kindKey, scanID string,
 	targets []ScanHostTarget,
 	perHostTimeout time.Duration,
 	build func(plan archiveQuery) []string,
 	onHost func(t ScanHostTarget, run archiveHostRun),
-) {
-	for _, target := range targets {
+) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for i, target := range targets {
+		if ScanStopped(ctx, kindKey, scanID) {
+			return true
+		}
+		ReportScanProgress(ctx, kindKey, scanID, i, len(targets), fmt.Sprintf("Archive %d of %d", i+1, len(targets)), target.Host)
 		// planArchiveQuery runs per host, not once for the run. It is what refuses an IP literal and
 		// what decides whether the subdomain wildcard is legal for this particular authority, and
 		// both answers differ host by host. A refusal skips that host and leaves the rest alone.
@@ -57,20 +64,21 @@ func runArchiveHosts(
 			t := target
 			t.Skip = plan.SkipReason
 			onHost(t, archiveHostRun{Target: t})
+			ReportScanProgress(ctx, kindKey, scanID, i+1, len(targets), fmt.Sprintf("Archive %d of %d", i+1, len(targets)), target.Host)
 			continue
 		}
 
 		cmdArgs := build(plan)
 		start := time.Now()
 
-		ctx, cancel := context.WithTimeout(context.Background(), perHostTimeout)
-		cmd, stopWatch := NewTaggedDockerCommand(ctx, "archive-"+uuid.New().String(), cmdArgs)
+		hostCtx, cancel := context.WithTimeout(ctx, perHostTimeout)
+		cmd, stopWatch := NewTaggedDockerCommand(hostCtx, scanID, cmdArgs)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
 		log.Printf("[INFO] Archive query for %s: %s", target.Host, strings.Join(cmdArgs, " "))
 		err := cmd.Run()
-		timedOut := ctx.Err() == context.DeadlineExceeded
+		timedOut := hostCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil
 		stopWatch()
 		cancel()
 
@@ -83,7 +91,12 @@ func runArchiveHosts(
 			Elapsed:  time.Since(start),
 			TimedOut: timedOut,
 		})
+		if ScanStopped(ctx, kindKey, scanID) {
+			return true
+		}
+		ReportScanProgress(ctx, kindKey, scanID, i+1, len(targets), fmt.Sprintf("Archive %d of %d", i+1, len(targets)), target.Host)
 	}
+	return false
 }
 
 // archiveHostOutcome converts one host's process result into a recorded outcome plus the URLs it
@@ -196,7 +209,8 @@ func buildArchiveFetchCommand(plan archiveQuery, cfg WaybackURLsURLConfig) []str
 // domain against this value, so passing the host currently being queried would mark every adjacent
 // host's endpoints as direct and destroy the distinction the results modal is built on.
 func executeArchiveScan(
-	tool, table, scanID, targetURL, scopeTargetID string,
+	ctx context.Context,
+	kindKey, tool, table, scanID, targetURL, scopeTargetID string,
 	targets []ScanHostTarget,
 	perHostTimeout time.Duration,
 	build func(plan archiveQuery) []string,
@@ -218,8 +232,18 @@ func executeArchiveScan(
 		allCommands []string
 	)
 
-	runArchiveHosts(targets, perHostTimeout, build, func(t ScanHostTarget, run archiveHostRun) {
+	cancelled := runArchiveHosts(ctx, kindKey, scanID, targets, perHostTimeout, build, func(t ScanHostTarget, run archiveHostRun) {
 		res, urls := archiveHostOutcome(tool, t, run)
+		if run.Err != nil && ScanStopped(ctx, kindKey, scanID) {
+			res.Status = "cancelled"
+			res.Error = ""
+			for _, line := range strings.Split(run.Stdout, "\n") {
+				if line = strings.TrimSpace(line); line != "" {
+					urls = append(urls, line)
+				}
+			}
+			res.URLs = len(urls)
+		}
 		results = append(results, res)
 		allURLs = append(allURLs, urls...)
 		if res.Command != "" {
@@ -232,6 +256,7 @@ func executeArchiveScan(
 			fmt.Fprintf(&allStderr, "# %s\n%s\n", t.Host, run.Stderr)
 		}
 	})
+	cancelled = cancelled || ScanStopped(ctx, kindKey, scanID)
 
 	storeDiscoveryScanOutput(table, scanID, allStdout.String(), allStderr.String())
 	storeHostRunResults(table, scanID, results)
@@ -248,19 +273,31 @@ func executeArchiveScan(
 			succeeded++
 		}
 	}
-	if succeeded == 0 {
+	if !cancelled && succeeded == 0 {
 		update(scanID, "error", "", firstArchiveError(results), command, execTime)
 		return
 	}
 
-	endpoints, err := processURLsWithParameters(allURLs, targetDomain, scanID, tool, scopeTargetID)
-	if err != nil {
-		update(scanID, "error", "", fmt.Sprintf("Failed to process URLs: %v", err), command, execTime)
-		return
-	}
-	if err := storeDiscoveredEndpoints(endpoints); err != nil {
-		update(scanID, "error", "", fmt.Sprintf("Failed to store endpoints: %v", err), command, execTime)
-		return
+	var endpoints []DiscoveredEndpoint
+	if len(allURLs) > 0 || !cancelled {
+		var err error
+		endpoints, err = processURLsWithParameters(allURLs, targetDomain, scanID, tool, scopeTargetID)
+		if err != nil {
+			if cancelled {
+				update(scanID, "cancelled", summariseHostRun(results, 0, 0), "", command, execTime)
+				return
+			}
+			update(scanID, "error", "", fmt.Sprintf("Failed to process URLs: %v", err), command, execTime)
+			return
+		}
+		if err := storeDiscoveredEndpoints(endpoints); err != nil {
+			if cancelled {
+				update(scanID, "cancelled", summariseHostRun(results, 0, 0), "", command, execTime)
+				return
+			}
+			update(scanID, "error", "", fmt.Sprintf("Failed to store endpoints: %v", err), command, execTime)
+			return
+		}
 	}
 
 	direct, adjacent := 0, 0
@@ -270,6 +307,12 @@ func executeArchiveScan(
 		} else {
 			adjacent++
 		}
+	}
+
+	if cancelled {
+		log.Printf("[INFO] %s scan cancelled in %s across %d hosts for %s (%d direct, %d adjacent salvaged)", tool, execTime, len(results), targetURL, direct, adjacent)
+		update(scanID, "cancelled", summariseHostRun(results, direct, adjacent), "", command, execTime)
+		return
 	}
 
 	log.Printf("[INFO] %s scan completed in %s across %d hosts for %s", tool, execTime, len(results), targetURL)
