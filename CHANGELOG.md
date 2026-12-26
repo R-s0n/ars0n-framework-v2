@@ -20,6 +20,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Operational Reliability (Phase 1B/1C):** Streaming O(1) RAM `.rs0n` bundle export with default secret redaction, graceful `SIGTERM`/`SIGINT` server shutdown, `/healthz`, `/readyz`, `/version`, remote container PID cancellation on scan cancel/timeout, and automatic stopped-scanner startup in `docker-broker`.
 - **Distribution & Governance (Phase 4):** Added `docker-compose.ghcr.yml`, `docker-compose.profiles.yml`, `.github/workflows/release-images.yml` (multi-arch `linux/amd64` + `linux/arm64` GHCR with Cosign + SBOM + provenance), `.github/workflows/release.yml`, `scripts/doctor.mjs`, `scripts/bump-version.mjs`, `scripts/package-extension.mjs`, `scripts/supply-chain/release-audit.mjs`, single root `VERSION`, full `GPL-3.0` governance suite, and 6 user guides under `docs/`.
 
+### Fixed
+- **Quiet `.rs0n` imports:** Importing a file never starts traffic. Auto scans that were still running when the file was exported arrive as interrupted, and imported session keepers and self-refreshing tokens arrive switched off. Older files with two unfinished auto scans on one target no longer lose rows, and imports of `1.0` files report the rows that really loaded.
+
 ### Changed
 - **Frontend Performance & Design System (Phase 3):** Set global `data-bs-theme="dark"` and `color-scheme: dark`, unified semantic `--af-*` tokens in `client/src/styles/tokens.css`, removed 21 unscoped `<style>` blocks, built shared UI primitives (`ErrorBoundary`, `ToastProvider`, `ConfirmModal`, `AppModal`, `StateBlocks`, `ToolCard`, `DataTable`), replaced all native `window.confirm()`/`window.alert()` popups, lazy-loaded all 115 modals and the attack catalog (cutting initial JS by 81% from 3.29 MB to 628 KB), converted LaunchPad PNGs to AVIF (-93%), unified icons onto `bootstrap-icons`, and wired error toasts onto scan launchers.
 

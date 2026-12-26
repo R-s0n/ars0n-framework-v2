@@ -1081,32 +1081,33 @@ func rowsToMaps(rows pgx.Rows) ([]map[string]interface{}, error) {
 	return results, nil
 }
 
-func importDatabaseData(exportData *ExportData) error {
+// importDatabaseData loads a legacy v1 bundle and reports what really happened to its rows, counted the
+// same way as importBundle: imported includes the scope targets, failed rows were rejected by the
+// database, and skipped rows belong to a table this schema does not have or does not accept.
+func importDatabaseData(exportData *ExportData) (imported, tables, failed, skipped int, err error) {
 	ctx := context.Background()
 	schema, err := collectBundleSchema(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to inspect database schema: %w", err)
+		return 0, 0, 0, 0, fmt.Errorf("failed to inspect database schema: %w", err)
 	}
 
 	tx, err := dbPool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to begin transaction: %v", err)
+		return 0, 0, 0, 0, fmt.Errorf("failed to begin transaction: %v", err)
 	}
 	defer tx.Rollback(ctx)
 
 	if err := importScopeTargets(tx, exportData.ScopeTargets); err != nil {
-		return fmt.Errorf("failed to import scope targets: %v", err)
+		return 0, 0, 0, 0, fmt.Errorf("failed to import scope targets: %v", err)
 	}
 
-	if err := importTableData(tx, schema, exportData.TableData); err != nil {
-		return fmt.Errorf("failed to import table data: %v", err)
-	}
+	imported, tables, failed, skipped = importTableData(tx, schema, exportData.TableData)
 
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("failed to commit transaction: %v", err)
+		return 0, 0, 0, 0, fmt.Errorf("failed to commit transaction: %v", err)
 	}
 
-	return nil
+	return imported + len(exportData.ScopeTargets), tables, failed, skipped, nil
 }
 
 func convertUUIDValue(value interface{}) interface{} {
@@ -1203,7 +1204,17 @@ func importScopeTargets(tx pgx.Tx, scopeTargets []map[string]interface{}) error 
 	return nil
 }
 
-func importTableData(tx pgx.Tx, schema *bundleSchema, tableData map[string][]map[string]interface{}) error {
+func importTableData(tx pgx.Tx, schema *bundleSchema, tableData map[string][]map[string]interface{}) (imported, tables, failed, skipped int) {
+	load := func(tableName string, records []map[string]interface{}) {
+		n, fail, skip := importTableRecords(tx, schema, tableName, records)
+		imported += n
+		failed += fail
+		skipped += skip
+		if n > 0 {
+			tables++
+		}
+	}
+
 	tableOrder := []string{
 		// Parent tables first
 		"auto_scan_sessions", "auto_scan_state",
@@ -1258,9 +1269,7 @@ func importTableData(tx pgx.Tx, schema *bundleSchema, tableData map[string][]map
 
 	for _, tableName := range tableOrder {
 		if records, exists := tableData[tableName]; exists {
-			if err := importTableRecords(tx, schema, tableName, records); err != nil {
-				return fmt.Errorf("failed to import table %s: %v", tableName, err)
-			}
+			load(tableName, records)
 		}
 	}
 
@@ -1274,23 +1283,21 @@ func importTableData(tx pgx.Tx, schema *bundleSchema, tableData map[string][]map
 			}
 		}
 		if !found {
-			if err := importTableRecords(tx, schema, tableName, records); err != nil {
-				return fmt.Errorf("failed to import table %s: %v", tableName, err)
-			}
+			load(tableName, records)
 		}
 	}
 
-	return nil
+	return imported, tables, failed, skipped
 }
 
-func importTableRecords(tx pgx.Tx, schema *bundleSchema, tableName string, records []map[string]interface{}) error {
+func importTableRecords(tx pgx.Tx, schema *bundleSchema, tableName string, records []map[string]interface{}) (imported, failed, skipped int) {
 	if len(records) == 0 {
-		return nil
+		return 0, 0, 0
 	}
 
 	if schema == nil || !schema.importableTables[tableName] || isBundleDeniedTable(tableName) {
 		log.Printf("[WARN] Legacy v1 import: table %q is not importable (unknown or disallowed), skipping %d records", tableName, len(records))
-		return nil
+		return 0, 0, len(records)
 	}
 
 	validCols := make(map[string]bool, len(schema.columns[tableName]))
@@ -1303,6 +1310,7 @@ func importTableRecords(tx pgx.Tx, schema *bundleSchema, tableName string, recor
 	successCount := 0
 	errorCount := 0
 	for i, record := range records {
+		quietImportedRow(tableName, record)
 		if err := importSingleRecord(tx, tableName, validCols, record); err != nil {
 			errorCount++
 			log.Printf("[WARN] Failed to import record %d in table %s: %v", i+1, tableName, err)
@@ -1316,7 +1324,7 @@ func importTableRecords(tx pgx.Tx, schema *bundleSchema, tableName string, recor
 
 	log.Printf("[INFO] Successfully imported %d/%d records into table: %s (%d errors)",
 		successCount, len(records), tableName, errorCount)
-	return nil
+	return successCount, errorCount, 0
 }
 
 // buildLegacyV1UpsertSQL validates tableName and every column name against the live schema allowlist
