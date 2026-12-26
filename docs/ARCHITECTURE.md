@@ -65,7 +65,7 @@ Ars0n Framework v2 runs the exact same authentication stack whether hosted local
 - **Multi-user RBAC and per-target ACLs:** Admins can generate single-use invite links for collaborators. Every scope target has a creator (`created_by`), visibility mode (`private`, `team`, or `shared`), and per-user ACL grants (`viewer`, `editor`, `owner`). Admins can manage system settings, API keys, and override target ACLs.
 - **Sessions and CSRF:** Authenticated sessions use HttpOnly, SameSite cookies (`__Host-ars0n_session` in `ARS0N_PUBLIC_MODE=true`, `ars0n_session` on local HTTP) paired with a double-submit CSRF cookie (`ars0n_csrf`) and strict `Origin` validation (`ARS0N_ALLOWED_ORIGINS`).
 - **Master KEK Vault (`server/utils/cryptoVault.go`):** Sensitive database columns (third-party recon API keys, AI provider keys, OOB webhook secrets, TOTP secrets, auth credentials, session tokens) are encrypted with AES-256-GCM using a 32-byte Master Key Encryption Key (KEK).
-  - In local mode, if neither `/run/secrets/ars0n_master_key` (`ARS0N_MASTER_KEY_FILE`) nor `ARS0N_MASTER_KEY` is provided, `api` generates and persists a local key at `/app/temp/.ars0n_master_key` and logs a warning.
+  - In local mode, if neither `/run/secrets/ars0n_master_key` (`ARS0N_MASTER_KEY_FILE`) nor `ARS0N_MASTER_KEY` is provided, `api` generates a local key at `/app/temp/.ars0n_master_key`, kept in the `api_secrets` Docker volume, and logs a warning.
   - In `ARS0N_PUBLIC_MODE=true`, startup **refuses to proceed** without an external 32-byte Master KEK, a strong `DB_PASSWORD`, and a strong `ARS0N_BROKER_TOKEN`.
 
 ## Canary Oracle (`oracle`)

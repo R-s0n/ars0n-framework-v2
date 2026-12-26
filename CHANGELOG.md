@@ -22,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - **Quiet `.rs0n` imports:** Importing a file never starts traffic. Auto scans that were still running when the file was exported arrive as interrupted, and imported session keepers and self-refreshing tokens arrive switched off. Older files with two unfinished auto scans on one target no longer lose rows, and imports of `1.0` files report the rows that really loaded.
+- **Saved API keys and two-factor sign-in after an update:** The generated encryption key now has its own Docker volume. Before, every update created a new key, and what was encrypted with the old one could not be read anymore.
 - **Importing your own `.rs0n` export:** Exports leave saved tokens, cookies and passwords out. Importing such a file into the install it came from no longer replaces the saved ones with `[REDACTED]`. The export window can include them if you switch that on.
 - **Passive OSINT:** A target nobody has catalogued yet is a completed scan with 0 subdomains, not a failed one. The scan fails only when no source answers. AlienVault OTX was removed because its API now needs an account.
 
