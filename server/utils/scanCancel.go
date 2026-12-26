@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -560,17 +561,29 @@ func cancelMetadataAdapter(ctx context.Context, runID string, opts CancelOptions
 // print its full document. One request may take 15 seconds and wafw00f 45.
 var wafProbeAbortGrace = 60 * time.Second
 
+// wafProbeWaits holds the scan ids whose abort still waits for the probe's document.
+var wafProbeWaits sync.Map
+
 // stopWAFProbeRunner ends the runner of an aborted probe. The probe answers SIGTERM with its verdict,
 // findings and recommendations on stdout, and cancelling the run context kills the docker client that
-// carries them. So the context is cancelled at once only when no probe process was signalled.
+// carries them. So the context is cancelled at once only when no probe process was signalled. A second
+// cancel finds no process either once the probe has ended, while its document is still on the way: the
+// first cancel's wait goes on then.
 func stopWAFProbeRunner(scanID string, signalled int, stop *StopCause) {
+	if _, waiting := wafProbeWaits.Load(scanID); waiting {
+		return
+	}
 	done, alive := ScanRunDone(scanID)
 	if !alive || signalled == 0 {
 		CancelScanRun(scanID, stop)
 		return
 	}
+	if _, waiting := wafProbeWaits.LoadOrStore(scanID, struct{}{}); waiting {
+		return
+	}
 	grace := time.NewTimer(wafProbeAbortGrace)
 	go func() {
+		defer wafProbeWaits.Delete(scanID)
 		defer grace.Stop()
 		select {
 		case <-done:
@@ -637,7 +650,7 @@ func cancelWAFProbeRunAdapter(ctx context.Context, runID string, opts CancelOpti
 	defer rows.Close()
 
 	var targetID string
-	var runningIDs []string
+	var queuedIDs, runningIDs []string
 	liveCount := 0
 	for rows.Next() {
 		var sid, st, tid string
@@ -649,7 +662,9 @@ func cancelWAFProbeRunAdapter(ctx context.Context, runID string, opts CancelOpti
 		}
 		if isFlipLiveStatus(st) || wafProbeStopping(sid, st) {
 			liveCount++
-			if st != "pending" {
+			if st == "pending" {
+				queuedIDs = append(queuedIDs, sid)
+			} else {
 				runningIDs = append(runningIDs, sid)
 			}
 		}
@@ -668,6 +683,12 @@ func cancelWAFProbeRunAdapter(ctx context.Context, runID string, opts CancelOpti
 		runID)
 	if err != nil {
 		return CancelResult{}, err
+	}
+	// The batch may have moved on to its next probe since the rows were read.
+	for _, sid := range queuedIDs {
+		if ScanRunAlive(sid) {
+			runningIDs = append(runningIDs, sid)
+		}
 	}
 	killed := 0
 	var killErr error

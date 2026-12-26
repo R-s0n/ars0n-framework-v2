@@ -916,7 +916,7 @@ func GetIPPortScanStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `SELECT scan_id, scope_target_id, status, total_network_ranges, processed_network_ranges, 
+	query := `SELECT scan_id, COALESCE(scope_target_id::text, ''), status, total_network_ranges, processed_network_ranges, 
 			  total_ips_discovered, total_ports_scanned, live_web_servers_found, error_message, 
 			  execution_time, created_at, auto_scan_session_id FROM ip_port_scans WHERE scan_id = $1`
 

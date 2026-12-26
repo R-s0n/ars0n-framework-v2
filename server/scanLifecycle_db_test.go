@@ -142,12 +142,13 @@ func TestScanConfigFallbackCarriesNoSecretsAndNoRestrictedTarget(t *testing.T) {
 		at := time.Now().Add(time.Duration(i+1) * 24 * time.Hour)
 		if _, err := dbPool.Exec(ctx, `
 			INSERT INTO httpx_configs (scope_target_id, config, created_at) VALUES ($1, $2, $3)`, c.target,
-			fmt.Sprintf(`{"mark":%q,"threads":7,"customHeaders":"Cookie: SECRET","httpProxy":"http://SECRET:8080"}`, c.mark), at); err != nil {
+			fmt.Sprintf(`{"mark":%q,"threads":7,"customHeaders":"Cookie: SECRET","httpProxy":"http://SECRET:8080",
+				"body":"key=SECRET","requestMethods":"SECRET","path":"/SECRET","resolvers":"SECRET.invalid"}`, c.mark), at); err != nil {
 			t.Fatalf("insert httpx config: %v", err)
 		}
 		if _, err := dbPool.Exec(ctx, `
 			INSERT INTO nuclei_configs (scope_target_id, targets, templates, severities, uploaded_templates, advanced_config, created_at)
-			VALUES ($1, '{}', '{}', '{}', '[]', $2, $3)`, c.target,
+			VALUES ($1, '{}', '{}', '{}', '[{"name":"a.yaml","content":"Cookie: SECRET"}]', $2, $3)`, c.target,
 			fmt.Sprintf(`{"mark":%q,"rate_limit":7,"custom_headers":["Cookie: SECRET"],"proxy":"http://SECRET:8080","interactsh_server":"SECRET.invalid","interactsh_token":"SECRET"}`, c.mark), at); err != nil {
 			t.Fatalf("insert nuclei config: %v", err)
 		}
@@ -181,8 +182,11 @@ func TestScanConfigFallbackCarriesNoSecretsAndNoRestrictedTarget(t *testing.T) {
 			}
 		}
 		// The target's own config keeps everything.
-		if body := get(user, "/httpx-config/"+shared); !strings.Contains(body, "SECRET") {
-			t.Fatalf("%s lost the target's own headers: %s", tc.who, body)
+		if body := get(user, "/httpx-config/"+shared); strings.Count(body, "SECRET") != 6 {
+			t.Fatalf("%s lost some of the target's own settings: %s", tc.who, body)
+		}
+		if body := get(user, "/nuclei-config/"+shared); !strings.Contains(body, `"content":"Cookie: SECRET"`) {
+			t.Fatalf("%s lost the target's own templates: %s", tc.who, body)
 		}
 	}
 

@@ -183,7 +183,7 @@ func RunTier1(ctx context.Context, budget *HostBudget, auth *ScopedAuthContext,
 }
 
 func (r *tier1Run) exhausted() bool {
-	return r.spent >= r.cfg.MaxRequests || r.budget.Aborted() != ""
+	return r.spent >= r.cfg.MaxRequests || r.budget.Aborted() != "" || r.ctx.Err() != nil
 }
 
 func (r *tier1Run) note(s string) { r.notes = append(r.notes, s) }
