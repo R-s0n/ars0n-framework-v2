@@ -1046,3 +1046,335 @@
 .af-menu-check-placeholder {
   visibility: hidden;
 }
+
+/* ============================================================================
+ * AppModal (3.6.5), UnsavedGuard (3.8), ConfirmModal (3.7.2), FormField (3.9.6), Tabs overflow
+ * ============================================================================ */
+.modal-dialog.af-modal {
+  width: calc(100vw - 32px);
+  margin: var(--space-6) auto;
+}
+
+.modal-dialog.af-modal-sm {
+  max-width: var(--modal-sm);
+}
+
+.modal-dialog.af-modal-md {
+  max-width: var(--modal-md);
+}
+
+.modal-dialog.af-modal-lg {
+  max-width: var(--modal-lg);
+}
+
+.modal-dialog.af-modal-xl {
+  max-width: var(--modal-xl);
+}
+
+.modal-dialog.af-modal-full {
+  max-width: calc(100vw - 32px);
+  height: calc(100dvh - 32px);
+  margin: var(--space-4) auto;
+}
+
+.modal-content.af-modal-content {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 64px);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-overlay);
+  color: var(--text);
+  overflow: hidden;
+}
+
+.modal-content.af-modal-content.is-dialog {
+  background-color: var(--surface-overlay) !important;
+  border: 0;
+  --af-table-head-bg: var(--surface-overlay);
+}
+
+.modal-content.af-modal-content.is-sheet,
+.modal-content.af-modal-content.is-workspace {
+  background-color: var(--surface-panel) !important;
+  border: 1px solid var(--border-hairline);
+  --af-table-head-bg: var(--surface-panel);
+}
+
+.af-modal-full .af-modal-content {
+  height: 100%;
+  max-height: none;
+}
+
+.af-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-5) var(--space-5) var(--space-4);
+  flex: none;
+}
+
+.is-sheet .af-modal-head,
+.is-workspace .af-modal-head {
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.af-modal-head-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.af-modal-title {
+  margin: 0;
+  font-size: var(--font-size-20);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-heading);
+  letter-spacing: var(--tracking-heading);
+  color: var(--text);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.af-modal-title:focus {
+  outline: none;
+}
+
+.af-modal-title:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+  border-radius: var(--radius-sm);
+}
+
+.af-modal-lead {
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+  line-height: var(--line-height-body);
+}
+
+.af-modal-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+
+.af-modal-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.af-modal-close {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  margin: -6px -8px 0 0;
+}
+
+.af-modal-tabs {
+  flex: none;
+  padding: 0 var(--space-5);
+}
+
+.af-modal-tools {
+  flex: none;
+  padding: var(--space-4) var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.af-modal-body {
+  flex: 1 1 auto;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 var(--space-5) var(--space-5);
+}
+
+.is-sheet .af-modal-body:not(.is-flush) {
+  padding-top: var(--space-4);
+}
+
+.af-modal-body.is-flush {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.af-modal-foot {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-5);
+  border-top: 1px solid var(--border-hairline);
+}
+
+.af-modal-foot-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.af-modal-foot .af-modal-meta {
+  margin-left: auto;
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Unsaved changes guard (3.8) */
+.af-unsaved-guard {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.af-unsaved-guard-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.af-unsaved-guard-title {
+  margin: 0;
+  font-size: var(--font-size-14);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text);
+}
+
+.af-unsaved-guard-title:focus {
+  outline: none;
+}
+
+.af-unsaved-guard-title:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.af-unsaved-guard-desc {
+  margin: 0;
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+}
+
+.af-unsaved-guard-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.af-unsaved-guard-blocked {
+  font-size: var(--font-size-13);
+  color: var(--warning-text);
+}
+
+/* ConfirmModal body */
+.af-confirm-body {
+  font-size: var(--font-size-14);
+  line-height: var(--line-height-body);
+  color: var(--text-secondary);
+  white-space: pre-line;
+}
+
+.af-confirm-facts {
+  margin-top: var(--space-3);
+}
+
+/* FormField (3.9.6) */
+.af-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.af-field-label-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.af-field-label {
+  margin: 0;
+  font-size: var(--font-size-14);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text);
+}
+
+.af-field-req {
+  color: var(--text-secondary);
+}
+
+.af-field-flag {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-12);
+  color: var(--text-tertiary);
+}
+
+.af-field-prov {
+  margin-left: auto;
+  font-size: var(--font-size-12);
+  color: var(--text-tertiary);
+}
+
+.af-field-hint {
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+}
+
+.af-field-caveat {
+  font-size: var(--font-size-13);
+  color: var(--warning-text);
+}
+
+.af-field-error {
+  font-size: var(--font-size-13);
+  color: var(--danger-text);
+}
+
+/* Tabs overflow & dirty indicator */
+.af-tabs-more {
+  display: inline-flex;
+  align-items: stretch;
+  flex: none;
+}
+
+.af-tab.af-tab-more.is-selected {
+  color: var(--text);
+}
+
+.af-tab.af-tab-more.is-selected::after {
+  content: "";
+  position: absolute;
+  left: var(--space-3);
+  right: var(--space-3);
+  bottom: 0;
+  border-bottom: 2px solid var(--red-tint);
+  border-radius: var(--radius-pill);
+}
+
+.af-tab-dirty-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background-color: var(--text);
+  flex: none;
+}
