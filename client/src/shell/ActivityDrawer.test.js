@@ -84,11 +84,11 @@ describe('ActivityButton and ActivityDrawer (BUILD-SPEC 1.14)', () => {
     expect(captions[0]).toContain('Global');
     expect(captions[1]).toContain('*.northwind.example');
 
-    // Cancel appears on Wildfire and GAU (existing cancel routes), NOT on Amass Intel (until PR 5c)
+    // Cancel appears on Wildfire, GAU, and Amass Intel (unified cancel routes, 5c)
     const gauRow = drawer.querySelector('[data-job-key="gau"]');
     const amassIntelRow = drawer.querySelector('[data-job-key="amass-intel"]');
     expect(within(gauRow).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
-    expect(within(amassIntelRow).queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+    expect(within(amassIntelRow).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
 
     // Clicking Cancel on >60s GAU run opens InlineConfirm with discard copy
     fireEvent.click(within(gauRow).getByRole('button', { name: 'Cancel' }));

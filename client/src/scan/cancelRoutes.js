@@ -1,113 +1,30 @@
-import { ATTACK_TOOL_SECTIONS } from '../data/attackTools';
 import { TOOL_NAMES, toolName, cancelDiscards } from '../data/toolNames';
 import { formatCount } from '../utils/formatters';
 
-const DISCOVERY_CANCEL_KEYS = [
-  'amass',
-  'sublist3r',
-  'assetfinder',
-  'gau',
-  'ctl',
-  'subfinder',
-  'httpx',
-  'shuffledns',
-  'shufflednscustom',
-  'cewl',
-  'gospider',
-  'subdomainizer',
-];
-
 /**
- * Existing cancel routes wired in Area 1b (BUILD-SPEC 2.12).
- * Every other scan kind stays absent until PR 5c wires the generic cancel route for all kinds.
+ * Unified cancel route table for every runnable scan kind (BUILD-SPEC 5.8.3, 4.2.4, 4.4.6).
+ * Every server scan kind uses POST /api/scans/{kind}/{run_id}/cancel with no legacy per-tool routes.
+ * Endpoint consolidation is database-only (kind: null) and intentionally has no Cancel.
  */
-export const CANCEL_ROUTES = {
-  ...Object.fromEntries(
-    DISCOVERY_CANCEL_KEYS.map((key) => [
-      key,
-      (snapshot) => {
-        if (!snapshot?.runId) return null;
-        return {
-          url: `/api/scans/${encodeURIComponent(key)}/${encodeURIComponent(snapshot.runId)}/cancel`,
-          method: 'POST',
-        };
-      },
-    ])
-  ),
-  metadata: (snapshot) => {
-    if (!snapshot?.runId) return null;
-    return {
-      url: `/api/metadata/${encodeURIComponent(snapshot.runId)}/cancel`,
-      method: 'POST',
+function buildUnifiedCancelRoutes() {
+  const routes = {};
+  for (const [toolKey, entry] of Object.entries(TOOL_NAMES)) {
+    if (!entry?.kind || entry.kind === 'endpoint_consolidation') continue;
+    const kind = entry.kind;
+    routes[toolKey] = (snapshot) => {
+      if (!snapshot?.runId) return null;
+      return {
+        url: `/api/scans/${encodeURIComponent(kind)}/${encodeURIComponent(snapshot.runId)}/cancel`,
+        method: 'POST',
+      };
     };
-  },
-  'waf-probe': (snapshot) => {
-    if (!snapshot?.runId) return null;
-    return {
-      url: `/api/waf-probe/abort/${encodeURIComponent(snapshot.runId)}`,
-      method: 'POST',
-    };
-  },
-  ffuf: (snapshot) => {
-    if (!snapshot?.runId) return null;
-    return {
-      url: `/api/fuzz/runs/${encodeURIComponent(snapshot.runId)}/cancel`,
-      method: 'POST',
-    };
-  },
-  'flow-detection': (_snapshot, { targetId } = {}) => {
-    if (!targetId) return null;
-    return {
-      url: `/api/flow-detection/${encodeURIComponent(targetId)}/cancel`,
-      method: 'POST',
-    };
-  },
-  'endpoint-scan': (snapshot, { targetId } = {}) => {
-    if (!targetId || !snapshot?.runId) return null;
-    return {
-      url: `/api/endpoint-scan/${encodeURIComponent(targetId)}/cancel/${encodeURIComponent(snapshot.runId)}`,
-      method: 'POST',
-    };
-  },
-  'reflection-probe': (_snapshot, { targetId } = {}) => {
-    if (!targetId) return null;
-    return {
-      url: `/api/attack-vectors/${encodeURIComponent(targetId)}/reflection-probe/cancel`,
-      method: 'POST',
-    };
-  },
-  triage: (_snapshot, { targetId } = {}) => {
-    if (!targetId) return null;
-    return {
-      url: `/api/triage/${encodeURIComponent(targetId)}/run/cancel`,
-      method: 'POST',
-    };
-  },
-  'auto-scan': (_snapshot, { targetId } = {}) => {
-    if (!targetId) return null;
-    return {
-      url: `/api/api/auto-scan-state/${encodeURIComponent(targetId)}`,
-      method: 'POST',
-      body: { is_paused: false, is_cancelled: true },
-    };
-  },
-  wildfire: () => ({ custom: 'wildfire' }),
-  slowburn: () => ({ custom: 'slowburn' }),
-  ...Object.fromEntries(
-    ATTACK_TOOL_SECTIONS.flatMap((section) =>
-      section.tools.map((tool) => [
-        tool.key,
-        (_snapshot, { targetId } = {}) => {
-          if (!targetId) return null;
-          return {
-            url: `/api/${encodeURIComponent(section.key)}/${encodeURIComponent(targetId)}/${encodeURIComponent(tool.key)}/cancel`,
-            method: 'POST',
-          };
-        },
-      ])
-    )
-  ),
-};
+  }
+  routes.wildfire = () => ({ custom: 'wildfire' });
+  routes.slowburn = () => ({ custom: 'slowburn' });
+  return Object.freeze(routes);
+}
+
+export const CANCEL_ROUTES = buildUnifiedCancelRoutes();
 
 export function hasCancelRoute(toolKey) {
   return Boolean(toolKey && Object.prototype.hasOwnProperty.call(CANCEL_ROUTES, toolKey));
