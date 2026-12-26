@@ -9,6 +9,7 @@ Ars0n Framework v2
   <a href="#getting-started">Getting Started</a> •
   <a href="#workflows">Workflows</a> •
   <a href="#mcp-server-ai-assistant-integration">MCP Server</a> •
+  <a href="#ars0n-security-ecosystem">Ecosystem</a> •
   <a href="#troubleshooting">Troubleshooting</a> •
   <a href="#frequently-asked-questions">FAQs</a> •
   <a href="https://www.youtube.com/@rs0n_live" target=”_blank”>YouTube</a> •
@@ -1055,7 +1056,7 @@ A: Use GitHub Issues for bugs in the tool functionality and GitHub Discussions f
 A: Yes! The project is open-source and welcomes contributions. Check the repository for contribution guidelines and current development priorities.
 
 **Q: Is there a community or Discord server?**  
-A: Follow rs0n on YouTube (@rs0n_live) and LinkedIn for updates. Community platforms may be established as the project grows.
+A: The community is the free forum at [rs0n.win](https://rs0n.win). There is no Discord server. For updates, follow [YouTube](https://www.youtube.com/@rs0n_live) (`@rs0n_live`), [LinkedIn](https://www.linkedin.com/company/ars0n-security/) (Ars0n Security), and [X](https://x.com/ars0nsecurity) (`@ars0nsecurity`).
 
 **Q: How often is the framework updated?**  
 A: Updates depend on rs0n's availability as this is a passion project balanced with full-time work and family commitments. Critical bugs are prioritized, with new features added as time permits.
@@ -1072,6 +1073,20 @@ A: Follow responsible disclosure practices:
 - Never exploit vulnerabilities for personal gain or malicious purposes
 - Give organizations reasonable time to fix issues before public disclosure
 
+## Ars0n Security Ecosystem
+
+The framework is built by Harrison Richardson (`rs0n`) and [Ars0n Security](https://ars0nsecurity.com). It is free, self-hosted, and works on its own. This is what else we run:
+
+| Site | What It Is |
+| --- | --- |
+| [Ars0n Security](https://ars0nsecurity.com) | Veteran-owned, AI-native security firm for small and medium businesses. Web, API, cloud, and AI red teaming, vulnerability triage, secure code review, threat modeling, MCP and AI supply chain security reviews, and managed secure software. Home of the [DREAM Initiative](https://ars0nsecurity.com/dream-initiative) for founders and transitioning veterans. |
+| [rs0n.io](https://rs0n.io) | Free web security and attack surface scanners, SSRF and XSS payload references, and CVE dossiers with detection rules. Also a REST API and an MCP server with OAuth 2.1. [Private webhooks](https://rs0n.io/webhook) for out-of-band (OAST) testing need a paid plan. |
+| [rs0n.xyz](https://rs0n.xyz) | Free six-session [bug bounty workshop](https://rs0n.xyz/workshop) that covers recon, manual testing, STRIDE threat modeling, and report writing, plus slides, notes, and resources. |
+| [rs0n.win](https://rs0n.win) | Free community forum for bug bounty, AppSec, and security careers. |
+| [rs0n.ai](https://rs0n.ai) | Cloud-hosted framework workflows for AI agents. Under construction. |
+
+Follow along on [YouTube](https://www.youtube.com/@rs0n_live) (`@rs0n_live`), [LinkedIn](https://www.linkedin.com/company/ars0n-security/) (Ars0n Security), and [X](https://x.com/ars0nsecurity) (`@ars0nsecurity`).
+
 ## License
 
 This project is licensed under the GNU General Public License v3.0 (GPL-3.0). This means:
@@ -1086,4 +1101,4 @@ This project is licensed under the GNU General Public License v3.0 (GPL-3.0). Th
 For more details, see the [LICENSE](LICENSE) file in the repository.
 
 <p align="right">~ by rs0n w/ ❤️</p>
-<p align="center"><em>Copyright (C) 2025 Arson Security, LLC</em></p>
+<p align="center"><em>Copyright (C) 2025-2027 Ars0n Security</em></p>
