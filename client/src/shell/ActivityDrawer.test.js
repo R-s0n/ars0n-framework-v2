@@ -16,7 +16,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderDrawer(store, { activeTarget = { id: 't-1', scope_target: '*.northwind.example', type: 'Wildcard' } } = {}) {
+function renderDrawer(
+  store,
+  {
+    activeTarget = { id: 't-1', scope_target: '*.northwind.example', type: 'Wildcard' },
+    pollServer = false,
+    onSelectTarget = undefined,
+    onNavigateHash = undefined,
+  } = {}
+) {
   return render(
     <ToastProvider>
       <ScanStateProvider
@@ -25,7 +33,13 @@ function renderDrawer(store, { activeTarget = { id: 't-1', scope_target: '*.nort
         targetLabel={activeTarget?.scope_target || ''}
         targetType={activeTarget?.type || ''}
       >
-        <ActivityProvider activeTarget={activeTarget}>
+        <ActivityProvider
+          activeTarget={activeTarget}
+          pollServer={pollServer}
+          onSelectTarget={onSelectTarget}
+          onNavigateHash={onNavigateHash}
+          hasSectionRoutes
+        >
           <ActivityButton />
           <ActivityDrawer />
         </ActivityProvider>
@@ -180,5 +194,123 @@ describe('ActivityButton and ActivityDrawer (BUILD-SPEC 1.14)', () => {
     expect(within(drawer).getByText('Subfinder')).toBeInTheDocument();
     expect(within(drawer).getByText('Assetfinder')).toBeInTheDocument();
     expect(within(drawer).getByText('GAU')).toBeInTheDocument();
+  });
+
+  test('5d polls GET /api/activity, shows collapsed other-target group, Started by AI agent, and Switch to target', async () => {
+    const onSelectTarget = vi.fn();
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        server_time: '2026-12-26T10:00:00Z',
+        window_seconds: 600,
+        poll_after_ms: 3000,
+        running_count: 1,
+        needs_ok_count: 0,
+        items: [
+          {
+            key: 'gau_url:r-99',
+            kind: 'gau_url',
+            tool: 'gau',
+            label: 'GAU',
+            workflow: 'url',
+            section: 'url/archive-js-mining',
+            run_id: 'r-99',
+            scope_target: { id: 't-2', name: 'https://app.other.example', type: 'URL', restricted: false },
+            started_by: { via: 'mcp', user_id: 'u1', name: 'Owner', you: true },
+            state: 'running',
+            started_at: '2026-12-26T09:59:00Z',
+            progress: { done: 1, total: 4, unit: 'archive', label: 'Archive 1 of 4', item: 'app.other.example' },
+            cancel: { allowed: true, method: 'POST', url: '/api/scans/gau_url/r-99/cancel', stops: 'now', results: 'kept' },
+          },
+          {
+            key: 'katana_url:r-88',
+            kind: 'katana_url',
+            tool: 'katana',
+            label: 'Katana',
+            workflow: 'url',
+            section: 'url/live-crawling',
+            run_id: 'r-88',
+            scope_target: { id: 't-2', name: 'https://app.other.example', type: 'URL', restricted: false },
+            started_by: { via: 'browser', user_id: 'u1', name: 'Owner', you: true },
+            state: 'cancelled',
+            started_at: '2026-12-26T09:55:00Z',
+            finished_at: '2026-12-26T09:56:40Z',
+            result: { count: 22, noun: 'endpoints' },
+            stop: { by: 'user', you: true, name: 'Owner', reason: null, detail: null, results: 'kept' },
+            cancel: { allowed: false, reason: 'finished', stops: 'now', results: 'kept' },
+          },
+        ],
+      }),
+    });
+
+    const store = createScanStore();
+    renderDrawer(store, { pollServer: true, onSelectTarget });
+
+    const btn = await screen.findByRole('button', { name: 'Activity, 1 running' });
+    expect(fetchMock).toHaveBeenCalledWith('/api/activity?window_seconds=600&include_finished=true');
+    fireEvent.click(btn);
+
+    const drawer = document.getElementById('af-activity-drawer');
+    // Other target group starts collapsed with count and Switch to target
+    expect(within(drawer).getByText('https://app.other.example')).toBeInTheDocument();
+    expect(within(drawer).queryByText('Started by AI agent')).not.toBeInTheDocument();
+
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Expand https://app.other.example' }));
+    expect(within(drawer).getByText('Started by AI agent')).toBeInTheDocument();
+    expect(within(drawer).getByText('Cancelled by you after 1m 40s \u00b7 22 endpoints kept')).toBeInTheDocument();
+
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Switch to target' }));
+    expect(onSelectTarget).toHaveBeenCalledWith({ id: 't-2' });
+  });
+
+  test('5d fetches GET /api/scans/{kind}/{runId}/state on terminal transition and enriches stop metadata', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        item: {
+          key: 'subfinder:sf-77',
+          kind: 'subfinder',
+          run_id: 'sf-77',
+          state: 'cancelled',
+          started_by: { via: 'mcp', user_id: 'u1', name: 'Owner', you: true },
+          stop: { by: 'agent', you: false, name: 'Owner', reason: null, detail: null, results: 'discarded' },
+          result: null,
+        },
+      }),
+    });
+
+    const store = createScanStore();
+    renderDrawer(store, { pollServer: false });
+
+    act(() => {
+      store.publish('subfinder', {
+        toolKey: 'subfinder',
+        targetId: 't-1',
+        sectionKey: 'wildcard/subdomain-scraping',
+        status: 'running',
+        runId: 'sf-77',
+        startedAt: Date.now() - 10000,
+      });
+    });
+
+    await act(async () => {
+      store.publish('subfinder', {
+        toolKey: 'subfinder',
+        targetId: 't-1',
+        sectionKey: 'wildcard/subdomain-scraping',
+        status: 'cancelled',
+        runId: 'sf-77',
+        startedAt: Date.now() - 10000,
+        finishedAt: Date.now(),
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith('/api/scans/subfinder/sf-77/state');
+    expect(store.get('subfinder').stop).toMatchObject({
+      actor: 'agent',
+      results: 'discarded',
+    });
   });
 });

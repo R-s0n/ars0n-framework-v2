@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { showToast, dismissToast } from '../components/ui/ToastProvider';
-import { defaultSectionLabelFor } from '../data/toolNames';
+import { TOOL_NAMES, defaultSectionLabelFor } from '../data/toolNames';
+import { mapServerStop } from './activityMapper';
 import { formatCount } from '../utils/formatters';
 
 const ScanStoreContext = createContext(null);
@@ -34,6 +35,7 @@ function ScanAnnouncer({ store, onNavigateSection, onOpenActivity }) {
   const [politeText, setPoliteText] = useState('');
   const [alertText, setAlertText] = useState('');
   const batchStateRef = useRef(new Map());
+  const fetchedStateKeysRef = useRef(new Set());
 
   useEffect(() => {
     if (!store) return undefined;
@@ -41,6 +43,34 @@ function ScanAnnouncer({ store, onNavigateSection, onOpenActivity }) {
       const { to, scan, record, batchId, visible } = event;
       const label = scan.jobLabel || scan.name;
       const sectionTitle = scan.sectionLabel || '';
+
+      // Fetch GET /api/scans/{kind}/{runId}/state once on terminal transition (BUILD-SPEC 4.4.7)
+      // to enrich card Cancelled/Interrupted lines with stop actor, reason, and startedBy.
+      const kind = TOOL_NAMES[scan.toolKey]?.kind || null;
+      const runId = scan.runId && scan.runId !== 'current' ? scan.runId : null;
+      if (kind && runId && typeof fetch === 'function') {
+        const fetchKey = `${kind}:${runId}:${to}`;
+        if (!fetchedStateKeysRef.current.has(fetchKey)) {
+          fetchedStateKeysRef.current.add(fetchKey);
+          Promise.resolve(
+            fetch(`/api/scans/${encodeURIComponent(kind)}/${encodeURIComponent(runId)}/state`)
+          )
+            .then((res) => (res && res.ok ? res.json() : null))
+            .then((data) => {
+              const item = data?.item;
+              if (!item) return;
+              store.enrichRunMeta(scan.toolKey, runId, {
+                stop: mapServerStop(item.stop, item.result),
+                startedBy: item.started_by || null,
+                resultCount: typeof item.result?.count === 'number' ? item.result.count : undefined,
+                resultNoun: item.result?.noun || undefined,
+              });
+            })
+            .catch(() => {
+              // Optional enrichment; never fail UI when endpoint is absent or unreachable.
+            });
+        }
+      }
 
       // 1. Screen reader announcements (never coalesced for failures; polite for completed/partial/cancelled/interrupted)
       if (to === 'completed') {

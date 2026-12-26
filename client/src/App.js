@@ -8543,8 +8543,10 @@ function App() {
       <ToolPreferencesProvider value={toolPreferences}>
       <ActivityProvider
         activeTarget={activeTarget}
+        scopeTargets={scopeTargets}
         autoScan={autoScan}
         onNavigateHash={navigate}
+        onSelectTarget={selectTarget}
         hasSectionRoutes={true}
         openDrawerRef={openActivityRef}
       >

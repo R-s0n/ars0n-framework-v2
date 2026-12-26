@@ -6,9 +6,12 @@ import {
   InlineConfirm,
   StatusPill,
   TimeAgo,
+  showToast,
 } from '../components/ui';
 import { useActivity } from './ActivityProvider';
 import { useElapsed, useScanActions } from '../scan/useScanState';
+import { buildCancelConfirm, shouldConfirmCancel } from '../scan/cancelRoutes';
+import { formatActivityCancelledLine } from '../scan/activityMapper';
 import { cancelDiscards } from '../data/toolNames';
 import {
   formatCount,
@@ -33,6 +36,8 @@ const OUTCOME_PRIORITY = {
  */
 export function toActivityJob(scan) {
   if (!scan) return null;
+  if (scan.source === 'server' || scan.source === 'client') return scan;
+
   const toolKey = scan.toolKey || '';
   const kind = toolKey === 'auto-scan'
     ? 'auto_scan'
@@ -66,6 +71,7 @@ export function toActivityJob(scan) {
     id: scan.id || `${toolKey}:${scan.targetId || 'global'}:${scan.runId || 'current'}`,
     kind,
     jobKey: toolKey,
+    runId: scan.runId || null,
     label: scan.name || toolKey,
     displayTitle: scan.jobLabel || scan.name || toolKey,
     scopeTargetId: scan.targetId === '*' ? null : (scan.targetId || null),
@@ -81,12 +87,14 @@ export function toActivityJob(scan) {
     progress: scan.progress ? { done: scan.progress.done, total: scan.progress.total } : null,
     progressLabel,
     currentItem: scan.currentItem || null,
+    resultNoun: scan.resultNoun || null,
     resultSummary,
     error: typeof scan.error === 'string' ? scan.error : (scan.error?.summary || null),
     partialReason: scan.partialReason || null,
+    stop: scan.stop || null,
     canCancel: Boolean(scan.canCancel),
     confirmCancel: kind === 'auto_scan' || kind === 'wildfire' || kind === 'slowburn' || Boolean(scan.partOfAutoScan),
-    startedBy: scan.startedBy?.via === 'mcp' ? 'agent' : (scan.startedBy ? 'user' : null),
+    startedBy: scan.startedBy || null,
     needsOk: null,
     batchId: scan.batchId || null,
     source: 'client',
@@ -94,21 +102,35 @@ export function toActivityJob(scan) {
   };
 }
 
-function RunningJobRow({ job, autoScan, hasSectionRoutes, onNavigateHash, onCloseDrawer }) {
-  const {
-    cancel,
-    confirmCancel,
-    dismissConfirm,
-    confirmCancelOpen,
-    confirmConfig,
-    cancelling,
-    cancelError,
-  } = useScanActions(job.jobKey);
+function isAgentStarted(startedBy) {
+  if (!startedBy) return false;
+  if (startedBy === 'agent') return true;
+  return startedBy?.via === 'mcp';
+}
+
+function RunningJobRow({
+  job,
+  autoScan,
+  activeTargetId,
+  hasSectionRoutes,
+  onNavigateHash,
+  onSelectTarget,
+  onCloseDrawer,
+  onRefreshActivity,
+}) {
+  const isServerOnly = job.source === 'server';
+  const clientActions = useScanActions(isServerOnly ? null : job.jobKey);
+  const [serverConfirmOpen, setServerConfirmOpen] = useState(false);
+  const [serverConfirmConfig, setServerConfirmConfig] = useState(null);
+  const [serverCancelling, setServerCancelling] = useState(false);
+  const [serverCancelError, setServerCancelError] = useState(null);
+
   const elapsedMs = useElapsed(job.rawScan);
 
-  const isGlobal = job.kind === 'wildfire' || job.kind === 'slowburn';
+  const isGlobal = job.kind === 'wildfire' || job.kind === 'slowburn' || !job.scopeTargetId;
+  const isOtherTarget = Boolean(job.scopeTargetId && activeTargetId && job.scopeTargetId !== activeTargetId);
   const isPaused = job.status === 'paused';
-  const isCancelling = job.status === 'cancelling' || cancelling;
+  const isCancelling = job.status === 'cancelling' || (isServerOnly ? serverCancelling : clientActions.cancelling);
   const pillSuffix = job.status === 'running' && elapsedMs !== null
     ? formatElapsedClock(elapsedMs)
     : null;
@@ -129,29 +151,84 @@ function RunningJobRow({ job, autoScan, hasSectionRoutes, onNavigateHash, onClos
     linkHref = job.sectionHash;
   }
 
-  const pct = job.progress ? formatPercent(job.progress.done, job.progress.total) : null;
+  const pct = job.progress && job.progress.total
+    ? formatPercent(job.progress.done, job.progress.total)
+    : null;
   const barMuted = isPaused || isCancelling;
 
   const handleLinkClick = (e) => {
     if (!linkHref) return;
     e.preventDefault();
-    onNavigateHash?.(linkHref);
+    if (isOtherTarget && job.scopeTargetId) {
+      onSelectTarget?.(job.scopeTargetId, linkHref);
+    } else {
+      onNavigateHash?.(linkHref);
+    }
     onCloseDrawer?.(false);
   };
 
-  const handleCancelClick = () => {
-    cancel({
-      stepLabel: autoScan?.progress?.label || job.progressLabel,
-      currentTarget: job.currentItem,
-      scopeTargetLabel: job.scopeTargetLabel,
-    });
+  const performServerCancel = async () => {
+    if (!job.cancelUrl) return;
+    setServerCancelError(null);
+    setServerCancelling(true);
+    setServerConfirmOpen(false);
+    try {
+      const res = await fetch(job.cancelUrl, { method: job.cancelMethod || 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.kill_error) {
+        setServerCancelError(data.kill_error || data.message || data.error || `HTTP ${res.status}`);
+        return;
+      }
+      if (data.cancelled === false) {
+        showToast({
+          variant: 'info',
+          title: `${job.label} already finished`,
+          message: data.message || 'This scan already finished.',
+        });
+      }
+      onRefreshActivity?.();
+    } catch (err) {
+      setServerCancelError(err?.message || 'Could not reach the server.');
+    } finally {
+      setServerCancelling(false);
+    }
   };
 
+  const handleCancelClick = () => {
+    if (!isServerOnly) {
+      clientActions.cancel({
+        stepLabel: autoScan?.progress?.label || job.progressLabel,
+        currentTarget: job.currentItem,
+        scopeTargetLabel: job.scopeTargetLabel,
+        outsideTargetView: isOtherTarget,
+      });
+      return;
+    }
+
+    const needConfirm = shouldConfirmCancel(job.rawScan, Date.now()) || job.confirmCancel;
+    if (needConfirm) {
+      const cfg = buildCancelConfirm(job.rawScan, {
+        stepLabel: job.progressLabel,
+        currentTarget: job.currentItem,
+        scopeTargetLabel: job.scopeTargetLabel,
+        outsideTargetView: isOtherTarget,
+      });
+      setServerConfirmConfig(cfg);
+      setServerConfirmOpen(true);
+    } else {
+      performServerCancel();
+    }
+  };
+
+  const confirmOpen = isServerOnly ? serverConfirmOpen : clientActions.confirmCancelOpen;
+  const confirmConfig = isServerOnly ? serverConfirmConfig : clientActions.confirmConfig;
+  const cancelError = isServerOnly ? serverCancelError : clientActions.cancelError;
+
   return (
-    <div className="af-activity-job" data-job-key={job.jobKey}>
+    <div className="af-activity-job" data-job-key={job.jobKey} data-job-source={job.source}>
       <div className="af-activity-row-head">
         <span className="af-activity-job-title">{job.displayTitle}</span>
-        <StatusPill status={job.status} suffix={pillSuffix} />
+        <StatusPill status={isCancelling ? 'cancelling' : job.status} suffix={pillSuffix} />
       </div>
 
       {linkText && (
@@ -168,7 +245,11 @@ function RunningJobRow({ job, autoScan, hasSectionRoutes, onNavigateHash, onClos
         )
       )}
 
-      {isGlobal && (
+      {isAgentStarted(job.startedBy) && (
+        <span className="af-activity-hint">Started by AI agent</span>
+      )}
+
+      {(job.kind === 'wildfire' || job.kind === 'slowburn') && (
         <span className="af-activity-hint">
           Runs in this browser tab. Closing or refreshing the tab stops it.
         </span>
@@ -187,7 +268,7 @@ function RunningJobRow({ job, autoScan, hasSectionRoutes, onNavigateHash, onClos
           </span>
 
           <span className="af-activity-run-actions">
-            {isPaused && job.kind === 'auto_scan' && autoScan?.actions?.resume && (
+            {isPaused && job.kind === 'auto_scan' && !isOtherTarget && autoScan?.actions?.resume && (
               <Button
                 tier="link"
                 size="sm"
@@ -222,16 +303,16 @@ function RunningJobRow({ job, autoScan, hasSectionRoutes, onNavigateHash, onClos
         </div>
       </div>
 
-      {confirmCancelOpen && confirmConfig && (
+      {confirmOpen && confirmConfig && (
         <InlineConfirm
-          open={confirmCancelOpen}
+          open={confirmOpen}
           title={confirmConfig.title}
           body={confirmConfig.body}
           confirmLabel={confirmConfig.confirmLabel}
           cancelLabel={confirmConfig.cancelLabel}
           tone={confirmConfig.tone}
-          onConfirm={confirmCancel}
-          onCancel={dismissConfirm}
+          onConfirm={isServerOnly ? performServerCancel : clientActions.confirmCancel}
+          onCancel={isServerOnly ? () => setServerConfirmOpen(false) : clientActions.dismissConfirm}
         />
       )}
 
@@ -244,7 +325,14 @@ function RunningJobRow({ job, autoScan, hasSectionRoutes, onNavigateHash, onClos
   );
 }
 
-function FinishedJobRow({ job, hasSectionRoutes, onNavigateHash, onCloseDrawer }) {
+function FinishedJobRow({
+  job,
+  activeTargetId,
+  hasSectionRoutes,
+  onNavigateHash,
+  onSelectTarget,
+  onCloseDrawer,
+}) {
   const metaParts = [];
   if (job.status === 'completed') {
     if (job.resultSummary) metaParts.push(job.resultSummary);
@@ -254,7 +342,9 @@ function FinishedJobRow({ job, hasSectionRoutes, onNavigateHash, onCloseDrawer }
   } else if (job.status === 'failed') {
     if (job.error) metaParts.push(job.error);
   } else if (job.status === 'cancelled') {
-    if (cancelDiscards(job.jobKey)) {
+    if (job.stop) {
+      metaParts.push(formatActivityCancelledLine(job));
+    } else if (cancelDiscards(job.jobKey)) {
       metaParts.push('Cancelled \u00b7 results discarded');
     } else if (job.resultSummary) {
       metaParts.push(`Cancelled \u00b7 ${job.resultSummary} kept`);
@@ -267,6 +357,7 @@ function FinishedJobRow({ job, hasSectionRoutes, onNavigateHash, onCloseDrawer }
 
   const locationText = [job.scopeTargetLabel, job.sectionLabel].filter(Boolean).join(' \u00b7 ');
   const linkHref = hasSectionRoutes && job.sectionHash ? job.sectionHash : null;
+  const isOtherTarget = Boolean(job.scopeTargetId && activeTargetId && job.scopeTargetId !== activeTargetId);
 
   return (
     <div className="af-activity-fin" data-finished-key={job.jobKey}>
@@ -281,7 +372,11 @@ function FinishedJobRow({ job, hasSectionRoutes, onNavigateHash, onCloseDrawer }
             className="af-activity-sec-link"
             onClick={(e) => {
               e.preventDefault();
-              onNavigateHash?.(linkHref);
+              if (isOtherTarget && job.scopeTargetId) {
+                onSelectTarget?.(job.scopeTargetId, linkHref);
+              } else {
+                onNavigateHash?.(linkHref);
+              }
               onCloseDrawer?.(false);
             }}
           >
@@ -290,6 +385,9 @@ function FinishedJobRow({ job, hasSectionRoutes, onNavigateHash, onCloseDrawer }
         ) : (
           <span className="af-activity-sec-text">{locationText}</span>
         )
+      )}
+      {isAgentStarted(job.startedBy) && (
+        <span className="af-activity-hint">Started by AI agent</span>
       )}
       <div className="af-activity-hint">
         {metaParts.length > 0 && (
@@ -304,7 +402,14 @@ function FinishedJobRow({ job, hasSectionRoutes, onNavigateHash, onCloseDrawer }
   );
 }
 
-function CoalescedBatchRow({ batch, hasSectionRoutes, onNavigateHash, onCloseDrawer }) {
+function CoalescedBatchRow({
+  batch,
+  activeTargetId,
+  hasSectionRoutes,
+  onNavigateHash,
+  onSelectTarget,
+  onCloseDrawer,
+}) {
   const [expanded, setExpanded] = useState(false);
   const { jobs, batchId } = batch;
 
@@ -371,8 +476,10 @@ function CoalescedBatchRow({ batch, hasSectionRoutes, onNavigateHash, onCloseDra
             <FinishedJobRow
               key={j.id}
               job={j}
+              activeTargetId={activeTargetId}
               hasSectionRoutes={hasSectionRoutes}
               onNavigateHash={onNavigateHash}
+              onSelectTarget={onSelectTarget}
               onCloseDrawer={onCloseDrawer}
             />
           ))}
@@ -382,7 +489,16 @@ function CoalescedBatchRow({ batch, hasSectionRoutes, onNavigateHash, onCloseDra
   );
 }
 
-function JobGroup({ caption, typeTag = null, jobs, renderRow }) {
+function JobGroup({
+  caption,
+  typeTag = null,
+  jobs,
+  collapsible = false,
+  defaultCollapsed = false,
+  onSwitchTarget = null,
+  renderRow,
+}) {
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [expanded, setExpanded] = useState(false);
   if (!jobs || jobs.length === 0) return null;
   const visibleJobs = expanded ? jobs : jobs.slice(0, GROUP_PAGE_SIZE);
@@ -390,21 +506,45 @@ function JobGroup({ caption, typeTag = null, jobs, renderRow }) {
 
   return (
     <section className="af-activity-group">
-      <div className="af-activity-grp-cap">
-        {typeTag && <span className="af-type-tag">{typeTag}</span>}
-        <span className={typeTag ? 'af-mono' : undefined}>{caption}</span>
-      </div>
-      {visibleJobs.map(renderRow)}
-      {jobs.length > GROUP_PAGE_SIZE && (
-        <div className="af-activity-more">
-          <Button
-            tier="link"
-            size="sm"
-            onClick={() => setExpanded((prev) => !prev)}
-          >
-            {expanded ? 'Show fewer' : `Show ${hiddenCount} more`}
+      <div className="af-activity-grp-cap" style={{ justifyContent: 'space-between' }}>
+        <span className="af-a5-inline">
+          {collapsible && (
+            <Button
+              tier="ghost"
+              size="sm"
+              icon={collapsed ? 'bi-chevron-right' : 'bi-chevron-down'}
+              aria-expanded={!collapsed}
+              aria-label={collapsed ? `Expand ${caption}` : `Collapse ${caption}`}
+              onClick={() => setCollapsed((prev) => !prev)}
+            />
+          )}
+          {typeTag && <span className="af-type-tag">{typeTag}</span>}
+          <span className={typeTag ? 'af-mono' : undefined}>{caption}</span>
+          {collapsible && (
+            <span className="af-a5-hint af-tabular">({formatCount(jobs.length)})</span>
+          )}
+        </span>
+        {onSwitchTarget && (
+          <Button tier="link" size="sm" onClick={onSwitchTarget}>
+            Switch to target
           </Button>
-        </div>
+        )}
+      </div>
+      {!collapsed && (
+        <>
+          {visibleJobs.map(renderRow)}
+          {jobs.length > GROUP_PAGE_SIZE && (
+            <div className="af-activity-more">
+              <Button
+                tier="link"
+                size="sm"
+                onClick={() => setExpanded((prev) => !prev)}
+              >
+                {expanded ? 'Show fewer' : `Show ${hiddenCount} more`}
+              </Button>
+            </div>
+          )}
+        </>
       )}
     </section>
   );
@@ -455,7 +595,7 @@ export function ActivityButton() {
 }
 
 /**
- * Non-modal right-edge Activity drawer (BUILD-SPEC 1.14.3, Activity board).
+ * Non-modal right-edge Activity drawer (BUILD-SPEC 1.14.3, 4.4.6, Activity board).
  */
 export default function ActivityDrawer() {
   const activity = useActivity();
@@ -465,6 +605,7 @@ export default function ActivityDrawer() {
 
   const isOpen = Boolean(activity?.isOpen);
   const scrollToFinishedToken = activity?.scrollToFinishedToken || 0;
+  const activeTargetId = activity?.activeTarget?.id || null;
 
   useEffect(() => {
     if (isOpen) {
@@ -486,21 +627,43 @@ export default function ActivityDrawer() {
   const globalJobs = useMemo(() => {
     const order = { wildfire: 0, slowburn: 1 };
     return runningJobs
-      .filter((j) => j.kind === 'wildfire' || j.kind === 'slowburn')
+      .filter((j) => j.kind === 'wildfire' || j.kind === 'slowburn' || !j.scopeTargetId)
       .sort((a, b) => (order[a.kind] ?? 9) - (order[b.kind] ?? 9));
   }, [runningJobs]);
 
-  const targetJobs = useMemo(() => {
+  const activeTargetJobs = useMemo(() => {
     return runningJobs
-      .filter((j) => j.kind !== 'wildfire' && j.kind !== 'slowburn')
+      .filter((j) => {
+        if (j.kind === 'wildfire' || j.kind === 'slowburn' || !j.scopeTargetId) return false;
+        if (!activeTargetId) return true;
+        return j.scopeTargetId === activeTargetId;
+      })
       .sort((a, b) => {
         if (a.kind === 'auto_scan' && b.kind !== 'auto_scan') return -1;
         if (b.kind === 'auto_scan' && a.kind !== 'auto_scan') return 1;
         return 0;
       });
-  }, [runningJobs]);
+  }, [runningJobs, activeTargetId]);
 
-  // Coalesce >2 completed/partial finishes that share a 10s batchId (1.14.3, R23)
+  const otherTargetGroups = useMemo(() => {
+    if (!activeTargetId) return [];
+    const byTarget = new Map();
+    for (const job of runningJobs) {
+      if (job.kind === 'wildfire' || job.kind === 'slowburn' || !job.scopeTargetId) continue;
+      if (job.scopeTargetId === activeTargetId) continue;
+      if (!byTarget.has(job.scopeTargetId)) {
+        byTarget.set(job.scopeTargetId, {
+          targetId: job.scopeTargetId,
+          label: job.scopeTargetLabel || job.scopeTargetId,
+          type: job.scopeTargetType || null,
+          jobs: [],
+        });
+      }
+      byTarget.get(job.scopeTargetId).jobs.push(job);
+    }
+    return [...byTarget.values()];
+  }, [runningJobs, activeTargetId]);
+
   const finishedEntries = useMemo(() => {
     const jobs = (activity?.recent || []).map(toActivityJob).filter(Boolean);
     const batchCounts = new Map();
@@ -532,17 +695,21 @@ export default function ActivityDrawer() {
 
   const {
     closeDrawer,
+    refreshActivity,
     activeRunningCount,
     pausedCount,
     activeTarget,
     autoScan,
     onNavigateHash,
+    onSelectTarget,
     hasSectionRoutes,
   } = activity;
 
   const headParts = [`${activeRunningCount} running`];
   if (pausedCount > 0) headParts.push(`${pausedCount} paused`);
-  if (activeTarget?.scope_target) {
+  if (otherTargetGroups.length > 0) {
+    headParts.push('across targets');
+  } else if (activeTarget?.scope_target) {
     headParts.push(`${activeTarget.scope_target} and global runs`);
   } else {
     headParts.push('global runs');
@@ -601,9 +768,12 @@ export default function ActivityDrawer() {
                   key={job.id}
                   job={job}
                   autoScan={autoScan}
+                  activeTargetId={activeTargetId}
                   hasSectionRoutes={hasSectionRoutes}
                   onNavigateHash={onNavigateHash}
+                  onSelectTarget={onSelectTarget}
                   onCloseDrawer={closeDrawer}
+                  onRefreshActivity={refreshActivity}
                 />
               )}
             />
@@ -611,18 +781,49 @@ export default function ActivityDrawer() {
             <JobGroup
               caption={activeTarget?.scope_target || 'Active target'}
               typeTag={activeTarget?.type || null}
-              jobs={targetJobs}
+              jobs={activeTargetJobs}
               renderRow={(job) => (
                 <RunningJobRow
                   key={job.id}
                   job={job}
                   autoScan={autoScan}
+                  activeTargetId={activeTargetId}
                   hasSectionRoutes={hasSectionRoutes}
                   onNavigateHash={onNavigateHash}
+                  onSelectTarget={onSelectTarget}
                   onCloseDrawer={closeDrawer}
+                  onRefreshActivity={refreshActivity}
                 />
               )}
             />
+
+            {otherTargetGroups.map((group) => (
+              <JobGroup
+                key={group.targetId}
+                caption={group.label}
+                typeTag={group.type}
+                jobs={group.jobs}
+                collapsible
+                defaultCollapsed
+                onSwitchTarget={() => {
+                  onSelectTarget?.(group.targetId);
+                  closeDrawer(false);
+                }}
+                renderRow={(job) => (
+                  <RunningJobRow
+                    key={job.id}
+                    job={job}
+                    autoScan={autoScan}
+                    activeTargetId={activeTargetId}
+                    hasSectionRoutes={hasSectionRoutes}
+                    onNavigateHash={onNavigateHash}
+                    onSelectTarget={onSelectTarget}
+                    onCloseDrawer={closeDrawer}
+                    onRefreshActivity={refreshActivity}
+                  />
+                )}
+              />
+            ))}
 
             {finishedEntries.length > 0 && (
               <section className="af-activity-group" ref={finishedRef}>
@@ -634,16 +835,20 @@ export default function ActivityDrawer() {
                     <CoalescedBatchRow
                       key={entry.batchId}
                       batch={entry}
+                      activeTargetId={activeTargetId}
                       hasSectionRoutes={hasSectionRoutes}
                       onNavigateHash={onNavigateHash}
+                      onSelectTarget={onSelectTarget}
                       onCloseDrawer={closeDrawer}
                     />
                   ) : (
                     <FinishedJobRow
                       key={entry.job.id}
                       job={entry.job}
+                      activeTargetId={activeTargetId}
                       hasSectionRoutes={hasSectionRoutes}
                       onNavigateHash={onNavigateHash}
+                      onSelectTarget={onSelectTarget}
                       onCloseDrawer={closeDrawer}
                     />
                   )
