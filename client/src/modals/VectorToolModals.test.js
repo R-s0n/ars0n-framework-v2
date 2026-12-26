@@ -96,7 +96,7 @@ test('the results modal mounts and shows the findings', async () => {
 test('the results modal reports how many vectors were never tested', async () => {
   render(<VectorToolResultsModal show handleClose={() => {}} activeTarget={TARGET} tool={TOOL} category="xss" />);
   await waitFor(() => expect(screen.getByText(/never tested/)).toBeInTheDocument());
-  expect(screen.getByText(/Not tested \(2\)/)).toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: /Not tested\s*2/ })).toBeInTheDocument();
   expect(screen.getByText(/vectors tested/)).toBeInTheDocument();
 });
 

@@ -296,6 +296,7 @@ export default function DetailDrawer({
   emptyText = 'Select a row to see details',
   ariaLabel = 'Row details',
   className = '',
+  children = null,
 }) {
   const [allOpen, setAllOpen] = useState(false);
   const allFieldsId = useId();
@@ -383,7 +384,7 @@ export default function DetailDrawer({
       </div>
 
       <div className="af-detail-drawer-body">
-        {!title && cappedFacts.length === 0 && (!sections || sections.length === 0) ? (
+        {!title && !children && cappedFacts.length === 0 && (!sections || sections.length === 0) ? (
           <div className="af-detail-drawer-empty">{emptyText}</div>
         ) : (
           <>
@@ -403,6 +404,8 @@ export default function DetailDrawer({
             {Array.isArray(sections) && sections.map((sec, idx) => (
               <DrawerSection key={sec.key || sec.title || idx} section={sec} />
             ))}
+
+            {children}
 
             {normalizedAllFields.length > 0 && (
               <div className="af-drawer-all-fields">

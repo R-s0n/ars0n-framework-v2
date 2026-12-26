@@ -1481,3 +1481,266 @@
   flex-wrap: wrap;
   gap: var(--space-1);
 }
+
+/* ============================================================================
+ * A2 Triage Workspace utilities (token-only, min 12px)
+ * ============================================================================ */
+.af-a2-run-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-canvas);
+  font-size: var(--font-size-13);
+}
+
+.af-a2-run-select {
+  min-width: 18rem;
+  max-width: 100%;
+}
+
+.af-a2-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-canvas);
+  font-size: var(--font-size-13);
+}
+
+.af-a2-strip-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 7rem;
+}
+
+.af-a2-strip-label {
+  font-size: var(--font-size-12);
+  color: var(--text-secondary);
+}
+
+.af-a2-strip-value {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-14);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.af-a2-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--surface-raised);
+  color: var(--text-secondary);
+  font-size: var(--font-size-12);
+  font-weight: var(--font-weight-medium);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.af-a2-badge.is-danger {
+  background-color: var(--danger-bg);
+  border-color: var(--danger-icon);
+  color: var(--danger-text);
+}
+
+.af-a2-badge.is-warning {
+  background-color: var(--warning-bg);
+  border-color: var(--warning-icon);
+  color: var(--warning-text);
+}
+
+.af-a2-badge.is-success {
+  background-color: var(--success-bg);
+  border-color: var(--success-icon);
+  color: var(--success-text);
+}
+
+.af-a2-badge.is-info {
+  background-color: var(--info-bg);
+  border-color: var(--info-icon);
+  color: var(--info-text);
+}
+
+.af-a2-badge.is-chain {
+  background-color: var(--af-chain-bg);
+  border-color: var(--af-chain-border);
+  color: var(--af-chain-text);
+}
+
+.af-a2-badge.is-muted {
+  background-color: var(--surface-canvas);
+  border-color: var(--border-hairline);
+  color: var(--text-tertiary);
+}
+
+.af-a2-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-canvas);
+}
+
+.af-a2-card.is-accent {
+  border-color: var(--border-subtle);
+  background-color: var(--surface-raised);
+}
+
+.af-a2-tile-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: var(--space-3);
+}
+
+.af-a2-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-canvas);
+}
+
+.af-a2-tile-label {
+  font-size: var(--font-size-12);
+  color: var(--text-secondary);
+}
+
+.af-a2-tile-value {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-20);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.af-a2-tile-value.is-warning {
+  color: var(--warning-text);
+}
+
+.af-a2-tile-value.is-danger {
+  color: var(--danger-text);
+}
+
+.af-a2-tile-value.is-success {
+  color: var(--success-text);
+}
+
+.af-a2-tile-sub {
+  font-size: var(--font-size-12);
+  color: var(--text-secondary);
+}
+
+.af-a2-mark {
+  background-color: var(--af-mark-bg);
+  color: var(--af-mark-fg);
+  padding: 0 2px;
+  border-radius: 2px;
+}
+
+.af-a2-split {
+  display: grid;
+  grid-template-columns: minmax(20rem, 26rem) minmax(0, 1fr);
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+@media (max-width: 960px) {
+  .af-a2-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+.af-a2-split-list {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border-hairline);
+  overflow: auto;
+  max-height: 62vh;
+}
+
+.af-a2-split-detail {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  max-height: 62vh;
+  padding: var(--space-4);
+  gap: var(--space-3);
+}
+
+.af-a2-list-item {
+  width: 100%;
+  text-align: left;
+  appearance: none;
+  border: 0;
+  border-bottom: 1px solid var(--border-hairline);
+  background: transparent;
+  color: var(--text);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  cursor: pointer;
+  transition: var(--transition-colors);
+}
+
+.af-a2-list-item:hover {
+  background-color: var(--surface-raised);
+}
+
+.af-a2-list-item.is-active {
+  background-color: var(--surface-raised);
+  box-shadow: inset 2px 0 0 var(--red-tint);
+}
+
+.af-a2-accordion-btn {
+  width: 100%;
+  text-align: left;
+  appearance: none;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-canvas);
+  color: var(--text);
+  padding: var(--space-3);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+
+.af-a2-accordion-btn:hover {
+  background-color: var(--surface-raised);
+}
+
+.af-a2-pre {
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-sunken);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-12);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 20rem;
+  overflow: auto;
+}

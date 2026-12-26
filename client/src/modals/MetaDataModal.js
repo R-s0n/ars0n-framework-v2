@@ -1,1305 +1,649 @@
-import { Modal, Badge, Accordion, Form, Row, Col, Button, OverlayTrigger, Tooltip, Pagination, Spinner } from 'react-bootstrap';
-import { useEffect, useState, useMemo, memo } from 'react';
-import useDebounce from '../hooks/useDebounce';
-import { calculateROIScore, getPriorityLevel } from '../components/ROIReport';
-import { showToast } from '../components/ui';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AppModal,
+  Button,
+  DataTable,
+  HttpStatusCode,
+  InlineConfirm,
+  MetricGrid,
+  StatusPill,
+  showToast,
+  standardRowActions,
+} from '../components/ui';
+import { calculateROIScore } from '../components/ROIReport';
+import { formatBytes, formatCount, formatRelativeTime } from '../utils/formatters';
 
-// G1.4: resolve a screenshot to a renderable src without shipping base64 inline. Prefers an
-// inline base64 blob if present (back-compat with the full payload), otherwise points at the
-// on-demand endpoint when the list flagged has_screenshot.
-const getScreenshotSrc = (item) => {
-  if (item.screenshot) return `data:image/png;base64,${item.screenshot}`;
-  if (item.has_screenshot && item.id) return `/api/api/target-urls/${item.id}/screenshot`;
+function getScreenshotSrc(item) {
+  if (item?.screenshot) return `data:image/png;base64,${item.screenshot}`;
+  if (item?.has_screenshot && item?.id) return `/api/api/target-urls/${item.id}/screenshot`;
   return null;
-};
+}
+
+function getSafeString(value) {
+  if (!value) return '';
+  if (typeof value === 'object' && 'String' in value) return value.String || '';
+  return String(value);
+}
+
+function getSSLIssues(url) {
+  const issues = [];
+  if (url?.has_deprecated_tls) issues.push('Deprecated TLS');
+  if (url?.has_expired_ssl) issues.push('Expired SSL');
+  if (url?.has_mismatched_ssl) issues.push('Mismatched SSL');
+  if (url?.has_revoked_ssl) issues.push('Revoked SSL');
+  if (url?.has_self_signed_ssl) issues.push('Self-Signed SSL');
+  if (url?.has_untrusted_root_ssl) issues.push('Untrusted Root');
+  return issues;
+}
+
+function parseJsonSafe(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  if (typeof raw === 'string') {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function extractTechnologies(url) {
+  if (Array.isArray(url?.technologies) && url.technologies.length > 0) {
+    return url.technologies.map(String);
+  }
+  const findings = Array.isArray(url?.findings_json)
+    ? url.findings_json
+    : (parseJsonSafe(url?.findings_json) || []);
+  if (!Array.isArray(findings)) return [];
+  const names = [];
+  for (const f of findings) {
+    const name = f?.info?.name || f?.['template-id'] || (typeof f === 'string' ? f : '');
+    if (name && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+function extractKatanaUrls(url) {
+  const parsed = parseJsonSafe(url?.katana_results);
+  if (Array.isArray(parsed)) return parsed.map((u) => (typeof u === 'string' ? u : u?.url || '')).filter(Boolean);
+  return [];
+}
+
+function extractFfufEndpoints(url) {
+  const parsed = parseJsonSafe(url?.ffuf_results);
+  if (parsed && Array.isArray(parsed.endpoints)) {
+    return parsed.endpoints.map((e) => (typeof e === 'string' ? e : e?.url || e?.path || '')).filter(Boolean);
+  }
+  return [];
+}
+
+function extractDnsEntries(url) {
+  const fields = [
+    ['A', url?.dns_a_records],
+    ['AAAA', url?.dns_aaaa_records],
+    ['CNAME', url?.dns_cname_records],
+    ['MX', url?.dns_mx_records],
+    ['TXT', url?.dns_txt_records],
+    ['NS', url?.dns_ns_records],
+    ['PTR', url?.dns_ptr_records],
+    ['SRV', url?.dns_srv_records],
+  ];
+  const entries = [];
+  for (const [label, raw] of fields) {
+    const list = Array.isArray(raw) ? raw : parseJsonSafe(raw);
+    if (Array.isArray(list) && list.length > 0) {
+      entries.push({ label, value: list.join(', '), mono: true });
+    }
+  }
+  return entries;
+}
+
+function statusBucket(code) {
+  const num = Number(code);
+  if (!Number.isFinite(num) || num <= 0) return 'no_response';
+  if (num >= 200 && num < 300) return '2xx';
+  if (num >= 300 && num < 400) return '3xx';
+  if (num >= 400 && num < 500) return '4xx';
+  if (num >= 500 && num < 600) return '5xx';
+  return 'no_response';
+}
 
 const MetaDataModal = memo(({
   showMetaDataModal,
   handleCloseMetaDataModal,
+  metaDataResults,
   targetURLs = [],
   setTargetURLs,
   fetchScopeTargets,
-  onPopulateBurp
+  onPopulateBurp,
 }) => {
-  const [sortColumn, setSortColumn] = useState('roi');
-  const [sortDirection, setSortDirection] = useState('desc');
-  const [filters, setFilters] = useState({
-    url: '',
-    statusCode: '',
-    sslIssues: '',
-    webServer: '',
-    technologies: '',
-    contentLength: ''
-  });
-  const [addingUrls, setAddingUrls] = useState(new Set());
-  const [deletingUrls, setDeletingUrls] = useState(new Set());
+  const [statusFilter, setStatusFilter] = useState('');
+  const [serverFilter, setServerFilter] = useState('');
+  const [techFilter, setTechFilter] = useState('');
+  const [sslOnly, setSslOnly] = useState(false);
+  const [lengthRange, setLengthRange] = useState({ min: '', max: '' });
   const [existingScopeTargets, setExistingScopeTargets] = useState([]);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [itemsPerPage] = useState(25);
-  const [isLoading, setIsLoading] = useState(true);
-  const [lightboxImage, setLightboxImage] = useState(null);
-  const [copySuccess, setCopySuccess] = useState(false);
+  const [addingUrls, setAddingUrls] = useState(() => new Set());
+  const [deletingIds, setDeletingIds] = useState(() => new Set());
+  const [drawerDeleteId, setDrawerDeleteId] = useState(null);
+  const [footerMeta, setFooterMeta] = useState('');
 
   useEffect(() => {
+    if (!setTargetURLs) return undefined;
     const handleMetadataScanComplete = (event) => {
       setTargetURLs(event.detail);
     };
-
     window.addEventListener('metadataScanComplete', handleMetadataScanComplete);
-
-    return () => {
-      window.removeEventListener('metadataScanComplete', handleMetadataScanComplete);
-    };
+    return () => window.removeEventListener('metadataScanComplete', handleMetadataScanComplete);
   }, [setTargetURLs]);
+
+  const fetchExistingScopeTargets = useCallback(async () => {
+    try {
+      const response = await fetch('/api/scopetarget/read');
+      if (response.ok) {
+        const data = await response.json();
+        setExistingScopeTargets(Array.isArray(data) ? data : []);
+      }
+    } catch {
+      // Non-blocking
+    }
+  }, []);
 
   useEffect(() => {
     if (showMetaDataModal) {
-      setIsLoading(true);
       fetchExistingScopeTargets();
-    } else {
-      setIsLoading(true);
-      setCurrentPage(1);
+      setDrawerDeleteId(null);
     }
-  }, [showMetaDataModal]);
+  }, [showMetaDataModal, fetchExistingScopeTargets]);
 
-  useEffect(() => {
-    if (showMetaDataModal && Array.isArray(targetURLs) && targetURLs.length > 0) {
-      requestAnimationFrame(() => {
-        setIsLoading(false);
-      });
+  const existingUrlSet = useMemo(() => {
+    const s = new Set();
+    for (const t of existingScopeTargets) {
+      if (t.type === 'URL' && t.scope_target) s.add(t.scope_target);
     }
-  }, [showMetaDataModal, targetURLs]);
+    return s;
+  }, [existingScopeTargets]);
 
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [filters, sortColumn, sortDirection]);
-
-  useEffect(() => {
-    const handleEsc = (e) => {
-      if (e.key === 'Escape' && lightboxImage) {
-        setLightboxImage(null);
-      }
-    };
-    window.addEventListener('keydown', handleEsc);
-    return () => window.removeEventListener('keydown', handleEsc);
-  }, [lightboxImage]);
-
-  const fetchExistingScopeTargets = async () => {
-    try {
-      const response = await fetch(`/api/scopetarget/read`);
-      if (response.ok) {
-        const data = await response.json();
-        setExistingScopeTargets(data);
-      }
-    } catch (error) {
-    }
-  };
-
-  const isUrlAlreadyScopeTarget = (url) => {
-    return existingScopeTargets.some(
-      target => target.type === 'URL' && target.scope_target === url
-    );
-  };
-
-  const getStatusCodeColor = (statusCode) => {
-    if (!statusCode) return { bg: 'secondary', text: 'white' };
-    if (statusCode >= 200 && statusCode < 300) return { bg: 'success', text: 'dark' };
-    if (statusCode >= 300 && statusCode < 400) return { bg: 'info', text: 'dark' };
-    if (statusCode === 401 || statusCode === 403) return { bg: 'danger', text: 'white' };
-    if (statusCode >= 400 && statusCode < 500) return { bg: 'warning', text: 'dark' };
-    if (statusCode >= 500) return { bg: 'danger', text: 'white' };
-    return { bg: 'secondary', text: 'white' };
-  };
-
-  const getSafeValue = (value) => {
-    if (!value) return '';
-    if (typeof value === 'object' && 'String' in value) {
-      return value.String || '';
-    }
-    return value;
-  };
-
-  const getSSLIssues = (url) => {
-    const sslIssues = [];
-    if (url.has_deprecated_tls) sslIssues.push('Deprecated TLS');
-    if (url.has_expired_ssl) sslIssues.push('Expired SSL');
-    if (url.has_mismatched_ssl) sslIssues.push('Mismatched SSL');
-    if (url.has_revoked_ssl) sslIssues.push('Revoked SSL');
-    if (url.has_self_signed_ssl) sslIssues.push('Self-Signed SSL');
-    if (url.has_untrusted_root_ssl) sslIssues.push('Untrusted Root');
-    return sslIssues;
-  };
-
-  const getSSLIssuesCount = (url) => {
-    return getSSLIssues(url).length;
-  };
-
-  const hasSSLIssue = (url, issueType) => {
-    const sslIssues = getSSLIssues(url);
-    if (issueType === 'has_issues') return sslIssues.length > 0;
-    if (issueType === 'no_issues') return sslIssues.length === 0;
-    return sslIssues.includes(issueType);
-  };
-
-  const getKatanaUrlsCount = (url) => {
-    if (!url.katana_results) return 0;
-    if (Array.isArray(url.katana_results)) return url.katana_results.length;
-    if (typeof url.katana_results === 'string') {
+  const normalizedRows = useMemo(() => {
+    const list = Array.isArray(targetURLs) ? targetURLs : [];
+    return list.map((u, idx) => {
+      let roiScore = 0;
       try {
-        const parsed = JSON.parse(url.katana_results);
-        return Array.isArray(parsed) ? parsed.length : 0;
+        roiScore = calculateROIScore(u).score;
       } catch {
-        return 0;
+        roiScore = 0;
       }
-    }
-    return 0;
-  };
-
-  const getFfufEndpointsCount = (url) => {
-    if (!url.ffuf_results) return 0;
-    if (typeof url.ffuf_results === 'object' && url.ffuf_results.endpoints) {
-      return url.ffuf_results.endpoints.length;
-    }
-    if (typeof url.ffuf_results === 'string') {
-      try {
-        const parsed = JSON.parse(url.ffuf_results);
-        return parsed.endpoints ? parsed.endpoints.length : 0;
-      } catch {
-        return 0;
-      }
-    }
-    return 0;
-  };
-
-  const getTechnologiesCount = (url) => {
-    if (url.technologies && Array.isArray(url.technologies)) {
-      return url.technologies.length;
-    }
-    const findings = Array.isArray(url.findings_json) ? url.findings_json : [];
-    return findings.length;
-  };
-
-  const handleFilterChange = (filterKey, value) => {
-    setFilters(prev => ({
-      ...prev,
-      [filterKey]: value
-    }));
-  };
-
-  const clearFilters = () => {
-    setFilters({
-      url: '',
-      statusCode: '',
-      sslIssues: '',
-      webServer: '',
-      technologies: '',
-      contentLength: ''
+      const sslIssues = getSSLIssues(u);
+      const techs = extractTechnologies(u);
+      const katana = extractKatanaUrls(u);
+      const ffuf = extractFfufEndpoints(u);
+      return {
+        ...u,
+        __key: u.id || `${u.url}-${idx}`,
+        __title: getSafeString(u.title),
+        __server: getSafeString(u.web_server || u.webserver),
+        __status: u.status_code ? Number(u.status_code) : null,
+        __length: u.content_length !== undefined && u.content_length !== null ? Number(u.content_length) : null,
+        __sslIssues: sslIssues,
+        __techs: techs,
+        __katana: katana,
+        __ffuf: ffuf,
+        __roi: roiScore,
+      };
     });
-  };
+  }, [targetURLs]);
 
   const handleDeleteUrl = async (urlId) => {
-    if (deletingUrls.has(urlId)) return;
-    
-    setDeletingUrls(prev => new Set(prev).add(urlId));
-    
+    if (!urlId || deletingIds.has(urlId)) return;
+    setDeletingIds((prev) => new Set(prev).add(urlId));
     try {
-      const response = await fetch(`/api/api/target-urls/${urlId}`, {
-        method: 'DELETE',
-      });
-
-      if (!response.ok) {
-        throw new Error('Failed to delete URL from database');
+      const response = await fetch(`/api/api/target-urls/${urlId}`, { method: 'DELETE' });
+      if (!response.ok) throw new Error('Failed to delete URL from database');
+      if (setTargetURLs) {
+        setTargetURLs((prev) => (Array.isArray(prev) ? prev.filter((u) => u.id !== urlId) : []));
       }
-
-      const updatedUrls = targetURLs.filter(url => url.id !== urlId);
-      setTargetURLs(updatedUrls);
+      setDrawerDeleteId(null);
+      showToast('URL removed from metadata results', 'success');
     } catch (error) {
       showToast(`Failed to delete URL: ${error.message}`, 'danger');
     } finally {
-      setDeletingUrls(prev => {
-        const newSet = new Set(prev);
-        newSet.delete(urlId);
-        return newSet;
+      setDeletingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(urlId);
+        return next;
       });
     }
   };
 
-  const handleAddAsScopeTarget = async (url) => {
-    if (addingUrls.has(url.id)) return;
-    
-    setAddingUrls(prev => new Set(prev).add(url.id));
-    
+  const handleAddAsScopeTarget = async (row) => {
+    if (!row?.url || addingUrls.has(row.id)) return;
+    if (existingUrlSet.has(row.url)) {
+      showToast(`${row.url} is already a URL scope target`, 'info');
+      return;
+    }
+    setAddingUrls((prev) => new Set(prev).add(row.id));
     try {
-      const payload = {
-        type: 'URL',
-        mode: 'Passive',
-        scope_target: url.url,
-        active: false,
-      };
-      
-      const response = await fetch(`/api/scopetarget/add`, {
+      const response = await fetch('/api/scopetarget/add', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'URL',
+          mode: 'Passive',
+          scope_target: row.url,
+          active: false,
+        }),
       });
-      
       if (!response.ok) {
         const errorText = await response.text();
-        throw new Error(`Failed to add URL as scope target: ${response.status} - ${errorText}`);
+        throw new Error(`${response.status} - ${errorText}`);
       }
-      
       await fetchExistingScopeTargets();
-      
-      if (fetchScopeTargets) {
-        await fetchScopeTargets();
-      }
+      if (fetchScopeTargets) await fetchScopeTargets();
+      showToast(`Added ${row.url} as a URL scope target`, 'success');
     } catch (error) {
-      showToast(`Failed to add ${url.url} as scope target: ${error.message}`, 'danger');
+      showToast(`Failed to add ${row.url} as scope target: ${error.message}`, 'danger');
     } finally {
-      setAddingUrls(prev => {
-        const newSet = new Set(prev);
-        newSet.delete(url.id);
-        return newSet;
+      setAddingUrls((prev) => {
+        const next = new Set(prev);
+        next.delete(row.id);
+        return next;
       });
     }
   };
 
-  const handleSort = (column) => {
-    if (sortColumn === column) {
-      setSortDirection(sortDirection === 'asc' ? 'desc' : 'asc');
-    } else {
-      setSortColumn(column);
-      setSortDirection('asc');
+  const statusCounts = useMemo(() => {
+    const counts = { '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0, no_response: 0 };
+    for (const r of normalizedRows) {
+      const b = statusBucket(r.__status);
+      counts[b] = (counts[b] || 0) + 1;
     }
-  };
+    return counts;
+  }, [normalizedRows]);
 
-  const renderSortIcon = (column) => {
-    if (sortColumn !== column) {
-      return <i className="bi bi-arrow-down-up text-muted ms-1"></i>;
+  const serverOptions = useMemo(() => {
+    const counts = new Map();
+    for (const r of normalizedRows) {
+      if (r.__server) counts.set(r.__server, (counts.get(r.__server) || 0) + 1);
     }
-    return sortDirection === 'asc' ? 
-      <i className="bi bi-arrow-up text-primary ms-1"></i> : 
-      <i className="bi bi-arrow-down text-primary ms-1"></i>;
-  };
+    return [
+      { value: '', label: 'All servers' },
+      ...[...counts.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .map(([s, c]) => ({ value: s, label: s, count: c })),
+    ];
+  }, [normalizedRows]);
 
-  // G1.10: debounce the filter inputs so typing stays responsive - the expensive filter/sort
-  // over (up to 10k) target URLs only runs ~250ms after the last keystroke. The inputs stay
-  // bound to the immediate `filters` state below; only this derivation uses the debounced copy.
-  const debouncedFilters = useDebounce(filters, 250);
+  const techOptions = useMemo(() => {
+    const counts = new Map();
+    for (const r of normalizedRows) {
+      for (const t of r.__techs) counts.set(t, (counts.get(t) || 0) + 1);
+    }
+    return [
+      { value: '', label: 'All technologies' },
+      ...[...counts.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .map(([t, c]) => ({ value: t, label: t, count: c })),
+    ];
+  }, [normalizedRows]);
 
-  // ROI scores are computed client-side with the same scorer the ROI Report uses; the DB roi_score
-  // column is an unpopulated default (50), so score each URL here for display and sorting.
-  const roiScores = useMemo(() => {
-    const map = {};
-    (Array.isArray(targetURLs) ? targetURLs : []).forEach((u) => {
-      try { map[u.id] = calculateROIScore(u).score; } catch (e) { map[u.id] = 0; }
-    });
-    return map;
-  }, [targetURLs]);
-
-  const filteredAndSortedUrls = useMemo(() => {
-    const filters = debouncedFilters;
-    const urls = Array.isArray(targetURLs) ? targetURLs : [];
-    
-    let filtered = urls.filter(url => {
-      if (filters.url && !url.url?.toLowerCase().includes(filters.url.toLowerCase())) {
+  const filteredRows = useMemo(() => {
+    const minLen = lengthRange.min !== '' ? Number(lengthRange.min) : null;
+    const maxLen = lengthRange.max !== '' ? Number(lengthRange.max) : null;
+    return normalizedRows.filter((r) => {
+      if (statusFilter && statusBucket(r.__status) !== statusFilter) return false;
+      if (serverFilter && r.__server !== serverFilter) return false;
+      if (techFilter && !r.__techs.includes(techFilter)) return false;
+      if (sslOnly && r.__sslIssues.length === 0) return false;
+      if (minLen !== null && Number.isFinite(minLen) && (r.__length === null || r.__length < minLen)) {
         return false;
       }
-      
-      if (filters.statusCode) {
-        const statusCode = url.status_code;
-        if (filters.statusCode === '2xx' && (statusCode < 200 || statusCode >= 300)) return false;
-        if (filters.statusCode === '3xx' && (statusCode < 300 || statusCode >= 400)) return false;
-        if (filters.statusCode === '4xx' && (statusCode < 400 || statusCode >= 500)) return false;
-        if (filters.statusCode === '5xx' && (statusCode < 500 || statusCode >= 600)) return false;
-        if (filters.statusCode === 'no_response' && statusCode) return false;
-      }
-      
-      if (filters.sslIssues && !hasSSLIssue(url, filters.sslIssues)) {
+      if (maxLen !== null && Number.isFinite(maxLen) && (r.__length === null || r.__length > maxLen)) {
         return false;
       }
-      
-      if (filters.webServer) {
-        const webServer = getSafeValue(url.web_server) || '';
-        if (!webServer.toLowerCase().includes(filters.webServer.toLowerCase())) {
-          return false;
-        }
-      }
-      
-      if (filters.technologies) {
-        const techString = url.technologies ? url.technologies.join(' ') : '';
-        const findings = Array.isArray(url.findings_json) ? url.findings_json : [];
-        const findingsString = findings.map(f => f.info?.name || f.template || '').join(' ');
-        const allTech = (techString + ' ' + findingsString).toLowerCase();
-        if (!allTech.includes(filters.technologies.toLowerCase())) {
-          return false;
-        }
-      }
-      
-      if (filters.contentLength) {
-        const contentLength = url.content_length || 0;
-        if (filters.contentLength === 'small' && contentLength >= 10000) return false;
-        if (filters.contentLength === 'medium' && (contentLength < 10000 || contentLength >= 100000)) return false;
-        if (filters.contentLength === 'large' && contentLength < 100000) return false;
-      }
-      
       return true;
     });
+  }, [normalizedRows, statusFilter, serverFilter, techFilter, sslOnly, lengthRange]);
 
-    if (!sortColumn) return filtered;
-
-    return filtered.sort((a, b) => {
-      let valueA, valueB;
-
-      switch (sortColumn) {
-        case 'url':
-          valueA = a.url || '';
-          valueB = b.url || '';
-          break;
-        case 'statusCode':
-          valueA = a.status_code || 0;
-          valueB = b.status_code || 0;
-          break;
-        case 'sslIssues':
-          valueA = getSSLIssuesCount(a);
-          valueB = getSSLIssuesCount(b);
-          break;
-        case 'webServer':
-          valueA = getSafeValue(a.web_server) || '';
-          valueB = getSafeValue(b.web_server) || '';
-          break;
-        case 'contentLength':
-          valueA = a.content_length || 0;
-          valueB = b.content_length || 0;
-          break;
-        case 'katanaUrls':
-          valueA = getKatanaUrlsCount(a);
-          valueB = getKatanaUrlsCount(b);
-          break;
-        case 'ffufEndpoints':
-          valueA = getFfufEndpointsCount(a);
-          valueB = getFfufEndpointsCount(b);
-          break;
-        case 'roi':
-          valueA = roiScores[a.id] || 0;
-          valueB = roiScores[b.id] || 0;
-          break;
-        case 'technologies':
-          valueA = getTechnologiesCount(a);
-          valueB = getTechnologiesCount(b);
-          break;
-        default:
-          return 0;
-      }
-
-      if (valueA < valueB) return sortDirection === 'asc' ? -1 : 1;
-      if (valueA > valueB) return sortDirection === 'asc' ? 1 : -1;
-      return 0;
-    });
-  }, [targetURLs, debouncedFilters, sortColumn, sortDirection, roiScores]);
-
-  const totalPages = Math.ceil(filteredAndSortedUrls.length / itemsPerPage);
-  const startIndex = (currentPage - 1) * itemsPerPage;
-  const endIndex = startIndex + itemsPerPage;
-  const paginatedUrls = filteredAndSortedUrls.slice(startIndex, endIndex);
-
-  const handlePageChange = (pageNumber) => {
-    setCurrentPage(pageNumber);
+  const clearFilters = () => {
+    setStatusFilter('');
+    setServerFilter('');
+    setTechFilter('');
+    setSslOnly(false);
+    setLengthRange({ min: '', max: '' });
   };
 
-  const renderPagination = () => {
-    if (totalPages <= 1) return null;
+  const columns = useMemo(
+    () => [
+      {
+        key: 'url',
+        label: 'URL',
+        type: 'url',
+        accessor: (r) => r.url || '',
+        searchValue: (r) => `${r.url || ''} ${r.__title} ${r.__server} ${r.__techs.join(' ')}`,
+      },
+      {
+        key: 'status',
+        label: 'Status',
+        type: 'status-code',
+        accessor: (r) => r.__status,
+      },
+      {
+        key: 'title',
+        label: 'Title',
+        type: 'text',
+        accessor: (r) => r.__title,
+      },
+      {
+        key: 'server',
+        label: 'Server',
+        type: 'text',
+        accessor: (r) => r.__server,
+      },
+      {
+        key: 'technologies',
+        label: 'Technologies',
+        type: 'tags',
+        accessor: (r) => r.__techs,
+      },
+      {
+        key: 'content_length',
+        label: 'Content length',
+        type: 'bytes',
+        accessor: (r) => r.__length,
+      },
+      {
+        key: 'roi',
+        label: 'ROI score',
+        type: 'score',
+        defaultHidden: true,
+        accessor: (r) => r.__roi,
+      },
+      {
+        key: 'ssl_issues',
+        label: 'SSL issues',
+        type: 'count',
+        defaultHidden: true,
+        accessor: (r) => r.__sslIssues.length,
+      },
+      {
+        key: 'ip',
+        label: 'IP address',
+        type: 'ip',
+        defaultHidden: true,
+        accessor: (r) => r.ip_address || '',
+      },
+    ],
+    []
+  );
 
-    const items = [];
-    const maxPagesToShow = 5;
-    let startPage = Math.max(1, currentPage - Math.floor(maxPagesToShow / 2));
-    let endPage = Math.min(totalPages, startPage + maxPagesToShow - 1);
+  const detailConfig = useMemo(
+    () => ({
+      ariaLabel: 'URL metadata details',
+      render: (item) => {
+        const screenshotSrc = getScreenshotSrc(item);
+        const headersObj = parseJsonSafe(item.http_response_headers);
+        const dnsEntries = extractDnsEntries(item);
 
-    if (endPage - startPage + 1 < maxPagesToShow) {
-      startPage = Math.max(1, endPage - maxPagesToShow + 1);
-    }
+        const facts = [
+          { label: 'URL', value: item.url || '-', mono: true },
+          { label: 'Status', value: <HttpStatusCode code={item.__status} /> },
+          { label: 'Title', value: item.__title || '-' },
+          { label: 'Server', value: item.__server || '-' },
+          { label: 'IP address', value: item.ip_address || '-', mono: true },
+          { label: 'Content length', value: item.__length !== null ? formatBytes(item.__length) : '-' },
+        ];
 
-    items.push(
-      <Pagination.First key="first" onClick={() => handlePageChange(1)} disabled={currentPage === 1} />
-    );
-    items.push(
-      <Pagination.Prev key="prev" onClick={() => handlePageChange(currentPage - 1)} disabled={currentPage === 1} />
-    );
+        const sections = [];
+        if (screenshotSrc) {
+          sections.push({
+            key: 'screenshot',
+            type: 'image',
+            title: 'Screenshot',
+            content: { src: screenshotSrc, alt: `Screenshot of ${item.url}` },
+          });
+        }
 
-    if (startPage > 1) {
-      items.push(<Pagination.Ellipsis key="ellipsis-start" disabled />);
-    }
+        const serverAndHeaders = [];
+        if (item.__sslIssues.length > 0) {
+          serverAndHeaders.push({ label: 'SSL/TLS issues', value: item.__sslIssues.join(', ') });
+        }
+        if (headersObj && typeof headersObj === 'object') {
+          for (const [k, v] of Object.entries(headersObj)) {
+            serverAndHeaders.push({
+              label: k,
+              value: Array.isArray(v) ? v.join(', ') : String(v ?? ''),
+              mono: true,
+            });
+          }
+        }
+        if (serverAndHeaders.length > 0) {
+          sections.push({
+            key: 'server-headers',
+            type: 'key-value',
+            title: 'Server information and response headers',
+            content: serverAndHeaders,
+          });
+        }
 
-    for (let page = startPage; page <= endPage; page++) {
-      items.push(
-        <Pagination.Item
-          key={page}
-          active={page === currentPage}
-          onClick={() => handlePageChange(page)}
-        >
-          {page}
-        </Pagination.Item>
-      );
-    }
+        if (dnsEntries.length > 0) {
+          sections.push({
+            key: 'dns',
+            type: 'key-value',
+            title: 'DNS records',
+            content: dnsEntries,
+          });
+        }
 
-    if (endPage < totalPages) {
-      items.push(<Pagination.Ellipsis key="ellipsis-end" disabled />);
-    }
+        if (item.__techs.length > 0) {
+          sections.push({
+            key: 'tech-stack',
+            type: 'key-value',
+            title: 'Technology stack',
+            content: item.__techs.map((t, i) => ({ label: `Item ${i + 1}`, value: t })),
+          });
+        }
 
-    items.push(
-      <Pagination.Next key="next" onClick={() => handlePageChange(currentPage + 1)} disabled={currentPage === totalPages} />
-    );
-    items.push(
-      <Pagination.Last key="last" onClick={() => handlePageChange(totalPages)} disabled={currentPage === totalPages} />
-    );
+        const discoveredUrls = [...item.__katana, ...item.__ffuf];
+        if (discoveredUrls.length > 0) {
+          sections.push({
+            key: 'discovered-urls',
+            type: 'url-list',
+            title: 'Crawled URLs and discovered endpoints',
+            content: discoveredUrls,
+          });
+        }
 
-    return <Pagination>{items}</Pagination>;
-  };
+        const allFields = [
+          { label: 'ROI score', value: item.__roi },
+          { label: 'Crawled URLs', value: item.__katana.length },
+          { label: 'Discovered endpoints', value: item.__ffuf.length },
+          { label: 'SSL issues', value: item.__sslIssues.join(', ') || 'None' },
+          { label: 'Content type', value: getSafeString(item.content_type) },
+          { label: 'Created', value: item.created_at || '' },
+          { label: 'Updated', value: item.updated_at || '' },
+        ].filter((f) => f.value !== '' && f.value !== null && f.value !== undefined);
 
-  const handleCopyAllUrls = () => {
-    const urls = targetURLs.map(item => item.url).filter(url => url).join('\n');
-    if (urls) {
-      navigator.clipboard.writeText(urls).then(() => {
-        setCopySuccess(true);
-        setTimeout(() => setCopySuccess(false), 2000);
-      }).catch(err => {
-        console.error('Failed to copy URLs:', err);
-      });
-    }
-  };
+        const isAdded = existingUrlSet.has(item.url);
+        const isDeleting = deletingIds.has(item.id);
+        const showConfirm = drawerDeleteId === item.id;
 
-  const handlePopulateBurp = () => {
-    const urls = targetURLs.map(item => item.url).filter(url => url).join('\n');
-    if (urls && onPopulateBurp) {
-      onPopulateBurp(urls);
-      handleCloseMetaDataModal();
-    }
-  };
+        return {
+          title: item.url || 'Target URL',
+          facts,
+          sections,
+          allFields,
+          footer: showConfirm ? (
+            <InlineConfirm
+              tone="danger"
+              title="Delete this URL?"
+              body="This removes the captured metadata record from this target. This cannot be undone."
+              confirmLabel="Delete URL"
+              pendingLabel="Deleting\u2026"
+              pending={isDeleting}
+              onConfirm={() => handleDeleteUrl(item.id)}
+              onCancel={() => setDrawerDeleteId(null)}
+            />
+          ) : (
+            <>
+              <Button
+                tier="primary"
+                size="sm"
+                disabled={isAdded || addingUrls.has(item.id)}
+                onClick={() => handleAddAsScopeTarget(item)}
+              >
+                {isAdded ? 'Scope target added' : 'Add as scope target'}
+              </Button>
+              <Button
+                tier="secondary"
+                size="sm"
+                onClick={() => setDrawerDeleteId(item.id)}
+              >
+                Delete
+              </Button>
+            </>
+          ),
+        };
+      },
+    }),
+    [existingUrlSet, addingUrls, deletingIds, drawerDeleteId]
+  );
+
+  const rowActions = useMemo(
+    () =>
+      standardRowActions({
+        copy: (r) => r.url,
+        url: (r) => r.url,
+        onAddScopeTarget: handleAddAsScopeTarget,
+        onDelete: (r) => handleDeleteUrl(r.id),
+        deleteLabel: 'Delete URL',
+        deleteConfirm: (r) => ({
+          title: 'Delete this URL?',
+          body: `Remove ${r.url} from captured metadata? This cannot be undone.`,
+          confirmLabel: 'Delete URL',
+          tone: 'danger',
+        }),
+      }),
+    [existingUrlSet, addingUrls, deletingIds]
+  );
+
+  const sslCount = normalizedRows.filter((r) => r.__sslIssues.length > 0).length;
+  const leadParts = [];
+  if (metaDataResults?.created_at) leadParts.push(`ran ${formatRelativeTime(metaDataResults.created_at)}`);
+  leadParts.push(`${formatCount(normalizedRows.length)} URLs captured`);
 
   return (
-    <Modal
-      data-bs-theme="dark"
+    <AppModal
       show={showMetaDataModal}
       onHide={handleCloseMetaDataModal}
       size="xl"
-      fullscreen={true}
-      backdrop="static"
+      title="Metadata results"
+      lead={leadParts.join(' \u00b7 ')}
+      status={metaDataResults?.status ? <StatusPill status={metaDataResults.status} /> : null}
+      tools={
+        <MetricGrid
+          metrics={[
+            { label: 'Target URLs', value: formatCount(normalizedRows.length) },
+            { label: '2xx', value: formatCount(statusCounts['2xx']) },
+            { label: 'SSL issues', value: formatCount(sslCount) },
+            { label: 'Screenshots', value: formatCount(normalizedRows.filter((r) => getScreenshotSrc(r)).length) },
+          ]}
+        />
+      }
+      closeInFooter
+      footerMeta={footerMeta || `${formatCount(normalizedRows.length)} URLs`}
     >
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">Metadata Results</Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        {isLoading ? (
-          <div className="d-flex justify-content-center align-items-center" style={{ minHeight: '400px' }}>
-            <div className="text-center">
-              <Spinner animation="border" variant="danger" />
-              <p className="text-white mt-3">Loading Metadata Results...</p>
-            </div>
-          </div>
-        ) : (
+      <DataTable
+        tableId="metadata-results"
+        noun={{ one: 'URL', many: 'URLs' }}
+        rows={filteredRows}
+        columns={columns}
+        columnCap={6}
+        density="user"
+        selectable
+        rowKey={(r) => r.__key}
+        initialSort={[{ key: 'roi', dir: 'desc' }]}
+        filter={{
+          preset: 'faceted',
+          placeholder: 'Filter URLs, titles, servers or technologies\u2026 (-term to exclude)',
+          chips: [
+            { key: '2xx', label: '2xx', count: statusCounts['2xx'], pressed: statusFilter === '2xx', onToggle: () => setStatusFilter((v) => (v === '2xx' ? '' : '2xx')) },
+            { key: '3xx', label: '3xx', count: statusCounts['3xx'], pressed: statusFilter === '3xx', onToggle: () => setStatusFilter((v) => (v === '3xx' ? '' : '3xx')) },
+            { key: '4xx', label: '4xx', count: statusCounts['4xx'], pressed: statusFilter === '4xx', onToggle: () => setStatusFilter((v) => (v === '4xx' ? '' : '4xx')) },
+            { key: '5xx', label: '5xx', count: statusCounts['5xx'], pressed: statusFilter === '5xx', onToggle: () => setStatusFilter((v) => (v === '5xx' ? '' : '5xx')) },
+            { key: 'no_response', label: 'No response', count: statusCounts.no_response, pressed: statusFilter === 'no_response', onToggle: () => setStatusFilter((v) => (v === 'no_response' ? '' : 'no_response')) },
+          ],
+          facets: [
+            { key: 'server', label: 'Server', kind: 'select', value: serverFilter, onChange: setServerFilter, options: serverOptions },
+            { key: 'technology', label: 'Technology', kind: 'select', value: techFilter, onChange: setTechFilter, options: techOptions },
+            { key: 'ssl_issues', label: 'SSL issues', kind: 'toggle', toggleLabel: 'Has SSL/TLS issues', value: sslOnly, onChange: setSslOnly },
+            { key: 'content_length', label: 'Content length (bytes)', kind: 'range', value: lengthRange, onChange: setLengthRange },
+          ],
+          hasActiveFilters: Boolean(statusFilter || serverFilter || techFilter || sslOnly || lengthRange.min !== '' || lengthRange.max !== ''),
+        }}
+        hasExternalFilters={Boolean(statusFilter || serverFilter || techFilter || sslOnly || lengthRange.min !== '' || lengthRange.max !== '')}
+        onClearExternalFilters={clearFilters}
+        bulkActions={(selectedRows) => (
           <>
-        {targetURLs.length > 0 && (
-          <div className="d-flex gap-2 mb-3">
-            <Button 
-              variant="outline-info" 
-              size="sm" 
-              onClick={handleCopyAllUrls}
-            >
-              {copySuccess ? 'Copied!' : 'Copy All URLs'}
-            </Button>
-            <Button 
-              variant="outline-danger" 
-              size="sm" 
-              onClick={handlePopulateBurp}
-              disabled={!onPopulateBurp}
-            >
-              Populate Burp with All URLs
-            </Button>
-          </div>
-        )}
-        {(Array.isArray(targetURLs) ? targetURLs.length : 0) > 0 && (
-          <div className="mb-4">
-            <Row className="mb-3">
-              <Col md={6}>
-                <Form.Label className="text-white">Filter by URL</Form.Label>
-                <Form.Control
-                  type="text"
-                  placeholder="Search URL..."
-                  value={filters.url}
-                  onChange={(e) => handleFilterChange('url', e.target.value)}
-                />
-              </Col>
-              <Col md={3}>
-                <Form.Label className="text-white">Status Code</Form.Label>
-                <Form.Select
-                  value={filters.statusCode}
-                  onChange={(e) => handleFilterChange('statusCode', e.target.value)}
-                >
-                  <option value="">All</option>
-                  <option value="2xx">2xx (Success)</option>
-                  <option value="3xx">3xx (Redirect)</option>
-                  <option value="4xx">4xx (Client Error)</option>
-                  <option value="5xx">5xx (Server Error)</option>
-                  <option value="no_response">No Response</option>
-                </Form.Select>
-              </Col>
-              <Col md={3}>
-                <Form.Label className="text-white">SSL Issues</Form.Label>
-                <Form.Select
-                  value={filters.sslIssues}
-                  onChange={(e) => handleFilterChange('sslIssues', e.target.value)}
-                >
-                  <option value="">All</option>
-                  <option value="has_issues">Has Issues</option>
-                  <option value="no_issues">No Issues</option>
-                  <option value="Deprecated TLS">Deprecated TLS</option>
-                  <option value="Expired SSL">Expired SSL</option>
-                  <option value="Mismatched SSL">Mismatched SSL</option>
-                  <option value="Revoked SSL">Revoked SSL</option>
-                  <option value="Self-Signed SSL">Self-Signed SSL</option>
-                  <option value="Untrusted Root">Untrusted Root</option>
-                </Form.Select>
-              </Col>
-            </Row>
-            <Row className="mb-3">
-              <Col md={4}>
-                <Form.Label className="text-white">Web Server</Form.Label>
-                <Form.Control
-                  type="text"
-                  placeholder="Search web server..."
-                  value={filters.webServer}
-                  onChange={(e) => handleFilterChange('webServer', e.target.value)}
-                />
-              </Col>
-              <Col md={4}>
-                <Form.Label className="text-white">Technologies</Form.Label>
-                <Form.Control
-                  type="text"
-                  placeholder="Search technologies..."
-                  value={filters.technologies}
-                  onChange={(e) => handleFilterChange('technologies', e.target.value)}
-                />
-              </Col>
-              <Col md={2}>
-                <Form.Label className="text-white">Content Length</Form.Label>
-                <Form.Select
-                  value={filters.contentLength}
-                  onChange={(e) => handleFilterChange('contentLength', e.target.value)}
-                >
-                  <option value="">All</option>
-                  <option value="small">Small (&lt; 10KB)</option>
-                  <option value="medium">Medium (10KB - 100KB)</option>
-                  <option value="large">Large (&gt; 100KB)</option>
-                </Form.Select>
-              </Col>
-              <Col md={2} className="d-flex align-items-end">
-                <Button variant="outline-secondary" onClick={clearFilters} className="w-100">
-                  Clear Filters
-                </Button>
-              </Col>
-            </Row>
-            <div className="mb-3">
-              <div className="d-flex align-items-center gap-3 flex-wrap">
-                <span className="text-muted">Sort by:</span>
-                <Button
-                  variant="link"
-                  className="p-0 text-white text-decoration-none"
-                  onClick={() => handleSort('url')}
-                >
-                  URL {renderSortIcon('url')}
-                </Button>
-                <Button
-                  variant="link"
-                  className="p-0 text-white text-decoration-none"
-                  onClick={() => handleSort('statusCode')}
-                >
-                  Status Code {renderSortIcon('statusCode')}
-                </Button>
-                <Button
-                  variant="link"
-                  className="p-0 text-white text-decoration-none"
-                  onClick={() => handleSort('sslIssues')}
-                >
-                  SSL Issues {renderSortIcon('sslIssues')}
-                </Button>
-                <Button
-                  variant="link"
-                  className="p-0 text-white text-decoration-none"
-                  onClick={() => handleSort('webServer')}
-                >
-                  Web Server {renderSortIcon('webServer')}
-                </Button>
-                <Button
-                  variant="link"
-                  className="p-0 text-white text-decoration-none"
-                  onClick={() => handleSort('contentLength')}
-                >
-                  Content Length {renderSortIcon('contentLength')}
-                </Button>
-                <Button
-                  variant="link"
-                  className="p-0 text-white text-decoration-none"
-                  onClick={() => handleSort('katanaUrls')}
-                >
-                  Katana URLs {renderSortIcon('katanaUrls')}
-                </Button>
-                <Button
-                  variant="link"
-                  className="p-0 text-white text-decoration-none"
-                  onClick={() => handleSort('ffufEndpoints')}
-                >
-                  Ffuf Endpoints {renderSortIcon('ffufEndpoints')}
-                </Button>
-                <Button
-                  variant="link"
-                  className="p-0 text-white text-decoration-none"
-                  onClick={() => handleSort('roi')}
-                >
-                  ROI Score {renderSortIcon('roi')}
-                </Button>
-                <Button
-                  variant="link"
-                  className="p-0 text-white text-decoration-none"
-                  onClick={() => handleSort('technologies')}
-                >
-                  Technologies {renderSortIcon('technologies')}
-                </Button>
-              </div>
-            </div>
-            {filteredAndSortedUrls.length > 0 && (
-              <div className="mb-2 d-flex justify-content-between align-items-center">
-                <small className="text-muted">
-                  Showing {startIndex + 1}-{Math.min(endIndex, filteredAndSortedUrls.length)} of {filteredAndSortedUrls.length} filtered results
-                  {filteredAndSortedUrls.length !== (Array.isArray(targetURLs) ? targetURLs.length : 0) &&
-                    ` (${Array.isArray(targetURLs) ? targetURLs.length : 0} total)`
-                  }
-                </small>
-                {totalPages > 1 && (
-                  <small className="text-muted">
-                    Page {currentPage} of {totalPages}
-                  </small>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-        <div className="mb-4">
-            {filteredAndSortedUrls.length === 0 ? (
-              <div className="text-center text-muted">
-                {Array.isArray(targetURLs) && targetURLs.length > 0 
-                  ? 'No results match the current filters' 
-                  : 'No metadata results available'}
-              </div>
-            ) : (
-              paginatedUrls.map((url, urlIndex) => {
-                const sslIssues = getSSLIssues(url);
-
-                const findings = Array.isArray(url.findings_json) ? url.findings_json : [];
-                
-                // Process katana results
-                let katanaUrls = [];
-                if (url.katana_results) {
-                  if (Array.isArray(url.katana_results)) {
-                    katanaUrls = url.katana_results;
-                  } else if (typeof url.katana_results === 'string') {
-                    try {
-                      const parsed = JSON.parse(url.katana_results);
-                      katanaUrls = Array.isArray(parsed) ? parsed : [];
-                    } catch (error) {
-                    }
-                  }
+            <Button
+              tier="secondary"
+              size="sm"
+              icon="bi-clipboard"
+              onClick={async () => {
+                const urls = selectedRows.map((r) => r.url).filter(Boolean).join('\n');
+                try {
+                  await navigator.clipboard.writeText(urls);
+                  showToast(`Copied ${formatCount(selectedRows.length)} URLs`, 'success');
+                } catch {
+                  showToast('Could not copy URLs', 'warning');
                 }
-
-                let ffufEndpoints = [];
-                if (url.ffuf_results) {
-                  if (typeof url.ffuf_results === 'object' && url.ffuf_results.endpoints) {
-                    ffufEndpoints = url.ffuf_results.endpoints;
-                  } else if (typeof url.ffuf_results === 'string') {
-                    try {
-                      const parsed = JSON.parse(url.ffuf_results);
-                      ffufEndpoints = parsed.endpoints || [];
-                    } catch (error) {
-                    }
-                  }
-                }
-
-                return (
-                <Accordion key={url.id} className="mb-3">
-                  <Accordion.Item eventKey="0">
-                    <Accordion.Header>
-                      <div className="d-flex justify-content-between align-items-center w-100 me-3">
-                        <div className="d-flex align-items-center">
-                          <Badge 
-                            bg={getStatusCodeColor(url.status_code).bg}
-                            className={`me-2 text-${getStatusCodeColor(url.status_code).text}`}
-                            style={{ fontSize: '0.8em' }}
-                          >
-                            {url.status_code}
-                          </Badge>
-                          {getScreenshotSrc(url) && (
-                            <img
-                              src={getScreenshotSrc(url)}
-                              loading="lazy"
-                              alt="Thumbnail"
-                              className="me-2"
-                              style={{
-                                width: '40px',
-                                height: '40px',
-                                objectFit: 'cover',
-                                borderRadius: '4px',
-                                border: '1px solid #444'
-                              }}
-                            />
-                          )}
-                          <span>{url.url}</span>
-                        </div>
-                        <div className="d-flex align-items-center gap-2">
-                          {(() => {
-                            const roi = roiScores[url.id];
-                            if (roi === undefined) return null;
-                            const level = getPriorityLevel(roi);
-                            return (
-                              <Badge
-                                bg={level.variant}
-                                className={level.variant === 'warning' ? 'text-dark' : 'text-white'}
-                                style={{ fontSize: '0.8em' }}
-                                title={`${level.label} priority`}
-                              >
-                                ROI: {roi}
-                              </Badge>
-                            );
-                          })()}
-                          <Badge
-                            bg="dark"
-                            className="text-white"
-                            style={{ fontSize: '0.8em' }}
-                          >
-                            {katanaUrls.length} Crawled URLs
-                          </Badge>
-                          <Badge 
-                            bg="dark" 
-                            className="text-white"
-                            style={{ fontSize: '0.8em' }}
-                          >
-                            {ffufEndpoints.length} Endpoints
-                          </Badge>
-                          {findings.length > 0 && (
-                            <Badge 
-                              bg="secondary" 
-                              style={{ fontSize: '0.8em' }}
-                            >
-                              {findings.length} Technologies
-                            </Badge>
-                          )}
-                          {sslIssues.length > 0 ? (
-                            sslIssues.map((issue, index) => (
-                              <Badge 
-                                key={index} 
-                                bg="danger" 
-                                style={{ fontSize: '0.8em' }}
-                              >
-                                {issue}
-                              </Badge>
-                            ))
-                          ) : (
-                            <Badge 
-                              bg="success" 
-                              style={{ fontSize: '0.8em' }}
-                            >
-                              No SSL Issues
-                            </Badge>
-                          )}
-                          {isUrlAlreadyScopeTarget(url.url) ? (
-                            <OverlayTrigger
-                              placement="top"
-                              overlay={<Tooltip>Already added as URL Scope Target</Tooltip>}
-                            >
-                              <Button
-                                variant="outline-secondary"
-                                size="sm"
-                                disabled
-                                style={{ padding: '0.25rem 0.5rem' }}
-                              >
-                                <i className="bi bi-check-circle"></i>
-                              </Button>
-                            </OverlayTrigger>
-                          ) : (
-                            <OverlayTrigger
-                              placement="top"
-                              overlay={<Tooltip>Add as URL Scope Target</Tooltip>}
-                            >
-                              <Button
-                                variant="outline-success"
-                                size="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleAddAsScopeTarget(url);
-                                }}
-                                disabled={addingUrls.has(url.id)}
-                                style={{ padding: '0.25rem 0.5rem' }}
-                              >
-                                {addingUrls.has(url.id) ? (
-                                  <i className="bi bi-hourglass-split"></i>
-                                ) : (
-                                  <i className="bi bi-plus-circle"></i>
-                                )}
-                              </Button>
-                            </OverlayTrigger>
-                          )}
-                          <OverlayTrigger
-                            placement="top"
-                            overlay={<Tooltip>Delete from results</Tooltip>}
-                          >
-                            <Button
-                              variant="outline-danger"
-                              size="sm"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleDeleteUrl(url.id);
-                              }}
-                              disabled={deletingUrls.has(url.id)}
-                              style={{ padding: '0.25rem 0.5rem' }}
-                            >
-                              {deletingUrls.has(url.id) ? (
-                                <i className="bi bi-hourglass-split"></i>
-                              ) : (
-                                <i className="bi bi-trash"></i>
-                              )}
-                            </Button>
-                          </OverlayTrigger>
-                        </div>
-                      </div>
-                    </Accordion.Header>
-                    <Accordion.Body>
-                      <div className="mb-4 pb-3 border-bottom">
-                        <h6 className="text-danger mb-2">URL</h6>
-                        <div className="d-flex align-items-center gap-2">
-                          <a 
-                            href={url.url} 
-                            target="_blank" 
-                            rel="noopener noreferrer"
-                            className="text-info text-decoration-none d-flex align-items-center gap-2"
-                            style={{ fontSize: '1.1em' }}
-                          >
-                            <i className="bi bi-box-arrow-up-right"></i>
-                            <span style={{ wordBreak: 'break-all' }}>{url.url}</span>
-                          </a>
-                        </div>
-                      </div>
-                      {getScreenshotSrc(url) && (
-                        <div className="mb-4 pb-3 border-bottom">
-                          <h6 className="text-danger mb-2">Screenshot</h6>
-                          <OverlayTrigger
-                            placement="top"
-                            overlay={<Tooltip>Click to view full size</Tooltip>}
-                          >
-                            <img
-                              src={getScreenshotSrc(url)}
-                              loading="lazy"
-                              alt="Page Screenshot"
-                              onClick={() => setLightboxImage(getScreenshotSrc(url))}
-                              style={{
-                                maxWidth: '100%',
-                                height: 'auto',
-                                maxHeight: '300px',
-                                objectFit: 'contain',
-                                cursor: 'pointer',
-                                border: '1px solid #444',
-                                borderRadius: '4px',
-                                transition: 'transform 0.2s, box-shadow 0.2s',
-                              }}
-                              onMouseOver={(e) => {
-                                e.currentTarget.style.transform = 'scale(1.02)';
-                                e.currentTarget.style.boxShadow = '0 0 15px rgba(220, 53, 69, 0.5)';
-                              }}
-                              onMouseOut={(e) => {
-                                e.currentTarget.style.transform = 'scale(1)';
-                                e.currentTarget.style.boxShadow = 'none';
-                              }}
-                            />
-                          </OverlayTrigger>
-                        </div>
-                      )}
-                      <div className="mb-4">
-                        <h6 className="text-danger mb-3">Server Information</h6>
-                        <div className="ms-3">
-                          <p className="mb-1"><strong>Title:</strong> {getSafeValue(url.title) || 'N/A'}</p>
-                          <p className="mb-1"><strong>Web Server:</strong> {getSafeValue(url.web_server) || 'N/A'}</p>
-                          <p className="mb-1"><strong>Content Length:</strong> {url.content_length}</p>
-                          {url.technologies && url.technologies.length > 0 && (
-                            <p className="mb-1">
-                              <strong>Technologies:</strong>{' '}
-                              {url.technologies.map((tech, index) => (
-                                <Badge 
-                                  key={index} 
-                                  bg="secondary" 
-                                  className="me-1"
-                                  style={{ fontSize: '0.8em' }}
-                                >
-                                  {tech}
-                                </Badge>
-                              ))}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                      {(() => {
-                        const dnsRecordTypes = [
-                          { 
-                            title: 'A Records', 
-                            records: url.dns_a_records || [],
-                            description: 'Maps hostnames to IPv4 addresses',
-                            badge: 'bg-primary'
-                          },
-                          { 
-                            title: 'AAAA Records', 
-                            records: url.dns_aaaa_records || [],
-                            description: 'Maps hostnames to IPv6 addresses',
-                            badge: 'bg-info'
-                          },
-                          { 
-                            title: 'CNAME Records', 
-                            records: url.dns_cname_records || [],
-                            description: 'Canonical name records - Maps one domain name (alias) to another (canonical name)',
-                            badge: 'bg-success'
-                          },
-                          { 
-                            title: 'MX Records', 
-                            records: url.dns_mx_records || [],
-                            description: 'Mail exchange records - Specifies mail servers responsible for receiving email',
-                            badge: 'bg-warning'
-                          },
-                          { 
-                            title: 'TXT Records', 
-                            records: url.dns_txt_records || [],
-                            description: 'Text records - Holds human/machine-readable text data, often used for domain verification',
-                            badge: 'bg-secondary'
-                          },
-                          { 
-                            title: 'NS Records', 
-                            records: url.dns_ns_records || [],
-                            description: 'Nameserver records - Delegates a DNS zone to authoritative nameservers',
-                            badge: 'bg-danger'
-                          },
-                          { 
-                            title: 'PTR Records', 
-                            records: url.dns_ptr_records || [],
-                            description: 'Pointer records - Maps IP addresses to hostnames (reverse DNS)',
-                            badge: 'bg-dark'
-                          },
-                          { 
-                            title: 'SRV Records', 
-                            records: url.dns_srv_records || [],
-                            description: 'Service records - Specifies location of servers for specific services',
-                            badge: 'bg-info'
-                          }
-                        ];
-
-                        const hasAnyDNSRecords = dnsRecordTypes.some(
-                          recordType => recordType.records && recordType.records.length > 0
-                        );
-
-                        return hasAnyDNSRecords ? (
-                          <div>
-                            <h6 className="text-danger mb-3">DNS Records</h6>
-                            <div className="ms-3">
-                              {dnsRecordTypes.map((recordType, index) => {
-                                if (!recordType.records || recordType.records.length === 0) return null;
-                                return (
-                                  <div key={index} className="mb-3">
-                                    <p className="mb-2">
-                                      <Badge bg={recordType.badge.split('-')[1]} className="me-2">
-                                        {recordType.title}
-                                      </Badge>
-                                      <small className="text-muted">{recordType.description}</small>
-                                    </p>
-                                    <div className="bg-dark p-2 rounded">
-                                      {recordType.records.map((record, recordIndex) => (
-                                        <div key={recordIndex} className="mb-1 font-monospace small">
-                                          {record}
-                                        </div>
-                                      ))}
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        ) : null;
-                      })()}
-                      {findings.length > 0 && (
-                        <div>
-                          <h6 className="text-danger mb-3">Technology Stack</h6>
-                          <div className="ms-3">
-                            {findings.map((finding, index) => (
-                              <div key={index} className="mb-2 text-white">
-                                {finding.info?.name || finding.template} -- {finding['matcher-name']?.toUpperCase()}
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                      {(() => {
-                        let headers = {};
-                        try {
-                          if (url.http_response_headers) {
-                            if (typeof url.http_response_headers === 'string') {
-                              headers = JSON.parse(url.http_response_headers);
-                            } else {
-                              headers = url.http_response_headers;
-                            }
-                          }
-                        } catch (error) {
-                        }
-
-                        if (Object.keys(headers).length > 0) {
-                          return (
-                            <div className="mb-4">
-                              <h6 className="text-danger mb-3">Response Headers</h6>
-                              <div className="ms-3">
-                                <div className="bg-dark p-3 rounded">
-                                  {Object.entries(headers).map(([key, value], index) => (
-                                    <div key={index} className="mb-2 font-monospace small">
-                                      <span className="text-info">{key}:</span>{' '}
-                                      <span className="text-white">{Array.isArray(value) ? value.join(', ') : value}</span>
-                                    </div>
-                                  ))}
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        }
-                        return null;
-                      })()}
-                      <div>
-                        <h6 className="text-danger mb-3">Crawled URLs</h6>
-                        <div className="ms-3">
-                          <Accordion>
-                            <Accordion.Item eventKey="0">
-                              <Accordion.Header>
-                                <div className="d-flex align-items-center justify-content-between w-100">
-                                  <div>
-                                    <span className="text-white">
-                                      Katana Results
-                                    </span>
-                                    <br/>
-                                    <small className="text-muted">URLs discovered through crawling</small>
-                                  </div>
-                                  <Badge 
-                                    bg={katanaUrls.length > 0 ? "info" : "secondary"}
-                                    className="ms-2"
-                                    style={{ fontSize: '0.8em' }}
-                                  >
-                                    {katanaUrls.length} URLs
-                                  </Badge>
-                                </div>
-                              </Accordion.Header>
-                              <Accordion.Body>
-                                {katanaUrls.length > 0 ? (
-                                  <div 
-                                    className="bg-dark p-3 rounded font-monospace" 
-                                    style={{ 
-                                      maxHeight: '300px', 
-                                      overflowY: 'auto',
-                                      fontSize: '0.85em'
-                                    }}
-                                  >
-                                    {katanaUrls.map((crawledUrl, index) => (
-                                      <div key={index} className="mb-2 d-flex align-items-center">
-                                        <span className="me-2">•</span>
-                                        <span style={{ wordBreak: 'break-all' }}>
-                                          <a 
-                                            href={crawledUrl} 
-                                            target="_blank" 
-                                            rel="noopener noreferrer" 
-                                            className="text-info text-decoration-none"
-                                          >
-                                            {crawledUrl}
-                                          </a>
-                                        </span>
-                                      </div>
-                                    ))}
-                                  </div>
-                                ) : (
-                                  <div className="text-muted text-center py-3">
-                                    No URLs were discovered during crawling
-                                  </div>
-                                )}
-                              </Accordion.Body>
-                            </Accordion.Item>
-                          </Accordion>
-                        </div>
-                      </div>
-                      <div className="mt-4">
-                        <h6 className="text-danger mb-3">Discovered Endpoints</h6>
-                        <div className="ms-3">
-                          <Accordion>
-                            <Accordion.Item eventKey="0">
-                              <Accordion.Header>
-                                <div className="d-flex align-items-center justify-content-between w-100">
-                                  <div>
-                                    <span className="text-white">
-                                      Ffuf Results
-                                    </span>
-                                    <br/>
-                                    <small className="text-muted">Endpoints discovered through fuzzing</small>
-                                  </div>
-                                  <Badge 
-                                    bg={ffufEndpoints.length > 0 ? "dark" : "secondary"}
-                                    className="ms-2 text-white"
-                                    style={{ fontSize: '0.8em' }}
-                                  >
-                                    {ffufEndpoints.length} Endpoints
-                                  </Badge>
-                                </div>
-                              </Accordion.Header>
-                              <Accordion.Body>
-                                {ffufEndpoints.length > 0 ? (
-                                  <div 
-                                    className="bg-dark p-3 rounded font-monospace" 
-                                    style={{ 
-                                      maxHeight: '300px', 
-                                      overflowY: 'auto',
-                                      fontSize: '0.85em'
-                                    }}
-                                  >
-                                    {ffufEndpoints.map((endpoint, index) => (
-                                      <div key={index} className="mb-2 d-flex align-items-center">
-                                        <Badge 
-                                          bg={getStatusCodeColor(endpoint.status).bg}
-                                          className={`me-2 text-${getStatusCodeColor(endpoint.status).text}`}
-                                          style={{ fontSize: '0.8em', minWidth: '3em' }}
-                                        >
-                                          {endpoint.status}
-                                        </Badge>
-                                        <span style={{ wordBreak: 'break-all' }}>
-                                          <a 
-                                            href={`${url.url}/${endpoint.path}`} 
-                                            target="_blank" 
-                                            rel="noopener noreferrer" 
-                                            className="text-info text-decoration-none"
-                                          >
-                                            /{endpoint.path}
-                                          </a>
-                                          <span className="ms-2 text-muted">
-                                            <small>
-                                              ({endpoint.size} bytes, {endpoint.words} words, {endpoint.lines} lines)
-                                            </small>
-                                          </span>
-                                        </span>
-                                      </div>
-                                    ))}
-                                  </div>
-                                ) : (
-                                  <div className="text-muted text-center py-3">
-                                    No endpoints were discovered during fuzzing
-                                  </div>
-                                )}
-                              </Accordion.Body>
-                            </Accordion.Item>
-                          </Accordion>
-                        </div>
-                      </div>
-                    </Accordion.Body>
-                  </Accordion.Item>
-                </Accordion>
-                );
-              })
+              }}
+            >
+              Copy URLs
+            </Button>
+            {onPopulateBurp && (
+              <Button
+                tier="secondary"
+                size="sm"
+                icon="bi-send"
+                onClick={() => {
+                  const urls = selectedRows.map((r) => r.url).filter(Boolean);
+                  if (urls.length > 0) onPopulateBurp(urls);
+                }}
+              >
+                Send to URL populator
+              </Button>
             )}
-        </div>
-        {filteredAndSortedUrls.length > 0 && (
-          <div className="d-flex justify-content-center mt-4">
-            {renderPagination()}
-          </div>
-        )}
           </>
         )}
-      </Modal.Body>
-      
-      {lightboxImage && (
-        <div 
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.95)',
-            zIndex: 9999,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            cursor: 'pointer',
-            animation: 'fadeIn 0.2s ease-in'
-          }}
-          onClick={() => setLightboxImage(null)}
-        >
-          <div 
-            style={{
-              position: 'relative',
-              maxWidth: '95vw',
-              maxHeight: '95vh',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center'
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              onClick={() => setLightboxImage(null)}
-              style={{
-                position: 'absolute',
-                top: '-40px',
-                right: '-40px',
-                backgroundColor: 'transparent',
-                border: 'none',
-                color: 'white',
-                fontSize: '32px',
-                cursor: 'pointer',
-                width: '40px',
-                height: '40px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                transition: 'color 0.2s',
+        rowActions={rowActions}
+        detail={detailConfig}
+        copyAccessor={(r) => r.url}
+        exportFilename="metadata-results"
+        extraActions={
+          onPopulateBurp && filteredRows.length > 0 ? (
+            <Button
+              tier="secondary"
+              size="sm"
+              icon="bi-send"
+              onClick={() => {
+                const urls = filteredRows.map((r) => r.url).filter(Boolean);
+                if (urls.length > 0) onPopulateBurp(urls);
               }}
-              onMouseOver={(e) => e.currentTarget.style.color = '#dc3545'}
-              onMouseOut={(e) => e.currentTarget.style.color = 'white'}
             >
-              ×
-            </button>
-            <img
-              src={lightboxImage}
-              alt="Screenshot - Full Size"
-              style={{
-                maxWidth: '100%',
-                maxHeight: '95vh',
-                objectFit: 'contain',
-                borderRadius: '8px',
-                boxShadow: '0 0 30px rgba(220, 53, 69, 0.5)',
-                animation: 'zoomIn 0.2s ease-out'
-              }}
-            />
-          </div>
-          <div
-            style={{
-              position: 'absolute',
-              bottom: '20px',
-              left: '50%',
-              transform: 'translateX(-50%)',
-              color: 'rgba(255, 255, 255, 0.7)',
-              fontSize: '14px',
-              textAlign: 'center'
-            }}
-          >
-            Click anywhere or press ESC to close
-          </div>
-        </div>
-      )}
-    </Modal>
+              Send to URL populator
+            </Button>
+          ) : null
+        }
+        onFooterMetaChange={setFooterMeta}
+        empty={{
+          title: 'No metadata captured yet',
+          description: 'Capture metadata on live web servers to inspect headers, screenshots, and DNS records.',
+        }}
+      />
+    </AppModal>
   );
 });
 
-export default MetaDataModal; 
+export default MetaDataModal;

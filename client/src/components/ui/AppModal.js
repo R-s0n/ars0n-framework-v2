@@ -56,9 +56,10 @@ function AppModal({
   footerRight = null,
   showDefaultClose = false,
   children,
-  // Strip retired static backdrop / keyboard=false props (3.6.4)
+  // Strip retired static backdrop / keyboard=false / surface props (3.6.4)
   backdrop: _ignoredBackdrop,
   keyboard: _ignoredKeyboard,
+  surface: _ignoredSurface,
   ...rest
 }) {
   const titleId = useId();

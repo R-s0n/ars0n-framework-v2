@@ -1,38 +1,21 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Modal, Button, Form, Spinner, Alert } from 'react-bootstrap';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  AppModal,
+  Button,
+  Callout,
+  DetailDrawer,
+  Spin,
+} from '../components/ui';
+import { formatCount } from '../utils/formatters';
 
-// WHERE TO SPEND THE NEXT HOUR, and which tool to point at it.
-//
-// A POINTER IS NOT A FINDING. A finding says "this is vulnerable". A pointer says "there is
-// evidence this vector MAY be vulnerable to this class, so it is worth testing deeply". It exists
-// because the framework has more confirmation scanners than anyone can run: sqlmap alone spends
-// around 1690 requests on ONE vector, and there are 218 vectors on the target this screen was
-// built against. The list is the triage; the detail pane is the evidence the operator judges it on.
-//
-// THE RULE THIS SCREEN KEEPS is the one the reflection panel keeps: NOT KNOWING IS NOT CLEAN, and
-// the absence of a pointer is not the absence of risk. On the measured target 43 pointers sit
-// beside 186 vectors that no source ever answered for and 1714 probe rows that are unknown rather
-// than clean. A screen that showed only the 43 would read as "the other 186 are fine". That is why
-// the coverage strip is above both panes, on every state of this modal, and never behind a toggle.
-//
-// NOTHING IS RE-DERIVED HERE. The server ranks, grades, names the rule, builds the attack path and
-// chooses the next tool, in server/utils/pointersAPI.go. This file arranges what it sends. The one
-// thing computed in the browser is which characters to highlight, and that is drawn from the
-// pointer's own url and path template rather than guessed.
-
-const ACCENT = '#dc3545';
-const UNKNOWN = '#fd7e14';
+const ACCENT = 'var(--severity-critical)';
+const UNKNOWN = 'var(--severity-high)';
+const MUTED = 'var(--text-secondary)';
 
 const num = (x) => Number(x || 0);
 
-// A ceiling on rendered rows, not on loaded ones. The counts and the coverage strip are computed
-// by the server over everything, so narrowing the filters never changes what the target is
-// reported to have done.
 export const MAX_ROWS = 300;
 
-// HOW THE EVIDENCE WAS ESTABLISHED, in one sentence each, because "strength" as a bare word invites
-// the reading that a strong pointer is a confirmed bug. The order matches the server's
-// strength_order, and the server sends strength_rank so the sort and the label cannot drift.
 export const STRENGTH_NOTE = {
   delta_checked: 'A probe was sent and the response was compared against a baseline. The strongest '
     + 'evidence this framework produces on its own.',
@@ -46,19 +29,13 @@ export const STRENGTH_NOTE = {
   unattributed: 'The source did not record how this was established.',
 };
 
-// The two strengths that mean a request went out and the framework holds the answer are the ones
-// worth the accent. A prior finding and a passive echo are leads, and a lead that looks like a hit
-// is how an hour gets spent in the wrong place.
 export const strengthTone = (p) => {
   const s = String((p && p.strength) || '');
   if (s === 'delta_checked' || s === 'tool_reported') return ACCENT;
   if (s === 'probe_observed') return UNKNOWN;
-  return 'rgba(255,255,255,0.55)';
+  return MUTED;
 };
 
-// WHERE THE BYTES CAME FROM. The server sends its own note on most blobs; this is the fallback and
-// the short label beside it. reconstructed and captured are different claims and the pane says
-// which every time, because a composed request read as a recording is this project's oldest trap.
 export const ORIGIN_NOTE = {
   captured: 'Recorded on the wire. These are the bytes that were really sent or really came back.',
   reconstructed: 'Composed by the framework from the vector and the finding. Not a recording: send '
@@ -75,12 +52,6 @@ export const originNote = (blob) => {
   return ORIGIN_NOTE[String(b.origin || 'none')] || ORIGIN_NOTE.none;
 };
 
-// --- filtering and ordering ---------------------------------------------------------------------
-
-// The list is fetched ONCE and unfiltered, and narrowed here. The endpoint takes ?attack_class,
-// ?source, ?grade and ?insertion_point, and using them would mean the counts on the coverage strip
-// described only the rows that survived the filter. "0 unknown" while filtered to XSS is not a
-// fact about the target, and that reading is the whole thing this screen exists to prevent.
 export const filterPointers = (rows, f) => {
   const q = f || {};
   const term = String(q.search || '').trim().toLowerCase();
@@ -95,25 +66,11 @@ export const filterPointers = (rows, f) => {
   });
 };
 
-// Worst first is the SERVER'S order: EvidenceRank, then severity inside the band, then deliverable.
-// Sorting on rank rather than trusting array order costs nothing and means a filtered list, a
-// re-fetch and a cached list can never disagree about which pointer is first.
 export const rankPointers = (rows) => (rows || []).slice()
   .sort((a, b) => num(a && a.rank) - num(b && b.rank));
 
-// --- the marker ---------------------------------------------------------------------------------
-
 export const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-// WHAT TO HIGHLIGHT IN THE REQUEST AND THE RESPONSE.
-//
-// The eye has to land on the evidence without reading a 4KB request. The terms are taken from the
-// pointer itself and never invented: the parameter name, the value that parameter carries in the
-// recorded url, and the value of every path segment the server templated as a placeholder. That
-// last one is the whole trick for a path pointer: the server records the path as
-// /api/v1/accounts/{uuid}/trade_account/margin and the url with the real uuid in it, so the
-// difference between the two IS the attacker-controlled value, and it is the string that came back
-// in the response.
 export const markerTerms = (p) => {
   if (!p) return [];
   const terms = [];
@@ -121,7 +78,7 @@ export const markerTerms = (p) => {
   if (param) terms.push(param);
 
   let url = null;
-  try { url = new URL(String(p.url || '')); } catch (e) { url = null; }
+  try { url = new URL(String(p.url || '')); } catch { url = null; }
 
   if (url && param) {
     const v = url.searchParams.get(param);
@@ -134,18 +91,14 @@ export const markerTerms = (p) => {
     tmpl.forEach((seg, i) => {
       if (!/^\{.+\}$/.test(seg) || !real[i]) return;
       let value = real[i];
-      try { value = decodeURIComponent(value); } catch (e) { value = real[i]; }
+      try { value = decodeURIComponent(value); } catch { value = real[i]; }
       terms.push(value);
     });
   }
 
-  // Two characters is the floor. A one character term matches most of a request and highlights
-  // nothing useful.
   return [...new Set(terms.map((t) => String(t)).filter((t) => t.length >= 2))];
 };
 
-// Returns the text cut into runs, each marked hit or not, so the highlighter can be tested without
-// mounting anything.
 export const splitOnTerms = (text, terms) => {
   const t = text == null ? '' : String(text);
   const list = (terms || [])
@@ -155,7 +108,7 @@ export const splitOnTerms = (text, terms) => {
   let re;
   try {
     re = new RegExp(list.map(escapeRe).join('|'), 'gi');
-  } catch (e) {
+  } catch {
     return [{ text: t, hit: false }];
   }
   const out = [];
@@ -175,10 +128,6 @@ export const splitOnTerms = (text, terms) => {
   return out.length ? out : [{ text: t, hit: false }];
 };
 
-// --- coverage -------------------------------------------------------------------------------
-
-// WHAT WAS EXAMINED AND WHAT WAS NOT, one chip per source, always rendered. A zero is printed as a
-// zero: an absent counter reads as "not a thing", and a zero reads as "nothing found there yet".
 export const coverageChips = (coverage) => {
   const c = coverage || {};
   const v = c.vectors || {};
@@ -227,9 +176,6 @@ export const coverageChips = (coverage) => {
   ];
 };
 
-// AN EMPTY LIST IS TWO COMPLETELY DIFFERENT STATES and they must never render the same. Nothing
-// scanned means there is no evidence; scanned and nothing found means every source that ran came
-// back without a lead, which is still not a clean bill while unknowns remain.
 export const emptyState = (coverage) => {
   const c = coverage || {};
   const r = c.reflection || {};
@@ -265,92 +211,83 @@ export const emptyState = (coverage) => {
   };
 };
 
-// --- small pieces -------------------------------------------------------------------------------
-
-const Chip = ({ text, why, tone }) => (
-  <span
-    title={why || undefined}
-    style={{
-      display: 'inline-block',
-      fontSize: '0.68rem',
-      lineHeight: 1.5,
-      padding: '0 0.45em',
-      borderRadius: '0.25rem',
-      border: `1px solid ${tone}`,
-      color: tone,
-      whiteSpace: 'nowrap',
-    }}
-  >
-    {text}
-  </span>
-);
-
-const Highlighted = ({ text, terms, style }) => (
-  <pre
-    style={{
-      backgroundColor: '#0d0d0d',
-      color: '#e9ecef',
-      whiteSpace: 'pre-wrap',
-      wordBreak: 'break-all',
-      fontSize: '0.7rem',
-      padding: '0.5rem',
-      borderRadius: '0.25rem',
-      marginBottom: '0.25rem',
-      ...style,
-    }}
-  >
-    {splitOnTerms(text, terms).map((run, i) => (run.hit ? (
-      <mark
-        key={`h${i}`}
-        style={{ backgroundColor: 'rgba(220,53,69,0.35)', color: '#fff', padding: 0 }}
-      >
-        {run.text}
-      </mark>
-    ) : (
-      <span key={`t${i}`}>{run.text}</span>
-    )))}
-  </pre>
-);
-
-const Section = ({ title, children }) => (
-  <div className="mb-3">
-    <div
-      className="text-white-50 mb-1"
-      style={{ fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}
+function Chip({ text, why, tone }) {
+  return (
+    <span
+      title={why || undefined}
+      style={{
+        display: 'inline-block',
+        fontSize: 'var(--font-size-12)',
+        lineHeight: 1.45,
+        padding: '0 0.45em',
+        borderRadius: 'var(--radius-sm)',
+        border: `1px solid ${tone}`,
+        color: tone,
+        whiteSpace: 'nowrap',
+      }}
     >
-      {title}
-    </div>
-    {children}
-  </div>
-);
+      {text}
+    </span>
+  );
+}
 
-// THE ATTACK PATH AS A PATH. The server sends the entry, what the value reaches, what an attacker
-// could do from there and which tool answers the open question. A paragraph would carry the same
-// words and none of the shape: the point of drawing it is that the operator can see how far the
-// evidence actually goes before the conditional starts.
-const PathNode = ({ label, tone, last, children }) => (
-  <div className="d-flex" style={{ gap: '0.6rem' }}>
-    <div className="d-flex flex-column align-items-center" style={{ width: '12px', flexShrink: 0 }}>
-      <span
+function Highlighted({ text, terms, style }) {
+  return (
+    <pre className="af-a2-pre" style={style}>
+      {splitOnTerms(text, terms).map((run, i) => (run.hit ? (
+        <mark key={`h${i}`} className="af-a2-mark">
+          {run.text}
+        </mark>
+      ) : (
+        <span key={`t${i}`}>{run.text}</span>
+      )))}
+    </pre>
+  );
+}
+
+function Section({ title, children }) {
+  return (
+    <div className="mb-3">
+      <div
+        className="mb-1"
         style={{
-          width: '9px',
-          height: '9px',
-          borderRadius: '50%',
-          marginTop: '0.3rem',
-          background: tone,
-          flexShrink: 0,
+          fontSize: 'var(--font-size-12)',
+          fontWeight: 'var(--font-weight-semibold)',
+          color: 'var(--text-secondary)',
         }}
-      />
-      {!last && <span style={{ width: '1px', flexGrow: 1, background: 'rgba(255,255,255,0.2)' }} />}
+      >
+        {title}
+      </div>
+      {children}
     </div>
-    <div style={{ paddingBottom: last ? 0 : '0.7rem', minWidth: 0, flexGrow: 1 }}>
-      <div className="text-white-50" style={{ fontSize: '0.68rem' }}>{label}</div>
-      <div className="text-light" style={{ fontSize: '0.78rem', wordBreak: 'break-word' }}>
-        {children}
+  );
+}
+
+function PathNode({ label, tone, last, children }) {
+  return (
+    <div className="d-flex" style={{ gap: '0.6rem' }}>
+      <div className="d-flex flex-column align-items-center" style={{ width: '12px', flexShrink: 0 }}>
+        <span
+          style={{
+            width: '9px',
+            height: '9px',
+            borderRadius: '50%',
+            marginTop: '0.3rem',
+            background: tone,
+            flexShrink: 0,
+          }}
+        />
+        {!last && <span style={{ width: '1px', flexGrow: 1, background: 'var(--border-subtle)' }} />}
+      </div>
+      <div style={{ paddingBottom: last ? 0 : '0.7rem', minWidth: 0, flexGrow: 1 }}>
+        <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>{label}</div>
+        <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text)', wordBreak: 'break-word' }}>
+          {children}
+        </div>
       </div>
     </div>
-  </div>
-);
+  );
+}
 
 export const AttackPath = ({ pointer, path }) => {
   const p = path || {};
@@ -362,13 +299,13 @@ export const AttackPath = ({ pointer, path }) => {
       <PathNode label="Input the attacker controls" tone={ACCENT}>
         {p.entry || 'The server did not record an entry point for this pointer.'}
         <div className="mt-1 d-flex gap-1 flex-wrap">
-          <Chip text={v.insertion_point || 'unrecorded'} tone="rgba(255,255,255,0.55)" />
-          {v.parameter && <Chip text={v.parameter} tone="rgba(255,255,255,0.55)" />}
+          <Chip text={v.insertion_point || 'unrecorded'} tone={MUTED} />
+          {v.parameter && <Chip text={v.parameter} tone={MUTED} />}
         </div>
       </PathNode>
 
       <PathNode label="Where it travels" tone={ACCENT}>
-        <code style={{ color: '#e9ecef' }}>{v.method} {v.url}</code>
+        <code className="af-mono" style={{ color: 'var(--text)' }}>{v.method} {v.url}</code>
       </PathNode>
 
       <PathNode label="Where it lands, and what the evidence shows" tone={ACCENT}>
@@ -384,7 +321,7 @@ export const AttackPath = ({ pointer, path }) => {
 
       <PathNode label="What an attacker could do from there, IF the class confirms" tone={UNKNOWN}>
         {attacks.length === 0 ? (
-          <span className="text-white-50">
+          <span style={{ color: 'var(--text-secondary)' }}>
             The server has no consequence mapped for this class yet.
           </span>
         ) : (
@@ -396,13 +333,13 @@ export const AttackPath = ({ pointer, path }) => {
 
       <PathNode label="Point this next" tone={UNKNOWN} last>
         {next.tool
-          ? <strong className="text-danger">{next.tool}</strong>
-          : <span className="text-white-50">No tool.</span>}
+          ? <strong style={{ color: 'var(--severity-critical)' }}>{next.tool}</strong>
+          : <span style={{ color: 'var(--text-secondary)' }}>No tool.</span>}
         {next.reason && <span> {next.reason}</span>}
         {next.vector_id && (
-          <div className="text-white-50 mt-1" style={{ fontSize: '0.7rem' }}>
-            vector {next.vector_id} · {next.insertion_point || 'unrecorded'}
-            {next.parameter ? ` · ${next.parameter}` : ''}
+          <div className="mt-1" style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
+            vector {next.vector_id} {'\u00b7'} {next.insertion_point || 'unrecorded'}
+            {next.parameter ? ` \u00b7 ${next.parameter}` : ''}
           </div>
         )}
       </PathNode>
@@ -410,40 +347,27 @@ export const AttackPath = ({ pointer, path }) => {
   );
 };
 
-const Blob = ({ title, blob, terms, emptyNote }) => {
+function Blob({ title, blob, terms, emptyNote }) {
   const b = blob || {};
   const raw = String(b.raw || '');
   return (
     <Section title={title}>
-      <div className="text-white-50 mb-1" style={{ fontSize: '0.68rem' }}>
+      <div className="mb-1" style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
         <Chip text={b.origin || 'none'} tone={b.origin === 'captured' ? ACCENT : UNKNOWN} />
         <span className="ms-2">{originNote(b)}</span>
       </div>
-      {raw
-        ? <Highlighted text={raw} terms={terms} style={{ maxHeight: '260px', overflowY: 'auto' }} />
-        : (
-          <div className="text-white-50 fst-italic" style={{ fontSize: '0.72rem' }}>
-            {emptyNote}
-          </div>
-        )}
+      {raw ? (
+        <Highlighted text={raw} terms={terms} style={{ maxHeight: '260px', overflowY: 'auto' }} />
+      ) : (
+        <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
+          {emptyNote}
+        </div>
+      )}
     </Section>
   );
-};
+}
 
-// --- the object reference (IDOR) ------------------------------------------------------------
-//
-// Rendered ONLY when the server attached an identity block, which it does for an IDOR pointer and
-// for nothing else, so every other class (RBAC-VIOLATION included) renders through the generic
-// sections above and this draws nothing. Nothing here is re-derived: the tier, the id to swap and
-// the leak source are computed in CollectIDORCandidates and this file only arranges what it sent.
-//
-// THE TWO SENTENCES THAT NEVER MOVE are the caveat and the action. The one way this screen could
-// mislead is by letting "auth-gated" read as "authorization enforced", and it is not: the corpus
-// shows a client SENT credentials on this endpoint, never that the server CHECKED them. So the
-// caveat is drawn in the unknown colour, beside the single thing the operator does to settle it,
-// replay with a second identity and diff the body. Ownership is never asserted here: a candidate is
-// "a real id that is swappable", and whose object it is belongs to the operator and the authz model.
-const TIER_TONE = { HIGH: ACCENT, MED: UNKNOWN, LOW: 'rgba(255,255,255,0.55)' };
+const TIER_TONE = { HIGH: ACCENT, MED: UNKNOWN, LOW: MUTED };
 
 export const IdentityBlock = ({ identity }) => {
   const id = identity || {};
@@ -455,11 +379,11 @@ export const IdentityBlock = ({ identity }) => {
           <Chip
             text={`guessability ${tier}`}
             why={id.guess_note}
-            tone={TIER_TONE[tier] || 'rgba(255,255,255,0.55)'}
+            tone={TIER_TONE[tier] || MUTED}
           />
         )}
-        {id.id_location && <Chip text={`id in ${id.id_location}`} tone="rgba(255,255,255,0.55)" />}
-        {id.object_ref && <Chip text={`returns ${id.object_ref}`} tone="rgba(255,255,255,0.55)" />}
+        {id.id_location && <Chip text={`id in ${id.id_location}`} tone={MUTED} />}
+        {id.object_ref && <Chip text={`returns ${id.object_ref}`} tone={MUTED} />}
         {id.id_leaked && (
           <Chip
             text={id.id_leak_source ? `id leaked by ${id.id_leak_source}` : 'id leaked in corpus'}
@@ -470,49 +394,55 @@ export const IdentityBlock = ({ identity }) => {
       </div>
 
       {id.guess_note && (
-        <div className="text-white-50" style={{ fontSize: '0.73rem' }}>{id.guess_note}</div>
+        <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>{id.guess_note}</div>
       )}
 
       {id.known_id_value && (
-        <div className="mt-1" style={{ fontSize: '0.73rem' }}>
-          <span className="text-white-50">A real id to swap: </span>
-          <code className="text-light" style={{ wordBreak: 'break-all' }}>{id.known_id_value}</code>
+        <div className="mt-1" style={{ fontSize: 'var(--font-size-13)' }}>
+          <span style={{ color: 'var(--text-secondary)' }}>A real id to swap: </span>
+          <code className="af-mono" style={{ color: 'var(--text)', wordBreak: 'break-all' }}>{id.known_id_value}</code>
         </div>
       )}
 
       {id.auth_caveat && (
-        <div className="mt-2" style={{ fontSize: '0.73rem', color: UNKNOWN }}>
+        <div className="mt-2" style={{ fontSize: 'var(--font-size-13)', color: UNKNOWN }}>
           <strong>Auth is client-sent, not proven enforced: </strong>{id.auth_caveat}
         </div>
       )}
 
       {id.operator_action && (
-        <div className="text-light mt-2" style={{ fontSize: '0.74rem' }}>
-          <strong className="text-danger">Do this: </strong>{id.operator_action}
+        <div className="mt-2" style={{ fontSize: 'var(--font-size-13)', color: 'var(--text)' }}>
+          <strong style={{ color: ACCENT }}>Do this: </strong>{id.operator_action}
         </div>
       )}
 
       {id.ownership_note && (
-        <div className="text-white-50 mt-1" style={{ fontSize: '0.7rem' }}>{id.ownership_note}</div>
+        <div className="mt-1" style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
+          {id.ownership_note}
+        </div>
       )}
     </Section>
   );
 };
 
-// --- the detail pane ------------------------------------------------------------------------
-
 export const PointerDetail = ({ detail, loading, error }) => {
-  const copy = (text) => { if (navigator.clipboard) navigator.clipboard.writeText(text || ''); };
+  const copy = (text) => {
+    if (navigator.clipboard) navigator.clipboard.writeText(text || '');
+  };
 
   if (loading) {
-    return <div className="text-center py-5"><Spinner animation="border" variant="danger" /></div>;
+    return (
+      <div className="d-flex justify-content-center py-5">
+        <Spin size={20} />
+      </div>
+    );
   }
   if (error) {
-    return <Alert variant="danger" className="py-2 small">{error}</Alert>;
+    return <Callout tone="danger" compact>{error}</Callout>;
   }
   if (!detail) {
     return (
-      <div className="text-white-50 py-5 text-center" style={{ fontSize: '0.8rem' }}>
+      <div className="py-5 text-center" style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
         Select a pointer to read its evidence.
       </div>
     );
@@ -530,11 +460,11 @@ export const PointerDetail = ({ detail, loading, error }) => {
 
   return (
     <div>
-      <div className="mb-2">
+      <div className="mb-3">
         <div className="d-flex align-items-center gap-2 flex-wrap">
-          <span className="text-danger" style={{ fontWeight: 600 }}>
+          <strong style={{ color: 'var(--text)', fontSize: 'var(--font-size-16)' }}>
             {p.attack_class_label || p.attack_class}
-          </span>
+          </strong>
           <Chip text={p.strength} why={STRENGTH_NOTE[p.strength]} tone={strengthTone(p)} />
           <Chip
             text={p.delta_checked ? 'delta checked' : 'no baseline compared'}
@@ -543,11 +473,11 @@ export const PointerDetail = ({ detail, loading, error }) => {
               : 'Nothing was compared, so the response may be what this endpoint always does.'}
             tone={p.delta_checked ? ACCENT : UNKNOWN}
           />
-          <span className="text-white-50" style={{ fontSize: '0.72rem' }}>rank {p.rank}</span>
+          <span style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>rank {p.rank}</span>
         </div>
         <code
-          className="text-light d-block mt-1"
-          style={{ fontSize: '0.74rem', wordBreak: 'break-all' }}
+          className="af-mono d-block mt-1"
+          style={{ fontSize: 'var(--font-size-13)', color: 'var(--text)', wordBreak: 'break-all' }}
         >
           {p.method} {p.url}
         </code>
@@ -573,53 +503,55 @@ export const PointerDetail = ({ detail, loading, error }) => {
       />
 
       <Section title="Baseline">
-        <div style={{ fontSize: '0.75rem', color: baseline.compared ? '#e9ecef' : UNKNOWN }}>
+        <div style={{ fontSize: 'var(--font-size-13)', color: baseline.compared ? 'var(--text)' : UNKNOWN }}>
           {baseline.compared ? 'Compared. ' : 'Not compared. '}
           {baseline.what}
         </div>
       </Section>
 
       <Section title="The rule that fired">
-        <div className="text-light" style={{ fontSize: '0.75rem' }}>{rule.fired}</div>
+        <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text)' }}>{rule.fired}</div>
         {rule.means && (
-          <div className="text-white-50 mt-1" style={{ fontSize: '0.73rem' }}>
+          <div className="mt-1" style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
             <strong>Means:</strong> {rule.means}
           </div>
         )}
         {rule.did_not_establish && (
-          <div className="mt-1" style={{ fontSize: '0.73rem', color: UNKNOWN }}>
+          <div className="mt-1" style={{ fontSize: 'var(--font-size-13)', color: UNKNOWN }}>
             <strong>Did not establish:</strong> {rule.did_not_establish}
           </div>
         )}
       </Section>
 
       <Section title="Provenance and grade">
-        <div className="text-light" style={{ fontSize: '0.75rem' }}>{p.source_detail}</div>
-        <div className="text-white-50 mt-1" style={{ fontSize: '0.73rem' }}>
-          Grade <code className="text-light">{grade.value || p.grade || 'none'}</code>
+        <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text)' }}>{p.source_detail}</div>
+        <div className="mt-1" style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
+          Grade <code className="af-mono" style={{ color: 'var(--text)' }}>{grade.value || p.grade || 'none'}</code>
           {'. '}{grade.source || p.grade_source}
           {grade.why ? ` ${grade.why}` : ''}
         </div>
-        <div className="text-white-50 mt-1" style={{ fontSize: '0.73rem' }}>
+        <div className="mt-1" style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
           {STRENGTH_NOTE[p.strength] || STRENGTH_NOTE.unattributed}
         </div>
-        <div className="text-white-50 mt-1" style={{ fontSize: '0.73rem' }}>{p.why_ranked}</div>
+        <div className="mt-1" style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
+          {p.why_ranked}
+        </div>
       </Section>
 
       {explain && (explain.what_it_proved || explain.what_it_did_not_prove) && (
         <Section title="What the tool proved">
           {explain.what_it_proved && (
-            <div className="text-light" style={{ fontSize: '0.73rem' }}>
+            <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text)' }}>
               {explain.what_it_proved}
             </div>
           )}
           {explain.what_it_did_not_prove && (
-            <div className="mt-1" style={{ fontSize: '0.73rem', color: UNKNOWN }}>
+            <div className="mt-1" style={{ fontSize: 'var(--font-size-13)', color: UNKNOWN }}>
               {explain.what_it_did_not_prove}
             </div>
           )}
           {explain.false_positive_looks_like && (
-            <div className="text-white-50 mt-1" style={{ fontSize: '0.73rem' }}>
+            <div className="mt-1" style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
               <strong>A false positive looks like:</strong> {explain.false_positive_looks_like}
             </div>
           )}
@@ -628,33 +560,31 @@ export const PointerDetail = ({ detail, loading, error }) => {
 
       <Section title="Reproduce by hand">
         {reproText ? (
-          <>
-            <Highlighted
-              text={reproText}
-              terms={terms}
-              style={{ maxHeight: '200px', overflowY: 'auto' }}
-            />
-            <Button size="sm" variant="outline-danger" onClick={() => copy(reproText)}>Copy</Button>
-          </>
+          <div className="d-flex flex-column gap-2">
+            <Highlighted text={reproText} terms={terms} style={{ maxHeight: '200px', overflowY: 'auto' }} />
+            <div>
+              <Button tier="secondary" size="sm" onClick={() => copy(reproText)}>
+                Copy
+              </Button>
+            </div>
+          </div>
         ) : (
-          <div className="text-white-50 fst-italic" style={{ fontSize: '0.73rem' }}>
+          <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
             Nothing recorded to reproduce from.
           </div>
         )}
         {repro && repro.steps && repro.steps.length > 0 && (
-          <ul className="text-white-50 mt-2 mb-0 ps-3" style={{ fontSize: '0.73rem' }}>
+          <ul className="mt-2 mb-0 ps-3" style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
             {repro.steps.map((s, i) => <li key={`s${i}`}>{s}</li>)}
           </ul>
         )}
         {repro && repro.caveat && (
-          <div className="mt-1" style={{ fontSize: '0.72rem', color: UNKNOWN }}>{repro.caveat}</div>
+          <div className="mt-1" style={{ fontSize: 'var(--font-size-12)', color: UNKNOWN }}>{repro.caveat}</div>
         )}
       </Section>
     </div>
   );
 };
-
-// --- the modal ------------------------------------------------------------------------------
 
 function PointersModal({ show, handleClose, activeTarget }) {
   const [data, setData] = useState(null);
@@ -688,27 +618,32 @@ function PointersModal({ show, handleClose, activeTarget }) {
     }
   }, [show, targetId]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
 
   const pointers = useMemo(() => rankPointers((data && data.pointers) || []), [data]);
   const shownAll = useMemo(
     () => filterPointers(pointers, { search, attackClass, source }),
-    [pointers, search, attackClass, source],
+    [pointers, search, attackClass, source]
   );
   const shown = useMemo(() => shownAll.slice(0, MAX_ROWS), [shownAll]);
 
-  // The selection follows the list. A pointer filtered out of view leaves no detail pane open
-  // beside it, because a detail that no longer matches the list is the fastest way to read the
-  // wrong evidence for the wrong vector.
   useEffect(() => {
-    if (shown.length === 0) { setSelected(''); return; }
+    if (shown.length === 0) {
+      setSelected('');
+      return;
+    }
     if (!shown.some((p) => p.id === selected)) setSelected(shown[0].id);
   }, [shown, selected]);
 
   useEffect(() => {
     let cancelled = false;
     const chosen = pointers.find((p) => p.id === selected);
-    if (!chosen || !targetId) { setDetail(null); return undefined; }
+    if (!chosen || !targetId) {
+      setDetail(null);
+      return undefined;
+    }
     const url = chosen.detail_url
       ? `/api${chosen.detail_url}`
       : `/api/attack-vectors/${targetId}/pointers/${chosen.id}`;
@@ -726,9 +661,15 @@ function PointersModal({ show, handleClose, activeTarget }) {
         const body = await res.json();
         if (!cancelled) setDetail(body);
       })
-      .catch((err) => { if (!cancelled) setDetailError(err.message); })
-      .finally(() => { if (!cancelled) setDetailLoading(false); });
-    return () => { cancelled = true; };
+      .catch((err) => {
+        if (!cancelled) setDetailError(err.message);
+      })
+      .finally(() => {
+        if (!cancelled) setDetailLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [selected, pointers, targetId]);
 
   const counts = (data && data.counts) || {};
@@ -739,154 +680,162 @@ function PointersModal({ show, handleClose, activeTarget }) {
   const empty = emptyState(coverage);
 
   return (
-    <Modal show={show} onHide={handleClose} fullscreen data-bs-theme="dark">
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">Pointers</Modal.Title>
-      </Modal.Header>
-      <Modal.Body style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        {/* THE COVERAGE STRIP. Above both panes, on every state, never behind a toggle: the
-            pointers below are what was found, and this is what was looked at. */}
-        <div className="mb-2 pb-2" style={{ borderBottom: '1px solid rgba(255,255,255,0.12)' }}>
-          <div className="text-light" style={{ fontSize: '0.78rem' }}>
+    <AppModal
+      show={show}
+      onHide={handleClose}
+      size="xl"
+      bodyFlush
+      title="Pointers"
+      lead="Ranked leads for deep scanning, shown beside full corpus coverage"
+      headerActions={
+        <Button
+          tier="ghost"
+          size="sm"
+          icon="bi-arrow-clockwise"
+          aria-label="Refresh pointers"
+          title="Refresh pointers"
+          disabled={loading}
+          onClick={load}
+        />
+      }
+      tools={
+        <div data-pointers-coverage="true" className="d-flex flex-column gap-2">
+          <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text)' }}>
             {coverage.headline || 'No coverage has been reported for this target yet.'}
           </div>
-          <div className="d-flex flex-wrap gap-2 mt-1">
+          <div className="d-flex flex-wrap gap-2">
             {coverageChips(coverage).map((c) => (
               <Chip
                 key={c.key}
                 text={c.text}
                 why={c.why}
-                tone={c.unknown ? UNKNOWN : 'rgba(255,255,255,0.55)'}
+                tone={c.unknown ? UNKNOWN : MUTED}
               />
             ))}
           </div>
         </div>
+      }
+      closeInFooter
+      footerMeta={`${formatCount(shown.length)} of ${formatCount(pointers.length)} pointers`}
+    >
+      {loading && (
+        <div className="d-flex justify-content-center py-5">
+          <Spin size={24} />
+        </div>
+      )}
 
-        {loading && (
-          <div className="text-center py-5"><Spinner animation="border" variant="danger" /></div>
-        )}
-        {!loading && error && <Alert variant="danger" className="py-2 small">{error}</Alert>}
+      {!loading && error && (
+        <div className="p-4">
+          <Callout tone="danger" compact>{error}</Callout>
+        </div>
+      )}
 
-        {!loading && !error && (
-          <div className="d-flex" style={{ gap: '1rem', flexGrow: 1, minHeight: 0 }}>
-            {/* LEFT: every pointer, worst first, each row answering "is this the one" without a
-                click: the class, the vector, how the evidence was established, and what to run. */}
-            <div
-              style={{ width: '38%', minWidth: '320px', display: 'flex', flexDirection: 'column' }}
-            >
-              <div className="d-flex flex-wrap gap-2 mb-2">
-                <Form.Control
-                  size="sm"
-                  style={{ maxWidth: '190px' }}
-                  data-bs-theme="dark"
-                  className="custom-input"
-                  placeholder="Search url, parameter or tool"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                />
-                <Form.Select
-                  size="sm"
-                  style={{ width: 'auto' }}
-                  data-bs-theme="dark"
-                  value={attackClass}
-                  onChange={(e) => setAttackClass(e.target.value)}
-                >
-                  <option value="">Any attack class</option>
-                  {classOptions.map(([k, n]) => (
-                    <option key={k} value={k}>{labels[k] || k} ({n})</option>
-                  ))}
-                </Form.Select>
-                <Form.Select
-                  size="sm"
-                  style={{ width: 'auto' }}
-                  data-bs-theme="dark"
+      {!loading && !error && (
+        <div className="af-a2-split">
+          <div className="af-a2-split-list" data-pointers-list="true">
+            <div className="p-3 d-flex flex-column gap-2" style={{ borderBottom: '1px solid var(--border-hairline)' }}>
+              <input
+                type="search"
+                data-pointers-search="true"
+                className="af-filter-search-input"
+                style={{ paddingLeft: 'var(--space-3)' }}
+                placeholder="Search url, parameter or tool"
+                aria-label="Search pointers"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+              <div className="d-flex flex-wrap gap-2">
+                {classOptions.map(([k, n]) => {
+                  const pressed = attackClass === k;
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      className={`af-chip ${pressed ? 'is-active' : ''}`.trim()}
+                      aria-pressed={pressed}
+                      onClick={() => setAttackClass((prev) => (prev === k ? '' : k))}
+                    >
+                      <span>{labels[k] || k}</span>
+                      <span className="af-num af-cell-muted">{formatCount(n)}</span>
+                    </button>
+                  );
+                })}
+                <select
+                  className="af-filter-select"
+                  aria-label="Source"
                   value={source}
                   onChange={(e) => setSource(e.target.value)}
-                  title="Which evidence bus the pointer came from. A source at zero has produced nothing, which is not the same as having found nothing."
                 >
                   <option value="">Any source</option>
                   {sourceOptions.map(([k, n]) => (
-                    <option key={k} value={k}>{String(k).replace(/_/g, ' ')} ({n})</option>
+                    <option key={k} value={k}>{k} ({n})</option>
                   ))}
-                </Form.Select>
+                </select>
               </div>
-
-              <div className="text-white-50 mb-1" style={{ fontSize: '0.7rem' }}>
-                {shown.length} of {pointers.length} pointers
-                {shownAll.length > shown.length
-                  ? `, ${shownAll.length - shown.length} more match` : ''}
+              <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
+                {`${shown.length} of ${pointers.length} pointers`}
               </div>
+            </div>
 
-              <div style={{ overflowY: 'auto', flexGrow: 1 }}>
-                {pointers.length === 0 && (
-                  <Alert variant="dark" className="border-secondary text-white-50 py-2">
-                    <div className="text-light">{empty.title}</div>
-                    <div style={{ fontSize: '0.75rem' }}>{empty.detail}</div>
-                  </Alert>
-                )}
-                {pointers.length > 0 && shownAll.length === 0 && (
-                  <Alert variant="dark" className="border-secondary text-white-50 py-2">
-                    None of the {pointers.length} pointers match these filters.
-                  </Alert>
-                )}
-                {shown.map((p) => (
-                  <div
-                    key={p.id}
-                    data-pointer-id={p.id}
-                    onClick={() => setSelected(p.id)}
-                    style={{
-                      cursor: 'pointer',
-                      padding: '0.4rem 0.5rem',
-                      borderLeft: `3px solid ${p.id === selected ? ACCENT : 'transparent'}`,
-                      background: p.id === selected ? 'rgba(220,53,69,0.12)' : 'transparent',
-                      borderBottom: '1px solid rgba(255,255,255,0.06)',
-                    }}
-                  >
-                    <div className="d-flex align-items-center gap-2">
-                      <span className="text-white-50" style={{ fontSize: '0.68rem' }}>{p.rank}</span>
-                      <span
-                        className="text-danger"
-                        style={{ fontSize: '0.75rem', fontWeight: 600 }}
-                      >
-                        {p.attack_class_label || p.attack_class}
-                      </span>
-                      <span
-                        className="ms-auto"
-                        style={{ fontSize: '0.65rem', color: strengthTone(p) }}
-                        title={STRENGTH_NOTE[p.strength] || STRENGTH_NOTE.unattributed}
-                      >
-                        {p.strength}
-                      </span>
-                    </div>
-                    <div
-                      className="text-light"
-                      style={{ fontSize: '0.72rem', wordBreak: 'break-all' }}
+            {pointers.length === 0 ? (
+              <div className="p-4 d-flex flex-column gap-2">
+                <strong style={{ fontSize: 'var(--font-size-14)' }}>{empty.title}</strong>
+                <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
+                  {empty.detail}
+                </div>
+              </div>
+            ) : shown.length === 0 ? (
+              <div className="p-4" style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
+                None of the {pointers.length} pointers match these filters.
+              </div>
+            ) : (
+              <div>
+                {shown.map((p) => {
+                  const active = p.id === selected;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      data-pointer-id={p.id}
+                      className={`af-a2-list-item ${active ? 'is-active' : ''}`.trim()}
+                      onClick={() => setSelected(p.id)}
                     >
-                      {p.method} {p.path || p.url}
-                    </div>
-                    <div className="text-white-50" style={{ fontSize: '0.67rem' }}>
-                      {p.insertion_point || 'unrecorded'}
-                      {p.parameter ? ` · ${p.parameter}` : ''}
-                      {` · ${p.grade || 'no grade'}`}
-                      {p.next_tool ? ` · run ${p.next_tool}` : ''}
-                    </div>
-                  </div>
-                ))}
+                      <div className="d-flex align-items-center justify-content-between gap-2">
+                        <strong style={{ fontSize: 'var(--font-size-13)' }}>
+                          {p.attack_class_label || p.attack_class}
+                        </strong>
+                        <Chip text={p.strength} why={STRENGTH_NOTE[p.strength]} tone={strengthTone(p)} />
+                      </div>
+                      <code
+                        className="af-mono"
+                        style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)', wordBreak: 'break-all' }}
+                      >
+                        {p.method} {p.path || p.url}
+                      </code>
+                      <div className="d-flex align-items-center justify-content-between gap-2" style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-tertiary)' }}>
+                        <span>{p.insertion_point}{p.parameter ? ` \u00b7 ${p.parameter}` : ''}</span>
+                        {p.next_tool && <span>run {p.next_tool}</span>}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
-            </div>
-
-            {/* RIGHT: the evidence for the highlighted pointer. */}
-            <div style={{ flexGrow: 1, overflowY: 'auto', minWidth: 0 }}>
-              <PointerDetail detail={detail} loading={detailLoading} error={detailError} />
-            </div>
+            )}
           </div>
-        )}
-      </Modal.Body>
-      <Modal.Footer>
-        <Button variant="outline-secondary" disabled={loading} onClick={load}>Refresh</Button>
-        <Button variant="secondary" onClick={handleClose}>Close</Button>
-      </Modal.Footer>
-    </Modal>
+
+          <div className="af-a2-split-detail" data-pointers-detail="true">
+            <DetailDrawer
+              open
+              width="100%"
+              title={detail?.pointer?.attack_class_label || detail?.pointer?.attack_class || 'Pointer evidence'}
+              ariaLabel="Pointer evidence"
+            >
+              <PointerDetail detail={detail} loading={detailLoading} error={detailError} />
+            </DetailDrawer>
+          </div>
+        </div>
+      )}
+    </AppModal>
   );
 }
 

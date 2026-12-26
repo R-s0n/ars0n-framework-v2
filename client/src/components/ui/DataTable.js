@@ -772,7 +772,7 @@ function DataTable({
     }
   };
 
-  const hasActiveFilters = Boolean(query.trim() || hasExternalFilters);
+  const hasActiveFilters = Boolean(query.trim() || hasExternalFilters || filterConfig?.hasActiveFilters);
   const handleClearFilters = () => {
     resetPersistedState(['query']);
     onClearExternalFilters?.();
@@ -1209,8 +1209,9 @@ function DataTable({
             ]
               .filter(Boolean)
               .join(' ');
+            const extraCellProps = typeof col.cellProps === 'function' ? col.cellProps(row) : undefined;
             return (
-              <td key={col.key} className={cellCls || undefined}>
+              <td key={col.key} className={cellCls || undefined} {...extraCellProps}>
                 <span className="af-cell-content">
                   {renderCellContent(col, row, idx, rKey)}
                   {colIdx === 0 && isNew && <span className="af-badge af-new-badge">New</span>}
