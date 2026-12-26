@@ -6,20 +6,43 @@ summary: Rate limits for one tool or for all of them.
 
 ## Before you start
 
-What must be ready and which role you need.
+- Check the target program's policy for any maximum requests-per-second cap or concurrency rule.
+- On a URL target, consider running [Routing and WAF probe](../tools/routing-and-waf-probe.md) first so you know what request rate triggers HTTP `429` or WAF blocks on that specific server.
 
 ## Steps
 
-Actionable steps to finish the task.
+### 1. Set global default rate limits
+
+1. Click **Settings** in the top bar and open the **Rate limits** tab.
+2. Adjust the requests-per-second or thread limits for the tools you use (such as **httpx**, **Nuclei**, **Katana**, **GoSpider**, **FFUF**, **ShuffleDNS**, **CTL**, and **Amass**).
+   Each slider shows its allowed range and default value. See [Rate limits](../reference/rate-limits.md) for the complete generated table.
+3. Click **Save**. Every subsequent scan uses your new defaults automatically.
+
+### 2. Override speed for a single tool or target
+
+1. Navigate to the tool's step in your target workspace and click **Configure** on that tool card (for example **Katana**, **FFUF**, **httpx**, or **Nuclei**).
+2. Lower the **Rate limit**, **Threads**, or **Concurrency** setting (or increase request delay) for that specific target.
+   - For **FFUF**, you can save per-target defaults once in **FFUF Settings** so every FFUF step on that target inherits the slower speed automatically.
+3. Save the configuration and click **Start**.
+
+### 3. Reduce total load on your computer
+
+- Run one heavy crawler or scanner at a time instead of starting five active tools simultaneously.
+- Use `docker-compose.profiles.yml` if your computer has 8 GB of RAM or less so idle scanner containers do not consume memory. See [Use less memory](../run/use-less-memory.md).
 
 ## Check that it worked
 
-How to confirm the change took effect.
+- Re-run the scan and confirm HTTP `429 Too Many Requests` or timeout errors disappear in the scan details.
+- Check the scan's run configuration summary to verify your updated rate limit was passed to the container.
 
 ## If something goes wrong
 
-Known issues and fixes.
+- **Still getting `429` from a target WAF:** Drop the rate limit to `1` to `5` requests per second, lower concurrency/threads to `1` to `2`, and confirm you added any required program header under [Send your own headers](./send-your-own-headers.md).
+- **`crt.sh` returns `429` or `503` during CTL scans:** Lower the **CTL** rate limit in **Settings > Rate limits** or wait a few minutes and retry.
 
 ## Related pages
 
-Common next steps.
+- [Rate limits](../reference/rate-limits.md)
+- [Routing and WAF probe](../tools/routing-and-waf-probe.md)
+- [Send your own headers](./send-your-own-headers.md)
+- [Use less memory](../run/use-less-memory.md)

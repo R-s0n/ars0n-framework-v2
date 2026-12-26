@@ -6,20 +6,43 @@ summary: What a .rs0n file holds, and what it leaves out.
 
 ## Before you start
 
-What must be ready and which role you need.
+- Exporting database archives (`/api/database-export`) or CSV target bundles (`/api/export-data`) requires the **`admin`** role.
+- Choose the format you need:
+  - **`.rs0n` database file (`rs0n-export-<timestamp>.rs0n`):** Portable compressed archive for backing up targets, sharing lab datasets, or moving targets to another Ars0n Framework v2 install.
+  - **CSV bundle (`ars0n-csv-export-<timestamp>.zip`):** Spreadsheet-friendly ZIP of subdomains, live servers, endpoints, and findings (with an optional **Curated only** filter).
 
 ## Steps
 
-Actionable steps to finish the task.
+1. Click **Settings** in the top bar, open the **Data** tab, and click **Export data**.
+2. Choose **`.rs0n`** or **CSV** at the top of the **Export data** window.
+3. Check the scope targets you want to include in the picker table.
+4. Configure format options:
+   - **For `.rs0n`:** Leave **Include saved secrets** unchecked (the default) so passwords, session cookies, Bearer tokens, and auth credentials are redacted to `[REDACTED]`. Turn it on **only** if you are creating a private archive for yourself and will store the file securely.
+   - **For CSV:** Optionally check **Curated only** to export filtered, high-signal tables.
+5. Click **Export**. The server streams the export directly to your browser download folder.
+
+### What a `.rs0n` file holds vs. what it leaves out
+
+| Category | Included in `.rs0n`? | Notes |
+| --- | --- | --- |
+| Selected scope targets, parent-child links (`parent_id`), and workflow assignments | **Yes** | Preserves Company -> Wildcard -> URL nesting on re-import. |
+| Scans, subdomains, live servers, screenshots, metadata, endpoints, attack vectors, request flows, notes, goals, and threat models | **Yes** | Streamed efficiently with constant server memory. |
+| Saved target tokens, cookies, and login passwords | **Redacted by default** | Replaced with `[REDACTED]` unless you switch **Include saved secrets** on. |
+| Global API keys (`api_keys`, `ai_api_keys`), OOB webhook secrets, Master KEK, user accounts, passwords, and audit logs | **Never included** | Instance secrets and user accounts stay strictly out of `.rs0n` files. |
 
 ## Check that it worked
 
-How to confirm the change took effect.
+- A `.rs0n` or `.zip` file downloads to your computer and a success toast confirms how many targets were exported.
+- If you exported a `.rs0n` file to share with others, keep **Include saved secrets** off so no target credentials leak.
 
 ## If something goes wrong
 
-Known issues and fixes.
+- **`403 admin_required`:** Ask an instance `admin` to run the export.
+- **Need a full instance backup including user accounts and encrypted API keys:** Use PostgreSQL `pg_dump` plus your Master KEK backup instead of `.rs0n`. See [Back up](../run/back-up.md).
 
 ## Related pages
 
-Common next steps.
+- [Import a .rs0n file](./import-a-rs0n-file.md)
+- [Move to another computer](./move-to-another-computer.md)
+- [Back up](../run/back-up.md)
+- [Files it reads and writes](../reference/files-it-reads-and-writes.md)

@@ -6,20 +6,38 @@ summary: User agent, program headers and proxies.
 
 ## Before you start
 
-What must be ready and which role you need.
+- Check whether your bug bounty program or penetration test requires a custom header (for example `X-Bug-Bounty: northwind-researcher`) or a specific `User-Agent` string so the defender team can identify authorized traffic.
+- Note that global custom HTTP settings apply across your workspace scans; you can also override headers per request in the Request Repeater or per target in tool configuration dialogs.
 
 ## Steps
 
-Actionable steps to finish the task.
+### 1. Set global custom User-Agent and headers
+
+1. Click **Settings** in the top bar and open the **Custom HTTP** tab.
+2. Enter your **Custom User-Agent** (if required by the program) and **Custom Header** (name and value, such as `X-Bug-Bounty: your-handle`).
+3. Click **Save**.
+
+Ars0n Framework passes these headers to supported HTTP scanners, crawlers, and fuzzers automatically. Inside `session-keeper`, custom attribution headers are attached **only** to in-scope target hosts and are never leaked to third-party identity providers during login redirects.
+
+### 2. Send custom headers on a single tool or request
+
+- **FFUF:** Open **FFUF Settings** on a URL target to set target-wide headers (such as an `Authorization` header or custom API key header) that apply across all FFUF runs for that target.
+- **Request Repeater:** Open **HTTP request flows > Replay** to edit any header line directly in raw HTTP before re-sending. See [Replay and change a request](./replay-and-change-a-request.md).
+- **Burp Suite proxy:** To inspect or route URLs through a local Burp Suite proxy, configure your proxy host and port under **Settings > Integrations** (and use the **Tools** page). Note that local Burp bridging is disabled in public VPS mode (`ARS0N_ENABLE_LOCAL_BURP=false`). See [Send URLs or an API file to Burp](./send-urls-or-an-api-file-to-burp.md).
 
 ## Check that it worked
 
-How to confirm the change took effect.
+1. Reopen **Settings > Custom HTTP** and verify your saved User-Agent and header values persist.
+2. Run a quick **httpx** or **Routing and WAF probe** check (or replay a request against a test receiver) and inspect the outgoing request details to verify the header is present.
 
 ## If something goes wrong
 
-Known issues and fixes.
+- **Header rejected on save:** Check for newline characters (`\r` or `\n`) or malformed `Name: Value` syntax. Header names must use valid HTTP token characters.
+- **Third-party SSO login rejects your custom header:** Make sure your target's [Scope rules](./set-scope-rules.md) include only the target application host so `session-keeper` does not attach program headers to external identity provider hosts.
 
 ## Related pages
 
-Common next steps.
+- [Custom HTTP](../reference/custom-http.md)
+- [Set scope rules](./set-scope-rules.md)
+- [Send URLs or an API file to Burp](./send-urls-or-an-api-file-to-burp.md)
+- [Slow down or speed up](./slow-down-or-speed-up.md)

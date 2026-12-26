@@ -6,16 +6,46 @@ summary: Read the run details, then check keys, limits and scope.
 
 ## What you see
 
-Exact message or symptom.
+A scan finishes with status **Failed**, shows a red run strip, stops early, or finishes **Completed** with `0` results when you expected findings.
 
 ## Why it happens
 
-Root cause in plain terms.
+Most failed or empty scans come from one of six causes: missing prerequisite data from an earlier step, a missing or expired third-party API key, target rate limiting (`429` or WAF blocking), overly tight scope rules, expired target session cookies, or a missing scanner image on a lightweight Compose profile.
 
 ## Fix
 
-Concrete steps to resolve it.
+### 1. Start with "How to fix it" and "View details"
+
+1. On the failed tool card's run strip, click **How to fix it** to open the right Help panel straight to **Problems** with the matched fix for that error.
+2. Click **View details** next to it to read the exact command status, stderr message, and execution time.
+3. You can also paste any error text directly into [Find your error message](./find-your-error-message.md).
+
+### 2. Check prerequisite inputs
+
+- **httpx, Screenshots, Metadata, or Nuclei found nothing:** Confirm **Consolidate** ran in the current round and produced subdomains or live web servers first.
+- **URL crawlers or attack steps found nothing:** Confirm you ran **Manual Crawl** or **Target URL endpoints > Consolidate** and **Consolidate attack vectors** so endpoints and insertion points exist.
+
+### 3. Check API keys and provider quotas
+
+- Tools under **Root domains (API key)** (**SecurityTrails**, **GitHub Recon Tools**, **Shodan CLI / API**, **Censys**) require valid keys under **Settings > API keys**.
+- **CTL** queries `crt.sh`, which occasionally returns `429` or `503` under heavy load. Lower the **CTL** rate limit in **Settings > Rate limits** and retry after a few minutes.
+
+### 4. Check target rate limiting, WAF blocking, and sessions
+
+- Run [Routing and WAF probe](../tools/routing-and-waf-probe.md) on URL targets to find a safe request rate before fuzzing or crawling.
+- Lower tool rate limits under **Settings > Rate limits** or the tool card's **Configure** dialog. See [Slow down or speed up](../guides/slow-down-or-speed-up.md).
+- For authenticated URL targets, check the **Authentication** step to confirm your session token has not expired (or start **Session Keeper**). See [Keep a session alive](../guides/keep-a-session-alive.md).
+
+### 5. Check container availability and private-IP guards
+
+- If you started with `docker-compose.profiles.yml` and never built or pulled that scanner's image, pull or build it once so `docker-broker` can start it on demand:
+  ```bash
+  docker compose build <service-name>
+  ```
+- If you are intentionally scanning an authorized local or private lab (`127.0.0.1`, `10.x`, `192.168.x`), remember that private IPs are blocked by default unless `ARS0N_ALLOW_PRIVATE_TARGETS=true` is set on `api` and `session-keeper`.
+- If an active vector tool withholds a clean verdict, check whether the internal canary `oracle` container is healthy (`docker ps --filter name=oracle`).
 
 ## Still stuck
 
-What to gather and where to ask.
+- Check `docker logs --tail 100 ars0n-framework-v2-api-1` and `docker logs --tail 100 ars0n-framework-v2-docker-broker-1`.
+- Run `node scripts/doctor.mjs` and see [Find your error message](./find-your-error-message.md) or [Get help](./get-help.md).

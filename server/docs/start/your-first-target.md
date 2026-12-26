@@ -6,20 +6,39 @@ summary: Add a target, run one scan, read the results. Everything on one page.
 
 ## What you will have at the end
 
-The finished result you are working toward.
+You will have one active Wildcard target (`*.northwind.example`), a completed passive subdomain scan, a consolidated subdomain list, and a table of live web servers you can filter and export.
 
 ## Before you start
 
-Prerequisites for this walkthrough.
+- Ars0n Framework v2 is installed and running (`node scripts/doctor.mjs` reports zero failures).
+- You have created your admin account at `/setup` and signed in.
+- You have written authorization to test your real target (use your own authorized domain instead of `northwind.example`). See [Test only what you may](./test-only-what-you-may.md).
 
 ## Step by step
 
-Walkthrough steps against northwind.example.
+1. Open the target switcher in the top bar and click **Add scope target**.
+2. Click the **Wildcard** card, type `*.northwind.example` (replacing it with your authorized wildcard domain), leave the default workflow selected, and click **Add target**.
+   The workspace opens on the Wildcard workflow and the left rail lists each step.
+3. Click **Subdomain scraping** in the left rail.
+   You see cards for **Passive OSINT**, **Assetfinder**, **GAU**, **CTL**, and **Subfinder**. None of these send active attack traffic to the target.
+4. Click **Start** on **Subfinder** (and optionally **CTL** and **Passive OSINT**).
+   Each card switches to a running indicator and **Activity** in the top bar tracks progress. Wait until the card shows **Completed** with a count of discovered subdomains.
+5. Click **Consolidate and probe, round 1** in the left rail.
+   Click **Consolidate** to deduplicate and merge every subdomain found so far into one clean list.
+6. In the same step, click **Start** on the **httpx** card.
+   **httpx** checks which consolidated subdomains answer over HTTP or HTTPS, recording status codes, page titles, content lengths, and technologies.
+7. When **httpx** finishes, click **Results** on the **httpx** card.
+   Filter by status code (for example `200` or `403`), sort by title or technology, and copy or export the rows you want to inspect.
 
 ## Check your result
 
-How to verify everything completed cleanly.
+- The **Subfinder** card shows a completed run and a non-zero subdomain count (or `0` if the domain is brand new).
+- The **Consolidate** card lists deduplicated subdomains under `*.northwind.example`.
+- The **httpx** results window displays live URLs with HTTP status codes, titles, and server headers.
+- Downstream steps such as **Decision point** and **URL workflow** unlock in the left rail with a green notice.
 
 ## What to try next
 
-Recommended next pages.
+- [A tour of the app](./a-tour-of-the-app.md)
+- [From one wildcard to live web servers](../tutorials/from-one-wildcard-to-live-web-servers.md)
+- [Scan a wildcard automatically](../guides/scan-a-wildcard-automatically.md)
