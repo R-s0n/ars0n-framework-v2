@@ -1104,7 +1104,7 @@ func buildBundleInsertSQLForColumns(schema *bundleSchema, table string, cols []s
 			if qerr != nil {
 				return "", false, qerr
 			}
-			sets = append(sets, fmt.Sprintf("%s = EXCLUDED.%s", qc, qc))
+			sets = append(sets, bundleConflictSet(table, c, qt, qc))
 		}
 		if len(sets) == 0 {
 			conflict = fmt.Sprintf("ON CONFLICT (%s) DO NOTHING", strings.Join(quotedPK, ", "))
