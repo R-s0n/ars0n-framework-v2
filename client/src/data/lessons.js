@@ -320,7 +320,7 @@ export const lessons = {
         title: "Consolidation: Taming the Firehose",
         icon: "fa-filter",
         content: [
-          "Five tools each dumping thousands of URLs produces enormous, overlapping output. The same endpoint appears many times with different query values; static assets (.js, .css, .png, fonts) flood the list; and out-of-scope third-party URLs sneak in. Raw, this is unusable.",
+          "Multiple tools each dumping thousands of URLs produces enormous, overlapping output. The same endpoint appears many times with different query values; static assets (.js, .css, .png, fonts) flood the list; and out-of-scope third-party URLs sneak in. Raw, this is unusable.",
           "Consolidation deduplicates and normalizes: it collapses identical paths, strips or normalizes query strings so /search?q=a and /search?q=b become one endpoint, drops static-asset noise, and keeps you inside scope. The framework's endpoint consolidation step does this and stores a clean, unique list against your target.",
           "The goal is to turn '50,000 raw lines' into 'a few hundred distinct endpoints a human can actually review.' The quality of the endpoint list directly determines the quality of everything downstream - you can only test what's on the list."
         ],
@@ -396,7 +396,7 @@ export const lessons = {
       }
     ],
     practicalTips: [
-      "Run WAF Probe before FFUF so your fuzzing is tuned to the target's defenses",
+      "Run WAF Probe before ffuf so your fuzzing is tuned to the target's defenses",
       "Prefer a targeted wordlist over a giant generic one - more signal, fewer requests",
       "Treat /.git, /.env, backups, and admin paths as top-priority guesses",
       "Watch for 401/403 hits - 'exists but forbidden' is still a lead worth chasing",
@@ -409,19 +409,19 @@ export const lessons = {
   },
 
   urlBruteForcingTools: {
-    title: "WAF Probe + FFUF: Probe First, Fuzz Smart",
-    overview: "FFUF is a fast, powerful web fuzzer - but aggressive fuzzing against a defended target gets you blocked. WAF Probe profiles the target's defenses first and hands FFUF a safe, tuned configuration. This lesson explains how they work together.",
+    title: "WAF Probe + ffuf: Probe First, Fuzz Smart",
+    overview: "ffuf is a fast, powerful web fuzzer - but aggressive fuzzing against a defended target gets you blocked. WAF Probe profiles the target's defenses first and hands ffuf a safe, tuned configuration. This lesson explains how they work together.",
     sections: [
       {
-        title: "FFUF: The Fuzzer",
+        title: "ffuf: The Fuzzer",
         icon: "fa-bolt",
         content: [
-          "FFUF (Fuzz Faster U Fool) replaces a FUZZ keyword in a URL with each line of a wordlist and fires the requests concurrently. Point it at https://target/FUZZ with a content-discovery wordlist and it will tell you which paths return interesting responses - extremely quickly.",
-          "Its power is in its filtering. FFUF can match or filter responses by status code, response size, word count, line count, or regex. The single most important skill is calibrating filters against the 'baseline': many apps return a 200-OK soft-404 page for anything that doesn't exist, so you filter that page's size or word count to make the real hits visible.",
-          "FFUF also controls request rate, delay, threads, headers, and cookies - everything you need to fuzz as an authenticated user, at a safe speed, against a specific target. But choosing those values blind is guesswork, which is where WAF Probe comes in."
+          "ffuf (Fuzz Faster U Fool) replaces a FUZZ keyword in a URL with each line of a wordlist and fires the requests concurrently. Point it at https://target/FUZZ with a content-discovery wordlist and it will tell you which paths return interesting responses - extremely quickly.",
+          "Its power is in its filtering. ffuf can match or filter responses by status code, response size, word count, line count, or regex. The single most important skill is calibrating filters against the 'baseline': many apps return a 200-OK soft-404 page for anything that doesn't exist, so you filter that page's size or word count to make the real hits visible.",
+          "ffuf also controls request rate, delay, threads, headers, and cookies - everything you need to fuzz as an authenticated user, at a safe speed, against a specific target. But choosing those values blind is guesswork, which is where WAF Probe comes in."
         ],
         keyPoints: [
-          "FFUF swaps FUZZ in a URL for each wordlist entry and fires fast",
+          "ffuf swaps FUZZ in a URL for each wordlist entry and fires fast",
           "Matchers/filters (status, size, words, regex) separate hits from noise",
           "Calibrating against the soft-404 baseline is the key skill",
           "It controls rate, delay, threads, headers - but the values must be chosen well"
@@ -436,19 +436,19 @@ export const lessons = {
         icon: "fa-shield-halved",
         content: [
           "Before fuzzing, WAF Probe sends a small set of carefully chosen requests to answer three questions: Is there a WAF, and which vendor? How does the target rate-limit - at what request rate does it start blocking? And what does a blocked or baseline response look like (status and size)?",
-          "From those answers it produces a recommended FFUF configuration: a safe request rate and delay (so you stay under the rate limit), a sensible thread count, response filters for the WAF's block page (so blocked responses don't pollute your results), and header tweaks if the default user-agent is being blocked. One click applies all of it to the FFUF config.",
-          "The logic is simple but important: if a WAF returns 403 to everything, unfiltered FFUF shows thousands of useless 403s and you learn nothing; if you fuzz faster than the rate limiter allows, you get throttled and your results are incomplete - or your IP is banned. Probing first turns fuzzing from a gamble into a tuned operation."
+          "From those answers it produces a recommended ffuf configuration: a safe request rate and delay (so you stay under the rate limit), a sensible thread count, response filters for the WAF's block page (so blocked responses don't pollute your results), and header tweaks if the default user-agent is being blocked. One click applies all of it to the ffuf config.",
+          "The logic is simple but important: if a WAF returns 403 to everything, unfiltered ffuf shows thousands of useless 403s and you learn nothing; if you fuzz faster than the rate limiter allows, you get throttled and your results are incomplete - or your IP is banned. Probing first turns fuzzing from a gamble into a tuned operation."
         ],
         keyPoints: [
           "WAF Probe detects the WAF vendor, the rate limit, and the block signature",
-          "It recommends a safe rate, delay, threads, and filters for FFUF",
-          "'Apply All' writes those recommendations straight into the FFUF config",
+          "It recommends a safe rate, delay, threads, and filters for ffuf",
+          "'Apply All' writes those recommendations straight into the ffuf config",
           "Probing first prevents blocked/incomplete results and IP bans"
         ]
       }
     ],
     practicalTips: [
-      "Always Scan with WAF Probe, review the recommendations, then Apply All before running FFUF",
+      "Always Scan with WAF Probe, review the recommendations, then Apply All before running ffuf",
       "If a WAF is detected, expect to filter its block page (WAF Probe adds this filter for you)",
       "Lower thread counts and add delay for sensitive or heavily-defended targets",
       "Fuzz as a logged-in user (add your session cookie/header) to reach authenticated paths",
@@ -462,8 +462,8 @@ export const lessons = {
   },
 
   urlBruteForcingWorkflow: {
-    title: "Wordlists, Filters, and Reading FFUF Results",
-    overview: "Effective content discovery is mostly about two decisions: which wordlist you use, and how you filter the results. This lesson covers choosing wordlists, calibrating filters, and interpreting what FFUF finds.",
+    title: "Wordlists, Filters, and Reading ffuf Results",
+    overview: "Effective content discovery is mostly about two decisions: which wordlist you use, and how you filter the results. This lesson covers choosing wordlists, calibrating filters, and interpreting what ffuf finds.",
     sections: [
       {
         title: "Choosing the Right Wordlist",
@@ -496,7 +496,7 @@ export const lessons = {
         ],
         examples: [
           { code: "ffuf -u https://target/FUZZ -w raft-medium.txt -e .php,.bak,.zip", description: "Discovery with extensions to catch backups" },
-          { code: "ffuf ... -ac", description: "Auto-calibrate: let FFUF learn and filter the soft-404 baseline" }
+          { code: "ffuf ... -ac", description: "Auto-calibrate: let ffuf learn and filter the soft-404 baseline" }
         ]
       }
     ],
@@ -521,7 +521,7 @@ export const lessons = {
         title: "Why Consolidation Is the Point",
         icon: "fa-layer-group",
         content: [
-          "By this stage, several tools have each produced their own pile of results: Katana's crawl, GoSpider's crawl, the Wayback/GAU archives, LinkFinder's JavaScript endpoints, and FFUF's brute-force hits. Left scattered, this is noise - you can't reason about an application from five separate, overlapping, duplicate-filled output files.",
+          "By this stage, several tools have each produced their own pile of results: Katana's crawl, GoSpider's crawl, the Wayback/GAU archives, LinkFinder's JavaScript endpoints, and ffuf's brute-force hits. Left scattered, this is noise - you can't reason about an application from separate, overlapping, duplicate-filled output files.",
           "The inventory merges all of that into one clean list of distinct endpoints. Deduplication and normalization mean each real endpoint appears once, so the count you see is the actual attack surface, not inflated by repeats. This is the difference between 'I ran some tools' and 'I understand this application's surface.'",
           "Consolidation also preserves context: where an endpoint came from, what methods it takes, whether it has parameters. That metadata is what makes the list usable for prioritization rather than just a wall of URLs."
         ],
@@ -1473,7 +1473,7 @@ export const lessons = {
     ],
     practicalTips: [
       "Start with basic company research to understand the organizational structure, subsidiaries, and business units before running automated tools",
-      "Use multiple discovery methods (Google Dorking, CRT, Reverse WHOIS) as each technique may find domains that others miss due to different data sources",
+      "Use multiple discovery methods (Google Dorking, CTL, Reverse WHOIS) as each technique may find domains that others miss due to different data sources",
       "Pay attention to domain naming patterns and conventions used by the organization - this can help identify additional domains manually",
       "Validate domain ownership by checking WHOIS records, website content, and SSL certificate information to ensure domains actually belong to the target organization",
       "Look for seasonal or campaign-specific domains that might be temporarily inactive but still contain interesting infrastructure",
@@ -1539,7 +1539,7 @@ export const lessons = {
         ]
       },
       {
-        title: "Certificate Transparency (CRT): SSL Certificate Intelligence",
+        title: "Certificate Transparency (CTL): SSL Certificate Intelligence",
         icon: "fa-certificate",
         content: [
           "Certificate Transparency is a public logging system that records all SSL/TLS certificates issued by Certificate Authorities. This creates a searchable database of all domains that have obtained SSL certificates, including internal and non-public domains.",
@@ -1602,9 +1602,9 @@ export const lessons = {
         title: "Complementary Capabilities and Data Coverage",
         icon: "fa-layer-group",
         content: [
-          "These three techniques provide complementary coverage because they access different data sources and discovery vectors. Google Dorking finds domains mentioned in public content, CRT finds domains with SSL certificates, and Reverse WHOIS finds domains with shared registration information.",
-          "Each technique has different strengths and may discover domains that others miss. Google Dorking excels at finding contextual information about domain purposes, CRT is excellent for comprehensive subdomain discovery, and Reverse WHOIS is unmatched for finding related organizational domains.",
-          "The combination provides temporal coverage spanning current active domains (Google Dorking), recent certificate activity (CRT), and historical registration relationships (Reverse WHOIS), ensuring comprehensive discovery across different time periods.",
+          "These three techniques provide complementary coverage because they access different data sources and discovery vectors. Google Dorking finds domains mentioned in public content, CTL finds domains with SSL certificates, and Reverse WHOIS finds domains with shared registration information.",
+          "Each technique has different strengths and may discover domains that others miss. Google Dorking excels at finding contextual information about domain purposes, CTL is excellent for comprehensive subdomain discovery, and Reverse WHOIS is unmatched for finding related organizational domains.",
+          "The combination provides temporal coverage spanning current active domains (Google Dorking), recent certificate activity (CTL), and historical registration relationships (Reverse WHOIS), ensuring comprehensive discovery across different time periods.",
           "Using all three techniques together provides validation and cross-referencing opportunities - domains found by multiple methods are more likely to be legitimate organizational assets, while unique findings from each method expand the total discovery scope."
         ],
         keyPoints: [
@@ -2198,7 +2198,7 @@ export const lessons = {
         title: "Step 2: Consolidate - Data Integration and Normalization",
         icon: "fa-compress-arrows-alt",
         content: [
-          "The consolidation step combines domain lists from all discovery sources (Google Dorking, CRT, Reverse WHOIS, API services) into a single unified dataset while maintaining source attribution for each domain.",
+          "The consolidation step combines domain lists from all discovery sources (Google Dorking, CTL, Reverse WHOIS, API services) into a single unified dataset while maintaining source attribution for each domain.",
           "Domain normalization ensures consistent formatting across different sources, handling variations in protocol specification, subdomain inclusion, and character encoding that might prevent proper duplicate detection.",
           "Intelligent duplicate detection goes beyond exact matching to identify semantically equivalent domains, including internationalized domain names, different TLD variations, and domains with minor formatting differences.",
           "Source correlation analysis identifies domains that were discovered by multiple sources, which typically indicates higher confidence in organizational ownership and should be prioritized for validation."

@@ -9,7 +9,7 @@ export const initiateFFUFURLScan = async (
   setMostRecentFFUFURLScanStatus
 ) => {
   if (!activeTarget) {
-    console.error('No active target provided for FFUF URL scan');
+    console.error('No active target provided for ffuf URL scan');
     return;
   }
 
@@ -29,13 +29,13 @@ export const initiateFFUFURLScan = async (
     );
 
     if (!response.ok) {
-      throw new Error('Failed to initiate FFUF URL scan');
+      throw new Error('Failed to initiate ffuf URL scan');
     }
 
     const result = await response.json();
     const scanId = result.scan_id;
 
-    console.log('[FFUF-URL] FFUF URL scan initiated with ID:', scanId);
+    console.log('[ffuf-url] ffuf URL scan initiated with ID:', scanId);
 
     monitorActiveScan(
       scanId,
@@ -47,8 +47,8 @@ export const initiateFFUFURLScan = async (
     );
 
   } catch (error) {
-    notifyScanError('FFUFURL scan', error);
-    console.error('[FFUF-URL] Error initiating FFUF URL scan:', error);
+    notifyScanError('ffuf URL scan', error);
+    console.error('[ffuf-url] Error initiating ffuf URL scan:', error);
     setIsFFUFURLScanning(false);
   }
 };

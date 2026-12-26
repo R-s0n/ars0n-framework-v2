@@ -16,7 +16,7 @@ const monitorFFUFURLScanStatus = async (
     );
 
     if (!response.ok) {
-      throw new Error('Failed to fetch FFUF URL scans');
+      throw new Error('Failed to fetch ffuf URL scans');
     }
 
     const scansPayload = await response.json();
