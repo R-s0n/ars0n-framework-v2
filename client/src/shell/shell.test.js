@@ -138,9 +138,9 @@ describe('Area 1a: TargetBar Auto scan states and progress', () => {
         autoScan={{
           status: 'paused',
           pausedReason: 'limit',
-          sectionIndex: '03',
+          sectionIndex: '3',
           sectionCount: 9,
-          label: 'Section 03 of 09: Consolidate and probe, round 1 (httpx)',
+          label: 'Section 3 of 9: Consolidate and probe, round 1 (httpx)',
           limits: {
             subdomains: { value: 2731, max: 2500, over: true },
             liveServers: { value: 268, max: 500, over: false },
@@ -153,7 +153,7 @@ describe('Area 1a: TargetBar Auto scan states and progress', () => {
     );
 
     expect(screen.getByText('Paused')).toBeInTheDocument();
-    expect(screen.getByText(/Limit reached: consolidated subdomains 2,731 \/ 2,500 · after section 03 of 09/i)).toBeInTheDocument();
+    expect(screen.getByText(/Limit reached: consolidated subdomains 2,731 \/ 2,500 · after section 3 of 9/i)).toBeInTheDocument();
     expect(screen.queryByText('Completed')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
@@ -189,9 +189,9 @@ describe('Area 1a: TargetBar Auto scan states and progress', () => {
       turnedOff: new Set(['sublist3r']),
     });
 
-    expect(res.sectionIndex).toBe('05');
+    expect(res.sectionIndex).toBe('3.1.1');
     expect(res.sectionCount).toBe(9);
-    expect(res.label).toBe('Section 05 of 09: Consolidate and probe, round 2 (httpx)');
+    expect(res.label).toBe('Section 3.1.1 of 9: Consolidate and probe, round 2 (httpx)');
     expect(res.steps.find((s) => s.key === 'sublist3r').skipText).toBe('Skipped: turned off');
     expect(res.steps.find((s) => s.key === 'gau').skipText).toBe('Skipped: disabled in configuration');
   });

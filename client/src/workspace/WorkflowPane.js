@@ -1,6 +1,5 @@
 import React from 'react';
 import { useWorkspace } from './WorkspaceContext';
-import { getSection } from './sections';
 import OverviewPane from './overview/OverviewPane';
 import SectionHeader from '../shell/SectionHeader';
 import Pager from '../shell/Pager';
@@ -24,9 +23,15 @@ export default function WorkflowPane({ workflow, overviewExtra = null }) {
     );
   }
 
-  const section = getSection(workflow.workflow, sectionId);
+  const section = (workflow.sections || []).find((s) => s.id === sectionId) || null;
   if (!section) {
-    return null;
+    return (
+      <OverviewPane
+        workflow={workflow}
+        ws={ws}
+        overviewExtra={overviewExtra}
+      />
+    );
   }
 
   const Body = section.Body;

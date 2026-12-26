@@ -89,23 +89,23 @@ describe('Hash routing, SectionHeader, SectionHelp, CopyText, and Pager (BUILD-S
     expect(screen.getByText('Northwind')).toBeInTheDocument();
   });
 
-  it('renders Pager with group boundary prefix across URL groups', () => {
+  it('renders Pager with dotted tree numbers across URL steps', () => {
     const { rerender } = render(<Pager workflow={WORKFLOWS.url} sectionId="attack-vectors" />);
-    expect(screen.getByRole('link', { name: /09 Hidden vectors: brute force/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /5\.6 Exposed Git directories/i })).toHaveAttribute(
       'href',
-      '#/url/hidden-vectors-brute-force'
+      '#/url/exposed-git'
     );
-    expect(screen.getByRole('link', { name: /Attack tools · Cross-site scripting/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /6\.1 Cross-site scripting/i })).toHaveAttribute(
       'href',
       '#/url/xss'
     );
 
     rerender(<Pager workflow={WORKFLOWS.url} sectionId="xss" />);
-    expect(screen.getByRole('link', { name: /Recon · Consolidate attack vectors/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /6 Consolidate attack vectors/i })).toHaveAttribute(
       'href',
       '#/url/attack-vectors'
     );
-    expect(screen.getByRole('link', { name: /02 SQL and NoSQL injection/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /6\.2 SQL and NoSQL injection/i })).toHaveAttribute(
       'href',
       '#/url/sqli'
     );

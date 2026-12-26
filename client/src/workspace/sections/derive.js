@@ -1,56 +1,148 @@
 import { WORKFLOW_CARDS, orderPlacements } from '../../data/workflowCards';
 import { TOOL_NAMES } from '../../data/toolNames';
+import { sectionGivesKeys } from './dataKeys';
 
 /**
- * Compute rail order from each section's `after` chain (BUILD-SPEC 1.15.4).
+ * Return sections in rail order. Array order is the rail order.
  */
 export function orderSections(sections = []) {
-  if (!Array.isArray(sections) || sections.length <= 1) return sections || [];
-  const byId = new Map(sections.map((s) => [s.id, s]));
-  const children = new Map();
-  const roots = [];
-
-  for (const s of sections) {
-    if (!s.after || !byId.has(s.after)) {
-      roots.push(s);
-    } else {
-      const list = children.get(s.after) || [];
-      list.push(s);
-      children.set(s.after, list);
-    }
-  }
-
-  const byTitle = (a, b) => String(a.title || '').localeCompare(String(b.title || ''));
-  const ordered = [];
-  const visited = new Set();
-
-  const visit = (sec) => {
-    if (!sec || visited.has(sec.id)) return;
-    visited.add(sec.id);
-    ordered.push(sec);
-    const next = (children.get(sec.id) || []).slice().sort(byTitle);
-    next.forEach(visit);
-  };
-
-  roots.sort(byTitle).forEach(visit);
-  for (const s of sections) {
-    if (!visited.has(s.id)) visit(s);
-  }
-  return ordered;
+  if (!Array.isArray(sections)) return [];
+  return sections.slice();
 }
 
 /**
- * Compute 1-based two-digit display number within a section's rail group (R22).
+ * Depth of a section in its workflow tree (0 = top-level, 1 = child, 2 = grandchild).
  */
+export function sectionDepth(section, sections = []) {
+  if (!section) return 0;
+  const byId = new Map((sections || []).map((s) => [s.id, s]));
+  let depth = 0;
+  let cur = section;
+  const seen = new Set();
+  while (cur && cur.parent && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    const parent = byId.get(cur.parent);
+    if (!parent) break;
+    depth += 1;
+    cur = parent;
+  }
+  return depth;
+}
+
+/**
+ * Look up a section's parent record within a workflow definition.
+ */
+export function parentSection(section, workflowDef) {
+  if (!section?.parent || !workflowDef?.sections) return null;
+  return workflowDef.sections.find((s) => s.id === section.parent) || null;
+}
+
+/**
+ * Compute dotted hierarchical display numbers (1, 1.1, 1.1.1) over the whole
+ * workflow without leading zeros.
+ */
+export function computeDisplayIndexMap(sections = []) {
+  const ordered = orderSections(sections);
+  const byId = new Map(ordered.map((s) => [s.id, s]));
+  const siblingCount = new Map();
+  const indexMap = new Map();
+
+  for (const s of ordered) {
+    const pKey = s.parent && byId.has(s.parent) ? s.parent : null;
+    const count = (siblingCount.get(pKey) || 0) + 1;
+    siblingCount.set(pKey, count);
+    if (pKey === null) {
+      indexMap.set(s.id, String(count));
+    } else {
+      const parentIdx = indexMap.get(pKey) || '1';
+      indexMap.set(s.id, `${parentIdx}.${count}`);
+    }
+  }
+  return indexMap;
+}
+
 export function displayIndex(section, workflowDef) {
   if (!section || !workflowDef) return '';
-  const ordered = orderSections(workflowDef.sections);
-  const inGroup = workflowDef.groups && workflowDef.groups.length > 0
-    ? ordered.filter((s) => s.group === section.group)
-    : ordered;
-  const idx = inGroup.findIndex((s) => s.id === section.id);
-  if (idx < 0) return '';
-  return String(idx + 1).padStart(2, '0');
+  const map = computeDisplayIndexMap(workflowDef.sections || []);
+  return map.get(section.id) || '';
+}
+
+/**
+ * Compute guide-line segments for an ordered list of tree nodes.
+ * Each item must have `{ id, parent }`. Returns a Map of id -> { depth, guides }
+ * where guides is an array of 'v' | 'sp' | 't' | 'e' strings of length `depth`.
+ */
+export function computeTreeGuides(items = []) {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const childrenMap = new Map();
+  for (const item of items) {
+    const pKey = item.parent && byId.has(item.parent) ? item.parent : null;
+    const list = childrenMap.get(pKey) || [];
+    list.push(item.id);
+    childrenMap.set(pKey, list);
+  }
+
+  const isLastSibling = (id) => {
+    const item = byId.get(id);
+    const pKey = item?.parent && byId.has(item.parent) ? item.parent : null;
+    const siblings = childrenMap.get(pKey) || [];
+    return siblings[siblings.length - 1] === id;
+  };
+
+  const result = new Map();
+  for (const item of items) {
+    const ancestors = [];
+    let cur = item;
+    const seen = new Set();
+    while (cur && cur.parent && byId.has(cur.parent) && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      ancestors.unshift(cur.parent);
+      cur = byId.get(cur.parent);
+    }
+    const depth = ancestors.length;
+    const guides = [];
+    for (let i = 1; i < ancestors.length; i += 1) {
+      guides.push(isLastSibling(ancestors[i]) ? 'sp' : 'v');
+    }
+    if (depth > 0) {
+      guides.push(isLastSibling(item.id) ? 'e' : 't');
+    }
+    result.set(item.id, { depth, guides });
+  }
+  return result;
+}
+
+/**
+ * Return direct children of a section id.
+ */
+export function directChildrenOf(parentId, sections = []) {
+  return (sections || []).filter((s) => (s.parent || null) === (parentId || null));
+}
+
+/**
+ * Return all descendant ids of a section id.
+ */
+export function descendantIdsOf(parentId, sections = []) {
+  const out = new Set();
+  const queue = [parentId];
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    for (const s of sections || []) {
+      if (s.parent === cur && !out.has(s.id)) {
+        out.add(s.id);
+        queue.push(s.id);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Find the steps in a workflow that give a specific data key.
+ */
+export function providersForDataKey(dataKey, sections = []) {
+  if (!dataKey) return [];
+  return (sections || []).filter((s) => sectionGivesKeys(s).includes(dataKey));
 }
 
 /**
