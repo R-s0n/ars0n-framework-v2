@@ -281,7 +281,7 @@ func executeArchiveScan(
 	var endpoints []DiscoveredEndpoint
 	if len(allURLs) > 0 || !cancelled {
 		var err error
-		endpoints, err = processURLsWithParameters(allURLs, targetDomain, scanID, tool, scopeTargetID)
+		endpoints, err = processURLsWithParameters(ctx, allURLs, targetDomain, scanID, tool, scopeTargetID)
 		if err != nil {
 			if cancelled {
 				update(scanID, "cancelled", summariseHostRun(results, 0, 0), "", command, execTime)
