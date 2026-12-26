@@ -180,13 +180,13 @@ func TestExecuteArchiveScanClassifiesAgainstTheScopeTargetDomain(t *testing.T) {
 	if call == nil {
 		t.Fatal("urlArchiveRun.go no longer calls processURLsWithParameters")
 	}
-	if len(call.Args) < 2 {
+	if len(call.Args) < 3 {
 		t.Fatalf("processURLsWithParameters called with %d args", len(call.Args))
 	}
-	arg, ok := call.Args[1].(*ast.Ident)
+	arg, ok := call.Args[2].(*ast.Ident)
 	if !ok || arg.Name != "targetDomain" {
 		t.Fatalf("processURLsWithParameters is classifying against %v, not the scope target's "+
-			"targetDomain; every adjacent host's endpoints would be recorded as direct", call.Args[1])
+			"targetDomain; every adjacent host's endpoints would be recorded as direct", call.Args[2])
 	}
 }
 
