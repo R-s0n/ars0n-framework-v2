@@ -1,343 +1,313 @@
-import { Modal, Button, Form, Spinner, Row, Col } from 'react-bootstrap';
-import { useState, useEffect } from 'react';
+import React, { useMemo, useState } from 'react';
+import { Form } from 'react-bootstrap';
+import {
+  ConfigureToolSheet,
+  FormField,
+  SettingsPane,
+  useConfigDraft,
+} from '../components/ui';
+import { formatCount } from '../utils/formatters';
+
+const DEFAULT_CONFIG = {
+  amass: true,
+  sublist3r: true,
+  assetfinder: true,
+  gau: true,
+  ctl: true,
+  subfinder: true,
+  consolidate_httpx_round1: true,
+  shuffledns: true,
+  cewl: true,
+  consolidate_httpx_round2: true,
+  gospider: true,
+  subdomainizer: true,
+  consolidate_httpx_round3: true,
+  metadata: true,
+  nuclei: true,
+  maxConsolidatedSubdomains: 2500,
+  maxLiveWebServers: 500,
+};
+
+const WILDCARD_STEP_SECTIONS = [
+  {
+    key: 'active-enumeration',
+    title: 'Active enumeration',
+    steps: [{ id: 'amass', name: 'Amass Enum' }],
+  },
+  {
+    key: 'subdomain-scraping',
+    title: 'Subdomain scraping',
+    steps: [
+      { id: 'sublist3r', name: 'Passive OSINT' },
+      { id: 'assetfinder', name: 'Assetfinder' },
+      { id: 'gau', name: 'GAU' },
+      { id: 'ctl', name: 'CTL' },
+      { id: 'subfinder', name: 'Subfinder' },
+    ],
+  },
+  {
+    key: 'consolidate-round-1',
+    title: 'Consolidate and probe, round 1',
+    steps: [{ id: 'consolidate_httpx_round1', name: 'Consolidate and httpx' }],
+  },
+  {
+    key: 'wordlist-brute',
+    title: 'Wordlist and DNS brute-force',
+    steps: [
+      { id: 'shuffledns', name: 'ShuffleDNS' },
+      { id: 'cewl', name: 'CeWL' },
+    ],
+  },
+  {
+    key: 'consolidate-round-2',
+    title: 'Consolidate and probe, round 2',
+    steps: [{ id: 'consolidate_httpx_round2', name: 'Consolidate and httpx' }],
+  },
+  {
+    key: 'crawling-js',
+    title: 'Crawling and JavaScript',
+    steps: [
+      { id: 'gospider', name: 'GoSpider' },
+      { id: 'subdomainizer', name: 'Subdomainizer' },
+    ],
+  },
+  {
+    key: 'consolidate-round-3',
+    title: 'Consolidate and probe, round 3',
+    steps: [{ id: 'consolidate_httpx_round3', name: 'Consolidate and httpx' }],
+  },
+  {
+    key: 'metadata',
+    title: 'Metadata',
+    steps: [{ id: 'metadata', name: 'Metadata' }],
+  },
+  {
+    key: 'nuclei',
+    title: 'Nuclei scanning',
+    steps: [{ id: 'nuclei', name: 'Nuclei' }],
+  },
+];
+
+const SCAN_PROFILES = {
+  custom: { name: 'Custom scan', config: { ...DEFAULT_CONFIG } },
+  quick: {
+    name: 'Quick scan',
+    config: {
+      amass: false, sublist3r: true, assetfinder: true, gau: true, ctl: true, subfinder: true,
+      consolidate_httpx_round1: true, shuffledns: false, cewl: false, consolidate_httpx_round2: false,
+      gospider: false, subdomainizer: false, consolidate_httpx_round3: false, metadata: true, nuclei: false,
+    },
+  },
+  quickNoReport: {
+    name: 'Quick scan without metadata',
+    config: {
+      amass: false, sublist3r: true, assetfinder: true, gau: true, ctl: true, subfinder: true,
+      consolidate_httpx_round1: true, shuffledns: false, cewl: false, consolidate_httpx_round2: false,
+      gospider: false, subdomainizer: false, consolidate_httpx_round3: false, metadata: false, nuclei: false,
+    },
+  },
+  balanced: {
+    name: 'Balanced scan',
+    config: {
+      amass: true, sublist3r: true, assetfinder: true, gau: true, ctl: true, subfinder: true,
+      consolidate_httpx_round1: true, shuffledns: true, cewl: false, consolidate_httpx_round2: true,
+      gospider: true, subdomainizer: false, consolidate_httpx_round3: true, metadata: true, nuclei: true,
+    },
+  },
+  noAmass: {
+    name: 'Skip Amass',
+    config: {
+      amass: false, sublist3r: true, assetfinder: true, gau: true, ctl: true, subfinder: true,
+      consolidate_httpx_round1: true, shuffledns: true, cewl: true, consolidate_httpx_round2: true,
+      gospider: true, subdomainizer: true, consolidate_httpx_round3: true, metadata: true, nuclei: true,
+    },
+  },
+  noReport: {
+    name: 'Skip metadata',
+    config: {
+      amass: true, sublist3r: true, assetfinder: true, gau: true, ctl: true, subfinder: true,
+      consolidate_httpx_round1: true, shuffledns: true, cewl: true, consolidate_httpx_round2: true,
+      gospider: true, subdomainizer: true, consolidate_httpx_round3: true, metadata: false, nuclei: true,
+    },
+  },
+};
+
+const ALL_STEP_IDS = WILDCARD_STEP_SECTIONS.flatMap((s) => s.steps.map((st) => st.id));
 
 function AutoScanConfigModal({ show, handleClose, config, onSave, loading: externalLoading }) {
-  const tools = [
-    { id: 'amass', name: 'Amass' },
-    { id: 'sublist3r', name: 'Passive OSINT' },
-    { id: 'assetfinder', name: 'Assetfinder' },
-    { id: 'gau', name: 'GAU' },
-    { id: 'ctl', name: 'CTL' },
-    { id: 'subfinder', name: 'Subfinder' },
-    { id: 'consolidate_httpx_round1', name: 'Consolidate & Live Web Servers (Round 1)' },
-    { id: 'shuffledns', name: 'ShuffleDNS' },
-    { id: 'cewl', name: 'CeWL' },
-    { id: 'consolidate_httpx_round2', name: 'Consolidate & Live Web Servers (Round 2)' },
-    { id: 'gospider', name: 'GoSpider' },
-    { id: 'subdomainizer', name: 'Subdomainizer' },
-    { id: 'consolidate_httpx_round3', name: 'Consolidate & Live Web Servers (Round 3)' },
-    { id: 'metadata', name: 'Metadata' },
-    { id: 'nuclei', name: 'Nuclei (Vulnerability Scan)' }
-  ];
-
-  const defaultConfig = {
-    amass: true, sublist3r: true, assetfinder: true, gau: true, ctl: true, subfinder: true, consolidate_httpx_round1: true, shuffledns: true, cewl: true, consolidate_httpx_round2: true, gospider: true, subdomainizer: true, consolidate_httpx_round3: true, metadata: true, nuclei: true, maxConsolidatedSubdomains: 2500, maxLiveWebServers: 500
-  };
-
-  const scanProfiles = {
-    custom: {
-      name: "Custom Scan",
-      editable: true,
-      config: { ...defaultConfig }
-    },
-    quick: {
-      name: "Quick Scan",
-      editable: false,
-      config: {
-        amass: false, 
-        sublist3r: true, 
-        assetfinder: true, 
-        gau: true, 
-        ctl: true, 
-        subfinder: true, 
-        consolidate_httpx_round1: true, 
-        shuffledns: false, 
-        cewl: false, 
-        consolidate_httpx_round2: false, 
-        gospider: false, 
-        subdomainizer: false, 
-        consolidate_httpx_round3: false, 
-        metadata: true,
-        nuclei: false
-      }
-    },
-    quickNoReport: {
-      name: "Quick Scan No Report",
-      editable: false,
-      config: {
-        amass: false, 
-        sublist3r: true, 
-        assetfinder: true, 
-        gau: true, 
-        ctl: true, 
-        subfinder: true, 
-        consolidate_httpx_round1: true, 
-        shuffledns: false, 
-        cewl: false, 
-        consolidate_httpx_round2: false, 
-        gospider: false, 
-        subdomainizer: false, 
-        consolidate_httpx_round3: false, 
-        metadata: false,
-        nuclei: false
-      }
-    },
-    balanced: {
-      name: "Balanced Scan",
-      editable: false,
-      config: {
-        amass: true, 
-        sublist3r: true, 
-        assetfinder: true, 
-        gau: true, 
-        ctl: true, 
-        subfinder: true, 
-        consolidate_httpx_round1: true, 
-        shuffledns: true, 
-        cewl: false, 
-        consolidate_httpx_round2: true, 
-        gospider: true, 
-        subdomainizer: false, 
-        consolidate_httpx_round3: true, 
-        metadata: true,
-        nuclei: true
-      }
-    },
-    noAmass: {
-      name: "No Amass",
-      editable: false,
-      config: {
-        amass: false, 
-        sublist3r: true, 
-        assetfinder: true, 
-        gau: true, 
-        ctl: true, 
-        subfinder: true, 
-        consolidate_httpx_round1: true, 
-        shuffledns: true, 
-        cewl: true, 
-        consolidate_httpx_round2: true, 
-        gospider: true, 
-        subdomainizer: true, 
-        consolidate_httpx_round3: true, 
-        metadata: true,
-        nuclei: true
-      }
-    },
-    noReport: {
-      name: "No Report",
-      editable: false,
-      config: {
-        amass: true, 
-        sublist3r: true, 
-        assetfinder: true, 
-        gau: true, 
-        ctl: true, 
-        subfinder: true, 
-        consolidate_httpx_round1: true, 
-        shuffledns: true, 
-        cewl: true, 
-        consolidate_httpx_round2: true, 
-        gospider: true, 
-        subdomainizer: true, 
-        consolidate_httpx_round3: true, 
-        metadata: false,
-        nuclei: true
-      }
-    }
-  };
-
-  const [localConfig, setLocalConfig] = useState(defaultConfig);
-  const [loading, setLoading] = useState(false);
-  const [saveSuccess, setSaveSuccess] = useState(false);
-  const [error, setError] = useState(null);
   const [selectedProfile, setSelectedProfile] = useState('custom');
 
-  // Use external loading state if provided
-  const isLoading = externalLoading || loading;
-
-  useEffect(() => {
-    if (config) {
-      setLocalConfig({ ...defaultConfig, ...config });
-    }
-    setSaveSuccess(false);
-    setError(null);
-    setLoading(false);
-    setSelectedProfile('custom');
-  }, [config, show]);
-
-  if (!localConfig) {
-    return (
-      <Modal show={show} onHide={handleClose} centered data-bs-theme="dark" size="lg">
-        <Modal.Body className="bg-dark text-center">
-          <Spinner animation="border" variant="danger" />
-        </Modal.Body>
-      </Modal>
-    );
-  }
-
-  const handleCheckboxChange = (toolId) => {
-    setLocalConfig((prev) => ({ ...prev, [toolId]: !prev[toolId] }));
-  };
-
-  const handleSliderChange = (key, value) => {
-    setLocalConfig((prev) => ({ ...prev, [key]: value }));
-  };
-
-  const handleProfileChange = (e) => {
-    const profile = e.target.value;
-    setSelectedProfile(profile);
-    
-    if (profile === 'custom') {
-      // Keep current settings if switching back to custom
-      return;
-    }
-    
-    // Apply the profile's tool configuration
-    const toolConfig = scanProfiles[profile].config;
-    
-    // Update only the tool settings, preserving max values
-    setLocalConfig(prev => ({
-      ...prev,
-      ...toolConfig
-    }));
-  };
-
-  const handleSubmit = async (event) => {
-    event.preventDefault();
-    setLoading(true);
-    setSaveSuccess(false);
-    setError(null);
-    try {
-      const configToSend = {
-        ...localConfig,
-        nuclei_screenshot: localConfig.metadata,
-        nuclei: localConfig.nuclei !== undefined ? localConfig.nuclei : true
+  const draft = useConfigDraft({
+    show,
+    fieldTab: {
+      maxConsolidatedSubdomains: 'limits',
+      maxLiveWebServers: 'limits',
+    },
+    load: async () => {
+      setSelectedProfile('custom');
+      return {
+        values: { ...DEFAULT_CONFIG, ...(config || {}) },
+        defaults: { ...DEFAULT_CONFIG },
       };
-      
-      const response = await fetch(
-        `/api/api/auto-scan-config`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(configToSend)
-        }
-      );
-      if (!response.ok) {
-        throw new Error('Failed to save configuration');
+    },
+    save: async ({ values }) => {
+      const payload = {
+        ...values,
+        nuclei_screenshot: Boolean(values.metadata),
+        nuclei: values.nuclei !== undefined ? Boolean(values.nuclei) : true,
+      };
+      const res = await fetch('/api/api/auto-scan-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        return { ok: false, error: 'Failed to save Auto scan configuration.' };
       }
-      const savedConfig = await response.json();
-      
-      // Call the onSave callback with the saved configuration
-      if (onSave) {
-        onSave(savedConfig);
-      }
-      
-      setSaveSuccess(true);
-      setTimeout(() => {
-        handleClose();
-      }, 750);
-    } catch (err) {
-      setError('Failed to save configuration. Please try again.');
-    } finally {
-      setLoading(false);
-    }
+      const savedConfig = await res.json();
+      onSave?.(savedConfig);
+      return { ok: true };
+    },
+  });
+
+  const localConfig = draft.values?.maxConsolidatedSubdomains !== undefined ? draft.values : DEFAULT_CONFIG;
+
+  const includedCount = useMemo(
+    () => ALL_STEP_IDS.filter((id) => Boolean(localConfig[id])).length,
+    [localConfig]
+  );
+
+  const handleProfileChange = (profileKey) => {
+    setSelectedProfile(profileKey);
+    if (profileKey === 'custom' || !SCAN_PROFILES[profileKey]) return;
+    const preset = SCAN_PROFILES[profileKey].config;
+    draft.setValues((prev) => ({ ...prev, ...preset }));
   };
 
-  // Split tools into two columns
-  const leftColumnTools = tools.slice(0, Math.ceil(tools.length / 2));
-  const rightColumnTools = tools.slice(Math.ceil(tools.length / 2));
-
-  return (
-    <Modal show={show} onHide={handleClose} centered data-bs-theme="dark" size="lg">
-      <Modal.Header closeButton className="border-secondary">
-        <Modal.Title className="text-danger">Auto Scan Configuration</Modal.Title>
-      </Modal.Header>
-      <Form onSubmit={handleSubmit}>
-        <Modal.Body className="bg-dark">
-          {error && <div className="alert alert-danger">{error}</div>}
-          {saveSuccess && <div className="alert alert-success">Configuration saved successfully!</div>}
-          
-          <Form.Group className="mb-3">
-            <Form.Label className="text-danger">Scan Profile</Form.Label>
-            <Form.Select 
-              value={selectedProfile} 
-              onChange={handleProfileChange}
-              className="bg-dark text-white border-secondary"
+  const tabs = [
+    {
+      key: 'steps',
+      kind: 'steps',
+      label: 'Steps',
+      count: `${includedCount}/${ALL_STEP_IDS.length}`,
+      render: () => (
+        <div className="d-flex flex-column gap-4">
+          <FormField label="Scan profile" htmlFor="autoscan-profile" hint="Pick a preset or toggle individual steps below.">
+            <Form.Select
+              id="autoscan-profile"
+              style={{ maxWidth: '22rem' }}
+              value={selectedProfile}
+              onChange={(e) => handleProfileChange(e.target.value)}
             >
-              {Object.keys(scanProfiles).map(key => (
-                <option key={key} value={key}>{scanProfiles[key].name}</option>
+              {Object.entries(SCAN_PROFILES).map(([key, p]) => (
+                <option key={key} value={key}>{p.name}</option>
               ))}
             </Form.Select>
-          </Form.Group>
-          
-          <hr className="text-secondary" />
-          
-          <Row>
-            <Col md={6}>
-              <Form.Group className="mb-3">
-                {leftColumnTools.map((tool) => (
-                  <Form.Check
-                    key={tool.id}
-                    type="checkbox"
-                    id={tool.id}
-                    name={tool.id}
-                    label={tool.name}
-                    checked={!!localConfig[tool.id]}
-                    onChange={() => handleCheckboxChange(tool.id)}
-                    className="mb-2 text-danger custom-checkbox"
-                  />
-                ))}
-              </Form.Group>
-            </Col>
-            <Col md={6}>
-              <Form.Group className="mb-3">
-                {rightColumnTools.map((tool) => (
-                  <Form.Check
-                    key={tool.id}
-                    type="checkbox"
-                    id={tool.id}
-                    name={tool.id}
-                    label={tool.name}
-                    checked={!!localConfig[tool.id]}
-                    onChange={() => handleCheckboxChange(tool.id)}
-                    className="mb-2 text-danger custom-checkbox"
-                  />
-                ))}
-              </Form.Group>
-            </Col>
-          </Row>
-          
-          <hr className="text-secondary" />
-          
-          <Form.Group className="mb-4">
-            <div className="d-flex justify-content-between align-items-center">
-              <Form.Label className="text-danger mb-0">Max Consolidated Subdomains</Form.Label>
-              <span className="text-white">{localConfig.maxConsolidatedSubdomains}</span>
-            </div>
-            <Form.Range
-              min={10}
-              max={10000}
-              step={100}
-              value={localConfig.maxConsolidatedSubdomains}
-              onChange={e => handleSliderChange('maxConsolidatedSubdomains', Number(e.target.value))}
-            />
-          </Form.Group>
-          <Form.Group className="mb-2">
-            <div className="d-flex justify-content-between align-items-center">
-              <Form.Label className="text-danger mb-0">Max Live Web Servers</Form.Label>
-              <span className="text-white">{localConfig.maxLiveWebServers}</span>
-            </div>
-            <Form.Range
-              min={5}
-              max={2500}
-              step={50}
-              value={localConfig.maxLiveWebServers}
-              onChange={e => handleSliderChange('maxLiveWebServers', Number(e.target.value))}
-            />
-          </Form.Group>
-        </Modal.Body>
-        <Modal.Footer className="border-secondary">
-          <Button variant="outline-secondary" onClick={handleClose} disabled={isLoading}>
-            Cancel
-          </Button>
-          <Button variant="outline-danger" type="submit" disabled={isLoading || saveSuccess}>
-            {isLoading ? 'Saving...' : saveSuccess ? 'Saved!' : 'Save Configuration'}
-          </Button>
-        </Modal.Footer>
-      </Form>
-    </Modal>
+          </FormField>
+
+          <SettingsPane
+            groups={WILDCARD_STEP_SECTIONS.map((sec) => {
+              const inc = sec.steps.filter((st) => Boolean(localConfig[st.id])).length;
+              const skip = sec.steps.length - inc;
+              const meta = skip > 0 ? `${inc} included, ${skip} skipped` : `${inc} included`;
+              return {
+                key: sec.key,
+                title: sec.title,
+                meta,
+                content: (
+                  <>
+                    {sec.steps.map((st) => (
+                      <Form.Check
+                        key={st.id}
+                        type="switch"
+                        id={`autoscan-step-${st.id}`}
+                        label={st.name}
+                        checked={Boolean(localConfig[st.id])}
+                        onChange={() => {
+                          setSelectedProfile('custom');
+                          draft.setValue(st.id, !localConfig[st.id]);
+                        }}
+                      />
+                    ))}
+                  </>
+                ),
+              };
+            })}
+          />
+        </div>
+      ),
+    },
+    {
+      key: 'limits',
+      kind: 'limits',
+      label: 'Limits',
+      render: () => (
+        <SettingsPane
+          groups={[
+            {
+              key: 'caps',
+              title: 'Run caps',
+              fullWidth: true,
+              content: (
+                <div className="d-flex flex-column gap-4">
+                  <FormField
+                    label={`Max consolidated subdomains (${formatCount(localConfig.maxConsolidatedSubdomains)})`}
+                    htmlFor="autoscan-max-subs"
+                    hint="Default 2,500. Auto scan stops adding subdomains past this cap."
+                  >
+                    <Form.Range
+                      id="autoscan-max-subs"
+                      min={10}
+                      max={10000}
+                      step={100}
+                      value={localConfig.maxConsolidatedSubdomains}
+                      onChange={(e) => draft.setValue('maxConsolidatedSubdomains', Number(e.target.value))}
+                    />
+                  </FormField>
+
+                  <FormField
+                    label={`Max live web servers (${formatCount(localConfig.maxLiveWebServers)})`}
+                    htmlFor="autoscan-max-live"
+                    hint="Default 500. Caps how many live web servers pass into metadata and Nuclei."
+                  >
+                    <Form.Range
+                      id="autoscan-max-live"
+                      min={5}
+                      max={2500}
+                      step={50}
+                      value={localConfig.maxLiveWebServers}
+                      onChange={(e) => draft.setValue('maxLiveWebServers', Number(e.target.value))}
+                    />
+                  </FormField>
+                </div>
+              ),
+            },
+          ]}
+        />
+      ),
+    },
+  ];
+
+  const effectiveDraft = useMemo(
+    () => ({
+      ...draft,
+      status: externalLoading ? 'loading' : draft.status,
+    }),
+    [draft, externalLoading]
+  );
+
+  return (
+    <ConfigureToolSheet
+      show={show}
+      onHide={handleClose}
+      size="lg"
+      title="Configure Auto scan"
+      lead="Wildcard workflow pipeline steps and limits"
+      tabs={tabs}
+      draft={effectiveDraft}
+      metaText={`${includedCount} of ${ALL_STEP_IDS.length} steps included`}
+    />
   );
 }
 
-export default AutoScanConfigModal; 
+export default AutoScanConfigModal;

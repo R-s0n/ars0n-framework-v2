@@ -1,18 +1,16 @@
-import { useState, useEffect, useCallback } from 'react';
-import { Modal, Button, Form, Alert, Spinner, Badge, Nav } from 'react-bootstrap';
-
-// Arjun configuration: four mode tabs, the endpoints in each, and what will be sent to the one you
-// have selected.
-//
-// The tabs are Arjun's -m values, NOT HTTP verbs. GET, POST, JSON and XML are request SHAPES: a POST
-// route that only parses a JSON body ignores every form-encoded candidate and answers identically,
-// so testing it in the wrong shape reads as "no parameters" when the pass never spoke its language.
-// Endpoints are categorised automatically from the Content-Type their recorded request carried, and
-// the dropdown on the right is how that gets corrected.
-//
-// Everything on the right comes from /param-enum/{id}/preview, which the server builds with the same
-// argument builders the runner uses. Nothing here reconstructs a command or a request in JavaScript,
-// because a second implementation drifts and then describes a scan that never ran.
+import React, { useCallback, useMemo, useState } from 'react';
+import { Form } from 'react-bootstrap';
+import {
+  Button,
+  Callout,
+  ConfigureToolSheet,
+  FormField,
+  PickerTable,
+  SegmentedControl,
+  SettingsPane,
+  useConfigDraft,
+} from '../components/ui';
+import { formatCount } from '../utils/formatters';
 
 const MODE_HELP = {
   GET: 'Candidates go in the query string. Every GET endpoint lands here.',
@@ -21,346 +19,511 @@ const MODE_HELP = {
   XML: 'Candidates go in an XML body. Arjun cannot run this mode without an --include template, so one is always sent.',
 };
 
-// Settings Arjun reads per invocation, so they can differ per mode.
 const MODE_FIELDS = [
   { key: 'threads', label: 'Threads', type: 'number' },
   { key: 'delay', label: 'Delay (s)', type: 'number' },
   { key: 'timeout', label: 'Timeout (s)', type: 'number' },
-  { key: 'chunkSize', label: 'Chunk size', type: 'number',
-    help: 'Arjun forces 500 for every non-GET mode, so this only affects GET.' },
+  {
+    key: 'chunkSize',
+    label: 'Chunk size',
+    type: 'number',
+    help: 'Arjun forces 500 for every non-GET mode, so this only affects GET.',
+  },
   { key: 'wordlist', label: 'Wordlist path', type: 'text', help: 'Inside the arjun container.' },
-  { key: 'stableDetection', label: 'Stable detection', type: 'bool',
-    help: 'Forces one thread and sleeps 3-9s per request. Measured at 5.7s each.' },
+  {
+    key: 'stableDetection',
+    label: 'Stable detection',
+    type: 'bool',
+    help: 'Forces one thread and sleeps 3-9s per request. Measured at 5.7s each.',
+  },
 ];
 
+const DEFAULT_CONFIG = {
+  headers: [],
+  threads: 5,
+  delay: 0,
+  timeout: 10,
+  chunkSize: 500,
+  wordlist: '',
+  stableDetection: false,
+  jsonOutput: true,
+  includeParams: '',
+  excludeParams: '',
+  includeScripts: false,
+  xmlTemplate: '<root>$arjun$</root>',
+  verbs: {},
+};
+
 export const ArjunConfigModal = ({ show, handleClose, activeTarget }) => {
-  const [config, setConfig] = useState({
-    headers: [], threads: 5, delay: 0, timeout: 10, chunkSize: 500, wordlist: '',
-    stableDetection: false, jsonOutput: true, includeParams: '', excludeParams: '',
-    includeScripts: false, xmlTemplate: '<root>$arjun$</root>', verbs: {},
-  });
   const [preview, setPreview] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
   const [mode, setMode] = useState('GET');
-  const [selectedId, setSelectedId] = useState(null);
-  const [showSettings, setShowSettings] = useState(false);
+  const [inspectId, setInspectId] = useState(null);
 
-  const targetId = activeTarget && activeTarget.id;
+  const targetId = activeTarget?.id;
 
-  const loadPreview = useCallback(async () => {
-    if (!targetId) return;
-    try {
-      const res = await fetch(`/api/param-enum/${targetId}/preview?tool=arjun&all=true`);
-      if (res.ok) setPreview(await res.json());
-    } catch (err) {
-      setError('Could not load the endpoint list: ' + err.message);
-    }
+  const fetchPreview = useCallback(async () => {
+    if (!targetId) return null;
+    const res = await fetch(`/api/param-enum/${targetId}/preview?tool=arjun&all=true`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    setPreview(data);
+    return data;
   }, [targetId]);
 
-  useEffect(() => {
-    if (!show || !targetId) return;
-    (async () => {
-      setLoading(true);
-      setError('');
-      try {
-        const res = await fetch(`/api/arjun-config/${targetId}`);
-        if (res.ok) {
-          const data = await res.json();
-          if (data && Object.keys(data).length > 0) setConfig((p) => ({ ...p, ...data }));
-        }
-        await loadPreview();
-      } finally {
-        setLoading(false);
+  const draft = useConfigDraft({
+    show,
+    fieldTab: {
+      includeScripts: 'targets',
+      modeOverrides: 'targets',
+    },
+    load: async () => {
+      if (!targetId) {
+        return { values: { ...DEFAULT_CONFIG, modeOverrides: {} }, defaults: { ...DEFAULT_CONFIG, modeOverrides: {} } };
       }
-    })();
-  }, [show, targetId, loadPreview]);
+      const [cfgRes, prevData] = await Promise.all([
+        fetch(`/api/arjun-config/${targetId}`).catch(() => null),
+        fetchPreview().catch(() => null),
+      ]);
+      const savedCfg = cfgRes?.ok ? await cfgRes.json() : {};
+      const mergedCfg = { ...DEFAULT_CONFIG, ...(savedCfg && typeof savedCfg === 'object' ? savedCfg : {}) };
 
-  const pass = preview ? preview.passes.find((p) => p.mode === mode) : null;
-  const rows = pass ? pass.requests : [];
-  const selected = rows.find((r) => r.endpoint_id === selectedId) || rows[0] || null;
+      const enabledIds = new Set();
+      const modeMap = {};
+      (prevData?.passes || []).forEach((p) => {
+        (p.requests || []).forEach((r) => {
+          if (r.enabled) enabledIds.add(String(r.endpoint_id));
+          modeMap[String(r.endpoint_id)] = r.mode || r.auto_mode || p.mode;
+        });
+      });
 
-  // GET and the body modes carry separate settings; POST, JSON and XML share one set, because they
-  // are one decision about how hard to hit write routes rather than three.
-  const overrideVerb = mode === 'GET' ? 'GET' : 'POST';
-  const override = (config.verbs && config.verbs[overrideVerb]) || {};
+      return {
+        values: { ...mergedCfg, modeOverrides: modeMap },
+        defaults: { ...DEFAULT_CONFIG, modeOverrides: modeMap },
+        selection: enabledIds,
+      };
+    },
+    save: async ({ values, selection }, previous) => {
+      if (!targetId) return { ok: false, error: 'No active target selected.' };
 
-  const setOverride = (key, value) => {
-    setConfig((prev) => {
-      const verbs = { ...(prev.verbs || {}) };
-      const cur = { ...(verbs[overrideVerb] || {}) };
-      if (value === undefined) delete cur[key]; else cur[key] = value;
-      if (Object.keys(cur).length === 0) delete verbs[overrideVerb]; else verbs[overrideVerb] = cur;
-      return { ...prev, verbs };
+      const prevSel = previous.selection || new Set();
+      const toEnable = [...selection].filter((id) => !prevSel.has(id));
+      const toDisable = [...prevSel].filter((id) => !selection.has(id));
+
+      // 1. Batched selection updates (at most two requests: enable + disable) per BUILD-SPEC 3.9.4
+      if (toEnable.length > 0) {
+        const res = await fetch(`/api/param-enum/${targetId}/selection`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tool: 'arjun',
+            include_scripts: Boolean(values.includeScripts),
+            endpoint_ids: toEnable,
+            enabled: true,
+          }),
+        });
+        if (!res.ok) return { ok: false, error: 'Could not save enabled endpoints.' };
+      }
+
+      if (toDisable.length > 0) {
+        const res = await fetch(`/api/param-enum/${targetId}/selection`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tool: 'arjun',
+            include_scripts: Boolean(values.includeScripts),
+            endpoint_ids: toDisable,
+            enabled: false,
+          }),
+        });
+        if (!res.ok) return { ok: false, error: 'Could not save disabled endpoints.' };
+      }
+
+      // Batched mode moves grouped by target mode
+      const prevModes = previous.values?.modeOverrides || {};
+      const nextModes = values.modeOverrides || {};
+      const movesByMode = new Map();
+      Object.entries(nextModes).forEach(([epId, nextMode]) => {
+        if (prevModes[epId] !== nextMode) {
+          if (!movesByMode.has(nextMode)) movesByMode.set(nextMode, []);
+          movesByMode.get(nextMode).push(epId);
+        }
+      });
+      for (const [targetMode, epIds] of movesByMode.entries()) {
+        const res = await fetch(`/api/param-enum/${targetId}/selection`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tool: 'arjun',
+            include_scripts: Boolean(values.includeScripts),
+            endpoint_ids: epIds,
+            mode: targetMode,
+          }),
+        });
+        if (!res.ok) return { ok: false, error: `Could not move endpoints to ${targetMode || 'automatic'}.` };
+      }
+
+      // 2. Settings POST
+      const { modeOverrides: _ignored, ...configPayload } = values;
+      const cfgRes = await fetch(`/api/arjun-config/${targetId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(configPayload),
+      });
+      if (!cfgRes.ok) {
+        return { ok: false, selectionSaved: true, error: 'Targets saved. Settings could not be saved.' };
+      }
+      await fetchPreview().catch(() => null);
+      return { ok: true };
+    },
+  });
+
+  const config = draft.values?.xmlTemplate !== undefined ? draft.values : { ...DEFAULT_CONFIG, modeOverrides: {} };
+  const modeOverrides = config.modeOverrides || {};
+
+  const allPasses = preview?.passes || [];
+  const pass = allPasses.find((p) => p.mode === mode) || allPasses[0] || null;
+  const rows = pass?.requests || [];
+  const inspected = rows.find((r) => String(r.endpoint_id) === String(inspectId)) || rows[0] || null;
+
+  const setVerbOverride = (verbKey, fieldKey, value) => {
+    const verbs = { ...(config.verbs || {}) };
+    const cur = { ...(verbs[verbKey] || {}) };
+    if (value === undefined) delete cur[fieldKey];
+    else cur[fieldKey] = value;
+    if (Object.keys(cur).length === 0) delete verbs[verbKey];
+    else verbs[verbKey] = cur;
+    draft.setValue('verbs', verbs);
+  };
+
+  const setEndpointMode = (endpointId, nextMode) => {
+    draft.setValue('modeOverrides', { ...modeOverrides, [String(endpointId)]: nextMode });
+  };
+
+  const handleModeSelectionChange = useCallback(
+    (nextModeSelection) => {
+      const modeIds = new Set(rows.map((r) => String(r.endpoint_id)));
+      draft.setSelection((prev) => {
+        const merged = new Set();
+        for (const id of prev) {
+          if (!modeIds.has(id)) merged.add(id);
+        }
+        for (const id of nextModeSelection) {
+          merged.add(String(id));
+        }
+        return merged;
+      });
+    },
+    [rows, draft]
+  );
+
+  const modeSelectedSet = useMemo(() => {
+    const out = new Set();
+    rows.forEach((r) => {
+      const id = String(r.endpoint_id);
+      if (draft.selection.has(id)) out.add(id);
+    });
+    return out;
+  }, [rows, draft.selection]);
+
+  const pickerColumns = useMemo(
+    () => [
+      { key: 'method', label: 'Method', type: 'text', mono: true, accessor: (r) => r.method || 'GET' },
+      { key: 'path', label: 'Path', type: 'url', accessor: (r) => r.path || r.url },
+      {
+        key: 'mode',
+        label: 'Mode',
+        type: 'text',
+        accessor: (r) => modeOverrides[String(r.endpoint_id)] ?? r.mode,
+        render: (r) => {
+          const curMode = modeOverrides[String(r.endpoint_id)] ?? r.mode;
+          const moved = curMode !== r.auto_mode;
+          return (
+            <span className="d-inline-flex align-items-center gap-2">
+              <span className="af-mono">{curMode || `Auto (${r.auto_mode})`}</span>
+              {moved && <span className="af-a2-badge is-info">moved</span>}
+              <Button
+                tier="link"
+                size="sm"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setInspectId(r.endpoint_id);
+                }}
+              >
+                Inspect
+              </Button>
+            </span>
+          );
+        },
+      },
+    ],
+    [modeOverrides]
+  );
+
+  const renderVerbFields = (verbKey) => {
+    const override = (config.verbs && config.verbs[verbKey]) || {};
+    return MODE_FIELDS.map((f) => {
+      const isSet = override[f.key] !== undefined;
+      return (
+        <FormField
+          key={`${verbKey}-${f.key}`}
+          label={f.label}
+          htmlFor={`arjun-${verbKey}-${f.key}`}
+          hint={f.help}
+        >
+          <div className="d-flex align-items-center gap-2">
+            {f.type === 'bool' ? (
+              <Form.Select
+                id={`arjun-${verbKey}-${f.key}`}
+                size="sm"
+                value={isSet ? String(override[f.key]) : ''}
+                onChange={(e) =>
+                  setVerbOverride(verbKey, f.key, e.target.value === '' ? undefined : e.target.value === 'true')
+                }
+              >
+                <option value="">Inherited ({String(Boolean(config[f.key]))})</option>
+                <option value="true">On</option>
+                <option value="false">Off</option>
+              </Form.Select>
+            ) : (
+              <Form.Control
+                id={`arjun-${verbKey}-${f.key}`}
+                size="sm"
+                type={f.type}
+                placeholder={`Inherited (${config[f.key] === '' ? 'default' : config[f.key]})`}
+                value={isSet ? override[f.key] : ''}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  if (raw === '') setVerbOverride(verbKey, f.key, undefined);
+                  else setVerbOverride(verbKey, f.key, f.type === 'number' ? parseInt(raw, 10) || 0 : raw);
+                }}
+              />
+            )}
+            {isSet && (
+              <Button tier="link" size="sm" onClick={() => setVerbOverride(verbKey, f.key, undefined)}>
+                Reset
+              </Button>
+            )}
+          </div>
+        </FormField>
+      );
     });
   };
 
-  const post = async (body, okMessage) => {
-    setBusy(true);
-    try {
-      const res = await fetch(`/api/param-enum/${targetId}/selection`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tool: 'arjun', include_scripts: !!config.includeScripts, ...body }),
-      });
-      if (!res.ok) { setError('That change could not be saved'); return; }
-      await loadPreview();
-      if (okMessage) { setSuccess(okMessage); setTimeout(() => setSuccess(''), 1800); }
-    } catch (err) {
-      setError('That change could not be saved: ' + err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const tabs = [
+    {
+      key: 'targets',
+      kind: 'targets',
+      label: 'Targets',
+      count: draft.selection.size,
+      render: () => (
+        <div className="d-flex flex-column gap-3">
+          <div className="d-flex align-items-center justify-content-between flex-wrap gap-3">
+            <Form.Check
+              type="switch"
+              id="arjun-include-scripts"
+              label="Include JavaScript bundles"
+              checked={Boolean(config.includeScripts)}
+              onChange={(e) => draft.setValue('includeScripts', e.target.checked)}
+            />
+            {allPasses.length > 0 && (
+              <SegmentedControl
+                ariaLabel="Arjun request mode"
+                value={mode}
+                onChange={(m) => {
+                  setMode(m);
+                  setInspectId(null);
+                }}
+                options={allPasses.map((p) => ({
+                  value: p.mode,
+                  label: `${p.mode} (${p.endpoint_count})`,
+                }))}
+              />
+            )}
+          </div>
 
-  const handleSave = async () => {
-    setSaving(true);
-    setError('');
-    try {
-      const res = await fetch(`/api/arjun-config/${targetId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(config),
-      });
-      if (!res.ok) { setError('Failed to save configuration'); return; }
-      setSuccess('Configuration saved');
-      await loadPreview();
-      setTimeout(() => setSuccess(''), 1800);
-    } catch (err) {
-      setError('Failed to save configuration: ' + err.message);
-    } finally {
-      setSaving(false);
-    }
-  };
+          {!preview || !preview.total ? (
+            <Callout tone="info" compact>
+              No valid endpoints yet. Parameter enumeration runs against endpoints Validate confirmed
+              as real, so run <strong>Consolidate</strong> and <strong>Investigate</strong> first.
+            </Callout>
+          ) : (
+            <>
+              <div className="af-option-help">{MODE_HELP[mode]}</div>
+
+              <PickerTable
+                tableId={`arjun-targets-${mode}`}
+                noun={{ one: 'endpoint', many: 'endpoints' }}
+                rows={rows}
+                columns={pickerColumns}
+                rowKey={(r) => r.endpoint_id}
+                selection={modeSelectedSet}
+                onSelectionChange={handleModeSelectionChange}
+                groupByHost
+                maxHeight="36vh"
+                empty={{
+                  title: `No endpoints in ${mode} mode`,
+                  description: 'Move an endpoint here from another mode if it accepts this encoding.',
+                }}
+              />
+
+              {inspected && (
+                <div className="af-a2-card">
+                  <div className="d-flex align-items-start justify-content-between gap-3 flex-wrap">
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <code className="af-mono" style={{ fontSize: 'var(--font-size-13)', overflowWrap: 'anywhere' }}>
+                        {inspected.url}
+                      </code>
+                      <div className="af-option-note mt-1">
+                        Categorised automatically as <strong>{inspected.auto_mode}</strong>
+                        {!draft.selection.has(String(inspected.endpoint_id)) && ' · not selected for scanning'}
+                      </div>
+                    </div>
+                    <div style={{ minWidth: '12rem' }}>
+                      <Form.Select
+                        size="sm"
+                        aria-label="Endpoint mode"
+                        value={modeOverrides[String(inspected.endpoint_id)] ?? inspected.mode}
+                        onChange={(e) => setEndpointMode(inspected.endpoint_id, e.target.value)}
+                      >
+                        {['GET', 'POST', 'JSON', 'XML'].map((m) => (
+                          <option key={m} value={m}>{m}</option>
+                        ))}
+                        <option value="">Automatic ({inspected.auto_mode})</option>
+                      </Form.Select>
+                    </div>
+                  </div>
+
+                  <div className="af-a2-strip-label mt-2">Request Arjun will send</div>
+                  <pre className="af-a2-pre">{inspected.raw}</pre>
+
+                  {pass?.command && (
+                    <>
+                      <div className="af-a2-strip-label mt-2">Command for this pass</div>
+                      <pre className="af-a2-pre">{pass.command}</pre>
+                    </>
+                  )}
+                  {pass?.note && <div className="af-option-note">{pass.note}</div>}
+                  {preview.disclaimer && <div className="af-option-note">{preview.disclaimer}</div>}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'options',
+      kind: 'options',
+      label: 'Options',
+      render: () => (
+        <SettingsPane
+          groups={[
+            {
+              key: 'shared',
+              title: 'Shared defaults',
+              content: (
+                <>
+                  <FormField label="Threads" htmlFor="arjun-shared-threads">
+                    <Form.Control
+                      id="arjun-shared-threads"
+                      size="sm"
+                      type="number"
+                      className="af-tabular"
+                      value={config.threads ?? 5}
+                      onChange={(e) => draft.setValue('threads', parseInt(e.target.value, 10) || 1)}
+                    />
+                  </FormField>
+                  <FormField label="Delay (s)" htmlFor="arjun-shared-delay">
+                    <Form.Control
+                      id="arjun-shared-delay"
+                      size="sm"
+                      type="number"
+                      className="af-tabular"
+                      value={config.delay ?? 0}
+                      onChange={(e) => draft.setValue('delay', parseInt(e.target.value, 10) || 0)}
+                    />
+                  </FormField>
+                  <FormField label="Timeout (s)" htmlFor="arjun-shared-timeout">
+                    <Form.Control
+                      id="arjun-shared-timeout"
+                      size="sm"
+                      type="number"
+                      className="af-tabular"
+                      value={config.timeout ?? 10}
+                      onChange={(e) => draft.setValue('timeout', parseInt(e.target.value, 10) || 1)}
+                    />
+                  </FormField>
+                  <FormField label="Chunk size" htmlFor="arjun-shared-chunk" hint="Applies to GET mode only; Arjun forces 500 for non-GET.">
+                    <Form.Control
+                      id="arjun-shared-chunk"
+                      size="sm"
+                      type="number"
+                      className="af-tabular"
+                      value={config.chunkSize ?? 500}
+                      onChange={(e) => draft.setValue('chunkSize', parseInt(e.target.value, 10) || 500)}
+                    />
+                  </FormField>
+                  <FormField label="Wordlist path" htmlFor="arjun-shared-wordlist" hint="Inside the arjun container.">
+                    <Form.Control
+                      id="arjun-shared-wordlist"
+                      size="sm"
+                      value={config.wordlist || ''}
+                      onChange={(e) => draft.setValue('wordlist', e.target.value)}
+                    />
+                  </FormField>
+                  <FormField label="XML template" htmlFor="arjun-xml-template" hint="Must contain $arjun$.">
+                    <Form.Control
+                      id="arjun-xml-template"
+                      size="sm"
+                      className="af-mono"
+                      value={config.xmlTemplate || ''}
+                      onChange={(e) => draft.setValue('xmlTemplate', e.target.value)}
+                    />
+                  </FormField>
+                  <FormField label="Stable detection">
+                    <Form.Check
+                      type="switch"
+                      id="arjun-shared-stable"
+                      label="Force 1 thread with 3-9s delay per request"
+                      checked={Boolean(config.stableDetection)}
+                      onChange={(e) => draft.setValue('stableDetection', e.target.checked)}
+                    />
+                  </FormField>
+                </>
+              ),
+            },
+            {
+              key: 'get-overrides',
+              title: 'GET mode overrides',
+              advanced: true,
+              content: renderVerbFields('GET'),
+            },
+            {
+              key: 'post-overrides',
+              title: 'Body mode overrides (POST, JSON, XML)',
+              advanced: true,
+              content: renderVerbFields('POST'),
+            },
+          ]}
+        />
+      ),
+    },
+  ];
+
+  const leadParts = [activeTarget?.scope_target, 'Parameter discovery'].filter(Boolean);
 
   return (
-    <Modal show={show} onHide={handleClose} fullscreen data-bs-theme="dark">
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">
-          <i className="bi bi-gear me-2" />
-          Arjun Configuration
-        </Modal.Title>
-      </Modal.Header>
-
-      <Modal.Body className="d-flex flex-column" style={{ overflow: 'hidden' }}>
-        {loading ? (
-          <div className="text-center py-5"><Spinner animation="border" variant="danger" /></div>
-        ) : (
-          <>
-            {error && (
-              <Alert variant="dark" className="border border-danger text-danger py-2"
-                     onClose={() => setError('')} dismissible>{error}</Alert>
-            )}
-            {success && (
-              <Alert variant="dark" className="border border-secondary text-light py-2">{success}</Alert>
-            )}
-
-            {!preview || !preview.total ? (
-              <Alert variant="dark" className="border border-secondary text-light py-3">
-                No valid endpoints yet. Parameter enumeration runs against endpoints Validate
-                confirmed as real, so run <strong>Consolidate</strong> and then{' '}
-                <strong>Investigate</strong> first.
-              </Alert>
-            ) : (
-              <>
-                <Nav variant="tabs" activeKey={mode}
-                     onSelect={(k) => { setMode(k); setSelectedId(null); }} className="mb-2">
-                  {(preview.passes || []).map((p) => (
-                    <Nav.Item key={p.mode}>
-                      <Nav.Link eventKey={p.mode}
-                                className={mode === p.mode ? 'text-danger' : 'text-white-50'}>
-                        {p.mode}
-                        <Badge bg="dark" className="ms-2 border border-secondary text-white-50"
-                               style={{ fontSize: '0.65rem' }}>
-                          {p.endpoint_count}
-                        </Badge>
-                      </Nav.Link>
-                    </Nav.Item>
-                  ))}
-                </Nav>
-
-                <div className="d-flex justify-content-between align-items-start mb-2">
-                  <div className="text-white-50 small" style={{ maxWidth: '70%' }}>{MODE_HELP[mode]}</div>
-                  <Button size="sm" variant="link" className="p-0 text-danger"
-                          onClick={() => setShowSettings((v) => !v)}>
-                    {showSettings ? 'Hide' : 'Show'} {mode} settings
-                  </Button>
-                </div>
-
-                {showSettings && (
-                  <div className="border border-secondary rounded p-2 mb-2">
-                    <div className="text-white-50 small mb-2">
-                      Blank means inherited from the shared settings.
-                      {overrideVerb === 'POST' && ' POST, JSON and XML share these.'}
-                    </div>
-                    <div className="row g-2">
-                      {MODE_FIELDS.map((f) => {
-                        const isSet = override[f.key] !== undefined;
-                        return (
-                          <div className="col-md-2" key={f.key}>
-                            <Form.Label className="text-white small mb-1 d-flex justify-content-between w-100">
-                              <span>{f.label}</span>
-                              {isSet && (
-                                <Button size="sm" variant="link" className="p-0 text-white-50"
-                                        style={{ fontSize: '0.7rem' }}
-                                        onClick={() => setOverride(f.key, undefined)}>reset</Button>
-                              )}
-                            </Form.Label>
-                            {f.type === 'bool' ? (
-                              <Form.Select size="sm" value={isSet ? String(override[f.key]) : ''}
-                                onChange={(e) => setOverride(f.key,
-                                  e.target.value === '' ? undefined : e.target.value === 'true')}
-                                data-bs-theme="dark">
-                                <option value="">inherited ({String(!!config[f.key])})</option>
-                                <option value="true">on</option>
-                                <option value="false">off</option>
-                              </Form.Select>
-                            ) : (
-                              <Form.Control size="sm" type={f.type}
-                                placeholder={`inherited (${config[f.key] === '' ? 'default' : config[f.key]})`}
-                                value={isSet ? override[f.key] : ''}
-                                onChange={(e) => {
-                                  const raw = e.target.value;
-                                  if (raw === '') return setOverride(f.key, undefined);
-                                  setOverride(f.key, f.type === 'number' ? parseInt(raw, 10) || 0 : raw);
-                                }}
-                                data-bs-theme="dark" />
-                            )}
-                            {f.help && (
-                              <Form.Text className="text-muted" style={{ fontSize: '0.7rem' }}>{f.help}</Form.Text>
-                            )}
-                          </div>
-                        );
-                      })}
-                      {mode === 'XML' && (
-                        <div className="col-md-4">
-                          <Form.Label className="text-white small mb-1">XML template</Form.Label>
-                          <Form.Control size="sm" value={config.xmlTemplate || ''}
-                            onChange={(e) => setConfig({ ...config, xmlTemplate: e.target.value })}
-                            data-bs-theme="dark" />
-                          <Form.Text className="text-muted" style={{ fontSize: '0.7rem' }}>
-                            Must contain $arjun$. Anything without it is replaced with the default,
-                            because Arjun crashes on a template it cannot substitute into.
-                          </Form.Text>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                <div className="d-flex flex-grow-1" style={{ minHeight: 0 }}>
-                  {/* Left: the endpoints in this mode. */}
-                  <div className="border border-secondary rounded me-2"
-                       style={{ width: '360px', minWidth: '300px', overflowY: 'auto' }}>
-                    {rows.length === 0 ? (
-                      <div className="text-white-50 small p-3">
-                        Nothing is categorised as {mode}. Move an endpoint here from another tab.
-                      </div>
-                    ) : rows.map((r) => {
-                      const active = selected && r.endpoint_id === selected.endpoint_id;
-                      return (
-                        <div key={r.endpoint_id}
-                             className={`d-flex align-items-center px-2 py-1 border-bottom border-secondary ${active ? 'bg-secondary bg-opacity-25' : ''}`}
-                             style={{ cursor: 'pointer', opacity: r.enabled ? 1 : 0.45 }}
-                             onClick={() => setSelectedId(r.endpoint_id)}>
-                          <Form.Check type="checkbox" checked={r.enabled} disabled={busy}
-                            onClick={(e) => e.stopPropagation()}
-                            onChange={() => post({ endpoint_ids: [r.endpoint_id], enabled: !r.enabled })}
-                            className="me-2" />
-                          <div className="flex-grow-1 text-truncate">
-                            <div className="text-truncate">
-                              <Badge bg="dark" className={`border me-1 ${r.method === 'GET'
-                                ? 'border-secondary text-light' : 'border-danger text-danger'}`}
-                                style={{ fontSize: '0.55rem' }}>{r.method}</Badge>
-                              <code className={active ? 'text-light small' : 'text-white-50 small'}>{r.path}</code>
-                            </div>
-                            <div className="text-white-50" style={{ fontSize: '0.7rem' }}>{r.host}</div>
-                          </div>
-                          {r.mode !== r.auto_mode && (
-                            <span className="text-danger ms-1" title={`Moved from ${r.auto_mode}`}>*</span>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* Right: everything about the highlighted endpoint. */}
-                  <div className="flex-grow-1 border border-secondary rounded p-3"
-                       style={{ overflowY: 'auto', minWidth: 0 }}>
-                    {!selected ? (
-                      <div className="text-white-50 small">Select an endpoint on the left.</div>
-                    ) : (
-                      <>
-                        <div className="d-flex justify-content-between align-items-start mb-3">
-                          <div style={{ minWidth: 0 }}>
-                            <code className="text-light">{selected.url}</code>
-                            <div className="text-white-50 small mt-1">
-                              Categorised automatically as <strong>{selected.auto_mode}</strong>
-                              {selected.mode !== selected.auto_mode && (
-                                <>, moved to <strong className="text-danger">{selected.mode}</strong></>
-                              )}
-                              {!selected.enabled && (
-                                <> &middot; <span className="text-danger">not selected for scanning</span></>
-                              )}
-                            </div>
-                          </div>
-                          <div style={{ minWidth: '200px' }} className="ms-3">
-                            <Form.Label className="text-white small mb-1">Mode</Form.Label>
-                            <Form.Select size="sm" value={selected.mode} disabled={busy}
-                              onChange={(e) => post(
-                                { endpoint_ids: [selected.endpoint_id], mode: e.target.value },
-                                `Moved to ${e.target.value || 'automatic'}`)}
-                              data-bs-theme="dark">
-                              {['GET', 'POST', 'JSON', 'XML'].map((m) => (
-                                <option key={m} value={m}>{m}</option>
-                              ))}
-                              <option value="">Automatic ({selected.auto_mode})</option>
-                            </Form.Select>
-                          </div>
-                        </div>
-
-                        <div className="text-white-50 small mb-1">Request Arjun will send</div>
-                        <pre className="text-light small p-2 rounded"
-                             style={{ backgroundColor: '#1e1e1e', whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
-                          {selected.raw}
-                        </pre>
-
-                        {pass && pass.command && (
-                          <>
-                            <div className="text-white-50 small mb-1 mt-3">Command for this pass</div>
-                            <pre className="text-light small p-2 rounded"
-                                 style={{ backgroundColor: '#1e1e1e', whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
-                              {pass.command}
-                            </pre>
-                          </>
-                        )}
-                        {pass && <div className="text-white-50 small">{pass.note}</div>}
-                        <div className="text-white-50 small mt-2">{preview.disclaimer}</div>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </>
-            )}
-          </>
-        )}
-      </Modal.Body>
-
-      <Modal.Footer>
-        <div className="me-auto">
-          <Form.Check type="checkbox" label="Include JavaScript bundles" className="text-white-50"
-            checked={!!config.includeScripts}
-            onChange={(e) => setConfig({ ...config, includeScripts: e.target.checked })} />
-        </div>
-        <Button variant="secondary" onClick={handleClose}>Close</Button>
-        <Button variant="danger" onClick={handleSave} disabled={saving}>
-          {saving ? <Spinner animation="border" size="sm" /> : 'Save Settings'}
-        </Button>
-      </Modal.Footer>
-    </Modal>
+    <ConfigureToolSheet
+      show={show}
+      onHide={handleClose}
+      size="xl"
+      title="Configure Arjun"
+      lead={leadParts.join(' \u00b7 ')}
+      tabs={tabs}
+      draft={draft}
+      saveLabel={`Save (${formatCount(draft.selection.size)} ${draft.selection.size === 1 ? 'endpoint' : 'endpoints'})`}
+      metaText={`${formatCount(draft.selection.size)} endpoints selected`}
+    />
   );
 };
 

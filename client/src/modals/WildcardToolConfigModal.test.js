@@ -115,8 +115,9 @@ test('the form is built from the served vocabulary, not from a list in this file
 // A settings screen that cannot show what it will run is one the operator has to take on trust.
 test('the composed command-line arguments are shown', async () => {
   openModal();
-  await waitFor(() => expect(
-    screen.getByText(/Arguments the saved settings add/)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByRole('tab', { name: 'What runs' })).toBeInTheDocument());
+  fireEvent.click(screen.getByRole('tab', { name: 'What runs' }));
+  await waitFor(() => expect(screen.getByText('-alpha')).toBeInTheDocument());
 });
 
 test('groups are rendered as sections in the order the server declares them', async () => {
@@ -163,6 +164,8 @@ test('the measured caveats are kept, as help text rather than as errors', async 
 // half finished.
 test('the framework-owned flags are listed read-only, with the reason', async () => {
   openModal();
+  await waitFor(() => expect(screen.getByRole('tab', { name: 'What runs' })).toBeInTheDocument());
+  fireEvent.click(screen.getByRole('tab', { name: 'What runs' }));
   await waitFor(() => expect(screen.getByText('-ownedflag')).toBeInTheDocument());
   expect(screen.getByText(/OWNED REASON/)).toBeInTheDocument();
   expect(screen.getByText(/refused on save/)).toBeInTheDocument();
@@ -171,13 +174,13 @@ test('the framework-owned flags are listed read-only, with the reason', async ()
 });
 
 // A setting nothing reads is how a caller comes to believe a scan did something it did not. This is
-// one of only two things on this screen that still warrant an alert, and asserting the alert really
+// one of only two things on this screen that still warrant a callout, and asserting the callout really
 // is one is what makes the "no alert for an ordinary tool" guard below mean anything.
-test('a store nothing reads yet says so, and says it as an alert', async () => {
+test('a store nothing reads yet says so, and says it as a callout', async () => {
   openModal();
   await waitFor(() => expect(
     screen.getByText(/does not read this store yet/)).toBeInTheDocument());
-  expect(screen.getByText(/does not read this store yet/).closest('.alert')).not.toBeNull();
+  expect(screen.getByText(/does not read this store yet/).closest('.af-callout')).not.toBeNull();
 });
 
 // requires_key options are inert, and greying them out beats letting someone believe they configured
@@ -477,9 +480,9 @@ test('a caveat is help text; only a server-declared hazard is marked', async () 
   expect(screen.getAllByText(/Throws real findings away/)).toHaveLength(1);
 
   // The alarming-but-undeclared caveat is plain muted help text, same as every other caveat.
-  expect(screen.getByText(/SUBMITS FORMS/).className).toMatch(/text-white-50/);
-  expect(screen.getByText(/Raising it raises the load/).className).toMatch(/text-white-50/);
+  expect(screen.getByText(/SUBMITS FORMS/).className).toMatch(/af-option-help/);
+  expect(screen.getByText(/Raising it raises the load/).className).toMatch(/af-option-help/);
 
-  // And still no alert boxes anywhere. This is the property that was broken.
-  expect(document.querySelectorAll('.alert')).toHaveLength(0);
+  // And still no alert or callout boxes anywhere. This is the property that was broken.
+  expect(document.querySelectorAll('.alert, .af-callout')).toHaveLength(0);
 });

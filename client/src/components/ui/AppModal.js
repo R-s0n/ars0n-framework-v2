@@ -191,7 +191,9 @@ function AppModal({
           ) : (
             <>
               <div className="af-modal-foot-actions">
-                {resolvedFooterActions}
+                {typeof resolvedFooterActions === 'function'
+                  ? resolvedFooterActions({ requestClose })
+                  : resolvedFooterActions}
                 {resolvedCloseInFooter && !resolvedFooterActions && (
                   <Button tier="secondary" size="lg" onClick={requestClose}>
                     {closeLabel}

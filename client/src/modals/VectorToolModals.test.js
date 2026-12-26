@@ -52,11 +52,9 @@ const SELECTION = {
   note: 'Selection is per tool and stored sparsely.',
 };
 
-// Opening the tab is two steps in every selection test, so it is one function here.
+// Targets is the first tab in the A4 fixed tab order.
 const openVectorTab = async () => {
   render(<VectorToolConfigModal show handleClose={() => {}} activeTarget={TARGET} tool={TOOL} category="xss" />);
-  await waitFor(() => expect(screen.getByText('Attack vectors')).toBeInTheDocument());
-  fireEvent.click(screen.getByText('Attack vectors'));
   await waitFor(() => expect(screen.getByText(/vectors will be scanned/)).toBeInTheDocument());
 };
 
@@ -102,6 +100,8 @@ test('the results modal reports how many vectors were never tested', async () =>
 
 test('the config modal mounts and builds its form from the served vocabulary', async () => {
   render(<VectorToolConfigModal show handleClose={() => {}} activeTarget={TARGET} tool={TOOL} category="xss" />);
+  await waitFor(() => expect(screen.getByRole('tab', { name: /Options/ })).toBeInTheDocument());
+  fireEvent.click(screen.getByRole('tab', { name: /Options/ }));
   // The label comes from the server, not from a list in the modal. If the form were hand written
   // this would pass with the server sending nothing at all.
   await waitFor(() => expect(screen.getByText('Modes')).toBeInTheDocument());
@@ -110,6 +110,8 @@ test('the config modal mounts and builds its form from the served vocabulary', a
 
 test('the config modal states how much of the vector table the tool can reach', async () => {
   render(<VectorToolConfigModal show handleClose={() => {}} activeTarget={TARGET} tool={TOOL} category="xss" />);
+  await waitFor(() => expect(screen.getByRole('tab', { name: /Options/ })).toBeInTheDocument());
+  fireEvent.click(screen.getByRole('tab', { name: /Options/ }));
   await waitFor(() => expect(screen.getByText(/of 71/)).toBeInTheDocument());
   expect(screen.getByText('27')).toBeInTheDocument();
 });
@@ -120,8 +122,9 @@ test('the config modal states how much of the vector table the tool can reach', 
 test('the vector tab states both counts and the gap between them', async () => {
   await openVectorTab();
   // What will actually be sent.
-  expect(screen.getByText('of 5 vectors will be scanned')).toBeInTheDocument();
-  expect(screen.getByText('2')).toBeInTheDocument();
+  const scannedLabel = screen.getByText('of 5 vectors will be scanned');
+  expect(scannedLabel).toBeInTheDocument();
+  expect(scannedLabel.previousSibling.textContent).toBe('2');
   // What the operator chose, and what they switched off, which is a different number again.
   expect(screen.getByText(/4 of 5 selected, 1 switched off here\./)).toBeInTheDocument();
   // The gap. Phrased as the consequence, not as the mechanism: a tool that CAN reach a body vector
@@ -174,25 +177,31 @@ test('the vectors are grouped by insertion point, each group counting both numbe
   expect(screen.getByText('domdig cannot reach a body insertion point')).toBeInTheDocument();
 });
 
-test('ticking a switched-off vector back on posts just that vector for just this tool', async () => {
+test('ticking a switched-off vector back on posts just that vector for just this tool on Save', async () => {
   await openVectorTab();
   fireEvent.click(screen.getByLabelText('GET http://t/b?q=1'));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
   await waitFor(() => {
-    const posts = global.fetch.mock.calls.filter(([, init]) => init && init.method === 'POST');
+    const posts = global.fetch.mock.calls.filter(
+      ([u, init]) => String(u).endsWith('/selection') && init && init.method === 'POST'
+    );
     expect(posts).toHaveLength(1);
     expect(posts[0][0]).toBe(`/api/xss/${TARGET.id}/domdig/selection`);
     expect(JSON.parse(posts[0][1].body)).toEqual({ vector_ids: ['v2'], enabled: true });
   });
 });
 
-test('deselect all switches off every vector this tool has, in one call', async () => {
+test('deselect all switches off every vector this tool has, in one call on Save', async () => {
   await openVectorTab();
   // The first None is the one above the groups; the group ones follow it.
   fireEvent.click(screen.getAllByRole('button', { name: 'None' })[0]);
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
   await waitFor(() => {
-    const posts = global.fetch.mock.calls.filter(([, init]) => init && init.method === 'POST');
+    const posts = global.fetch.mock.calls.filter(
+      ([u, init]) => String(u).endsWith('/selection') && init && init.method === 'POST'
+    );
     expect(posts).toHaveLength(1);
     // all:true, because the server resolves it against the vectors this tool actually has rather
     // than against whatever the modal happens to be holding.
@@ -201,12 +210,15 @@ test('deselect all switches off every vector this tool has, in one call', async 
 });
 
 // A group action must name its vectors. all:true would switch off the whole table.
-test('a group action names only that group vectors', async () => {
+test('a group action names only that group vectors on Save', async () => {
   await openVectorTab();
   fireEvent.click(screen.getAllByRole('button', { name: 'None' })[1]);
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
   await waitFor(() => {
-    const posts = global.fetch.mock.calls.filter(([, init]) => init && init.method === 'POST');
+    const posts = global.fetch.mock.calls.filter(
+      ([u, init]) => String(u).endsWith('/selection') && init && init.method === 'POST'
+    );
     expect(posts).toHaveLength(1);
     expect(JSON.parse(posts[0][1].body)).toEqual({
       vector_ids: ['v1', 'v2', 'v5'], enabled: false,
@@ -426,7 +438,7 @@ test('the graphql endpoint helper lets you PICK an endpoint rather than type it'
   expect(screen.getByText('likely')).toBeInTheDocument();
 
   // Ticking one marks it for this tool.
-  fireEvent.click(screen.getAllByRole('checkbox')[0]);
+  fireEvent.click(screen.getByLabelText(/Select https:\/\/x\.test\/graphql/));
   expect(onAppend).toHaveBeenCalledWith(['https://x.test/graphql']);
 
   // And an endpoint another tool holds is surfaced, because this tool would otherwise skip it.
