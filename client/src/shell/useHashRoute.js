@@ -68,6 +68,9 @@ export function parseHashRoute(rawHash) {
   if (head === 'targets') {
     return { view: 'targets', workflow: null, sectionId: null };
   }
+  if (head === 'workflows') {
+    return { view: 'workflows', workflow: null, sectionId: parts[1] ? decodePath(parts[1]) : null };
+  }
   if (head === 'global-scans') {
     return { view: 'global-scans', workflow: null, sectionId: null };
   }
@@ -93,6 +96,9 @@ export function parseHashRoute(rawHash) {
 export function serializeHashRoute(route) {
   if (!route) return '#/';
   if (route.view === 'targets') return '#/targets';
+  if (route.view === 'workflows') {
+    return route.sectionId ? `#/workflows/${encodeURIComponent(route.sectionId)}` : '#/workflows';
+  }
   if (route.view === 'global-scans') return '#/global-scans';
   if (route.view === 'knowledge-base') {
     return route.sectionId ? `#/knowledge-base/${encodeURI(route.sectionId)}` : '#/knowledge-base';

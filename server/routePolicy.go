@@ -121,6 +121,8 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	// --- Authenticated read-only catalogs, reference metadata & target listing ---
 	"/scopetarget/add":           {Kind: PolicyAuth},
 	"/scopetarget/read":          {Kind: PolicyAuth, ExtScope: "targets:read"},
+	"/workflows":                 {Kind: PolicyAuth},
+	"/workflows/{id}":            {Kind: PolicyAuth},
 	"/scope-target-metrics":      {Kind: PolicyAuth},
 	"/activity":                  {Kind: PolicyAuth},
 	"/methodology":               {Kind: PolicyAuth},
@@ -152,6 +154,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/scopetarget/{id}/activate":                      {Kind: PolicyTargetParam, ParamName: "id"},
 	"/scopetarget/{id}/data":                          {Kind: PolicyTargetParam, ParamName: "id"},
 	"/scopetarget/{id}/children":                      {Kind: PolicyTargetParam, ParamName: "id"},
+	"/scopetarget/{id}/workflow":                      {Kind: PolicyTargetParam, ParamName: "id"},
 	"/scopetarget/{id}/access":                        {Kind: PolicyTargetParam, ParamName: "id"},
 	"/scopetarget/{id}/members":                       {Kind: PolicyTargetParam, ParamName: "id", Write: true},
 	"/scopetarget/{id}/members/{user_id}":             {Kind: PolicyTargetParam, ParamName: "id", Write: true},

@@ -39,6 +39,13 @@ export default function Toolbar({
         </a>
         <a
           className="af-tb-link"
+          href="#/workflows"
+          aria-current={view === 'workflows' ? 'page' : undefined}
+        >
+          Workflows
+        </a>
+        <a
+          className="af-tb-link"
           href="#/global-scans"
           aria-current={view === 'global-scans' ? 'page' : undefined}
         >
