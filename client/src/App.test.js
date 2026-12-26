@@ -145,7 +145,7 @@ describe('App', () => {
     await click(link);
     await waitFor(() => expect(targetBar()).toHaveAccessibleName(/b\.example/));
     await waitFor(() => expect(document.title).toMatch(/^Archive and JavaScript mining .* https:\/\/b\.example /));
-    expect(window.location.hash).toBe('#/url/archive-js-mining');
+    expect(window.location.hash).toBe('#/url/archive-js-mining?t=t-b');
   });
 
   test('a bulk delete that includes the active target ends on a target that still exists', async () => {
@@ -164,7 +164,7 @@ describe('App', () => {
     localStorage.setItem('ars0n.workspace.lastSection.t-b', 'endpoints');
     await renderApp([A, B], '#/targets');
     await click(await screen.findByText('https://b.example'));
-    await waitFor(() => expect(window.location.hash).toBe('#/url/endpoints'));
+    await waitFor(() => expect(window.location.hash).toBe('#/url/endpoints?t=t-b'));
     await waitFor(() => expect(document.title).toContain('https://b.example'));
   });
 
@@ -230,7 +230,7 @@ describe('App', () => {
     await start();
     await screen.findByText(/12 live web servers/);
     await openTarget('Two Corp');
-    await waitFor(() => expect(window.location.hash).toBe('#/company/live-web-servers'));
+    await waitFor(() => expect(window.location.hash).toBe('#/company/live-web-servers?t=c-2'));
     await waitFor(() => expect(screen.getAllByText(/Not run yet/).length).toBeGreaterThan(0));
     expect(screen.queryByText(/12 live web servers/)).toBeNull();
     cleanup();
@@ -238,13 +238,24 @@ describe('App', () => {
     await start();
     await screen.findByText(/12 live web servers/);
     await click(targetBar());
+    await click(screen.getByRole('link', { name: /Manage scope targets/ }));
     await click(await screen.findByRole('checkbox', { name: 'Select One Corp' }));
     await click(screen.getByRole('button', { name: 'Delete 1 target' }));
     await click(screen.getAllByRole('button', { name: /^Delete / }).pop());
     await waitFor(() => expect(targetBar()).toHaveAccessibleName(/Two Corp/));
-    await click(targetBar());
+    await click(screen.getByRole('link', { name: 'Workspace' }));
     await waitFor(() => expect(screen.getAllByText(/Not run yet/).length).toBeGreaterThan(0));
     expect(screen.queryByText(/12 live web servers/)).toBeNull();
+  });
+
+  test('the switcher opens in place, and choosing a target from another page opens its workspace', async () => {
+    await renderApp([A, B], '#/global-scans');
+    expect(document.title).toBe('Global scans \u00b7 Ars0n Framework');
+    await click(targetBar());
+    expect(window.location.hash).toBe('#/global-scans');
+    await click(screen.getByRole('option', { name: 'https://b.example' }));
+    await waitFor(() => expect(targetBar()).toHaveAccessibleName(/b\.example/));
+    await waitFor(() => expect(window.location.hash).toBe('#/url/overview?t=t-b'));
   });
 
   test('an answer for the old target that arrives after a switch is dropped', async () => {
@@ -255,7 +266,7 @@ describe('App', () => {
     });
     localStorage.setItem('ars0n.workspace.lastSection.t-b', 'endpoints');
     await openTarget('https://b.example');
-    await waitFor(() => expect(window.location.hash).toBe('#/url/endpoints'));
+    await waitFor(() => expect(window.location.hash).toBe('#/url/endpoints?t=t-b'));
     await act(async () => {
       late.resolve(Array.from({ length: 4321 }, (_, i) => ({ id: i })));
       await new Promise((r) => setTimeout(r, 20));

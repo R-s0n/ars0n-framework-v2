@@ -3,6 +3,7 @@ package utils
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 )
@@ -212,4 +213,22 @@ func redactRowForExport(table string, raw json.RawMessage) json.RawMessage {
 		return raw
 	}
 	return encoded
+}
+
+// bundleConflictSet returns the SET expression for one column when an imported row already exists.
+// Exports leave secrets out, so a file that comes back to the install it was made on must not replace
+// a saved token, cookie, password or request with the blank that stands in for it.
+func bundleConflictSet(table, col, quotedTable, quotedCol string) string {
+	take := fmt.Sprintf("%s = EXCLUDED.%s", quotedCol, quotedCol)
+	keepWhen := fmt.Sprintf("position('%s' in EXCLUDED.%s::text) > 0", redactedPlaceholder, quotedCol)
+	if blank, ok := tableDirectRedactColumns[table][col]; ok {
+		if blank == "" {
+			// An empty text or an empty bytea.
+			keepWhen = fmt.Sprintf(`EXCLUDED.%s::text IN ('', '\x')`, quotedCol)
+		}
+	} else if !textScrubColumns[col] && !sensitiveJSONKey(col) && !(table == "triage_slots" && col == "observed_value") {
+		return take
+	}
+	return fmt.Sprintf("%s = CASE WHEN %s THEN %s.%s ELSE EXCLUDED.%s END",
+		quotedCol, keepWhen, quotedTable, quotedCol, quotedCol)
 }

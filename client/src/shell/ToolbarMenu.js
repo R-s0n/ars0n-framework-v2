@@ -69,8 +69,10 @@ export default function ToolbarMenu({
     items.push(
       { type: 'caption', label: 'Go to' },
       { id: 'nav-workspace', label: 'Workspace', href: workspaceHref },
+      { id: 'nav-workflows', label: 'Workflows', href: '#/workflows' },
       { id: 'nav-global-scans', label: 'Global scans', href: '#/global-scans' },
       { id: 'nav-knowledge-base', label: 'Knowledge base', href: '#/knowledge-base' },
+      { id: 'nav-docs', label: 'Docs', href: '#/docs' },
       { id: 'nav-tools', label: 'Tools', href: '#/tools' },
       { type: 'separator' }
     );

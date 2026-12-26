@@ -167,6 +167,13 @@ if (/postgres:\/\/postgres[:@]/.test(composeTxt) || /postgres:\/\/postgres[:@]/.
 } else {
   pass('Least-privilege DB roles', 'api (ars0n_app) and mcp-server (ars0n_mcp_ro) use non-superuser DB roles');
 }
+// The api generates its encryption key in /app/temp. Inside the container it would be lost on every
+// update, and with it every saved API key and two-factor secret.
+if (/^\s+- api_secrets:\/app\/temp\s*$/m.test(composeTxt) && /^  api_secrets:\s*$/m.test(composeTxt)) {
+  pass('Encryption key volume', 'api keeps /app/temp in the api_secrets volume');
+} else {
+  fail('Encryption key volume', 'docker-compose.yml must mount the api_secrets volume at /app/temp for the api');
+}
 const prodImages = [...prodComposeTxt.matchAll(/^\s*image:\s*(\S+)/gm)].map((m) => m[1]);
 const unpinnedProd = prodImages.filter((img) => !img.includes('@sha256:') || /:latest(@|$)/i.test(img));
 if (prodImages.length > 0 && unpinnedProd.length === 0) {

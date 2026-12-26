@@ -1,0 +1,43 @@
+---
+title: How secrets are stored
+type: concept
+summary: Keys, tokens and passwords, and what encrypts them.
+---
+
+## What it is
+
+Ars0n Framework v2 separates encryption keys, password hashes, session credentials, and database roles so a copy of the database alone cannot expose your third-party API keys, AI keys, webhook secrets, or saved target logins.
+
+## Why it matters
+
+During active bug bounty work, your framework holds sensitive secrets: SecurityTrails, Shodan, Censys, HackerOne, AI provider keys, OOB webhook keys, Burp settings, TOTP secrets, and authenticated target session tokens. Encrypting them with an external Master Key Encryption Key (KEK) and restricting which database roles can even read credential tables reduces the impact of backups, exports, or compromised tools.
+
+## How it works in the app
+
+### Master KEK Vault (AES-256-GCM)
+
+Sensitive database columns (`api_keys`, `ai_api_keys`, `oob_webhook_settings`, Burp credentials, TOTP secrets, auth flow credentials, and harvested session tokens) are encrypted at rest by `server/utils/cryptoVault.go` using **AES-256-GCM** with table and row Additional Authenticated Data (AAD) and a 32-byte Master KEK:
+
+- **Production mode (`ARS0N_PUBLIC_MODE=true`):** `api` refuses to start unless you supply an external 32-byte key via `ARS0N_MASTER_KEY` (64 hex chars) or a read-only secret file at `/run/secrets/ars0n_master_key` (`ARS0N_MASTER_KEY_FILE`), alongside strong `DB_PASSWORD` and `ARS0N_BROKER_TOKEN`.
+- **Local mode:** If neither `ARS0N_MASTER_KEY_FILE` nor `ARS0N_MASTER_KEY` is provided, `api` generates a persistent 32-byte key at `/app/temp/.ars0n_master_key` stored in the dedicated `api_secrets` Docker volume so updates do not overwrite it. Back up this file alongside PostgreSQL dumps.
+
+### Passwords, Passkeys, TOTP, and Sessions
+
+- **Passwords:** Hashed with **Argon2id** (never stored in plaintext).
+- **Passkeys (WebAuthn):** Public-key credentials stored in `webauthn_credentials`, bound to `ARS0N_RP_ID`.
+- **TOTP MFA:** Shared secret encrypted under the Master KEK; one-time recovery codes stored as hashes.
+- **Browser sessions and CSRF:** Stored as `HttpOnly`, `SameSite` cookies (`__Host-ars0n_session` in public mode, `ars0n_session` locally) paired with a double-submit CSRF cookie (`ars0n_csrf`) and strict `Origin` checks (`ARS0N_ALLOWED_ORIGINS`).
+- **API, MCP, and Extension tokens:** Generated with high entropy (`ars0n_mcp_...`, `ars0n_ext_...`), displayed once on creation, stored hashed in `api_tokens`, verified in constant time, and revocable immediately from **Account & Security**.
+
+### Least-Privilege Database Roles and Safe Exports
+
+- **`ars0n_app`:** Non-superuser application role used by `api`.
+- **`ars0n_mcp_ro`:** Non-superuser read-only role (`default_transaction_read_only = on`) used by `mcp-server`, granted `SELECT` strictly on allowlisted recon/scan tables with zero access to `users`, `api_tokens`, `api_keys`, `framework_secrets`, `user_settings`, or captured credentials.
+- **`.rs0n` exports:** Redact saved tokens, cookies, and passwords by default (opt-in toggle available when exporting for yourself), and importing a redacted file back into your own instance does not overwrite existing saved secrets with `[REDACTED]`.
+
+## Related pages
+
+- [Back up](../run/back-up.md)
+- [How scanners are kept apart](./how-scanners-are-kept-apart.md)
+- [Export your data](../guides/export-your-data.md)
+- [Second factor and passkeys](../run/second-factor-and-passkeys.md)

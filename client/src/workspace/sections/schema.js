@@ -1,11 +1,15 @@
 import { WORKFLOW_CARDS } from '../../data/workflowCards';
+import { KNOWN_DATA_KEYS, sectionGivesKeys } from './dataKeys';
+import { sectionDepth } from './derive';
 
 const SLUG_RE = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 const SECTION_TOKEN_RE = /\{\{section:([^}]+)\}\}/g;
+const MAX_TREE_LEVELS = 3;
 
 /**
- * Validate a WorkflowDef at dev/test time (BUILD-SPEC 1.15.4).
- * Throws an Error describing every schema violation.
+ * Validate a built-in WorkflowDef at dev/test time.
+ * Checks tree invariants (parent earlier in array, <= 3 levels), known `needs`
+ * keys with an in-workflow provider, placements, tokens, and KPIs.
  */
 export function validateSections(workflowDef, { attackTitles = null, attackLeads = null } = {}) {
   const errors = [];
@@ -13,13 +17,15 @@ export function validateSections(workflowDef, { attackTitles = null, attackLeads
     throw new Error('validateSections: missing workflowDef');
   }
 
-  const { workflow, groups = [], sections = [], kpis = [], moreResults = [] } = workflowDef;
-  const groupIds = new Set(groups.map((g) => g.id));
+  const { workflow, sections = [], kpis = [], moreResults = [] } = workflowDef;
   const sectionIds = new Set();
   const titleSet = new Set();
   const jobKeys = new Set();
+  const seenOrder = new Map();
+  const workflowGives = new Set();
 
-  for (const s of sections) {
+  for (let i = 0; i < sections.length; i += 1) {
+    const s = sections[i];
     if (!s.id || !SLUG_RE.test(s.id)) {
       errors.push(`${workflow}: malformed section id "${s.id}"`);
     }
@@ -27,6 +33,7 @@ export function validateSections(workflowDef, { attackTitles = null, attackLeads
       errors.push(`${workflow}: duplicate section id "${s.id}"`);
     }
     sectionIds.add(s.id);
+    seenOrder.set(s.id, i);
 
     if (!s.title || typeof s.title !== 'string') {
       errors.push(`${workflow}/${s.id}: missing title`);
@@ -40,12 +47,18 @@ export function validateSections(workflowDef, { attackTitles = null, attackLeads
       titleSet.add(s.title);
     }
 
-    if (groups.length > 0) {
-      if (!s.group || !groupIds.has(s.group)) {
-        errors.push(`${workflow}/${s.id}: invalid group "${s.group}"`);
+    if (s.parent !== null && s.parent !== undefined) {
+      if (!seenOrder.has(s.parent)) {
+        errors.push(`${workflow}/${s.id}: parent "${s.parent}" must exist and appear earlier in the array`);
       }
-    } else if (s.group !== null && s.group !== undefined) {
-      errors.push(`${workflow}/${s.id}: unexpected group "${s.group}" on ungrouped workflow`);
+    }
+
+    for (const key of sectionGivesKeys(s)) {
+      if (!KNOWN_DATA_KEYS.has(key)) {
+        errors.push(`${workflow}/${s.id}: unknown gives key "${key}"`);
+      } else {
+        workflowGives.add(key);
+      }
     }
 
     for (const job of s.jobs || []) {
@@ -56,56 +69,22 @@ export function validateSections(workflowDef, { attackTitles = null, attackLeads
     }
   }
 
-  // Validate `after` chain: exactly one null root, no cycles, every section reachable
-  const roots = sections.filter((s) => s.after === null || s.after === undefined);
-  if (roots.length !== 1) {
-    errors.push(`${workflow}: expected exactly 1 root section with after: null, found ${roots.length}`);
-  }
-  const byId = new Map(sections.map((s) => [s.id, s]));
+  // Validate tree depth (max 3 levels: depth 0, 1, 2) and `needs` keys
   for (const s of sections) {
-    if (s.after !== null && s.after !== undefined && !byId.has(s.after)) {
-      errors.push(`${workflow}/${s.id}: after references unknown section "${s.after}"`);
+    const depth = sectionDepth(s, sections);
+    if (depth >= MAX_TREE_LEVELS) {
+      errors.push(`${workflow}/${s.id}: nesting depth ${depth + 1} exceeds max of ${MAX_TREE_LEVELS} levels`);
     }
-  }
-
-  // Build ordered list to detect cycles, unreachables, and group contiguity
-  const children = new Map();
-  for (const s of sections) {
-    if (s.after) {
-      const list = children.get(s.after) || [];
-      list.push(s);
-      children.set(s.after, list);
-    }
-  }
-  const ordered = [];
-  const visited = new Set();
-  const visit = (sec) => {
-    if (!sec || visited.has(sec.id)) return;
-    visited.add(sec.id);
-    ordered.push(sec);
-    const next = (children.get(sec.id) || []).slice().sort((a, b) => a.title.localeCompare(b.title));
-    next.forEach(visit);
-  };
-  roots.forEach(visit);
-  if (ordered.length !== sections.length) {
-    errors.push(`${workflow}: after chain has a cycle or unreachable sections (${ordered.length}/${sections.length})`);
-  }
-
-  if (groups.length > 0) {
-    const seenGroups = new Set();
-    let prevGroup = null;
-    for (const s of ordered) {
-      if (s.group !== prevGroup) {
-        if (seenGroups.has(s.group)) {
-          errors.push(`${workflow}/${s.id}: group "${s.group}" is not contiguous in rail order`);
-        }
-        seenGroups.add(s.group);
-        prevGroup = s.group;
+    if (s.needs !== null && s.needs !== undefined) {
+      if (!KNOWN_DATA_KEYS.has(s.needs)) {
+        errors.push(`${workflow}/${s.id}: unknown needs key "${s.needs}"`);
+      } else if (!workflowGives.has(s.needs)) {
+        errors.push(`${workflow}/${s.id}: needs "${s.needs}" but no step in ${workflow} gives it`);
       }
     }
   }
 
-  // Validate tokens, inputs, Body/card, attack maps
+  // Validate placements
   const workflowPlacements = WORKFLOW_CARDS.filter((p) => p.workflow === workflow);
   const placementIds = new Set();
   const cardCountBySection = new Map();
@@ -158,10 +137,10 @@ export function validateSections(workflowDef, { attackTitles = null, attackLeads
     if (!s.Body && secPlacements.length === 0) {
       errors.push(`${workflow}/${s.id}: section has neither Body nor card placements`);
     }
-    if (s.group === 'attack-tools' && attackTitles && !attackTitles[s.id]) {
+    if (s.kind === 'attack' && attackTitles && !attackTitles[s.id]) {
       errors.push(`${workflow}/${s.id}: missing ATTACK_SECTION_TITLES entry`);
     }
-    if (s.group === 'attack-tools' && attackLeads && !attackLeads[s.id]) {
+    if (s.kind === 'attack' && attackLeads && !attackLeads[s.id]) {
       errors.push(`${workflow}/${s.id}: missing ATTACK_SECTION_LEADS entry`);
     }
   }

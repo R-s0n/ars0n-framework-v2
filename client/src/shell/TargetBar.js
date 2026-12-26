@@ -1,7 +1,8 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Button, StatusPill, confirmDialog } from '../components/ui';
 import { targetTypeById } from '../data/targetTypes';
 import { formatCount, formatElapsedClock } from '../utils/formatters';
+import TargetSwitcher from './TargetSwitcher';
 
 function formatShortElapsed(ms) {
   if (!ms || ms < 0) return '0s';
@@ -30,15 +31,15 @@ export default function TargetBar({
   targetsLoaded = true,
   activeTarget = null,
   hasTargets = false,
+  scopeTargets = [],
   view = 'workspace',
   autoScan = null,
   isWildfireRunning = false,
-  onSwitchTarget,
+  onSelectTarget,
   onAddTarget,
   showAutoScanHistoryAndConfigure = true,
 }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const disabledReasonId = useId();
 
   const autoStatus = autoScan?.status || 'idle';
   const autoRunning = autoStatus === 'running' || autoStatus === 'pausing';
@@ -73,25 +74,13 @@ export default function TargetBar({
   }
 
   const typeRec = targetTypeById(activeTarget.type);
-  const typeTag = typeRec?.tag || activeTarget.type;
   const hasAutoScan = Boolean(typeRec?.hasAutoScan);
   const isTargetsView = view === 'targets';
 
   let switchDisabledReason = '';
-  if (autoStatus === 'running' || autoStatus === 'pausing' || autoStatus === 'cancelling') {
-    switchDisabledReason = 'Auto scan is running on this target. Pause or cancel it to switch targets.';
-  } else if (isWildfireRunning) {
+  if (isWildfireRunning) {
     switchDisabledReason = 'Wildfire is moving through your targets. Cancel Wildfire to switch targets.';
   }
-  const switchDisabled = Boolean(switchDisabledReason);
-
-  const handleSwitcherClick = (e) => {
-    if (switchDisabled) {
-      e.preventDefault();
-      return;
-    }
-    onSwitchTarget?.();
-  };
 
   const handleCancelAutoScan = async () => {
     const stepText = autoScan?.label
@@ -119,8 +108,8 @@ export default function TargetBar({
     if (live?.over) {
       parts.push(`live web servers ${formatCount(live.value)} / ${formatCount(live.max)}`);
     }
-    const secIdx = autoScan?.sectionIndex || '01';
-    const secTotal = String(autoScan?.sectionCount || 9).padStart(2, '0');
+    const secIdx = autoScan?.sectionIndex || '1';
+    const secTotal = String(autoScan?.sectionCount || 9);
     return `Limit reached: ${parts.join(', ')} · after section ${secIdx} of ${secTotal}`;
   };
 
@@ -135,31 +124,12 @@ export default function TargetBar({
   return (
     <div className="af-targetbar" aria-label="Scope target">
       <div className="af-targetbar-left">
-        <button
-          type="button"
-          className="af-target-switch"
-          aria-label={`Switch scope target, current ${activeTarget.scope_target}`}
-          aria-expanded={isTargetsView}
-          aria-disabled={switchDisabled ? 'true' : undefined}
-          aria-describedby={switchDisabled ? disabledReasonId : undefined}
-          title={switchDisabledReason || activeTarget.scope_target}
-          onClick={handleSwitcherClick}
-        >
-          <span className="af-type-tag">{typeTag}</span>
-          <span className="af-target-switch-name" title={activeTarget.scope_target}>
-            {activeTarget.scope_target}
-          </span>
-          <i
-            className={`bi ${isTargetsView ? 'bi-chevron-up' : 'bi-chevron-down'} af-target-switch-chev`}
-            aria-hidden="true"
-          />
-        </button>
-
-        {switchDisabled && (
-          <span id={disabledReasonId} className="visually-hidden">
-            {switchDisabledReason}
-          </span>
-        )}
+        <TargetSwitcher
+          activeTarget={activeTarget}
+          scopeTargets={scopeTargets}
+          onSelect={onSelectTarget}
+          disabledReason={switchDisabledReason}
+        />
 
         {activeTarget.visibility === 'restricted' && (
           <span

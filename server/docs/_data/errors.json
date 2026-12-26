@@ -1,0 +1,276 @@
+[
+  {
+    "id": "docker-image-exists",
+    "match": "image \"...\": already exists",
+    "area": "Install",
+    "what_you_see": "Docker stops while building images",
+    "why": "Docker built several images at once and two of them collided on the same layer or tag.",
+    "fix": "Use the build script instead of docker compose up --build. It builds one image after another.",
+    "code": "powershell -ExecutionPolicy Bypass -File build.ps1\n# macOS and Linux:\n./build.sh",
+    "tools": []
+  },
+  {
+    "id": "docker-hub-429",
+    "match": "429 toomanyrequests",
+    "area": "Install",
+    "what_you_see": "Docker cannot download a base image",
+    "why": "Docker Hub limits anonymous image pulls from shared IP addresses.",
+    "fix": "Sign in to a free Docker Hub account, then run the build script again.",
+    "code": "docker login",
+    "tools": []
+  },
+  {
+    "id": "port-already-allocated",
+    "match": "port is already allocated",
+    "area": "Install",
+    "what_you_see": "The app does not start because port 80 is busy",
+    "why": "Another program on your computer is already listening on port 80.",
+    "fix": "Stop the other program, or override the published port in a docker-compose.override.yml file (for example 8080:80).",
+    "code": "services:\n  nginx:\n    ports:\n      - \"8080:80\"",
+    "tools": []
+  },
+  {
+    "id": "db-connection-refused",
+    "match": "connection refused",
+    "area": "Database",
+    "what_you_see": "Connection refused right after starting the stack",
+    "why": "PostgreSQL needs a few seconds to finish startup and run migrations before the API can answer.",
+    "fix": "Wait 30 seconds and reload the page. If the message stays, check the database container logs.",
+    "code": "docker logs ars0n-framework-v2-db-1",
+    "tools": []
+  },
+  {
+    "id": "lost-setup-token",
+    "match": "Lost the setup token",
+    "area": "Sign-in",
+    "what_you_see": "The first-run page asks for a one-time setup token you do not have",
+    "why": "The setup token is printed once in the API container log. A fresh token is generated on restart while no admin account exists.",
+    "fix": "Restart the API container and read its startup log to get the setup token.",
+    "code": "docker compose restart api\ndocker logs ars0n-framework-v2-api-1",
+    "tools": []
+  },
+  {
+    "id": "extension-https-required",
+    "match": "HTTPS required",
+    "area": "Extension",
+    "what_you_see": "The browser extension refuses to pair with a remote server",
+    "why": "The extension only allows plain HTTP to localhost or 127.0.0.1. Remote framework servers must use HTTPS.",
+    "fix": "Connect the extension to the https:// address of your server behind TLS.",
+    "code": "",
+    "tools": []
+  },
+  {
+    "id": "session-needs-recapture",
+    "match": "needs_recapture",
+    "area": "Session",
+    "what_you_see": "A saved login stopped renewing automatically",
+    "why": "The target site invalidated the session or now requires a CAPTCHA or second-factor code.",
+    "fix": "Record the login again with the browser extension. The session keeper resumes renewal automatically once new tokens are saved.",
+    "code": "",
+    "tools": []
+  },
+  {
+    "id": "mcp-401-unauthorized",
+    "match": "401 Unauthorized",
+    "area": "Assistant",
+    "what_you_see": "An AI assistant cannot connect to the MCP server",
+    "why": "The MCP server always requires a valid Bearer token or OAuth login. Missing, expired, or revoked tokens are rejected with 401.",
+    "fix": "Create an API token with mcp:read (and mcp:hunt if you want it to run scans) under Account security, API tokens, then add it to your assistant configuration.",
+    "code": "",
+    "tools": []
+  },
+  {
+    "id": "no-live-web-servers",
+    "match": "No live web servers yet",
+    "area": "Scan",
+    "what_you_see": "A downstream step is locked or has no servers to scan",
+    "why": "No live web servers have been probed for this target yet.",
+    "fix": "Run Consolidate and Probe (httpx) in Consolidate and probe, round 1 first. On a Company target, run IP/Port scan in Live web servers (on-prem).",
+    "code": "",
+    "tools": ["httpx", "gospider", "subdomainizer", "nuclei", "ip-port"]
+  },
+  {
+    "id": "crt-sh-timeout",
+    "match": "crt.sh didn't answer within 60 seconds",
+    "area": "Scan",
+    "what_you_see": "CTL: the certificate log did not answer within 60 seconds",
+    "why": "CTL queries crt.sh, a free public certificate transparency database that frequently slows down or times out under heavy load.",
+    "fix": "Lower the CTL rate limit to 5 in Settings, Rate limits, wait a few minutes, and run CTL again. Other subdomain scraping tools can continue without waiting for CTL.",
+    "code": "",
+    "tools": ["ctl", "ctl-company"],
+    "settings_tab": "rate-limits"
+  },
+  {
+    "id": "crt-sh-unavailable",
+    "match": "crt.sh is temporarily unavailable",
+    "area": "Scan",
+    "what_you_see": "CTL returned HTTP 502 or 503 from crt.sh",
+    "why": "The public crt.sh service is temporarily overloaded or restarting.",
+    "fix": "Wait a few minutes and press Scan on CTL again. You can keep working with results from Subfinder, Assetfinder, GAU, and Passive OSINT in the meantime.",
+    "code": "",
+    "tools": ["ctl", "ctl-company"],
+    "settings_tab": "rate-limits"
+  },
+  {
+    "id": "crt-sh-rate-limit",
+    "match": "crt.sh rate-limited the request",
+    "area": "Scan",
+    "what_you_see": "CTL returned HTTP 429 too many requests from crt.sh",
+    "why": "crt.sh temporarily blocks addresses that send more than about 10 queries per second.",
+    "fix": "Open Settings, Rate limits, lower the CTL rate limit to 5 or less, wait a few minutes, and press Scan again.",
+    "code": "",
+    "tools": ["ctl", "ctl-company"],
+    "settings_tab": "rate-limits"
+  },
+  {
+    "id": "shodan-invalid-key",
+    "match": "Shodan rejected the API key",
+    "area": "API key",
+    "what_you_see": "Shodan returned 401 Unauthorized or invalid API key",
+    "why": "The saved Shodan key is missing, mistyped, or revoked on your Shodan account.",
+    "fix": "Open Settings, API keys, verify your Shodan API key against your Shodan account page, save it, and run the scan again.",
+    "code": "",
+    "tools": ["shodan-company", "shodan"],
+    "settings_tab": "api-keys"
+  },
+  {
+    "id": "shodan-paid-plan",
+    "match": "Shodan requires a paid API plan",
+    "area": "API key",
+    "what_you_see": "Shodan returned 403 Forbidden or membership required",
+    "why": "Shodan search queries used for organization discovery require a paid Shodan membership or API plan.",
+    "fix": "Upgrade your Shodan plan or turn off the Shodan card on this step and use the free root-domain sources instead.",
+    "code": "",
+    "tools": ["shodan-company", "shodan"],
+    "settings_tab": "api-keys"
+  },
+  {
+    "id": "shodan-rate-limit",
+    "match": "Shodan rate-limited the request",
+    "area": "Scan",
+    "what_you_see": "Shodan returned HTTP 429 rate limit exceeded",
+    "why": "Your Shodan account reached its per-second request limit or monthly query credit limit.",
+    "fix": "Wait a minute before retrying, or check remaining query credits in your Shodan account dashboard.",
+    "code": "",
+    "tools": ["shodan-company", "shodan"],
+    "settings_tab": "api-keys"
+  },
+  {
+    "id": "securitytrails-invalid-key",
+    "match": "SecurityTrails rejected the API key",
+    "area": "API key",
+    "what_you_see": "SecurityTrails returned 401 or 403",
+    "why": "The saved SecurityTrails API key is invalid, expired, or lacks permission for this endpoint.",
+    "fix": "Open Settings, API keys, update the SecurityTrails key, and run the scan again.",
+    "code": "",
+    "tools": ["securitytrails-company", "securitytrails"],
+    "settings_tab": "api-keys"
+  },
+  {
+    "id": "securitytrails-rate-limit",
+    "match": "SecurityTrails quota or rate limit reached",
+    "area": "Scan",
+    "what_you_see": "SecurityTrails returned HTTP 429 quota exceeded",
+    "why": "Your SecurityTrails API plan has used its monthly query quota or per-second limit.",
+    "fix": "Wait for the rate window or quota reset, or continue with CTL, Google dorking, and Reverse Whois.",
+    "code": "",
+    "tools": ["securitytrails-company", "securitytrails"],
+    "settings_tab": "api-keys"
+  },
+  {
+    "id": "censys-invalid-credentials",
+    "match": "Censys rejected the API credentials",
+    "area": "API key",
+    "what_you_see": "Censys returned 401 or 403 invalid credentials",
+    "why": "The Censys API ID or API Secret stored in Settings does not match your Censys account.",
+    "fix": "Open Settings, API keys, re-enter both the Censys API ID and API Secret, and retry.",
+    "code": "",
+    "tools": ["censys-company", "censys"],
+    "settings_tab": "api-keys"
+  },
+  {
+    "id": "censys-rate-limit",
+    "match": "Censys quota or rate limit reached",
+    "area": "Scan",
+    "what_you_see": "Censys returned HTTP 429 quota or rate limit exceeded",
+    "why": "Your Censys account hit its query rate or monthly quota limit.",
+    "fix": "Wait until the rate window resets and try again.",
+    "code": "",
+    "tools": ["censys-company", "censys"],
+    "settings_tab": "api-keys"
+  },
+  {
+    "id": "github-invalid-key",
+    "match": "GitHub rejected the API key",
+    "area": "API key",
+    "what_you_see": "GitHub Recon returned 401 Bad credentials or 403",
+    "why": "The GitHub personal access token is missing, expired, or revoked.",
+    "fix": "Generate a GitHub personal access token with public repository read access, save it in Settings, API keys, and run GitHub Recon Tools again.",
+    "code": "",
+    "tools": ["github-recon"],
+    "settings_tab": "api-keys"
+  },
+  {
+    "id": "github-rate-limit",
+    "match": "GitHub rate-limited the request",
+    "area": "Scan",
+    "what_you_see": "GitHub Recon returned HTTP 429 or API rate limit exceeded",
+    "why": "GitHub limits search API calls per minute and per hour per token.",
+    "fix": "Wait a few minutes for the GitHub search rate window to reset, then run the scan again.",
+    "code": "",
+    "tools": ["github-recon"],
+    "settings_tab": "api-keys"
+  },
+  {
+    "id": "generic-invalid-api-key",
+    "match": "The service rejected the API key",
+    "area": "API key",
+    "what_you_see": "A tool failed with 401 Unauthorized or invalid API key",
+    "why": "The third-party API key configured for this tool is missing, expired, or incorrect.",
+    "fix": "Open Settings, API keys, check the key for this provider, save the updated value, and run the scan again.",
+    "code": "",
+    "tools": [],
+    "settings_tab": "api-keys"
+  },
+  {
+    "id": "generic-rate-limit",
+    "match": "The remote service rate-limited the request",
+    "area": "Scan",
+    "what_you_see": "A scan failed with HTTP 429 too many requests",
+    "why": "The target or upstream data provider throttled requests from your IP address.",
+    "fix": "Lower the tool's rate limit in Settings, Rate limits (or in the tool's Configure modal), wait a few minutes, and retry.",
+    "code": "",
+    "tools": [],
+    "settings_tab": "rate-limits"
+  },
+  {
+    "id": "generic-scan-timeout",
+    "match": "The scan timed out before it finished",
+    "area": "Scan",
+    "what_you_see": "A scan stopped with timeout or context deadline exceeded",
+    "why": "The target was slow to respond, dropped packets, or the configured host timeout was shorter than the scan needed.",
+    "fix": "Check that the target responds from your network, raise the tool timeout or narrow the target scope in Configure, and try again.",
+    "code": "",
+    "tools": []
+  },
+  {
+    "id": "api-connection-refused",
+    "match": "Could not reach the framework API",
+    "area": "Database",
+    "what_you_see": "Failed to fetch or ECONNREFUSED when starting or checking a scan",
+    "why": "The browser could not reach the framework API or the API container restarted.",
+    "fix": "Check container health with docker compose ps and inspect the API logs.",
+    "code": "docker compose ps\ndocker logs ars0n-framework-v2-api-1 --tail 50",
+    "tools": []
+  },
+  {
+    "id": "scan-generic-error",
+    "match": "stopped with an error",
+    "area": "Scan",
+    "what_you_see": "A tool stopped with an unexpected error",
+    "why": "The scanner container exited non-zero, could not reach the target, or hit an invalid configuration value.",
+    "fix": "Press View details on the card to read the raw error message, verify the scanner container is running, and check Settings for API keys and rate limits.",
+    "code": "node scripts/doctor.mjs",
+    "tools": []
+  }
+]

@@ -196,14 +196,18 @@ function WildcardConsolidateRoundCard({ round, ws }) {
       name: 'Probe live web servers',
       toolKey: 'httpx',
       scan: httpxScan,
-      meta: `${formatCount(liveCount)} live`,
-      disabledReason: !hasSubdomains
-        ? 'Run Consolidate first: there are no subdomains to probe yet.'
-        : undefined,
+      meta:
+        round === 1 && !hasSubdomains
+          ? 'Probes the base domain even with 0 subdomains.'
+          : `${formatCount(liveCount)} live`,
+      disabledReason:
+        round !== 1 && !hasSubdomains
+          ? 'Run Consolidate first: there are no subdomains to probe yet.'
+          : undefined,
       action: {
         label: 'Probe',
         tier: 'primary',
-        disabled: !hasSubdomains,
+        disabled: round !== 1 && !hasSubdomains,
         onClick: () => httpxActions.start(ws.startHttpxScan),
       },
       cancelActions: httpxActions,

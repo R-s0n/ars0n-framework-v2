@@ -11,6 +11,7 @@ import {
   standardRowActions,
 } from '../components/ui';
 import { buildMetadataSections } from './MetaDataModal';
+import { addChildScopeTarget } from '../utils/addChildTarget';
 import { formatBytes, formatCount, formatRelativeTime } from '../utils/formatters';
 
 function statusBucket(code) {
@@ -150,20 +151,11 @@ const LiveWebServersResultsModal = ({
     }
     setAddingUrls((prev) => new Set(prev).add(server.url));
     try {
-      const response = await fetch('/api/scopetarget/add', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type: 'URL',
-          mode: 'Passive',
-          scope_target: server.url,
-          active: false,
-        }),
+      await addChildScopeTarget({
+        parentId: activeTarget?.id || null,
+        type: 'URL',
+        value: server.url,
       });
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`${response.status} - ${errorText}`);
-      }
       await fetchExistingScopeTargets();
       showToast(`Added ${server.url} as a URL scope target`, 'success');
     } catch (err) {

@@ -82,6 +82,9 @@ services:
       DB_NAME: ars0n
     volumes:
       - api_temp:/tmp
+      # Holds the generated encryption key. Without a volume every update made a new key, and saved
+      # API keys and two-factor secrets could no longer be read.
+      - api_secrets:/app/temp
       - ffuf_ipc:/run/ffuf
       - session_keeper_ipc:/run/session-keeper
       - ./wordlists:/app/wordlists
@@ -1199,6 +1202,7 @@ services:
 volumes:
   postgres_data:
   api_temp:
+  api_secrets:
   ffuf_ipc:
   session_keeper_ipc:
   mcp_exports:

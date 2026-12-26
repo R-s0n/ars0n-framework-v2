@@ -9,6 +9,7 @@ import {
 } from './useHashRoute';
 import Pager from './Pager';
 import SectionHeader from './SectionHeader';
+import { HelpPanelProvider } from '../contexts/HelpPanelContext';
 import CopyText from './CopyText';
 import { WORKFLOWS, getSection } from '../workspace/sections';
 import { createScanStore } from '../scan/scanStore';
@@ -50,11 +51,29 @@ describe('Hash routing, SectionHeader, SectionHelp, CopyText, and Pager (BUILD-S
       sectionId: null,
     });
 
+    const article = parseHashRoute('#/knowledge-base/reports/accepted/top%20reports.md');
+    expect(article).toEqual({
+      view: 'knowledge-base',
+      workflow: null,
+      sectionId: 'reports/accepted/top reports.md',
+    });
+    expect(serializeHashRoute(article)).toBe('#/knowledge-base/reports/accepted/top%20reports.md');
+    expect(parseHashRoute('#/knowledge-base/%E0%A4%A')).toMatchObject({ sectionId: '%E0%A4%A' });
+
     expect(isValidSectionId('url', 'xss')).toBe(true);
     expect(isValidSectionId('url', 'overview')).toBe(true);
     expect(isValidSectionId('url', 'no-such-section')).toBe(false);
     expect(serializeHashRoute({ view: 'workspace', workflow: 'wildcard', sectionId: 'brute-force' })).toBe(
       '#/wildcard/brute-force'
+    );
+    expect(parseHashRoute('#/wildcard/overview?t=abc-123')).toEqual({
+      view: 'workspace',
+      workflow: 'wildcard',
+      sectionId: 'overview',
+      targetId: 'abc-123',
+    });
+    expect(serializeHashRoute({ view: 'workspace', workflow: 'wildcard', sectionId: 'overview', targetId: 'abc-123' })).toBe(
+      '#/wildcard/overview?t=abc-123'
     );
   });
 
@@ -80,54 +99,51 @@ describe('Hash routing, SectionHeader, SectionHelp, CopyText, and Pager (BUILD-S
     expect(screen.getByText('Northwind')).toBeInTheDocument();
   });
 
-  it('renders Pager with group boundary prefix across URL groups', () => {
+  it('renders Pager with dotted tree numbers across URL steps', () => {
     const { rerender } = render(<Pager workflow={WORKFLOWS.url} sectionId="attack-vectors" />);
-    expect(screen.getByRole('link', { name: /09 Hidden vectors: brute force/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /5\.6 Exposed Git directories/i })).toHaveAttribute(
       'href',
-      '#/url/hidden-vectors-brute-force'
+      '#/url/exposed-git'
     );
-    expect(screen.getByRole('link', { name: /Attack tools · Cross-site scripting/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /6\.1 Cross-site scripting/i })).toHaveAttribute(
       'href',
       '#/url/xss'
     );
 
     rerender(<Pager workflow={WORKFLOWS.url} sectionId="xss" />);
-    expect(screen.getByRole('link', { name: /Recon · Consolidate attack vectors/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /6 Consolidate attack vectors/i })).toHaveAttribute(
       'href',
       '#/url/attack-vectors'
     );
-    expect(screen.getByRole('link', { name: /02 SQL and NoSQL injection/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /6\.2 SQL and NoSQL injection/i })).toHaveAttribute(
       'href',
       '#/url/sqli'
     );
   });
 
-  it('renders SectionHeader count line, Wildcard Auto scan order hint, and lazy SectionHelp panel', async () => {
+  it('renders SectionHeader count line, Wildcard Auto scan order hint, and persistent Help toggle', async () => {
     const store = createScanStore({ persist: false });
     const sec = getSection('wildcard', 'subdomain-scraping');
     render(
-      <ScanStateProvider store={store} targetId="t1">
-        <SectionHeader
-          section={sec}
-          workflow={WORKFLOWS.wildcard}
-          ws={{ activeTarget: { id: 't1', scope_target: '*.example.com' } }}
-        />
-      </ScanStateProvider>
+      <HelpPanelProvider>
+        <ScanStateProvider store={store} targetId="t1">
+          <SectionHeader
+            section={sec}
+            workflow={WORKFLOWS.wildcard}
+            ws={{ activeTarget: { id: 't1', scope_target: '*.example.com' } }}
+          />
+        </ScanStateProvider>
+      </HelpPanelProvider>
     );
 
     expect(screen.getByRole('heading', { level: 1, name: /Subdomain scraping/i })).toBeInTheDocument();
     expect(screen.getByText(/5 tools/i)).toBeInTheDocument();
     expect(screen.getByText('Card order is the Auto scan order.')).toBeInTheDocument();
 
-    const toggle = screen.getByRole('button', { name: /How this step works/i });
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    const toggle = screen.getByRole('button', { name: /^Help$/i });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(window.localStorage.getItem('ars0n.workspace.help.wildcard.subdomain-scraping')).toBe('1');
-
-    // Lazy-loaded Q&A and Inputs/Feeds appear
-    await waitFor(() => {
-      expect(screen.getByText(/Feeds:/i)).toBeInTheDocument();
-    });
+    expect(screen.getByRole('button', { name: /^Hide help$/i })).toHaveAttribute('aria-pressed', 'true');
+    expect(window.localStorage.getItem('ars0n.help.open')).toBe('1');
   });
 });

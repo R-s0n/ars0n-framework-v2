@@ -131,6 +131,62 @@ export const TARGET_TYPES = [
   },
 ];
 
+/**
+ * Planned target types shown as "Under construction" in the Add scope target dialog
+ * and on the Workflows page (Boards 7, 10, 11). Kept separate from TARGET_TYPES so
+ * existing filters, counts, and validation remain scoped to active target types.
+ */
+export const PLANNED_TARGET_TYPES = [
+  {
+    id: 'API',
+    label: 'API',
+    oneLine: 'A REST, GraphQL or gRPC API, tested endpoint by endpoint.',
+    status: 'under-construction',
+  },
+  {
+    id: 'Mobile',
+    label: 'Mobile',
+    oneLine: 'An Android or iOS app, from its package to its backend.',
+    status: 'under-construction',
+  },
+  {
+    id: 'SourceCode',
+    label: 'Source code',
+    oneLine: 'A repository or package, read for entry points, sinks and secrets.',
+    status: 'under-construction',
+  },
+  {
+    id: 'NetworkRange',
+    label: 'Network range',
+    oneLine: 'An IP range or ASN: live hosts, open ports and what answers.',
+    status: 'under-construction',
+  },
+  {
+    id: 'DesktopApp',
+    label: 'Desktop app',
+    oneLine: 'A Windows, macOS or Linux app, its installer and its updates.',
+    status: 'under-construction',
+  },
+  {
+    id: 'AIApp',
+    label: 'AI app',
+    oneLine: 'A chatbot, agent, MCP server or model and what it can reach.',
+    status: 'under-construction',
+  },
+  {
+    id: 'SmartContract',
+    label: 'Smart contract',
+    oneLine: 'On-chain contracts, from verified source to a forked proof.',
+    status: 'under-construction',
+  },
+  {
+    id: 'HardwareIoT',
+    label: 'Hardware and IoT',
+    oneLine: 'A physical device, its firmware, radios and cloud services.',
+    status: 'under-construction',
+  },
+];
+
 /** @type {Record<string, TargetTypeRecord>} */
 export const TARGET_TYPES_BY_ID = Object.fromEntries(
   TARGET_TYPES.map((record) => [record.id, record])

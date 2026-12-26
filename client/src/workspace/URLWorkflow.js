@@ -1,7 +1,10 @@
 import React from 'react';
 import WorkflowPane from './WorkflowPane';
 import { WORKFLOWS } from './sections';
+import { useWorkspace } from './WorkspaceContext';
 
 export default function URLWorkflow() {
-  return <WorkflowPane workflow={WORKFLOWS.url} />;
+  const ws = useWorkspace();
+  const wf = ws.activeWorkflowDef?.workflow === 'url' ? ws.activeWorkflowDef : WORKFLOWS.url;
+  return <WorkflowPane workflow={wf} />;
 }

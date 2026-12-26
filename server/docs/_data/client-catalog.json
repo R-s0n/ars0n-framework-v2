@@ -1,0 +1,4000 @@
+{
+  "tools": [
+    {
+      "id": "amass-enum",
+      "name": "Amass Enum",
+      "oneLine": "Subdomains, DNS records and cloud domains from DNS enumeration.",
+      "upstream": "https://github.com/OWASP/Amass",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/amass-enum"
+    },
+    {
+      "id": "amass-intel",
+      "name": "Amass Intel",
+      "oneLine": "ASNs and network ranges the company owns.",
+      "upstream": "https://github.com/OWASP/Amass",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/amass-intel"
+    },
+    {
+      "id": "arjun",
+      "name": "Arjun",
+      "oneLine": "Hidden parameter discovery in chunks.",
+      "upstream": "https://github.com/s0md3v/Arjun",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/arjun"
+    },
+    {
+      "id": "assetfinder",
+      "name": "Assetfinder",
+      "oneLine": "Subdomains from certificate and passive DNS sources.",
+      "upstream": "https://github.com/tomnomnom/assetfinder",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/assetfinder"
+    },
+    {
+      "id": "authentication",
+      "name": "Authentication",
+      "oneLine": "Auth flows, session tokens and how long sessions last.",
+      "upstream": null,
+      "verb": "Capture",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": null,
+      "docPath": "workflows/url/authentication"
+    },
+    {
+      "id": "authorization",
+      "name": "Authorization",
+      "oneLine": "Identity patterns and access rules to test for broken access control.",
+      "upstream": null,
+      "verb": "Open",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": null,
+      "docPath": "workflows/url/authorization"
+    },
+    {
+      "id": "cacheboom",
+      "name": "CacheBoom",
+      "oneLine": "Web cache deception and cache poisoning.",
+      "upstream": "https://github.com/omranisecurity/CacheBoom",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/cacheboom"
+    },
+    {
+      "id": "censys",
+      "name": "Censys",
+      "oneLine": "Domains and hosts from Censys search.",
+      "upstream": "https://censys.io",
+      "verb": "Scan",
+      "requires": [
+        {
+          "paidPlan": "censys"
+        }
+      ],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "api",
+      "docPath": "tools/censys"
+    },
+    {
+      "id": "cewl",
+      "name": "CeWL",
+      "oneLine": "Subdomains guessed from words on the target's own pages.",
+      "upstream": "https://github.com/digininja/CeWL",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/cewl"
+    },
+    {
+      "id": "clairvoyance",
+      "name": "clairvoyance",
+      "oneLine": "GraphQL schema, even when introspection is off.",
+      "upstream": "https://github.com/nikitastupin/clairvoyance",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/clairvoyance"
+    },
+    {
+      "id": "cloud-enum",
+      "name": "Cloud Enum",
+      "oneLine": "Public buckets and apps on AWS, Azure and Google Cloud.",
+      "upstream": "https://github.com/initstring/cloud_enum",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/cloud-enum"
+    },
+    {
+      "id": "commix",
+      "name": "Commix",
+      "oneLine": "OS command injection detection and exploitation.",
+      "upstream": "https://github.com/commixproject/commix",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/commix"
+    },
+    {
+      "id": "ctl",
+      "name": "CTL",
+      "oneLine": "Domains and subdomains from certificate transparency logs (crt.sh).",
+      "upstream": "https://crt.sh",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "api",
+      "docPath": "tools/ctl"
+    },
+    {
+      "id": "dalfox",
+      "name": "Dalfox",
+      "oneLine": "Parameter analysis and XSS scanning.",
+      "upstream": "https://github.com/hahwul/dalfox",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/dalfox"
+    },
+    {
+      "id": "dnsx",
+      "name": "dnsx",
+      "oneLine": "DNS records for every root domain, to spot cloud hosting.",
+      "upstream": "https://github.com/projectdiscovery/dnsx",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/dnsx"
+    },
+    {
+      "id": "domdig",
+      "name": "domdig",
+      "oneLine": "DOM XSS in a headless Chromium.",
+      "upstream": "https://github.com/fcavallarin/domdig",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/domdig"
+    },
+    {
+      "id": "endpoint-consolidation",
+      "name": "Consolidate endpoints",
+      "oneLine": "Every endpoint found so far, merged into one list.",
+      "upstream": null,
+      "verb": "Consolidate",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "internal",
+      "docPath": "workflows/url/endpoints"
+    },
+    {
+      "id": "endpoint-scan",
+      "name": "Endpoint investigation",
+      "oneLine": "Validates endpoints, then investigates the ones that exist.",
+      "upstream": null,
+      "verb": "Probe",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "internal",
+      "docPath": "tools/endpoint-investigation"
+    },
+    {
+      "id": "ffuf",
+      "name": "ffuf",
+      "oneLine": "Hidden paths and parameters, brute-forced in a paced scan flow.",
+      "upstream": "https://github.com/ffuf/ffuf",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/ffuf"
+    },
+    {
+      "id": "flow-detection",
+      "name": "Request flow replay",
+      "oneLine": "Group captured requests into flows, replay and edit them.",
+      "upstream": null,
+      "verb": "Detect",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "internal",
+      "docPath": "workflows/url/request-flows"
+    },
+    {
+      "id": "forbidden",
+      "name": "Forbidden",
+      "oneLine": "4xx bypasses through protocols, methods and malformed requests.",
+      "upstream": "https://github.com/ivan-sincek/forbidden",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/forbidden"
+    },
+    {
+      "id": "gau",
+      "name": "GAU",
+      "oneLine": "URLs and subdomains from four public web archives.",
+      "upstream": "https://github.com/lc/gau",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/gau"
+    },
+    {
+      "id": "ghauri",
+      "name": "Ghauri",
+      "oneLine": "SQL injection detection with fewer requests.",
+      "upstream": "https://github.com/r0oth3x49/ghauri",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/ghauri"
+    },
+    {
+      "id": "git-dumper",
+      "name": "git-dumper",
+      "oneLine": "A git repository rebuilt from an exposed .git.",
+      "upstream": "https://github.com/arthaud/git-dumper",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/git-dumper"
+    },
+    {
+      "id": "github-recon",
+      "name": "GitHub Recon Tools",
+      "oneLine": "Domains mentioned in the organization's public repositories.",
+      "upstream": "https://github.com/gwen001/github-search",
+      "verb": "Scan",
+      "requires": [
+        {
+          "apiKey": "github"
+        }
+      ],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/github-recon-tools"
+    },
+    {
+      "id": "gittools",
+      "name": "GitTools",
+      "oneLine": "Every commit of an exposed .git, rebuilt for searching.",
+      "upstream": "https://github.com/internetwache/GitTools",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/gittools"
+    },
+    {
+      "id": "google-dorking",
+      "name": "Google dorking",
+      "oneLine": "Company domains found with search operators, by hand.",
+      "upstream": "https://www.google.com",
+      "verb": "Open",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": null,
+      "docPath": "tools/google-dorking"
+    },
+    {
+      "id": "gospider",
+      "name": "GoSpider",
+      "oneLine": "URLs and subdomains crawled from pages and JavaScript.",
+      "upstream": "https://github.com/jaeles-project/gospider",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/gospider"
+    },
+    {
+      "id": "graphql-cop",
+      "name": "graphql-cop",
+      "oneLine": "GraphQL misconfigurations such as introspection and batching.",
+      "upstream": "https://github.com/dolevf/graphql-cop",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/graphql-cop"
+    },
+    {
+      "id": "graphw00f",
+      "name": "graphw00f",
+      "oneLine": "Which GraphQL engine runs behind an endpoint.",
+      "upstream": "https://github.com/dolevf/graphw00f",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/graphw00f"
+    },
+    {
+      "id": "http2smugl",
+      "name": "http2smugl",
+      "oneLine": "HTTP/2 to HTTP/1.1 downgrade smuggling.",
+      "upstream": "https://github.com/neex/http2smugl",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/http2smugl"
+    },
+    {
+      "id": "httpx",
+      "name": "httpx",
+      "oneLine": "Finds live web servers, with status and title.",
+      "upstream": "https://github.com/projectdiscovery/httpx",
+      "verb": "Probe",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/httpx"
+    },
+    {
+      "id": "investigate",
+      "name": "Investigate root domains",
+      "oneLine": "Which root domains resolve and serve content.",
+      "upstream": null,
+      "verb": "Probe",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "internal",
+      "docPath": "workflows/company/consolidate-root-domains"
+    },
+    {
+      "id": "ip-port",
+      "name": "IP/Port scan",
+      "oneLine": "Live hosts and open web ports in the network ranges.",
+      "upstream": null,
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "internal",
+      "docPath": "tools/ip-and-port-scan"
+    },
+    {
+      "id": "jwt-tool",
+      "name": "jwt_tool",
+      "oneLine": "JWT attacks: alg none, key confusion and secret cracking.",
+      "upstream": "https://github.com/ticarpi/jwt_tool",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/jwt-tool"
+    },
+    {
+      "id": "katana",
+      "name": "Katana",
+      "oneLine": "URLs, endpoints and linked assets crawled from the target's sites.",
+      "upstream": "https://github.com/projectdiscovery/katana",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/katana"
+    },
+    {
+      "id": "lfihunt",
+      "name": "LFIHunt",
+      "oneLine": "Five file inclusion checks over a URL list.",
+      "upstream": "https://github.com/Chocapikk/LFIHunt",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/lfihunt"
+    },
+    {
+      "id": "lfimap",
+      "name": "LFImap",
+      "oneLine": "File inclusion discovery and exploitation.",
+      "upstream": "https://github.com/hansmach1ne/LFImap",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/lfimap"
+    },
+    {
+      "id": "linkfinder",
+      "name": "LinkFinder",
+      "oneLine": "Endpoints read from crawled JavaScript files.",
+      "upstream": "https://github.com/GerbenJavado/LinkFinder",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/linkfinder"
+    },
+    {
+      "id": "mantra",
+      "name": "Mantra",
+      "oneLine": "API keys and credentials hardcoded in JavaScript and HTML.",
+      "upstream": "https://github.com/brosck/mantra",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/mantra"
+    },
+    {
+      "id": "manual-crawl",
+      "name": "Manual crawling",
+      "oneLine": "Browse the target yourself while the extension records requests.",
+      "upstream": null,
+      "verb": "Open",
+      "requires": [
+        {
+          "extension": true
+        }
+      ],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": null,
+      "docPath": "guides/record-a-manual-crawl"
+    },
+    {
+      "id": "metabigor",
+      "name": "Metabigor",
+      "oneLine": "ASN and IP range intelligence from open sources.",
+      "upstream": "https://github.com/j3ssie/metabigor",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/metabigor"
+    },
+    {
+      "id": "metadata",
+      "name": "Metadata reconnaissance",
+      "oneLine": "Screenshots, TLS, technology and crawl data for live web servers.",
+      "upstream": null,
+      "verb": "Capture",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/screenshots"
+    },
+    {
+      "id": "nomore403",
+      "name": "nomore403",
+      "oneLine": "401 and 403 bypasses through headers, verbs and paths.",
+      "upstream": "https://github.com/devploit/nomore403",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/nomore403"
+    },
+    {
+      "id": "nuclei",
+      "name": "Nuclei",
+      "oneLine": "Template-based vulnerability scanning on live web servers.",
+      "upstream": "https://github.com/projectdiscovery/nuclei",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/nuclei"
+    },
+    {
+      "id": "nuclei-dast",
+      "name": "Nuclei DAST",
+      "oneLine": "SSRF, open redirect, RFI and XXE with fuzzing templates.",
+      "upstream": "https://github.com/projectdiscovery/fuzzing-templates",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/nuclei-dast"
+    },
+    {
+      "id": "nuclei-screenshot",
+      "name": "Screenshots",
+      "oneLine": "Screenshots of every live web server.",
+      "upstream": null,
+      "verb": "Capture",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/screenshots"
+    },
+    {
+      "id": "passive-osint",
+      "name": "Passive OSINT",
+      "oneLine": "Subdomains from search engines and public datasets.",
+      "upstream": "https://sidxparab.gitbook.io/subdomain-enumeration-guide/passive-enumeration/passive-sources",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "api",
+      "docPath": "tools/passive-osint"
+    },
+    {
+      "id": "pphack",
+      "name": "pphack",
+      "oneLine": "Client-side prototype pollution.",
+      "upstream": "https://github.com/edoardottt/pphack",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/pphack"
+    },
+    {
+      "id": "recollapse",
+      "name": "REcollapse",
+      "oneLine": "SSRF from webhook URL payloads on every parameter.",
+      "upstream": "https://github.com/0xacb/recollapse",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/recollapse"
+    },
+    {
+      "id": "reflection-probe",
+      "name": "Reflection probe",
+      "oneLine": "Which attack vectors reflect a harmless marker.",
+      "upstream": null,
+      "verb": "Probe",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "internal",
+      "docPath": "tools/reflection-probe"
+    },
+    {
+      "id": "reverse-whois",
+      "name": "Reverse Whois",
+      "oneLine": "Domains registered by the same owner, looked up by hand.",
+      "upstream": "https://www.whoxy.com/reverse-whois/",
+      "verb": "Open",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": null,
+      "docPath": "tools/reverse-whois"
+    },
+    {
+      "id": "securitytrails",
+      "name": "SecurityTrails",
+      "oneLine": "Historical domains and DNS for the company's names.",
+      "upstream": "https://securitytrails.com",
+      "verb": "Scan",
+      "requires": [
+        {
+          "apiKey": "securitytrails"
+        }
+      ],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "api",
+      "docPath": "tools/securitytrails"
+    },
+    {
+      "id": "shodan",
+      "name": "Shodan CLI / API",
+      "oneLine": "Domains from Shodan host and certificate data.",
+      "upstream": "https://shodan.io",
+      "verb": "Scan",
+      "requires": [
+        {
+          "paidPlan": "shodan"
+        }
+      ],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "api",
+      "docPath": "tools/shodan-cli-api"
+    },
+    {
+      "id": "shuffledns",
+      "name": "ShuffleDNS",
+      "oneLine": "Brute-force subdomains with a wordlist and fast resolvers.",
+      "upstream": "https://github.com/projectdiscovery/shuffledns",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/shuffledns"
+    },
+    {
+      "id": "smugglex",
+      "name": "smugglex",
+      "oneLine": "HTTP request smuggling: CL.TE, TE.CL and CL.0.",
+      "upstream": "https://github.com/hahwul/smugglex",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/smugglex"
+    },
+    {
+      "id": "snallygaster",
+      "name": "snallygaster",
+      "oneLine": "Leftover files such as .git, .env and backups.",
+      "upstream": "https://github.com/hannob/snallygaster",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/snallygaster"
+    },
+    {
+      "id": "sqlidetector",
+      "name": "SQLiDetector",
+      "oneLine": "Error-based SQL injection, flagged from database errors.",
+      "upstream": "https://github.com/eslam3kl/SQLiDetector",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/sqlidetector"
+    },
+    {
+      "id": "sqlmap",
+      "name": "sqlmap",
+      "oneLine": "SQL injection detection and database takeover.",
+      "upstream": "https://github.com/sqlmapproject/sqlmap",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/sqlmap"
+    },
+    {
+      "id": "ssrfmap",
+      "name": "SSRFmap",
+      "oneLine": "Port scans and file reads through a confirmed SSRF.",
+      "upstream": "https://github.com/swisskyrepo/SSRFmap",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/ssrfmap"
+    },
+    {
+      "id": "sstimap",
+      "name": "SSTImap",
+      "oneLine": "Server-side template injection across 30+ engines.",
+      "upstream": "https://github.com/vladko312/SSTImap",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/sstimap"
+    },
+    {
+      "id": "stride",
+      "name": "STRIDE threat model",
+      "oneLine": "Questions, mechanisms, objects and controls that produce threats.",
+      "upstream": null,
+      "verb": "Open",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": null,
+      "docPath": "workflows/url/threat-modeling"
+    },
+    {
+      "id": "subdomainizer",
+      "name": "Subdomainizer",
+      "oneLine": "Subdomains and secrets found in JavaScript files.",
+      "upstream": "https://github.com/nsonaniya2010/SubDomainizer",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/subdomainizer"
+    },
+    {
+      "id": "subfinder",
+      "name": "Subfinder",
+      "oneLine": "Passive subdomain enumeration from 40+ sources.",
+      "upstream": "https://github.com/projectdiscovery/subfinder",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/subfinder"
+    },
+    {
+      "id": "tinja",
+      "name": "TInjA",
+      "oneLine": "Template injection on the server and in the browser.",
+      "upstream": "https://github.com/Hackmanit/TInjA",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/tinja"
+    },
+    {
+      "id": "triage",
+      "name": "Triage",
+      "oneLine": "Ranks attack vectors so the attack tools start with the best ones.",
+      "upstream": null,
+      "verb": "Triage",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "internal",
+      "docPath": "workflows/url/attack-vectors"
+    },
+    {
+      "id": "trufflehog",
+      "name": "TruffleHog",
+      "oneLine": "Leaked credentials, verified as live.",
+      "upstream": "https://github.com/trufflesecurity/trufflehog",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/trufflehog"
+    },
+    {
+      "id": "upload-bypass",
+      "name": "Upload_Bypass",
+      "oneLine": "File upload restriction bypasses from a saved request.",
+      "upstream": "https://github.com/sAjibuu/upload_bypass",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/upload-bypass"
+    },
+    {
+      "id": "waf-probe",
+      "name": "Routing and WAF probe",
+      "oneLine": "Measures blocking and safe request rates before any tool runs.",
+      "upstream": null,
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/routing-and-waf-probe"
+    },
+    {
+      "id": "waybackurls",
+      "name": "waybackurls",
+      "oneLine": "Every URL the Wayback Machine knows for the scoped hosts.",
+      "upstream": "https://github.com/tomnomnom/waybackurls",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/waybackurls"
+    },
+    {
+      "id": "wcvs",
+      "name": "WCVS",
+      "oneLine": "Web cache poisoning through unkeyed headers and parameters.",
+      "upstream": "https://github.com/Hackmanit/Web-Cache-Vulnerability-Scanner",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/wcvs"
+    },
+    {
+      "id": "x8",
+      "name": "x8",
+      "oneLine": "Hidden parameter discovery with multiple passes.",
+      "upstream": "https://github.com/Sh1Yo/x8",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/x8"
+    },
+    {
+      "id": "xssfuzz",
+      "name": "xssFuzz",
+      "oneLine": "Context-aware XSS payload fuzzing.",
+      "upstream": "https://github.com/Asperis-Security/xssFuzz",
+      "verb": "Scan",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "cli",
+      "docPath": "tools/xssfuzz"
+    }
+  ],
+  "attack_tools": [
+    {
+      "key": "dalfox",
+      "name": "Dalfox",
+      "section": "xss",
+      "sectionTitle": "Cross-Site Scripting (XSS)",
+      "oneLine": "Parameter analysis and XSS scanning.",
+      "upstream": "https://github.com/hahwul/dalfox",
+      "docPath": "tools/dalfox"
+    },
+    {
+      "key": "domdig",
+      "name": "domdig",
+      "section": "xss",
+      "sectionTitle": "Cross-Site Scripting (XSS)",
+      "oneLine": "DOM XSS in a headless Chromium.",
+      "upstream": "https://github.com/fcavallarin/domdig",
+      "docPath": "tools/domdig"
+    },
+    {
+      "key": "xssfuzz",
+      "name": "xssFuzz",
+      "section": "xss",
+      "sectionTitle": "Cross-Site Scripting (XSS)",
+      "oneLine": "Context-aware XSS payload fuzzing.",
+      "upstream": "https://github.com/Asperis-Security/xssFuzz",
+      "docPath": "tools/xssfuzz"
+    },
+    {
+      "key": "sqlmap",
+      "name": "sqlmap",
+      "section": "sqli",
+      "sectionTitle": "SQL & NoSQL Injection",
+      "oneLine": "SQL injection detection and database takeover.",
+      "upstream": "https://github.com/sqlmapproject/sqlmap",
+      "docPath": "tools/sqlmap"
+    },
+    {
+      "key": "ghauri",
+      "name": "Ghauri",
+      "section": "sqli",
+      "sectionTitle": "SQL & NoSQL Injection",
+      "oneLine": "SQL injection detection with fewer requests.",
+      "upstream": "https://github.com/r0oth3x49/ghauri",
+      "docPath": "tools/ghauri"
+    },
+    {
+      "key": "sqlidetector",
+      "name": "SQLiDetector",
+      "section": "sqli",
+      "sectionTitle": "SQL & NoSQL Injection",
+      "oneLine": "Error-based SQL injection, flagged from database errors.",
+      "upstream": "https://github.com/eslam3kl/SQLiDetector",
+      "docPath": "tools/sqlidetector"
+    },
+    {
+      "key": "commix",
+      "name": "Commix",
+      "section": "cmdi",
+      "sectionTitle": "Command Injection & Server-Side Template Injection",
+      "oneLine": "OS command injection detection and exploitation.",
+      "upstream": "https://github.com/commixproject/commix",
+      "docPath": "tools/commix"
+    },
+    {
+      "key": "sstimap",
+      "name": "SSTImap",
+      "section": "cmdi",
+      "sectionTitle": "Command Injection & Server-Side Template Injection",
+      "oneLine": "Server-side template injection across 30+ engines.",
+      "upstream": "https://github.com/vladko312/SSTImap",
+      "docPath": "tools/sstimap"
+    },
+    {
+      "key": "tinja",
+      "name": "TInjA",
+      "section": "cmdi",
+      "sectionTitle": "Command Injection & Server-Side Template Injection",
+      "oneLine": "Template injection on the server and in the browser.",
+      "upstream": "https://github.com/Hackmanit/TInjA",
+      "docPath": "tools/tinja"
+    },
+    {
+      "key": "lfimap",
+      "name": "LFImap",
+      "section": "lfi",
+      "sectionTitle": "Local File Inclusion (LFI)",
+      "oneLine": "File inclusion discovery and exploitation.",
+      "upstream": "https://github.com/hansmach1ne/LFImap",
+      "docPath": "tools/lfimap"
+    },
+    {
+      "key": "lfihunt",
+      "name": "LFIHunt",
+      "section": "lfi",
+      "sectionTitle": "Local File Inclusion (LFI)",
+      "oneLine": "Five file inclusion checks over a URL list.",
+      "upstream": "https://github.com/Chocapikk/LFIHunt",
+      "docPath": "tools/lfihunt"
+    },
+    {
+      "key": "recollapse",
+      "name": "REcollapse",
+      "section": "redirect-ssrf",
+      "sectionTitle": "Server-Side Request Forgery",
+      "oneLine": "SSRF from webhook URL payloads on every parameter.",
+      "upstream": "https://github.com/0xacb/recollapse",
+      "docPath": "tools/recollapse"
+    },
+    {
+      "key": "nuclei-dast",
+      "name": "Nuclei DAST",
+      "section": "redirect-ssrf",
+      "sectionTitle": "Server-Side Request Forgery",
+      "oneLine": "SSRF, open redirect, RFI and XXE with fuzzing templates.",
+      "upstream": "https://github.com/projectdiscovery/fuzzing-templates",
+      "docPath": "tools/nuclei-dast"
+    },
+    {
+      "key": "ssrfmap",
+      "name": "SSRFmap",
+      "section": "redirect-ssrf",
+      "sectionTitle": "Server-Side Request Forgery",
+      "oneLine": "Port scans and file reads through a confirmed SSRF.",
+      "upstream": "https://github.com/swisskyrepo/SSRFmap",
+      "docPath": "tools/ssrfmap"
+    },
+    {
+      "key": "wcvs",
+      "name": "WCVS",
+      "section": "cache",
+      "sectionTitle": "Web Cache Poisoning & Deception",
+      "oneLine": "Web cache poisoning through unkeyed headers and parameters.",
+      "upstream": "https://github.com/Hackmanit/Web-Cache-Vulnerability-Scanner",
+      "docPath": "tools/wcvs"
+    },
+    {
+      "key": "cacheboom",
+      "name": "CacheBoom",
+      "section": "cache",
+      "sectionTitle": "Web Cache Poisoning & Deception",
+      "oneLine": "Web cache deception and cache poisoning.",
+      "upstream": "https://github.com/omranisecurity/CacheBoom",
+      "docPath": "tools/cacheboom"
+    },
+    {
+      "key": "smugglex",
+      "name": "smugglex",
+      "section": "smuggling",
+      "sectionTitle": "Request Smuggling & Desync",
+      "oneLine": "HTTP request smuggling: CL.TE, TE.CL and CL.0.",
+      "upstream": "https://github.com/hahwul/smugglex",
+      "docPath": "tools/smugglex"
+    },
+    {
+      "key": "http2smugl",
+      "name": "http2smugl",
+      "section": "smuggling",
+      "sectionTitle": "Request Smuggling & Desync",
+      "oneLine": "HTTP/2 to HTTP/1.1 downgrade smuggling.",
+      "upstream": "https://github.com/neex/http2smugl",
+      "docPath": "tools/http2smugl"
+    },
+    {
+      "key": "nomore403",
+      "name": "nomore403",
+      "section": "access-bypass",
+      "sectionTitle": "403 & Access Control Bypass",
+      "oneLine": "401 and 403 bypasses through headers, verbs and paths.",
+      "upstream": "https://github.com/devploit/nomore403",
+      "docPath": "tools/nomore403"
+    },
+    {
+      "key": "forbidden",
+      "name": "Forbidden",
+      "section": "access-bypass",
+      "sectionTitle": "403 & Access Control Bypass",
+      "oneLine": "4xx bypasses through protocols, methods and malformed requests.",
+      "upstream": "https://github.com/ivan-sincek/forbidden",
+      "docPath": "tools/forbidden"
+    },
+    {
+      "key": "graphql-cop",
+      "name": "graphql-cop",
+      "section": "graphql",
+      "sectionTitle": "GraphQL",
+      "oneLine": "GraphQL misconfigurations such as introspection and batching.",
+      "upstream": "https://github.com/dolevf/graphql-cop",
+      "docPath": "tools/graphql-cop"
+    },
+    {
+      "key": "clairvoyance",
+      "name": "clairvoyance",
+      "section": "graphql",
+      "sectionTitle": "GraphQL",
+      "oneLine": "GraphQL schema, even when introspection is off.",
+      "upstream": "https://github.com/nikitastupin/clairvoyance",
+      "docPath": "tools/clairvoyance"
+    },
+    {
+      "key": "graphw00f",
+      "name": "graphw00f",
+      "section": "graphql",
+      "sectionTitle": "GraphQL",
+      "oneLine": "Which GraphQL engine runs behind an endpoint.",
+      "upstream": "https://github.com/dolevf/graphw00f",
+      "docPath": "tools/graphw00f"
+    },
+    {
+      "key": "snallygaster",
+      "name": "snallygaster",
+      "section": "sensitive-leak",
+      "sectionTitle": "Sensitive Data Leaks & Exposed Secrets",
+      "oneLine": "Leftover files such as .git, .env and backups.",
+      "upstream": "https://github.com/hannob/snallygaster",
+      "docPath": "tools/snallygaster"
+    },
+    {
+      "key": "mantra",
+      "name": "Mantra",
+      "section": "sensitive-leak",
+      "sectionTitle": "Sensitive Data Leaks & Exposed Secrets",
+      "oneLine": "API keys and credentials hardcoded in JavaScript and HTML.",
+      "upstream": "https://github.com/brosck/mantra",
+      "docPath": "tools/mantra"
+    },
+    {
+      "key": "trufflehog",
+      "name": "TruffleHog",
+      "section": "sensitive-leak",
+      "sectionTitle": "Sensitive Data Leaks & Exposed Secrets",
+      "oneLine": "Leaked credentials, verified as live.",
+      "upstream": "https://github.com/trufflesecurity/trufflehog",
+      "docPath": "tools/trufflehog"
+    },
+    {
+      "key": "git-dumper",
+      "name": "git-dumper",
+      "section": "exposed-git",
+      "sectionTitle": "Exposed Git Directories",
+      "oneLine": "A git repository rebuilt from an exposed .git.",
+      "upstream": "https://github.com/arthaud/git-dumper",
+      "docPath": "tools/git-dumper"
+    },
+    {
+      "key": "gittools",
+      "name": "GitTools",
+      "section": "exposed-git",
+      "sectionTitle": "Exposed Git Directories",
+      "oneLine": "Every commit of an exposed .git, rebuilt for searching.",
+      "upstream": "https://github.com/internetwache/GitTools",
+      "docPath": "tools/gittools"
+    },
+    {
+      "key": "upload-bypass",
+      "name": "Upload_Bypass",
+      "section": "misc",
+      "sectionTitle": "Miscellaneous",
+      "oneLine": "File upload restriction bypasses from a saved request.",
+      "upstream": "https://github.com/sAjibuu/upload_bypass",
+      "docPath": "tools/upload-bypass"
+    },
+    {
+      "key": "jwt-tool",
+      "name": "jwt_tool",
+      "section": "misc",
+      "sectionTitle": "Miscellaneous",
+      "oneLine": "JWT attacks: alg none, key confusion and secret cracking.",
+      "upstream": "https://github.com/ticarpi/jwt_tool",
+      "docPath": "tools/jwt-tool"
+    },
+    {
+      "key": "pphack",
+      "name": "pphack",
+      "section": "misc",
+      "sectionTitle": "Miscellaneous",
+      "oneLine": "Client-side prototype pollution.",
+      "upstream": "https://github.com/edoardottt/pphack",
+      "docPath": "tools/pphack"
+    }
+  ],
+  "placements": [
+    {
+      "id": "company/network-ranges/amass-intel",
+      "tool": "amass-intel",
+      "workflow": "company",
+      "section": "network-ranges",
+      "kind": "scan",
+      "consumes": "scope-target",
+      "produces": {
+        "kind": "network-ranges",
+        "noun": "network ranges"
+      },
+      "autoScan": null,
+      "docPath": "tools/amass-intel"
+    },
+    {
+      "id": "company/network-ranges/metabigor-company",
+      "tool": "metabigor-company",
+      "workflow": "company",
+      "section": "network-ranges",
+      "kind": "scan",
+      "consumes": "scope-target",
+      "produces": {
+        "kind": "network-ranges",
+        "noun": "network ranges"
+      },
+      "autoScan": null,
+      "docPath": "tools/metabigor"
+    },
+    {
+      "id": "company/live-web-servers/pipeline",
+      "tool": null,
+      "workflow": "company",
+      "section": "live-web-servers",
+      "kind": "pipeline",
+      "consumes": "network-ranges",
+      "produces": {
+        "kind": "live-web-servers",
+        "noun": "live web servers"
+      },
+      "autoScan": null,
+      "docPath": null
+    },
+    {
+      "id": "company/live-web-servers/ip-port",
+      "tool": "ip-port",
+      "workflow": "company",
+      "section": "live-web-servers",
+      "kind": "scan",
+      "consumes": "network-ranges",
+      "produces": {
+        "kind": "live-web-servers",
+        "noun": "live web servers"
+      },
+      "autoScan": null,
+      "docPath": "tools/ip-and-port-scan"
+    },
+    {
+      "id": "company/live-web-servers/company-metadata",
+      "tool": "company-metadata",
+      "workflow": "company",
+      "section": "live-web-servers",
+      "kind": "scan",
+      "consumes": "live-web-servers",
+      "produces": {
+        "kind": "metadata",
+        "noun": "servers profiled"
+      },
+      "autoScan": null,
+      "docPath": "tools/screenshots"
+    },
+    {
+      "id": "company/root-domains-no-key/google-dorking",
+      "tool": "google-dorking",
+      "workflow": "company",
+      "section": "root-domains-no-key",
+      "kind": "manual",
+      "consumes": "scope-target",
+      "produces": {
+        "kind": "domains",
+        "noun": "domains"
+      },
+      "autoScan": null,
+      "docPath": "tools/google-dorking"
+    },
+    {
+      "id": "company/root-domains-no-key/ctl-company",
+      "tool": "ctl-company",
+      "workflow": "company",
+      "section": "root-domains-no-key",
+      "kind": "scan",
+      "consumes": "scope-target",
+      "produces": {
+        "kind": "domains",
+        "noun": "domains"
+      },
+      "autoScan": null,
+      "docPath": "tools/ctl"
+    },
+    {
+      "id": "company/root-domains-no-key/reverse-whois",
+      "tool": "reverse-whois",
+      "workflow": "company",
+      "section": "root-domains-no-key",
+      "kind": "manual",
+      "consumes": "scope-target",
+      "produces": {
+        "kind": "domains",
+        "noun": "domains"
+      },
+      "autoScan": null,
+      "docPath": "tools/reverse-whois"
+    },
+    {
+      "id": "company/root-domains-api-key/securitytrails-company",
+      "tool": "securitytrails-company",
+      "workflow": "company",
+      "section": "root-domains-api-key",
+      "kind": "scan",
+      "consumes": "scope-target",
+      "produces": {
+        "kind": "domains",
+        "noun": "domains"
+      },
+      "autoScan": null,
+      "docPath": "tools/securitytrails"
+    },
+    {
+      "id": "company/root-domains-api-key/github-recon",
+      "tool": "github-recon",
+      "workflow": "company",
+      "section": "root-domains-api-key",
+      "kind": "scan",
+      "consumes": "scope-target",
+      "produces": {
+        "kind": "domains",
+        "noun": "domains"
+      },
+      "autoScan": null,
+      "docPath": "tools/github-recon-tools"
+    },
+    {
+      "id": "company/root-domains-api-key/shodan-company",
+      "tool": "shodan-company",
+      "workflow": "company",
+      "section": "root-domains-api-key",
+      "kind": "scan",
+      "consumes": "scope-target",
+      "produces": {
+        "kind": "domains",
+        "noun": "domains"
+      },
+      "autoScan": null,
+      "docPath": "tools/shodan-cli-api"
+    },
+    {
+      "id": "company/root-domains-api-key/censys-company",
+      "tool": "censys-company",
+      "workflow": "company",
+      "section": "root-domains-api-key",
+      "kind": "scan",
+      "consumes": "scope-target",
+      "produces": {
+        "kind": "domains",
+        "noun": "domains"
+      },
+      "autoScan": null,
+      "docPath": "tools/censys"
+    },
+    {
+      "id": "company/consolidate-root-domains/pipeline",
+      "tool": null,
+      "workflow": "company",
+      "section": "consolidate-root-domains",
+      "kind": "pipeline",
+      "consumes": "domains",
+      "produces": {
+        "kind": "root-domains",
+        "noun": "root domains"
+      },
+      "autoScan": null,
+      "docPath": null
+    },
+    {
+      "id": "company/consolidate-root-domains/investigate",
+      "tool": "investigate",
+      "workflow": "company",
+      "section": "consolidate-root-domains",
+      "kind": "scan",
+      "consumes": "root-domains",
+      "produces": {
+        "kind": "root-domains",
+        "noun": "root domains"
+      },
+      "autoScan": null,
+      "docPath": "workflows/company/consolidate-root-domains"
+    },
+    {
+      "id": "company/cloud-assets-dns/amass-enum-company",
+      "tool": "amass-enum-company",
+      "workflow": "company",
+      "section": "cloud-assets-dns",
+      "kind": "scan",
+      "consumes": "root-domains",
+      "produces": {
+        "kind": "cloud-assets",
+        "noun": "cloud assets"
+      },
+      "autoScan": null,
+      "docPath": "tools/amass-enum"
+    },
+    {
+      "id": "company/cloud-assets-dns/dnsx-company",
+      "tool": "dnsx-company",
+      "workflow": "company",
+      "section": "cloud-assets-dns",
+      "kind": "scan",
+      "consumes": "root-domains",
+      "produces": {
+        "kind": "dns-records",
+        "noun": "DNS records"
+      },
+      "autoScan": null,
+      "docPath": "tools/dnsx"
+    },
+    {
+      "id": "company/cloud-assets-brute-force/cloud-enum",
+      "tool": "cloud-enum",
+      "workflow": "company",
+      "section": "cloud-assets-brute-force",
+      "kind": "scan",
+      "consumes": "root-domains",
+      "produces": {
+        "kind": "cloud-assets",
+        "noun": "cloud assets"
+      },
+      "autoScan": null,
+      "docPath": "tools/cloud-enum"
+    },
+    {
+      "id": "company/cloud-assets-brute-force/katana-company",
+      "tool": "katana-company",
+      "workflow": "company",
+      "section": "cloud-assets-brute-force",
+      "kind": "scan",
+      "consumes": "root-domains",
+      "produces": {
+        "kind": "cloud-assets",
+        "noun": "cloud assets"
+      },
+      "autoScan": null,
+      "docPath": "tools/katana"
+    },
+    {
+      "id": "company/attack-surface/pipeline",
+      "tool": null,
+      "workflow": "company",
+      "section": "attack-surface",
+      "kind": "pipeline",
+      "consumes": "cloud-assets",
+      "produces": {
+        "kind": "assets",
+        "noun": "assets"
+      },
+      "autoScan": null,
+      "docPath": null
+    },
+    {
+      "id": "company/nuclei/nuclei",
+      "tool": "nuclei",
+      "workflow": "company",
+      "section": "nuclei",
+      "kind": "scan",
+      "consumes": "live-web-servers",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/nuclei"
+    },
+    {
+      "id": "wildcard/overview/auto-scan",
+      "tool": "auto-scan",
+      "workflow": "wildcard",
+      "section": "overview",
+      "kind": "pipeline",
+      "consumes": "scope-target",
+      "produces": {
+        "kind": "subdomains",
+        "noun": "subdomains"
+      },
+      "autoScan": null,
+      "docPath": "tools/auto-scan"
+    },
+    {
+      "id": "wildcard/active-enumeration/amass",
+      "tool": "amass",
+      "workflow": "wildcard",
+      "section": "active-enumeration",
+      "kind": "scan",
+      "consumes": "scope-target",
+      "produces": {
+        "kind": "subdomains",
+        "noun": "subdomains"
+      },
+      "autoScan": {
+        "step": "amass",
+        "configKey": "amass"
+      },
+      "docPath": "tools/amass-enum"
+    },
+    {
+      "id": "wildcard/subdomain-scraping/sublist3r",
+      "tool": "sublist3r",
+      "workflow": "wildcard",
+      "section": "subdomain-scraping",
+      "kind": "scan",
+      "consumes": "scope-target",
+      "produces": {
+        "kind": "subdomains",
+        "noun": "subdomains"
+      },
+      "autoScan": {
+        "step": "sublist3r",
+        "configKey": "sublist3r"
+      },
+      "docPath": "tools/passive-osint"
+    },
+    {
+      "id": "wildcard/subdomain-scraping/assetfinder",
+      "tool": "assetfinder",
+      "workflow": "wildcard",
+      "section": "subdomain-scraping",
+      "kind": "scan",
+      "consumes": "scope-target",
+      "produces": {
+        "kind": "subdomains",
+        "noun": "subdomains"
+      },
+      "autoScan": {
+        "step": "assetfinder",
+        "configKey": "assetfinder"
+      },
+      "docPath": "tools/assetfinder"
+    },
+    {
+      "id": "wildcard/subdomain-scraping/gau",
+      "tool": "gau",
+      "workflow": "wildcard",
+      "section": "subdomain-scraping",
+      "kind": "scan",
+      "consumes": "scope-target",
+      "produces": {
+        "kind": "subdomains",
+        "noun": "subdomains"
+      },
+      "autoScan": {
+        "step": "gau",
+        "configKey": "gau"
+      },
+      "docPath": "tools/gau"
+    },
+    {
+      "id": "wildcard/subdomain-scraping/ctl",
+      "tool": "ctl",
+      "workflow": "wildcard",
+      "section": "subdomain-scraping",
+      "kind": "scan",
+      "consumes": "scope-target",
+      "produces": {
+        "kind": "subdomains",
+        "noun": "subdomains"
+      },
+      "autoScan": {
+        "step": "ctl",
+        "configKey": "ctl"
+      },
+      "docPath": "tools/ctl"
+    },
+    {
+      "id": "wildcard/subdomain-scraping/subfinder",
+      "tool": "subfinder",
+      "workflow": "wildcard",
+      "section": "subdomain-scraping",
+      "kind": "scan",
+      "consumes": "scope-target",
+      "produces": {
+        "kind": "subdomains",
+        "noun": "subdomains"
+      },
+      "autoScan": {
+        "step": "subfinder",
+        "configKey": "subfinder"
+      },
+      "docPath": "tools/subfinder"
+    },
+    {
+      "id": "wildcard/consolidate-round-1/pipeline",
+      "tool": null,
+      "workflow": "wildcard",
+      "section": "consolidate-round-1",
+      "kind": "pipeline",
+      "consumes": "subdomains",
+      "produces": {
+        "kind": "live-web-servers",
+        "noun": "live web servers"
+      },
+      "autoScan": {
+        "step": "consolidate",
+        "configKey": "consolidate_httpx_round1"
+      },
+      "docPath": null
+    },
+    {
+      "id": "wildcard/consolidate-round-1/consolidate",
+      "tool": "consolidate",
+      "workflow": "wildcard",
+      "section": "consolidate-round-1",
+      "kind": "scan",
+      "consumes": "subdomains",
+      "produces": {
+        "kind": "subdomains",
+        "noun": "unique subdomains"
+      },
+      "autoScan": {
+        "step": "consolidate",
+        "configKey": "consolidate_httpx_round1"
+      },
+      "docPath": "tools/consolidate"
+    },
+    {
+      "id": "wildcard/consolidate-round-1/httpx",
+      "tool": "httpx",
+      "workflow": "wildcard",
+      "section": "consolidate-round-1",
+      "kind": "scan",
+      "consumes": "subdomains",
+      "produces": {
+        "kind": "live-web-servers",
+        "noun": "live web servers"
+      },
+      "autoScan": {
+        "step": "httpx",
+        "configKey": "consolidate_httpx_round1"
+      },
+      "docPath": "tools/httpx"
+    },
+    {
+      "id": "wildcard/brute-force/shuffledns",
+      "tool": "shuffledns",
+      "workflow": "wildcard",
+      "section": "brute-force",
+      "kind": "scan",
+      "consumes": "subdomains",
+      "produces": {
+        "kind": "subdomains",
+        "noun": "subdomains"
+      },
+      "autoScan": {
+        "step": "shuffledns",
+        "configKey": "shuffledns"
+      },
+      "docPath": "tools/shuffledns"
+    },
+    {
+      "id": "wildcard/brute-force/cewl",
+      "tool": "cewl",
+      "workflow": "wildcard",
+      "section": "brute-force",
+      "kind": "scan",
+      "consumes": "live-web-servers",
+      "produces": {
+        "kind": "subdomains",
+        "noun": "subdomains"
+      },
+      "autoScan": {
+        "step": "shuffledns_cewl",
+        "configKey": "cewl"
+      },
+      "docPath": "tools/cewl"
+    },
+    {
+      "id": "wildcard/consolidate-round-2/pipeline",
+      "tool": null,
+      "workflow": "wildcard",
+      "section": "consolidate-round-2",
+      "kind": "pipeline",
+      "consumes": "subdomains",
+      "produces": {
+        "kind": "live-web-servers",
+        "noun": "live web servers"
+      },
+      "autoScan": {
+        "step": "consolidate_round2",
+        "configKey": "consolidate_httpx_round2"
+      },
+      "docPath": null
+    },
+    {
+      "id": "wildcard/consolidate-round-2/consolidate",
+      "tool": "consolidate",
+      "workflow": "wildcard",
+      "section": "consolidate-round-2",
+      "kind": "scan",
+      "consumes": "subdomains",
+      "produces": {
+        "kind": "subdomains",
+        "noun": "unique subdomains"
+      },
+      "autoScan": {
+        "step": "consolidate_round2",
+        "configKey": "consolidate_httpx_round2"
+      },
+      "docPath": "tools/consolidate"
+    },
+    {
+      "id": "wildcard/consolidate-round-2/httpx",
+      "tool": "httpx",
+      "workflow": "wildcard",
+      "section": "consolidate-round-2",
+      "kind": "scan",
+      "consumes": "subdomains",
+      "produces": {
+        "kind": "live-web-servers",
+        "noun": "live web servers"
+      },
+      "autoScan": {
+        "step": "httpx_round2",
+        "configKey": "consolidate_httpx_round2"
+      },
+      "docPath": "tools/httpx"
+    },
+    {
+      "id": "wildcard/javascript-discovery/gospider",
+      "tool": "gospider",
+      "workflow": "wildcard",
+      "section": "javascript-discovery",
+      "kind": "scan",
+      "consumes": "live-web-servers",
+      "produces": {
+        "kind": "subdomains",
+        "noun": "subdomains"
+      },
+      "autoScan": {
+        "step": "gospider",
+        "configKey": "gospider"
+      },
+      "docPath": "tools/gospider"
+    },
+    {
+      "id": "wildcard/javascript-discovery/subdomainizer",
+      "tool": "subdomainizer",
+      "workflow": "wildcard",
+      "section": "javascript-discovery",
+      "kind": "scan",
+      "consumes": "live-web-servers",
+      "produces": {
+        "kind": "subdomains",
+        "noun": "subdomains"
+      },
+      "autoScan": {
+        "step": "subdomainizer",
+        "configKey": "subdomainizer"
+      },
+      "docPath": "tools/subdomainizer"
+    },
+    {
+      "id": "wildcard/consolidate-round-3/pipeline",
+      "tool": null,
+      "workflow": "wildcard",
+      "section": "consolidate-round-3",
+      "kind": "pipeline",
+      "consumes": "subdomains",
+      "produces": {
+        "kind": "live-web-servers",
+        "noun": "live web servers"
+      },
+      "autoScan": {
+        "step": "consolidate_round3",
+        "configKey": "consolidate_httpx_round3"
+      },
+      "docPath": null
+    },
+    {
+      "id": "wildcard/consolidate-round-3/consolidate",
+      "tool": "consolidate",
+      "workflow": "wildcard",
+      "section": "consolidate-round-3",
+      "kind": "scan",
+      "consumes": "subdomains",
+      "produces": {
+        "kind": "subdomains",
+        "noun": "unique subdomains"
+      },
+      "autoScan": {
+        "step": "consolidate_round3",
+        "configKey": "consolidate_httpx_round3"
+      },
+      "docPath": "tools/consolidate"
+    },
+    {
+      "id": "wildcard/consolidate-round-3/httpx",
+      "tool": "httpx",
+      "workflow": "wildcard",
+      "section": "consolidate-round-3",
+      "kind": "scan",
+      "consumes": "subdomains",
+      "produces": {
+        "kind": "live-web-servers",
+        "noun": "live web servers"
+      },
+      "autoScan": {
+        "step": "httpx_round3",
+        "configKey": "consolidate_httpx_round3"
+      },
+      "docPath": "tools/httpx"
+    },
+    {
+      "id": "wildcard/decision-point/metadata",
+      "tool": "metadata",
+      "workflow": "wildcard",
+      "section": "decision-point",
+      "kind": "scan",
+      "consumes": "live-web-servers",
+      "produces": {
+        "kind": "servers-profiled",
+        "noun": "servers profiled"
+      },
+      "autoScan": {
+        "step": "metadata",
+        "configKey": "metadata"
+      },
+      "docPath": "tools/screenshots"
+    },
+    {
+      "id": "wildcard/nuclei/nuclei",
+      "tool": "nuclei",
+      "workflow": "wildcard",
+      "section": "nuclei",
+      "kind": "scan",
+      "consumes": "live-web-servers",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": {
+        "step": "nuclei",
+        "configKey": "nuclei"
+      },
+      "docPath": "tools/nuclei"
+    },
+    {
+      "id": "url/starting-point/manual-crawl",
+      "tool": "manual-crawl",
+      "workflow": "url",
+      "section": "starting-point",
+      "kind": "manual",
+      "consumes": "scope-target",
+      "produces": {
+        "kind": "endpoints",
+        "noun": "direct endpoints"
+      },
+      "autoScan": null,
+      "docPath": "guides/record-a-manual-crawl"
+    },
+    {
+      "id": "url/starting-point/waf-probe",
+      "tool": "waf-probe",
+      "workflow": "url",
+      "section": "starting-point",
+      "kind": "scan",
+      "consumes": "scope-target",
+      "produces": {
+        "kind": "waf-targets",
+        "noun": "targets scanned"
+      },
+      "autoScan": null,
+      "docPath": "tools/routing-and-waf-probe"
+    },
+    {
+      "id": "url/request-flows/flow-detection",
+      "tool": "flow-detection",
+      "workflow": "url",
+      "section": "request-flows",
+      "kind": "workspace",
+      "consumes": "endpoints",
+      "produces": {
+        "kind": "flows",
+        "noun": "flows"
+      },
+      "autoScan": null,
+      "docPath": "workflows/url/request-flows"
+    },
+    {
+      "id": "url/authentication/authentication",
+      "tool": "authentication",
+      "workflow": "url",
+      "section": "authentication",
+      "kind": "manual",
+      "consumes": "endpoints",
+      "produces": {
+        "kind": "auth-flows",
+        "noun": "auth flows"
+      },
+      "autoScan": null,
+      "docPath": "workflows/url/authentication"
+    },
+    {
+      "id": "url/authorization/authorization",
+      "tool": "authorization",
+      "workflow": "url",
+      "section": "authorization",
+      "kind": "list",
+      "consumes": "endpoints",
+      "produces": {
+        "kind": "access-rules",
+        "noun": "access rules"
+      },
+      "autoScan": null,
+      "docPath": "workflows/url/authorization"
+    },
+    {
+      "id": "url/archive-js-mining/waybackurls",
+      "tool": "waybackurls",
+      "workflow": "url",
+      "section": "archive-js-mining",
+      "kind": "scan",
+      "consumes": "scope-target",
+      "produces": {
+        "kind": "endpoints",
+        "noun": "endpoints"
+      },
+      "autoScan": null,
+      "docPath": "tools/waybackurls"
+    },
+    {
+      "id": "url/archive-js-mining/linkfinder-url",
+      "tool": "linkfinder-url",
+      "workflow": "url",
+      "section": "archive-js-mining",
+      "kind": "scan",
+      "consumes": "scope-target",
+      "produces": {
+        "kind": "endpoints",
+        "noun": "endpoints"
+      },
+      "autoScan": null,
+      "docPath": "tools/linkfinder-url"
+    },
+    {
+      "id": "url/archive-js-mining/gau-url",
+      "tool": "gau-url",
+      "workflow": "url",
+      "section": "archive-js-mining",
+      "kind": "scan",
+      "consumes": "scope-target",
+      "produces": {
+        "kind": "endpoints",
+        "noun": "endpoints"
+      },
+      "autoScan": null,
+      "docPath": "tools/gau"
+    },
+    {
+      "id": "url/live-crawling/katana-url",
+      "tool": "katana-url",
+      "workflow": "url",
+      "section": "live-crawling",
+      "kind": "scan",
+      "consumes": "scope-target",
+      "produces": {
+        "kind": "endpoints",
+        "noun": "endpoints"
+      },
+      "autoScan": null,
+      "docPath": "tools/katana"
+    },
+    {
+      "id": "url/live-crawling/gospider-url",
+      "tool": "gospider-url",
+      "workflow": "url",
+      "section": "live-crawling",
+      "kind": "scan",
+      "consumes": "scope-target",
+      "produces": {
+        "kind": "endpoints",
+        "noun": "endpoints"
+      },
+      "autoScan": null,
+      "docPath": "tools/gospider"
+    },
+    {
+      "id": "url/endpoints/pipeline",
+      "tool": null,
+      "workflow": "url",
+      "section": "endpoints",
+      "kind": "pipeline",
+      "consumes": "endpoints",
+      "produces": {
+        "kind": "endpoints",
+        "noun": "endpoints"
+      },
+      "autoScan": null,
+      "docPath": null
+    },
+    {
+      "id": "url/endpoints/endpoint-scan",
+      "tool": "endpoint-scan",
+      "workflow": "url",
+      "section": "endpoints",
+      "kind": "scan",
+      "consumes": "endpoints",
+      "produces": {
+        "kind": "endpoints",
+        "noun": "endpoints investigated"
+      },
+      "autoScan": null,
+      "docPath": "tools/endpoint-investigation"
+    },
+    {
+      "id": "url/hidden-vectors-chunking/arjun",
+      "tool": "arjun",
+      "workflow": "url",
+      "section": "hidden-vectors-chunking",
+      "kind": "scan",
+      "consumes": "endpoints",
+      "produces": {
+        "kind": "parameters",
+        "noun": "parameters"
+      },
+      "autoScan": null,
+      "docPath": "tools/arjun"
+    },
+    {
+      "id": "url/hidden-vectors-chunking/x8",
+      "tool": "x8",
+      "workflow": "url",
+      "section": "hidden-vectors-chunking",
+      "kind": "scan",
+      "consumes": "endpoints",
+      "produces": {
+        "kind": "parameters",
+        "noun": "parameters"
+      },
+      "autoScan": null,
+      "docPath": "tools/x8"
+    },
+    {
+      "id": "url/hidden-vectors-brute-force/ffuf",
+      "tool": "ffuf",
+      "workflow": "url",
+      "section": "hidden-vectors-brute-force",
+      "kind": "scan",
+      "consumes": "endpoints",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/ffuf"
+    },
+    {
+      "id": "url/attack-vectors/pipeline",
+      "tool": null,
+      "workflow": "url",
+      "section": "attack-vectors",
+      "kind": "pipeline",
+      "consumes": "endpoints",
+      "produces": {
+        "kind": "attack-vectors",
+        "noun": "attack vectors"
+      },
+      "autoScan": null,
+      "docPath": null
+    },
+    {
+      "id": "url/attack-vectors/reflection-probe",
+      "tool": "reflection-probe",
+      "workflow": "url",
+      "section": "attack-vectors",
+      "kind": "scan",
+      "consumes": "attack-vectors",
+      "produces": {
+        "kind": "reflections",
+        "noun": "vectors probed"
+      },
+      "autoScan": null,
+      "docPath": "tools/reflection-probe"
+    },
+    {
+      "id": "url/attack-vectors/triage",
+      "tool": "triage",
+      "workflow": "url",
+      "section": "attack-vectors",
+      "kind": "scan",
+      "consumes": "attack-vectors",
+      "produces": {
+        "kind": "triage",
+        "noun": "questions measured"
+      },
+      "autoScan": null,
+      "docPath": "workflows/url/attack-vectors"
+    },
+    {
+      "id": "url/xss/dalfox",
+      "tool": "dalfox",
+      "workflow": "url",
+      "section": "xss",
+      "kind": "scan",
+      "consumes": "attack-vectors",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/dalfox"
+    },
+    {
+      "id": "url/xss/domdig",
+      "tool": "domdig",
+      "workflow": "url",
+      "section": "xss",
+      "kind": "scan",
+      "consumes": "attack-vectors",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/domdig"
+    },
+    {
+      "id": "url/xss/xssfuzz",
+      "tool": "xssfuzz",
+      "workflow": "url",
+      "section": "xss",
+      "kind": "scan",
+      "consumes": "attack-vectors",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/xssfuzz"
+    },
+    {
+      "id": "url/sqli/sqlmap",
+      "tool": "sqlmap",
+      "workflow": "url",
+      "section": "sqli",
+      "kind": "scan",
+      "consumes": "attack-vectors",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/sqlmap"
+    },
+    {
+      "id": "url/sqli/ghauri",
+      "tool": "ghauri",
+      "workflow": "url",
+      "section": "sqli",
+      "kind": "scan",
+      "consumes": "attack-vectors",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/ghauri"
+    },
+    {
+      "id": "url/sqli/sqlidetector",
+      "tool": "sqlidetector",
+      "workflow": "url",
+      "section": "sqli",
+      "kind": "scan",
+      "consumes": "attack-vectors",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/sqlidetector"
+    },
+    {
+      "id": "url/cmdi/commix",
+      "tool": "commix",
+      "workflow": "url",
+      "section": "cmdi",
+      "kind": "scan",
+      "consumes": "attack-vectors",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/commix"
+    },
+    {
+      "id": "url/cmdi/sstimap",
+      "tool": "sstimap",
+      "workflow": "url",
+      "section": "cmdi",
+      "kind": "scan",
+      "consumes": "attack-vectors",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/sstimap"
+    },
+    {
+      "id": "url/cmdi/tinja",
+      "tool": "tinja",
+      "workflow": "url",
+      "section": "cmdi",
+      "kind": "scan",
+      "consumes": "attack-vectors",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/tinja"
+    },
+    {
+      "id": "url/lfi/lfimap",
+      "tool": "lfimap",
+      "workflow": "url",
+      "section": "lfi",
+      "kind": "scan",
+      "consumes": "attack-vectors",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/lfimap"
+    },
+    {
+      "id": "url/lfi/lfihunt",
+      "tool": "lfihunt",
+      "workflow": "url",
+      "section": "lfi",
+      "kind": "scan",
+      "consumes": "attack-vectors",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/lfihunt"
+    },
+    {
+      "id": "url/redirect-ssrf/recollapse",
+      "tool": "recollapse",
+      "workflow": "url",
+      "section": "redirect-ssrf",
+      "kind": "scan",
+      "consumes": "attack-vectors",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/recollapse"
+    },
+    {
+      "id": "url/redirect-ssrf/nuclei-dast",
+      "tool": "nuclei-dast",
+      "workflow": "url",
+      "section": "redirect-ssrf",
+      "kind": "scan",
+      "consumes": "attack-vectors",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/nuclei-dast"
+    },
+    {
+      "id": "url/redirect-ssrf/ssrfmap",
+      "tool": "ssrfmap",
+      "workflow": "url",
+      "section": "redirect-ssrf",
+      "kind": "scan",
+      "consumes": "attack-vectors",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/ssrfmap"
+    },
+    {
+      "id": "url/cache/wcvs",
+      "tool": "wcvs",
+      "workflow": "url",
+      "section": "cache",
+      "kind": "scan",
+      "consumes": "attack-vectors",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/wcvs"
+    },
+    {
+      "id": "url/cache/cacheboom",
+      "tool": "cacheboom",
+      "workflow": "url",
+      "section": "cache",
+      "kind": "scan",
+      "consumes": "attack-vectors",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/cacheboom"
+    },
+    {
+      "id": "url/smuggling/smugglex",
+      "tool": "smugglex",
+      "workflow": "url",
+      "section": "smuggling",
+      "kind": "scan",
+      "consumes": "attack-vectors",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/smugglex"
+    },
+    {
+      "id": "url/smuggling/http2smugl",
+      "tool": "http2smugl",
+      "workflow": "url",
+      "section": "smuggling",
+      "kind": "scan",
+      "consumes": "attack-vectors",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/http2smugl"
+    },
+    {
+      "id": "url/access-bypass/nomore403",
+      "tool": "nomore403",
+      "workflow": "url",
+      "section": "access-bypass",
+      "kind": "scan",
+      "consumes": "endpoints",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/nomore403"
+    },
+    {
+      "id": "url/access-bypass/forbidden",
+      "tool": "forbidden",
+      "workflow": "url",
+      "section": "access-bypass",
+      "kind": "scan",
+      "consumes": "endpoints",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/forbidden"
+    },
+    {
+      "id": "url/graphql/graphql-cop",
+      "tool": "graphql-cop",
+      "workflow": "url",
+      "section": "graphql",
+      "kind": "scan",
+      "consumes": "endpoints",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/graphql-cop"
+    },
+    {
+      "id": "url/graphql/clairvoyance",
+      "tool": "clairvoyance",
+      "workflow": "url",
+      "section": "graphql",
+      "kind": "scan",
+      "consumes": "endpoints",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/clairvoyance"
+    },
+    {
+      "id": "url/graphql/graphw00f",
+      "tool": "graphw00f",
+      "workflow": "url",
+      "section": "graphql",
+      "kind": "scan",
+      "consumes": "endpoints",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/graphw00f"
+    },
+    {
+      "id": "url/sensitive-leak/snallygaster",
+      "tool": "snallygaster",
+      "workflow": "url",
+      "section": "sensitive-leak",
+      "kind": "scan",
+      "consumes": "endpoints",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/snallygaster"
+    },
+    {
+      "id": "url/sensitive-leak/mantra",
+      "tool": "mantra",
+      "workflow": "url",
+      "section": "sensitive-leak",
+      "kind": "scan",
+      "consumes": "endpoints",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/mantra"
+    },
+    {
+      "id": "url/sensitive-leak/trufflehog",
+      "tool": "trufflehog",
+      "workflow": "url",
+      "section": "sensitive-leak",
+      "kind": "scan",
+      "consumes": "endpoints",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/trufflehog"
+    },
+    {
+      "id": "url/exposed-git/git-dumper",
+      "tool": "git-dumper",
+      "workflow": "url",
+      "section": "exposed-git",
+      "kind": "scan",
+      "consumes": "endpoints",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/git-dumper"
+    },
+    {
+      "id": "url/exposed-git/gittools",
+      "tool": "gittools",
+      "workflow": "url",
+      "section": "exposed-git",
+      "kind": "scan",
+      "consumes": "endpoints",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/gittools"
+    },
+    {
+      "id": "url/misc/upload-bypass",
+      "tool": "upload-bypass",
+      "workflow": "url",
+      "section": "misc",
+      "kind": "scan",
+      "consumes": "attack-vectors",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/upload-bypass"
+    },
+    {
+      "id": "url/misc/jwt-tool",
+      "tool": "jwt-tool",
+      "workflow": "url",
+      "section": "misc",
+      "kind": "scan",
+      "consumes": "attack-vectors",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/jwt-tool"
+    },
+    {
+      "id": "url/misc/pphack",
+      "tool": "pphack",
+      "workflow": "url",
+      "section": "misc",
+      "kind": "scan",
+      "consumes": "attack-vectors",
+      "produces": {
+        "kind": "findings",
+        "noun": "findings"
+      },
+      "autoScan": null,
+      "docPath": "tools/pphack"
+    },
+    {
+      "id": "url/threat-modeling/stride",
+      "tool": "stride",
+      "workflow": "url",
+      "section": "threat-modeling",
+      "kind": "workspace",
+      "consumes": "endpoints",
+      "produces": {
+        "kind": "threats",
+        "noun": "threats"
+      },
+      "autoScan": null,
+      "docPath": "workflows/url/threat-modeling"
+    }
+  ],
+  "workflows": [
+    {
+      "workflow": "company",
+      "sections": [
+        {
+          "id": "network-ranges",
+          "title": "ASN and network ranges",
+          "parent": null,
+          "needs": null,
+          "gives": "network_ranges",
+          "kind": "tools",
+          "summary": "Find the ASNs and network ranges the company owns, then consolidate them.",
+          "inputs": [],
+          "helpKey": "companyNetworkRanges"
+        },
+        {
+          "id": "live-web-servers",
+          "title": "Live web servers (on-prem)",
+          "parent": "network-ranges",
+          "needs": "network_ranges",
+          "gives": "onprem_live_web_servers",
+          "kind": "pipeline",
+          "summary": "Scan the consolidated network ranges for live IPs and find the web servers on them.",
+          "inputs": [
+            "network-ranges"
+          ],
+          "helpKey": "companyLiveWebServers"
+        },
+        {
+          "id": "url-workflow",
+          "title": "URL workflow",
+          "parent": "live-web-servers",
+          "needs": "onprem_live_web_servers",
+          "gives": null,
+          "kind": "workflow",
+          "summary": "Work each on-prem live web server in its own URL workflow.",
+          "inputs": [
+            "live-web-servers"
+          ],
+          "helpKey": null
+        },
+        {
+          "id": "root-domains-no-key",
+          "title": "Root domains (no API key)",
+          "parent": null,
+          "needs": null,
+          "gives": "root_domains",
+          "kind": "tools",
+          "summary": "Find root domains with sources that need no API key.",
+          "inputs": [],
+          "helpKey": "companyRootDomainDiscovery"
+        },
+        {
+          "id": "root-domains-api-key",
+          "title": "Root domains (API key)",
+          "parent": null,
+          "needs": null,
+          "gives": "root_domains",
+          "kind": "tools",
+          "summary": "Find root domains the company owns using paid and keyed data sources.",
+          "inputs": [],
+          "helpKey": "companyRootDomainDiscoveryAPI"
+        },
+        {
+          "id": "consolidate-root-domains",
+          "title": "Consolidate root domains",
+          "parent": null,
+          "needs": "root_domains",
+          "gives": "consolidated_root_domains",
+          "kind": "pipeline",
+          "summary": "Merge every root domain from {{section:root-domains-no-key}} and {{section:root-domains-api-key}}, investigate them and create wildcard targets.",
+          "inputs": [
+            "root-domains-no-key",
+            "root-domains-api-key"
+          ],
+          "helpKey": "companyConsolidateRootDomains"
+        },
+        {
+          "id": "wildcard-workflow",
+          "title": "Wildcard workflow",
+          "parent": "consolidate-root-domains",
+          "needs": "consolidated_root_domains",
+          "gives": null,
+          "kind": "workflow",
+          "summary": "Work each root domain in its own Wildcard workflow. Every one is a wildcard target linked to {{target}}.",
+          "inputs": [
+            "consolidate-root-domains"
+          ],
+          "helpKey": null
+        },
+        {
+          "id": "cloud-assets-dns",
+          "title": "Cloud assets (DNS)",
+          "parent": "consolidate-root-domains",
+          "needs": "consolidated_root_domains",
+          "gives": null,
+          "kind": "tools",
+          "summary": "Enumerate DNS for the root domains to find cloud-hosted assets.",
+          "inputs": [
+            "consolidate-root-domains"
+          ],
+          "helpKey": "companySubdomainEnumeration"
+        },
+        {
+          "id": "cloud-assets-brute-force",
+          "title": "Cloud assets (brute force and crawl)",
+          "parent": null,
+          "needs": null,
+          "gives": null,
+          "kind": "tools",
+          "summary": "Guess cloud storage names and crawl for more cloud assets.",
+          "inputs": [
+            "consolidate-root-domains"
+          ],
+          "helpKey": "companyBruteForceCrawl"
+        },
+        {
+          "id": "attack-surface",
+          "title": "Full attack surface",
+          "parent": null,
+          "needs": null,
+          "gives": "attack_surface_assets",
+          "kind": "pipeline",
+          "summary": "{{target}}'s consolidated attack surface: explore it, manage it and map it.",
+          "inputs": [
+            "network-ranges",
+            "live-web-servers",
+            "consolidate-root-domains",
+            "cloud-assets-dns",
+            "cloud-assets-brute-force"
+          ],
+          "helpKey": "companyDecisionPoint"
+        },
+        {
+          "id": "nuclei",
+          "title": "Nuclei scanning",
+          "parent": "attack-surface",
+          "needs": "attack_surface_assets",
+          "gives": null,
+          "kind": "tools",
+          "summary": "Scan the attack surface for known vulnerabilities with templates.",
+          "inputs": [
+            "attack-surface"
+          ],
+          "helpKey": "companyNucleiScanning"
+        }
+      ]
+    },
+    {
+      "workflow": "wildcard",
+      "sections": [
+        {
+          "id": "active-enumeration",
+          "title": "Active enumeration",
+          "parent": null,
+          "needs": null,
+          "gives": null,
+          "kind": "tools",
+          "summary": "Map the wildcard's subdomains, DNS records and cloud domains with active enumeration.",
+          "inputs": [],
+          "helpKey": "amass"
+        },
+        {
+          "id": "subdomain-scraping",
+          "title": "Subdomain scraping",
+          "parent": null,
+          "needs": null,
+          "gives": null,
+          "kind": "tools",
+          "summary": "Collect subdomains from public datasets, archives and certificate logs, without sending traffic to the target. Everything found here feeds {{section:consolidate-round-1}}.",
+          "inputs": [],
+          "helpKey": "subdomainScraping"
+        },
+        {
+          "id": "consolidate-round-1",
+          "title": "Consolidate and probe, round 1",
+          "parent": null,
+          "needs": null,
+          "gives": "live_web_servers",
+          "kind": "pipeline",
+          "summary": "Merge every subdomain found so far and probe them for live web servers.",
+          "inputs": [
+            "active-enumeration",
+            "subdomain-scraping"
+          ],
+          "helpKey": "consolidationRound1"
+        },
+        {
+          "id": "brute-force",
+          "title": "Brute force",
+          "parent": "consolidate-round-1",
+          "needs": null,
+          "gives": "brute_force_results",
+          "kind": "tools",
+          "summary": "Guess more subdomains by brute force, with a general wordlist and one built from the live sites.",
+          "inputs": [
+            "consolidate-round-1"
+          ],
+          "helpKey": "bruteForce"
+        },
+        {
+          "id": "consolidate-round-2",
+          "title": "Consolidate and probe, round 2",
+          "parent": "brute-force",
+          "needs": "brute_force_results",
+          "gives": "live_web_servers",
+          "kind": "pipeline",
+          "summary": "Merge again with the results of {{section:brute-force}} and probe the new subdomains.",
+          "inputs": [
+            "consolidate-round-1",
+            "brute-force"
+          ],
+          "helpKey": "consolidationRound2"
+        },
+        {
+          "id": "javascript-discovery",
+          "title": "JavaScript and link discovery",
+          "parent": "consolidate-round-1",
+          "needs": "live_web_servers",
+          "gives": "crawl_results",
+          "kind": "tools",
+          "summary": "Crawl the live web servers for subdomains in links and JavaScript.",
+          "inputs": [
+            "consolidate-round-1"
+          ],
+          "helpKey": "javascriptDiscovery"
+        },
+        {
+          "id": "consolidate-round-3",
+          "title": "Consolidate and probe, round 3",
+          "parent": "javascript-discovery",
+          "needs": "crawl_results",
+          "gives": "live_web_servers",
+          "kind": "pipeline",
+          "summary": "The final merge and probe before you choose targets.",
+          "inputs": [
+            "consolidate-round-2",
+            "javascript-discovery"
+          ],
+          "helpKey": "consolidationRound3"
+        },
+        {
+          "id": "decision-point",
+          "title": "Decision point",
+          "parent": null,
+          "needs": "live_web_servers",
+          "gives": null,
+          "kind": "decision",
+          "summary": "Capture metadata on every live web server and pick the targets worth your time.",
+          "inputs": [
+            "consolidate-round-3"
+          ],
+          "helpKey": "decisionPoint"
+        },
+        {
+          "id": "url-workflow",
+          "title": "URL workflow",
+          "parent": "decision-point",
+          "needs": "live_web_servers",
+          "gives": null,
+          "kind": "workflow",
+          "summary": "Work each live web server in its own URL workflow. Every one is a URL target linked to {{target}}.",
+          "inputs": [
+            "decision-point"
+          ],
+          "helpKey": null
+        },
+        {
+          "id": "nuclei",
+          "title": "Nuclei scanning",
+          "parent": null,
+          "needs": "live_web_servers",
+          "gives": null,
+          "kind": "tools",
+          "summary": "Scan the live web servers for known vulnerabilities with templates.",
+          "inputs": [
+            "consolidate-round-3"
+          ],
+          "helpKey": "wildcardNucleiScanning"
+        }
+      ]
+    },
+    {
+      "workflow": "url",
+      "sections": [
+        {
+          "id": "starting-point",
+          "title": "Starting point",
+          "parent": null,
+          "needs": null,
+          "gives": null,
+          "kind": "tools",
+          "summary": "Crawl the app by hand with the extension recording, then probe its routing and WAF.",
+          "inputs": [],
+          "helpKey": "urlManualCrawling"
+        },
+        {
+          "id": "request-flows",
+          "title": "HTTP request flows",
+          "parent": "starting-point",
+          "needs": null,
+          "gives": null,
+          "kind": "analysis",
+          "summary": "Turn the recorded requests into flows you can replay, edit and build on.",
+          "inputs": [],
+          "helpKey": "urlHttpRequestFlows"
+        },
+        {
+          "id": "authentication",
+          "title": "Authentication",
+          "parent": null,
+          "needs": null,
+          "gives": null,
+          "kind": "form",
+          "summary": "Record how the app signs users in and keep its sessions alive.",
+          "inputs": [],
+          "helpKey": "urlAuthentication"
+        },
+        {
+          "id": "authorization",
+          "title": "Authorization",
+          "parent": "authentication",
+          "needs": null,
+          "gives": null,
+          "kind": "form",
+          "summary": "Model who can do what: identities, roles and access rules.",
+          "inputs": [],
+          "helpKey": "urlAuthorization"
+        },
+        {
+          "id": "archive-js-mining",
+          "title": "Archive and JavaScript mining",
+          "parent": null,
+          "needs": null,
+          "gives": null,
+          "kind": "tools",
+          "summary": "Pull past URLs from web archives and endpoints from JavaScript files.",
+          "inputs": [],
+          "helpKey": "urlDiscovery"
+        },
+        {
+          "id": "live-crawling",
+          "title": "Live target crawling",
+          "parent": null,
+          "needs": null,
+          "gives": null,
+          "kind": "tools",
+          "summary": "Crawl the live app for endpoints.",
+          "inputs": [],
+          "helpKey": "urlDiscovery"
+        },
+        {
+          "id": "endpoints",
+          "title": "Target URL endpoints",
+          "parent": null,
+          "needs": null,
+          "gives": "valid_endpoints",
+          "kind": "pipeline",
+          "summary": "Merge every endpoint found so far and check which ones are real.",
+          "inputs": [
+            "starting-point",
+            "archive-js-mining",
+            "live-crawling"
+          ],
+          "helpKey": "urlTargetEndpoints"
+        },
+        {
+          "id": "hidden-vectors-chunking",
+          "title": "Hidden vectors: chunking",
+          "parent": "endpoints",
+          "needs": "valid_endpoints",
+          "gives": null,
+          "kind": "tools",
+          "summary": "Find hidden parameters by sending candidate names in chunks.",
+          "inputs": [
+            "endpoints"
+          ],
+          "helpKey": "urlHiddenAttackVectorFuzzingChunking"
+        },
+        {
+          "id": "hidden-vectors-brute-force",
+          "title": "Hidden vectors: brute force",
+          "parent": "endpoints",
+          "needs": null,
+          "gives": null,
+          "kind": "tools",
+          "summary": "Brute-force hidden content and parameters with wordlists.",
+          "inputs": [
+            "endpoints"
+          ],
+          "helpKey": "urlHiddenAttackVectorFuzzingBruteForce"
+        },
+        {
+          "id": "access-bypass",
+          "title": "403 and access bypass",
+          "parent": "endpoints",
+          "needs": null,
+          "gives": null,
+          "kind": "attack",
+          "summary": "Find pages that answer 403 but open with a changed path, method or header.",
+          "inputs": [
+            "endpoints"
+          ],
+          "helpKey": "attackTools:access-bypass"
+        },
+        {
+          "id": "graphql",
+          "title": "GraphQL",
+          "parent": "endpoints",
+          "needs": null,
+          "gives": null,
+          "kind": "attack",
+          "summary": "Find GraphQL endpoints and test what their schema exposes.",
+          "inputs": [
+            "endpoints"
+          ],
+          "helpKey": "attackTools:graphql"
+        },
+        {
+          "id": "sensitive-leak",
+          "title": "Secrets and data leaks",
+          "parent": "endpoints",
+          "needs": null,
+          "gives": null,
+          "kind": "attack",
+          "summary": "Find secrets and sensitive data the target exposes.",
+          "inputs": [
+            "endpoints"
+          ],
+          "helpKey": "attackTools:sensitive-leak"
+        },
+        {
+          "id": "exposed-git",
+          "title": "Exposed Git directories",
+          "parent": "endpoints",
+          "needs": null,
+          "gives": null,
+          "kind": "attack",
+          "summary": "Find Git directories the server exposes and rebuild the code from them.",
+          "inputs": [
+            "endpoints"
+          ],
+          "helpKey": "attackTools:exposed-git"
+        },
+        {
+          "id": "attack-vectors",
+          "title": "Consolidate attack vectors",
+          "parent": null,
+          "needs": null,
+          "gives": "attack_vectors",
+          "kind": "pipeline",
+          "summary": "Turn endpoints into a ranked list of inputs to attack.",
+          "inputs": [
+            "endpoints",
+            "hidden-vectors-chunking",
+            "hidden-vectors-brute-force"
+          ],
+          "helpKey": "urlConsolidateAttackVectors"
+        },
+        {
+          "id": "xss",
+          "title": "Cross-site scripting",
+          "parent": "attack-vectors",
+          "needs": "attack_vectors",
+          "gives": null,
+          "kind": "attack",
+          "summary": "Find inputs that let you run your own script in a user's browser. Each tool's Configure picks which vectors it runs on.",
+          "inputs": [
+            "attack-vectors"
+          ],
+          "helpKey": "attackTools:xss"
+        },
+        {
+          "id": "sqli",
+          "title": "SQL and NoSQL injection",
+          "parent": "attack-vectors",
+          "needs": "attack_vectors",
+          "gives": null,
+          "kind": "attack",
+          "summary": "Find inputs that reach a SQL or NoSQL query. Each tool's Configure picks which vectors it runs on.",
+          "inputs": [
+            "attack-vectors"
+          ],
+          "helpKey": "attackTools:sqli"
+        },
+        {
+          "id": "cmdi",
+          "title": "Command injection and SSTI",
+          "parent": "attack-vectors",
+          "needs": "attack_vectors",
+          "gives": null,
+          "kind": "attack",
+          "summary": "Find inputs that reach a system command or a server-side template. Each tool's Configure picks which vectors it runs on.",
+          "inputs": [
+            "attack-vectors"
+          ],
+          "helpKey": "attackTools:cmdi"
+        },
+        {
+          "id": "lfi",
+          "title": "Local file inclusion",
+          "parent": "attack-vectors",
+          "needs": "attack_vectors",
+          "gives": null,
+          "kind": "attack",
+          "summary": "Find inputs that make the server read a local file. Each tool's Configure picks which vectors it runs on.",
+          "inputs": [
+            "attack-vectors"
+          ],
+          "helpKey": "attackTools:lfi"
+        },
+        {
+          "id": "redirect-ssrf",
+          "title": "Server-side request forgery",
+          "parent": "attack-vectors",
+          "needs": "attack_vectors",
+          "gives": null,
+          "kind": "attack",
+          "summary": "Find inputs that redirect users or make the server send requests where you point it. Each tool's Configure picks which vectors it runs on.",
+          "inputs": [
+            "attack-vectors"
+          ],
+          "helpKey": "attackTools:redirect-ssrf"
+        },
+        {
+          "id": "cache",
+          "title": "Web cache poisoning",
+          "parent": "attack-vectors",
+          "needs": "attack_vectors",
+          "gives": null,
+          "kind": "attack",
+          "summary": "Find responses a cache stores and serves to other users. Each tool's Configure picks which vectors it runs on.",
+          "inputs": [
+            "attack-vectors"
+          ],
+          "helpKey": "attackTools:cache"
+        },
+        {
+          "id": "smuggling",
+          "title": "Request smuggling",
+          "parent": "attack-vectors",
+          "needs": "attack_vectors",
+          "gives": null,
+          "kind": "attack",
+          "summary": "Find front-end and back-end servers that disagree on where a request ends. Each tool's Configure picks which vectors it runs on.",
+          "inputs": [
+            "attack-vectors"
+          ],
+          "helpKey": "attackTools:smuggling"
+        },
+        {
+          "id": "misc",
+          "title": "Miscellaneous",
+          "parent": "attack-vectors",
+          "needs": null,
+          "gives": null,
+          "kind": "attack",
+          "summary": "Test file uploads, JSON web tokens and prototype pollution. Each tool's Configure picks which vectors it runs on.",
+          "inputs": [
+            "attack-vectors"
+          ],
+          "helpKey": "attackTools:misc"
+        },
+        {
+          "id": "threat-modeling",
+          "title": "Threat modeling",
+          "parent": null,
+          "needs": null,
+          "gives": null,
+          "kind": "form",
+          "summary": "Model threats with STRIDE: questions, mechanisms, objects and controls.",
+          "inputs": [],
+          "helpKey": "threatModeling"
+        },
+        {
+          "id": "threat-model-results",
+          "title": "Threat model results",
+          "parent": "threat-modeling",
+          "needs": null,
+          "gives": null,
+          "kind": "analysis",
+          "summary": "Every documented threat by STRIDE category, with its status and evidence.",
+          "inputs": [
+            "threat-modeling"
+          ],
+          "helpKey": "urlThreatModelResults"
+        }
+      ]
+    }
+  ],
+  "rate_limits": [
+    {
+      "key": "amass",
+      "label": "Amass",
+      "defaultValue": 10,
+      "min": 1,
+      "max": 50,
+      "step": 1,
+      "desc": "Requests per second for DNS queries."
+    },
+    {
+      "key": "httpx",
+      "label": "httpx",
+      "defaultValue": 150,
+      "min": 50,
+      "max": 500,
+      "step": 10,
+      "desc": "Concurrent HTTP probing requests."
+    },
+    {
+      "key": "subfinder",
+      "label": "Subfinder",
+      "defaultValue": 20,
+      "min": 1,
+      "max": 100,
+      "step": 1,
+      "desc": "API request rate for passive sources."
+    },
+    {
+      "key": "gau",
+      "label": "GAU",
+      "defaultValue": 10,
+      "min": 1,
+      "max": 50,
+      "step": 1,
+      "desc": "Requests to web archive sources."
+    },
+    {
+      "key": "sublist3r",
+      "label": "Passive OSINT",
+      "defaultValue": 10,
+      "min": 1,
+      "max": 50,
+      "step": 1,
+      "desc": "Request rate for public passive sources."
+    },
+    {
+      "key": "ctl",
+      "label": "CTL",
+      "defaultValue": 10,
+      "min": 1,
+      "max": 50,
+      "step": 1,
+      "desc": "CT log queries (above 10 may trigger temporary IP blocks)."
+    },
+    {
+      "key": "shuffledns",
+      "label": "ShuffleDNS",
+      "defaultValue": 10000,
+      "min": 1000,
+      "max": 20000,
+      "step": 1000,
+      "desc": "Concurrent massdns resolves."
+    },
+    {
+      "key": "cewl",
+      "label": "CeWL",
+      "defaultValue": 10,
+      "min": 1,
+      "max": 50,
+      "step": 1,
+      "desc": "Requests when crawling pages for wordlists."
+    },
+    {
+      "key": "gospider",
+      "label": "GoSpider",
+      "defaultValue": 5,
+      "min": 1,
+      "max": 20,
+      "step": 1,
+      "desc": "Concurrent crawling threads."
+    },
+    {
+      "key": "subdomainizer",
+      "label": "Subdomainizer",
+      "defaultValue": 5,
+      "min": 1,
+      "max": 20,
+      "step": 1,
+      "desc": "JavaScript analysis request rate."
+    },
+    {
+      "key": "nuclei_screenshot",
+      "label": "Nuclei screenshot",
+      "defaultValue": 20,
+      "min": 1,
+      "max": 100,
+      "step": 1,
+      "desc": "Concurrent screenshot captures."
+    }
+  ],
+  "default_settings": {
+    "amass_rate_limit": 10,
+    "httpx_rate_limit": 150,
+    "subfinder_rate_limit": 20,
+    "gau_rate_limit": 10,
+    "sublist3r_rate_limit": 10,
+    "ctl_rate_limit": 10,
+    "shuffledns_rate_limit": 10000,
+    "cewl_rate_limit": 10,
+    "gospider_rate_limit": 5,
+    "subdomainizer_rate_limit": 5,
+    "nuclei_screenshot_rate_limit": 20,
+    "custom_user_agent": "",
+    "custom_header": "",
+    "burp_proxy_ip": "127.0.0.1",
+    "burp_proxy_port": 8080,
+    "burp_api_ip": "127.0.0.1",
+    "burp_api_port": 1337,
+    "burp_api_key": ""
+  },
+  "crawler_settings": {
+    "katana": [
+      {
+        "group": "Pacing",
+        "key": "timeoutMinutes",
+        "label": "Timeout per host (minutes)",
+        "type": "number",
+        "defaultValue": 20,
+        "min": 1,
+        "max": 240,
+        "help": "Applies to each host separately."
+      },
+      {
+        "group": "Pacing",
+        "key": "rateLimit",
+        "label": "Rate limit (req/s)",
+        "type": "number",
+        "defaultValue": 0,
+        "min": 0,
+        "max": 500,
+        "help": "Zero uses Katana default of 150 requests per second."
+      },
+      {
+        "group": "Pacing",
+        "key": "concurrency",
+        "label": "Concurrency (-c)",
+        "type": "number",
+        "defaultValue": 10,
+        "min": 1,
+        "max": 100,
+        "help": "Requests at the same time."
+      },
+      {
+        "group": "Pacing",
+        "key": "parallelism",
+        "label": "Parallelism (-p)",
+        "type": "number",
+        "defaultValue": 15,
+        "min": 1,
+        "max": 100,
+        "help": "Concurrent target URLs processed."
+      },
+      {
+        "group": "Crawl",
+        "key": "depth",
+        "label": "Depth",
+        "type": "number",
+        "defaultValue": 5,
+        "min": 1,
+        "max": 20,
+        "help": "How many links deep the crawl goes."
+      },
+      {
+        "group": "Crawl",
+        "key": "timeout",
+        "label": "Timeout (s)",
+        "type": "number",
+        "defaultValue": 10,
+        "min": 1,
+        "max": 120,
+        "help": "Per-request timeout in seconds."
+      },
+      {
+        "group": "Crawl",
+        "key": "retry",
+        "label": "Retries",
+        "type": "number",
+        "defaultValue": 1,
+        "min": 0,
+        "max": 10,
+        "help": "Retry attempts for failed requests."
+      },
+      {
+        "group": "Crawl",
+        "key": "crawlDurationSeconds",
+        "label": "Max duration (s)",
+        "type": "number",
+        "defaultValue": 0,
+        "min": 0,
+        "max": 7200,
+        "help": "Stops the whole crawl. Zero means no limit."
+      },
+      {
+        "group": "Crawl",
+        "key": "maxResponseSize",
+        "label": "Max response size",
+        "type": "number",
+        "defaultValue": 4194304,
+        "min": 0,
+        "max": 50000000,
+        "help": "Maximum response body size in bytes."
+      },
+      {
+        "group": "Crawl",
+        "key": "knownFiles",
+        "label": "Known files",
+        "type": "text",
+        "defaultValue": "all",
+        "help": "all, robotstxt, or sitemapxml."
+      },
+      {
+        "group": "Crawl",
+        "key": "fieldScope",
+        "label": "Field scope",
+        "type": "text",
+        "defaultValue": "rdn",
+        "help": "dn, rdn, fqdn, or a regex."
+      },
+      {
+        "group": "Crawl",
+        "key": "extensionFilter",
+        "label": "Extension filter",
+        "type": "text",
+        "defaultValue": "",
+        "help": "Comma separated, e.g. png,css,woff."
+      },
+      {
+        "group": "Behaviour",
+        "key": "jsCrawl",
+        "label": "Parse JavaScript (-jc)",
+        "type": "bool",
+        "defaultValue": true,
+        "help": "Reads scripts for more endpoints."
+      },
+      {
+        "group": "Behaviour",
+        "key": "jsluice",
+        "label": "jsluice parsing (memory intensive)",
+        "type": "bool",
+        "defaultValue": false,
+        "help": "Finds more in scripts, but uses more memory."
+      },
+      {
+        "group": "Behaviour",
+        "key": "ignoreQueryParams",
+        "label": "Ignore duplicate query params",
+        "type": "bool",
+        "defaultValue": false,
+        "help": "Skips duplicate URLs differing only by query values."
+      },
+      {
+        "group": "Behaviour",
+        "key": "automaticFormFill",
+        "label": "Automatic form fill",
+        "type": "bool",
+        "defaultValue": false,
+        "help": "Automatically fills and submits forms while crawling."
+      },
+      {
+        "group": "Behaviour",
+        "key": "headless",
+        "label": "Headless crawling",
+        "type": "bool",
+        "defaultValue": false,
+        "help": "Uses headless browser rendering for JavaScript apps."
+      },
+      {
+        "group": "Behaviour",
+        "key": "xhrExtraction",
+        "label": "Extract XHR requests",
+        "type": "bool",
+        "defaultValue": false,
+        "help": "Captures XHR/fetch URLs in headless mode."
+      }
+    ],
+    "gospider": [
+      {
+        "group": "Pacing",
+        "key": "timeoutMinutes",
+        "label": "Timeout per host (minutes)",
+        "type": "number",
+        "defaultValue": 20,
+        "min": 1,
+        "max": 240,
+        "help": "Applies to each host separately."
+      },
+      {
+        "group": "Pacing",
+        "key": "concurrent",
+        "label": "Concurrent (-c)",
+        "type": "number",
+        "defaultValue": 10,
+        "min": 1,
+        "max": 100,
+        "help": "Concurrent requests per site."
+      },
+      {
+        "group": "Pacing",
+        "key": "threads",
+        "label": "Threads (-t)",
+        "type": "number",
+        "defaultValue": 2,
+        "min": 1,
+        "max": 50,
+        "help": "Number of worker threads."
+      },
+      {
+        "group": "Pacing",
+        "key": "delay",
+        "label": "Delay (s)",
+        "type": "number",
+        "defaultValue": 0,
+        "min": 0,
+        "max": 60,
+        "help": "Fixed delay in seconds between requests."
+      },
+      {
+        "group": "Pacing",
+        "key": "randomDelay",
+        "label": "Random extra delay (s)",
+        "type": "number",
+        "defaultValue": 0,
+        "min": 0,
+        "max": 60,
+        "help": "Random additional delay in seconds."
+      },
+      {
+        "group": "Pacing",
+        "key": "depth",
+        "label": "Depth",
+        "type": "number",
+        "defaultValue": 5,
+        "min": 0,
+        "max": 20,
+        "help": "Zero means infinite recursion."
+      },
+      {
+        "group": "Pacing",
+        "key": "timeout",
+        "label": "Timeout (s)",
+        "type": "number",
+        "defaultValue": 10,
+        "min": 1,
+        "max": 120,
+        "help": "Per-request timeout in seconds."
+      },
+      {
+        "group": "Sources",
+        "key": "sitemap",
+        "label": "Crawl sitemap.xml",
+        "type": "bool",
+        "defaultValue": true,
+        "help": "Reads sitemap.xml for seed URLs."
+      },
+      {
+        "group": "Sources",
+        "key": "robots",
+        "label": "Crawl robots.txt",
+        "type": "bool",
+        "defaultValue": true,
+        "help": "Reads robots.txt for disallowed or listed paths."
+      },
+      {
+        "group": "Sources",
+        "key": "js",
+        "label": "Parse JavaScript",
+        "type": "bool",
+        "defaultValue": true,
+        "help": "Extracts links and subdomains from JS files."
+      },
+      {
+        "group": "Sources",
+        "key": "otherSource",
+        "label": "Third-party sources (-a)",
+        "type": "bool",
+        "defaultValue": true,
+        "help": "Includes URLs from third-party archives."
+      },
+      {
+        "group": "Sources",
+        "key": "includeSubs",
+        "label": "Include subdomains from third parties",
+        "type": "bool",
+        "defaultValue": false,
+        "help": "Keeps subdomains returned by third-party sources."
+      },
+      {
+        "group": "Sources",
+        "key": "includeOtherSource",
+        "label": "Crawl third-party URLs too (-r)",
+        "type": "bool",
+        "defaultValue": false,
+        "help": "Actively crawls URLs returned from archives."
+      },
+      {
+        "group": "Sources",
+        "key": "noRedirect",
+        "label": "Disable redirects",
+        "type": "bool",
+        "defaultValue": true,
+        "help": "Stops GoSpider from automatically following redirects."
+      },
+      {
+        "group": "Scope",
+        "key": "blacklist",
+        "label": "Blacklist regex",
+        "type": "text",
+        "defaultValue": "",
+        "help": "Regex of URLs to skip."
+      },
+      {
+        "group": "Scope",
+        "key": "whitelist",
+        "label": "Whitelist regex",
+        "type": "text",
+        "defaultValue": "",
+        "help": "Regex of URLs to keep."
+      },
+      {
+        "group": "Scope",
+        "key": "whitelistDomain",
+        "label": "Whitelist domain",
+        "type": "text",
+        "defaultValue": "",
+        "help": "Restrict crawling to one domain."
+      },
+      {
+        "group": "Scope",
+        "key": "userAgent",
+        "label": "User-Agent",
+        "type": "text",
+        "defaultValue": "",
+        "help": "Override HTTP User-Agent string."
+      }
+    ],
+    "linkfinder": [
+      {
+        "group": "Input",
+        "key": "inputSource",
+        "label": "Input source",
+        "type": "select",
+        "defaultValue": "both",
+        "options": [
+          "both",
+          "discovered_js",
+          "target"
+        ],
+        "help": "Read target page, discovered JavaScript, or both."
+      },
+      {
+        "group": "Input",
+        "key": "maxJsFiles",
+        "label": "Max JS files (0 = no limit)",
+        "type": "number",
+        "defaultValue": 0,
+        "min": 0,
+        "max": 5000,
+        "help": "Cap number of JS files scanned. Zero scans all."
+      },
+      {
+        "group": "Input",
+        "key": "requestDelayMs",
+        "label": "Delay between files (ms)",
+        "type": "number",
+        "defaultValue": 0,
+        "min": 0,
+        "max": 10000,
+        "help": "Pause between fetching JS files."
+      },
+      {
+        "group": "Input",
+        "key": "timeout",
+        "label": "Timeout (s)",
+        "type": "number",
+        "defaultValue": 10,
+        "min": 1,
+        "max": 120,
+        "help": "HTTP timeout per JS file."
+      },
+      {
+        "group": "Input",
+        "key": "regexFilter",
+        "label": "Endpoint regex filter",
+        "type": "text",
+        "defaultValue": "",
+        "help": "Passed to -r, e.g. ^/api/."
+      },
+      {
+        "group": "Behaviour",
+        "key": "domainMode",
+        "label": "Follow script tags on target page (-d)",
+        "type": "bool",
+        "defaultValue": true,
+        "help": "Scans inline and linked scripts on the target page."
+      },
+      {
+        "group": "Behaviour",
+        "key": "includeRelative",
+        "label": "Keep relative endpoints",
+        "type": "bool",
+        "defaultValue": true,
+        "help": "Retains relative paths found inside scripts."
+      }
+    ],
+    "waybackurls": [
+      {
+        "group": "Query",
+        "key": "includeSubdomains",
+        "label": "Include subdomains of each host",
+        "type": "bool",
+        "defaultValue": false,
+        "help": "Queries Wayback Machine across all subdomains."
+      },
+      {
+        "group": "Query",
+        "key": "timeoutMinutes",
+        "label": "Timeout per host (minutes)",
+        "type": "number",
+        "defaultValue": 10,
+        "min": 1,
+        "max": 60,
+        "help": "Maximum runtime per host."
+      }
+    ],
+    "gau": [
+      {
+        "group": "Providers",
+        "key": "providers",
+        "label": "Providers",
+        "type": "list",
+        "defaultValue": [
+          "wayback",
+          "commoncrawl",
+          "otx",
+          "urlscan"
+        ],
+        "help": "Archive providers to query; empty uses all four."
+      },
+      {
+        "group": "Query",
+        "key": "includeSubdomains",
+        "label": "Include subdomains of each host (--subs)",
+        "type": "bool",
+        "defaultValue": false,
+        "help": "Queries archives across subdomains."
+      },
+      {
+        "group": "Query",
+        "key": "threads",
+        "label": "Threads",
+        "type": "number",
+        "defaultValue": 5,
+        "min": 1,
+        "max": 50,
+        "help": "Concurrent provider queries."
+      },
+      {
+        "group": "Query",
+        "key": "timeoutSeconds",
+        "label": "HTTP timeout (seconds)",
+        "type": "number",
+        "defaultValue": 45,
+        "min": 1,
+        "max": 600,
+        "help": "Per-request timeout to archive APIs."
+      },
+      {
+        "group": "Query",
+        "key": "retries",
+        "label": "Retries",
+        "type": "number",
+        "defaultValue": 2,
+        "min": 0,
+        "max": 10,
+        "help": "Retry attempts on transient errors."
+      },
+      {
+        "group": "Query",
+        "key": "timeoutMinutes",
+        "label": "Timeout per host (minutes)",
+        "type": "number",
+        "defaultValue": 10,
+        "min": 1,
+        "max": 60,
+        "help": "Maximum runtime per host."
+      },
+      {
+        "group": "Query",
+        "key": "blacklist",
+        "label": "Skip extensions",
+        "type": "list",
+        "defaultValue": [],
+        "help": "Comma-separated extensions to skip, e.g. png, jpg, woff2."
+      }
+    ]
+  },
+  "key_providers": [
+    {
+      "id": "securitytrails",
+      "name": "SecurityTrails",
+      "category": "Recon data",
+      "store": "api-keys",
+      "fields": [
+        {
+          "name": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "tools": [],
+      "description": ""
+    },
+    {
+      "id": "censys",
+      "name": "Censys",
+      "category": "Recon data",
+      "store": "api-keys",
+      "fields": [
+        {
+          "name": "app_id",
+          "label": "App ID",
+          "secret": false,
+          "required": true
+        },
+        {
+          "name": "app_secret",
+          "label": "App secret",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "tools": [],
+      "description": ""
+    },
+    {
+      "id": "shodan",
+      "name": "Shodan",
+      "category": "Recon data",
+      "store": "api-keys",
+      "fields": [
+        {
+          "name": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "tools": [],
+      "description": ""
+    },
+    {
+      "id": "github",
+      "name": "GitHub",
+      "category": "Recon data",
+      "store": "api-keys",
+      "fields": [
+        {
+          "name": "api_key",
+          "label": "Personal access token",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "tools": [],
+      "description": ""
+    },
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "category": "AI",
+      "store": "ai-api-keys",
+      "fields": [
+        {
+          "name": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true
+        },
+        {
+          "name": "organization_id",
+          "label": "Organization ID",
+          "secret": false,
+          "required": false
+        }
+      ],
+      "tools": [],
+      "description": ""
+    },
+    {
+      "id": "anthropic",
+      "name": "Anthropic",
+      "category": "AI",
+      "store": "ai-api-keys",
+      "fields": [
+        {
+          "name": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "tools": [],
+      "description": ""
+    },
+    {
+      "id": "google",
+      "name": "Google",
+      "category": "AI",
+      "store": "ai-api-keys",
+      "fields": [
+        {
+          "name": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true
+        },
+        {
+          "name": "project_id",
+          "label": "Project ID",
+          "secret": false,
+          "required": false
+        }
+      ],
+      "tools": [],
+      "description": ""
+    },
+    {
+      "id": "azure-openai",
+      "name": "Azure OpenAI",
+      "category": "AI",
+      "store": "ai-api-keys",
+      "fields": [
+        {
+          "name": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true
+        },
+        {
+          "name": "endpoint",
+          "label": "Endpoint URL",
+          "secret": false,
+          "required": true
+        }
+      ],
+      "tools": [],
+      "description": ""
+    },
+    {
+      "id": "cohere",
+      "name": "Cohere",
+      "category": "AI",
+      "store": "ai-api-keys",
+      "fields": [
+        {
+          "name": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "tools": [],
+      "description": ""
+    },
+    {
+      "id": "huggingface",
+      "name": "Hugging Face",
+      "category": "AI",
+      "store": "ai-api-keys",
+      "fields": [
+        {
+          "name": "api_key",
+          "label": "Access token",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "tools": [],
+      "description": ""
+    },
+    {
+      "id": "replicate",
+      "name": "Replicate",
+      "category": "AI",
+      "store": "ai-api-keys",
+      "fields": [
+        {
+          "name": "api_key",
+          "label": "API token",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "tools": [],
+      "description": ""
+    },
+    {
+      "id": "together",
+      "name": "Together AI",
+      "category": "AI",
+      "store": "ai-api-keys",
+      "fields": [
+        {
+          "name": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "tools": [],
+      "description": ""
+    },
+    {
+      "id": "perplexity",
+      "name": "Perplexity",
+      "category": "AI",
+      "store": "ai-api-keys",
+      "fields": [
+        {
+          "name": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "tools": [],
+      "description": ""
+    },
+    {
+      "id": "mistral",
+      "name": "Mistral AI",
+      "category": "AI",
+      "store": "ai-api-keys",
+      "fields": [
+        {
+          "name": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "tools": [],
+      "description": ""
+    }
+  ],
+  "scan_error_fix_ids": [
+    "api-connection-refused",
+    "censys-invalid-credentials",
+    "censys-rate-limit",
+    "crt-sh-rate-limit",
+    "crt-sh-timeout",
+    "crt-sh-unavailable",
+    "generic-invalid-api-key",
+    "generic-rate-limit",
+    "generic-scan-timeout",
+    "github-invalid-key",
+    "github-rate-limit",
+    "scan-generic-error",
+    "securitytrails-invalid-key",
+    "securitytrails-rate-limit",
+    "shodan-invalid-key",
+    "shodan-paid-plan",
+    "shodan-rate-limit"
+  ]
+}

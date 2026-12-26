@@ -1790,58 +1790,58 @@ func UpdateTargetURLROIScore(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// ConsolidateCompanyDomains consolidates company domains from various sources
-func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
-	log.Printf("[INFO] Starting company domain consolidation for scope target: %s", scopeTargetID)
+type domainSourceQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
 
-	// Start a transaction
-	tx, err := dbPool.Begin(context.Background())
-	if err != nil {
-		return nil, fmt.Errorf("failed to start transaction: %v", err)
-	}
-	defer tx.Rollback(context.Background())
-
+// CollectCompanyRootDomains reads every root-domain source used by ConsolidateCompanyDomains.
+// Both Consolidate and GET /scopetarget/{id}/data call this function so the step lock and the
+// Consolidate button can never disagree.
+func CollectCompanyRootDomains(ctx context.Context, q domainSourceQuerier, scopeTargetID string) (map[string]string, error) {
 	domainMap := make(map[string]string) // domain -> source
 
 	// 1. Get domains from Google Dorking
-	log.Printf("[INFO] Fetching Google Dorking domains...")
-	googleRows, err := tx.Query(context.Background(),
+	googleRows, err := q.Query(ctx,
 		`SELECT domain FROM google_dorking_domains WHERE scope_target_id = $1`,
 		scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get Google Dorking domains: %v", err)
 	} else {
-		defer googleRows.Close()
 		for googleRows.Next() {
 			var domain string
 			if err := googleRows.Scan(&domain); err == nil {
-				domainMap[domain] = "google_dorking"
+				domain = strings.TrimSpace(domain)
+				if domain != "" {
+					domainMap[domain] = "google_dorking"
+				}
 			}
 		}
+		googleRows.Close()
 	}
 
 	// 2. Get domains from Reverse Whois
-	log.Printf("[INFO] Fetching Reverse Whois domains...")
-	whoisRows, err := tx.Query(context.Background(),
+	whoisRows, err := q.Query(ctx,
 		`SELECT domain FROM reverse_whois_domains WHERE scope_target_id = $1`,
 		scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get Reverse Whois domains: %v", err)
 	} else {
-		defer whoisRows.Close()
 		for whoisRows.Next() {
 			var domain string
 			if err := whoisRows.Scan(&domain); err == nil {
-				if _, exists := domainMap[domain]; !exists {
-					domainMap[domain] = "reverse_whois"
+				domain = strings.TrimSpace(domain)
+				if domain != "" {
+					if _, exists := domainMap[domain]; !exists {
+						domainMap[domain] = "reverse_whois"
+					}
 				}
 			}
 		}
+		whoisRows.Close()
 	}
 
 	// 3. Get domains from CTL Company scans (most recent only)
-	log.Printf("[INFO] Fetching CTL Company domains...")
-	ctlRows, err := tx.Query(context.Background(),
+	ctlRows, err := q.Query(ctx,
 		`SELECT result FROM ctl_company_scans 
 		 WHERE scope_target_id = $1 AND status = 'success' AND result IS NOT NULL 
 		 ORDER BY created_at DESC LIMIT 1`,
@@ -1849,7 +1849,6 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 	if err != nil {
 		log.Printf("[ERROR] Failed to get CTL Company domains: %v", err)
 	} else {
-		defer ctlRows.Close()
 		for ctlRows.Next() {
 			var result string
 			if err := ctlRows.Scan(&result); err == nil && result != "" {
@@ -1864,6 +1863,7 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 				}
 			}
 		}
+		ctlRows.Close()
 	}
 
 	extractDomainFromEntry := func(entry interface{}) string {
@@ -1881,8 +1881,7 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 	}
 
 	// 4. Get domains from SecurityTrails Company scans (most recent only)
-	log.Printf("[INFO] Fetching SecurityTrails Company domains...")
-	stRows, err := tx.Query(context.Background(),
+	stRows, err := q.Query(ctx,
 		`SELECT result FROM securitytrails_company_scans 
 		 WHERE scope_target_id = $1 AND status = 'success' AND result IS NOT NULL 
 		 ORDER BY created_at DESC LIMIT 1`,
@@ -1890,7 +1889,6 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 	if err != nil {
 		log.Printf("[ERROR] Failed to get SecurityTrails Company domains: %v", err)
 	} else {
-		defer stRows.Close()
 		for stRows.Next() {
 			var result string
 			if err := stRows.Scan(&result); err == nil && result != "" {
@@ -1908,11 +1906,11 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 				}
 			}
 		}
+		stRows.Close()
 	}
 
 	// 5. Get domains from Censys Company scans (most recent only)
-	log.Printf("[INFO] Fetching Censys Company domains...")
-	censysRows, err := tx.Query(context.Background(),
+	censysRows, err := q.Query(ctx,
 		`SELECT result FROM censys_company_scans 
 		 WHERE scope_target_id = $1 AND status = 'success' AND result IS NOT NULL 
 		 ORDER BY created_at DESC LIMIT 1`,
@@ -1920,7 +1918,6 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 	if err != nil {
 		log.Printf("[ERROR] Failed to get Censys Company domains: %v", err)
 	} else {
-		defer censysRows.Close()
 		for censysRows.Next() {
 			var result string
 			if err := censysRows.Scan(&result); err == nil && result != "" {
@@ -1938,11 +1935,11 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 				}
 			}
 		}
+		censysRows.Close()
 	}
 
 	// 6. Get domains from GitHub Recon scans (most recent only)
-	log.Printf("[INFO] Fetching GitHub Recon domains...")
-	githubRows, err := tx.Query(context.Background(),
+	githubRows, err := q.Query(ctx,
 		`SELECT result FROM github_recon_scans 
 		 WHERE scope_target_id = $1 AND status = 'success' AND result IS NOT NULL 
 		 ORDER BY created_at DESC LIMIT 1`,
@@ -1950,7 +1947,6 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 	if err != nil {
 		log.Printf("[ERROR] Failed to get GitHub Recon domains: %v", err)
 	} else {
-		defer githubRows.Close()
 		for githubRows.Next() {
 			var result string
 			if err := githubRows.Scan(&result); err == nil && result != "" {
@@ -1968,11 +1964,11 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 				}
 			}
 		}
+		githubRows.Close()
 	}
 
 	// 7. Get domains from Shodan Company scans (most recent only)
-	log.Printf("[INFO] Fetching Shodan Company domains...")
-	shodanRows, err := tx.Query(context.Background(),
+	shodanRows, err := q.Query(ctx,
 		`SELECT result FROM shodan_company_scans 
 		 WHERE scope_target_id = $1 AND status = 'success' AND result IS NOT NULL 
 		 ORDER BY created_at DESC LIMIT 1`,
@@ -1980,7 +1976,6 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 	if err != nil {
 		log.Printf("[ERROR] Failed to get Shodan Company domains: %v", err)
 	} else {
-		defer shodanRows.Close()
 		for shodanRows.Next() {
 			var result string
 			if err := shodanRows.Scan(&result); err == nil && result != "" {
@@ -2001,11 +1996,11 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 				}
 			}
 		}
+		shodanRows.Close()
 	}
 
 	// 8. Get domains from Live Web Servers (from ASN network ranges)
-	log.Printf("[INFO] Fetching Live Web Server domains from ASN scans...")
-	liveRows, err := tx.Query(context.Background(),
+	liveRows, err := q.Query(ctx,
 		`SELECT DISTINCT lws.url 
 		 FROM live_web_servers lws
 		 JOIN ip_port_scans ips ON lws.scan_id = ips.scan_id
@@ -2015,11 +2010,9 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 	if err != nil {
 		log.Printf("[ERROR] Failed to get Live Web Server domains: %v", err)
 	} else {
-		defer liveRows.Close()
 		for liveRows.Next() {
 			var url string
 			if err := liveRows.Scan(&url); err == nil {
-				// Extract domain from URL
 				if url != "" {
 					if domain := extractDomainFromURLInConsolidation(url); domain != "" && !isIPv4AddressInConsolidation(domain) {
 						if _, exists := domainMap[domain]; !exists {
@@ -2029,6 +2022,26 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 				}
 			}
 		}
+		liveRows.Close()
+	}
+
+	return domainMap, nil
+}
+
+// ConsolidateCompanyDomains consolidates company domains from various sources
+func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
+	log.Printf("[INFO] Starting company domain consolidation for scope target: %s", scopeTargetID)
+
+	// Start a transaction
+	tx, err := dbPool.Begin(context.Background())
+	if err != nil {
+		return nil, fmt.Errorf("failed to start transaction: %v", err)
+	}
+	defer tx.Rollback(context.Background())
+
+	domainMap, err := CollectCompanyRootDomains(context.Background(), tx, scopeTargetID)
+	if err != nil {
+		return nil, err
 	}
 
 	// Convert to sorted slice

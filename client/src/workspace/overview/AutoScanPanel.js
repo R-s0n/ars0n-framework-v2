@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ActionBar, Button, InlineConfirm, MetricGrid, StatusPill } from '../../components/ui';
 import { useNow } from '../../scan/useNow';
-import { AUTO_SCAN_STEP_TOOL } from '../../utils/autoScanConstants';
+import { AUTO_SCAN_SECTIONS, AUTO_SCAN_STEP_TOOL } from '../../utils/autoScanConstants';
 import {
   formatCount,
   formatElapsedClock,
@@ -63,7 +63,7 @@ export default function AutoScanPanel({ autoScan: autoScanProp = null, ws: wsPro
   const pillProps = statusPillProps(autoScan, nowMs);
   const subs = autoScan.limits?.subdomains || { value: 0, max: 2500, over: false };
   const live = autoScan.limits?.liveServers || { value: 0, max: 500, over: false };
-  const secTotal = String(autoScan.sectionCount || WORKFLOWS.wildcard.sections.length).padStart(2, '0');
+  const secTotal = String(autoScan.sectionCount || AUTO_SCAN_SECTIONS.length);
 
   const metrics = [
     {

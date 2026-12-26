@@ -22,7 +22,9 @@ import { useAutoScanState } from './workspace/useAutoScanState.js';
 import CompanyWorkflow from './workspace/CompanyWorkflow.js';
 import WildcardWorkflow from './workspace/WildcardWorkflow.js';
 import URLWorkflow from './workspace/URLWorkflow.js';
-import { getSection, sectionLabelFor } from './workspace/sections/index.js';
+import { getSection, getWorkflow, sectionLabelFor } from './workspace/sections/index.js';
+import { computeSectionLocks, useTargetDataLocks } from './workspace/sections/locks.js';
+import { resolveEffectiveWorkflow } from './workspace/sections/customWorkflow.js';
 import { createScanStore } from './scan/scanStore.js';
 import ScanStateProvider from './scan/ScanStateProvider.js';
 import { buildScanSources } from './scan/scanSources.js';
@@ -182,7 +184,6 @@ const AssetfinderResultsModal = lazyNamed(() => import('./modals/assetfinderModa
 const SubfinderResultsModal = lazyNamed(() => import('./modals/subfinderModals.js'), 'SubfinderResultsModal');
 const ShuffleDNSResultsModal = lazyNamed(() => import('./modals/shuffleDNSModals.js'), 'ShuffleDNSResultsModal');
 const SettingsModal = lazy(() => import('./modals/SettingsModal.js'));
-const ToolsModal = lazy(() => import('./modals/ToolsModal.js'));
 const NotesModal = lazy(() => import('./modals/NotesModal.js'));
 const AccountSecurityModal = lazy(() => import('./modals/AccountSecurityModal.js'));
 const TeamAdminModal = lazy(() => import('./modals/TeamAdminModal.js'));
@@ -560,11 +561,12 @@ const ConfigureMetaDataModal = lazy(() => import('./modals/ConfigureMetaDataModa
 const ROIReport = lazy(() => import('./components/ROIReport'));
 // Lazy because it ships its own markdown renderer and nobody opens the reader on page load. Nothing
 // of it, code or content, is paid for until the book icon is clicked.
-const KnowledgeBaseModal = lazy(() => import('./components/KnowledgeBaseModal.js'));
 
 // URLToolCard and FlowCardMetric moved to client/src/workspace/shared/ in Area 1c.
 
 const URL_CRAWLER_KEYS = new Set(['waybackurls', 'gau-url', 'linkfinder-url', 'katana-url', 'gospider-url']);
+
+const PAGE_TITLES = { 'global-scans': 'Global scans', 'knowledge-base': 'Knowledge base', docs: 'Docs', workflows: 'Workflows', tools: 'Tools' };
 
 function App() {
   const [showScanHistoryModal, setShowScanHistoryModal] = useState(false);
@@ -592,9 +594,37 @@ function App() {
   const [errorMessage, setErrorMessage] = useState('');
   const { route, navigate, replace, lastWorkspaceHash, navReasonRef } = useHashRoute();
   const userTargetSwitchRef = useRef(false);
+  const routeDrivenTargetRef = useRef(null);
   // Section a job link asked for, used once when the target it belongs to becomes active.
   const linkedSectionHashRef = useRef(null);
   const prevActiveTargetIdRef = useRef(null);
+  const [childTargetsBySection, setChildTargetsBySection] = useState({});
+  const [globalScansInitialTargetIds, setGlobalScansInitialTargetIds] = useState(null);
+  const [customWorkflows, setCustomWorkflows] = useState([]);
+
+  const fetchCustomWorkflows = useCallback(async () => {
+    try {
+      const res = await fetch('/api/workflows');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data)) setCustomWorkflows(data);
+    } catch {
+      // non-fatal
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchCustomWorkflows();
+  }, [fetchCustomWorkflows]);
+
+  const activeWorkflowDef = useMemo(() => {
+    if (!activeTarget) return null;
+    const key = workflowForTargetType(activeTarget.type);
+    const matched = activeTarget.workflow_id
+      ? customWorkflows.find((w) => w.id === activeTarget.workflow_id && w.base === key) || null
+      : null;
+    return resolveEffectiveWorkflow(key, matched);
+  }, [activeTarget, customWorkflows]);
   const [mostRecentAmassScanStatus, setMostRecentAmassScanStatus] = useState(null);
   const [mostRecentAmassScan, setMostRecentAmassScan] = useState(null);
   const [isScanning, setIsScanning] = useState(false);
@@ -727,13 +757,8 @@ function App() {
   const [showAccountSecurityModal, setShowAccountSecurityModal] = useState(false);
   const [showTeamAdminModal, setShowTeamAdminModal] = useState(false);
   const [accessModalTarget, setAccessModalTarget] = useState(null);
-  const showToolsModal = route.view === 'tools';
-  const setShowToolsModal = useCallback((open) => {
-    if (open) navigate('#/tools');
-    else replace(lastWorkspaceHash.current || '#/');
-  }, [navigate, replace, lastWorkspaceHash]);
-  const [toolsModalInitialUrls, setToolsModalInitialUrls] = useState('');
-  const [toolsModalInitialTab, setToolsModalInitialTab] = useState('url-populator');
+  const [toolsInitialUrls, setToolsInitialUrls] = useState('');
+  const clearToolsInitialUrls = useCallback(() => setToolsInitialUrls(''), []);
   const [, setAutoScanTargetId] = useState(null);
   const [, setAutoScanSessionId] = useState(null);
   const startAutoScanRef = useRef(null);
@@ -744,6 +769,7 @@ function App() {
     consolidatedSubdomains,
     mostRecentHttpxScan,
     turnedOff: toolPreferences.turnedOffMap,
+    workflow: activeWorkflowDef,
     startAutoScan: () => startAutoScanRef.current?.(),
     onOpenAutoScanHistory: () => openAutoScanHistoryRef.current?.(),
   });
@@ -763,11 +789,6 @@ function App() {
   const [autoScanSessions, setAutoScanSessions] = useState([]);
 
   const [showNotesModal, setShowNotesModal] = useState(false);
-  const showKnowledgeBaseModal = route.view === 'knowledge-base';
-  const setShowKnowledgeBaseModal = useCallback((open) => {
-    if (open) navigate('#/knowledge-base');
-    else replace(lastWorkspaceHash.current || '#/');
-  }, [navigate, replace, lastWorkspaceHash]);
   const [isWildfireRunning, setIsWildfireRunning] = useState(false);
   const [, setWildfireCancelled] = useState(false);
   const [wildfireProgress, setWildfireProgress] = useState(null);
@@ -1299,12 +1320,6 @@ function App() {
     }));
   };
   
-  const handleCloseToolsModal = () => {
-    setShowToolsModal(false);
-    setToolsModalInitialUrls('');
-    setToolsModalInitialTab('url-populator');
-  };
-
   const handleCloseSettingsModal = () => {
     setShowSettingsModal(false);
     const checkApiKeys = async () => {
@@ -2180,6 +2195,7 @@ function App() {
             scope_target: selections.inputText,
             active: false,
             visibility: selections.visibility || 'workspace',
+            workflow_id: selections.workflowId || undefined,
           }),
         });
 
@@ -4446,17 +4462,22 @@ function App() {
     setShowROIReport(false);
   };
 
-  const handleOpenSettingsModal = () => {
+  const handleOpenSettingsModal = (tab) => {
+    if (typeof tab === 'string' && tab) {
+      setSettingsModalInitialTab(tab);
+    }
     setShowSettingsModal(true);
   };
 
-  const handleOpenToolsModal = () => {
+  const handleOpenTools = () => {
     navigate('#/tools');
   };
 
-  const handleOpenToolsModalWithUrls = (urls) => {
-    setToolsModalInitialUrls(Array.isArray(urls) ? urls.join('\n') : urls);
-    setToolsModalInitialTab('url-populator');
+  // Sent from a results window, which has to close: Tools is the page behind it.
+  const handleOpenToolsWithUrls = (urls) => {
+    setToolsInitialUrls(Array.isArray(urls) ? urls.join('\n') : urls);
+    handleCloseHttpxResultsModal();
+    handleCloseLiveWebServersResultsModal();
     navigate('#/tools');
   };
 
@@ -4626,20 +4647,42 @@ function App() {
 
   const selectTarget = async (target, sectionHash = null) => {
     if (!target) return;
+    const wf = workflowForTargetType(target.type);
+    const withTarget = (rawHash) => {
+      const parsed = parseHashRoute(rawHash);
+      if (parsed.view === 'workspace' && parsed.workflow) {
+        return serializeHashRoute({ ...parsed, targetId: target.id });
+      }
+      return serializeHashRoute({
+        view: 'workspace',
+        workflow: wf,
+        sectionId: resolveRememberedSection(wf, target.id),
+        targetId: target.id,
+      });
+    };
     if (activeTarget?.id === target.id) {
-      const wf = workflowForTargetType(target.type);
-      navigate(sectionHash || lastWorkspaceHash.current || `#/${wf}/overview`);
+      navigate(sectionHash ? withTarget(sectionHash) : (lastWorkspaceHash.current || withTarget(`#/${wf}/overview`)));
       return;
     }
     userTargetSwitchRef.current = true;
     linkedSectionHashRef.current = sectionHash;
-    // The route effect stays on Scope targets, because a delete there changes the target too.
-    if (route.view === 'targets') {
-      const wf = workflowForTargetType(target.type);
-      navigate(sectionHash || `#/${wf}/${resolveRememberedSection(wf, target.id)}`);
+    if (route.view !== 'workspace') {
+      navigate(withTarget(sectionHash || `#/${wf}/${resolveRememberedSection(wf, target.id)}`));
     }
     await handleActiveSelect(target);
   };
+
+  // Pages that do not depend on a target: title and scroll position once per visit.
+  useEffect(() => {
+    if (!PAGE_TITLES[route.view]) return;
+    document.title = `${PAGE_TITLES[route.view]} \u00b7 Ars0n Framework`;
+    if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
+  }, [route.view]);
+
+  // Clear cached rail child lists when activeTarget switches.
+  useEffect(() => {
+    setChildTargetsBySection({});
+  }, [activeTarget?.id]);
 
   // Keep hash route aligned with targets/active target, remember section, scroll top, focus h1, set title (1.5.2, 1.5.5).
   useEffect(() => {
@@ -4653,7 +4696,7 @@ function App() {
     }
     if (scopeTargets.length === 0) {
       prevActiveTargetIdRef.current = null;
-      document.title = 'Ars0n Framework';
+      if (!PAGE_TITLES[route.view]) document.title = 'Ars0n Framework';
       if (route.view === 'workspace' && window.location.hash && window.location.hash !== '#/') {
         replace('#/');
       }
@@ -4665,24 +4708,56 @@ function App() {
     const prevId = prevActiveTargetIdRef.current;
     const targetChanged = prevId !== null && prevId !== activeTarget.id;
 
+    // Support browser Back/Forward and direct ?t=<id> links: switch active target to match hash.
+    if (
+      route.view === 'workspace' &&
+      route.targetId &&
+      route.targetId !== activeTarget.id &&
+      !targetChanged &&
+      !userTargetSwitchRef.current
+    ) {
+      const targetFromHash = scopeTargets.find((t) => t.id === route.targetId);
+      if (targetFromHash) {
+        if (routeDrivenTargetRef.current !== targetFromHash.id) {
+          routeDrivenTargetRef.current = targetFromHash.id;
+          handleActiveSelect(targetFromHash);
+        }
+        return;
+      }
+      // Unknown or inaccessible target id in hash: fall back to active target via replace.
+      const fallbackSec = resolveRememberedSection(wf, activeTarget.id);
+      replace(serializeHashRoute({ view: 'workspace', workflow: wf, sectionId: fallbackSec, targetId: activeTarget.id }));
+      return;
+    }
+
     if (prevId === null) {
       prevActiveTargetIdRef.current = activeTarget.id;
     } else if (targetChanged) {
       prevActiveTargetIdRef.current = activeTarget.id;
+      const wasRouteDriven = routeDrivenTargetRef.current === activeTarget.id;
+      routeDrivenTargetRef.current = null;
       const linked = parseHashRoute(linkedSectionHashRef.current);
       linkedSectionHashRef.current = null;
-      const nextSection = linked.workflow === wf && isValidSectionId(wf, linked.sectionId)
-        ? linked.sectionId
-        : resolveRememberedSection(wf, activeTarget.id);
-      const nextHash = `#/${wf}/${nextSection}`;
       const isUserSwitch = userTargetSwitchRef.current;
       userTargetSwitchRef.current = false;
-      if (route.view === 'global-scans' || route.view === 'knowledge-base' || route.view === 'tools') {
+
+      const nextSection = wasRouteDriven && route.workflow === wf && isValidSectionId(wf, route.sectionId)
+        ? route.sectionId
+        : linked.workflow === wf && isValidSectionId(wf, linked.sectionId)
+          ? linked.sectionId
+          : resolveRememberedSection(wf, activeTarget.id);
+      const nextHash = serializeHashRoute({
+        view: 'workspace',
+        workflow: wf,
+        sectionId: nextSection,
+        targetId: activeTarget.id,
+      });
+
+      if (route.view === 'global-scans' || route.view === 'knowledge-base' || route.view === 'docs' || route.view === 'tools' || route.view === 'workflows') {
         lastWorkspaceHash.current = nextHash;
         return;
       }
-      // On the same hash nothing would run this effect again, so go on and set the title now.
-      if (serializeHashRoute(route) !== nextHash) {
+      if (!wasRouteDriven && serializeHashRoute(route) !== nextHash) {
         if (isUserSwitch) {
           navigate(nextHash);
         } else {
@@ -4696,13 +4771,24 @@ function App() {
 
     if (route.workflow !== wf) {
       const remembered = resolveRememberedSection(wf, activeTarget.id);
-      replace(`#/${wf}/${remembered}`);
+      replace(serializeHashRoute({ view: 'workspace', workflow: wf, sectionId: remembered, targetId: activeTarget.id }));
       return;
     }
 
     const secId = route.sectionId || 'overview';
-    if (!isValidSectionId(wf, secId)) {
-      replace(`#/${wf}/overview`);
+    const isOffInCustomWf =
+      secId !== 'overview' &&
+      activeWorkflowDef &&
+      activeWorkflowDef.workflow === wf &&
+      !activeWorkflowDef.sections.some((s) => s.id === secId);
+    if (!isValidSectionId(wf, secId) || isOffInCustomWf) {
+      replace(serializeHashRoute({ view: 'workspace', workflow: wf, sectionId: 'overview', targetId: activeTarget.id }));
+      return;
+    }
+
+    // Old bookmarks without ?t=<id> keep working and pick up ?t= via replace without adding history.
+    if (!route.targetId) {
+      replace(serializeHashRoute({ view: 'workspace', workflow: wf, sectionId: secId, targetId: activeTarget.id }));
       return;
     }
 
@@ -4714,27 +4800,31 @@ function App() {
     if (typeof window.scrollTo === 'function') {
       window.scrollTo(0, 0);
     }
-    if (navReasonRef.current !== 'initial') {
+    if (navReasonRef.current !== 'initial' && navReasonRef.current !== 'replace') {
       const focusHeading = () => {
+        const activeEl = document.activeElement;
+        if (activeEl && activeEl.closest?.('[role="dialog"], [role="menu"]')) return;
         const h1 = document.getElementById('af-section-title');
         if (h1 && typeof h1.focus === 'function') {
           h1.focus({ preventScroll: true });
         }
       };
       if (typeof window.requestAnimationFrame === 'function') {
-        window.requestAnimationFrame(focusHeading);
-      } else {
-        focusHeading();
+        const rafId = window.requestAnimationFrame(focusHeading);
+        return () => window.cancelAnimationFrame?.(rafId);
       }
+      focusHeading();
     }
   }, [
     targetsLoaded,
     targetsLoadError,
-    scopeTargets.length,
+    scopeTargets,
     activeTarget,
+    activeWorkflowDef,
     route.view,
     route.workflow,
     route.sectionId,
+    route.targetId,
     navigate,
     replace,
     lastWorkspaceHash,
@@ -5373,6 +5463,30 @@ function App() {
       }
     }
   }, [activeTarget]);
+
+  // Reload Nuclei setup when attack-surface assets or httpx probe results change so a freshly
+  // unlocked Nuclei step immediately has its targets without requiring a target switch.
+  const companyAssetsTotal =
+    (attackSurfaceASNsCount || 0) +
+    (attackSurfaceNetworkRangesCount || 0) +
+    (attackSurfaceIPAddressesCount || 0) +
+    (attackSurfaceLiveWebServersCount || 0) +
+    (attackSurfaceFQDNsCount || 0) +
+    (attackSurfaceCloudAssetsCount || 0);
+
+  useEffect(() => {
+    if (!activeTarget || activeTarget.type !== 'Company') return;
+    if (companyAssetsTotal > 0) {
+      loadNucleiConfig();
+    }
+  }, [activeTarget?.id, companyAssetsTotal]);
+
+  useEffect(() => {
+    if (!activeTarget || activeTarget.type !== 'Wildcard') return;
+    if (mostRecentHttpxScan?.status === 'success' || mostRecentHttpxScan?.status === 'completed') {
+      loadWildcardNucleiConfig();
+    }
+  }, [activeTarget?.id, mostRecentHttpxScan?.scan_id, mostRecentHttpxScan?.status]);
 
   const startNucleiScan = () => {
     return initiateNucleiScan(
@@ -7124,7 +7238,7 @@ function App() {
   // one action that moves this number.
   const fetchArchiveHostCounts = async (targetId) => {
     const id = targetId || (activeTarget && activeTarget.id);
-    if (!id) {
+    if (!id || (!targetId && activeTarget?.type !== 'URL')) {
       setArchiveHostCounts({ waybackurls: null, gau: null, katana: null, gospider: null });
       return;
     }
@@ -8387,13 +8501,128 @@ function App() {
     [autoScan?.isRunning, autoScan?.isPaused, autoScan?.currentStep, autoScan?.steps]
   );
 
+  const assignTargetWorkflow = useCallback(
+    async (targetId, workflowId) => {
+      if (!targetId) return false;
+      const res = await fetch(`/api/scopetarget/${targetId}/workflow`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ workflow_id: workflowId || null }),
+      });
+      if (!res.ok) {
+        const msg = await res.text().catch(() => '');
+        throw new Error(msg || `Failed to switch workflow (${res.status})`);
+      }
+      await Promise.all([fetchScopeTargets({ keepOpen: true }), fetchCustomWorkflows()]);
+      return true;
+    },
+    [fetchCustomWorkflows]
+  );
+
+  const targetDataRefreshSignal = [
+    consolidatedNetworkRangesCount,
+    amassIntelNetworkRanges?.length || 0,
+    consolidatedCompanyDomainsCount,
+    attackSurfaceASNsCount,
+    attackSurfaceCloudAssetsCount,
+    attackSurfaceFQDNsCount,
+    attackSurfaceIPAddressesCount,
+    attackSurfaceLiveWebServersCount,
+    attackSurfaceNetworkRangesCount,
+    consolidatedEndpointCount,
+    attackVectorCounts?.total || 0,
+    reverseWhoisDomains?.length || 0,
+    mostRecentIPPortScan?.scan_id || '',
+    mostRecentIPPortScan?.status || '',
+    mostRecentHttpxScan?.scan_id || '',
+    mostRecentHttpxScan?.status || '',
+    mostRecentShuffleDNSScan?.scan_id || '',
+    mostRecentShuffleDNSScan?.status || '',
+    mostRecentShuffleDNSCustomScan?.scan_id || '',
+    mostRecentShuffleDNSCustomScan?.status || '',
+    mostRecentCeWLScan?.scan_id || '',
+    mostRecentCeWLScan?.status || '',
+    mostRecentGoSpiderScan?.scan_id || '',
+    mostRecentGoSpiderScan?.status || '',
+    mostRecentSubdomainizerScan?.scan_id || '',
+    mostRecentSubdomainizerScan?.status || '',
+    mostRecentCTLCompanyScan?.status || '',
+    mostRecentSecurityTrailsCompanyScan?.status || '',
+    mostRecentCensysCompanyScan?.status || '',
+    mostRecentGitHubReconScan?.status || '',
+    mostRecentShodanCompanyScan?.status || '',
+    mostRecentMetabigorCompanyScan?.status || '',
+    mostRecentGoogleDorkingScanStatus || '',
+    autoScan?.currentStep || '',
+  ].join('|');
+
+  const {
+    targetData,
+    freshlyUnlockedIds,
+    freshlyUnlockedSet: freshlyUnlockedSections,
+    dismissUnlockedSection,
+    refreshTargetData,
+  } = useTargetDataLocks({
+    activeTarget,
+    workflow: activeWorkflowDef,
+    routeSectionId: route?.sectionId || 'overview',
+    scanStore,
+    refreshSignal: targetDataRefreshSignal,
+  });
+
+  const setSectionChildTargets = useCallback((sectionKey, items) => {
+    if (!sectionKey) return;
+    setChildTargetsBySection((prev) => ({
+      ...prev,
+      [sectionKey]: Array.isArray(items) ? items : [],
+    }));
+  }, []);
+
+  const childTargetCounts = useMemo(() => {
+    if (!activeTarget) return null;
+    const wf = workflowForTargetType(activeTarget.type);
+    const linked = (scopeTargets || []).filter((t) => t.parent_id === activeTarget.id);
+    const wildcardLinked = linked.filter((t) => t.type === 'Wildcard').length;
+    const urlLinked = linked.filter((t) => t.type === 'URL').length;
+    const wfItems = childTargetsBySection[`${wf}/wildcard-workflow`];
+    const urlItems = childTargetsBySection[`${wf}/url-workflow`];
+    const wfCount = Array.isArray(wfItems) ? wfItems.length : (wildcardLinked > 0 ? wildcardLinked : null);
+    const urlCount = Array.isArray(urlItems) ? urlItems.length : (urlLinked > 0 ? urlLinked : null);
+    return { wildcard: wfCount, url: urlCount };
+  }, [activeTarget, scopeTargets, childTargetsBySection]);
+
+  const openGlobalScansWithTargets = useCallback((ids) => {
+    setGlobalScansInitialTargetIds(Array.isArray(ids) ? ids : []);
+    navigate('#/global-scans');
+  }, [navigate]);
+
+  const clearGlobalScansInitialTargetIds = useCallback(() => {
+    setGlobalScansInitialTargetIds(null);
+  }, []);
+
+  const hrefForSection = useCallback(
+    (secId) => {
+      if (!activeTarget) return `#/${secId || 'overview'}`;
+      const wf = workflowForTargetType(activeTarget.type);
+      return serializeHashRoute({
+        view: 'workspace',
+        workflow: wf,
+        sectionId: secId || 'overview',
+        targetId: activeTarget.id,
+      });
+    },
+    [activeTarget]
+  );
+
   const ws = {
     WAF_POSTURE,
     activeTarget,
+    activeWorkflowDef,
     amassEnumCompanyCloudDomains,
     amassEnumScannedDomainsCount,
     amassIntelNetworkRanges,
     archiveHostCounts,
+    assignTargetWorkflow,
     attackSurfaceASNsCount,
     attackSurfaceCloudAssetsCount,
     attackSurfaceFQDNsCount,
@@ -8408,6 +8637,9 @@ function App() {
     authzCounts,
     autoScan,
     autoScanCurrentStep,
+    childTargetCounts,
+    childTargetsBySection,
+    clearGlobalScansInitialTargetIds,
     cloudDomains,
     consolidatedCompanyDomains,
     consolidatedCompanyDomainsCount,
@@ -8417,10 +8649,13 @@ function App() {
     consolidatedNetworkRangesCount,
     consolidatedSubdomains,
     createThreatNote,
+    customWorkflows,
     deleteThreatNote,
     detectRun,
     detectRunLive,
+    dismissUnlockedSection,
     dnsRecords,
+    fetchCustomWorkflows,
     dnsxCompanyDnsRecords,
     dnsxScannedDomainsCount,
     endpointScanProgress,
@@ -8656,6 +8891,7 @@ function App() {
     mostRecentCTLCompanyScanStatus,
     mostRecentCTLScan,
     mostRecentCTLScanStatus,
+    mostRecentCeWLScan,
     mostRecentCeWLScanStatus,
     mostRecentCensysCompanyScan,
     mostRecentCensysCompanyScanStatus,
@@ -8708,15 +8944,24 @@ function App() {
     needsSetupTools: null,
     openConfigUpload,
     paramTargetCounts,
+    refreshTargetData,
     replace,
     reverseWhoisDomains,
     route,
     scanHistory,
     scopeTargets,
     screenshotCount,
+    sectionLocks: null,
     selectTarget,
     sessionTokenCounts,
     sessionTtl,
+    freshlyUnlockedIds,
+    freshlyUnlockedSections,
+    globalScansInitialTargetIds,
+    hrefForSection,
+    openGlobalScansWithTargets,
+    setSectionChildTargets,
+    targetData,
     setAccessModalTarget,
     setCompanyConfigTool,
     setCrawlerConfigTool,
@@ -8820,6 +9065,7 @@ function App() {
     wafProbeTargetCount,
     wildfireProgress,
   };
+  ws.sectionLocks = computeSectionLocks(activeWorkflowDef, targetData, ws, scanStore);
 
   return (
     <ScanStateProvider
@@ -8855,6 +9101,7 @@ function App() {
         handleFormSubmit={handleSubmit}
         errorMessage={errorMessage}
         scopeTargets={scopeTargets}
+        customWorkflows={customWorkflows}
       /></Suspense>)}
 
       {showAccountSecurityModal && (<Suspense fallback={null}><AccountSecurityModal
@@ -8890,15 +9137,8 @@ function App() {
         }}
         onOpenTools={() => {
           handleCloseSettingsModal();
-          handleOpenToolsModal();
+          handleOpenTools();
         }}
-      /></Suspense>)}
-
-      {showToolsModal && (<Suspense fallback={null}><ToolsModal
-        show={showToolsModal}
-        handleClose={handleCloseToolsModal}
-        initialTab={toolsModalInitialTab}
-        initialUrls={toolsModalInitialUrls}
       /></Suspense>)}
 
       <Suspense fallback={<div />}>
@@ -8999,7 +9239,7 @@ function App() {
         showHttpxResultsModal={showHttpxResultsModal}
         handleCloseHttpxResultsModal={handleCloseHttpxResultsModal}
         httpxResults={mostRecentHttpxScan}
-        onPopulateBurp={handleOpenToolsModalWithUrls}
+        onPopulateBurp={handleOpenToolsWithUrls}
       /></Suspense>)}
 
       {showGauResultsModal && (<Suspense fallback={null}><GauResultsModal
@@ -9141,6 +9381,8 @@ function App() {
         route={route}
         navigate={navigate}
         lastWorkspaceHash={lastWorkspaceHash}
+        toolsInitialUrls={toolsInitialUrls}
+        onToolsInitialUrlsUsed={clearToolsInitialUrls}
       >
         {activeTarget?.type === 'Company' && <CompanyWorkflow />}
         {activeTarget?.type === 'Wildcard' && <WildcardWorkflow />}
@@ -9156,7 +9398,7 @@ function App() {
           error={metaDataQuery.isLoadingError ? metaDataQuery.error : null}
           setTargetURLs={setMetaDataTargetURLs}
           fetchScopeTargets={fetchScopeTargets}
-          onPopulateBurp={handleOpenToolsModalWithUrls}
+          onPopulateBurp={handleOpenToolsWithUrls}
         />
       </Suspense>
       <Suspense fallback={<div />}>
@@ -9317,7 +9559,7 @@ function App() {
         activeTarget={activeTarget}
         consolidatedNetworkRanges={consolidatedNetworkRanges}
         mostRecentIPPortScan={mostRecentIPPortScan}
-        onPopulateBurp={handleOpenToolsModalWithUrls}
+        onPopulateBurp={handleOpenToolsWithUrls}
       /></Suspense>)}
       {showAmassEnumConfigModal && (<Suspense fallback={null}><AmassEnumConfigModal
         show={showAmassEnumConfigModal}
@@ -9824,18 +10066,6 @@ function App() {
         activeTarget={activeTarget}
       /></Suspense>)}
 
-      {/* Target independent: the knowledge base is the same corpus whatever is selected, which is why
-          it hangs off the header rather than a workflow card. */}
-      {/* Mounted only once opened. Rendering a lazy component with show={false}, which is what the
-          other modals here do, still pulls its chunk on page load and so buys nothing. */}
-      {showKnowledgeBaseModal && (
-        <Suspense fallback={<div />}>
-          <KnowledgeBaseModal
-            show={showKnowledgeBaseModal}
-            onHide={() => setShowKnowledgeBaseModal(false)}
-          />
-        </Suspense>
-      )}
     </WorkspaceContext.Provider>
       </ActivityProvider>
       </ToolPreferencesProvider>

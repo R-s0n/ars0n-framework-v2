@@ -158,10 +158,11 @@ func RunSublist3rScan(w http.ResponseWriter, r *http.Request) {
 // ExecuteAndParseSublist3rScan - the original Sublist3r tool is obsolete (its search-engine
 // scrapers are all blocked, DNSdumpster/Virustotal are broken), so this scan no longer shells out
 // to sublist3r.py. It has been repurposed into a native "Passive OSINT" aggregator that unions
-// subdomains from working, key-free passive sources (RapidDNS, URLScan.io, OTX AlienVault passive
-// DNS, HackerTarget hostsearch). Certificate Transparency is deliberately NOT queried here because
-// the CTL scan already covers crt.sh + certspotter. Each source is best-effort: one failing (e.g. a
-// rate-limit) doesn't fail the scan as long as another returns data.
+// subdomains from working, key-free passive sources (RapidDNS, URLScan.io, HackerTarget hostsearch).
+// AlienVault OTX used to be the fourth; as of December 2026 its API answers 403 "Authentication required"
+// without an account. Certificate Transparency is deliberately NOT queried here because the CTL scan
+// already covers crt.sh + certspotter. Each source is best-effort: one failing (e.g. a rate-limit)
+// doesn't fail the scan as long as another answers. "No names known" is an answer, not a failure.
 func ExecuteAndParseSublist3rScan(scanID, domain string) {
 	ctx, end := BeginScanRun("sublist3r", scanID)
 	defer end()
@@ -174,7 +175,6 @@ func ExecuteAndParseSublist3rScan(scanID, domain string) {
 	}{
 		{"rapiddns", fetchSubdomainsFromRapidDNS},
 		{"urlscan", fetchSubdomainsFromURLScan},
-		{"otx", fetchSubdomainsFromOTX},
 		{"hackertarget", fetchSubdomainsFromHackerTarget},
 	}
 
@@ -204,12 +204,9 @@ func ExecuteAndParseSublist3rScan(scanID, domain string) {
 		return
 	}
 
-	command := "passive sources: rapiddns, urlscan, otx, hackertarget"
-	if len(unique) == 0 {
-		msg := "No subdomains found from any passive source."
-		if len(errs) > 0 {
-			msg += " (" + strings.Join(errs, "; ") + ")"
-		}
+	command := "passive sources: rapiddns, urlscan, hackertarget"
+	if len(usedSources) == 0 {
+		msg := "None of the passive sources answered. (" + strings.Join(errs, "; ") + ")"
 		log.Printf("[PASSIVE-OSINT] %s", msg)
 		UpdateSublist3rScanStatus(scanID, "error", "", msg, command, time.Since(startTime).String())
 		return
@@ -256,13 +253,24 @@ func fetchSubdomainsFromRapidDNS(ctx context.Context, domain string) ([]string, 
 		return nil, err
 	}
 
+	return parseRapidDNSSubdomains(string(bodyBytes), domain)
+}
+
+// rapidDNSTotalRegex reads the row count RapidDNS prints above its table, "Total: <span ...>0</span>".
+var rapidDNSTotalRegex = regexp.MustCompile(`(?i)Total:\s*(?:<[^>]*>\s*)*([0-9]+)`)
+
+// parseRapidDNSSubdomains reads the names out of the page. A page that says "Total: 0" is a normal
+// empty answer. No names and no zero total means the page is not the one this parser knows.
+func parseRapidDNSSubdomains(body, domain string) ([]string, error) {
 	re := regexp.MustCompile(`([A-Za-z0-9_-]+\.)+` + regexp.QuoteMeta(domain))
-	names := re.FindAllString(string(bodyBytes), -1)
-	filtered := filterCTSubdomains(names, domain)
-	if len(filtered) == 0 {
-		return nil, fmt.Errorf("rapiddns: no subdomains parsed from response")
+	names := filterCTSubdomains(re.FindAllString(body, -1), domain)
+	if len(names) > 0 {
+		return names, nil
 	}
-	return filtered, nil
+	if m := rapidDNSTotalRegex.FindStringSubmatch(body); m != nil && strings.Trim(m[1], "0") == "" {
+		return nil, nil
+	}
+	return nil, fmt.Errorf("no subdomains parsed from the response")
 }
 
 // fetchSubdomainsFromURLScan queries urlscan.io's free search API (no API key for search) and pulls
@@ -346,62 +354,24 @@ func fetchSubdomainsFromHackerTarget(ctx context.Context, domain string) ([]stri
 	if err != nil {
 		return nil, err
 	}
-	body := string(bodyBytes)
-	// HackerTarget returns plain text: "subdomain,ip" per line, or an error/rate-limit message.
-	if strings.Contains(body, "API count exceeded") || strings.Contains(body, "error check your search") {
-		return nil, fmt.Errorf("hackertarget: %s", strings.TrimSpace(body))
-	}
-
-	var names []string
-	for _, line := range strings.Split(body, "\n") {
-		parts := strings.SplitN(strings.TrimSpace(line), ",", 2)
-		if len(parts) >= 1 && parts[0] != "" {
-			names = append(names, parts[0])
-		}
-	}
-	return filterCTSubdomains(names, domain), nil
+	return parseHackerTargetSubdomains(string(bodyBytes), domain)
 }
 
-// fetchSubdomainsFromOTX queries AlienVault OTX passive DNS (free, but aggressively rate-limited).
-func fetchSubdomainsFromOTX(ctx context.Context, domain string) ([]string, error) {
-	requestURL := fmt.Sprintf("https://otx.alienvault.com/api/v1/indicators/domain/%s/passive_dns", url.QueryEscape(domain))
-	log.Printf("[PASSIVE-OSINT] [DEBUG] Requesting OTX: %s", requestURL)
-	client := &http.Client{Timeout: 30 * time.Second}
-
-	req, err := http.NewRequestWithContext(ctx, "GET", requestURL, nil)
-	if err != nil {
-		return nil, err
+// parseHackerTargetSubdomains reads "subdomain,ip" lines. Refusals arrive as plain text with status
+// 200, for example "API count exceeded". "error invalid host" means it knows no such name.
+func parseHackerTargetSubdomains(body, domain string) ([]string, error) {
+	text := strings.TrimSpace(body)
+	lower := strings.ToLower(text)
+	if strings.HasPrefix(lower, "error invalid host") {
+		return nil, nil
 	}
-	req.Header.Set("User-Agent", "ars0n-framework-v2")
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("otx returned status %d", resp.StatusCode)
-	}
-
-	bodyBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-
-	var data struct {
-		PassiveDNS []struct {
-			Hostname string `json:"hostname"`
-		} `json:"passive_dns"`
-	}
-	if err := json.Unmarshal(bodyBytes, &data); err != nil {
-		return nil, fmt.Errorf("failed to decode otx response: %v", err)
+	if strings.HasPrefix(lower, "error") || strings.Contains(lower, "api count exceeded") {
+		return nil, fmt.Errorf("%s", text)
 	}
 
 	var names []string
-	for _, r := range data.PassiveDNS {
-		names = append(names, r.Hostname)
+	for _, line := range strings.Split(text, "\n") {
+		names = append(names, strings.SplitN(line, ",", 2)[0])
 	}
 	return filterCTSubdomains(names, domain), nil
 }
