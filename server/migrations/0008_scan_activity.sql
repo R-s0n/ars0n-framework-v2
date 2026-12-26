@@ -3,10 +3,12 @@
 
 CREATE OR REPLACE FUNCTION ars0n_stamp_scan_finished() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  -- An imported run arrives as an INSERT that is already finished. When it finished is not known, so
+  -- only a status change stamps the time.
   IF TG_OP = 'INSERT' OR NEW.status IS DISTINCT FROM OLD.status THEN
     IF NEW.status IN ('pending','queued','starting','running','processing','cancelling','awaiting_input','paused') THEN
       NEW.finished_at := NULL;
-    ELSIF NEW.finished_at IS NULL THEN
+    ELSIF TG_OP = 'UPDATE' AND NEW.finished_at IS NULL THEN
       NEW.finished_at := NOW();
     END IF;
   END IF;

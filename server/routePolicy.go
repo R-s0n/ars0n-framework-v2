@@ -276,7 +276,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/subfinder/{scan_id}":                      {Kind: PolicyChildResource, ParamName: "scan_id", Child: utils.ChildTargetLookup{Table: "subfinder_scans", IDColumn: "scan_id"}},
 	"/shuffledns/{scan_id}":                     {Kind: PolicyChildResource, ParamName: "scan_id", Child: utils.ChildTargetLookup{Table: "shuffledns_scans", IDColumn: "scan_id"}},
 	"/cewl/{scan_id}":                           {Kind: PolicyChildResource, ParamName: "scan_id", Child: utils.ChildTargetLookup{Table: "cewl_scans", IDColumn: "scan_id"}},
-	"/cewl-wordlist/{scan_id}":                  {Kind: PolicyChildResource, ParamName: "scan_id", Child: utils.ChildTargetLookup{Table: "shufflednscustom_scans", IDColumn: "scan_id"}},
+	"/cewl-wordlist/{scan_id}":                  {Kind: PolicyChildResource, ParamName: "scan_id", Child: utils.ChildTargetLookup{Table: "shuffledns_scans", IDColumn: "scan_id"}},
 	"/gospider/{scan_id}":                       {Kind: PolicyChildResource, ParamName: "scan_id", Child: utils.ChildTargetLookup{Table: "gospider_scans", IDColumn: "scan_id"}},
 	"/subdomainizer/{scan_id}":                  {Kind: PolicyChildResource, ParamName: "scan_id", Child: utils.ChildTargetLookup{Table: "subdomainizer_scans", IDColumn: "scan_id"}},
 	"/nuclei-screenshot/{scan_id}":              {Kind: PolicyChildResource, ParamName: "scan_id", Child: utils.ChildTargetLookup{Table: "nuclei_screenshots", IDColumn: "scan_id"}},
@@ -654,6 +654,8 @@ func authAndRBACMiddleware(next http.Handler) http.Handler {
 					}
 				} else if cerr != nil && !errors.Is(cerr, pgx.ErrNoRows) {
 					log.Printf("[WARN] RBAC child lookup failed (%s=%s): %v", policy.Child.Table, resID, cerr)
+					utils.WriteError(w, http.StatusForbidden, "target_access_denied", "Cannot verify access to scope target")
+					return
 				}
 			}
 			next.ServeHTTP(w, r)
@@ -710,6 +712,10 @@ func authAndRBACMiddleware(next http.Handler) http.Handler {
 						if !enforceTargetAccess(ctx, w, r, user, targetID, writeReq) {
 							return
 						}
+					} else if cerr != nil && !errors.Is(cerr, pgx.ErrNoRows) {
+						log.Printf("[WARN] RBAC replay flow lookup failed (%s): %v", flowID, cerr)
+						utils.WriteError(w, http.StatusForbidden, "target_access_denied", "Cannot verify access to scope target")
+						return
 					}
 				}
 			}

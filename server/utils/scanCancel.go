@@ -556,6 +556,37 @@ func cancelMetadataAdapter(ctx context.Context, runID string, opts CancelOptions
 	}, nil
 }
 
+// wafProbeAbortGrace is how long a probe may take after SIGTERM to finish the request it is in and
+// print its full document. One request may take 15 seconds and wafw00f 45.
+var wafProbeAbortGrace = 60 * time.Second
+
+// stopWAFProbeRunner ends the runner of an aborted probe. The probe answers SIGTERM with its verdict,
+// findings and recommendations on stdout, and cancelling the run context kills the docker client that
+// carries them. So the context is cancelled at once only when no probe process was signalled.
+func stopWAFProbeRunner(scanID string, signalled int, stop *StopCause) {
+	done, alive := ScanRunDone(scanID)
+	if !alive || signalled == 0 {
+		CancelScanRun(scanID, stop)
+		return
+	}
+	grace := time.NewTimer(wafProbeAbortGrace)
+	go func() {
+		defer grace.Stop()
+		select {
+		case <-done:
+		case <-grace.C:
+			log.Printf("[WARN] Aborted WAF probe %s sent no result in time; stopping its runner", scanID)
+			CancelScanRun(scanID, stop)
+		}
+	}()
+}
+
+// wafProbeStopping reports whether an aborted probe is still finishing its document. A second cancel
+// signals it again instead of answering that there is nothing to stop.
+func wafProbeStopping(scanID, status string) bool {
+	return (status == "aborted" || status == "cancelled") && ScanRunAlive(scanID)
+}
+
 func cancelWAFProbeAdapter(ctx context.Context, runID string, opts CancelOptions) (CancelResult, error) {
 	var status, targetID string
 	if err := dbPool.QueryRow(ctx,
@@ -563,7 +594,7 @@ func cancelWAFProbeAdapter(ctx context.Context, runID string, opts CancelOptions
 		runID).Scan(&status, &targetID); err != nil {
 		return CancelResult{}, err
 	}
-	if !isFlipLiveStatus(status) {
+	if !isFlipLiveStatus(status) && !wafProbeStopping(runID, status) {
 		return CancelResult{
 			ScopeTargetID:   targetID,
 			Status:          status,
@@ -572,13 +603,14 @@ func cancelWAFProbeAdapter(ctx context.Context, runID string, opts CancelOptions
 			Message:         fmt.Sprintf("WAF probe scan is already in status %q.", status),
 		}, nil
 	}
-	killed, killErr := killTaggedInContainer(ctx, "ars0n-framework-v2-waf-probe-1", runID)
+	// Mark the row first: a probe that dies before it can print anything must not end as "error".
 	_, err := dbPool.Exec(ctx, `UPDATE waf_probe_scans SET status = 'aborted' WHERE scan_id = $1::uuid AND status IN ('pending','running')`, runID)
 	if err != nil {
 		return CancelResult{}, err
 	}
+	killed, killErr := killTaggedInContainer(ctx, "ars0n-framework-v2-waf-probe-1", runID)
 	RecordScanStop(ctx, "waf_probe", runID, opts.Stop)
-	CancelScanRun(runID, opts.Stop)
+	stopWAFProbeRunner(runID, killed, opts.Stop)
 	alive := ScanRunAlive(runID)
 	res := CancelResult{
 		ScopeTargetID:    targetID,
@@ -615,9 +647,9 @@ func cancelWAFProbeRunAdapter(ctx context.Context, runID string, opts CancelOpti
 		if targetID == "" {
 			targetID = tid
 		}
-		if isFlipLiveStatus(st) {
+		if isFlipLiveStatus(st) || wafProbeStopping(sid, st) {
 			liveCount++
-			if st == "running" {
+			if st != "pending" {
 				runningIDs = append(runningIDs, sid)
 			}
 		}
@@ -639,22 +671,25 @@ func cancelWAFProbeRunAdapter(ctx context.Context, runID string, opts CancelOpti
 	}
 	killed := 0
 	var killErr error
+	alive := false
 	for _, sid := range runningIDs {
 		n, kerr := killTaggedInContainer(ctx, "ars0n-framework-v2-waf-probe-1", sid)
 		killed += n
 		if kerr != nil && killErr == nil {
 			killErr = kerr
 		}
-		CancelScanRun(sid, opts.Stop)
+		stopWAFProbeRunner(sid, n, opts.Stop)
+		alive = alive || ScanRunAlive(sid)
 	}
 	RecordScanStop(ctx, "waf_probe_run", runID, opts.Stop)
 	res := CancelResult{
-		ScopeTargetID:   targetID,
-		Status:          "aborted",
-		State:           "cancelled",
-		Cancelled:       true,
-		KilledProcesses: killed,
-		Message:         fmt.Sprintf("Aborted WAF probe batch (%d queued/running probe(s)).", liveCount),
+		ScopeTargetID:    targetID,
+		Status:           "aborted",
+		State:            cancelResultState("aborted", alive),
+		Cancelled:        true,
+		KilledProcesses:  killed,
+		RunnerStillAlive: alive,
+		Message:          fmt.Sprintf("Aborted WAF probe batch (%d queued/running probe(s)).", liveCount),
 	}
 	if killErr != nil {
 		res.KillError = killErr.Error()

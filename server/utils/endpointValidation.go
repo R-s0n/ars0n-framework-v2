@@ -235,6 +235,11 @@ func RunEndpointValidation(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]interface{}{"scan_id": scanID, "total_endpoints": pre.Total})
 }
 
+// validationTimeLimit bounds one validation run. Two hours is the ceiling. A run that needs longer
+// than that is being asked to validate more than an operator can act on, and the dry run says so
+// before any traffic is sent.
+var validationTimeLimit = 2 * time.Hour
+
 func ExecuteEndpointValidation(scanID, scopeTargetID string, probe ProbeContext) {
 	started := time.Now()
 	baseCtx, finishRun := BeginScanRun("endpoint_validation", scanID)
@@ -249,9 +254,7 @@ func ExecuteEndpointValidation(scanID, scopeTargetID string, probe ProbeContext)
 		}
 	}()
 
-	// Two hours is the ceiling. A run that needs longer than that is being asked to validate more
-	// than an operator can act on, and the dry run says so before any traffic is sent.
-	ctx, cancel := RunWithTimeLimit(baseCtx, 2*time.Hour)
+	ctx, cancel := RunWithTimeLimit(baseCtx, validationTimeLimit)
 	defer cancel()
 
 	updateValidationStatus(scanID, "running", 0, 0)

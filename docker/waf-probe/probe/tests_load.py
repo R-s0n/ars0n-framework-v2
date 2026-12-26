@@ -500,6 +500,10 @@ def post_load_health(ctx):
     if not ctx.canary:
         return {"verdict": "unknown", "reason": "no canary configured"}
     result = ctx.canary.recovery_check()
+    stopped = (ctx.governor.aborted or {}).get("rule_id") == "operator_kill"
+    if stopped and result["verdict"] == "not_recovered":
+        # Nothing was measured, so this must not become a finding against the target.
+        return {"verdict": "unknown", "reason": "stopped by the operator before the target was checked"}
     result["note"] = {
         "recovered": "The target returned to baseline after the load phase.",
         "degraded": ("The target answered but is still slower than baseline. Rate recommendations "

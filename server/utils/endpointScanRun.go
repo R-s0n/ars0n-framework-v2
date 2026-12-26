@@ -103,6 +103,13 @@ func executeEndpointScan(runID, scopeTargetID string, probe ProbeContext, total 
 		return
 	}
 
+	// The time limit is not a cancel. What validation did not reach is recorded as unverified and is
+	// still investigated, so the run goes on and ends partial.
+	if vStatus == "cancelled" && vAbort == "" &&
+		timeLimitStop("endpoint_validation", validationScanID) != nil {
+		vStatus = "partial"
+	}
+
 	// Nothing measured, so nothing to investigate against.
 	if vStatus == "error" || vStatus == "" {
 		msg := vError
@@ -177,7 +184,13 @@ func executeEndpointScan(runID, scopeTargetID string, probe ProbeContext, total 
 	status := "success"
 	note := ""
 	errMsg := ""
+	limitStop := timeLimitStop("endpoint_investigation", investigationScanID)
 	switch {
+	case iStatus == "cancelled" && limitStop != nil && !endpointRunCancelled(runID):
+		RecordScanStop(context.Background(), "endpoint_scan", runID, limitStop)
+		status = "aborted"
+		note = "The deep checks reached their 45-minute limit. The validation verdicts and everything " +
+			"the investigation found before the limit are saved."
 	case iStatus == "cancelled":
 		status = "aborted"
 		note = "The scan was cancelled by the operator. The validation verdicts and every endpoint " +
@@ -193,6 +206,19 @@ func executeEndpointScan(runID, scopeTargetID string, probe ProbeContext, total 
 	}
 
 	finishEndpointScanWithEligibility(runID, status, errMsg, note, eligible, breakdownJSON, started)
+}
+
+// timeLimitStop returns the recorded stop of a phase that ended at its own run time limit, or nil
+// when it ended any other way.
+func timeLimitStop(kindKey, runID string) *StopCause {
+	c := &StopCause{}
+	if err := dbPool.QueryRow(context.Background(), `
+		SELECT COALESCE(stopped_by, ''), COALESCE(stop_reason, ''), COALESCE(stop_detail, '')
+		FROM scan_run_meta WHERE kind = $1 AND run_id = $2`,
+		kindKey, runID).Scan(&c.By, &c.Reason, &c.Detail); err != nil || c.Reason != "run_time_limit" {
+		return nil
+	}
+	return c
 }
 
 // countInvestigationEligible reports how many endpoints phase 2 will take, and what verdicts they

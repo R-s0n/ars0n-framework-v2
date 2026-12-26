@@ -287,7 +287,7 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 		for _, urlID := range config.URLIds {
 			var url string
 			err := dbPool.QueryRow(context.Background(),
-				`SELECT url FROM target_urls WHERE id = $1`, urlID).Scan(&url)
+				`SELECT url FROM target_urls WHERE id = $1 AND scope_target_id = $2`, urlID, scopeTargetID).Scan(&url)
 			if err != nil {
 				log.Printf("[WARN] Failed to get URL for ID %s: %v", urlID, err)
 				continue

@@ -195,7 +195,8 @@ func ExecuteIPPortScan(scanID, scopeTargetID string) {
 	}
 
 	// Update scan with total ranges
-	updateIPPortScanProgress(scanID, "discovering_ips", len(networkRanges), 0, 0, 0, 0)
+	updateIPPortScanProgress(scanID, "running", len(networkRanges), 0, 0, 0, 0)
+	ReportScanProgress(scanCtx, "ip_port_scan", scanID, 0, len(networkRanges), "Finding live IPs", "")
 
 	// Phase 1: Discover live IPs
 	liveIPs, err := discoverLiveIPs(scanCtx, scanID, networkRanges, plan)
@@ -222,7 +223,8 @@ func ExecuteIPPortScan(scanID, scopeTargetID string) {
 	}
 
 	log.Printf("[IP-PORT-SCAN] [INFO] Discovered %d live IPs", len(liveIPs))
-	updateIPPortScanProgress(scanID, "port_scanning", len(networkRanges), len(networkRanges), len(liveIPs), 0, 0)
+	updateIPPortScanProgress(scanID, "running", len(networkRanges), len(networkRanges), len(liveIPs), 0, 0)
+	ReportScanProgress(scanCtx, "ip_port_scan", scanID, len(networkRanges), len(networkRanges), "Scanning ports", "")
 
 	// Phase 2: Port scan for web services
 	liveWebServers, err := discoverLiveWebServers(scanCtx, scanID, liveIPs, plan)

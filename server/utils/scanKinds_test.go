@@ -370,3 +370,31 @@ func TestScanKindContainersAreScannerContainers(t *testing.T) {
 		}
 	}
 }
+
+// Rows are scanned into fixed lists of fields, so SELECT * breaks every read of a scan table as
+// soon as a migration adds a column: the list comes back empty and the history looks lost.
+func TestScanTablesAreNeverReadWithSelectStar(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no source files found: %v", err)
+	}
+	tables := map[string]bool{}
+	for _, kind := range ScanKinds() {
+		tables[kind.Table] = true
+	}
+	selectStar := regexp.MustCompile(`(?i)select\s+\*\s+from\s+(\w+)`)
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range selectStar.FindAllStringSubmatch(string(src), -1) {
+			if tables[m[1]] {
+				t.Errorf("%s reads %s with SELECT *; name the columns", file, m[1])
+			}
+		}
+	}
+}

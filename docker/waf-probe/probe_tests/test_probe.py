@@ -512,6 +512,41 @@ class TestGovernorLatencyFloor(unittest.TestCase):
         self.assertIsNone(g.aborted, "an already-slow target must not abort on its normal latency")
 
 
+class TestRecoveryCheckStopsOnAbort(unittest.TestCase):
+    """After SIGTERM no request goes out any more, so waiting for a healthy answer only outlasts
+    the backend's grace period, and the finished document is lost."""
+
+    def test_aborted_probe_does_not_wait_for_recovery(self):
+        from unittest import mock
+        from probe import governor
+
+        class Recorder:
+            calls = 0
+
+            def get(self, *args, **kwargs):
+                Recorder.calls += 1
+                raise AssertionError("no request may be sent after an abort")
+
+        cfg = config.default_config()
+        g = governor.Governor(cfg)
+        g.aborted = {"rule_id": "operator_abort"}
+        canary = governor.Canary(cfg, Recorder(), g, "http://127.0.0.1/")
+        with mock.patch.object(governor.time, "sleep"):
+            result = canary.recovery_check()
+        self.assertEqual(Recorder.calls, 0)
+        self.assertFalse(result["recovered"])
+
+        class Ctx:
+            pass
+
+        ctx = Ctx()
+        ctx.canary, ctx.governor = canary, g
+        g.aborted = None
+        g.kill()
+        with mock.patch.object(governor.time, "sleep"):
+            self.assertEqual(tests_load.post_load_health(ctx)["verdict"], "unknown")
+
+
 class TestNewCharacterisationTests(unittest.TestCase):
     """Decision logic for the four tests added when everything became on-by-default.
 

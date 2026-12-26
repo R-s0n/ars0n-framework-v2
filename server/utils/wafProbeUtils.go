@@ -633,9 +633,10 @@ func ExecuteAndParseWAFProbeScan(scanID, targetURL, scopeTargetID string, cfgJSO
 	execTime := time.Since(start).String()
 	out, errOut := stdout.String(), stderr.String()
 
-	if baseCtx.Err() != nil {
+	// A document that arrived whole is stored below, even if the run was cancelled just after it.
+	if baseCtx.Err() != nil && !json.Valid(stdout.Bytes()) {
 		log.Printf("[PROBE] Probe aborted for %s (scan %s)", targetURL, scanID)
-		if partial := recoverCheckpoint(checkpoint); partial != "" {
+		if partial := recoverCheckpoint(checkpoint, "aborted", "operator_kill", "stopped by the operator"); partial != "" {
 			storeProbeResult(scanID, scopeTargetID, "aborted", partial, cmdStr, execTime, out, errOut)
 			return
 		}
@@ -647,7 +648,8 @@ func ExecuteAndParseWAFProbeScan(scanID, targetURL, scopeTargetID string, cfgJSO
 		// v1 wrote an empty error row here and the operator lost everything. Recover whatever the
 		// probe checkpointed and store it as a partial result instead.
 		log.Printf("[PROBE] Probe timed out for %s after %s", targetURL, timeout)
-		if partial := recoverCheckpoint(checkpoint); partial != "" {
+		if partial := recoverCheckpoint(checkpoint, "partial", "backend_timeout",
+			"the backend timeout expired; this is what the probe had learned by then"); partial != "" {
 			storeProbeResult(scanID, scopeTargetID, "partial", partial, cmdStr, execTime, out, errOut)
 			return
 		}
@@ -711,7 +713,7 @@ func probeTimeout(cfgJSON []byte) time.Duration {
 	return time.Duration(seconds) * time.Second
 }
 
-func recoverCheckpoint(path string) string {
+func recoverCheckpoint(path, status, ruleID, detail string) string {
 	out, err := exec.Command("docker", "exec", wafProbeContainer, "cat", path).Output()
 	if err != nil {
 		return ""
@@ -721,10 +723,10 @@ func recoverCheckpoint(path string) string {
 		return ""
 	}
 	probe["run"] = map[string]interface{}{
-		"status": "partial",
+		"status": status,
 		"abort_reason": map[string]interface{}{
-			"rule_id": "backend_timeout",
-			"detail":  "the backend timeout expired; this is what the probe had learned by then",
+			"rule_id": ruleID,
+			"detail":  detail,
 		},
 	}
 	recovered, err := json.Marshal(probe)
@@ -737,11 +739,13 @@ func recoverCheckpoint(path string) string {
 func storeProbeResult(scanID, scopeTargetID, status, result, cmdStr, execTime, stdout, stderr string) {
 	posture, requests, trips := probeSummary(result)
 
+	// A probe can finish just as it is aborted. The row stays aborted then, but keeps the result.
 	query := `UPDATE waf_probe_scans
-	          SET status = $1, result = $2, error = '', stdout = $3, stderr = $4, command = $5,
+	          SET status = CASE WHEN status IN ('aborted', 'cancelled') THEN status ELSE $1 END,
+	              result = $2, error = '', stdout = $3, stderr = $4, command = $5,
 	              execution_time = $6, posture = $7, requests_sent = $8, trips_used = $9,
 	              schema_version = 2
-	          WHERE scan_id = $10 AND (status NOT IN ('aborted', 'cancelled') OR $1 IN ('aborted', 'cancelled'))`
+	          WHERE scan_id = $10`
 	if _, err := dbPool.Exec(context.Background(), query, status, result, truncateForLog(stdout),
 		truncateForLog(stderr), cmdStr, execTime, posture, requests, trips, scanID); err != nil {
 		log.Printf("[PROBE] Failed to store result: %v", err)
@@ -951,12 +955,18 @@ func GetWAFProbeScanStatus(w http.ResponseWriter, r *http.Request) {
 		TripsUsed     int       `json:"trips_used"`
 		SchemaVersion int       `json:"schema_version"`
 	}
+	alive := ScanRunAlive(scanID) // read before the row, so a result stored in between is not missed
 	if err := dbPool.QueryRow(context.Background(), query, scanID).Scan(
 		&scan.ScanID, &scan.URL, &scan.Status, &scan.Result, &scan.Error, &scan.Command,
 		&scan.ExecutionTime, &scan.CreatedAt, &scan.Posture, &scan.RequestsSent,
 		&scan.TripsUsed, &scan.SchemaVersion); err != nil {
 		http.Error(w, "Scan not found", http.StatusNotFound)
 		return
+	}
+	// An aborted probe still prints its document. Callers poll this route until the status is final
+	// and then read the result, so the status is not final before the runner has stored it.
+	if alive && scan.Status == "aborted" {
+		scan.Status = "running"
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -1024,6 +1034,11 @@ func GetWAFProbeRunResults(w http.ResponseWriter, r *http.Request) {
 	                 execution_time, created_at, COALESCE(posture,''),
 	                 COALESCE(requests_sent,0), COALESCE(trips_used,0)
 	          FROM waf_probe_scans WHERE run_id = $1 ORDER BY created_at ASC`
+	// Read before the rows, so a probe that stores its result in between still counts as in progress.
+	live := map[string]bool{}
+	for _, run := range LiveScanRuns() {
+		live[run.RunID] = true
+	}
 	rows, err := dbPool.Query(context.Background(), query, runID)
 	if err != nil {
 		http.Error(w, "Failed to fetch run", http.StatusInternalServerError)
@@ -1047,8 +1062,9 @@ func GetWAFProbeRunResults(w http.ResponseWriter, r *http.Request) {
 		totalRequests += requestsSent
 		totalTrips += tripsUsed
 		// pending and running are the only states still to come; everything else is terminal,
-		// including error and aborted, which are finished outcomes rather than progress.
-		if status != "pending" && status != "running" {
+		// including error and aborted, which are finished outcomes rather than progress. An aborted
+		// probe whose runner is alive has not stored its document yet.
+		if status != "pending" && status != "running" && !live[scanID] {
 			done++
 		}
 		endpoints = append(endpoints, map[string]interface{}{

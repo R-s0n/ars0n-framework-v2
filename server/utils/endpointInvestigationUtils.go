@@ -999,8 +999,13 @@ func GetEndpointInvestigationResults(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	scopeTargetID := vars["scope_target_id"]
 
+	// A run whose deep checks stopped at their time limit is stored as cancelled, but it covers every
+	// endpoint. A run stopped halfway must not hide an older complete one.
 	query := `SELECT result FROM endpoint_investigation_scans 
-	          WHERE scope_target_id = $1 AND status = 'success' 
+	          WHERE scope_target_id = $1
+	            AND (status = 'success'
+	                 OR (status = 'cancelled' AND total_endpoints > 0
+	                     AND processed_endpoints >= total_endpoints AND COALESCE(result, '') <> ''))
 	          ORDER BY created_at DESC LIMIT 1`
 
 	var resultJSON *string
@@ -1137,6 +1142,9 @@ func loadObservedParams(scopeTargetID string) map[string]map[string]string {
 	return out
 }
 
+// tier1TimeLimit bounds the paced Tier 1 checks of one investigation.
+var tier1TimeLimit = 45 * time.Minute
+
 // runInvestigationTier1 builds the Tier 1 work list and runs it under the measured rate budget.
 //
 // Only endpoints Validate called valid are eligible for the differential: comparing an
@@ -1211,7 +1219,7 @@ func runInvestigationTier1(parentCtx context.Context, scanID, scopeTargetID stri
 		})
 	}
 
-	ctx, cancel := RunWithTimeLimit(parentCtx, 45*time.Minute)
+	ctx, cancel := RunWithTimeLimit(parentCtx, tier1TimeLimit)
 	defer cancel()
 
 	cfg := DefaultTier1Config()

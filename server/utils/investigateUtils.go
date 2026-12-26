@@ -405,7 +405,7 @@ func GetInvestigateScanStatus(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	scanID := vars["scan_id"]
 
-	query := `SELECT * FROM investigate_scans WHERE scan_id = $1`
+	query := `SELECT id, scan_id, scope_target_id, status, result, error, stdout, stderr, command, execution_time, created_at FROM investigate_scans WHERE scan_id = $1`
 	var scan InvestigateStatus
 	var result, error, stdout, stderr, command, execTime sql.NullString
 
@@ -461,7 +461,7 @@ func GetInvestigateScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `SELECT * FROM investigate_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
+	query := `SELECT id, scan_id, scope_target_id, status, result, error, stdout, stderr, command, execution_time, created_at FROM investigate_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
 	rows, err := dbPool.Query(context.Background(), query, scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get investigate scans for target %s: %v", scopeTargetID, err)

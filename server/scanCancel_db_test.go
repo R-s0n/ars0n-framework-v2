@@ -55,7 +55,7 @@ func TestMigration0008StampsFinishedAt(t *testing.T) {
 		t.Fatalf("row moving back to running must clear finished_at, got %v", fin.Time)
 	}
 
-	// 2. INSERT directly with terminal status sets finished_at.
+	// 2. INSERT directly with terminal status is an imported run: when it finished is not known.
 	scan2 := uuid.New().String()
 	if _, err := pool.Exec(ctx, `INSERT INTO subfinder_scans (scan_id, domain, status, scope_target_id) VALUES ($1, 'm0008.example', 'success', $2)`, scan2, targetID); err != nil {
 		t.Fatalf("insert scan2 success: %v", err)
@@ -63,8 +63,8 @@ func TestMigration0008StampsFinishedAt(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT finished_at FROM subfinder_scans WHERE scan_id = $1`, scan2).Scan(&fin); err != nil {
 		t.Fatalf("select scan2: %v", err)
 	}
-	if !fin.Valid {
-		t.Fatal("INSERT with status=success must stamp finished_at")
+	if fin.Valid {
+		t.Fatalf("INSERT with status=success must leave finished_at NULL, got %v", fin.Time)
 	}
 
 	// 3. Deleting scope_target cascades to scan_run_meta.
