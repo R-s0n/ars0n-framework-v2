@@ -1,1194 +1,941 @@
 import React from 'react';
-import { StatusPill } from '../../components/ui';
-import { formatCount } from '../../utils/formatters';
-import FlowCardMetric from '../shared/FlowCardMetric';
+import { CardGrid, Callout, ToolCard } from '../../components/ui';
+import { useScanActions, useScanState } from '../../scan/useScanState';
+import { useToolPreferences } from '../../scan/useToolPreferences';
+import { useNow } from '../../scan/useNow';
+import { formatCount, formatElapsedClock, parseServerTime } from '../../utils/formatters';
 import { VECTOR_INSERTION_POINTS, insertionPointLabel } from '../shared/threatHelpers';
-import URLToolCard from '../shared/URLToolCard';
-import { Alert, Button, Card, Col, ProgressBar, Row, Spinner } from 'react-bootstrap';
 
-export function URLStartingPointBody({ ws }) {
-  const {
-    WAF_POSTURE,
-    activeTarget,
-    handleOpenExtensionInstallModal,
-    handleOpenManualCrawlResultsModal,
-    handleOpenTargetUrl,
-    handleOpenWAFProbeResultsModal,
-    isWAFProbeScanning,
-    manualCrawlAdjacentCount,
-    manualCrawlAdjacentHostCount,
-    manualCrawlAuthHostCount,
-    manualCrawlConnected,
-    manualCrawlDirectCount,
-    setShowWAFProbeConfigModal,
-    setWafProbeRunError,
-    startWAFProbeScan,
-    wafProbeCard,
-    wafProbeRunError,
-    wafProbeScans,
-    wafProbeTargetCount,
-  } = ws;
+function UrlScanCard({
+  cardKey,
+  toolKey,
+  sectionKey,
+  metrics,
+  onStart,
+  onResults,
+  onHistory = null,
+  onConfigure = null,
+  more = undefined,
+  span = 'auto',
+  resultsDisabledOverride = undefined,
+  children = null,
+}) {
+  const scan = useScanState(toolKey);
+  const { isTurnedOff } = useToolPreferences();
+  const { start } = useScanActions(toolKey, { sectionKey, isTurnedOff });
+
+  const resultsDisabled =
+    resultsDisabledOverride !== undefined ? resultsDisabledOverride : !scan.hasEverRun;
+
+  const actions = {
+    primary: { onClick: () => start(onStart) },
+    views: [{ label: 'Results', onClick: onResults, disabled: resultsDisabled }],
+    ...(onHistory ? { history: { onClick: onHistory } } : {}),
+    ...(onConfigure ? { configure: { onClick: onConfigure } } : {}),
+    ...(more ? { more } : {}),
+  };
+
   return (
-    <>
-<Row className="mb-4 g-3">
-                  <Col md={6}>
-                    <Card className={`h-100 text-center af-tool-card ${manualCrawlConnected ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="mb-2 fs-6">Manual Crawling</Card.Title>
-                        <Card.Text className="small mb-2" style={{ color: 'var(--af-text-secondary)' }}>
-                          Manually browse the application to discover authenticated areas, dynamic content, and endpoints that automated tools miss. Navigate as a real user to capture hidden functionality and attack surfaces.
-                        </Card.Text>
-                        <div className="text-center mb-3">
-                          <StatusPill
-                            status={manualCrawlConnected ? 'completed' : 'idle'}
-                            label={manualCrawlConnected ? 'Actively Recording Session' : 'No Active Recording'}
-                          />
-                        </div>
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${manualCrawlDirectCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(manualCrawlDirectCount)}</div>
-                              <div className="af-metric-label card-metric-label">Direct Endpoints</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${manualCrawlAdjacentCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(manualCrawlAdjacentCount)}</div>
-                              <div className="af-metric-label card-metric-label">Adjacent Endpoints</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${manualCrawlAdjacentHostCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(manualCrawlAdjacentHostCount)}</div>
-                              <div className="af-metric-label card-metric-label">Adjacent Hosts</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${manualCrawlAuthHostCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(manualCrawlAuthHostCount)}</div>
-                              <div className="af-metric-label card-metric-label">Auth Hosts</div>
-                            </div>
-                          </div>
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenExtensionInstallModal}>
-                              Install Extension
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenManualCrawlResultsModal}>
-                              Results
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-scan"
-                              onClick={handleOpenTargetUrl}
-                              disabled={!activeTarget || !activeTarget.scope_target}
-                            >
-                              Crawl Target URL
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                  <Col md={6}>
-                    <Card className={`h-100 text-center af-tool-card ${isWAFProbeScanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="mb-2 fs-6">Routing &amp; WAF Probe</Card.Title>
-                        <Card.Text className="small mb-2" style={{ color: 'var(--af-text-secondary)' }}>
-                          Characterize how the target routes requests, handles volume, and blocks traffic, then apply the measured limits to every tool in the workflow.
-                        </Card.Text>
-                        <div className="text-center mt-1 mb-2">
-                          {isWAFProbeScanning ? (
-                            <div className="d-inline-flex align-items-center gap-2">
-                              <StatusPill status="running" label="Probing the target" />
-                              <Spinner animation="border" size="sm" />
-                            </div>
-                          ) : wafProbeCard.topBlocker ? (
-                            <div className="text-danger small fw-semibold">
-                              <i className="bi bi-exclamation-triangle-fill me-2" aria-hidden="true" />
-                              {wafProbeCard.topBlocker}
-                            </div>
-                          ) : wafProbeCard.state === 'ok' && wafProbeCard.blockers > 0 ? (
-                            <div className="text-danger small fw-semibold">
-                              <i className="bi bi-exclamation-triangle-fill me-2" aria-hidden="true" />
-                              {wafProbeCard.blockers} finding(s) will break your scans
-                            </div>
-                          ) : wafProbeCard.posture && WAF_POSTURE[wafProbeCard.posture] ? (
-                            <div className={`small fw-semibold ${WAF_POSTURE[wafProbeCard.posture].className}`}>
-                              <i className={`bi ${WAF_POSTURE[wafProbeCard.posture].icon} me-2`} aria-hidden="true" />
-                              {WAF_POSTURE[wafProbeCard.posture].text}
-                            </div>
-                          ) : (
-                            <StatusPill status="idle" label="Never probed" />
-                          )}
-                        </div>
-
-                        {wafProbeCard.state === 'ok' && (
-                          <div className="text-center mb-2 d-flex flex-column gap-1">
-                            {wafProbeCard.rateLimited !== null && (
-                              <div style={{ fontSize: '0.75rem', color: 'var(--af-text-secondary)' }}>
-                                <i className="bi bi-speedometer2 me-2" aria-hidden="true" />
-                                {wafProbeCard.rateLimited
-                                  ? 'Rate limiting observed under load'
-                                  : 'No rate limiting observed under load'}
-                                {wafProbeCard.concurrency
-                                  ? ` | throughput plateaus at ${wafProbeCard.concurrency} concurrent`
-                                  : ''}
-                              </div>
-                            )}
-                            {wafProbeCard.hostRoutingText && (
-                              <div style={{ fontSize: '0.75rem', color: 'var(--af-text-secondary)' }}>
-                                <i className="bi bi-diagram-3 me-2" aria-hidden="true" />
-                                {wafProbeCard.hostRoutingText}
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(wafProbeCard.targetsInFlightRun || wafProbeTargetCount) ? '' : 'is-zero'}`.trim()}>
-                                {wafProbeCard.targetsInFlightRun
-                                  ? formatCount(wafProbeCard.targetsInFlightRun)
-                                  : (wafProbeTargetCount === null ? '-' : formatCount(wafProbeTargetCount))}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Targets Configured</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${wafProbeCard.targetsScanned ? '' : 'is-zero'}`.trim()}>
-                                {wafProbeCard.targetsScanned ? formatCount(wafProbeCard.targetsScanned) : '-'}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Targets Scanned</div>
-                            </div>
-                            <div className="af-metric-cell" title={wafProbeCard.rateNote || undefined}>
-                              <div className={`af-metric-val ${wafProbeCard.rateMeasured ? '' : 'is-zero'}`.trim()}>
-                                {wafProbeCard.rate ? `${wafProbeCard.rate}` : '-'}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Recommended Req/s</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${wafProbeCard.blockers ? 'is-critical' : 'is-zero'}`.trim()}>
-                                {wafProbeCard.state === 'ok' ? formatCount(wafProbeCard.blockers) : '-'}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Blockers</div>
-                              {wafProbeCard.blockers > 0 && (
-                                <div style={{ fontSize: '0.68rem', color: 'var(--af-danger-text)' }}>
-                                  will break scans
-                                </div>
-                              )}
-                            </div>
-                          </div>
-
-                          {wafProbeRunError && (
-                            <Alert variant="danger" className="py-1 px-2 mb-2"
-                                   style={{ fontSize: '0.75rem' }}
-                                   dismissible onClose={() => setWafProbeRunError('')}>
-                              {wafProbeRunError}
-                            </Alert>
-                          )}
-                          <div className="af-card-actions">
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-secondary"
-                              onClick={() => setShowWAFProbeConfigModal(true)}
-                              disabled={!activeTarget || isWAFProbeScanning}
-                            >
-                              Configure
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-secondary"
-                              onClick={handleOpenWAFProbeResultsModal}
-                              disabled={!wafProbeScans.some((s) => s?.result)}
-                            >
-                              Results
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-scan"
-                              onClick={() => startWAFProbeScan()}
-                              disabled={!activeTarget || isWAFProbeScanning}
-                            >
-                              <span className="btn-content">
-                                {isWAFProbeScanning ? <Spinner animation="border" size="sm" /> : 'Scan'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-    </>
+    <ToolCard
+      cardKey={cardKey}
+      toolKey={toolKey}
+      scan={scan}
+      span={span}
+      metrics={metrics}
+      actions={actions}
+    >
+      {children}
+    </ToolCard>
   );
 }
 
-export function URLRequestFlowsBody({ ws }) {
-  const {
-    activeTarget,
-    detectRun,
-    detectRunLive,
-    flowCardMetrics,
-    handleOpenFlowConfigureModal,
-    handleOpenReplayRequestsModal,
-    handleOpenRequestFlowBuilderModal,
-    handleOpenRequestFlowsModal,
-    handleRunDetectFlows,
-    renderDetectRunStatus,
-  } = ws;
+export function URLStartingPointBody({ ws }) {
+  const { isTurnedOff } = useToolPreferences();
+  const wafScan = useScanState('waf-probe');
+  const liveSession = ws.manualCrawlLiveSession || null;
+  const isRecording = Boolean(ws.manualCrawlConnected);
+  const startedAtMs = parseServerTime(liveSession?.started_at);
+  const nowMs = useNow('second', isRecording && Boolean(startedAtMs));
+  const recClock = isRecording && startedAtMs ? formatElapsedClock(Math.max(0, nowMs - startedAtMs)) : undefined;
+  const reqCaptured = liveSession?.request_count ?? 0;
+
+  const waf = ws.wafProbeCard || {};
+  const hasWafResults =
+    wafScan.hasEverRun || (Array.isArray(ws.wafProbeScans) && ws.wafProbeScans.some((s) => s?.result));
+  const postureEntry = waf.posture && ws.WAF_POSTURE ? ws.WAF_POSTURE[waf.posture] : null;
+
+  let postureLead = null;
+  let postureDanger = false;
+  if (waf.topBlocker) {
+    postureLead = waf.topBlocker;
+    postureDanger = true;
+  } else if (waf.state === 'ok' && waf.blockers > 0) {
+    postureLead = `${waf.blockers} ${waf.blockers === 1 ? 'finding' : 'findings'} will break your scans`;
+    postureDanger = true;
+  } else if (postureEntry) {
+    postureLead = postureEntry.text;
+  }
+
+  const wafDetails = [];
+  if (waf.state === 'ok' && waf.rateLimited !== null && waf.rateLimited !== undefined) {
+    wafDetails.push(
+      `${waf.rateLimited ? 'Rate limiting observed under load' : 'No rate limiting observed under load'}${
+        waf.concurrency ? ` | throughput plateaus at ${waf.concurrency} concurrent` : ''
+      }`
+    );
+  }
+  if (waf.state === 'ok' && waf.hostRoutingText) {
+    wafDetails.push(waf.hostRoutingText);
+  }
+
   return (
-    <>
-<Row className="mb-4">
-                  <Col md={12}>
-                    <Card className={`h-100 text-center af-tool-card ${detectRunLive ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">Request Flow Replay</Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Every request the crawl recorded, and what you can do with it. Send one back to the target byte for byte, editing it first if you want to. Open the whole flow it belonged to: the navigation, the redirects it followed and the requests the page issued, drawn as one graph you can click through. Chain requests into a flow of your own, passing values from one response into the next. Or go and find the routing the crawl never walked, by sending for it, with whichever verbs you choose - a dry run is there when you want to see what would go out first, and nothing you have excluded or marked out of scope is ever touched.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <FlowCardMetric
-                              metric={flowCardMetrics?.endpoints}
-                              label="Endpoints"
-                              title="What Detect Flows would send to. Configure changes the selection; scope and your exclusions do the rest."
-                              sub={flowCardMetrics?.endpoints?.parts
-                                ? `of ${(flowCardMetrics.endpoints.parts.total || 0).toLocaleString()} discovered`
-                                : null}
-                              sub2={(() => {
-                                const p = flowCardMetrics?.endpoints?.parts;
-                                if (!p) return null;
-                                const held = [
-                                  p.deselected ? `${p.deselected.toLocaleString()} deselected` : '',
-                                  p.out_of_scope ? `${p.out_of_scope.toLocaleString()} out of scope` : '',
-                                  p.excluded ? `${p.excluded.toLocaleString()} excluded` : '',
-                                ].filter(Boolean);
-                                return held.length ? held.join(', ') : null;
-                              })()}
-                            />
-                            <FlowCardMetric
-                              metric={flowCardMetrics?.flows}
-                              label="Flows"
-                              title="Reconstructed from the captures this target has recorded."
-                              sub={flowCardMetrics?.flows?.parts
-                                && (flowCardMetrics.flows.parts.active || flowCardMetrics.flows.parts.both)
-                                ? `${flowCardMetrics.flows.parts.active || 0} active, ${flowCardMetrics.flows.parts.both || 0} both`
-                                : null}
-                            />
-                            <FlowCardMetric
-                              metric={flowCardMetrics?.built_flows}
-                              label="Built Flows"
-                              title="Assembled by hand in the Request Flow Builder."
-                              sub={flowCardMetrics?.built_flows?.parts
-                                ? `${(flowCardMetrics.built_flows.parts.steps || 0).toLocaleString()} steps`
-                                : null}
-                            />
-                            <FlowCardMetric
-                              metric={flowCardMetrics?.versions}
-                              label="Edits"
-                              title="Saved edits of recorded requests in the repeater. The recordings themselves are variants, opened from the sitemap."
-                              sub={flowCardMetrics?.versions?.parts
-                                ? `of ${(flowCardMetrics.versions.parts.total || 0).toLocaleString()} saved`
-                                : null}
-                            />
-                          </div>
-                          <div
-                            className="mb-2 d-flex flex-column justify-content-center"
-                            style={{ minHeight: '36px' }}
-                          >
-                            {detectRun && renderDetectRunStatus()}
-                          </div>
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenReplayRequestsModal} disabled={!activeTarget}>
-                              Replay Requests
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenFlowConfigureModal} disabled={!activeTarget}>
-                              Configure
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenRequestFlowBuilderModal} disabled={!activeTarget}>
-                              Request Flow Builder
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenRequestFlowsModal} disabled={!activeTarget}>
-                              Request Flows
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-scan"
-                              onClick={handleRunDetectFlows}
-                              disabled={!activeTarget || detectRunLive}
-                              title="Send for the routing the crawl never walked, using the verbs and guards saved in Configure. Configure it first if you have not."
-                            >
-                              {detectRunLive
-                                ? <><Spinner as="span" animation="border" size="sm" className="me-1" />Detecting</>
-                                : 'Detect Flows'}
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-    </>
+    <CardGrid
+      sectionKey="url/starting-point"
+      cards={[
+        {
+          cardKey: 'url/starting-point/manual-crawl',
+          toolKey: 'manual-crawl',
+          turnedOff: isTurnedOff('manual-crawl'),
+          element: (
+            <ToolCard
+              cardKey="url/starting-point/manual-crawl"
+              toolKey="manual-crawl"
+              kind="manual"
+              setup={{ unmet: isRecording ? [] : [{ extension: true }] }}
+              pill={isRecording ? { status: 'running', suffix: recClock } : false}
+              runStrip={
+                isRecording
+                  ? {
+                      scan: { status: 'not_run' },
+                      idleText: `Recording \u00b7 ${formatCount(reqCaptured)} ${reqCaptured === 1 ? 'request' : 'requests'} captured`,
+                      hideCancel: true,
+                    }
+                  : false
+              }
+              metrics={[
+                { label: 'Direct endpoints', value: ws.manualCrawlDirectCount || 0 },
+                { label: 'Adjacent endpoints', value: ws.manualCrawlAdjacentCount || 0 },
+                { label: 'Adjacent hosts', value: ws.manualCrawlAdjacentHostCount || 0 },
+                { label: 'Auth hosts', value: ws.manualCrawlAuthHostCount || 0 },
+              ]}
+              actions={{
+                primary: {
+                  label: 'Open target',
+                  onClick: ws.handleOpenTargetUrl,
+                  disabled: !ws.activeTarget?.scope_target,
+                },
+                views: [
+                  { label: 'Results', onClick: ws.handleOpenManualCrawlResultsModal },
+                  { label: 'Set up extension', onClick: ws.handleOpenExtensionInstallModal },
+                ],
+              }}
+            />
+          ),
+        },
+        {
+          cardKey: 'url/starting-point/waf-probe',
+          toolKey: 'waf-probe',
+          turnedOff: isTurnedOff('waf-probe'),
+          element: (
+            <UrlScanCard
+              cardKey="url/starting-point/waf-probe"
+              toolKey="waf-probe"
+              sectionKey="url/starting-point"
+              metrics={[
+                {
+                  label: 'Targets configured',
+                  value: waf.targetsInFlightRun || ws.wafProbeTargetCount,
+                },
+                {
+                  label: 'Targets scanned',
+                  value: waf.targetsScanned || null,
+                },
+                {
+                  label: 'Recommended req/s',
+                  value: waf.rate || null,
+                  title: waf.rateNote || undefined,
+                },
+                {
+                  label: 'Blockers',
+                  value: waf.state === 'ok' ? waf.blockers : null,
+                  tone: waf.blockers > 0 ? 'critical' : undefined,
+                  sub: waf.blockers > 0 ? 'blocking seen' : undefined,
+                },
+              ]}
+              onStart={ws.startWAFProbeScan}
+              onResults={ws.handleOpenWAFProbeResultsModal}
+              onHistory={ws.handleOpenWAFProbeResultsModal}
+              onConfigure={() => ws.setShowWAFProbeConfigModal(true)}
+              resultsDisabledOverride={!hasWafResults}
+            >
+              {(postureLead || wafDetails.length > 0 || ws.wafProbeRunError) && (
+                <div className="af-waf-posture">
+                  {postureLead && (
+                    <div className={`af-waf-posture-lead${postureDanger ? ' is-danger' : ''}`}>
+                      {postureLead}
+                    </div>
+                  )}
+                  {wafDetails.map((line, i) => (
+                    <div key={i}>{line}</div>
+                  ))}
+                  {ws.wafProbeRunError && (
+                    <Callout tone="danger" compact>
+                      {ws.wafProbeRunError}
+                    </Callout>
+                  )}
+                </div>
+              )}
+            </UrlScanCard>
+          ),
+        },
+      ]}
+    />
+  );
+}
+
+function flowMetricCell(label, metric, { sub = undefined, title = undefined } = {}) {
+  const available = Boolean(metric && metric.available !== false && metric.value !== null && metric.value !== undefined);
+  return {
+    label,
+    value: available ? metric.value : null,
+    sub: available ? sub : undefined,
+    emptyReason: !available ? (metric?.error || 'Not recorded') : undefined,
+    title,
+  };
+}
+
+export function URLRequestFlowsBody({ ws }) {
+  const { isTurnedOff } = useToolPreferences();
+  const scan = useScanState('flow-detection');
+  const { start } = useScanActions('flow-detection', { sectionKey: 'url/request-flows', isTurnedOff });
+
+  const fm = ws.flowCardMetrics || {};
+  const epParts = fm.endpoints?.parts;
+  const flParts = fm.flows?.parts;
+  const bfParts = fm.built_flows?.parts;
+  const verParts = fm.versions?.parts;
+
+  const epSub = epParts ? `of ${formatCount(epParts.total || 0)} discovered` : undefined;
+  const flSub =
+    flParts && (flParts.active || flParts.both)
+      ? [
+          flParts.active ? `${formatCount(flParts.active)} active` : '',
+          flParts.both ? `${formatCount(flParts.both)} both` : '',
+        ]
+          .filter(Boolean)
+          .join(', ')
+      : undefined;
+  const bfSub = bfParts ? `${formatCount(bfParts.steps || 0)} steps` : undefined;
+  const verSub = verParts ? `of ${formatCount(verParts.total || 0)} saved` : undefined;
+
+  return (
+    <CardGrid
+      sectionKey="url/request-flows"
+      cards={[
+        {
+          cardKey: 'url/request-flows/flow-detection',
+          toolKey: 'flow-detection',
+          turnedOff: isTurnedOff('flow-detection'),
+          element: (
+            <ToolCard
+              cardKey="url/request-flows/flow-detection"
+              toolKey="flow-detection"
+              kind="workspace"
+              span="full"
+              scan={scan}
+              metrics={[
+                flowMetricCell('Endpoints', fm.endpoints, {
+                  sub: epSub,
+                  title: 'What Detect flows sends to. Scope and exclusions filter this list.',
+                }),
+                flowMetricCell('Flows', fm.flows, {
+                  sub: flSub,
+                  title: 'Reconstructed from recorded captures.',
+                }),
+                flowMetricCell('Built flows', fm.built_flows, {
+                  sub: bfSub,
+                  title: 'Assembled in the Flow builder.',
+                }),
+                flowMetricCell('Edits', fm.versions, {
+                  sub: verSub,
+                  title: 'Saved edits of recorded requests.',
+                }),
+              ]}
+              actions={{
+                primary: {
+                  label: 'Detect flows',
+                  onClick: () => start(ws.handleRunDetectFlows),
+                  disabled: !ws.activeTarget,
+                },
+                views: [
+                  {
+                    label: 'Request flows',
+                    onClick: ws.handleOpenRequestFlowsModal,
+                    disabled: !ws.activeTarget,
+                  },
+                  {
+                    label: 'Replay requests',
+                    onClick: ws.handleOpenReplayRequestsModal,
+                    disabled: !ws.activeTarget,
+                  },
+                ],
+                configure: {
+                  onClick: ws.handleOpenFlowConfigureModal,
+                  disabled: !ws.activeTarget,
+                },
+                more: [
+                  {
+                    group: 'views',
+                    label: 'Flow builder',
+                    onClick: ws.handleOpenRequestFlowBuilderModal,
+                    disabled: !ws.activeTarget,
+                  },
+                ],
+              }}
+            />
+          ),
+        },
+      ]}
+    />
   );
 }
 
 export function URLAuthenticationBody({ ws }) {
-  const {
-    activeTarget,
-    authFlowCounts,
-    handleOpenManageSessionsModal,
-    handleOpenManualAuthFlowModal,
-    handleOpenRecordAuthFlowsModal,
-    handleOpenRefreshSessionModal,
-    handleOpenSessionInvestigateModal,
-    sessionTokenCounts,
-    sessionTtl,
-  } = ws;
+  const { isTurnedOff } = useToolPreferences();
+  const af = ws.authFlowCounts || {};
+  const st = ws.sessionTokenCounts || {};
+  const ttl = ws.sessionTtl || {};
+  const expired = st.expired ?? 0;
+  const active = st.active ?? 0;
+
   return (
-    <>
-<Row className="mb-4">
-                  <Col md={12}>
-                    <Card className="h-100 text-center af-tool-card" style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">Authentication</Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Record a real authentication against the target with the browser extension, or write the requests out by hand, then keep the session tokens those flows produce. Link a token to the login flow that issues it and the framework can re-mint it when the session dies instead of quietly testing a login wall; for a session with no replayable flow, refresh it by pasting a fresh value.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(authFlowCounts.total ?? 0) > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(authFlowCounts.total ?? 0)}</div>
-                              <div className="af-metric-label card-metric-label">Auth Flows</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(authFlowCounts.recorded ?? 0) > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(authFlowCounts.recorded ?? 0)}</div>
-                              <div className="af-metric-label card-metric-label">Recorded</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(sessionTokenCounts.total ?? 0) > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(sessionTokenCounts.total ?? 0)}</div>
-                              <div className="af-metric-label card-metric-label">Session Tokens</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${
-                                (sessionTokenCounts.active ?? 0) === 0
-                                  ? 'is-zero'
-                                  : (sessionTokenCounts.expired ?? 0) >= (sessionTokenCounts.active ?? 0)
-                                    ? 'is-warning'
-                                    : ''
-                              }`.trim()}>
-                                {formatCount(sessionTokenCounts.active ?? 0)}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Active</div>
-                              {(sessionTokenCounts.expired ?? 0) > 0 && (
-                                <div style={{ fontSize: '0.68rem', color: 'var(--af-danger-text)' }}>
-                                  {(sessionTokenCounts.expired ?? 0) >= (sessionTokenCounts.active ?? 0)
-                                    ? 'all expired - refresh'
-                                    : `${formatCount(sessionTokenCounts.expired)} expired`}
-                                </div>
-                              )}
-                            </div>
-                            <div className="af-metric-cell" title={sessionTtl.explain || ''}>
-                              <div className={`af-metric-val ${sessionTtl.known ? '' : 'is-zero'}`.trim()} style={!sessionTtl.known ? { fontSize: '1rem' } : undefined}>
-                                {sessionTtl.value}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Session TTL</div>
-                              {sessionTtl.detail && (
-                                <div style={{ fontSize: '0.68rem', color: 'var(--af-text-tertiary)' }}>
-                                  {sessionTtl.detail}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenRecordAuthFlowsModal} disabled={!activeTarget}>
-                              Record Auth Flows
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenManualAuthFlowModal} disabled={!activeTarget}>
-                              Manual Auth Flows
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenManageSessionsModal} disabled={!activeTarget}>
-                              Manage Sessions
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenSessionInvestigateModal} disabled={!activeTarget}>
-                              Investigate
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-scan" onClick={handleOpenRefreshSessionModal} disabled={!activeTarget}>
-                              Refresh Session
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-    </>
+    <CardGrid
+      sectionKey="url/authentication"
+      cards={[
+        {
+          cardKey: 'url/authentication/authentication',
+          toolKey: 'authentication',
+          turnedOff: isTurnedOff('authentication'),
+          element: (
+            <ToolCard
+              cardKey="url/authentication/authentication"
+              toolKey="authentication"
+              kind="manual"
+              span="full"
+              metrics={[
+                { label: 'Auth flows', value: af.total ?? 0 },
+                { label: 'Recorded', value: af.recorded ?? 0 },
+                { label: 'Session tokens', value: st.total ?? 0 },
+                {
+                  label: 'Active',
+                  value: active,
+                  tone: expired > 0 ? 'warning' : undefined,
+                  sub:
+                    expired > 0
+                      ? expired >= active && active > 0
+                        ? 'all expired'
+                        : `${formatCount(expired)} expired`
+                      : undefined,
+                },
+                {
+                  label: 'Session TTL',
+                  value: ttl.known ? ttl.value : null,
+                  sub: ttl.detail || undefined,
+                  title: ttl.explain || undefined,
+                  emptyReason: ttl.known ? undefined : (ttl.value || 'Not recorded'),
+                },
+              ]}
+              actions={{
+                primary: {
+                  label: 'Capture session',
+                  onClick: ws.handleOpenRefreshSessionModal,
+                  disabled: !ws.activeTarget,
+                },
+                views: [
+                  {
+                    label: 'Manage sessions',
+                    onClick: ws.handleOpenManageSessionsModal,
+                    disabled: !ws.activeTarget,
+                  },
+                  {
+                    label: 'Record auth flows',
+                    onClick: ws.handleOpenRecordAuthFlowsModal,
+                    disabled: !ws.activeTarget,
+                  },
+                ],
+                more: [
+                  {
+                    group: 'views',
+                    label: 'Manual auth flows',
+                    onClick: ws.handleOpenManualAuthFlowModal,
+                    disabled: !ws.activeTarget,
+                  },
+                  {
+                    group: 'views',
+                    label: 'Session lifetime',
+                    onClick: ws.handleOpenSessionInvestigateModal,
+                    disabled: !ws.activeTarget,
+                  },
+                ],
+              }}
+            />
+          ),
+        },
+      ]}
+    />
   );
 }
 
 export function URLAuthorizationBody({ ws }) {
-  const {
-    activeTarget,
-    authzCounts,
-    handleOpenClientIdentityModal,
-    handleOpenDiscretionaryAccessModal,
-    handleOpenPolicyAccessModal,
-    handleOpenRoleAccessModal,
-  } = ws;
+  const { isTurnedOff } = useToolPreferences();
+  const c = ws.authzCounts || {};
+  const disabled = !ws.activeTarget;
+
+  const steps = [
+    {
+      key: 'client-identity-patterns',
+      name: 'Client identity patterns',
+      meta: `${formatCount(c.patterns ?? 0)} patterns`,
+      action: { label: 'Open', onClick: ws.handleOpenClientIdentityModal, disabled },
+    },
+    {
+      key: 'policy-access',
+      name: 'Policy-based access controls',
+      meta: 'Attribute and policy rules.',
+      action: { label: 'Open', onClick: ws.handleOpenPolicyAccessModal, disabled },
+    },
+    {
+      key: 'role-access',
+      name: 'Role-based access controls',
+      meta: 'Role permission matrix.',
+      action: { label: 'Open', onClick: ws.handleOpenRoleAccessModal, disabled },
+    },
+    {
+      key: 'discretionary-access',
+      name: 'Discretionary access controls',
+      meta: 'Object ownership and sharing rules.',
+      action: { label: 'Open', onClick: ws.handleOpenDiscretionaryAccessModal, disabled },
+    },
+  ];
+
   return (
-    <>
-<Row className="mb-4">
-                  <Col md={12}>
-                    <Card className="h-100 text-center af-tool-card" style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">Authorization</Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Model how this application decides who may do what, so later testing knows what should have been refused. Identity patterns record how the server works out who is asking and how much of that the caller controls; the three access-control sections record the rules the application claims to enforce.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(authzCounts.parameter ?? 0) > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(authzCounts.parameter ?? 0)}</div>
-                              <div className="af-metric-label card-metric-label">Attacker-Controlled IDs</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(authzCounts.patterns ?? 0) > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(authzCounts.patterns ?? 0)}</div>
-                              <div className="af-metric-label card-metric-label">Identity Patterns</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(authzCounts.rules ?? 0) > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(authzCounts.rules ?? 0)}</div>
-                              <div className="af-metric-label card-metric-label">Access Rules Modelled</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(authzCounts.forbidden ?? 0) > 0 ? 'is-critical' : 'is-zero'}`.trim()}>{formatCount(authzCounts.forbidden ?? 0)}</div>
-                              <div className="af-metric-label card-metric-label">Forbidden Actions</div>
-                            </div>
-                          </div>
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenClientIdentityModal} disabled={!activeTarget}>
-                              Client Identity Patterns
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenPolicyAccessModal} disabled={!activeTarget}>
-                              Policy-Based Access Controls
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenRoleAccessModal} disabled={!activeTarget}>
-                              Role-Based Access Controls
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenDiscretionaryAccessModal} disabled={!activeTarget}>
-                              Discretionary Access Controls
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-    </>
+    <CardGrid
+      sectionKey="url/authorization"
+      cards={[
+        {
+          cardKey: 'url/authorization/authorization',
+          toolKey: 'authorization',
+          turnedOff: isTurnedOff('authorization'),
+          element: (
+            <ToolCard
+              cardKey="url/authorization/authorization"
+              toolKey="authorization"
+              kind="list"
+              span="full"
+              metrics={[
+                { label: 'Attacker-controlled IDs', value: c.parameter ?? 0 },
+                { label: 'Identity patterns', value: c.patterns ?? 0 },
+                { label: 'Access rules modelled', value: c.rules ?? 0 },
+                {
+                  label: 'Forbidden actions',
+                  value: c.forbidden ?? 0,
+                  tone: (c.forbidden ?? 0) > 0 ? 'critical' : undefined,
+                  sub: (c.forbidden ?? 0) > 0 ? 'Forbidden' : undefined,
+                },
+              ]}
+              steps={steps}
+              stepsVariant="branching"
+            />
+          ),
+        },
+      ]}
+    />
   );
 }
 
 export function URLArchiveJsMiningBody({ ws }) {
-  const {
-    archiveHostCounts,
-    handleOpenGAUURLResultsModal,
-    handleOpenLinkFinderURLResultsModal,
-    handleOpenWaybackURLsResultsModal,
-    isGAUURLScanning,
-    isLinkFinderURLScanning,
-    isWaybackURLsScanning,
-    linkFinderJS,
-    mostRecentGAUURLScanStatus,
-    mostRecentLinkFinderURLScanStatus,
-    mostRecentWaybackURLsScanStatus,
-    setCrawlerConfigTool,
-    startGAUURLScan,
-    startLinkFinderURLScan,
-    startWaybackURLsScan,
-    toolEndpointCounts,
-  } = ws;
+  const { isTurnedOff } = useToolPreferences();
+  const ahc = ws.archiveHostCounts || {};
+  const counts = ws.toolEndpointCounts || {};
+
+  const items = [
+    {
+      cardKey: 'url/archive-js-mining/waybackurls',
+      toolKey: 'waybackurls',
+      metrics: [
+        {
+          label: 'Scan targets',
+          value: ahc.waybackurls ? ahc.waybackurls.selected : null,
+          of: ahc.waybackurls ? ahc.waybackurls.total : null,
+        },
+        { label: 'Endpoints', value: counts.waybackurls?.total ?? 0 },
+      ],
+      onStart: ws.startWaybackURLsScan,
+      onResults: ws.handleOpenWaybackURLsResultsModal,
+      onConfigure: () => ws.setCrawlerConfigTool('waybackurls'),
+    },
+    {
+      cardKey: 'url/archive-js-mining/linkfinder-url',
+      toolKey: 'linkfinder-url',
+      metrics: [
+        {
+          label: 'JS files',
+          value: ws.linkFinderJS ? ws.linkFinderJS.scanned : null,
+          of: ws.linkFinderJS ? ws.linkFinderJS.available : null,
+        },
+        { label: 'Endpoints', value: counts.linkfinder?.total ?? 0 },
+      ],
+      onStart: ws.startLinkFinderURLScan,
+      onResults: ws.handleOpenLinkFinderURLResultsModal,
+      onConfigure: () => ws.setCrawlerConfigTool('linkfinder'),
+    },
+    {
+      cardKey: 'url/archive-js-mining/gau-url',
+      toolKey: 'gau-url',
+      metrics: [
+        {
+          label: 'Scan targets',
+          value: ahc.gau ? ahc.gau.selected : null,
+          of: ahc.gau ? ahc.gau.total : null,
+        },
+        { label: 'Endpoints', value: counts.gau?.total ?? 0 },
+      ],
+      onStart: ws.startGAUURLScan,
+      onResults: ws.handleOpenGAUURLResultsModal,
+      onConfigure: () => ws.setCrawlerConfigTool('gau'),
+    },
+  ];
+
   return (
-    <>
-<Row className="mb-4">
-                  {[
-                    {
-                      name: 'Waybackurls',
-                      link: 'https://github.com/tomnomnom/waybackurls',
-                      description: 'Fetch every URL the Wayback Machine knows about. Configure which hosts it asks about: by default the direct host and every in-scope adjacent host, queried one at a time. Queries the archive, never the target.',
-                      isActive: true,
-                      status: mostRecentWaybackURLsScanStatus,
-                      isScanning: isWaybackURLsScanning,
-                      onScan: startWaybackURLsScan,
-                      onResults: handleOpenWaybackURLsResultsModal,
-                      onConfig: () => setCrawlerConfigTool('waybackurls'),
-                      secondaryLabel: 'Scan Targets',
-                      secondaryCount: (archiveHostCounts.waybackurls
-                        ? `${archiveHostCounts.waybackurls.selected} / ${archiveHostCounts.waybackurls.total}`
-                        : '-'),
-                      resultCount: toolEndpointCounts['waybackurls']?.total ?? 0,
-                      resultLabel: 'Endpoints'
-                    },
-                    {
-                      name: 'LinkFinder',
-                      link: 'https://github.com/GerbenJavado/LinkFinder',
-                      description: 'Reads crawled JS files',
-                      isActive: true,
-                      status: mostRecentLinkFinderURLScanStatus,
-                      isScanning: isLinkFinderURLScanning,
-                      onScan: startLinkFinderURLScan,
-                      onResults: handleOpenLinkFinderURLResultsModal,
-                      onConfig: () => setCrawlerConfigTool('linkfinder'),
-                      secondaryLabel: 'JS Files',
-                      // scanned / available, not available alone. LinkFinder reads discovered
-                      // JavaScript by default but stops at maxJsFiles and never says so, so the
-                      // ratio is the only place the truncation shows.
-                      secondaryCount: (linkFinderJS
-                        ? `${linkFinderJS.scanned} / ${linkFinderJS.available}`
-                        : '-'),
-                      resultCount: toolEndpointCounts['linkfinder']?.total ?? 0,
-                      resultLabel: 'Endpoints'
-                    },
-                    {
-                      name: 'GAU',
-                      link: 'https://github.com/lc/gau',
-                      description: 'Get All URLs - Fetch known URLs from AlienVault\'s OTX, Wayback Machine, and Common Crawl. Queries archives, never the target.',
-                      isActive: true,
-                      status: mostRecentGAUURLScanStatus,
-                      isScanning: isGAUURLScanning,
-                      onScan: startGAUURLScan,
-                      onResults: handleOpenGAUURLResultsModal,
-                      onConfig: () => setCrawlerConfigTool('gau'),
-                      secondaryLabel: 'Scan Targets',
-                      secondaryCount: (archiveHostCounts.gau
-                        ? `${archiveHostCounts.gau.selected} / ${archiveHostCounts.gau.total}`
-                        : '-'),
-                      resultCount: toolEndpointCounts['gau']?.total ?? 0,
-                      resultLabel: 'Endpoints'
-                    }
-                  ].map((tool) => (
-                    <URLToolCard key={tool.name} tool={tool} />
-                  ))}
-                </Row>
-    </>
+    <CardGrid
+      sectionKey="url/archive-js-mining"
+      cards={items.map((item) => ({
+        cardKey: item.cardKey,
+        toolKey: item.toolKey,
+        turnedOff: isTurnedOff(item.toolKey),
+        element: (
+          <UrlScanCard
+            cardKey={item.cardKey}
+            toolKey={item.toolKey}
+            sectionKey="url/archive-js-mining"
+            metrics={item.metrics}
+            onStart={item.onStart}
+            onResults={item.onResults}
+            onConfigure={item.onConfigure}
+          />
+        ),
+      }))}
+    />
   );
 }
 
 export function URLLiveCrawlingBody({ ws }) {
-  const {
-    archiveHostCounts,
-    handleOpenGoSpiderURLResultsModal,
-    handleOpenKatanaURLResultsModal,
-    isGoSpiderURLScanning,
-    isKatanaURLScanning,
-    mostRecentGoSpiderURLScanStatus,
-    mostRecentKatanaURLScanStatus,
-    setCrawlerConfigTool,
-    startGoSpiderURLScan,
-    startKatanaURLScan,
-    toolEndpointCounts,
-  } = ws;
+  const { isTurnedOff } = useToolPreferences();
+  const ahc = ws.archiveHostCounts || {};
+  const counts = ws.toolEndpointCounts || {};
+
+  const items = [
+    {
+      cardKey: 'url/live-crawling/katana-url',
+      toolKey: 'katana-url',
+      metrics: [
+        {
+          label: 'Scan targets',
+          value: ahc.katana ? ahc.katana.selected : null,
+          of: ahc.katana ? ahc.katana.total : null,
+        },
+        { label: 'Endpoints', value: counts.katana?.total ?? 0 },
+      ],
+      onStart: ws.startKatanaURLScan,
+      onResults: ws.handleOpenKatanaURLResultsModal,
+      onConfigure: () => ws.setCrawlerConfigTool('katana'),
+    },
+    {
+      cardKey: 'url/live-crawling/gospider-url',
+      toolKey: 'gospider-url',
+      metrics: [
+        {
+          label: 'Scan targets',
+          value: ahc.gospider ? ahc.gospider.selected : null,
+          of: ahc.gospider ? ahc.gospider.total : null,
+        },
+        { label: 'Endpoints', value: counts.gospider?.total ?? 0 },
+      ],
+      onStart: ws.startGoSpiderURLScan,
+      onResults: ws.handleOpenGoSpiderURLResultsModal,
+      onConfigure: () => ws.setCrawlerConfigTool('gospider'),
+    },
+  ];
+
   return (
-    <>
-<Row className="mb-4">
-                  {[
-                    {
-                      name: 'Katana',
-                      link: 'https://github.com/projectdiscovery/katana',
-                      description: 'A next-generation crawling and spidering framework for discovering URLs and endpoints. Every request hits the target, so pace it with the probe.',
-                      isActive: true,
-                      status: mostRecentKatanaURLScanStatus,
-                      isScanning: isKatanaURLScanning,
-                      onScan: startKatanaURLScan,
-                      onResults: handleOpenKatanaURLResultsModal,
-                      onConfig: () => setCrawlerConfigTool('katana'),
-                      secondaryLabel: 'Scan Targets',
-                      secondaryCount: (archiveHostCounts.katana
-                        ? `${archiveHostCounts.katana.selected} / ${archiveHostCounts.katana.total}`
-                        : '-'),
-                      resultCount: toolEndpointCounts['katana']?.total ?? 0,
-                      resultLabel: 'Endpoints'
-                    },
-                    {
-                      name: 'GoSpider',
-                      link: 'https://github.com/jaeles-project/gospider',
-                      description: 'Fast Go-based web crawler for large-scale link enumeration with concurrent crawling and third-party source integration.',
-                      isActive: true,
-                      status: mostRecentGoSpiderURLScanStatus,
-                      isScanning: isGoSpiderURLScanning,
-                      onScan: startGoSpiderURLScan,
-                      onResults: handleOpenGoSpiderURLResultsModal,
-                      onConfig: () => setCrawlerConfigTool('gospider'),
-                      secondaryLabel: 'Scan Targets',
-                      secondaryCount: (archiveHostCounts.gospider
-                        ? `${archiveHostCounts.gospider.selected} / ${archiveHostCounts.gospider.total}`
-                        : '-'),
-                      resultCount: toolEndpointCounts['gospider']?.total ?? 0,
-                      resultLabel: 'Endpoints'
-                    }
-                  ].map((tool) => (
-                    <URLToolCard key={tool.name} tool={tool} />
-                  ))}
-                </Row>
-    </>
+    <CardGrid
+      sectionKey="url/live-crawling"
+      cards={items.map((item) => ({
+        cardKey: item.cardKey,
+        toolKey: item.toolKey,
+        turnedOff: isTurnedOff(item.toolKey),
+        element: (
+          <UrlScanCard
+            cardKey={item.cardKey}
+            toolKey={item.toolKey}
+            sectionKey="url/live-crawling"
+            metrics={item.metrics}
+            onStart={item.onStart}
+            onResults={item.onResults}
+            onConfigure={item.onConfigure}
+          />
+        ),
+      }))}
+    />
   );
 }
 
 export function URLEndpointsBody({ ws }) {
-  const {
-    activeTarget,
-    consolidatedEndpointCount,
-    endpointScanProgress,
-    endpointScanRun,
-    endpointWorkflowError,
-    handleCancelEndpointScan,
-    handleConsolidateEndpoints,
-    handleInvestigateEndpoints,
-    handleOpenEndpointScanResultsModal,
-    handleOpenManageEndpointsModal,
-    isConsolidatingEndpoints,
-    isEndpointScanRunning,
-    setEndpointWorkflowError,
-    verdictCount,
-  } = ws;
+  const epScan = useScanState('endpoint-scan');
+  const epActions = useScanActions('endpoint-scan', { sectionKey: 'url/endpoints' });
+
+  const totalEndpoints = ws.consolidatedEndpointCount || 0;
+  const validN = ws.verdictCount?.('valid') ?? 0;
+  const unverifiedN = ws.verdictCount?.('unverified') ?? 0;
+  const ruledOutN = ws.verdictCount?.('ruled_out') ?? 0;
+
+  const steps = [
+    {
+      key: 'consolidate-endpoints',
+      name: 'Consolidate',
+      state: ws.isConsolidatingEndpoints ? 'current' : totalEndpoints > 0 ? 'done' : 'idle',
+      meta: `${formatCount(totalEndpoints)} endpoints`,
+      action: {
+        label: 'Consolidate',
+        busy: Boolean(ws.isConsolidatingEndpoints),
+        disabled: !ws.activeTarget || epScan.isBusy,
+        onClick: ws.handleConsolidateEndpoints,
+      },
+    },
+    {
+      key: 'endpoint-scan',
+      name: 'Investigate',
+      toolKey: 'endpoint-scan',
+      scan: epScan,
+      meta: epScan.hasEverRun ? `${formatCount(validN)} valid` : 'Not run yet',
+      disabledReason:
+        totalEndpoints === 0
+          ? 'Run Consolidate first: there are no endpoints yet.'
+          : undefined,
+      action: {
+        label: 'Probe',
+        tier: 'primary',
+        disabled: !ws.activeTarget || totalEndpoints === 0 || Boolean(ws.isConsolidatingEndpoints),
+        onClick: () => epActions.start(ws.handleInvestigateEndpoints),
+      },
+      onCancel: () => epActions.cancel(),
+    },
+  ];
+
   return (
-    <>
-<Row className="mb-4">
-                  <Col md={12}>
-                    <Card className={`h-100 text-center af-tool-card ${isConsolidatingEndpoints || isEndpointScanRunning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">Consolidate Endpoints</Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Fold everything the crawlers, the archives and the manual crawl found into one list of unique endpoint and verb combinations. Investigate then runs both halves as one scan: it validates each endpoint against a control taken from its own directory to separate real pages from the target's catch-all, then gathers detail on everything validation did not rule out.
-                        </Card.Text>
-
-                        {endpointWorkflowError && (
-                          <Alert variant="warning" className="py-2 small text-start mb-2"
-                                 dismissible onClose={() => setEndpointWorkflowError('')}>
-                            {endpointWorkflowError}
-                          </Alert>
-                        )}
-
-                        <div className="mt-auto">
-                          {(() => {
-                            const validN = verdictCount('valid');
-                            const unverifiedN = verdictCount('unverified');
-                            const ruledOutN = verdictCount('ruled_out');
-                            return (
-                              <div className="af-metric-grid mb-3 card-metric">
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${consolidatedEndpointCount > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(consolidatedEndpointCount)}</div>
-                                  <div className="af-metric-label card-metric-label">Endpoints</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${validN > 0 ? 'is-success' : 'is-zero'}`.trim()}>{formatCount(validN)}</div>
-                                  <div className="af-metric-label card-metric-label">Valid</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${unverifiedN > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(unverifiedN)}</div>
-                                  <div className="af-metric-label card-metric-label">Unverified</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${ruledOutN > 0 ? '' : 'is-zero'}`.trim()}>{formatCount(ruledOutN)}</div>
-                                  <div className="af-metric-label card-metric-label">Ruled Out</div>
-                                </div>
-                              </div>
-                            );
-                          })()}
-
-                          {isEndpointScanRunning && (
-                            <div className="mb-3">
-                              <div className="d-flex justify-content-between align-items-center mb-1">
-                                <span className="small" style={{ color: 'var(--af-text-secondary)' }}>
-                                  {endpointScanProgress?.label || 'Starting...'}
-                                </span>
-                                <Button
-                                  variant="secondary"
-                                  size="sm"
-                                  className="af-btn-cancel-scan py-0 px-2"
-                                  style={{ fontSize: '0.75rem' }}
-                                  onClick={handleCancelEndpointScan}
-                                >
-                                  Cancel
-                                </Button>
-                              </div>
-                              <ProgressBar
-                                now={endpointScanProgress?.measured ? endpointScanProgress.pct : 8}
-                                variant="danger"
-                                style={{ height: '7px', backgroundColor: 'var(--af-surface-raised)' }}
-                                animated
-                              />
-                            </div>
-                          )}
-
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary"
-                              onClick={handleConsolidateEndpoints}
-                              disabled={!activeTarget || isConsolidatingEndpoints || isEndpointScanRunning}>
-                              <span className="btn-content">
-                                {isConsolidatingEndpoints ? <Spinner animation="border" size="sm" /> : 'Consolidate'}
-                              </span>
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary"
-                              onClick={handleOpenManageEndpointsModal}
-                              disabled={!activeTarget}>
-                              Manage Endpoints
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary"
-                              onClick={handleOpenEndpointScanResultsModal}
-                              disabled={!activeTarget || !endpointScanRun}>
-                              Results
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-scan"
-                              onClick={() => handleInvestigateEndpoints()}
-                              disabled={!activeTarget || isEndpointScanRunning || isConsolidatingEndpoints || consolidatedEndpointCount === 0}>
-                              <span className="btn-content">
-                                {isEndpointScanRunning ? <Spinner animation="border" size="sm" /> : 'Investigate'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-    </>
+    <CardGrid
+      sectionKey="url/endpoints"
+      cards={[
+        {
+          cardKey: 'url/endpoints/pipeline',
+          element: (
+            <ToolCard
+              cardKey="url/endpoints/pipeline"
+              kind="pipeline"
+              title="Consolidate endpoints"
+              description="Merge discovered endpoints into one list, validate them against catch-all controls and gather detail."
+              metrics={[
+                { label: 'Endpoints', value: totalEndpoints },
+                { label: 'Valid', value: validN, tone: 'success' },
+                { label: 'Unverified', value: unverifiedN },
+                { label: 'Ruled out', value: ruledOutN },
+              ]}
+              steps={steps}
+              actions={{
+                views: [
+                  {
+                    label: 'Results',
+                    onClick: ws.handleOpenEndpointScanResultsModal,
+                    disabled: !ws.activeTarget || (!epScan.hasEverRun && !ws.endpointScanRun),
+                  },
+                  {
+                    label: 'Manage endpoints',
+                    onClick: ws.handleOpenManageEndpointsModal,
+                    disabled: !ws.activeTarget,
+                  },
+                ],
+              }}
+            >
+              {ws.endpointWorkflowError && (
+                <Callout tone="warning" compact>
+                  {ws.endpointWorkflowError}
+                </Callout>
+              )}
+            </ToolCard>
+          ),
+        },
+      ]}
+    />
   );
 }
 
 export function URLHiddenVectorsChunkingBody({ ws }) {
-  const {
-    activeTarget,
-    handleOpenArjunConfigModal,
-    handleOpenArjunResultsModal,
-    handleOpenX8ConfigModal,
-    handleOpenX8ResultsModal,
-    isArjunScanning,
-    isX8Scanning,
-    mostRecentArjunScan,
-    mostRecentArjunScanStatus,
-    mostRecentX8Scan,
-    mostRecentX8ScanStatus,
-    paramScanProgressLabel,
-    paramTargetCounts,
-    startArjunScan,
-    startX8Scan,
-  } = ws;
-  return (
-    <>
-<Row className="mb-4 g-3">
-                  <Col md={6}>
-                    <Card className={`h-100 text-center af-tool-card ${isArjunScanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '250px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="mb-2 fs-6">
-                          <a href="https://github.com/s0md3v/Arjun" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                            Arjun
-                          </a>
-                        </Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Brute-forces hidden HTTP parameters (GET/POST/JSON/XML) using a large built-in wordlist. Fast and accurate.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${paramTargetCounts.arjun?.enabled ? '' : 'is-zero'}`.trim()}>
-                                {paramTargetCounts.arjun
-                                  ? `${formatCount(paramTargetCounts.arjun.enabled)}/${formatCount(paramTargetCounts.arjun.total)}`
-                                  : '-'}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Targets Enabled</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(mostRecentArjunScan?.parameters_found || 0) > 0 ? '' : 'is-zero'}`.trim()}>
-                                {formatCount(mostRecentArjunScan?.parameters_found || 0)}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Parameters Found</div>
-                            </div>
-                          </div>
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenArjunConfigModal} disabled={!activeTarget}>
-                              Config
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenArjunResultsModal} disabled={!activeTarget || mostRecentArjunScanStatus !== 'success'}>
-                              Results
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-scan" onClick={startArjunScan} disabled={!activeTarget || isArjunScanning}>
-                              <span className="btn-content">
-                                {isArjunScanning ? (
-                                  <><Spinner animation="border" size="sm" className="me-1" />{paramScanProgressLabel(mostRecentArjunScan)}</>
-                                ) : 'Scan'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
+  const { isTurnedOff } = useToolPreferences();
+  const ptc = ws.paramTargetCounts || {};
 
-                  <Col md={6}>
-                    <Card className={`h-100 text-center af-tool-card ${isX8Scanning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '250px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="mb-2 fs-6">
-                          <a href="https://github.com/Sh1Yo/x8" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                            x8
-                          </a>
-                        </Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Rust parameter fuzzer that injects candidates into the query, body, headers or cookies, learns the target's normal response variation, then bisects a batch to find which parameter caused a difference.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          <div className="af-metric-grid mb-3 card-metric">
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${paramTargetCounts.x8?.enabled ? '' : 'is-zero'}`.trim()}>
-                                {paramTargetCounts.x8
-                                  ? `${formatCount(paramTargetCounts.x8.enabled)}/${formatCount(paramTargetCounts.x8.total)}`
-                                  : '-'}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Targets Enabled</div>
-                            </div>
-                            <div className="af-metric-cell">
-                              <div className={`af-metric-val ${(mostRecentX8Scan?.parameters_found || 0) > 0 ? '' : 'is-zero'}`.trim()}>
-                                {formatCount(mostRecentX8Scan?.parameters_found || 0)}
-                              </div>
-                              <div className="af-metric-label card-metric-label">Parameters Found</div>
-                            </div>
-                          </div>
-                          {!isX8Scanning && mostRecentX8ScanStatus === 'partial' && (
-                            <div className="small text-center mb-2" style={{ color: 'var(--af-warning-text)' }}>
-                              Some passes failed
-                            </div>
-                          )}
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenX8ConfigModal} disabled={!activeTarget}>
-                              Config
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="af-btn-secondary"
-                              onClick={handleOpenX8ResultsModal}
-                              disabled={!activeTarget || !mostRecentX8Scan ||
-                                mostRecentX8ScanStatus === 'pending' ||
-                                mostRecentX8ScanStatus === 'running'}
-                            >
-                              Results
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-scan" onClick={startX8Scan} disabled={!activeTarget || isX8Scanning}>
-                              <span className="btn-content">
-                                {isX8Scanning ? (
-                                  <><Spinner animation="border" size="sm" className="me-1" />{paramScanProgressLabel(mostRecentX8Scan)}</>
-                                ) : 'Scan'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-    </>
+  return (
+    <CardGrid
+      sectionKey="url/hidden-vectors-chunking"
+      cards={[
+        {
+          cardKey: 'url/hidden-vectors-chunking/arjun',
+          toolKey: 'arjun',
+          turnedOff: isTurnedOff('arjun'),
+          element: (
+            <UrlScanCard
+              cardKey="url/hidden-vectors-chunking/arjun"
+              toolKey="arjun"
+              sectionKey="url/hidden-vectors-chunking"
+              metrics={[
+                {
+                  label: 'Targets enabled',
+                  value: ptc.arjun ? ptc.arjun.enabled : null,
+                  of: ptc.arjun ? ptc.arjun.total : null,
+                },
+                {
+                  label: 'Parameters found',
+                  value: ws.mostRecentArjunScan?.parameters_found ?? 0,
+                },
+              ]}
+              onStart={ws.startArjunScan}
+              onResults={ws.handleOpenArjunResultsModal}
+              onConfigure={ws.handleOpenArjunConfigModal}
+            />
+          ),
+        },
+        {
+          cardKey: 'url/hidden-vectors-chunking/x8',
+          toolKey: 'x8',
+          turnedOff: isTurnedOff('x8'),
+          element: (
+            <UrlScanCard
+              cardKey="url/hidden-vectors-chunking/x8"
+              toolKey="x8"
+              sectionKey="url/hidden-vectors-chunking"
+              metrics={[
+                {
+                  label: 'Targets enabled',
+                  value: ptc.x8 ? ptc.x8.enabled : null,
+                  of: ptc.x8 ? ptc.x8.total : null,
+                },
+                {
+                  label: 'Parameters found',
+                  value: ws.mostRecentX8Scan?.parameters_found ?? 0,
+                },
+              ]}
+              onStart={ws.startX8Scan}
+              onResults={ws.handleOpenX8ResultsModal}
+              onConfigure={ws.handleOpenX8ConfigModal}
+            />
+          ),
+        },
+      ]}
+    />
   );
 }
 
 export function URLHiddenVectorsBruteForceBody({ ws }) {
-  const {
-    activeTarget,
-    ffufFindingCount,
-    ffufFlowSteps,
-    ffufNotableCount,
-    ffufRun,
-    handleOpenFFUFConfigModal,
-    handleOpenFFUFSettingsModal,
-    handleOpenFFUFURLResultsModal,
-    isFFUFRunning,
-    startFFUFFlow,
-  } = ws;
+  const { isTurnedOff } = useToolPreferences();
+  const scan = useScanState('ffuf');
+  const steps = ws.ffufFlowSteps || { enabled: 0, total: 0 };
+  const ffufDisplay = ws.ffufNotableCount === null ? (ws.ffufFindingCount ?? 0) : ws.ffufNotableCount;
+  const storedSub =
+    ws.ffufNotableCount !== null && ws.ffufNotableCount !== ws.ffufFindingCount
+      ? `${formatCount(ws.ffufFindingCount ?? 0)} stored`
+      : undefined;
+
   return (
-    <>
-<Row className="mb-4">
-                  <Col md={12}>
-                    <Card className={`h-100 text-center af-tool-card ${isFFUFRunning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '250px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">
-                          <a href="https://github.com/ffuf/ffuf" className="text-decoration-none" style={{ color: 'var(--af-text)' }} target="_blank" rel="noopener noreferrer">
-                            FFUF
-                          </a>
-                        </Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          Fast web fuzzer written in Go. Brute force endpoints, parameters, directories, and more with custom wordlists and extensive filtering options.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          {(() => {
-                            const ffufDisplay = ffufNotableCount === null ? (ffufFindingCount ?? 0) : ffufNotableCount;
-                            return (
-                              <div className="af-metric-grid mb-3 card-metric">
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${ffufFlowSteps.enabled > 0 ? '' : 'is-zero'}`.trim()}>
-                                    {ffufFlowSteps.total > 0
-                                      ? `${formatCount(ffufFlowSteps.enabled)}/${formatCount(ffufFlowSteps.total)}`
-                                      : '-'}
-                                  </div>
-                                  <div className="af-metric-label card-metric-label">Scans Enabled</div>
-                                </div>
-                                <div className="af-metric-cell">
-                                  <div className={`af-metric-val ${ffufDisplay > 0 ? '' : 'is-zero'}`.trim()}>
-                                    {formatCount(ffufDisplay)}
-                                  </div>
-                                  <div className="af-metric-label card-metric-label">
-                                    {ffufNotableCount !== null && ffufNotableCount !== ffufFindingCount
-                                      ? `Worth Review (${formatCount(ffufFindingCount)} stored)`
-                                      : 'Findings'}
-                                  </div>
-                                </div>
-                              </div>
-                            );
-                          })()}
-
-                          {isFFUFRunning && (
-                            <div className="mb-3 text-start">
-                              <div className="d-flex justify-content-between align-items-baseline">
-                                <span className="small">
-                                  {ffufRun?.steps_total
-                                    ? `Scan ${Math.min((ffufRun.steps_done || 0) + 1, ffufRun.steps_total)} of ${ffufRun.steps_total}`
-                                    : 'Starting'}
-                                </span>
-                                <span className="af-mono" style={{ fontSize: '0.75rem', color: 'var(--af-text-secondary)' }}>
-                                  {ffufRun?.findings_new > 0 ? `${formatCount(ffufRun.findings_new)} new` : ''}
-                                </span>
-                              </div>
-                              {ffufRun?.current_step && (
-                                <div className="text-truncate af-mono"
-                                  style={{ fontSize: '0.72rem', color: 'var(--af-text-tertiary)' }}
-                                  title={`${ffufRun.current_step.name} on ${ffufRun.current_step.host}`}>
-                                  {ffufRun.current_step.name || 'unnamed step'}
-                                  {ffufRun.current_step.host ? ` on ${ffufRun.current_step.host}` : ''}
-                                </div>
-                              )}
-                              <div className="progress mt-1" style={{ height: '5px', backgroundColor: 'var(--af-surface-raised)' }}>
-                                <div className="progress-bar bg-danger"
-                                  style={{
-                                    width: `${ffufRun?.steps_total
-                                      ? Math.round(((ffufRun.steps_done || 0) / ffufRun.steps_total) * 100)
-                                      : 0}%`,
-                                  }} />
-                              </div>
-                            </div>
-                          )}
-
-                          {!isFFUFRunning && ffufRun && ffufRun.steps_blocked > 0 && (
-                            <div className="small text-center mb-2" style={{ color: 'var(--af-danger-text)' }}>
-                              {ffufRun.steps_blocked} step(s) were refused before the last run started
-                            </div>
-                          )}
-                          {!isFFUFRunning && ffufRun && ffufRun.status === 'error' && (
-                            <div className="small text-center mb-2" style={{ color: 'var(--af-danger-text)' }}>Last run failed</div>
-                          )}
-                          {!isFFUFRunning && ffufRun && ffufRun.status === 'cancelled' && (
-                            <div className="small text-center mb-2" style={{ color: 'var(--af-text-secondary)' }}>
-                              Last run was cancelled
-                            </div>
-                          )}
-
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenFFUFSettingsModal} disabled={!activeTarget}>
-                              Settings
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenFFUFConfigModal} disabled={!activeTarget}>
-                              Configure
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary" onClick={handleOpenFFUFURLResultsModal} disabled={!activeTarget}>
-                              Results
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-scan" onClick={startFFUFFlow} disabled={!activeTarget || isFFUFRunning}>
-                              <span className="btn-content">
-                                {isFFUFRunning ? <Spinner animation="border" size="sm" /> : 'Scan'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-    </>
+    <CardGrid
+      sectionKey="url/hidden-vectors-brute-force"
+      cards={[
+        {
+          cardKey: 'url/hidden-vectors-brute-force/ffuf',
+          toolKey: 'ffuf',
+          turnedOff: isTurnedOff('ffuf'),
+          element: (
+            <UrlScanCard
+              cardKey="url/hidden-vectors-brute-force/ffuf"
+              toolKey="ffuf"
+              sectionKey="url/hidden-vectors-brute-force"
+              span="full"
+              metrics={[
+                {
+                  label: 'Scans enabled',
+                  value: steps.total > 0 ? steps.enabled : null,
+                  of: steps.total > 0 ? steps.total : null,
+                },
+                {
+                  label: 'Findings',
+                  value: ffufDisplay,
+                  sub: storedSub,
+                },
+              ]}
+              onStart={ws.startFFUFFlow}
+              onResults={ws.handleOpenFFUFURLResultsModal}
+              onConfigure={ws.handleOpenFFUFConfigModal}
+              resultsDisabledOverride={!ws.activeTarget || (!scan.hasEverRun && !ws.ffufRun)}
+              more={[
+                {
+                  group: 'manage',
+                  label: 'Tool settings',
+                  onClick: ws.handleOpenFFUFSettingsModal,
+                },
+              ]}
+            />
+          ),
+        },
+      ]}
+    />
   );
 }
 
 export function URLAttackVectorsBody({ ws }) {
-  const {
-    activeTarget,
-    attackVectorCounts,
-    attackVectorCoverage,
-    attackVectorReflection,
-    attackVectorReflectionError,
-    handleAddAttackVectorManually,
-    handleCancelReflectionProbe,
-    handleCancelTriageRun,
-    handleConsolidateAttackVectors,
-    handleOpenAttackVectorConfigureModal,
-    handleOpenPointersModal,
-    handleOpenUniqueAttackVectorsModal,
-    handleProbeReflection,
-    isConsolidatingAttackVectors,
-    isProbingReflection,
-    setShowTriageRunModal,
-    triageLine,
-    triageRunError,
-    triageRunStatus,
-    triageRunning,
-  } = ws;
+  const refScan = useScanState('reflection-probe');
+  const triageScan = useScanState('triage');
+  const refActions = useScanActions('reflection-probe', { sectionKey: 'url/attack-vectors' });
+  const triageActions = useScanActions('triage', { sectionKey: 'url/attack-vectors' });
+
+  const points = Array.from(
+    new Set([
+      ...((ws.attackVectorCoverage && ws.attackVectorCoverage.points) || []),
+      ...VECTOR_INSERTION_POINTS,
+    ])
+  ).slice(0, 6);
+
+  const metrics = [
+    { label: 'Attack vectors', value: ws.attackVectorCounts?.total ?? 0 },
+    ...points.map((point) => {
+      const n = (ws.attackVectorCoverage?.by_insertion_point || {})[point] ?? 0;
+      const grades = (ws.attackVectorReflection?.grades_by_point || {})[point] || {};
+      const reflecting =
+        (grades.xss_candidate_high ?? 0) +
+        (grades.xss_candidate_chain ?? 0) +
+        (grades.xss_candidate_low ?? 0);
+      return {
+        label: insertionPointLabel(point),
+        value: n,
+        sub: reflecting > 0 ? `${formatCount(reflecting)} reflect` : undefined,
+      };
+    }),
+  ];
+
+  const steps = [
+    {
+      key: 'consolidate-attack-vectors',
+      name: 'Consolidate',
+      state: ws.isConsolidatingAttackVectors
+        ? 'current'
+        : (ws.attackVectorCounts?.total ?? 0) > 0
+          ? 'done'
+          : 'idle',
+      meta: `${formatCount(ws.attackVectorCounts?.total ?? 0)} attack vectors`,
+      action: {
+        label: 'Consolidate',
+        busy: Boolean(ws.isConsolidatingAttackVectors),
+        disabled: !ws.activeTarget,
+        onClick: ws.handleConsolidateAttackVectors,
+      },
+    },
+    {
+      key: 'reflection-probe',
+      name: 'Investigate',
+      toolKey: 'reflection-probe',
+      scan: refScan,
+      meta: refScan.hasEverRun ? 'Completed' : 'Not run yet',
+      action: {
+        label: 'Probe',
+        tier: 'primary',
+        disabled: !ws.activeTarget || Boolean(ws.isConsolidatingAttackVectors),
+        onClick: () => refActions.start(ws.handleProbeReflection),
+      },
+      onCancel: () => refActions.cancel(),
+    },
+    {
+      key: 'triage',
+      name: 'Triage',
+      toolKey: 'triage',
+      scan: triageScan,
+      meta: ws.triageLine?.text || 'Runs automatically after Investigate.',
+      action: {
+        label: 'Triage',
+        disabled: !ws.activeTarget,
+        onClick: () => triageActions.start(ws.handleStartTriageRun),
+      },
+      onCancel: () => triageActions.cancel(),
+      view: {
+        label: 'Triage coverage',
+        disabled: !ws.activeTarget,
+        onClick: () => ws.setShowTriageRunModal(true),
+        props: { 'data-triage-open': '1' },
+      },
+    },
+  ];
+
   return (
-    <>
-<Row className="mb-4">
-                  <Col md={12}>
-                    <Card className={`h-100 text-center af-tool-card ${isConsolidatingAttackVectors || isProbingReflection || triageRunning ? 'af-card-running' : ''}`.trim()} style={{ minHeight: '200px' }}>
-                      <Card.Body className="d-flex flex-column">
-                        <Card.Title className="fs-5 mb-2">Consolidate Attack Vectors</Card.Title>
-                        <Card.Text className="small mb-3" style={{ color: 'var(--af-text-secondary)' }}>
-                          An attack vector is one request carrying user-controlled input the application
-                          actually processes: a verb, a host, a path, the parameters in play, and the
-                          single place a payload goes. Consolidate folds everything the crawls, the
-                          archives, Arjun, x8 and FFUF found into one list of unique vectors to test.
-                          Investigate then sends a canary through each one and records what came
-                          back, so the scanners can be aimed at the vectors that already put your
-                          input into a response.
-                        </Card.Text>
-                        <div className="mt-auto">
-                          {attackVectorCoverage && (
-                            <div className="af-metric-grid mb-3 card-metric">
-                              <div className="af-metric-cell">
-                                <div className={`af-metric-val ${attackVectorCounts.total > 0 ? '' : 'is-zero'}`.trim()}>
-                                  {formatCount(attackVectorCounts.total ?? 0)}
-                                </div>
-                                <div className="af-metric-label card-metric-label">Total</div>
-                              </div>
-                              {Array.from(new Set([
-                                ...(attackVectorCoverage.points || []),
-                                ...VECTOR_INSERTION_POINTS,
-                              ])).map((point) => {
-                                const n = (attackVectorCoverage.by_insertion_point || {})[point] ?? 0;
-                                const candidates = ((attackVectorReflection || {}).grades_by_point
-                                  || {})[point] || {};
-                                const high = candidates.xss_candidate_high ?? 0;
-                                const chain = candidates.xss_candidate_chain ?? 0;
-                                const low = candidates.xss_candidate_low ?? 0;
-                                const reflecting = high + chain + low;
-                                return (
-                                  <div className="af-metric-cell" key={point}>
-                                    <div
-                                      className={`af-metric-val ${reflecting > 0 ? 'is-critical card-metric-candidate' : (n > 0 ? '' : 'is-zero')}`.trim()}
-                                      title={reflecting > 0
-                                        ? `${reflecting} vector(s) here reflect a payload back unencoded. Open the results for the grade.`
-                                        : undefined}>
-                                      {formatCount(n)}
-                                    </div>
-                                    <div className="af-metric-label card-metric-label">
-                                      {insertionPointLabel(point)}
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-                          {attackVectorReflectionError && (
-                            <Alert variant="warning" className="py-2 small mb-3">
-                              {attackVectorReflectionError}
-                            </Alert>
-                          )}
-                          {attackVectorReflection && isProbingReflection && (
-                            <div className="small text-center mb-3 d-flex align-items-center justify-content-center gap-2 flex-wrap" style={{ color: 'var(--af-text-secondary)' }}>
-                              <Spinner animation="border" size="sm" />
-                              <span>
-                                {attackVectorReflection.cancelling
-                                  ? 'Cancelling'
-                                  : attackVectorReflection.phase === 'passive'
-                                    ? 'Reading stored responses'
-                                    : 'Probing'}
-                                {!attackVectorReflection.cancelling
-                                  && attackVectorReflection.phase !== 'passive'
-                                  && attackVectorReflection.progress
-                                  ? ` ${formatCount(attackVectorReflection.progress.done ?? 0)} of ${formatCount(attackVectorReflection.progress.total ?? 0)}`
-                                  : ''}
-                              </span>
-                              {!attackVectorReflection.cancelling && (
-                                <Button
-                                  variant="secondary"
-                                  size="sm"
-                                  className="af-btn-cancel-scan py-0 px-2"
-                                  style={{ fontSize: '0.75rem' }}
-                                  onClick={handleCancelReflectionProbe}
-                                >
-                                  Cancel
-                                </Button>
-                              )}
-                            </div>
-                          )}
-                          {triageRunError && (
-                            <Alert variant="warning" className="py-2 small mb-3">
-                              {triageRunError}
-                            </Alert>
-                          )}
-                          {triageLine && (
-                            <div className="small text-center mb-3 d-flex align-items-center justify-content-center gap-2 flex-wrap"
-                              style={{ color: triageLine.unknown ? 'var(--af-warning-text)' : 'var(--af-text-secondary)' }}>
-                              {triageLine.running && <Spinner animation="border" size="sm" />}
-                              <span>{triageLine.text}</span>
-                              <Button variant="link"
-                                className="p-0 small align-baseline"
-                                style={{ color: 'var(--af-info-icon)' }}
-                                data-triage-open="1"
-                                onClick={() => setShowTriageRunModal(true)}
-                                disabled={!activeTarget}>
-                                Triage Coverage
-                              </Button>
-                              {triageRunning && !(triageRunStatus && triageRunStatus.cancelling) && (
-                                <Button
-                                  variant="secondary"
-                                  size="sm"
-                                  className="af-btn-cancel-scan py-0 px-2"
-                                  style={{ fontSize: '0.75rem' }}
-                                  onClick={handleCancelTriageRun}
-                                >
-                                  Cancel
-                                </Button>
-                              )}
-                            </div>
-                          )}
-                          <div className="af-card-actions">
-                            <Button variant="secondary" size="sm" className="af-btn-secondary"
-                              onClick={handleConsolidateAttackVectors}
-                              disabled={!activeTarget || isConsolidatingAttackVectors}>
-                              <span className="btn-content">
-                                {isConsolidatingAttackVectors ? <Spinner animation="border" size="sm" /> : 'Consolidate'}
-                              </span>
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary"
-                              onClick={handleOpenAttackVectorConfigureModal}
-                              disabled={!activeTarget}>
-                              Configure
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary"
-                              onClick={handleAddAttackVectorManually} disabled={!activeTarget}>
-                              Add Manually
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary"
-                              onClick={handleOpenUniqueAttackVectorsModal} disabled={!activeTarget}>
-                              Unique Attack Vectors
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-secondary"
-                              onClick={handleOpenPointersModal} disabled={!activeTarget}>
-                              Pointers
-                            </Button>
-                            <Button variant="secondary" size="sm" className="af-btn-scan"
-                              onClick={handleProbeReflection}
-                              disabled={!activeTarget || isProbingReflection || isConsolidatingAttackVectors}
-                              title="Three passes. Passive reads the requests and responses the crawl already stored and records every input whose value comes back, sending nothing. Active sends one canary per input on the SAFE verbs only; POST, PUT, PATCH and DELETE are never sent, and a body input is answered from the stored exchange instead. The classifier pass then probes each input for the attack classes enabled on the Configure tab, and it does not send a mutating (state-changing) request unless you raise the mutating allowance on the Configure tab, which is zero by default. Use the Configure tab to narrow which endpoints are in scope.">
-                              <span className="btn-content">
-                                {isProbingReflection ? <Spinner animation="border" size="sm" /> : 'Investigate'}
-                              </span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Card.Body>
-                    </Card>
-                  </Col>
-                </Row>
-    </>
+    <CardGrid
+      sectionKey="url/attack-vectors"
+      cards={[
+        {
+          cardKey: 'url/attack-vectors/pipeline',
+          element: (
+            <ToolCard
+              cardKey="url/attack-vectors/pipeline"
+              kind="pipeline"
+              title="Consolidate attack vectors"
+              description="Merge discovered inputs into unique attack vectors, probe which ones reflect and rank them for scanning."
+              metrics={metrics}
+              steps={steps}
+              actions={{
+                views: [
+                  {
+                    label: 'Attack vectors',
+                    onClick: ws.handleOpenUniqueAttackVectorsModal,
+                    disabled: !ws.activeTarget,
+                  },
+                  {
+                    label: 'Pointers',
+                    onClick: ws.handleOpenPointersModal,
+                    disabled: !ws.activeTarget,
+                  },
+                ],
+                configure: {
+                  onClick: ws.handleOpenAttackVectorConfigureModal,
+                  disabled: !ws.activeTarget,
+                },
+                more: [
+                  {
+                    group: 'manage',
+                    label: 'Add manually',
+                    onClick: ws.handleAddAttackVectorManually,
+                    disabled: !ws.activeTarget,
+                  },
+                ],
+              }}
+            >
+              {ws.attackVectorReflectionError && (
+                <Callout tone="warning" compact>
+                  {ws.attackVectorReflectionError}
+                </Callout>
+              )}
+              {ws.triageRunError && (
+                <Callout tone="warning" compact>
+                  {ws.triageRunError}
+                </Callout>
+              )}
+            </ToolCard>
+          ),
+        },
+      ]}
+    />
   );
 }

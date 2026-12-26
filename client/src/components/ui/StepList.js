@@ -172,6 +172,7 @@ export default function StepList({
                   disabled={Boolean(step.view.disabled)}
                   title={step.view.title}
                   onClick={step.view.onClick}
+                  {...(step.view.props || {})}
                 >
                   {step.view.label}
                 </Button>
