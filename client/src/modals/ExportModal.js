@@ -15,6 +15,7 @@ export default function ExportModal({ show, handleClose, onHide, initialSelected
 
   const [format, setFormat] = useState('csv');
   const [curatedOnly, setCuratedOnly] = useState(false);
+  const [includeSecrets, setIncludeSecrets] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [error, setError] = useState('');
 
@@ -48,6 +49,7 @@ export default function ExportModal({ show, handleClose, onHide, initialSelected
 
   useEffect(() => {
     if (show) {
+      setIncludeSecrets(false);
       fetchScopeTargets();
     }
   }, [show, fetchScopeTargets]);
@@ -62,7 +64,7 @@ export default function ExportModal({ show, handleClose, onHide, initialSelected
       const body =
         format === 'csv'
           ? { scope_target_ids: ids, curated_only: curatedOnly }
-          : { scope_target_ids: ids };
+          : { scope_target_ids: ids, redact_secrets: !includeSecrets };
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -182,13 +184,30 @@ export default function ExportModal({ show, handleClose, onHide, initialSelected
               label="Curated only (skip long recon tables)"
             />
           )}
+          {format === 'database' && (
+            <Form.Check
+              type="switch"
+              id="database-include-secrets"
+              className="af-a5-muted"
+              checked={includeSecrets}
+              onChange={(e) => setIncludeSecrets(e.target.checked)}
+              label="Include saved tokens and passwords"
+            />
+          )}
         </div>
 
         <div className="af-a5-muted">
           {format === 'csv'
             ? 'Downloads a ZIP of CSVs for the selected targets: one file per database table grouped by workflow, with a manifest.'
-            : 'Downloads a compressed .rs0n database archive containing every table and child row so targets move to another install intact.'}
+            : `Downloads a compressed .rs0n file with everything recorded for these targets, ready to import into another install.${includeSecrets ? '' : ' Saved tokens, cookies and passwords are left out.'}`}
         </div>
+
+        {format === 'database' && includeSecrets && (
+          <Callout tone="warning" compact>
+            Anyone who gets this file can read your saved tokens and cookies. A saved login password only works on
+            this install, so type it again on another one.
+          </Callout>
+        )}
 
         <PickerTable
           tableId="export-targets-picker"
