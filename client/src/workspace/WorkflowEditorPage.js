@@ -392,7 +392,8 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
     const out = [];
     const seen = new Set();
     for (const p of placementsFor(selectedBaseSec, { includeSteps: true })) {
-      if (!p.tool || seen.has(p.tool)) continue;
+      // Parts of one pipeline card (consolidate, then probe) always run together.
+      if (!p.tool || p.pipeline || seen.has(p.tool)) continue;
       seen.add(p.tool);
       out.push({
         key: p.tool,

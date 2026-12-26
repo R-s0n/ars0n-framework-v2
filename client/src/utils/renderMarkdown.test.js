@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { renderMarkdown } from './renderMarkdown';
+import { markdownLineToText, renderMarkdown } from './renderMarkdown';
 
 describe('renderMarkdown safety and docs extensions', () => {
   it('escapes raw HTML and rejects javascript: URLs before creating markup', () => {
@@ -52,5 +52,24 @@ describe('renderMarkdown safety and docs extensions', () => {
     expect(html).toContain('<table class="af-md-table">');
     expect(html).toContain('./update.sh');
     expect(html).toContain('data-tab-label="macOS and Linux" aria-pressed="true"');
+  });
+
+  it('keeps the written step number after a code block splits a list', () => {
+    const html = renderMarkdown(['1. Back up', '', '```bash', './backup.sh', '```', '', '2. Pull', '3. Start'].join('\n'));
+    expect(html).toContain('<ol>\n<li data-kb-line="1">Back up</li>');
+    expect(html).toContain('<ol start="2">\n<li data-kb-line="7">Pull</li>\n<li data-kb-line="8">Start</li>');
+  });
+
+  it('treats an escaped pipe as text inside a table cell', () => {
+    const html = renderMarkdown(['| Setting | Default | Note |', '| --- | --- | --- |', '| Match | `a\\|b` | Either one |'].join('\n'), {
+      enableTables: true,
+    });
+    expect(html).toContain('<td><code>a|b</code></td><td>Either one</td>');
+  });
+
+  it('turns one line of Markdown into plain preview text', () => {
+    expect(markdownLineToText('- **Impact:** see [Roles](../reference/roles.md) and `401`')).toBe('Impact: see Roles and 401');
+    expect(markdownLineToText('| `401` | unauthorized |')).toBe('401, unauthorized');
+    expect(markdownLineToText('## Map features')).toBe('Map features');
   });
 });

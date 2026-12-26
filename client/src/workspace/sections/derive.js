@@ -153,7 +153,11 @@ export function placementsFor(section) {
   const matching = WORKFLOW_CARDS.filter(
     (p) => p.workflow === section.workflow && p.section === section.id
   );
-  const topLevel = orderPlacements(matching.filter((p) => !p.pipeline));
+  // A custom workflow can leave tools out of a step; their cards are folded away.
+  const leftOut = section.offTools || null;
+  const topLevel = orderPlacements(
+    matching.filter((p) => !p.pipeline && !(p.tool && leftOut?.has(p.tool)))
+  );
   const result = [];
   for (const card of topLevel) {
     result.push(card);

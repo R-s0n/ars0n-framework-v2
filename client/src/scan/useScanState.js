@@ -100,7 +100,7 @@ export function useCardVisibility(toolKey) {
 /**
  * Summarize live, queued, failed, needs-setup, and turned-off counts for a section (2.11.5).
  */
-export function useSectionScanSummary(sectionKey, { extraBusyCount = 0, isTurnedOff = null, needsSetupKeys = null, chosenSetupKeys = null } = {}) {
+export function useSectionScanSummary(sectionKey, { extraBusyCount = 0, isTurnedOff = null, needsSetupKeys = null, chosenSetupKeys = null, leftOut = null } = {}) {
   const store = useScanStoreContext();
   const version = useStoreVersion(store);
 
@@ -124,6 +124,8 @@ export function useSectionScanSummary(sectionKey, { extraBusyCount = 0, isTurned
 
     if (store) {
       for (const toolKey of toolKeys) {
+        // A tool the custom workflow leaves out counts only while it is running.
+        if (leftOut?.has(toolKey) && !store.get(toolKey)?.isLive) continue;
         const off = typeof isTurnedOff === 'function' && Boolean(isTurnedOff(toolKey));
         if (off) {
           turnedOff += 1;
@@ -158,7 +160,7 @@ export function useSectionScanSummary(sectionKey, { extraBusyCount = 0, isTurned
       turnedOff,
       headline: null,
     };
-  }, [store, version, sectionKey, extraBusyCount, isTurnedOff, needsSetupKeys, chosenSetupKeys]);
+  }, [store, version, sectionKey, extraBusyCount, isTurnedOff, needsSetupKeys, chosenSetupKeys, leftOut]);
 }
 
 /**

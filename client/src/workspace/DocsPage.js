@@ -269,6 +269,14 @@ export default function DocsPage({
     };
   }, [docPath]);
 
+  // Name the browser tab after the open page, so several docs tabs can be told apart.
+  const openTitle = docPath ? doc?.title || '' : '';
+  useEffect(() => {
+    document.title = openTitle
+      ? `${openTitle} \u00b7 Docs \u00b7 Ars0n Framework`
+      : 'Docs \u00b7 Ars0n Framework';
+  }, [openTitle]);
+
   // Ctrl+K / Cmd+K opens search anywhere inside Docs tab.
   useEffect(() => {
     const onKey = (e) => {

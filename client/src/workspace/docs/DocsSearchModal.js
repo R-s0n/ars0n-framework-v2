@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import useDebounce from '../../hooks/useDebounce';
+import { markdownLineToText } from '../../utils/renderMarkdown';
 import {
   loadDocsIndex,
   rankLocalDocsSearch,
@@ -14,6 +15,12 @@ const SUGGESTED_PATHS = [
   'guides/keep-a-session-alive',
   'assistants/connect-claude-code',
 ];
+
+function hitPreview(hit) {
+  const text = markdownLineToText(hit.line);
+  const heading = markdownLineToText(hit.heading);
+  return heading && heading !== text ? `${heading}: ${text}` : text;
+}
 
 /**
  * Ctrl K / Cmd K docs and knowledge-base search overlay (Board 10).
@@ -118,7 +125,7 @@ export default function DocsSearchModal({
       extraPages.push({
         key: `text:${h.path}:${h.line_number}`,
         title: h.title,
-        detail: h.heading ? `${h.heading}: ${h.line}` : h.line,
+        detail: hitPreview(h),
         where: h.section || 'Docs',
         kind: 'doc',
         path: h.path,
@@ -169,13 +176,12 @@ export default function DocsSearchModal({
     const kbSeen = new Set();
     const kbItems = [];
     for (const h of serverKbHits) {
-      const k = `${h.path}:${h.line_number}`;
-      if (kbSeen.has(k)) continue;
-      kbSeen.add(k);
+      if (kbSeen.has(h.path)) continue;
+      kbSeen.add(h.path);
       kbItems.push({
-        key: `kb:${k}`,
+        key: `kb:${h.path}:${h.line_number}`,
         title: h.title || h.path,
-        detail: h.heading ? `${h.heading}: ${h.line}` : h.line,
+        detail: hitPreview(h),
         where: 'Knowledge base',
         kind: 'kb',
         path: h.path,
