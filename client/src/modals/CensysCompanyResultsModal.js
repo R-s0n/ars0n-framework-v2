@@ -1,87 +1,105 @@
-import React, { useMemo } from 'react';
-import { AppModal, DataTable, RunHistorySheet, StatusPill, EmptyState, ErrorBanner } from '../components/ui';
-import { formatCount, formatDuration, formatEmpty } from '../utils/formatters';
+import React, { useMemo, useState } from 'react';
+import {
+  AppModal,
+  DataTable,
+  EmptyState,
+  ErrorBanner,
+  RunHistorySheet,
+  StatusPill,
+  standardRowActions,
+} from '../components/ui';
+import { formatCount, formatDuration, formatTimestamp } from '../utils/formatters';
 
-export const CensysCompanyResultsModal = ({
-  show,
-  handleClose,
-  scan,
-}) => {
+export const CensysCompanyResultsModal = ({ show, handleClose, scan }) => {
+  const [footerMeta, setFooterMeta] = useState('');
+
   const rows = useMemo(() => {
     if (!scan?.result) return [];
     try {
       const parsed = JSON.parse(scan.result);
       const domains = Array.isArray(parsed?.domains) ? parsed.domains : [];
-      return domains.map((domain, idx) => ({ id: idx + 1, domain }));
+      return domains.map((domain, idx) => ({ id: `${domain}-${idx}`, domain }));
     } catch {
       return [];
     }
   }, [scan]);
 
-  const columns = useMemo(() => [
-    { key: 'id', label: '#', sortable: true, width: '68px', cellClassName: 'af-mono text-secondary' },
-    { key: 'domain', label: 'Domain', sortable: true, cellClassName: 'af-mono' },
-  ], []);
+  const columns = useMemo(
+    () => [{ key: 'domain', label: 'Domain', type: 'host' }],
+    []
+  );
 
   const friendlyError = scan?.error
-    ? (scan.error.includes('401') || scan.error.includes('Unauthorized')
-      ? 'Censys API authentication failed. Check your Censys API credentials in API Keys settings.'
-      : scan.error)
+    ? scan.error.includes('401') || scan.error.includes('Unauthorized')
+      ? 'Censys API authentication failed. Check your Censys credentials in Settings.'
+      : scan.error
     : null;
+
+  const leadParts = [];
+  if (scan?.company_name) leadParts.push(scan.company_name);
+  if (scan?.created_at) leadParts.push(`completed ${formatTimestamp(scan.created_at)}`);
 
   return (
     <AppModal
       show={show}
       onHide={handleClose}
-      title="Censys Company Results"
-      subtitle={scan?.company_name ? `Company: ${scan.company_name}` : null}
-      badge={<span className="af-tag af-num">{formatCount(rows.length)} domains</span>}
-      size="xl"
+      title="Censys results"
+      lead={leadParts.join(' \u00b7 ') || null}
+      badge={scan ? <StatusPill status={scan.status} /> : null}
+      size="lg"
+      surface="sheet"
       showDefaultClose
+      footerMeta={scan ? footerMeta : null}
     >
       {scan ? (
         <>
           <div className="af-metric-grid mb-3">
             <div className="af-metric-cell">
-              <div className="af-metric-val" style={{ fontSize: '1rem' }}><StatusPill status={scan.status} /></div>
+              <div className="af-metric-val">
+                <StatusPill status={scan.status} />
+              </div>
               <div className="af-metric-label">Status</div>
             </div>
             <div className="af-metric-cell">
-              <div className={`af-metric-val ${rows.length > 0 ? '' : 'is-zero'}`}>{formatCount(rows.length)}</div>
-              <div className="af-metric-label">Domains Found</div>
-            </div>
-            <div className="af-metric-cell">
-              <div className="af-metric-val" style={{ fontSize: '1.05rem' }}>{formatDuration(scan.execution_time)}</div>
-              <div className="af-metric-label">Execution Time</div>
-            </div>
-            <div className="af-metric-cell">
-              <div className="af-metric-val" style={{ fontSize: '0.88rem' }}>
-                {scan.created_at ? new Date(scan.created_at).toLocaleString() : '-'}
+              <div className={`af-metric-val ${rows.length > 0 ? '' : 'is-zero'}`}>
+                {formatCount(rows.length)}
               </div>
-              <div className="af-metric-label">Created At</div>
+              <div className="af-metric-label">Domains</div>
+            </div>
+            <div className="af-metric-cell">
+              <div className="af-metric-val">{formatDuration(scan.execution_time)}</div>
+              <div className="af-metric-label">Duration</div>
+            </div>
+            <div className="af-metric-cell">
+              <div className="af-metric-val">{formatTimestamp(scan.created_at)}</div>
+              <div className="af-metric-label">Started</div>
             </div>
           </div>
 
           {friendlyError && <ErrorBanner error={friendlyError} />}
 
           <DataTable
+            tableId="censys-company-domains"
+            noun={{ one: 'domain', many: 'domains' }}
             columns={columns}
             rows={rows}
-            searchable
-            searchPlaceholder="Filter domains... (use -term to exclude)"
-            copyable
+            rowKey={(r) => r.id}
+            filter={{ preset: 'simple', placeholder: 'Filter domains... (-term to exclude)' }}
+            rowActions={standardRowActions({ copy: (r) => r.domain })}
             copyAccessor={(r) => r.domain}
-            exportable
-            exportFilename="censys-company-domains.csv"
+            exportFilename="censys-company-domains"
             initialSort={{ key: 'domain', dir: 'asc' }}
-            emptyTitle="No domains found"
-            emptyDescription="No domains were discovered for this company."
+            onFooterMetaChange={setFooterMeta}
+            empty={{
+              title: 'No domains yet',
+              description: 'Run a Censys scan to discover domains for this company.',
+            }}
           />
         </>
       ) : (
         <EmptyState
-          title="No scan results available"
-          description="Run a Censys Company scan to populate results."
+          title="No domains yet"
+          description="Run a Censys scan to populate results."
         />
       )}
     </AppModal>

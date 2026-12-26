@@ -1,12 +1,14 @@
-import { useMemo } from 'react';
-import { AppModal, DataTable } from '../components/ui';
-import { formatCount } from '../utils/formatters';
+import React, { useMemo, useState } from 'react';
+import { AppModal, DataTable, StatusPill, standardRowActions } from '../components/ui';
+import { formatTimestamp } from '../utils/formatters';
 
 export const CTLResultsModal = ({
   showCTLResultsModal,
   handleCloseCTLResultsModal,
   ctlResults,
 }) => {
+  const [footerMeta, setFooterMeta] = useState('');
+
   const rows = useMemo(() => {
     if (!ctlResults?.result) return [];
     try {
@@ -14,39 +16,51 @@ export const CTLResultsModal = ({
         .split('\n')
         .map((line) => line.trim())
         .filter(Boolean)
-        .map((subdomain, idx) => ({ id: idx + 1, subdomain }));
+        .map((subdomain, idx) => ({ id: `${subdomain}-${idx}`, subdomain }));
     } catch (error) {
       console.error('Error parsing CTL results:', error);
       return [];
     }
   }, [ctlResults]);
 
-  const columns = useMemo(() => [
-    { key: 'id', label: '#', sortable: true, width: '68px', cellClassName: 'af-mono text-secondary' },
-    { key: 'subdomain', label: 'Subdomain', sortable: true, cellClassName: 'af-mono' },
-  ], []);
+  const columns = useMemo(
+    () => [{ key: 'subdomain', label: 'Subdomain', type: 'host' }],
+    []
+  );
+
+  const leadParts = ['Subdomain scraping'];
+  if (ctlResults?.created_at) {
+    leadParts.push(`completed ${formatTimestamp(ctlResults.created_at)}`);
+  }
 
   return (
     <AppModal
       show={showCTLResultsModal}
       onHide={handleCloseCTLResultsModal}
-      title="CTL Results"
-      badge={<span className="af-tag af-num">{formatCount(rows.length)}</span>}
-      size="xl"
+      title="CTL results"
+      lead={leadParts.join(' \u00b7 ')}
+      badge={ctlResults ? <StatusPill status={ctlResults.status} /> : null}
+      size="lg"
+      surface="sheet"
       showDefaultClose
+      footerMeta={footerMeta}
     >
       <DataTable
+        tableId="ctl-results"
+        noun={{ one: 'subdomain', many: 'subdomains' }}
         columns={columns}
         rows={rows}
-        searchable
-        searchPlaceholder="Filter subdomains... (use -term to exclude)"
-        copyable
+        rowKey={(r) => r.id}
+        filter={{ preset: 'simple', placeholder: 'Filter subdomains... (-term to exclude)' }}
+        rowActions={standardRowActions({ copy: (r) => r.subdomain })}
         copyAccessor={(r) => r.subdomain}
-        exportable
-        exportFilename="ctl-subdomains.csv"
+        exportFilename="ctl-subdomains"
         initialSort={{ key: 'subdomain', dir: 'asc' }}
-        emptyTitle="No subdomains found"
-        emptyDescription="Run a CTL scan to query Certificate Transparency logs."
+        onFooterMetaChange={setFooterMeta}
+        empty={{
+          title: 'No subdomains yet',
+          description: 'Run CTL to query crt.sh Certificate Transparency logs for subdomains.',
+        }}
       />
     </AppModal>
   );

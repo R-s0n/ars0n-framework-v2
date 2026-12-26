@@ -38,9 +38,6 @@ import {
   Row,
   Col,
   Button,
-  ListGroup,
-  Modal,
-  Table,
   Spinner,
   ProgressBar,
   Alert,
@@ -170,10 +167,9 @@ const lazyNamed = (loader, exportName) => lazy(() => loader().then((m) => ({ def
 const AddScopeTargetModal = lazy(() => import('./modals/addScopeTargetModal.js'));
 const AmassHistoryModal = lazy(() => import('./modals/AmassHistoryModal.js'));
 const AutoScanHistoryModal = lazy(() => import('./modals/AutoScanHistoryModal.js'));
-const DNSRecordsModal = lazyNamed(() => import('./modals/amassModals.js'), 'DNSRecordsModal');
-const SubdomainsModal = lazyNamed(() => import('./modals/amassModals.js'), 'SubdomainsModal');
-const CloudDomainsModal = lazyNamed(() => import('./modals/amassModals.js'), 'CloudDomainsModal');
-const InfrastructureMapModal = lazyNamed(() => import('./modals/amassModals.js'), 'InfrastructureMapModal');
+const AmassResultsSheet = lazy(() => import('./modals/AmassResultsSheet.js'));
+const InfrastructureMapModal = lazy(() => import('./modals/InfrastructureMapModal.js'));
+const ManualDomainResultsModal = lazy(() => import('./modals/ManualDomainResultsModal.js'));
 const AmassIntelResultsModal = lazyNamed(() => import('./modals/amassIntelModals.js'), 'AmassIntelResultsModal');
 const AmassIntelHistoryModal = lazyNamed(() => import('./modals/amassIntelModals.js'), 'AmassIntelHistoryModal');
 const HttpxResultsModal = lazyNamed(() => import('./modals/httpxModals.js'), 'HttpxResultsModal');
@@ -182,7 +178,6 @@ const Sublist3rResultsModal = lazyNamed(() => import('./modals/sublist3rModals.j
 const AssetfinderResultsModal = lazyNamed(() => import('./modals/assetfinderModals.js'), 'AssetfinderResultsModal');
 const SubfinderResultsModal = lazyNamed(() => import('./modals/subfinderModals.js'), 'SubfinderResultsModal');
 const ShuffleDNSResultsModal = lazyNamed(() => import('./modals/shuffleDNSModals.js'), 'ShuffleDNSResultsModal');
-const ScreenshotResultsModal = lazy(() => import('./modals/ScreenshotResultsModal.js'));
 const SettingsModal = lazy(() => import('./modals/SettingsModal.js'));
 const ToolsModal = lazy(() => import('./modals/ToolsModal.js'));
 const NotesModal = lazy(() => import('./modals/NotesModal.js'));
@@ -234,11 +229,8 @@ const KatanaCompanyResultsModal = lazy(() => import('./modals/KatanaCompanyResul
 const KatanaCompanyHistoryModal = lazyNamed(() => import('./modals/KatanaCompanyHistoryModal.js'), 'KatanaCompanyHistoryModal');
 const AttackSurfaceVisualizationModal = lazy(() => import('./modals/AttackSurfaceVisualizationModal.js'));
 const ManageAttackSurfaceModal = lazy(() => import('./modals/ManageAttackSurfaceModal.js'));
-const KatanaURLResultsModal = lazyNamed(() => import('./modals/KatanaURLResultsModal'), 'KatanaURLResultsModal');
+const CrawlerResultsSheet = lazy(() => import('./modals/CrawlerResultsSheet.js'));
 const LinkFinderURLResultsModal = lazyNamed(() => import('./modals/LinkFinderURLResultsModal'), 'LinkFinderURLResultsModal');
-const WaybackURLsResultsModal = lazyNamed(() => import('./modals/WaybackURLsResultsModal'), 'WaybackURLsResultsModal');
-const GAUURLResultsModal = lazyNamed(() => import('./modals/GAUURLResultsModal'), 'GAUURLResultsModal');
-const GoSpiderURLResultsModal = lazyNamed(() => import('./modals/GoSpiderURLResultsModal'), 'GoSpiderURLResultsModal');
 const FFUFURLResultsModal = lazyNamed(() => import('./modals/FFUFURLResultsModal'), 'FFUFURLResultsModal');
 const WAFProbeResultsModal = lazyNamed(() => import('./modals/WAFProbeResultsModal'), 'WAFProbeResultsModal');
 const WAFProbeConfigModal = lazyNamed(() => import('./modals/WAFProbeConfigModal'), 'WAFProbeConfigModal');
@@ -596,10 +588,8 @@ function countURLToolEndpoints(scan) {
 function App() {
   const [showScanHistoryModal, setShowScanHistoryModal] = useState(false);
   const [runHistoryModal, setRunHistoryModal] = useState(null);
-  const [showRawResultsModal, setShowRawResultsModal] = useState(false);
-  const [showDNSRecordsModal, setShowDNSRecordsModal] = useState(false);
+  const [amassResultsTab, setAmassResultsTab] = useState(null);
   const [scanHistory, setScanHistory] = useState([]);
-  const [rawResults, setRawResults] = useState([]);
   const [dnsRecords, setDnsRecords] = useState([]);
   const [showModal, setShowModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
@@ -634,9 +624,7 @@ function App() {
   const [amassIntelNetworkRanges, setAmassIntelNetworkRanges] = useState([]);
   const [metabigorNetworkRanges, setMetabigorNetworkRanges] = useState([]);
   const [subdomains, setSubdomains] = useState([]);
-  const [showSubdomainsModal, setShowSubdomainsModal] = useState(false);
   const [cloudDomains, setCloudDomains] = useState([]);
-  const [showCloudDomainsModal, setShowCloudDomainsModal] = useState(false);
   const pendingToastRef = useRef({ title: 'Success', message: '', variant: 'success' });
   const setToastTitle = useCallback((t) => {
     pendingToastRef.current.title = t;
@@ -740,7 +728,6 @@ function App() {
   const [mostRecentSubdomainizerScanStatus, setMostRecentSubdomainizerScanStatus] = useState(null);
   const [mostRecentSubdomainizerScan, setMostRecentSubdomainizerScan] = useState(null);
   const [isSubdomainizerScanning, setIsSubdomainizerScanning] = useState(false);
-  const [showScreenshotResultsModal, setShowScreenshotResultsModal] = useState(false);
   const [nucleiScreenshotScans, setNucleiScreenshotScans] = useState([]);
   const [mostRecentNucleiScreenshotScanStatus, setMostRecentNucleiScreenshotScanStatus] = useState(null);
   const [mostRecentNucleiScreenshotScan, setMostRecentNucleiScreenshotScan] = useState(null);
@@ -1107,11 +1094,8 @@ function App() {
   const [mostRecentX8Scan, setMostRecentX8Scan] = useState(null);
   const [isX8Scanning, setIsX8Scanning] = useState(false);
   
-  const [showKatanaURLResultsModal, setShowKatanaURLResultsModal] = useState(false);
+  const [crawlerResultsTool, setCrawlerResultsTool] = useState(null);
   const [showLinkFinderURLResultsModal, setShowLinkFinderURLResultsModal] = useState(false);
-  const [showWaybackURLsResultsModal, setShowWaybackURLsResultsModal] = useState(false);
-  const [showGAUURLResultsModal, setShowGAUURLResultsModal] = useState(false);
-  const [showGoSpiderURLResultsModal, setShowGoSpiderURLResultsModal] = useState(false);
   const [showFFUFURLResultsModal, setShowFFUFURLResultsModal] = useState(false);
   const [showWAFProbeResultsModal, setShowWAFProbeResultsModal] = useState(false);
   const [showWAFProbeConfigModal, setShowWAFProbeConfigModal] = useState(false);
@@ -1321,8 +1305,7 @@ function App() {
   // "-" is read as "no expiry", which is the opposite of an unmeasured lifetime.
   const [sessionTtl, setSessionTtl] = useState(() => summariseSessionTtl(null));
 
-  const handleCloseSubdomainsModal = () => setShowSubdomainsModal(false);
-  const handleCloseCloudDomainsModal = () => setShowCloudDomainsModal(false);
+  const handleCloseAmassResults = () => setAmassResultsTab(null);
   const handleCloseUniqueSubdomainsModal = () => setShowUniqueSubdomainsModal(false);
   const handleCloseMetaDataModal = () => setShowMetaDataModal(false);
   
@@ -2143,120 +2126,47 @@ function App() {
     setShowScanHistoryModal(true);
   };
 
-  const handleOpenRawResultsModal = () => {
+  const handleOpenAmassResults = async (tab = 'subdomains') => {
     if (amassScans.length > 0) {
       const mostRecentScan = amassScans.reduce((latest, scan) => {
         const scanDate = new Date(scan.created_at);
         return scanDate > new Date(latest.created_at) ? scan : latest;
       }, amassScans[0]);
 
-      const rawResults = mostRecentScan.result ? mostRecentScan.result.split('\n') : [];
-      setRawResults(rawResults);
-      setShowRawResultsModal(true);
-    } else {
-      setShowRawResultsModal(true);
-      console.warn("No scans available for raw results");
-    }
-  };
+      const scanId = mostRecentScan?.scan_id;
+      if (scanId) {
+        const [subRes, cloudRes, dnsRes] = await Promise.allSettled([
+          fetch(`/api/amass/${scanId}/subdomain`).then((r) => (r.ok ? r.json() : Promise.reject(r.status))),
+          fetch(`/api/amass/${scanId}/cloud`).then((r) => (r.ok ? r.json() : Promise.reject(r.status))),
+          fetch(`/api/amass/${scanId}/dns`).then((r) => (r.ok ? r.json() : Promise.reject(r.status))),
+        ]);
 
-  const handleOpenSubdomainsModal = async () => {
-    if (amassScans.length > 0) {
-      const mostRecentScan = amassScans.reduce((latest, scan) => {
-        const scanDate = new Date(scan.created_at);
-        return scanDate > new Date(latest.created_at) ? scan : latest;
-      }, amassScans[0]);
-
-      try {
-        const response = await fetch(
-          `/api/amass/${mostRecentScan.scan_id}/subdomain`
-        );
-        if (!response.ok) {
-          throw new Error('Failed to fetch subdomains');
+        if (subRes.status === 'fulfilled' && Array.isArray(subRes.value)) {
+          setSubdomains(subRes.value);
         }
-        const subdomainsData = await response.json();
-        setSubdomains(subdomainsData);
-        setShowSubdomainsModal(true);
-      } catch (error) {
-        setShowSubdomainsModal(true);
-        console.error("Error fetching subdomains:", error);
+        if (cloudRes.status === 'fulfilled' && cloudRes.value) {
+          const cloudData = cloudRes.value;
+          const formattedCloudDomains = [];
+          if (cloudData.aws_domains) {
+            formattedCloudDomains.push(...cloudData.aws_domains.map((name) => ({ type: 'AWS', name })));
+          }
+          if (cloudData.azure_domains) {
+            formattedCloudDomains.push(...cloudData.azure_domains.map((name) => ({ type: 'Azure', name })));
+          }
+          if (cloudData.gcp_domains) {
+            formattedCloudDomains.push(...cloudData.gcp_domains.map((name) => ({ type: 'GCP', name })));
+          }
+          setCloudDomains(formattedCloudDomains);
+        }
+        if (dnsRes.status === 'fulfilled') {
+          setDnsRecords(Array.isArray(dnsRes.value) ? dnsRes.value : []);
+        }
       }
-    } else {
-      setShowSubdomainsModal(true);
-      console.warn("No scans available for subdomains");
     }
+    setAmassResultsTab(tab || 'subdomains');
   };
 
-  const handleOpenCloudDomainsModal = async () => {
-    if (amassScans.length > 0) {
-      const mostRecentScan = amassScans.reduce((latest, scan) => {
-        const scanDate = new Date(scan.created_at);
-        return scanDate > new Date(latest.created_at) ? scan : latest;
-      }, amassScans[0]);
-
-      try {
-        const response = await fetch(
-          `/api/amass/${mostRecentScan.scan_id}/cloud`
-        );
-        if (!response.ok) {
-          throw new Error('Failed to fetch cloud domains');
-        }
-        const cloudData = await response.json();
-
-        const formattedCloudDomains = [];
-        if (cloudData.aws_domains) {
-          formattedCloudDomains.push(...cloudData.aws_domains.map((name) => ({ type: 'AWS', name })));
-        }
-        if (cloudData.azure_domains) {
-          formattedCloudDomains.push(...cloudData.azure_domains.map((name) => ({ type: 'Azure', name })));
-        }
-        if (cloudData.gcp_domains) {
-          formattedCloudDomains.push(...cloudData.gcp_domains.map((name) => ({ type: 'GCP', name })));
-        }
-
-        setCloudDomains(formattedCloudDomains);
-        setShowCloudDomainsModal(true);
-      } catch (error) {
-        setCloudDomains([]);
-        setShowCloudDomainsModal(true);
-        console.error("Error fetching cloud domains:", error);
-      }
-    } else {
-      setCloudDomains([]);
-      setShowCloudDomainsModal(true);
-      console.warn("No scans available for cloud domains");
-    }
-  };
-
-  const handleOpenDNSRecordsModal = async () => {
-    if (amassScans.length > 0) {
-      const mostRecentScan = amassScans.reduce((latest, scan) => {
-        const scanDate = new Date(scan.created_at);
-        return scanDate > new Date(latest.created_at) ? scan : latest;
-      }, amassScans[0]);
-
-      try {
-        const response = await fetch(
-          `/api/amass/${mostRecentScan.scan_id}/dns`
-        );
-        if (!response.ok) {
-          throw new Error('Failed to fetch DNS records');
-        }
-        const dnsData = await response.json();
-        if (dnsData !== null) {
-          setDnsRecords(dnsData);
-        } else {
-          setDnsRecords([]);
-        }
-        setShowDNSRecordsModal(true);
-      } catch (error) {
-        setShowDNSRecordsModal(true);
-        console.error("Error fetching DNS records:", error);
-      }
-    } else {
-      setShowDNSRecordsModal(true);
-      console.warn("No scans available for DNS records");
-    }
-  };
+  const handleOpenSubdomainsModal = () => handleOpenAmassResults('subdomains');
 
   const handleClose = () => {
     setShowModal(false);
@@ -2407,7 +2317,6 @@ function App() {
     setMostRecentGauScan(null);
     setMostRecentGauScanStatus(null);
     setScanHistory([]);
-    setRawResults([]);
     setConsolidatedCount(0);
     setNucleiScreenshotScans([]);
     setMostRecentNucleiScreenshotScan(null);
@@ -2631,8 +2540,6 @@ function App() {
   };
 
   const handleCloseScanHistoryModal = () => setShowScanHistoryModal(false);
-  const handleCloseRawResultsModal = () => setShowRawResultsModal(false);
-  const handleCloseDNSRecordsModal = () => setShowDNSRecordsModal(false);
 
 
   const startAmassScan = () => {
@@ -4203,9 +4110,6 @@ function App() {
   // G1.8: removed a duplicate Metabigor company monitor effect here - it was identical to the
   // one in the main monitor cluster above and doubled Metabigor polling on every target switch.
 
-  const handleCloseScreenshotResultsModal = () => setShowScreenshotResultsModal(false);
-  const handleOpenScreenshotResultsModal = () => setShowScreenshotResultsModal(true);
-
   const startNucleiScreenshotScan = () => {
     initiateNucleiScreenshotScan(
       activeTarget,
@@ -5660,12 +5564,10 @@ function App() {
     );
   };
 
-  const handleOpenKatanaURLResultsModal = () => setShowKatanaURLResultsModal(true);
-  const handleCloseKatanaURLResultsModal = () => setShowKatanaURLResultsModal(false);
+  const handleOpenKatanaURLResultsModal = () => setCrawlerResultsTool('katana');
   const handleOpenLinkFinderURLResultsModal = () => setShowLinkFinderURLResultsModal(true);
   const handleCloseLinkFinderURLResultsModal = () => setShowLinkFinderURLResultsModal(false);
-  const handleOpenWaybackURLsResultsModal = () => setShowWaybackURLsResultsModal(true);
-  const handleCloseWaybackURLsResultsModal = () => setShowWaybackURLsResultsModal(false);
+  const handleOpenWaybackURLsResultsModal = () => setCrawlerResultsTool('waybackurls');
   
   const handleOpenArjunConfigModal = () => setShowArjunConfigModal(true);
   const handleCloseArjunConfigModal = () => setShowArjunConfigModal(false);
@@ -5677,10 +5579,8 @@ function App() {
   const handleCloseX8ConfigModal = () => setShowX8ConfigModal(false);
   const handleOpenX8ResultsModal = () => setShowX8ResultsModal(true);
   const handleCloseX8ResultsModal = () => setShowX8ResultsModal(false);
-  const handleOpenGAUURLResultsModal = () => setShowGAUURLResultsModal(true);
-  const handleCloseGAUURLResultsModal = () => setShowGAUURLResultsModal(false);
-  const handleOpenGoSpiderURLResultsModal = () => setShowGoSpiderURLResultsModal(true);
-  const handleCloseGoSpiderURLResultsModal = () => setShowGoSpiderURLResultsModal(false);
+  const handleOpenGAUURLResultsModal = () => setCrawlerResultsTool('gau');
+  const handleOpenGoSpiderURLResultsModal = () => setCrawlerResultsTool('gospider');
   const handleOpenFFUFURLResultsModal = () => setShowFFUFURLResultsModal(true);
   const handleCloseFFUFURLResultsModal = () => setShowFFUFURLResultsModal(false);
   // Header/Cookie fuzzing modes for FFUF. Backend wiring for these modes is pending;
@@ -8322,14 +8222,13 @@ function App() {
     handleOpenCeWLResultsModal,
     handleOpenCensysCompanyHistoryModal,
     handleOpenCensysCompanyResultsModal,
+    handleOpenAmassResults,
     handleOpenClientIdentityModal,
-    handleOpenCloudDomainsModal,
     handleOpenCloudEnumConfigModal,
     handleOpenCloudEnumHistoryModal,
     handleOpenCloudEnumResultsModal,
     handleOpenConfigureHttpxModal,
     handleOpenConfigureMetaDataModal,
-    handleOpenDNSRecordsModal,
     handleOpenDNSxCompanyHistoryModal,
     handleOpenDNSxCompanyResultsModal,
     handleOpenDNSxConfigModal,
@@ -8374,7 +8273,6 @@ function App() {
     handleOpenPolicyAccessModal,
     handleOpenPossibleAttacksModal,
     handleOpenROIReport,
-    handleOpenRawResultsModal,
     handleOpenReconResultsModal,
     handleOpenRecordAuthFlowsModal,
     handleOpenRefreshSessionModal,
@@ -8805,43 +8703,22 @@ function App() {
         />
       )}
 
-      <Modal data-bs-theme="dark" show={showRawResultsModal} onHide={handleCloseRawResultsModal} size="lg">
-        <Modal.Header closeButton>
-          <Modal.Title className='text-danger'>Raw Results</Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          <ListGroup>
-            {rawResults.map((result, index) => (
-              <ListGroup.Item key={index} className="text-white bg-dark">
-                {result}
-              </ListGroup.Item>
-            ))}
-          </ListGroup>
-        </Modal.Body>
-      </Modal>
-
-      {showDNSRecordsModal && (<Suspense fallback={null}><DNSRecordsModal
-        showDNSRecordsModal={showDNSRecordsModal}
-        handleCloseDNSRecordsModal={handleCloseDNSRecordsModal}
-        dnsRecords={dnsRecords}
-      /></Suspense>)}
-
-      {showSubdomainsModal && (<Suspense fallback={null}><SubdomainsModal
-        showSubdomainsModal={showSubdomainsModal}
-        handleCloseSubdomainsModal={handleCloseSubdomainsModal}
+      {amassResultsTab && (<Suspense fallback={null}><AmassResultsSheet
+        show={Boolean(amassResultsTab)}
+        onHide={handleCloseAmassResults}
+        scopeTarget={activeTarget?.scope_target || ''}
+        scan={mostRecentAmassScan}
         subdomains={subdomains}
-      /></Suspense>)}
-
-      {showCloudDomainsModal && (<Suspense fallback={null}><CloudDomainsModal
-        showCloudDomainsModal={showCloudDomainsModal}
-        handleCloseCloudDomainsModal={handleCloseCloudDomainsModal}
+        dnsRecords={dnsRecords}
         cloudDomains={cloudDomains}
+        initialTab={amassResultsTab}
       /></Suspense>)}
 
       {showInfraModal && (<Suspense fallback={null}><InfrastructureMapModal
         showInfraModal={showInfraModal}
         handleCloseInfraModal={handleCloseInfraModal}
         scanId={getLatestScanId(amassScans)}
+        scopeTarget={activeTarget?.scope_target || ''}
       /></Suspense>)}
 
       {showAmassIntelResultsModal && (<Suspense fallback={null}><AmassIntelResultsModal
@@ -8999,13 +8876,6 @@ function App() {
         subdomainizerResults={mostRecentSubdomainizerScan}
       /></Suspense>)}
 
-      {showScreenshotResultsModal && (<Suspense fallback={null}><ScreenshotResultsModal
-        showScreenshotResultsModal={showScreenshotResultsModal}
-        handleCloseScreenshotResultsModal={handleCloseScreenshotResultsModal}
-        activeTarget={activeTarget}
-        onPopulateBurp={handleOpenToolsModalWithUrls}
-      /></Suspense>)}
-
       <AppShell
         route={route}
         navigate={navigate}
@@ -9068,117 +8938,25 @@ function App() {
         metabigorCompanyScans={metabigorCompanyScans}
       /></Suspense>)}
 
-      <Modal data-bs-theme="dark" show={showGoogleDorkingResultsModal} onHide={handleCloseGoogleDorkingResultsModal} size="lg">
-        <Modal.Header closeButton>
-          <Modal.Title className='text-danger'>Google Dorking Results</Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          {googleDorkingDomains.length === 0 ? (
-            <div className="text-center py-4">
-              <p className="text-white">No domains discovered yet.</p>
-              <p className="text-white-50 small">
-                Use the Manual Google Dorking tool to discover and add company domains.
-              </p>
-            </div>
-          ) : (
-            <div>
-              <p className="text-white mb-3">
-                Discovered domains for <strong>{activeTarget?.scope_target}</strong>:
-              </p>
-              <ListGroup variant="flush">
-                {googleDorkingDomains.map((domainData) => (
-                  <ListGroup.Item 
-                    key={domainData.id} 
-                    className="bg-dark border-secondary d-flex justify-content-between align-items-center"
-                  >
-                    <div>
-                      <span className="text-white">{domainData.domain}</span>
-                      <br />
-                      <div className="text-muted small card-metric-label">
-                        Added: {new Date(domainData.created_at).toLocaleDateString()}
-                      </div>
-                    </div>
-                    <Button 
-                      variant="outline-danger" 
-                      size="sm"
-                      onClick={() => deleteGoogleDorkingDomain(domainData.id)}
-                      title="Delete domain"
-                    >
-                      <i className="bi bi-trash"></i>
-                    </Button>
-                  </ListGroup.Item>
-                ))}
-              </ListGroup>
-              <div className="mt-3 text-center">
-                <div className="text-muted small card-metric-label">
-                  Total domains discovered: {googleDorkingDomains.length}
-                </div>
-              </div>
-            </div>
-          )}
-        </Modal.Body>
-        <Modal.Footer>
-          <Button variant="secondary" onClick={handleCloseGoogleDorkingResultsModal}>
-            Close
-          </Button>
-        </Modal.Footer>
-      </Modal>
+      {showGoogleDorkingResultsModal && (<Suspense fallback={null}><ManualDomainResultsModal
+        show={showGoogleDorkingResultsModal}
+        onHide={handleCloseGoogleDorkingResultsModal}
+        source="google_dorking"
+        scopeTarget={activeTarget?.scope_target || ''}
+        domains={googleDorkingDomains}
+        onDeleteDomain={deleteGoogleDorkingDomain}
+        onOpenManualTool={handleOpenGoogleDorkingManualModal}
+      /></Suspense>)}
 
-      <Modal data-bs-theme="dark" show={showReverseWhoisResultsModal} onHide={handleCloseReverseWhoisResultsModal} size="lg">
-        <Modal.Header closeButton>
-          <Modal.Title className='text-danger'>Reverse Whois Results</Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          {reverseWhoisDomains.length === 0 ? (
-            <div className="text-center py-4">
-              <p className="text-white">No domains discovered yet.</p>
-              <p className="text-white-50 small">
-                Use the Manual Reverse Whois tool to discover and add company domains.
-              </p>
-            </div>
-          ) : (
-            <div>
-              <p className="text-white mb-3">
-                Discovered domains for <strong>{activeTarget?.scope_target}</strong>:
-              </p>
-              <ListGroup variant="flush">
-                {reverseWhoisDomains.map((domainData) => (
-                  <ListGroup.Item 
-                    key={domainData.id} 
-                    className="bg-dark border-secondary d-flex justify-content-between align-items-center"
-                  >
-                    <div>
-                      <span className="text-white">{domainData.domain}</span>
-                      <br />
-                      <div className="text-muted small card-metric-label">
-                        Added: {new Date(domainData.created_at).toLocaleDateString()}
-                      </div>
-                    </div>
-                    <Button 
-                      variant="outline-danger" 
-                      size="sm"
-                      onClick={() => deleteReverseWhoisDomain(domainData.id)}
-                      title="Delete domain"
-                    >
-                      <i className="bi bi-trash"></i>
-                    </Button>
-                  </ListGroup.Item>
-                ))}
-              </ListGroup>
-              <div className="mt-3 text-center">
-                <div className="text-muted small card-metric-label">
-                  Total domains discovered: {reverseWhoisDomains.length}
-                </div>
-              </div>
-            </div>
-          )}
-        </Modal.Body>
-        <Modal.Footer>
-          <Button variant="secondary" onClick={handleCloseReverseWhoisResultsModal}>
-            Close
-          </Button>
-        </Modal.Footer>
-      </Modal>
+      {showReverseWhoisResultsModal && (<Suspense fallback={null}><ManualDomainResultsModal
+        show={showReverseWhoisResultsModal}
+        onHide={handleCloseReverseWhoisResultsModal}
+        source="reverse_whois"
+        scopeTarget={activeTarget?.scope_target || ''}
+        domains={reverseWhoisDomains}
+        onDeleteDomain={deleteReverseWhoisDomain}
+        onOpenManualTool={handleOpenReverseWhoisManualModal}
+      /></Suspense>)}
 
       <Suspense fallback={<div />}>
         <GoogleDorkingModal
@@ -9355,11 +9133,20 @@ function App() {
         scans={katanaCompanyScans}
       /></Suspense>)}
 
-      {showKatanaURLResultsModal && (<Suspense fallback={null}><KatanaURLResultsModal
-        show={showKatanaURLResultsModal}
-        handleClose={handleCloseKatanaURLResultsModal}
+      {crawlerResultsTool && (<Suspense fallback={null}><CrawlerResultsSheet
+        show={Boolean(crawlerResultsTool)}
+        onHide={() => setCrawlerResultsTool(null)}
         activeTarget={activeTarget}
-        mostRecentKatanaURLScan={mostRecentKatanaURLScan}
+        tool={crawlerResultsTool}
+        scan={
+          crawlerResultsTool === 'katana'
+            ? mostRecentKatanaURLScan
+            : crawlerResultsTool === 'waybackurls'
+              ? mostRecentWaybackURLsScan
+              : crawlerResultsTool === 'gospider'
+                ? mostRecentGoSpiderURLScan
+                : mostRecentGAUURLScan
+        }
       /></Suspense>)}
 
       {showLinkFinderURLResultsModal && (<Suspense fallback={null}><LinkFinderURLResultsModal
@@ -9367,27 +9154,6 @@ function App() {
         handleClose={handleCloseLinkFinderURLResultsModal}
         activeTarget={activeTarget}
         mostRecentLinkFinderURLScan={mostRecentLinkFinderURLScan}
-      /></Suspense>)}
-
-      {showWaybackURLsResultsModal && (<Suspense fallback={null}><WaybackURLsResultsModal
-        show={showWaybackURLsResultsModal}
-        handleClose={handleCloseWaybackURLsResultsModal}
-        activeTarget={activeTarget}
-        mostRecentWaybackURLsScan={mostRecentWaybackURLsScan}
-      /></Suspense>)}
-
-      {showGAUURLResultsModal && (<Suspense fallback={null}><GAUURLResultsModal
-        show={showGAUURLResultsModal}
-        handleClose={handleCloseGAUURLResultsModal}
-        activeTarget={activeTarget}
-        mostRecentGAUURLScan={mostRecentGAUURLScan}
-      /></Suspense>)}
-
-      {showGoSpiderURLResultsModal && (<Suspense fallback={null}><GoSpiderURLResultsModal
-        show={showGoSpiderURLResultsModal}
-        handleClose={handleCloseGoSpiderURLResultsModal}
-        activeTarget={activeTarget}
-        mostRecentGoSpiderURLScan={mostRecentGoSpiderURLScan}
       /></Suspense>)}
 
       {showArjunConfigModal && (<Suspense fallback={null}><ArjunConfigModal

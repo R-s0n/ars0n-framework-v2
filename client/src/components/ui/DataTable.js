@@ -286,6 +286,7 @@ function DataTable({
   truncation = null,
   persist = true,
   caption = null,
+  onFooterMetaChange = null,
   className = '',
 }) {
   const tableRegionId = useId();
@@ -776,6 +777,27 @@ function DataTable({
     resetPersistedState(['query']);
     onClearExternalFilters?.();
   };
+
+  const footerMeta = useMemo(() => {
+    const filteredCount = filteredRows.length;
+    const totalCount = allRows.length;
+    if (hasActiveFilters) {
+      return `Exports the ${formatCount(filteredCount)} filtered ${filteredCount === 1 ? 'row' : 'rows'} with the visible columns`;
+    }
+    const nounLabel = totalCount === 1 ? safeNoun.one : safeNoun.many;
+    const totalCols = normalizedColumns.length;
+    const shownCols = visibleColumns.length;
+    if (totalCols > 0 && shownCols < totalCols) {
+      return `${formatCount(totalCount)} ${nounLabel} \u00b7 ${shownCols} of ${totalCols} columns shown`;
+    }
+    return `${formatCount(totalCount)} ${nounLabel}`;
+  }, [hasActiveFilters, filteredRows.length, allRows.length, safeNoun.one, safeNoun.many, normalizedColumns.length, visibleColumns.length]);
+
+  useEffect(() => {
+    if (typeof onFooterMetaChange === 'function') {
+      onFooterMetaChange(footerMeta);
+    }
+  }, [onFooterMetaChange, footerMeta]);
 
   const hideableCols = useMemo(
     () => normalizedColumns.filter((c) => c.hideable),
