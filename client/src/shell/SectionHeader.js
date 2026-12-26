@@ -1,36 +1,14 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { Button } from '../components/ui';
+import { useOptionalHelpPanel } from '../contexts/HelpPanelContext';
 import { useSectionScanSummary } from '../scan/useScanState';
 import { formatCount } from '../utils/formatters';
-import { displayIndex, inputsFeedsLine, parentSection, sectionSummaryParts } from '../workspace/sections/derive';
+import { displayIndex, parentSection, sectionSummaryParts } from '../workspace/sections/derive';
 import CopyText from './CopyText';
-import SectionHelp from './SectionHelp';
-
-function readHelpOpen(workflowKey, sectionId) {
-  if (!workflowKey || !sectionId) return false;
-  try {
-    return window.localStorage.getItem(`ars0n.workspace.help.${workflowKey}.${sectionId}`) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function writeHelpOpen(workflowKey, sectionId, open) {
-  if (!workflowKey || !sectionId) return;
-  const key = `ars0n.workspace.help.${workflowKey}.${sectionId}`;
-  try {
-    if (open) {
-      window.localStorage.setItem(key, '1');
-    } else {
-      window.localStorage.removeItem(key);
-    }
-  } catch {
-    // ignore storage errors
-  }
-}
 
 /**
  * House pane head for Overview and section panes (BUILD-SPEC 1.9).
+ * The Help button opens the persistent right-hand Help panel (Board 8).
  */
 export default function SectionHeader({
   section = null,
@@ -46,18 +24,8 @@ export default function SectionHeader({
 }) {
   const wfKey = workflow?.workflow || section?.workflow || '';
   const targetLabel = ws?.activeTarget?.scope_target || '';
-
-  const [helpOpen, setHelpOpen] = useState(() =>
-    !isOverview && section ? readHelpOpen(wfKey, section.id) : false
-  );
-
-  useEffect(() => {
-    if (!isOverview && section) {
-      setHelpOpen(readHelpOpen(wfKey, section.id));
-    } else {
-      setHelpOpen(false);
-    }
-  }, [isOverview, wfKey, section]);
+  const helpPanel = useOptionalHelpPanel();
+  const helpOpen = Boolean(helpPanel?.open);
 
   const extraBusyCount = useMemo(() => {
     if (!section || isOverview) return 0;
@@ -98,8 +66,6 @@ export default function SectionHeader({
   }, [actions, isOverview, section, ws]);
 
   const hasJobs = !isOverview && section && Array.isArray(section.jobs) && section.jobs.length > 0;
-  // Wildcard round 2 & 3 declare their shared httpx/consolidate jobs on round 1 with sectionFor,
-  // so they still belong to Wildcard tool sections and show the count line from their placements.
   const showCountLine = !isOverview && section && (
     hasJobs ||
     section.id === 'consolidate-round-2' ||
@@ -112,19 +78,7 @@ export default function SectionHeader({
     : null;
   const attackVectorsSection = workflow?.sections?.find((s) => s.id === 'attack-vectors');
 
-  const { inputs, feeds } = !isOverview && section && workflow
-    ? inputsFeedsLine(section, workflow)
-    : { inputs: [], feeds: [] };
-  const hasHelp = !isOverview && section && Boolean(
-    section.howItWorks || section.helpKey || inputs.length > 0 || feeds.length > 0
-  );
-
-  const handleToggleHelp = () => {
-    if (!section) return;
-    const next = !helpOpen;
-    setHelpOpen(next);
-    writeHelpOpen(wfKey, section.id, next);
-  };
+  const showHelpButton = !isOverview && Boolean(section) && Boolean(helpPanel);
 
   return (
     <div className="af-sec-head-wrap">
@@ -178,25 +132,9 @@ export default function SectionHeader({
               )}
             </p>
           )}
-
-          {hasHelp && (
-            <div className="af-sec-help-toggle">
-              <Button
-                tier="link"
-                size="sm"
-                className="af-sec-help-btn"
-                aria-expanded={helpOpen}
-                aria-controls={`af-help-${section.id}`}
-                onClick={handleToggleHelp}
-              >
-                <i className="bi bi-question-circle" aria-hidden="true" />
-                <span>How this step works</span>
-              </Button>
-            </div>
-          )}
         </div>
 
-        {resolvedActions.length > 0 && (
+        {(resolvedActions.length > 0 || showHelpButton) && (
           <div className="af-sec-actions">
             {resolvedActions.map((act, idxAct) => (
               <Button
@@ -209,18 +147,20 @@ export default function SectionHeader({
                 {act.label}
               </Button>
             ))}
+            {showHelpButton && (
+              <Button
+                tier="secondary"
+                size="md"
+                aria-pressed={helpOpen}
+                onClick={() => helpPanel.toggleHelp()}
+              >
+                <i className="bi bi-question-circle" aria-hidden="true" />
+                <span>{helpOpen ? 'Hide help' : 'Help'}</span>
+              </Button>
+            )}
           </div>
         )}
       </header>
-
-      {hasHelp && (
-        <SectionHelp
-          section={section}
-          workflow={workflow}
-          target={targetLabel}
-          open={helpOpen}
-        />
-      )}
     </div>
   );
 }

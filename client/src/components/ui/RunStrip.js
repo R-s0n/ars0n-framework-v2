@@ -3,6 +3,7 @@ import Button from './Button';
 import Callout from './Callout';
 import TimeAgo from './TimeAgo';
 import { TOOL_NAMES, cancelDiscards } from '../../data/toolNames';
+import { useOptionalHelpPanel } from '../../contexts/HelpPanelContext';
 import { useElapsed } from '../../scan/useScanState';
 import {
   formatCount,
@@ -120,6 +121,7 @@ export default function RunStrip({
   className = '',
 }) {
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const helpPanel = useOptionalHelpPanel();
   const elapsedMs = useElapsed(scan);
   const effectiveToolKey = toolKey || scan?.toolKey || '';
   const toolRecord = TOOL_NAMES[effectiveToolKey] || null;
@@ -518,6 +520,8 @@ export default function RunStrip({
       : (scan?.error?.detail || null);
     const hasDetails = Boolean(detail || scan?.runId || scan?.startedAt);
 
+    const fixId = scan?.error?.fix || 'scan-generic-error';
+
     return (
       <div className={`af-run af-run--${variant} ${className}`.trim()}>
         {deprecationRow}
@@ -533,6 +537,18 @@ export default function RunStrip({
                 onClick={() => setDetailsOpen((v) => !v)}
               >
                 {detailsOpen ? 'Hide details' : 'View details'}
+              </Button>
+            </>
+          )}
+          {helpPanel && (
+            <>
+              {' '}
+              <Button
+                tier="secondary"
+                size="sm"
+                onClick={() => helpPanel.openErrorFix(fixId, effectiveToolKey)}
+              >
+                How to fix it
               </Button>
             </>
           )}

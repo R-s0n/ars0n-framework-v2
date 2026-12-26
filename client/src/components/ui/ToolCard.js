@@ -14,6 +14,7 @@ import { WORKFLOW_CARDS } from '../../data/workflowCards';
 import { useCardVisibility, useElapsed, useScanActions } from '../../scan/useScanState';
 import { useToolPreferences } from '../../scan/useToolPreferences';
 import { useAuth } from '../../contexts/AuthContext';
+import { useOptionalHelpPanel } from '../../contexts/HelpPanelContext';
 import { formatElapsedClock, normalizeScanStatus } from '../../utils/formatters';
 
 const PLACEMENT_BY_ID = new Map(WORKFLOW_CARDS.map((p) => [p.id, p]));
@@ -251,6 +252,7 @@ export default function ToolCard({
 
   const prefs = useToolPreferences();
   const { isAdmin } = useAuth();
+  const helpPanel = useOptionalHelpPanel();
   const [turnOffOpen, setTurnOffOpen] = useState(false);
 
   const turnedOff =
@@ -565,6 +567,17 @@ export default function ToolCard({
               >
                 <i className="bi bi-box-arrow-up-right" aria-hidden="true" />
               </a>
+            )}
+            {effectiveToolKey && helpPanel && (
+              <button
+                type="button"
+                className="af-tool-repo"
+                aria-label={`Help for ${displayTitle}`}
+                title={`Help for ${displayTitle}`}
+                onClick={() => helpPanel.openToolHelp(effectiveToolKey)}
+              >
+                <i className="bi bi-question-circle" aria-hidden="true" />
+              </button>
             )}
             {tags.length > 0 && (
               <span className="af-tool-tags">

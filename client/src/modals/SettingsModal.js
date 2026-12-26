@@ -22,41 +22,8 @@ import {
   toolsUsingProvider,
 } from '../data/keyProviders';
 import { formatCount, formatDate } from '../utils/formatters';
-
-const DEFAULT_SETTINGS = {
-  amass_rate_limit: 10,
-  httpx_rate_limit: 150,
-  subfinder_rate_limit: 20,
-  gau_rate_limit: 10,
-  sublist3r_rate_limit: 10,
-  ctl_rate_limit: 10,
-  shuffledns_rate_limit: 10000,
-  cewl_rate_limit: 10,
-  gospider_rate_limit: 5,
-  subdomainizer_rate_limit: 5,
-  nuclei_screenshot_rate_limit: 20,
-  custom_user_agent: '',
-  custom_header: '',
-  burp_proxy_ip: '127.0.0.1',
-  burp_proxy_port: 8080,
-  burp_api_ip: '127.0.0.1',
-  burp_api_port: 1337,
-  burp_api_key: '',
-};
-
-const RATE_LIMIT_SLIDERS = [
-  { key: 'amass', label: 'Amass', min: 1, max: 50, step: 1, desc: 'Requests per second for DNS queries.' },
-  { key: 'httpx', label: 'httpx', min: 50, max: 500, step: 10, desc: 'Concurrent HTTP probing requests.' },
-  { key: 'subfinder', label: 'Subfinder', min: 1, max: 100, step: 1, desc: 'API request rate for passive sources.' },
-  { key: 'gau', label: 'GAU', min: 1, max: 50, step: 1, desc: 'Requests to web archive sources.' },
-  { key: 'sublist3r', label: 'Passive OSINT', min: 1, max: 50, step: 1, desc: 'Request rate for public passive sources.' },
-  { key: 'ctl', label: 'CTL', min: 1, max: 50, step: 1, desc: 'CT log queries (above 10 may trigger temporary IP blocks).' },
-  { key: 'shuffledns', label: 'ShuffleDNS', min: 1000, max: 20000, step: 1000, desc: 'Concurrent massdns resolves.' },
-  { key: 'cewl', label: 'CeWL', min: 1, max: 50, step: 1, desc: 'Requests when crawling pages for wordlists.' },
-  { key: 'gospider', label: 'GoSpider', min: 1, max: 20, step: 1, desc: 'Concurrent crawling threads.' },
-  { key: 'subdomainizer', label: 'Subdomainizer', min: 1, max: 20, step: 1, desc: 'JavaScript analysis request rate.' },
-  { key: 'nuclei_screenshot', label: 'Nuclei screenshot', min: 1, max: 100, step: 1, desc: 'Concurrent screenshot captures.' },
-];
+import { DEFAULT_SETTINGS, RATE_LIMIT_SLIDERS } from '../data/rateLimits';
+import { SETTINGS_TAB_DOC_PATHS } from '../workspace/docs/docsClient';
 
 // Which request fills each tab. A tab whose request failed shows defaults, so it must not be saved.
 const TAB_SOURCE = {
@@ -839,6 +806,17 @@ export default function SettingsModal({
             </nav>
 
             <section className="af-a9-panel">
+              {SETTINGS_TAB_DOC_PATHS[activeTab] && (
+                <div className="d-flex justify-content-end mb-2">
+                  <a
+                    className="af-inline-link"
+                    href={`#/docs/${SETTINGS_TAB_DOC_PATHS[activeTab]}`}
+                    onClick={() => closeFn?.()}
+                  >
+                    Read reference docs
+                  </a>
+                </div>
+              )}
               {tabLoadError && (
                 <ErrorBanner error={tabLoadError} onRetry={retryTabLoad} compact className="mb-0" />
               )}
