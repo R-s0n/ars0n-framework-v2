@@ -275,6 +275,21 @@ describe('App', () => {
     expect(screen.queryByText('Triage classifiers complete')).toBeNull();
   });
 
+  test('leaving a target while Amass runs on it stays on the new target and reports no finish', async () => {
+    const run = (id, status) => [{ scan_id: id, status, created_at: '2026-12-26T10:00:00Z' }];
+    await renderApp([wildcard('t-a', '*.a.example', true), wildcard('t-b', '*.b.example')], '#/wildcard/overview', {
+      'GET /api/scopetarget/t-a/scans/amass': run('m-1', 'running'),
+      'GET /api/scopetarget/t-b/scans/amass': run('m-0', 'success'),
+      // The server still calls the old target active, as while the switch is being saved.
+      'POST /api/scopetarget/t-b/activate': () => new Promise(() => {}),
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    await openTarget('*.b.example');
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(targetBar()).toHaveAccessibleName(/b\.example/);
+    expect(screen.queryByText(/Amass Enum.*(complete|finished)/i)).toBeNull();
+  });
+
   test('a list that loads during a switch does not bring the old target back', async () => {
     await renderApp([A, B], '#/targets');
     const list = deferred();

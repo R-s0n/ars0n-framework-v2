@@ -36,7 +36,7 @@ test('Select all adds the rows of a filtered list and keeps the selected keys it
   expect(keys()).toEqual(['v1', 'v2', 'v3']);
 });
 
-test('Select none clears what is shown and keeps the hidden keys, which have their own item', () => {
+test('Select none keeps the keys the table has no row for, which have their own item', () => {
   render(<Harness rows={[ROWS[2]]} initial={['v1', 'v2', 'v3']} />);
   pick('Select none');
   expect(keys()).toEqual(['v1', 'v2']);
@@ -50,17 +50,26 @@ test('without a filter Select none empties the selection', () => {
   expect(keys()).toEqual([]);
 });
 
-test('with a search, Select filtered adds to the selection and Select none leaves the hidden rows alone', () => {
+test('with a search, Select filtered adds to the selection and Select none clears the whole table', () => {
   render(<Harness initial={['v1']} />);
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'gamma' } });
   pick('Select the 1 filtered');
   expect(keys()).toEqual(['v1', 'v3']);
   pick('Select none');
-  expect(keys()).toEqual(['v1']);
+  expect(keys()).toEqual([]);
 });
 
 test('Select not yet scanned swaps the shown rows and keeps keys that are not listed', () => {
   render(<Harness initial={['v1', 'other']} scannedKey={(r) => r.scanned} />);
   pick('Select not yet scanned (1)');
   expect(keys()).toEqual(['other', 'v3']);
+});
+
+test('the Not scanned chip does not keep scanned rows selected', () => {
+  render(<Harness initial={['v1', 'v2', 'other']} scannedKey={(r) => r.scanned} />);
+  fireEvent.click(screen.getByRole('button', { name: /^Not scanned/ }));
+  pick('Select not yet scanned (1)');
+  expect(keys()).toEqual(['other', 'v3']);
+  pick('Select none');
+  expect(keys()).toEqual(['other']);
 });

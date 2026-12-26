@@ -694,9 +694,9 @@ export const WAFProbeResultsModal = ({
                   foundLabel="Requests"
                   foundValue={(s) => s.requests_sent ?? 0}
                   extraColumns={[
-                    { key: 'endpoint', label: 'Endpoint', type: 'text', accessor: (s) => s.endpoint_label || '-' },
-                    { key: 'posture', label: 'Posture', type: 'text', accessor: (s) => s.posture || '-' },
-                    { key: 'trips', label: 'Trips', type: 'count', accessor: (s) => s.trips_used ?? 0 },
+                    { key: 'endpoint', label: 'Endpoint', type: 'text', accessor: (r) => r.raw?.endpoint_label || '-' },
+                    { key: 'posture', label: 'Posture', type: 'text', accessor: (r) => r.raw?.posture || '-' },
+                    { key: 'trips', label: 'Trips', type: 'count', accessor: (r) => r.raw?.trips_used ?? 0 },
                   ]}
                   onOpenRun={(s) => {
                     setViewScan(s);
