@@ -211,7 +211,6 @@ const ShodanCompanyResultsModal = lazyNamed(() => import('./modals/ShodanCompany
 const ShodanCompanyHistoryModal = lazyNamed(() => import('./modals/ShodanCompanyResultsModal'), 'ShodanCompanyHistoryModal');
 const AddWildcardTargetsModal = lazy(() => import('./modals/AddWildcardTargetsModal.js'));
 const ExploreAttackSurfaceModal = lazy(() => import('./modals/ExploreAttackSurfaceModal.js'));
-const GlobalScansModal = lazy(() => import('./modals/GlobalScansModal.js'));
 const TrimRecordsModal = lazy(() => import('./modals/TrimRecordsModal.js'));
 const LiveWebServersResultsModal = lazy(() => import('./modals/LiveWebServersResultsModal.js'));
 const AmassEnumConfigModal = lazy(() => import('./modals/AmassEnumConfigModal.js'));
@@ -775,11 +774,6 @@ function App() {
   const [showAutoScanHistoryModal, setShowAutoScanHistoryModal] = useState(false);
   const [autoScanSessions, setAutoScanSessions] = useState([]);
 
-  const showGlobalScansModal = route.view === 'global-scans';
-  const setShowGlobalScansModal = useCallback((open) => {
-    if (open) navigate('#/global-scans');
-    else replace(lastWorkspaceHash.current || '#/');
-  }, [navigate, replace, lastWorkspaceHash]);
   const [showNotesModal, setShowNotesModal] = useState(false);
   const showKnowledgeBaseModal = route.view === 'knowledge-base';
   const setShowKnowledgeBaseModal = useCallback((open) => {
@@ -2696,7 +2690,7 @@ function App() {
     setIsWildfireRunning(true);
     setWildfireCancelled(false);
     wildfireCancelledRef.current = false;
-    setShowGlobalScansModal(true);
+    navigate('#/global-scans');
 
     const wildfireStartedAt = Date.now();
     setWildfireProgress({
@@ -2792,7 +2786,7 @@ function App() {
     const { apiKey, bountyOnly } = config;
     setIsSlowburnRunning(true);
     slowburnCancelledRef.current = false;
-    setShowGlobalScansModal(true);
+    navigate('#/global-scans');
 
     setSlowburnProgress({
       programsScanned: 0,
@@ -8477,12 +8471,16 @@ function App() {
     startSecurityTrailsCompanyScan,
     startShodanCompanyScan,
     startShuffleDNSScan,
+    startSlowburn,
+    cancelSlowburn,
     startSubdomainizerScan,
     startSubfinderScan,
     startSublist3rScan,
     startWAFProbeScan,
     startWaybackURLsScan,
     startWildcardNucleiScan,
+    startWildfire,
+    cancelWildfire,
     startX8Scan,
     subdomains,
     targetsLoadError,
@@ -8576,24 +8574,6 @@ function App() {
         handleClose={() => setAccessModalTarget(null)}
         target={accessModalTarget}
         onUpdated={fetchScopeTargets}
-      /></Suspense>)}
-
-      {showGlobalScansModal && (<Suspense fallback={null}><GlobalScansModal
-        show={showGlobalScansModal}
-        handleClose={() => setShowGlobalScansModal(false)}
-        scopeTargets={scopeTargets}
-        isWildfireRunning={isWildfireRunning}
-        wildfireProgress={wildfireProgress}
-        onStartWildfire={startWildfire}
-        onCancelWildfire={cancelWildfire}
-        isSlowburnRunning={isSlowburnRunning}
-        slowburnProgress={slowburnProgress}
-        onStartSlowburn={startSlowburn}
-        onCancelSlowburn={cancelSlowburn}
-        setShowToast={setShowToast}
-        autoScanCurrentStep={autoScanCurrentStep}
-        consolidatedCount={consolidatedCount}
-        mostRecentHttpxScan={mostRecentHttpxScan}
       /></Suspense>)}
 
       {showSettingsModal && (<Suspense fallback={null}><SettingsModal
