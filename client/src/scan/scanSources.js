@@ -19,10 +19,15 @@ import {
   fromSlowburn,
 } from './adapters';
 
-// What the run itself found. The totals per tool cover all runs and arrive later.
-function crawlerResultCount(row, rows) {
-  return countURLToolEndpoints(row) ?? countURLToolEndpoints(lastGood(rows));
+// What the latest run itself found, and what the last completed run found. A cancelled or failed run
+// must not carry the number of the run before it.
+function runCounts(row, rows, count) {
+  const good = lastGood(rows);
+  return { resultCount: count(row || good), lastGoodCount: count(good) };
 }
+
+const countResultLines = (run) => countLines(run?.result);
+const countResultArray = (run) => countJsonArray(run?.result);
 
 function resolveHttpxSectionKey(autoScanStep) {
   if (autoScanStep === 'consolidate_round2' || autoScanStep === 'httpx_round2') {
@@ -123,7 +128,7 @@ export function buildScanSources(app = {}) {
       rows: app.ctlCompanyScans,
       statusOverride: app.mostRecentCTLCompanyScanStatus,
       isScanning: Boolean(app.isCTLCompanyScanning),
-      resultCount: countLines(lastGood(app.ctlCompanyScans)?.result),
+      ...runCounts(app.mostRecentCTLCompanyScan, app.ctlCompanyScans, countResultLines),
       resultNoun: 'domains',
       openResults: app.handleOpenCTLCompanyResultsModal,
     });
@@ -135,7 +140,7 @@ export function buildScanSources(app = {}) {
       rows: app.securityTrailsCompanyScans,
       statusOverride: app.mostRecentSecurityTrailsCompanyScanStatus,
       isScanning: Boolean(app.isSecurityTrailsCompanyScanning),
-      resultCount: countJsonArray(lastGood(app.securityTrailsCompanyScans)?.result),
+      ...runCounts(app.mostRecentSecurityTrailsCompanyScan, app.securityTrailsCompanyScans, countResultArray),
       resultNoun: 'domains',
       openResults: app.handleOpenSecurityTrailsCompanyResultsModal,
     });
@@ -147,7 +152,7 @@ export function buildScanSources(app = {}) {
       rows: app.gitHubReconScans,
       statusOverride: app.mostRecentGitHubReconScanStatus,
       isScanning: Boolean(app.isGitHubReconScanning),
-      resultCount: countJsonArray(lastGood(app.gitHubReconScans)?.result),
+      ...runCounts(app.mostRecentGitHubReconScan, app.gitHubReconScans, countResultArray),
       resultNoun: 'domains',
       openResults: app.handleOpenGitHubReconResultsModal,
     });
@@ -159,7 +164,7 @@ export function buildScanSources(app = {}) {
       rows: app.shodanCompanyScans,
       statusOverride: app.mostRecentShodanCompanyScanStatus,
       isScanning: Boolean(app.isShodanCompanyScanning),
-      resultCount: countJsonArray(lastGood(app.shodanCompanyScans)?.result),
+      ...runCounts(app.mostRecentShodanCompanyScan, app.shodanCompanyScans, countResultArray),
       resultNoun: 'domains',
       openResults: app.handleOpenShodanCompanyResultsModal,
     });
@@ -171,7 +176,7 @@ export function buildScanSources(app = {}) {
       rows: app.censysCompanyScans,
       statusOverride: app.mostRecentCensysCompanyScanStatus,
       isScanning: Boolean(app.isCensysCompanyScanning),
-      resultCount: countJsonArray(lastGood(app.censysCompanyScans)?.result),
+      ...runCounts(app.mostRecentCensysCompanyScan, app.censysCompanyScans, countResultArray),
       resultNoun: 'domains',
       openResults: app.handleOpenCensysCompanyResultsModal,
     });
@@ -222,7 +227,7 @@ export function buildScanSources(app = {}) {
       rows: app.cloudEnumScans,
       statusOverride: app.mostRecentCloudEnumScanStatus,
       isScanning: Boolean(app.isCloudEnumScanning),
-      resultCount: cloudEnumAssetCount(lastGood(app.cloudEnumScans)),
+      ...runCounts(app.mostRecentCloudEnumScan, app.cloudEnumScans, cloudEnumAssetCount),
       resultNoun: 'cloud assets',
       openResults: app.handleOpenCloudEnumResultsModal,
     });
@@ -281,7 +286,7 @@ export function buildScanSources(app = {}) {
       rows: app.sublist3rScans,
       statusOverride: app.mostRecentSublist3rScanStatus,
       isScanning: Boolean(app.isSublist3rScanning),
-      resultCount: countLines(lastGood(app.sublist3rScans)?.result),
+      ...runCounts(app.mostRecentSublist3rScan, app.sublist3rScans, countResultLines),
       resultNoun: 'subdomains',
       openResults: app.handleOpenSublist3rResultsModal,
     });
@@ -293,7 +298,7 @@ export function buildScanSources(app = {}) {
       rows: app.assetfinderScans,
       statusOverride: app.mostRecentAssetfinderScanStatus,
       isScanning: Boolean(app.isAssetfinderScanning),
-      resultCount: countLines(lastGood(app.assetfinderScans)?.result),
+      ...runCounts(app.mostRecentAssetfinderScan, app.assetfinderScans, countResultLines),
       resultNoun: 'subdomains',
       openResults: app.handleOpenAssetfinderResultsModal,
     });
@@ -305,7 +310,7 @@ export function buildScanSources(app = {}) {
       rows: app.gauScans,
       statusOverride: app.mostRecentGauScanStatus,
       isScanning: Boolean(app.isGauScanning),
-      resultCount: gauSubdomainCount(lastGood(app.gauScans)),
+      ...runCounts(app.mostRecentGauScan, app.gauScans, gauSubdomainCount),
       resultNoun: 'subdomains',
       openResults: app.handleOpenGauResultsModal,
     });
@@ -317,7 +322,7 @@ export function buildScanSources(app = {}) {
       rows: app.ctlScans,
       statusOverride: app.mostRecentCTLScanStatus,
       isScanning: Boolean(app.isCTLScanning),
-      resultCount: countLines(lastGood(app.ctlScans)?.result),
+      ...runCounts(app.mostRecentCTLScan, app.ctlScans, countResultLines),
       resultNoun: 'subdomains',
       openResults: app.handleOpenCTLResultsModal,
     });
@@ -329,7 +334,7 @@ export function buildScanSources(app = {}) {
       rows: app.subfinderScans,
       statusOverride: app.mostRecentSubfinderScanStatus,
       isScanning: Boolean(app.isSubfinderScanning),
-      resultCount: countLines(lastGood(app.subfinderScans)?.result),
+      ...runCounts(app.mostRecentSubfinderScan, app.subfinderScans, countResultLines),
       resultNoun: 'subdomains',
       openResults: app.handleOpenSubfinderResultsModal,
     });
@@ -353,7 +358,7 @@ export function buildScanSources(app = {}) {
       rows: app.shuffleDNSScans,
       statusOverride: app.mostRecentShuffleDNSScanStatus,
       isScanning: Boolean(app.isShuffleDNSScanning),
-      resultCount: countLines(lastGood(app.shuffleDNSScans)?.result),
+      ...runCounts(app.mostRecentShuffleDNSScan, app.shuffleDNSScans, countResultLines),
       resultNoun: 'subdomains',
       openResults: app.handleOpenShuffleDNSResultsModal,
     });
@@ -365,6 +370,7 @@ export function buildScanSources(app = {}) {
       rows: app.cewlScans,
       statusOverride: app.mostRecentCeWLScanStatus,
       isScanning: Boolean(app.isCeWLScanning),
+      // What its word list led to: CeWL's own result is the word list.
       resultCount: countLines(lastGood(app.shuffleDNSCustomScans)?.result),
       resultNoun: 'subdomains',
       phase: app.isCeWLScanning ? 'Building wordlist' : null,
@@ -378,7 +384,7 @@ export function buildScanSources(app = {}) {
       rows: app.shuffleDNSCustomScans,
       statusOverride: app.mostRecentShuffleDNSCustomScanStatus,
       isScanning: false,
-      resultCount: countLines(lastGood(app.shuffleDNSCustomScans)?.result),
+      ...runCounts(app.mostRecentShuffleDNSCustomScan, app.shuffleDNSCustomScans, countResultLines),
       resultNoun: 'subdomains',
       phase: 'Resolving with ShuffleDNS',
       openResults: app.handleOpenCeWLResultsModal,
@@ -391,7 +397,7 @@ export function buildScanSources(app = {}) {
       rows: app.gospiderScans,
       statusOverride: app.mostRecentGoSpiderScanStatus,
       isScanning: Boolean(app.isGoSpiderScanning),
-      resultCount: countLines(lastGood(app.gospiderScans)?.result),
+      ...runCounts(app.mostRecentGoSpiderScan, app.gospiderScans, countResultLines),
       resultNoun: 'subdomains',
       openResults: app.handleOpenGoSpiderResultsModal,
     });
@@ -403,7 +409,7 @@ export function buildScanSources(app = {}) {
       rows: app.subdomainizerScans,
       statusOverride: app.mostRecentSubdomainizerScanStatus,
       isScanning: Boolean(app.isSubdomainizerScanning),
-      resultCount: countLines(lastGood(app.subdomainizerScans)?.result),
+      ...runCounts(app.mostRecentSubdomainizerScan, app.subdomainizerScans, countResultLines),
       resultNoun: 'subdomains',
       openResults: app.handleOpenSubdomainizerResultsModal,
     });
@@ -470,7 +476,7 @@ export function buildScanSources(app = {}) {
       rows: app.waybackURLsScans,
       statusOverride: app.mostRecentWaybackURLsScanStatus,
       isScanning: Boolean(app.isWaybackURLsScanning),
-      resultCount: crawlerResultCount(app.mostRecentWaybackURLsScan, app.waybackURLsScans),
+      ...runCounts(app.mostRecentWaybackURLsScan, app.waybackURLsScans, countURLToolEndpoints),
       resultNoun: 'endpoints',
       openResults: app.handleOpenWaybackURLsResultsModal,
     });
@@ -482,7 +488,7 @@ export function buildScanSources(app = {}) {
       rows: app.linkFinderURLScans,
       statusOverride: app.mostRecentLinkFinderURLScanStatus,
       isScanning: Boolean(app.isLinkFinderURLScanning),
-      resultCount: crawlerResultCount(app.mostRecentLinkFinderURLScan, app.linkFinderURLScans),
+      ...runCounts(app.mostRecentLinkFinderURLScan, app.linkFinderURLScans, countURLToolEndpoints),
       resultNoun: 'endpoints',
       openResults: app.handleOpenLinkFinderURLResultsModal,
     });
@@ -494,7 +500,7 @@ export function buildScanSources(app = {}) {
       rows: app.gauURLScans,
       statusOverride: app.mostRecentGAUURLScanStatus,
       isScanning: Boolean(app.isGAUURLScanning),
-      resultCount: crawlerResultCount(app.mostRecentGAUURLScan, app.gauURLScans),
+      ...runCounts(app.mostRecentGAUURLScan, app.gauURLScans, countURLToolEndpoints),
       resultNoun: 'endpoints',
       openResults: app.handleOpenGAUURLResultsModal,
     });
@@ -506,7 +512,7 @@ export function buildScanSources(app = {}) {
       rows: app.katanaURLScans,
       statusOverride: app.mostRecentKatanaURLScanStatus,
       isScanning: Boolean(app.isKatanaURLScanning),
-      resultCount: crawlerResultCount(app.mostRecentKatanaURLScan, app.katanaURLScans),
+      ...runCounts(app.mostRecentKatanaURLScan, app.katanaURLScans, countURLToolEndpoints),
       resultNoun: 'endpoints',
       openResults: app.handleOpenKatanaURLResultsModal,
     });
@@ -518,7 +524,7 @@ export function buildScanSources(app = {}) {
       rows: app.goSpiderURLScans,
       statusOverride: app.mostRecentGoSpiderURLScanStatus,
       isScanning: Boolean(app.isGoSpiderURLScanning),
-      resultCount: crawlerResultCount(app.mostRecentGoSpiderURLScan, app.goSpiderURLScans),
+      ...runCounts(app.mostRecentGoSpiderURLScan, app.goSpiderURLScans, countURLToolEndpoints),
       resultNoun: 'endpoints',
       openResults: app.handleOpenGoSpiderURLResultsModal,
     });

@@ -10,6 +10,7 @@ import {
   PanelHead,
   SeverityBadge,
   Tabs,
+  useUnsavedGuard,
 } from '../components/ui';
 import { attacksForCategory, attacks as ATTACK_CATALOG } from '../data/attacks';
 
@@ -367,6 +368,25 @@ export const ThreatModelModal = ({
     setSelectedThreat(threat.id);
   };
 
+  // A new threat moves to the tab that is opened, form and all. An existing one stays in its category.
+  const tabGuard = useUnsavedGuard({
+    dirty: dirty && Boolean(selectedThreat),
+    onSave: () => handleSaveThreat(),
+    onDiscard: () => handleCancelEdit(),
+    description: 'This threat has edits that have not been saved.',
+    saveLabel: 'Save and switch',
+  });
+
+  const handleTabChange = (key) => {
+    if (key === activeTab) return;
+    tabGuard.request(() => {
+      handleCancelDelete();
+      if (selectedThreat) setIsEditing(false);
+      setActiveTab(key);
+      setSelectedThreat(null);
+    });
+  };
+
   const handleStartEdit = () => {
     handleCancelDelete();
     setEditBaseline(editedThreat);
@@ -547,13 +567,10 @@ export const ThreatModelModal = ({
               count: threats[cat.key]?.length || 0,
             }))}
             active={activeTab}
-            onChange={(k) => {
-              handleCancelDelete();
-              setActiveTab(k);
-              setSelectedThreat(null);
-            }}
+            onChange={handleTabChange}
           />
         </div>
+        {tabGuard.node && <div className="af-md-guard-wrap">{tabGuard.node}</div>}
 
         <MasterDetail
           items={filteredThreats}

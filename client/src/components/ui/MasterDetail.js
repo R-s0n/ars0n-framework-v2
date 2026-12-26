@@ -82,8 +82,11 @@ export default function MasterDetail({
     if (!selectedKey && !creatingRef.current) {
       setMobileShowDetail(false);
     }
-    creatingRef.current = false;
   }, [selectedKey]);
+  // Runs after the effect above. A create that opens a dialog leaves the selection as it is.
+  useEffect(() => {
+    creatingRef.current = false;
+  });
 
   const guard = useUnsavedGuard({
     dirty: Boolean(dirty),

@@ -214,18 +214,42 @@ test('threats: edits are guarded, a delete confirm belongs to one threat, and th
   ]);
 });
 
-test('discarding after a tab change opens the clicked threat, not the text of the other one', async () => {
+test('changing the tab asks about edits to a threat, and saves them to that threat', async () => {
   render(<ThreatModelModal {...props} />);
   await loaded();
-  fireEvent.click(entry('Login'));
-  await waitFor(() => expect(detail().getByRole('heading', { name: 'Attack on Login' })).toBeInTheDocument());
-  fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-  fireEvent.change(screen.getByPlaceholderText('An attacker can ...'), { target: { value: 'Changed' } });
-  fireEvent.click(entry('Password reset'));
-  fireEvent.click(screen.getByRole('tab', { name: /ampering/ }));
+  const tab = (name) => screen.getByRole('tab', { name });
+  const edit = async (value) => {
+    fireEvent.click(entry('Login'));
+    await waitFor(() => expect(detail().getByRole('heading', { name: 'Attack on Login' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByPlaceholderText('An attacker can ...'), { target: { value } });
+    fireEvent.click(tab(/ampering/));
+    expect(tab(/poofing/)).toHaveAttribute('aria-selected', 'true');
+  };
+
+  await edit('Dropped');
   fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
-  await waitFor(() => expect(detail().getByRole('heading', { name: 'Attack on Password reset' })).toBeInTheDocument());
-  expect(screen.getByRole('tab', { name: /poofing/ })).toHaveAttribute('aria-selected', 'true');
+  await waitFor(() => expect(tab(/ampering/)).toHaveAttribute('aria-selected', 'true'));
+  expect(screen.queryByRole('button', { name: 'Save threat' })).not.toBeInTheDocument();
+  expect(writes()).toEqual([]);
+
+  fireEvent.click(tab(/poofing/));
+  await edit('Kept');
+  fireEvent.click(screen.getByRole('button', { name: 'Save and switch' }));
+  await waitFor(() => expect(tab(/ampering/)).toHaveAttribute('aria-selected', 'true'));
+  expect(writes()).toEqual([
+    ['PUT', '/api/threat-model/th1', expect.objectContaining({ one_sentence: 'Kept', category: 'spoofing' })],
+  ]);
+});
+
+test('a new threat moves to the tab that is opened, with its text', async () => {
+  render(<ThreatModelModal {...props} />);
+  await loaded();
+  fireEvent.click(screen.getByRole('button', { name: 'New threat' }));
+  fireEvent.change(screen.getByPlaceholderText('An attacker can ...'), { target: { value: 'Draft' } });
+  fireEvent.click(screen.getByRole('tab', { name: /ampering/ }));
+  expect(screen.getByRole('tab', { name: /ampering/ })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByPlaceholderText('An attacker can ...')).toHaveValue('Draft');
 });
 
 test('a failed load of the threat model is shown', async () => {

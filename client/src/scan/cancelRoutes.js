@@ -12,7 +12,7 @@ function buildUnifiedCancelRoutes() {
     if (!entry?.kind || entry.kind === 'endpoint_consolidation') continue;
     const kind = entry.kind;
     routes[toolKey] = (snapshot) => {
-      if (!snapshot?.runId) return null;
+      if (!snapshot?.runId || snapshot.runId === 'current') return null; // the server's id is not known yet
       return {
         url: `/api/scans/${encodeURIComponent(kind)}/${encodeURIComponent(snapshot.runId)}/cancel`,
         method: 'POST',

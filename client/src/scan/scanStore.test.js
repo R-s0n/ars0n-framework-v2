@@ -526,4 +526,29 @@ describe('result counts', () => {
     expect(sources['cloud-enum'].resultCount).toBe(1);
     expect(sources['katana-url'].resultCount).toBe(775);
   });
+
+  test('a cancelled run shows what it found itself, not the count of the run before it', () => {
+    const run = (id, status, result) => ({ scan_id: id, status, result, created_at: '2026-12-21T10:00:00Z' });
+    const build = (crawl, subs) => buildScanSources({
+      activeTarget: { id: 't-1', scope_target: '*.x.example', type: '' },
+      autoScan: { status: 'idle' },
+      mostRecentKatanaURLScan: crawl[0],
+      katanaURLScans: crawl,
+      mostRecentSubfinderScan: subs[0],
+      subfinderScans: subs,
+    });
+    const found = (n) => `Found ${n} direct endpoints and 0 adjacent endpoints with parameters`;
+    const good = [run('k-1', 'success', found(775))];
+    const goodSubs = [run('s-1', 'success', 'a.x.example\nb.x.example')];
+
+    let sources = build([run('k-2', 'cancelled', ''), ...good], [run('s-2', 'error', ''), ...goodSubs]);
+    expect(sources['katana-url'].resultCount).toBeNull();
+    expect(sources['katana-url'].lastGood.resultCount).toBe(775);
+    expect(sources.subfinder.resultCount).toBeNull();
+    expect(sources.subfinder.lastGood.resultCount).toBe(2);
+
+    sources = build([run('k-2', 'cancelled', found(12)), ...good], goodSubs);
+    expect(sources['katana-url'].resultCount).toBe(12);
+    expect(sources.subfinder.resultCount).toBe(2);
+  });
 });

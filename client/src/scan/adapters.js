@@ -125,6 +125,7 @@ export function fromLegacyRow({
   statusOverride = null,
   isScanning = false,
   resultCount = null,
+  lastGoodCount = resultCount,
   resultNoun = null,
   progress = null,
   phase = null,
@@ -163,7 +164,7 @@ export function fromLegacyRow({
     ? {
         runId: String(goodRow.scan_id || goodRow.id || ''),
         finishedAt: parseServerTime(goodRow.completed_at || goodRow.created_at),
-        resultCount: typeof resultCount === 'number' ? resultCount : countLines(goodRow.result),
+        resultCount: typeof lastGoodCount === 'number' ? lastGoodCount : countLines(goodRow.result),
       }
     : null;
 

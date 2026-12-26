@@ -163,6 +163,10 @@ function PickerTable({
     // Selected keys with no row on screen: a filter hides them, or their row is gone.
     const shownKeys = new Set(filteredRows.map(keyOf));
     const notShown = [...selectedSet].filter((k) => !shownKeys.has(k));
+    // Selected keys this table has no row for, such as those of another category's table. A search or
+    // the Not scanned chip does not count: "none" and "not yet scanned" speak of the whole table.
+    const tableKeys = new Set(allRows.map(keyOf));
+    const elsewhere = [...selectedSet].filter((k) => !tableKeys.has(k));
 
     const items = [
       {
@@ -174,8 +178,8 @@ function PickerTable({
       {
         id: 'select-none',
         label: 'Select none',
-        disabled: selectedSet.size === notShown.length,
-        onClick: () => onSelectionChange?.(new Set(notShown)),
+        disabled: selectedSet.size === elsewhere.length,
+        onClick: () => onSelectionChange?.(new Set(elsewhere)),
       },
     ];
 
@@ -195,7 +199,7 @@ function PickerTable({
         disabled: notScannedCount === 0,
         onClick: () => {
           const unscanned = allRows.filter((r) => !isScanned(r));
-          onSelectionChange?.(new Set([...notShown, ...selectableKeys(unscanned)]));
+          onSelectionChange?.(new Set([...elsewhere, ...selectableKeys(unscanned)]));
         },
       });
     }

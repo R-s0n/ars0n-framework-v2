@@ -1758,7 +1758,7 @@ function App() {
   };
 
   useEffect(() => {
-    fetchScopeTargets();
+    fetchScopeTargets({ keepOpen: true });
   }, [isScanning]);
 
   useEffect(() => {
@@ -2236,7 +2236,8 @@ function App() {
     }
   };
 
-  const fetchScopeTargets = async () => {
+  // keepOpen: only refresh the list. The server may not know yet which target was opened last.
+  const fetchScopeTargets = async ({ keepOpen = false } = {}) => {
     setTargetsLoadError(false);
     const activeBefore = activeTargetRef.current?.id;
     try {
@@ -2248,7 +2249,7 @@ function App() {
       let list = Array.isArray(data) ? data : [];
       // A target the user opened while this list was loading stays open.
       const activeNow = activeTargetRef.current?.id;
-      if (activeNow !== activeBefore && list.some((target) => target.id === activeNow)) {
+      if ((keepOpen || activeNow !== activeBefore) && list.some((target) => target.id === activeNow)) {
         list = list.map((target) => ({ ...target, active: target.id === activeNow }));
       }
       setScopeTargets(list);
@@ -2282,6 +2283,8 @@ function App() {
   // Every state that belongs to one target. What is missing here shows, or sends, the last target's data.
   const resetTargetState = () => {
     leaveTarget();
+    setIsScanning(false);
+    setRunHistoryModal(null);
     setAmassScans([]);
     setAmassIntelScans([]);
     setDnsRecords([]);
@@ -8329,7 +8332,7 @@ function App() {
           error: null,
         });
         try {
-          const res = await fetch(
+          const res = await targetFetch(
             `/api/${encodeURIComponent(opts.category)}/${encodeURIComponent(activeTarget.id)}/${encodeURIComponent(toolKey)}/runs`
           );
           if (!res.ok) throw new Error(`Failed to load ${name} runs`);
@@ -9333,6 +9336,7 @@ function App() {
       /></Suspense>)}
 
       {showCloudEnumConfigModal && (<Suspense fallback={null}><CloudEnumConfigModal
+        key={activeTarget?.id}
         show={showCloudEnumConfigModal}
         handleClose={handleCloseCloudEnumConfigModal}
         activeTarget={activeTarget}
@@ -9403,6 +9407,7 @@ function App() {
       /></Suspense>)}
 
       {showArjunConfigModal && (<Suspense fallback={null}><ArjunConfigModal
+        key={activeTarget?.id}
         show={showArjunConfigModal}
         handleClose={handleCloseArjunConfigModal}
         activeTarget={activeTarget}
@@ -9416,6 +9421,7 @@ function App() {
       /></Suspense>)}
 
       {showX8ConfigModal && (<Suspense fallback={null}><X8ConfigModal
+        key={activeTarget?.id}
         show={showX8ConfigModal}
         handleClose={handleCloseX8ConfigModal}
         activeTarget={activeTarget}
@@ -9448,6 +9454,7 @@ function App() {
       /></Suspense>)}
 
       {showWAFProbeConfigModal && (<Suspense fallback={null}><WAFProbeConfigModal
+        key={activeTarget?.id}
         show={showWAFProbeConfigModal}
         handleClose={() => setShowWAFProbeConfigModal(false)}
         activeTarget={activeTarget}
@@ -9458,6 +9465,7 @@ function App() {
       /></Suspense>)}
 
       {!!crawlerConfigTool && (<Suspense fallback={null}><CrawlerConfigModal
+        key={activeTarget?.id}
         show={!!crawlerConfigTool}
         handleClose={() => setCrawlerConfigTool(null)}
         activeTarget={activeTarget}
