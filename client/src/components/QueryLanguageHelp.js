@@ -1,12 +1,10 @@
-import { Accordion, Table } from 'react-bootstrap';
+import React, { useMemo, useState } from 'react';
+import Button from './ui/Button';
+import Callout from './ui/Callout';
+import DataTable from './ui/DataTable';
 
-// The query-language help, shared by every screen that filters the capture corpus with the same
-// grammar: the Replay Requests repeater and the Request Flows list. One copy so the two can never
-// drift - a field added to the server's BuildCaptureFilter is documented in exactly one place, and
-// both screens get it.
-//
-// onExample(query) is called when a field/operator/example is clicked, so the caller can drop it into
-// its own search box (setQuery in the repeater, setFlowQuery in the flows list).
+// Single source of truth for the capture corpus query language (BUILD-SPEC 3.5.5).
+// Matches BuildCaptureFilter in server/utils/replayRequestQuery.go.
 
 export const QUERY_FIELDS = [
   ['method', 'Request method', 'method = POST'],
@@ -60,134 +58,152 @@ export const QUERY_EXAMPLES = [
   ['path = "/a b/c"', 'Double quotes for any value containing spaces.'],
 ];
 
-// extra is optional screen-specific content rendered at the bottom of the accordion body, full width
-// under the three columns. The Request Flows list passes the notes about how the query relates to
-// flows there, so they live in this help panel instead of cluttering the narrow list column; Replay
-// Requests passes nothing.
-function QueryLanguageHelp({ onExample, extra }) {
-  const use = (q) => { if (onExample) onExample(q); };
+/**
+ * Initial query presets declared as data (BUILD-SPEC 3.5.5).
+ * Every field referenced here must exist in QUERY_FIELDS.
+ */
+export const QUERY_PRESETS = Object.freeze([
+  Object.freeze({
+    key: 'post-errors',
+    label: 'POST, 400 and up',
+    query: 'method = POST AND status >= 400',
+  }),
+  Object.freeze({
+    key: 'direct-only',
+    label: 'Direct only',
+    query: 'is_direct = true',
+  }),
+  Object.freeze({
+    key: 'json-bodies',
+    label: 'JSON bodies',
+    query: 'header.content-type ~ "json"',
+  }),
+  Object.freeze({
+    key: 'auth-headers',
+    label: 'Auth headers',
+    query: 'header.authorization != ""',
+  }),
+]);
+
+export function QueryLanguageHelpBody({ onExample, extra = null }) {
+  const fieldRows = useMemo(
+    () => QUERY_FIELDS.map(([name, meaning, example]) => ({ id: name, name, meaning, example })),
+    []
+  );
+  const operatorRows = useMemo(
+    () => QUERY_OPERATORS.map(([symbol, meaning, example]) => ({ id: symbol, symbol, meaning, example })),
+    []
+  );
+  const exampleRows = useMemo(
+    () => QUERY_EXAMPLES.map(([example, meaning]) => ({ id: example, example, meaning })),
+    []
+  );
+
+  const fieldCols = useMemo(
+    () => [
+      { key: 'name', label: 'Field', type: 'text', mono: true, sortable: false },
+      { key: 'meaning', label: 'Meaning', type: 'text', sortable: false },
+      { key: 'example', label: 'Example', type: 'text', mono: true, sortable: false },
+    ],
+    []
+  );
+
+  const opCols = useMemo(
+    () => [
+      { key: 'symbol', label: 'Operator', type: 'text', mono: true, sortable: false },
+      { key: 'meaning', label: 'Meaning', type: 'text', sortable: false },
+      { key: 'example', label: 'Example', type: 'text', mono: true, sortable: false },
+    ],
+    []
+  );
+
+  const exCols = useMemo(
+    () => [
+      { key: 'example', label: 'Example', type: 'text', mono: true, wrap: true, sortable: false },
+      { key: 'meaning', label: 'Matches', type: 'text', sortable: false },
+    ],
+    []
+  );
+
   return (
-    <Accordion className="mb-2" data-bs-theme="dark">
-      <Accordion.Item eventKey="0" className="bg-dark border-secondary">
-        <Accordion.Header>
-          <span className="text-danger">
-            <i className="bi bi-question-circle me-2" />
-            How to search: the query language
-          </span>
-        </Accordion.Header>
-        <Accordion.Body style={{ maxHeight: '45vh', overflowY: 'auto' }}>
-          <div className="row g-3">
-            <div className="col-lg-5">
-              <div className="text-light small fw-bold mb-1">Fields</div>
-              <Table size="sm" variant="dark" borderless className="mb-0">
-                <tbody>
-                  {QUERY_FIELDS.map(([name, meaning, example]) => (
-                    <tr key={name}>
-                      <td style={{ whiteSpace: 'nowrap' }}><code className="text-danger">{name}</code></td>
-                      <td className="text-white-50" style={{ fontSize: '0.75rem' }}>{meaning}</td>
-                      <td>
-                        <code
-                          className="text-info"
-                          style={{ fontSize: '0.72rem', cursor: 'pointer' }}
-                          onClick={() => use(example)}
-                        >
-                          {example}
-                        </code>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
-            </div>
+    <div className="af-query-help-body">
+      <div className="af-query-help-sec">
+        <h4 className="af-drawer-sec-title">Fields (click a row to insert example)</h4>
+        <DataTable
+          filter={false}
+          density="compact"
+          columnCap={Infinity}
+          maxHeight="14rem"
+          columns={fieldCols}
+          rows={fieldRows}
+          rowKey={(r) => r.id}
+          onRowClick={onExample ? (r) => onExample(r.example) : null}
+        />
+      </div>
 
-            <div className="col-lg-3">
-              <div className="text-light small fw-bold mb-1">Operators</div>
-              <Table size="sm" variant="dark" borderless className="mb-3">
-                <tbody>
-                  {QUERY_OPERATORS.map(([symbol, meaning, example]) => (
-                    <tr key={symbol}>
-                      <td style={{ whiteSpace: 'nowrap' }}><code className="text-danger">{symbol}</code></td>
-                      <td className="text-white-50" style={{ fontSize: '0.75rem' }}>
-                        {meaning}
-                        <div>
-                          <code
-                            className="text-info"
-                            style={{ fontSize: '0.72rem', cursor: 'pointer' }}
-                            onClick={() => use(example)}
-                          >
-                            {example}
-                          </code>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
+      <div className="af-query-help-sec">
+        <h4 className="af-drawer-sec-title">Operators</h4>
+        <DataTable
+          filter={false}
+          density="compact"
+          columnCap={Infinity}
+          maxHeight="12rem"
+          columns={opCols}
+          rows={operatorRows}
+          rowKey={(r) => r.id}
+          onRowClick={onExample ? (r) => onExample(r.example) : null}
+        />
+      </div>
 
-              <div className="text-light small fw-bold mb-1">Booleans and grouping</div>
-              <div className="text-white-50" style={{ fontSize: '0.75rem' }}>
-                <div><code className="text-danger">AND</code>, <code className="text-danger">OR</code>,{' '}
-                  <code className="text-danger">NOT</code> and parentheses.</div>
-                <div className="mt-1">
-                  <code className="text-danger">AND</code> is implied between adjacent terms, so{' '}
-                  <code className="text-info">method = POST status &gt;= 400</code> means the same as{' '}
-                  <code className="text-info">method = POST AND status &gt;= 400</code>.
-                </div>
-                <div className="mt-1">
-                  A <strong>bare term</strong> with no field is a case insensitive substring match across
-                  url, method and status. Typing <code className="text-info">login</code> matches any
-                  capture whose url contains "login".
-                </div>
-                <div className="mt-1">
-                  Use <strong>double quotes</strong> for a value containing spaces:{' '}
-                  <code className="text-info">path = "/a b/c"</code>.
-                </div>
-              </div>
-            </div>
+      <div className="af-query-help-sec">
+        <h4 className="af-drawer-sec-title">Examples</h4>
+        <DataTable
+          filter={false}
+          density="compact"
+          columnCap={Infinity}
+          maxHeight="14rem"
+          columns={exCols}
+          rows={exampleRows}
+          rowKey={(r) => r.id}
+          onRowClick={onExample ? (r) => onExample(r.example) : null}
+        />
+      </div>
 
-            <div className="col-lg-4">
-              <div className="text-light small fw-bold mb-1">Examples, click to use</div>
-              <Table size="sm" variant="dark" borderless className="mb-0">
-                <tbody>
-                  {QUERY_EXAMPLES.map(([example, meaning]) => (
-                    <tr key={example}>
-                      <td>
-                        <code
-                          className="text-info"
-                          style={{ fontSize: '0.73rem', cursor: 'pointer' }}
-                          onClick={() => use(example)}
-                        >
-                          {example}
-                        </code>
-                        <div className="text-white-50" style={{ fontSize: '0.7rem' }}>{meaning}</div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
-              <div className="text-white-50 mt-2" style={{ fontSize: '0.72rem' }}>
-                A query the parser cannot read is reported under the search box with the position it
-                stopped at. The previous result stays on screen, so a syntax error never looks like a
-                search that matched nothing.
-              </div>
-              <div className="text-warning mt-2" style={{ fontSize: '0.72rem' }}>
-                <i className="bi bi-info-circle me-1" />
-                The manual crawl does not store a response body for every capture. A capture without
-                one is excluded from <code className="text-danger">size</code> and{' '}
-                <code className="text-danger">resp.body</code> entirely, including from the negative
-                forms: <code className="text-info">resp.body !~ password</code> will not answer for a
-                body nobody recorded. Every other field covers the whole corpus.
-              </div>
-            </div>
-          </div>
-          {extra && (
-            <div className="mt-3 pt-3 border-top border-secondary">
-              {extra}
-            </div>
-          )}
-        </Accordion.Body>
-      </Accordion.Item>
-    </Accordion>
+      <Callout tone="info" compact>
+        Combine clauses with <code>AND</code>, <code>OR</code>, <code>NOT</code>, and parentheses.
+        Use double quotes for values containing spaces. Response body filters (<code>size</code>,{' '}
+        <code>resp.body</code>) cover captures whose response body was recorded.
+      </Callout>
+
+      {extra}
+    </div>
+  );
+}
+
+function QueryLanguageHelp({ onExample, extra = null, variant = 'disclosure' }) {
+  const [open, setOpen] = useState(false);
+
+  if (variant === 'popover') {
+    return <QueryLanguageHelpBody onExample={onExample} extra={extra} />;
+  }
+
+  return (
+    <div className="af-query-help-disclosure">
+      <Button
+        tier="ghost"
+        size="sm"
+        icon={open ? 'bi-chevron-down' : 'bi-question-circle'}
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        Query help
+      </Button>
+      {open && (
+        <div className="af-query-help-inline">
+          <QueryLanguageHelpBody onExample={onExample} extra={extra} />
+        </div>
+      )}
+    </div>
   );
 }
 

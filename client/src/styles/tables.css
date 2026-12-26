@@ -1018,6 +1018,30 @@
   gap: var(--space-4);
 }
 
+.af-query-help-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.af-query-help-sec {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.af-query-help-inline {
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-panel);
+}
+
+.af-sev-zero {
+  opacity: 0.55;
+}
+
 /* OverflowMenu checkbox placeholder */
 .af-menu-check-placeholder {
   visibility: hidden;
