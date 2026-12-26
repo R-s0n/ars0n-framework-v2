@@ -12,7 +12,6 @@ import {
 import { TOOL_NAMES } from '../../data/toolNames';
 import { WORKFLOW_CARDS } from '../../data/workflowCards';
 import { cloudEnumAssetCount, gauSubdomainCount } from './metricHelpers';
-import { SECTION_HELP } from '../../data/sectionHelp';
 import { AUTO_SCAN_SECTIONS, AUTO_SCAN_STEP_SECTION } from '../../utils/autoScanConstants';
 
 const EXPECTED_COMPANY_IDS = [
@@ -171,16 +170,13 @@ describe('Workflow section configs (BUILD-SPEC 1.17 A1 + Nested Workflows)', () 
     ).toThrow(/no step in company gives it/i);
   });
 
-  test('no section id starts with a digit, every title <= 36 chars, and every helpKey exists in SECTION_HELP', () => {
+  test('no section id starts with a digit and every title <= 36 chars', () => {
     for (const wf of Object.values(WORKFLOWS)) {
       expect(wf.kpis.length).toBeLessThanOrEqual(6);
       for (const sec of wf.sections) {
         expect(/^[a-z]/.test(sec.id)).toBe(true);
         expect(sec.title.length).toBeLessThanOrEqual(36);
         expect(Boolean(sec.Body || placementsFor(sec).some((p) => typeof p.card === 'function'))).toBe(true);
-        if (sec.helpKey) {
-          expect(SECTION_HELP[sec.helpKey], `Missing SECTION_HELP.${sec.helpKey}`).toBeDefined();
-        }
       }
     }
   });

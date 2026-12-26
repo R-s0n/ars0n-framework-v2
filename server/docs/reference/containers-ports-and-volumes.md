@@ -1,7 +1,7 @@
 ---
 title: Containers, ports and volumes
 type: reference
-summary: All 58 containers and where data is kept.
+summary: All 59 services and where data is kept.
 ---
 
 ## The list
