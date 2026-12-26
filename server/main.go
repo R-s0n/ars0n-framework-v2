@@ -252,6 +252,8 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/scopetarget/delete/{id}", utils.DeleteScopeTarget).Methods("DELETE", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/activate", utils.ActivateScopeTarget).Methods("POST", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/data", utils.HandleGetScopeTargetData).Methods("GET", "OPTIONS")
+	r.HandleFunc("/scopetarget/{id}/children", utils.HandleGetScopeTargetChildren).Methods("GET", "OPTIONS")
+	r.HandleFunc("/scopetarget/{id}/children", utils.HandleCreateScopeTargetChildren).Methods("POST", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/access", utils.HandleGetScopeTargetAccess).Methods("GET", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/access", utils.HandleUpdateScopeTargetAccess).Methods("PUT", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/members", utils.HandleUpsertScopeTargetMember).Methods("POST", "OPTIONS")

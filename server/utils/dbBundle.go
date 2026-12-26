@@ -97,6 +97,7 @@ var bundleSkipTables = map[string]bool{
 	"user_preferences":     true,
 	"security_audit_log":   true,
 	"scope_target_members": true,
+	"custom_workflows":     true,
 }
 
 // bundleDeniedTables are instance-global, credential, filesystem-path, or operator-auth tables that
@@ -123,6 +124,7 @@ var bundleDeniedTables = map[string]bool{
 	"user_preferences":     true,
 	"security_audit_log":   true,
 	"scope_target_members": true,
+	"custom_workflows":     true,
 }
 
 // isBundleDeniedTable reports whether a table name is explicitly barred from .rs0n bundle import.
@@ -1049,8 +1051,8 @@ func buildBundleInsertSQLForColumns(schema *bundleSchema, table string, cols []s
 	}
 	selected := make([]string, 0, len(cols))
 	for _, c := range schema.columns[table] {
-		if (table == "scope_targets" && c == "created_by") || (table == "tool_preferences" && c == "updated_by") {
-			// User UUIDs are install-local; never write a foreign install's user id on import.
+		if (table == "scope_targets" && (c == "created_by" || c == "workflow_id")) || (table == "tool_preferences" && c == "updated_by") {
+			// User UUIDs and custom workflow IDs are install-local; never write foreign IDs on import.
 			continue
 		}
 		if wanted[c] {
@@ -1126,7 +1128,13 @@ func buildBundleInsertSQLForColumns(schema *bundleSchema, table string, cols []s
 }
 
 // buildBundleSelfFKUpdateSQL builds the Pass-2 UPDATE statement that restores self-referential FK
-// columns after all rows of a table have been inserted under live FK enforcement.
+// columns after all rows of a table have been inserted.
+//
+// Three invariants hold in BOTH replica and non-replica modes:
+//  1. If the imported JSON omits the column (legacy bundle), the existing column value is preserved.
+//  2. If the imported value references a parent row that exists in the table, the link is written.
+//  3. If the imported value references a parent row absent from the table (child-only export),
+//     the column is set to NULL rather than failing an FK constraint or leaving a dangling pointer.
 func buildBundleSelfFKUpdateSQL(schema *bundleSchema, table string, selfCols []string) (string, error) {
 	qt, err := quoteIdent(table)
 	if err != nil {
@@ -1136,13 +1144,32 @@ func buildBundleSelfFKUpdateSQL(schema *bundleSchema, table string, selfCols []s
 	if len(pkCols) == 0 || len(selfCols) == 0 {
 		return "", nil
 	}
+	parentColByChild := map[string]string{}
+	for _, e := range schema.childFKs[table] {
+		if e.parentTable == table {
+			parentColByChild[e.childCol] = e.parentCol
+		}
+	}
 	var setParts, whereParts []string
 	for _, c := range selfCols {
 		qc, qerr := quoteIdent(c)
 		if qerr != nil {
 			return "", qerr
 		}
-		setParts = append(setParts, fmt.Sprintf("%s = r.%s", qc, qc))
+		pCol := parentColByChild[c]
+		if pCol == "" {
+			pCol = pkCols[0]
+		}
+		qpCol, qperr := quoteIdent(pCol)
+		if qperr != nil {
+			return "", qperr
+		}
+		// c is already validated by quoteIdent (^[a-z_][a-z0-9_]*$), so single-quoting it for
+		// jsonb key presence check (`elem ? 'col'`) is injection-free.
+		setParts = append(setParts, fmt.Sprintf(
+			"%s = CASE WHEN elem ? '%s' THEN CASE WHEN r.%s IS NOT NULL AND EXISTS (SELECT 1 FROM %s p WHERE p.%s = r.%s) THEN r.%s ELSE NULL END ELSE t.%s END",
+			qc, c, qc, qt, qpCol, qc, qc, qc,
+		))
 	}
 	for _, pk := range pkCols {
 		qpk, qerr := quoteIdent(pk)
@@ -1247,15 +1274,15 @@ func importBundleTableWithMode(ctx context.Context, tx pgx.Tx, schema *bundleSch
 		return 0, 0, len(raws), nil
 	}
 
-	var excludeSelf map[string]bool
+	// Always run self-referential FK columns in Pass 2 (both replica and non-replica modes) so
+	// child-only exports never leave dangling parent pointers and legacy bundles without the column
+	// preserve existing links.
+	excludeSelf := selfFKColumns(schema, table)
 	var selfColsSorted []string
-	if !replicaMode {
-		excludeSelf = selfFKColumns(schema, table)
-		for c := range excludeSelf {
-			selfColsSorted = append(selfColsSorted, c)
-		}
-		sort.Strings(selfColsSorted)
+	for c := range excludeSelf {
+		selfColsSorted = append(selfColsSorted, c)
 	}
+	sort.Strings(selfColsSorted)
 
 	total := 0
 	for i := 0; i < len(raws); {
@@ -1279,7 +1306,7 @@ func importBundleTableWithMode(ctx context.Context, tx pgx.Tx, schema *bundleSch
 	}
 
 	// Pass 2: link self-referential FK columns once every row of this table exists.
-	if !replicaMode && len(selfColsSorted) > 0 {
+	if len(selfColsSorted) > 0 {
 		updSQL, uerr := buildBundleSelfFKUpdateSQL(schema, table, selfColsSorted)
 		if uerr != nil {
 			return total, failed, 0, uerr
@@ -1374,6 +1401,11 @@ func tryBundleExec(ctx context.Context, tx pgx.Tx, sql string, batch []json.RawM
 // processBundleImportJSON (scopeTargets, tables, records, failed) so a handler can use either. The
 // transaction handling, FK-trigger disabling, the scope_targets-is-fatal rule, batching and
 // failed-row accounting reuse the same helpers as importBundle so behaviour cannot drift.
+// ImportBundleStreamForTest exposes the streaming v2 importer for integration tests in package main.
+func ImportBundleStreamForTest(ctx context.Context, jsonStream io.Reader) (int, int, int, int, int, error) {
+	return importBundleStreamV2(ctx, jsonStream)
+}
+
 func importBundleStreamV2(ctx context.Context, jsonStream io.Reader) (scopeTargets int, tables int, records int, failed int, skipped int, err error) {
 	schema, err := collectBundleSchema(ctx)
 	if err != nil {
@@ -1440,10 +1472,10 @@ func importBundleStreamV2(ctx context.Context, jsonStream io.Reader) (scopeTarge
 				// defer that table for topological replay right before commit. New bundles exported
 				// in topological order stream with zero deferral.
 				shouldDefer := false
-				if !replicaMode && schema.importableTables[table] && !isBundleDeniedTable(table) {
+				if schema.importableTables[table] && !isBundleDeniedTable(table) {
 					if len(selfFKColumns(schema, table)) > 0 {
 						shouldDefer = true
-					} else {
+					} else if !replicaMode {
 						for _, e := range schema.childFKs[table] {
 							if e.parentTable != table && schema.importableTables[e.parentTable] && !seenTables[e.parentTable] {
 								shouldDefer = true

@@ -11,7 +11,9 @@ import {
   standardRowActions,
 } from '../components/ui';
 import { calculateROIScore } from '../components/ROIReport';
+import { addChildScopeTarget } from '../utils/addChildTarget';
 import { formatBytes, formatCount, formatRelativeTime } from '../utils/formatters';
+import { useWorkspace } from '../workspace/WorkspaceContext';
 
 function getScreenshotSrc(item) {
   if (item?.screenshot) return `data:image/png;base64,${item.screenshot}`;
@@ -307,6 +309,8 @@ const MetaDataModal = memo(({
     }
   };
 
+  const ws = useWorkspace();
+
   const handleAddAsScopeTarget = async (row) => {
     if (!row?.url || addingUrls.has(row.id)) return;
     if (existingUrlSet.has(row.url)) {
@@ -315,20 +319,11 @@ const MetaDataModal = memo(({
     }
     setAddingUrls((prev) => new Set(prev).add(row.id));
     try {
-      const response = await fetch('/api/scopetarget/add', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type: 'URL',
-          mode: 'Passive',
-          scope_target: row.url,
-          active: false,
-        }),
+      await addChildScopeTarget({
+        parentId: ws?.activeTarget?.id || null,
+        type: 'URL',
+        value: row.url,
       });
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`${response.status} - ${errorText}`);
-      }
       await fetchExistingScopeTargets();
       if (fetchScopeTargets) await fetchScopeTargets();
       showToast(`Added ${row.url} as a URL scope target`, 'success');

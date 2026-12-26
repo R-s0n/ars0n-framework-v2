@@ -151,6 +151,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/scopetarget/delete/{id}":                        {Kind: PolicyTargetParam, ParamName: "id", Write: true},
 	"/scopetarget/{id}/activate":                      {Kind: PolicyTargetParam, ParamName: "id"},
 	"/scopetarget/{id}/data":                          {Kind: PolicyTargetParam, ParamName: "id"},
+	"/scopetarget/{id}/children":                      {Kind: PolicyTargetParam, ParamName: "id"},
 	"/scopetarget/{id}/access":                        {Kind: PolicyTargetParam, ParamName: "id"},
 	"/scopetarget/{id}/members":                       {Kind: PolicyTargetParam, ParamName: "id", Write: true},
 	"/scopetarget/{id}/members/{user_id}":             {Kind: PolicyTargetParam, ParamName: "id", Write: true},

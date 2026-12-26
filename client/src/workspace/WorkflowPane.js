@@ -15,6 +15,7 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
   const sectionId = ws.route?.sectionId || 'overview';
   const targetId = ws.activeTarget?.id || '';
   const visitKey = `${targetId}:${sectionId}`;
+  const resolvedHrefForSection = hrefForSection || ws.hrefForSection || null;
 
   // Reset per-visit override whenever the step or target changes
   useEffect(() => {
@@ -30,7 +31,7 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
       unlockedIds={unlockedIds}
       currentSectionId={sectionId}
       onDismiss={ws.dismissUnlockedSection}
-      hrefForSection={hrefForSection}
+      hrefForSection={resolvedHrefForSection}
     />
   );
 
@@ -73,7 +74,7 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
         section={section}
         workflow={workflow}
         ws={ws}
-        hrefForSection={hrefForSection}
+        hrefForSection={resolvedHrefForSection}
       />
       {isLocked && !isOverridden ? (
         <LockedStepPanel
@@ -82,12 +83,12 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
           ws={ws}
           sectionLocks={sectionLocks}
           onOverride={() => setOverriddenKey(visitKey)}
-          hrefForSection={hrefForSection}
+          hrefForSection={resolvedHrefForSection}
         />
       ) : Body ? (
-        <Body ws={ws} />
+        <Body ws={ws} section={section} />
       ) : null}
-      <Pager workflow={workflow} sectionId={section.id} hrefForSection={hrefForSection} />
+      <Pager workflow={workflow} sectionId={section.id} hrefForSection={resolvedHrefForSection} />
     </div>
   );
 }

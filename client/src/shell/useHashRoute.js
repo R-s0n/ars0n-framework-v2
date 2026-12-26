@@ -44,11 +44,25 @@ function decodePath(path) {
 }
 
 export function parseHashRoute(rawHash) {
-  const cleaned = String(rawHash || '').replace(/^#\/?/, '').replace(/\/+$/, '');
-  if (!cleaned) {
+  const str = String(rawHash || '').replace(/^#\/?/, '');
+  const qIdx = str.indexOf('?');
+  const pathPart = (qIdx >= 0 ? str.slice(0, qIdx) : str).replace(/\/+$/, '');
+  const queryPart = qIdx >= 0 ? str.slice(qIdx + 1) : '';
+  let targetId = null;
+  if (queryPart) {
+    try {
+      const params = new URLSearchParams(queryPart);
+      const t = params.get('t');
+      if (t && t.trim()) targetId = t.trim();
+    } catch {
+      // ignore malformed query string
+    }
+  }
+
+  if (!pathPart) {
     return { view: 'workspace', workflow: null, sectionId: null };
   }
-  const parts = cleaned.split('/').filter(Boolean);
+  const parts = pathPart.split('/').filter(Boolean);
   const head = parts[0];
 
   if (head === 'targets') {
@@ -65,11 +79,13 @@ export function parseHashRoute(rawHash) {
     return { view: 'tools', workflow: null, sectionId: null };
   }
   if (WORKFLOW_KEYS.has(head)) {
-    return {
+    const out = {
       view: 'workspace',
       workflow: head,
       sectionId: parts[1] || 'overview',
     };
+    if (targetId) out.targetId = targetId;
+    return out;
   }
   return { view: 'workspace', workflow: null, sectionId: null };
 }
@@ -83,7 +99,11 @@ export function serializeHashRoute(route) {
   }
   if (route.view === 'tools') return '#/tools';
   if (route.view === 'workspace' && route.workflow) {
-    return `#/${route.workflow}/${route.sectionId || 'overview'}`;
+    const base = `#/${route.workflow}/${route.sectionId || 'overview'}`;
+    if (route.targetId) {
+      return `${base}?t=${encodeURIComponent(route.targetId)}`;
+    }
+    return base;
   }
   return '#/';
 }

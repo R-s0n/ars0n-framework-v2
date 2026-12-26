@@ -53,8 +53,64 @@ export default function AppShell({
   const hasTargets = Array.isArray(scopeTargets) && scopeTargets.length > 0;
   const activeWorkflowKey = activeTarget ? workflowForTargetType(activeTarget.type) : null;
   const activeWorkflowDef = activeWorkflowKey ? getWorkflow(activeWorkflowKey) : null;
-  const brandHref = activeWorkflowKey ? `#/${activeWorkflowKey}/overview` : '#/';
+  const brandHref = activeWorkflowKey
+    ? serializeHashRoute({ view: 'workspace', workflow: activeWorkflowKey, sectionId: 'overview', targetId: activeTarget?.id })
+    : '#/';
   const workspaceHref = lastWorkspaceHash?.current || brandHref;
+
+  // Build up to 3-level parent path for the top of the rail (Board 5).
+  const railPath = React.useMemo(() => {
+    if (!activeTarget || !activeTarget.parent_id || !Array.isArray(scopeTargets)) return null;
+    const byId = new Map(scopeTargets.map((t) => [t.id, t]));
+    const chain = [];
+    const seen = new Set([activeTarget.id]);
+    let curr = activeTarget;
+    while (curr?.parent_id && byId.has(curr.parent_id) && chain.length < 2) {
+      if (seen.has(curr.parent_id)) break;
+      seen.add(curr.parent_id);
+      const parent = byId.get(curr.parent_id);
+      chain.unshift({ parent, child: curr });
+      curr = parent;
+    }
+    if (chain.length === 0) return null;
+
+    const nodes = chain.map(({ parent, child }) => {
+      const parentWf = workflowForTargetType(parent.type);
+      const stepId = child.type === 'Wildcard' ? 'wildcard-workflow' : 'url-workflow';
+      const stepLabel =
+        parent.type === 'Company' && child.type === 'Wildcard'
+          ? 'Company, step 4.1'
+          : parent.type === 'Company' && child.type === 'URL'
+            ? 'Company, step 1.1.1'
+            : parent.type === 'Wildcard' && child.type === 'URL'
+              ? 'Wildcard, step 4.1'
+              : parent.type;
+      return {
+        id: parent.id,
+        name: parent.scope_target,
+        sublabel: stepLabel,
+        onClick: () => selectTarget?.(parent, `#/${parentWf}/${stepId}`),
+      };
+    });
+    nodes.push({
+      id: activeTarget.id,
+      name: activeTarget.scope_target,
+      sublabel: activeTarget.type,
+    });
+    return nodes;
+  }, [activeTarget, scopeTargets, selectTarget]);
+
+  const handleSelectRailChild = (child) => {
+    const cid = child?.target_id || child?.id;
+    if (!cid) return;
+    const found = (scopeTargets || []).find((t) => t.id === cid) || {
+      id: cid,
+      type: route?.sectionId === 'wildcard-workflow' ? 'Wildcard' : 'URL',
+      scope_target: child.name || child.scope_target,
+      parent_id: activeTarget?.id || null,
+    };
+    selectTarget?.(found);
+  };
 
   const isEmpty = targetsLoaded && !targetsLoadError && !hasTargets;
   const isError = targetsLoaded && targetsLoadError;
@@ -155,6 +211,10 @@ export default function AppShell({
             onNavigate={navigate}
             lockedSections={ws.sectionLocks}
             freshlyUnlocked={ws.freshlyUnlockedSections}
+            railPath={railPath}
+            childTargetsBySection={ws.childTargetsBySection}
+            onSelectChildTarget={handleSelectRailChild}
+            hrefForSection={ws.hrefForSection}
           />
         )}
         <main id="af-main" className="af-pane" tabIndex={-1}>

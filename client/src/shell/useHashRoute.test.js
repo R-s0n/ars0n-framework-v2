@@ -65,6 +65,15 @@ describe('Hash routing, SectionHeader, SectionHelp, CopyText, and Pager (BUILD-S
     expect(serializeHashRoute({ view: 'workspace', workflow: 'wildcard', sectionId: 'brute-force' })).toBe(
       '#/wildcard/brute-force'
     );
+    expect(parseHashRoute('#/wildcard/overview?t=abc-123')).toEqual({
+      view: 'workspace',
+      workflow: 'wildcard',
+      sectionId: 'overview',
+      targetId: 'abc-123',
+    });
+    expect(serializeHashRoute({ view: 'workspace', workflow: 'wildcard', sectionId: 'overview', targetId: 'abc-123' })).toBe(
+      '#/wildcard/overview?t=abc-123'
+    );
   });
 
   it('persists remembered section per target and falls back to overview on invalid saved ids', () => {
