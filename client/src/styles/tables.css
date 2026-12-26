@@ -3005,6 +3005,62 @@
   color: var(--text-secondary);
 }
 
+/* Tools page: the utilities layout as a panel that grows with its content. */
+.af-tools-page {
+  padding: 0;
+}
+
+.af-tools-page .af-a9-layout {
+  min-height: 0;
+  max-height: none;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+}
+
+@media (max-width: 959px) {
+  .af-tools-page .af-a9-rail {
+    flex-direction: row;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-hairline);
+  }
+}
+
+/* Knowledge base page: fills the window under the bars, and its two columns scroll on their own. */
+.af-kb-page {
+  /* The target bar grows a few pixels past its token with its border and 44px controls. */
+  height: calc(100dvh - var(--toolbar-h) - var(--target-bar-h) - var(--space-5) - var(--space-7) - var(--space-2));
+  min-height: 30rem;
+  padding: 0;
+}
+
+.af-kb-page .kb-doc-head code {
+  color: inherit;
+}
+
+.af-kb-page .kb-doc-title {
+  margin: 0;
+  font-size: var(--font-size-20);
+  color: var(--text);
+}
+
+@media (max-width: 959px) {
+  .af-kb-page {
+    height: auto;
+  }
+
+  .af-kb-page .kb-layout {
+    flex-direction: column;
+  }
+
+  .af-kb-page .kb-sidebar {
+    width: 100%;
+    flex: none;
+    max-height: 20rem;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-hairline);
+  }
+}
+
 .af-global-status-line {
   display: flex;
   flex-wrap: wrap;

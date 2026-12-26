@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useId, useRef } from 'react';
 import { Modal } from 'react-bootstrap';
 import Button from './Button';
 import useUnsavedGuard from './useUnsavedGuard';
+import { markResultsModalOpened } from '../../workspace/docs/docsClient';
 
 const VALID_SIZES = new Set(['sm', 'md', 'lg', 'xl', 'full']);
 
@@ -72,6 +73,13 @@ function AppModal({
   const resolvedCloseInFooter = Boolean(closeInFooter || showDefaultClose);
   const resolvedFooterActions = footerActions ?? footerLeft;
   const resolvedFooterMeta = footerMeta ?? footerRight;
+
+  useEffect(() => {
+    if (!show || typeof title !== 'string') return;
+    if (/(results|live web servers|attack surface|subdomains|endpoints|findings|metadata|roi|pointers)/i.test(title)) {
+      markResultsModalOpened();
+    }
+  }, [show, title]);
 
   const titleText = typeof title === 'string' ? title : 'this view';
   const guard = useUnsavedGuard({

@@ -346,12 +346,14 @@
   flex: 1 1 auto;
   width: 100%;
   min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--af-border-hairline);
+  border-radius: var(--af-radius-md);
 }
 
 .kb-sidebar {
-  width: 340px;
-  min-width: 260px;
-  flex: 0 0 auto;
+  width: 22rem;
+  flex: 0 0 22rem;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -359,10 +361,15 @@
   background-color: var(--af-surface-canvas);
 }
 
+.kb-search {
+  padding: var(--space-3);
+}
+
 .kb-sidebar-scroll {
   overflow-y: auto;
   min-height: 0;
   flex: 1 1 auto;
+  padding: 0 var(--space-3) var(--space-3);
 }
 
 .kb-group-label {

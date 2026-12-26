@@ -138,22 +138,22 @@ describe('Area 1a: TargetBar Auto scan states and progress', () => {
         autoScan={{
           status: 'paused',
           pausedReason: 'limit',
-          sectionIndex: '03',
+          sectionIndex: '3',
           sectionCount: 9,
-          label: 'Section 03 of 09: Consolidate and probe, round 1 (httpx)',
+          label: 'Section 3 of 9: Consolidate and probe, round 1 (httpx)',
           limits: {
             subdomains: { value: 2731, max: 2500, over: true },
             liveServers: { value: 268, max: 500, over: false },
           },
           actions: { start: vi.fn(), pause: vi.fn(), resume, cancel, openHistory: vi.fn(), openConfigure },
         }}
-        onSwitchTarget={vi.fn()}
+        onSelectTarget={vi.fn()}
         onAddTarget={vi.fn()}
       />
     );
 
     expect(screen.getByText('Paused')).toBeInTheDocument();
-    expect(screen.getByText(/Limit reached: consolidated subdomains 2,731 \/ 2,500 · after section 03 of 09/i)).toBeInTheDocument();
+    expect(screen.getByText(/Limit reached: consolidated subdomains 2,731 \/ 2,500 · after section 3 of 9/i)).toBeInTheDocument();
     expect(screen.queryByText('Completed')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
@@ -163,6 +163,29 @@ describe('Area 1a: TargetBar Auto scan states and progress', () => {
     expect(openConfigure).toHaveBeenCalledTimes(1);
 
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+  });
+
+  it('follows a custom workflow in computeAutoScanProgress', () => {
+    const workflow = {
+      customWorkflowId: 'wf-1',
+      sections: [
+        { id: 'subdomain-scraping', parent: null, title: 'Find names', offTools: new Set(['gau']) },
+        { id: 'consolidate-round-1', parent: null, title: 'Consolidate and probe, round 1' },
+        { id: 'brute-force', parent: 'consolidate-round-1', title: 'Brute force' },
+      ],
+    };
+    const res = computeAutoScanProgress({ currentStep: 'httpx', workflow });
+
+    expect(res.sections.map((s) => `${s.index} ${s.title}`)).toEqual([
+      '1 Find names',
+      '2 Consolidate and probe, round 1',
+      '2.1 Brute force',
+    ]);
+    expect(res.label).toBe('Section 2 of 3: Consolidate and probe, round 1 (httpx)');
+    expect(res.stepCount).toBe(8);
+    expect(res.steps.find((s) => s.key === 'gau').skipText).toBe('Skipped: not in this workflow');
+    expect(res.steps.find((s) => s.key === 'amass').state).toBe('skipped');
+    expect(computeAutoScanProgress({ currentStep: 'httpx' }).sectionCount).toBe(9);
   });
 
   it('computes section labels and skipped reasons in computeAutoScanProgress', () => {
@@ -189,9 +212,9 @@ describe('Area 1a: TargetBar Auto scan states and progress', () => {
       turnedOff: new Set(['sublist3r']),
     });
 
-    expect(res.sectionIndex).toBe('05');
+    expect(res.sectionIndex).toBe('3.1.1');
     expect(res.sectionCount).toBe(9);
-    expect(res.label).toBe('Section 05 of 09: Consolidate and probe, round 2 (httpx)');
+    expect(res.label).toBe('Section 3.1.1 of 9: Consolidate and probe, round 2 (httpx)');
     expect(res.steps.find((s) => s.key === 'sublist3r').skipText).toBe('Skipped: turned off');
     expect(res.steps.find((s) => s.key === 'gau').skipText).toBe('Skipped: disabled in configuration');
   });

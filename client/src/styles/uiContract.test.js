@@ -9,7 +9,7 @@ import {
   KNOWN_PROVIDERS,
 } from '../data/toolNames';
 import { WORKFLOW_CARDS } from '../data/workflowCards';
-import { TARGET_TYPES } from '../data/targetTypes';
+import { PLANNED_TARGET_TYPES, TARGET_TYPES } from '../data/targetTypes';
 import { ADD_TARGET_METHODS } from '../data/addTargetMethods';
 import { STATUS_WORDS, SCAN_STATUS, normalizeScanStatus } from '../utils/formatters';
 import { WORKFLOWS } from '../workspace/sections';
@@ -158,10 +158,13 @@ function checkSectionCopy(workflowsMap, toolNamesMap) {
   )];
 
   for (const [wfKey, wf] of Object.entries(workflowsMap || {})) {
-    const groupIds = new Set((wf.groups || []).map((g) => g.id));
     const sectionIds = new Set((wf.sections || []).map((s) => s.id));
+    const seenIds = new Set();
 
     for (const s of wf.sections || []) {
+      if (s.parent !== undefined && s.parent !== null && !seenIds.has(s.parent)) {
+        findings.push(`section-copy:${wfKey}/${s.id}: parent "${s.parent}" not declared earlier in workflow`);
+      }
       if (typeof s.title !== 'string' || s.title.length === 0 || s.title.length > 36) {
         findings.push(`section-copy:${wfKey}/${s.id}: title length invalid (${s.title?.length ?? 0})`);
       }
@@ -181,18 +184,12 @@ function checkSectionCopy(workflowsMap, toolNamesMap) {
           findings.push(`section-copy:${wfKey}/${s.id}: summary names tool "${name}"`);
         }
       }
-      if ((wf.groups || []).length > 0) {
-        if (!groupIds.has(s.group)) {
-          findings.push(`section-copy:${wfKey}/${s.id}: unknown group "${s.group}"`);
-        }
-      } else if (s.group !== null && s.group !== undefined) {
-        findings.push(`section-copy:${wfKey}/${s.id}: unexpected group "${s.group}"`);
-      }
       for (const inp of s.inputs || []) {
         if (!sectionIds.has(inp)) {
           findings.push(`section-copy:${wfKey}/${s.id}: input "${inp}" not in workflow`);
         }
       }
+      seenIds.add(s.id);
     }
   }
   return findings;
@@ -318,6 +315,7 @@ describe('UI contract test (BUILD-SPEC 5.10.9)', () => {
     const all = [
       ...Object.entries(TOOL_NAMES).map(([id, t]) => ({ source: 'toolNames', id, oneLine: t.oneLine })),
       ...TARGET_TYPES.map((t) => ({ source: 'targetTypes', id: t.id, oneLine: t.oneLine })),
+      ...PLANNED_TARGET_TYPES.map((t) => ({ source: 'plannedTargetTypes', id: t.id, oneLine: t.oneLine })),
       ...ADD_TARGET_METHODS.map((m) => ({ source: 'addTargetMethods', id: m.id, oneLine: m.oneLine })),
     ];
     expect(checkOneLines(all)).toEqual([]);
@@ -443,12 +441,11 @@ describe('UI contract test (BUILD-SPEC 5.10.9)', () => {
     const badSections = checkSectionCopy(
       {
         demo: {
-          groups: [{ id: 'g1', label: 'Group 1' }],
           sections: [
             {
               id: 's1',
+              parent: 'missing-parent',
               title: 'A section title that is clearly longer than thirty-six characters',
-              group: 'missing-group',
               summary: 'Run Subfinder and 4 tools here.',
               inputs: ['nonexistent'],
             },

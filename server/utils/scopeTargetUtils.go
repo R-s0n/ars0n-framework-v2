@@ -21,6 +21,7 @@ type RequestPayload struct {
 	ScopeTarget string `json:"scope_target"`
 	Active      bool   `json:"active"`
 	Visibility  string `json:"visibility,omitempty"`
+	WorkflowID  string `json:"workflow_id,omitempty"`
 }
 
 // ResponsePayload represents the response for reading scope targets
@@ -32,6 +33,8 @@ type ResponsePayload struct {
 	Visibility      string    `json:"visibility,omitempty"`
 	CreatedBy       string    `json:"created_by,omitempty"`
 	CreatedAt       time.Time `json:"created_at"`
+	ParentID        *string   `json:"parent_id,omitempty"`
+	WorkflowID      *string   `json:"workflow_id,omitempty"`
 	AccessRole      string    `json:"access_role,omitempty"`
 	CanManageAccess bool      `json:"can_manage_access"`
 }
@@ -57,6 +60,23 @@ func CreateScopeTarget(w http.ResponseWriter, r *http.Request) {
 	var payload RequestPayload
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		return
+	}
+
+	rawType := strings.TrimSpace(payload.Type)
+	switch strings.ToLower(rawType) {
+	case "company":
+		payload.Type = "Company"
+	case "wildcard":
+		payload.Type = "Wildcard"
+	case "url":
+		payload.Type = "URL"
+	default:
+		if rawType == "" {
+			http.Error(w, "Target type is required. Supported types are Company, Wildcard, and URL.", http.StatusBadRequest)
+		} else {
+			http.Error(w, "Target type "+rawType+" is not supported yet. Supported types are Company, Wildcard, and URL.", http.StatusBadRequest)
+		}
 		return
 	}
 
@@ -98,9 +118,23 @@ func CreateScopeTarget(w http.ResponseWriter, r *http.Request) {
 		createdBy = user.ID
 	}
 
+	var workflowIDParam interface{}
+	if wfID := strings.TrimSpace(payload.WorkflowID); wfID != "" {
+		var wfBase string
+		if err := dbPool.QueryRow(r.Context(), `SELECT base FROM custom_workflows WHERE id = $1`, wfID).Scan(&wfBase); err != nil {
+			http.Error(w, "Selected workflow was not found", http.StatusBadRequest)
+			return
+		}
+		if !strings.EqualFold(wfBase, strings.TrimSpace(payload.Type)) {
+			http.Error(w, "Selected workflow does not match target type", http.StatusBadRequest)
+			return
+		}
+		workflowIDParam = wfID
+	}
+
 	var newID string
-	query := `INSERT INTO scope_targets (type, mode, scope_target, active, created_by, visibility) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id::text`
-	err := dbPool.QueryRow(r.Context(), query, payload.Type, mode, payload.ScopeTarget, payload.Active, createdBy, visibility).Scan(&newID)
+	query := `INSERT INTO scope_targets (type, mode, scope_target, active, created_by, visibility, workflow_id) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id::text`
+	err := dbPool.QueryRow(r.Context(), query, payload.Type, mode, payload.ScopeTarget, payload.Active, createdBy, visibility, workflowIDParam).Scan(&newID)
 	if err != nil {
 		log.Printf("Error inserting into database: %v", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
@@ -154,6 +188,8 @@ func ReadScopeTarget(w http.ResponseWriter, r *http.Request) {
 			SELECT st.id::text, st.type, st.scope_target, st.active,
 			       COALESCE(st.visibility, 'workspace'), COALESCE(st.created_by::text, ''),
 			       st.created_at,
+			       st.parent_id::text,
+			       st.workflow_id::text,
 			       COALESCE(m.access_role, '')
 			  FROM scope_targets st
 			  LEFT JOIN scope_target_members m ON m.scope_target_id = st.id AND m.user_id = $1
@@ -171,6 +207,8 @@ func ReadScopeTarget(w http.ResponseWriter, r *http.Request) {
 			SELECT st.id::text, st.type, st.scope_target, st.active,
 			       COALESCE(st.visibility, 'workspace'), COALESCE(st.created_by::text, ''),
 			       st.created_at,
+			       st.parent_id::text,
+			       st.workflow_id::text,
 			       COALESCE(m.access_role, '')
 			  FROM scope_targets st
 			  LEFT JOIN scope_target_members m ON m.scope_target_id = st.id AND m.user_id = $1
@@ -187,11 +225,21 @@ func ReadScopeTarget(w http.ResponseWriter, r *http.Request) {
 	var results = []ResponsePayload{}
 	for rows.Next() {
 		var res ResponsePayload
+		var parentID sql.NullString
+		var workflowID sql.NullString
 		var memberRole string
-		if err := rows.Scan(&res.ID, &res.Type, &res.ScopeTarget, &res.Active, &res.Visibility, &res.CreatedBy, &res.CreatedAt, &memberRole); err != nil {
+		if err := rows.Scan(&res.ID, &res.Type, &res.ScopeTarget, &res.Active, &res.Visibility, &res.CreatedBy, &res.CreatedAt, &parentID, &workflowID, &memberRole); err != nil {
 			log.Printf("Error scanning row: %v", err)
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 			return
+		}
+		if parentID.Valid && parentID.String != "" {
+			v := parentID.String
+			res.ParentID = &v
+		}
+		if workflowID.Valid && workflowID.String != "" {
+			v := workflowID.String
+			res.WorkflowID = &v
 		}
 		if prefActiveID.Valid && prefActiveID.String != "" {
 			res.Active = (res.ID == prefActiveID.String)

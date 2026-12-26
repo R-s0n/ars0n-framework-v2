@@ -8,7 +8,9 @@ import {
   showToast,
   standardRowActions,
 } from '../components/ui';
+import { addChildScopeTarget } from '../utils/addChildTarget';
 import { formatCount, formatDuration, formatRelativeTime } from '../utils/formatters';
+import { useOptionalWorkspace } from '../workspace/WorkspaceContext';
 
 function parseHttpxResults(results) {
   if (!results) return [];
@@ -94,25 +96,19 @@ export const HttpxResultsModal = ({
     return s;
   }, [existingScopeTargets]);
 
+  const ws = useOptionalWorkspace();
+
   const handleAddAsScopeTarget = async (row) => {
     if (!row?.url || addingUrls.has(row.url) || existingUrlSet.has(row.url)) return;
     setAddingUrls((prev) => new Set(prev).add(row.url));
     try {
-      const response = await fetch('/api/scopetarget/add', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type: 'URL',
-          mode: 'Passive',
-          scope_target: row.url,
-          active: false,
-        }),
+      await addChildScopeTarget({
+        parentId: ws?.activeTarget?.id || null,
+        type: 'URL',
+        value: row.url,
       });
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`${response.status} - ${errorText}`);
-      }
       await fetchExistingScopeTargets();
+      await ws?.fetchScopeTargets?.();
       showToast(`Added ${row.url} as a URL scope target`, 'success');
     } catch (error) {
       showToast(`Failed to add ${row.url} as scope target: ${error.message}`, 'danger');

@@ -16,6 +16,8 @@ export default function Toolbar({
   onOpenSettings,
   onOpenAccountSecurity,
   onOpenTeamAdmin,
+  onToggleHelp = null,
+  helpOpen = false,
   activitySlot = null,
 }) {
   const { user, isAdmin, logout } = useAuth();
@@ -39,6 +41,13 @@ export default function Toolbar({
         </a>
         <a
           className="af-tb-link"
+          href="#/workflows"
+          aria-current={view === 'workflows' ? 'page' : undefined}
+        >
+          Workflows
+        </a>
+        <a
+          className="af-tb-link"
           href="#/global-scans"
           aria-current={view === 'global-scans' ? 'page' : undefined}
         >
@@ -50,6 +59,13 @@ export default function Toolbar({
           aria-current={view === 'knowledge-base' ? 'page' : undefined}
         >
           Knowledge base
+        </a>
+        <a
+          className="af-tb-link"
+          href="#/docs"
+          aria-current={view === 'docs' ? 'page' : undefined}
+        >
+          Docs
         </a>
       </nav>
 
@@ -73,6 +89,19 @@ export default function Toolbar({
         >
           Tools
         </a>
+
+        {onToggleHelp && (
+          <button
+            type="button"
+            className="af-tb-btn af-tb-icon-btn af-tb-help-btn"
+            aria-label="Help for this page"
+            aria-pressed={helpOpen}
+            title="Help for this page"
+            onClick={onToggleHelp}
+          >
+            <i className="bi bi-question-circle" aria-hidden="true" />
+          </button>
+        )}
 
         <button
           type="button"

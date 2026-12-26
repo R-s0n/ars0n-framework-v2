@@ -86,6 +86,7 @@ function evaluateSectionRow(section, workflow, ws, store, { needsSetupTools, isT
 
   for (const job of routedJobs) {
     if (offCheck(job.key)) continue;
+    if (section.offTools?.has(job.key) && !store?.get(job.key)?.isLive) continue;
     if (typeof job.busy === 'function') {
       if (job.busy(ws || {})) running += 1;
       continue;
@@ -330,7 +331,7 @@ export default function OverviewPane({
       const secKey = `${wfKey}/${sec.id}`;
 
       for (const job of sec.jobs || []) {
-        if (offCheck(job.key) || typeof job.busy === 'function' || !store) continue;
+        if (offCheck(job.key) || sec.offTools?.has(job.key) || typeof job.busy === 'function' || !store) continue;
         const snap = store.get(job.key);
         if (!snap) continue;
         if (snap.sectionKey && snap.sectionKey !== secKey && job.sectionFor) continue;
@@ -385,7 +386,6 @@ export default function OverviewPane({
   if (!workflow) return null;
 
   const sectionById = new Map(orderedSections.map((s) => [s.id, s]));
-  const groupById = new Map((workflow.groups || []).map((g) => [g.id, g]));
 
   const resolveFromIds = (tile) => {
     const raw = typeof tile.from === 'function' ? tile.from(ws) : tile.from;
@@ -443,10 +443,8 @@ export default function OverviewPane({
       sortable: false,
       render: (sec) => {
         const idx = displayIndex(sec, workflow);
-        const grp = sec.group ? groupById.get(sec.group) : null;
         return (
           <a className="af-overview-sec-link" href={`#/${wfKey}/${sec.id}`}>
-            {grp && <span className="visually-hidden">{grp.label} </span>}
             <span className="af-rail-idx">{idx}</span>
             <span className="af-overview-sec-title">{sec.title}</span>
           </a>
@@ -536,6 +534,10 @@ export default function OverviewPane({
   const visibleProblems = showAllProblems ? problems : problems.slice(0, 3);
   const hiddenProblemsCount = Math.max(0, problems.length - visibleProblems.length);
 
+  const matchingCustomWorkflows = Array.isArray(ws.customWorkflows)
+    ? ws.customWorkflows.filter((w) => w && w.base === wfKey)
+    : [];
+
   return (
     <div className="af-section-pane af-overview-pane" data-section="overview">
       <SectionHeader
@@ -545,6 +547,30 @@ export default function OverviewPane({
         workflow={workflow}
         ws={ws}
       />
+
+      {matchingCustomWorkflows.length > 0 && ws.activeTarget && typeof ws.assignTargetWorkflow === 'function' && (
+        <div className="af-overview-wf-bar">
+          <label htmlFor="af-overview-wf-select" className="af-overview-wf-label">
+            Workflow
+          </label>
+          <select
+            id="af-overview-wf-select"
+            className="af-input af-overview-wf-select"
+            value={ws.activeTarget.workflow_id || ''}
+            onChange={(e) => {
+              ws.assignTargetWorkflow(ws.activeTarget.id, e.target.value || null).catch(() => {});
+            }}
+          >
+            <option value="">{`${ws.activeTarget.type} (default)`}</option>
+            {matchingCustomWorkflows.map((cw) => (
+              <option key={cw.id} value={cw.id}>
+                {cw.name}
+              </option>
+            ))}
+          </select>
+          <span className="af-overview-wf-hint">Switching workflows keeps all saved results.</span>
+        </div>
+      )}
 
       <div className="af-kpis" role="region" aria-label="Key metrics">
         {(workflow.kpis || []).map((tile) => {

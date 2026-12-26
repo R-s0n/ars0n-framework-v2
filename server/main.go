@@ -49,6 +49,11 @@ var (
 //go:embed knowledge-base
 var knowledgeBaseFiles embed.FS
 
+// Embedded in-app documentation (225+ pages, contents.json, _data/errors.json, images/).
+//
+//go:embed docs docs/_data/errors.json
+var docsFiles embed.FS
+
 func min(a, b int) int {
 	return int(math.Min(float64(a), float64(b)))
 }
@@ -164,6 +169,11 @@ func main() {
 	} else {
 		log.Printf("[KNOWLEDGE-BASE] %d documents embedded", utils.SetKnowledgeBaseFS(kbFS))
 	}
+	if dFS, err := fs.Sub(docsFiles, "docs"); err != nil {
+		log.Printf("[DOCS] Embedded docs could not be rooted, docs routes will 503: %v", err)
+	} else {
+		log.Printf("[DOCS] %d documentation pages embedded", utils.SetDocsFS(dFS, appVersion))
+	}
 
 	r := buildRouter()
 
@@ -251,6 +261,14 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/scopetarget/read", utils.ReadScopeTarget).Methods("GET", "OPTIONS")
 	r.HandleFunc("/scopetarget/delete/{id}", utils.DeleteScopeTarget).Methods("DELETE", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/activate", utils.ActivateScopeTarget).Methods("POST", "OPTIONS")
+	r.HandleFunc("/scopetarget/{id}/data", utils.HandleGetScopeTargetData).Methods("GET", "OPTIONS")
+	r.HandleFunc("/scopetarget/{id}/children", utils.HandleGetScopeTargetChildren).Methods("GET", "OPTIONS")
+	r.HandleFunc("/scopetarget/{id}/children", utils.HandleCreateScopeTargetChildren).Methods("POST", "OPTIONS")
+	r.HandleFunc("/scopetarget/{id}/workflow", utils.HandleSetScopeTargetWorkflow).Methods("PUT", "OPTIONS")
+	r.HandleFunc("/workflows", utils.HandleListCustomWorkflows).Methods("GET", "OPTIONS")
+	r.HandleFunc("/workflows", utils.HandleCreateCustomWorkflow).Methods("POST", "OPTIONS")
+	r.HandleFunc("/workflows/{id}", utils.HandleUpdateCustomWorkflow).Methods("PUT", "OPTIONS")
+	r.HandleFunc("/workflows/{id}", utils.HandleDeleteCustomWorkflow).Methods("DELETE", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/access", utils.HandleGetScopeTargetAccess).Methods("GET", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/access", utils.HandleUpdateScopeTargetAccess).Methods("PUT", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/members", utils.HandleUpsertScopeTargetMember).Methods("POST", "OPTIONS")
@@ -370,6 +388,10 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/knowledge-base", utils.GetKnowledgeBaseTree).Methods("GET", "OPTIONS")
 	r.HandleFunc("/knowledge-base/search", utils.SearchKnowledgeBase).Methods("GET", "OPTIONS")
 	r.HandleFunc("/knowledge-base/file", utils.GetKnowledgeFile).Methods("GET", "OPTIONS")
+	r.HandleFunc("/docs", utils.GetDocsIndex).Methods("GET", "OPTIONS")
+	r.HandleFunc("/docs/file", utils.GetDocsFile).Methods("GET", "OPTIONS")
+	r.HandleFunc("/docs/search", utils.SearchDocs).Methods("GET", "OPTIONS")
+	r.HandleFunc("/docs/image", utils.GetDocsImage).Methods("GET", "OPTIONS")
 	r.HandleFunc("/attack-vectors/{scope_target_id}/summary", utils.GetAttackVectorSummary).Methods("GET", "OPTIONS")
 	// Above the bare /attack-vectors/{scope_target_id} below, or the literal segment is swallowed by
 	// the {scope_target_id} pattern, exactly as the comment on the category loop warns.
@@ -1682,7 +1704,7 @@ func getAutoScanState(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(w).Encode(map[string]interface{}{
 				"scope_target_id": targetID,
-				"current_step":    "IDLE",
+				"current_step":    "idle",
 				"is_paused":       false,
 				"is_cancelled":    false,
 			})
@@ -1725,7 +1747,7 @@ func getAutoScanState(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				json.NewEncoder(w).Encode(map[string]interface{}{
 					"scope_target_id": targetID,
-					"current_step":    "IDLE",
+					"current_step":    "idle",
 					"is_paused":       false,
 					"is_cancelled":    false,
 				})

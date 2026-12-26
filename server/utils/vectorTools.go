@@ -253,6 +253,13 @@ var VectorCategories = []struct {
 	{"sqli", "SQL & NoSQL Injection"},
 }
 
+// VectorTools returns every registered attack-vector tool in registration order.
+func VectorTools() []VectorTool {
+	out := make([]VectorTool, len(vectorRegistry))
+	copy(out, vectorRegistry)
+	return out
+}
+
 // VectorToolsFor returns one section's tools, in registration order.
 func VectorToolsFor(category string) []VectorTool {
 	var out []VectorTool

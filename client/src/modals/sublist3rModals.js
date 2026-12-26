@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AppModal, DataTable, StatusPill, standardRowActions } from '../components/ui';
+import { AppModal, Callout, DataTable, StatusPill, standardRowActions } from '../components/ui';
 import { formatTimestamp } from '../utils/formatters';
 
 export const Sublist3rResultsModal = ({
@@ -28,6 +28,9 @@ export const Sublist3rResultsModal = ({
     []
   );
 
+  const finished = sublist3rResults?.status === 'success';
+  const sourceErrors = String(sublist3rResults?.stderr || '').trim();
+
   const lead = sublist3rResults?.created_at
     ? `completed ${formatTimestamp(sublist3rResults.created_at)}`
     : null;
@@ -44,6 +47,11 @@ export const Sublist3rResultsModal = ({
       showDefaultClose
       footerMeta={footerMeta}
     >
+      {sourceErrors && (
+        <Callout tone={finished ? 'info' : 'danger'} compact className="mb-3">
+          {finished ? `Some sources did not answer: ${sourceErrors}` : sourceErrors}
+        </Callout>
+      )}
       <DataTable
         tableId="passive-osint-results"
         noun={{ one: 'subdomain', many: 'subdomains' }}
@@ -56,10 +64,17 @@ export const Sublist3rResultsModal = ({
         exportFilename="passive-osint-subdomains"
         initialSort={{ key: 'subdomain', dir: 'asc' }}
         onFooterMetaChange={setFooterMeta}
-        empty={{
-          title: 'No subdomains yet',
-          description: 'Run Passive OSINT to gather subdomains from free keyless sources.',
-        }}
+        empty={
+          finished
+            ? {
+                title: 'No subdomains found',
+                description: 'The sources that answered know no names under this target.',
+              }
+            : {
+                title: 'No subdomains yet',
+                description: 'Run Passive OSINT to gather subdomains from free keyless sources.',
+              }
+        }
       />
     </AppModal>
   );

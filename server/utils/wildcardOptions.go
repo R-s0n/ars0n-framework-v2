@@ -1716,8 +1716,8 @@ func init() {
 			Invocation: "server/utils/subdomainScrapingUtils.go ExecuteAndParseSublist3rScan",
 			Groups:     []string{}, Options: map[string]WildcardOptionMeta{}, OwnedFlags: map[string]string{},
 			Limitation: "This step no longer shells out to sublist3r.py. It was repurposed into a native Go passive " +
-				"aggregator that unions subdomains from four key-free sources: RapidDNS, URLScan.io, OTX AlienVault " +
-				"passive DNS and HackerTarget. There is no command line, so there is no flag surface to configure. " +
+				"aggregator that unions subdomains from three key-free sources: RapidDNS, URLScan.io and " +
+				"HackerTarget. There is no command line, so there is no flag surface to configure. " +
 				"Certificate Transparency is deliberately not queried here because the CTL step already covers " +
 				"crt.sh and certspotter.",
 			Notes: "MEASURED: THE SUBLIST3R CONTAINER IS NEVER INVOKED. There is no exec.Command anywhere in the repo " +
@@ -1725,15 +1725,15 @@ func init() {
 				"\"infinity\"], so it sits idle on a `git clone` of a community fork (pinned at 40ff0fd), and deleting " +
 				"the service and docker/sublist3r/ would remove a python:3.11-slim image from the build with zero " +
 				"functional impact. What runs instead is the hardcoded source slice at subdomainScrapingUtils.go:170 " +
-				"and a literal command string, `passive sources: rapiddns, urlscan, otx, hackertarget`.\n\n" +
+				"and a literal command string, `passive sources: rapiddns, urlscan, hackertarget`.\n\n" +
 				"This step is the one place in the workflow that FAILS CLOSED and it should stay that way: if every " +
-				"source fails, lines 197-205 record status 'error' with the concatenated reasons, which is better " +
+				"source fails, the runner records status 'error' with the concatenated reasons, which is better " +
 				"behaviour than either of its neighbours.\n\n" +
 				"FOUR THINGS ARE GENUINELY CONFIGURABLE HERE AND NONE OF THEM IS A FLAG. They are listed as a note " +
 				"rather than as options precisely so nobody puts a fake --flag on a command line that does not " +
-				"exist. (a) WHICH SOURCES RUN: four booleans over the exact names in the slice, and there is a real " +
-				"reason to want them, since OTX is aggressively rate-limited and hackertarget returns 'API count " +
-				"exceeded' (handled at line 340). An all-off selection must be refused at save time rather than " +
+				"exist. (a) WHICH SOURCES RUN: three booleans over the exact names in the slice, and there is a real " +
+				"reason to want them, since hackertarget returns 'API count " +
+				"exceeded' after a small daily quota. An all-off selection must be refused at save time rather than " +
 				"relying on the fail-closed path. (b) PER-SOURCE HTTP TIMEOUT: hardcoded 30 * time.Second repeated " +
 				"at lines 225, 262, 316 and 338, where the sibling CTL scan uses 45s for crt.sh because it is slow. " +
 				"(c) URLSCAN RESULT CAP: fetchSubdomainsFromURLScan hardcodes &size=100 at line 260, which on a " +

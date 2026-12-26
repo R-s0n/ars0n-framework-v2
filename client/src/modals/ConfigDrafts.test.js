@@ -4,7 +4,7 @@ import ArjunConfigModal from './ArjunConfigModal';
 import ConfigureHttpxModal from './ConfigureHttpxModal';
 import ConfigureMetaDataModal from './ConfigureMetaDataModal';
 import NucleiConfigModal from './NucleiConfigModal';
-import ToolsModal from './ToolsModal';
+import ToolsPage from '../workspace/ToolsPage';
 import X8ConfigModal from './X8ConfigModal';
 
 const A = { id: 'a', scope_target: 'a.test' };
@@ -193,7 +193,7 @@ describe('Nuclei settings', () => {
 
 test('proxy settings cannot be saved after the stored settings failed to load', async () => {
   global.fetch = vi.fn(async () => answer({}, 502));
-  render(<ToolsModal show handleClose={() => {}} />);
+  render(<ToolsPage />);
   expect(await screen.findByText(/Could not load Burp Suite settings/)).toBeInTheDocument();
   const save = screen.getByRole('button', { name: 'Save proxy settings' });
   expect(save).toBeDisabled();

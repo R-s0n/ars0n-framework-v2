@@ -42,7 +42,7 @@ describe('OverviewPane and AutoScanPanel (BUILD-SPEC 1.17 A15)', () => {
       </ScanStateProvider>
     );
 
-    expect(screen.getByText(/Northwind Group · Company target · 9 sections/i)).toBeInTheDocument();
+    expect(screen.getByText(/Northwind Group · Company target · 11 sections/i)).toBeInTheDocument();
     const kpiRegion = screen.getByRole('region', { name: 'Key metrics' });
     expect(within(kpiRegion).getByText('Network ranges')).toBeInTheDocument();
     expect(within(kpiRegion).getByText('from ASN and network ranges')).toBeInTheDocument();

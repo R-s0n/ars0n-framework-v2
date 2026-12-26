@@ -229,15 +229,11 @@ export default function TargetsPage({
   }, [loadMetricsAndSessions]);
 
   const switchDisabledReason = useMemo(() => {
-    const st = autoScan?.status;
-    if (st === 'running' || st === 'pausing' || st === 'cancelling') {
-      return 'Auto scan is running on this target. Pause or cancel it to switch targets.';
-    }
     if (isWildfireRunning) {
       return 'Wildfire is moving through your targets. Cancel Wildfire to switch targets.';
     }
     return '';
-  }, [autoScan?.status, isWildfireRunning]);
+  }, [isWildfireRunning]);
 
   const switchDisabled = Boolean(switchDisabledReason);
 

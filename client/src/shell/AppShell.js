@@ -3,6 +3,7 @@ import { ErrorBanner, LoadingState } from '../components/ui';
 import { workflowForTargetType } from '../data/targetTypes';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 import { getWorkflow } from '../workspace/sections';
+import { displayIndex } from '../workspace/sections/derive';
 import EmptyWorkspace from '../workspace/EmptyWorkspace';
 import TargetsPage from '../workspace/TargetsPage';
 import GlobalScansPage from '../workspace/GlobalScansPage';
@@ -11,22 +12,41 @@ import Toolbar from './Toolbar';
 import TargetBar from './TargetBar';
 import WorkflowRail from './WorkflowRail';
 import ActivityDrawer from './ActivityDrawer';
+import HelpPanel from './HelpPanel';
+import { HelpPanelProvider, useOptionalHelpPanel } from '../contexts/HelpPanelContext';
+import { serializeHashRoute } from './useHashRoute';
 
+const KnowledgeBasePage = lazy(() => import('../workspace/KnowledgeBasePage'));
+const DocsPage = lazy(() => import('../workspace/DocsPage'));
+const ToolsPage = lazy(() => import('../workspace/ToolsPage'));
+const WorkflowsPage = lazy(() => import('../workspace/WorkflowsPage'));
+const WorkflowEditorPage = lazy(() => import('../workspace/WorkflowEditorPage'));
 const AutoScanConfigModal = lazy(() => import('../modals/autoScanConfigModal'));
 
 /**
  * Top-level workspace frame (BUILD-SPEC 1.4).
  * Renders skip link, 60px Toolbar, 56px TargetBar, sticky WorkflowRail, and single-section pane.
  */
-export default function AppShell({
+export default function AppShell(props) {
+  return (
+    <HelpPanelProvider>
+      <AppShellInner {...props} />
+    </HelpPanelProvider>
+  );
+}
+
+function AppShellInner({
   route,
   navigate,
   lastWorkspaceHash,
   children = null,
   activitySlot = null,
   drawerSlot = null,
+  toolsInitialUrls = '',
+  onToolsInitialUrlsUsed,
 }) {
   const ws = useWorkspace();
+  const helpPanel = useOptionalHelpPanel();
   const {
     targetsLoaded,
     targetsLoadError,
@@ -36,6 +56,7 @@ export default function AppShell({
     isWildfireRunning,
     fetchScopeTargets,
     handleOpen,
+    selectTarget,
     handleOpenSettingsModal,
     setShowNotesModal,
     setShowAccountSecurityModal,
@@ -46,18 +67,74 @@ export default function AppShell({
 
   const hasTargets = Array.isArray(scopeTargets) && scopeTargets.length > 0;
   const activeWorkflowKey = activeTarget ? workflowForTargetType(activeTarget.type) : null;
-  const activeWorkflowDef = activeWorkflowKey ? getWorkflow(activeWorkflowKey) : null;
-  const brandHref = activeWorkflowKey ? `#/${activeWorkflowKey}/overview` : '#/';
+  const activeWorkflowDef = ws.activeWorkflowDef || (activeWorkflowKey ? getWorkflow(activeWorkflowKey) : null);
+  const brandHref = activeWorkflowKey
+    ? serializeHashRoute({ view: 'workspace', workflow: activeWorkflowKey, sectionId: 'overview', targetId: activeTarget?.id })
+    : '#/';
   const workspaceHref = lastWorkspaceHash?.current || brandHref;
+
+  // Build up to 3-level parent path for the top of the rail (Board 5).
+  const railPath = React.useMemo(() => {
+    if (!activeTarget || !activeTarget.parent_id || !Array.isArray(scopeTargets)) return null;
+    const byId = new Map(scopeTargets.map((t) => [t.id, t]));
+    const chain = [];
+    const seen = new Set([activeTarget.id]);
+    let curr = activeTarget;
+    while (curr?.parent_id && byId.has(curr.parent_id) && chain.length < 2) {
+      if (seen.has(curr.parent_id)) break;
+      seen.add(curr.parent_id);
+      const parent = byId.get(curr.parent_id);
+      chain.unshift({ parent, child: curr });
+      curr = parent;
+    }
+    if (chain.length === 0) return null;
+
+    const nodes = chain.map(({ parent, child }) => {
+      const parentWf = workflowForTargetType(parent.type);
+      const stepId = child.type === 'Wildcard' ? 'wildcard-workflow' : 'url-workflow';
+      const parentDef = parentWf ? getWorkflow(parentWf) : null;
+      const stepSec = parentDef?.sections?.find((s) => s.id === stepId);
+      const stepIdx = stepSec && parentDef ? displayIndex(stepSec, parentDef) : '';
+      const stepLabel = stepIdx ? `${parent.type}, step ${stepIdx}` : parent.type;
+      return {
+        id: parent.id,
+        name: parent.scope_target,
+        sublabel: stepLabel,
+        onClick: () => selectTarget?.(parent, `#/${parentWf}/${stepId}`),
+      };
+    });
+    nodes.push({
+      id: activeTarget.id,
+      name: activeTarget.scope_target,
+      sublabel: activeTarget.type,
+    });
+    return nodes;
+  }, [activeTarget, scopeTargets, selectTarget]);
+
+  const handleSelectRailChild = (child) => {
+    const cid = child?.target_id || child?.id;
+    if (!cid) return;
+    const found = (scopeTargets || []).find((t) => t.id === cid) || {
+      id: cid,
+      type: route?.sectionId === 'wildcard-workflow' ? 'Wildcard' : 'URL',
+      scope_target: child.name || child.scope_target,
+      parent_id: activeTarget?.id || null,
+    };
+    selectTarget?.(found);
+  };
 
   const isEmpty = targetsLoaded && !targetsLoadError && !hasTargets;
   const isError = targetsLoaded && targetsLoadError;
   const isLoading = !targetsLoaded;
   const isGlobalScans = route?.view === 'global-scans';
-  const showRail = !isLoading && !isError && !isEmpty && !isGlobalScans && route?.view !== 'targets' && Boolean(activeWorkflowDef);
+  const isKnowledgeBase = route?.view === 'knowledge-base';
+  const isDocs = route?.view === 'docs';
+  const isTools = route?.view === 'tools';
+  const isWorkflows = route?.view === 'workflows';
+  const showRail = !isLoading && !isError && !isEmpty && !isGlobalScans && !isKnowledgeBase && !isDocs && !isTools && !isWorkflows && route?.view !== 'targets' && Boolean(activeWorkflowDef);
 
-  const workDataView = isGlobalScans
-    ? 'global-scans'
+  const workDataView = isGlobalScans || isKnowledgeBase || isDocs || isTools || isWorkflows
+    ? route.view
     : isEmpty || isLoading || isError
       ? 'empty'
       : route?.view === 'targets'
@@ -65,7 +142,59 @@ export default function AppShell({
         : 'workspace';
 
   let paneContent = null;
-  if (isLoading) {
+  if (isWorkflows) {
+    paneContent = route?.sectionId ? (
+      <Suspense fallback={<LoadingState message="Loading workflow editor…" />}>
+        <WorkflowEditorPage
+          workflowId={route.sectionId}
+          onBack={() => navigate?.('#/workflows')}
+          onOpenEditor={(id) => navigate?.(serializeHashRoute({ view: 'workflows', sectionId: id }))}
+        />
+      </Suspense>
+    ) : (
+      <Suspense fallback={<LoadingState message="Loading workflows…" />}>
+        <WorkflowsPage
+          onOpenEditor={(id) => navigate?.(serializeHashRoute({ view: 'workflows', sectionId: id }))}
+        />
+      </Suspense>
+    );
+  } else if (isKnowledgeBase) {
+    // The same files whatever is selected, so it does not wait for the target list.
+    paneContent = (
+      <Suspense fallback={<LoadingState message="Loading knowledge base…" />}>
+        <KnowledgeBasePage
+          articlePath={route.sectionId}
+          onOpenArticle={(path) => navigate?.(serializeHashRoute({ view: 'knowledge-base', sectionId: path }))}
+        />
+      </Suspense>
+    );
+  } else if (isDocs) {
+    paneContent = (
+      <Suspense fallback={<LoadingState message="Loading documentation…" />}>
+        <DocsPage
+          docPath={route.sectionId}
+          headingId={route.headingId || null}
+          errorId={route.errorId || null}
+          onNavigateDoc={(p, opts = {}) =>
+            navigate?.(
+              serializeHashRoute({
+                view: 'docs',
+                sectionId: p || null,
+                headingId: opts.heading || null,
+                errorId: opts.errorId || null,
+              })
+            )
+          }
+        />
+      </Suspense>
+    );
+  } else if (isTools) {
+    paneContent = (
+      <Suspense fallback={<LoadingState message="Loading tools…" />}>
+        <ToolsPage initialUrls={toolsInitialUrls} onInitialUrlsUsed={onToolsInitialUrlsUsed} />
+      </Suspense>
+    );
+  } else if (isLoading) {
     paneContent = <LoadingState message="Loading scope targets…" />;
   } else if (isError) {
     paneContent = (
@@ -89,14 +218,6 @@ export default function AppShell({
     paneContent = children;
   }
 
-  const handleToggleTargetsView = () => {
-    if (route?.view === 'targets') {
-      navigate?.(lastWorkspaceHash?.current || brandHref);
-    } else {
-      navigate?.('#/targets');
-    }
-  };
-
   return (
     <div className="af-shell" data-bs-theme="dark">
       <a className="af-skip-link" href="#af-main">
@@ -108,9 +229,11 @@ export default function AppShell({
         brandHref={brandHref}
         workspaceHref={workspaceHref}
         onOpenNotes={() => setShowNotesModal(true)}
-        onOpenSettings={handleOpenSettingsModal}
+        onOpenSettings={() => handleOpenSettingsModal()}
         onOpenAccountSecurity={() => setShowAccountSecurityModal(true)}
         onOpenTeamAdmin={() => setShowTeamAdminModal(true)}
+        onToggleHelp={isDocs ? null : () => helpPanel?.toggleHelp()}
+        helpOpen={Boolean(helpPanel?.open) && !isDocs}
         activitySlot={activitySlot}
       />
 
@@ -118,16 +241,17 @@ export default function AppShell({
         targetsLoaded={targetsLoaded}
         activeTarget={activeTarget}
         hasTargets={hasTargets}
+        scopeTargets={scopeTargets}
         view={route?.view || 'workspace'}
         autoScan={autoScan}
         isWildfireRunning={isWildfireRunning}
-        onSwitchTarget={handleToggleTargetsView}
+        onSelectTarget={selectTarget}
         onAddTarget={handleOpen}
         showAutoScanHistoryAndConfigure={false}
       />
 
       <div
-        className={`af-work${showRail ? '' : ' af-work--single'}`}
+        className={`af-work${showRail ? '' : ' af-work--single'}${helpPanel?.open && !isDocs ? ' has-help-panel' : ''}`}
         data-view={workDataView}
       >
         {showRail && (
@@ -136,11 +260,23 @@ export default function AppShell({
             sectionId={route?.sectionId || 'overview'}
             ws={ws}
             onNavigate={navigate}
+            lockedSections={ws.sectionLocks}
+            freshlyUnlocked={ws.freshlyUnlockedSections}
+            railPath={railPath}
+            childTargetsBySection={ws.childTargetsBySection}
+            onSelectChildTarget={handleSelectRailChild}
+            hrefForSection={ws.hrefForSection}
           />
         )}
         <main id="af-main" className="af-pane" tabIndex={-1}>
           {paneContent}
         </main>
+        <HelpPanel
+          route={route}
+          activeWorkflowDef={activeWorkflowDef}
+          onNavigate={navigate}
+          onOpenSettings={(tab) => handleOpenSettingsModal?.(tab)}
+        />
       </div>
 
       {drawerSlot !== null ? drawerSlot : <ActivityDrawer />}

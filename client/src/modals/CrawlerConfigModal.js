@@ -211,8 +211,6 @@ export const CrawlerConfigModal = ({ show, handleClose, activeTarget, tool, onSa
               {switchField('automaticFormFill', 'Automatic form fill')}
               {switchField('headless', 'Headless crawling')}
               {switchField('xhrExtraction', 'Extract XHR requests')}
-              {switchField('cache_bust', 'Cache bust')}
-              {switchField('reuse_session', 'Reuse session')}
             </>
           ),
         }
@@ -246,7 +244,6 @@ export const CrawlerConfigModal = ({ show, handleClose, activeTarget, tool, onSa
               {switchField('includeSubs', 'Include subdomains from third parties')}
               {switchField('includeOtherSource', 'Crawl third-party URLs too (-r)')}
               {switchField('noRedirect', 'Disable redirects')}
-              {switchField('cache_bust', 'Cache bust')}
             </>
           ),
         },

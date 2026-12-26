@@ -68,8 +68,9 @@ async function fetchStatsForTarget(targetId) {
 
     if (autoRes?.ok) {
       const autoData = await autoRes.json();
-      if (autoData?.current_step && autoData.current_step !== 'idle') {
-        s.autoStatus = autoData.current_step === 'completed'
+      const step = String(autoData?.current_step || '').trim().toLowerCase();
+      if (step && step !== 'idle') {
+        s.autoStatus = step === 'completed'
           ? 'completed'
           : autoData.is_cancelled
             ? 'cancelled'
@@ -218,11 +219,34 @@ export default function GlobalScansPage() {
   }, []);
 
   useEffect(() => {
+    if (
+      Array.isArray(ws.globalScansInitialTargetIds) &&
+      ws.globalScansInitialTargetIds.length > 0 &&
+      !isWildfireRunning
+    ) {
+      const allowed = new Set(wildcardTargets.map((t) => String(t.id)));
+      const picked = ws.globalScansInitialTargetIds
+        .map((id) => String(id))
+        .filter((id) => allowed.has(id));
+      if (picked.length > 0) {
+        setPreset('wildfire');
+        setSelectedTargetIds(new Set(picked));
+        setSelectionInitDone(true);
+        ws.clearGlobalScansInitialTargetIds?.();
+        return;
+      }
+    }
     if (!selectionInitDone && wildcardTargets.length > 0 && !isWildfireRunning) {
       setSelectedTargetIds(new Set(wildcardTargets.map((t) => String(t.id))));
       setSelectionInitDone(true);
     }
-  }, [wildcardTargets, selectionInitDone, isWildfireRunning]);
+  }, [
+    wildcardTargets,
+    selectionInitDone,
+    isWildfireRunning,
+    ws.globalScansInitialTargetIds,
+    ws.clearGlobalScansInitialTargetIds,
+  ]);
 
   useEffect(() => {
     fetchAllStats();
