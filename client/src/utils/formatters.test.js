@@ -19,12 +19,16 @@ import {
   formatDate,
   formatTimestamp,
   formatSize,
+  formatBytes,
   normalizeScanStatus,
   isLiveStatus,
   isTerminalStatus,
   compareValues,
+  compareByType,
+  parseQuery,
   matchesQuery,
   buildCsv,
+  buildJson,
 } from './formatters';
 
 describe('UI Formatters', () => {
@@ -175,17 +179,58 @@ describe('UI Formatters', () => {
     expect(isTerminalStatus('cancelled')).toBe(true);
   });
 
-  test('matchesQuery supports multi-term AND and -term exclusion', () => {
-    expect(matchesQuery('api.prod.example.com', 'api prod')).toBe(true);
-    expect(matchesQuery('api.staging.example.com', 'api -staging')).toBe(false);
-    expect(matchesQuery('api.prod.example.com', 'api -staging')).toBe(true);
+  test('matchesQuery and parseQuery implement every case of BUILD-SPEC 3.2', () => {
+    const sep = '\u001f';
+    expect(matchesQuery('api.example.com', 'api')).toBe(true);
+    expect(matchesQuery('staging-api.example.com', 'api -staging')).toBe(false);
+    expect(matchesQuery('api.example.com', 'api -staging')).toBe(true);
+    expect(matchesQuery('https://a.example/login.php?x=1', '"login.php"')).toBe(true);
+    expect(matchesQuery(`admin${sep}panel`, '"admin panel"')).toBe(false);
+    expect(matchesQuery('Admin Panel Login', '"admin panel"')).toBe(true);
+    expect(matchesQuery('404 Not Found', '-"not found"')).toBe(false);
+    expect(matchesQuery('anything', '-')).toBe(true);
+    expect(matchesQuery('has unclosed phrase here', '"unclosed phrase')).toBe(true);
+    expect(matchesQuery('api.example.com', 'API')).toBe(true);
     expect(matchesQuery('anything', '')).toBe(true);
+    expect(parseQuery('api -"not found" -staging "admin panel"')).toEqual({
+      include: ['api', 'admin panel'],
+      exclude: ['not found', 'staging'],
+    });
   });
 
-  test('compareValues sorts numbers and natural alphanumeric strings', () => {
-    expect(compareValues(2, 10)).toBeLessThan(0);
+  test('compareValues keeps empty values last in both ascending and descending directions', () => {
+    expect(compareValues(2, 10, 'asc')).toBeLessThan(0);
+    expect(compareValues(2, 10, 'desc')).toBeGreaterThan(0);
     expect(compareValues('host2.com', 'host10.com')).toBeLessThan(0);
-    expect(compareValues(null, 'a')).toBeGreaterThan(0);
+    expect(compareValues(null, 'a', 'asc')).toBeGreaterThan(0);
+    expect(compareValues(null, 'a', 'desc')).toBeGreaterThan(0);
+    expect(compareValues('N/A', 'alpha', 'desc')).toBeGreaterThan(0);
+    expect(compareValues('-', 'alpha', 'asc')).toBeGreaterThan(0);
+  });
+
+  test('formatBytes uses 1,024-based units and buildJson builds column-keyed rows', () => {
+    expect(formatBytes(0)).toBe('0 B');
+    expect(formatBytes(512)).toBe('512 B');
+    expect(formatBytes(2150)).toBe('2.1 KB');
+    expect(formatBytes(1048576)).toBe('1.0 MB');
+    expect(formatBytes(null)).toBe('-');
+
+    expect(
+      buildJson(
+        [
+          { key: 'host', label: 'Host' },
+          { key: 'len', label: 'Bytes', exportValue: (r) => r.bytes },
+        ],
+        [{ host: 'a.example.com', bytes: 2150 }]
+      )
+    ).toEqual([{ host: 'a.example.com', len: 2150 }]);
+  });
+
+  test('compareByType handles host, ip, bytes, and keeps empties last', () => {
+    expect(compareByType('host', 'b.example.com', 'a.other.com')).toBeLessThan(0);
+    expect(compareByType('ip', '10.0.0.9', '10.0.0.10')).toBeLessThan(0);
+    expect(compareByType('bytes', 2150, 1048576)).toBeLessThan(0);
+    expect(compareByType('bytes', null, 1048576, 'desc')).toBeGreaterThan(0);
   });
 
   test('buildCsv quotes values containing commas or quotes', () => {

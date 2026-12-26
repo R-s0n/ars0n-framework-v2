@@ -435,39 +435,400 @@ export function formatSize(bytes, { empty = '-' } = {}) {
 }
 
 /**
- * Natural sort comparator (numbers sort numerically, strings sort case-insensitively).
+ * Format byte sizes in binary units (1,024-based: B, KB, MB, GB at 1 decimal; BUILD-SPEC 3.1.17).
  */
-export function compareValues(a, b) {
-  if (a === b) return 0;
-  const aEmpty = a === null || a === undefined || a === '';
-  const bEmpty = b === null || b === undefined || b === '';
-  if (aEmpty && bEmpty) return 0;
-  if (aEmpty) return 1;
-  if (bEmpty) return -1;
-  if (typeof a === 'number' && typeof b === 'number') {
-    return a - b;
+export function formatBytes(bytes, { empty = '-' } = {}) {
+  if (bytes === null || bytes === undefined || bytes === '') return empty;
+  const n = typeof bytes === 'number'
+    ? bytes
+    : Number(String(bytes).trim().replace(/,/g, ''));
+  if (!Number.isFinite(n) || n < 0) return empty;
+  if (n < 1024) return `${Math.round(n)} B`;
+  const kb = n / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb.toFixed(1)} MB`;
+  const gb = mb / 1024;
+  return `${gb.toFixed(1)} GB`;
+}
+
+export function isEmptyValue(value) {
+  if (value === null || value === undefined) return true;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed === '' || EMPTY_MARKERS.has(trimmed);
   }
-  return naturalCollator.compare(String(a), String(b));
+  if (typeof value === 'number') {
+    return !Number.isFinite(value);
+  }
+  if (Array.isArray(value)) {
+    return value.length === 0;
+  }
+  return false;
 }
 
 /**
- * Match a searchable text blob against a space-delimited query supporting
- * positive terms and `-term` exclusions (e.g. "api -staging").
+ * Natural sort comparator (numbers sort numerically, strings sort case-insensitively).
+ * Empty values always sort last in both ascending and descending order (BUILD-SPEC 3.3 rule 5).
  */
-export function matchesQuery(haystack, query) {
-  const q = String(query || '').trim().toLowerCase();
-  if (!q) return true;
-  const text = String(haystack || '').toLowerCase();
-  const tokens = q.split(/\s+/).filter(Boolean);
-  for (const token of tokens) {
-    if (token.startsWith('-') && token.length > 1) {
-      const excluded = token.slice(1);
-      if (text.includes(excluded)) return false;
-    } else if (!text.includes(token)) {
-      return false;
+export function compareValues(a, b, dir = 'asc') {
+  const aEmpty = isEmptyValue(a);
+  const bEmpty = isEmptyValue(b);
+  if (aEmpty && bEmpty) return 0;
+  if (aEmpty) return 1;
+  if (bEmpty) return -1;
+  let cmp;
+  if (typeof a === 'number' && typeof b === 'number') {
+    cmp = a - b;
+  } else {
+    cmp = naturalCollator.compare(String(a), String(b));
+  }
+  return dir === 'desc' ? -cmp : cmp;
+}
+
+const SEVERITY_RANK = {
+  critical: 0,
+  high: 1,
+  medium: 2,
+  med: 2,
+  moderate: 2,
+  low: 3,
+  info: 4,
+  informational: 4,
+  unknown: 4,
+};
+
+const VERDICT_RANK = {
+  new: 0,
+  interesting: 1,
+  dismissed: 2,
+  unverified: 0,
+  valid: 1,
+  ruled_out: 2,
+  'ruled out': 2,
+  skipped: 3,
+  untested: 0,
+  validated: 1,
+  rejected: 2,
+  not_enough_info: 3,
+  'not enough info': 3,
+};
+
+const STATE_ORDER = {
+  not_run: 0,
+  queued: 1,
+  running: 2,
+  paused: 3,
+  cancelling: 4,
+  completed: 5,
+  partial: 6,
+  cancelled: 7,
+  failed: 8,
+  interrupted: 9,
+};
+
+function reverseHostLabels(host) {
+  const cleaned = String(host || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\.$/, '');
+  if (!cleaned) return [];
+  return cleaned.split('.').reverse();
+}
+
+function compareHostStrings(a, b) {
+  const la = reverseHostLabels(a);
+  const lb = reverseHostLabels(b);
+  const len = Math.min(la.length, lb.length);
+  for (let i = 0; i < len; i += 1) {
+    const cmp = naturalCollator.compare(la[i], lb[i]);
+    if (cmp !== 0) return cmp;
+  }
+  return la.length - lb.length;
+}
+
+function parseUrlParts(raw) {
+  const str = String(raw || '').trim();
+  try {
+    const u = new URL(str.includes('://') ? str : `https://${str}`);
+    return {
+      host: u.hostname,
+      path: `${u.pathname || '/'}${u.search || ''}${u.hash || ''}`,
+    };
+  } catch {
+    const noScheme = str.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+    const slashIdx = noScheme.indexOf('/');
+    if (slashIdx < 0) return { host: noScheme.split(':')[0], path: '' };
+    return {
+      host: noScheme.slice(0, slashIdx).split(':')[0],
+      path: noScheme.slice(slashIdx),
+    };
+  }
+}
+
+function parseIpv4(raw) {
+  const s = String(raw || '').trim();
+  const parts = s.split('.');
+  if (parts.length !== 4) return null;
+  const nums = [];
+  for (const p of parts) {
+    if (!/^\d{1,3}$/.test(p)) return null;
+    const n = Number(p);
+    if (n < 0 || n > 255) return null;
+    nums.push(n);
+  }
+  return nums;
+}
+
+function expandIpv6(raw) {
+  const s = String(raw || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!s.includes(':')) return null;
+  const halves = s.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const missing = 8 - (left.length + right.length);
+  if (halves.length === 2 ? missing < 0 : missing !== 0) return null;
+  const groups = [
+    ...left,
+    ...Array(Math.max(0, missing)).fill('0'),
+    ...right,
+  ];
+  if (groups.length !== 8) return null;
+  if (!groups.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return null;
+  return groups.map((g) => g.padStart(4, '0')).join(':');
+}
+
+function compareIpStrings(a, b) {
+  const a4 = parseIpv4(a);
+  const b4 = parseIpv4(b);
+  if (a4 && b4) {
+    for (let i = 0; i < 4; i += 1) {
+      if (a4[i] !== b4[i]) return a4[i] - b4[i];
+    }
+    return 0;
+  }
+  if (a4 && !b4) return -1;
+  if (!a4 && b4) return 1;
+  const a6 = expandIpv6(a);
+  const b6 = expandIpv6(b);
+  if (a6 && b6) return a6.localeCompare(b6);
+  if (a6 && !b6) return -1;
+  if (!a6 && b6) return 1;
+  return naturalCollator.compare(String(a), String(b));
+}
+
+function parseBytesValue(raw) {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
+  const s = String(raw || '').trim();
+  const num = Number(s.replace(/,/g, ''));
+  if (Number.isFinite(num)) return num;
+  const m = s.match(/^([0-9.]+)\s*(b|kb|mb|gb|tb)$/i);
+  if (!m) return null;
+  const val = parseFloat(m[1]);
+  const unit = m[2].toLowerCase();
+  const mult = { b: 1, kb: 1024, mb: 1024 ** 2, gb: 1024 ** 3, tb: 1024 ** 4 }[unit] || 1;
+  return val * mult;
+}
+
+function parseNumberValue(raw) {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
+  const n = Number(String(raw || '').trim().replace(/,/g, ''));
+  return Number.isFinite(n) ? n : null;
+}
+
+function parseBoolValue(raw) {
+  if (typeof raw === 'boolean') return raw;
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'true' || s === 'yes' || s === '1') return true;
+  if (s === 'false' || s === 'no' || s === '0') return false;
+  return null;
+}
+
+function normalizeList(raw) {
+  if (Array.isArray(raw)) return raw.map((x) => String(x || '').trim()).filter(Boolean);
+  if (typeof raw === 'string') return raw.split(',').map((x) => x.trim()).filter(Boolean);
+  return [];
+}
+
+/**
+ * Type-aware comparator for the 19 closed column types (BUILD-SPEC 3.1.17, 3.3).
+ * Empty values ALWAYS sort last in both ascending and descending directions.
+ */
+export function compareByType(type, a, b, dir = 'asc') {
+  const aEmpty = isEmptyValue(a);
+  const bEmpty = isEmptyValue(b);
+  if (aEmpty && bEmpty) return 0;
+  if (aEmpty) return 1;
+  if (bEmpty) return -1;
+
+  let cmp = 0;
+  switch (type) {
+    case 'host':
+      cmp = compareHostStrings(a, b);
+      break;
+    case 'url': {
+      const ua = parseUrlParts(a);
+      const ub = parseUrlParts(b);
+      cmp = compareHostStrings(ua.host, ub.host) || naturalCollator.compare(ua.path, ub.path);
+      break;
+    }
+    case 'ip':
+      cmp = compareIpStrings(a, b);
+      break;
+    case 'cidr': {
+      const [aAddr, aPref] = String(a).trim().split('/');
+      const [bAddr, bPref] = String(b).trim().split('/');
+      cmp = compareIpStrings(aAddr, bAddr) || ((Number(aPref) || 0) - (Number(bPref) || 0));
+      break;
+    }
+    case 'port':
+    case 'status-code':
+    case 'count':
+    case 'score': {
+      const na = parseNumberValue(a);
+      const nb = parseNumberValue(b);
+      if (na === null && nb === null) return 0;
+      if (na === null) return 1;
+      if (nb === null) return -1;
+      cmp = na - nb;
+      break;
+    }
+    case 'bytes': {
+      const ba = parseBytesValue(a);
+      const bb = parseBytesValue(b);
+      if (ba === null && bb === null) return 0;
+      if (ba === null) return 1;
+      if (bb === null) return -1;
+      cmp = ba - bb;
+      break;
+    }
+    case 'duration': {
+      const da = parseDurationMs(a);
+      const db = parseDurationMs(b);
+      if (da === null && db === null) return 0;
+      if (da === null) return 1;
+      if (db === null) return -1;
+      cmp = da - db;
+      break;
+    }
+    case 'timestamp': {
+      const ta = parseServerTime(a);
+      const tb = parseServerTime(b);
+      if (ta === null && tb === null) return 0;
+      if (ta === null) return 1;
+      if (tb === null) return -1;
+      cmp = ta - tb;
+      break;
+    }
+    case 'severity': {
+      const ra = SEVERITY_RANK[String(a).trim().toLowerCase()] ?? 99;
+      const rb = SEVERITY_RANK[String(b).trim().toLowerCase()] ?? 99;
+      cmp = ra - rb;
+      break;
+    }
+    case 'verdict': {
+      const ra = VERDICT_RANK[String(a).trim().toLowerCase()] ?? 99;
+      const rb = VERDICT_RANK[String(b).trim().toLowerCase()] ?? 99;
+      cmp = ra !== rb ? ra - rb : naturalCollator.compare(String(a), String(b));
+      break;
+    }
+    case 'state': {
+      const sa = STATE_ORDER[normalizeScanStatus(a).key] ?? 99;
+      const sb = STATE_ORDER[normalizeScanStatus(b).key] ?? 99;
+      cmp = sa - sb;
+      break;
+    }
+    case 'tags': {
+      const ta = normalizeList(a)[0] || '';
+      const tb = normalizeList(b)[0] || '';
+      cmp = naturalCollator.compare(ta, tb);
+      break;
+    }
+    case 'found-by': {
+      const la = normalizeList(a);
+      const lb = normalizeList(b);
+      cmp = lb.length - la.length || naturalCollator.compare(la.join(', '), lb.join(', '));
+      break;
+    }
+    case 'boolean': {
+      const ba = parseBoolValue(a);
+      const bb = parseBoolValue(b);
+      if (ba === null && bb === null) return 0;
+      if (ba === null) return 1;
+      if (bb === null) return -1;
+      cmp = (ba ? 0 : 1) - (bb ? 0 : 1);
+      break;
+    }
+    case 'json':
+      return 0;
+    case 'text':
+    default:
+      cmp = naturalCollator.compare(String(a), String(b));
+      break;
+  }
+
+  return dir === 'desc' ? -cmp : cmp;
+}
+
+/**
+ * Parse a shared search query into include and exclude tokens (BUILD-SPEC 3.2).
+ * Supports space-separated terms, -term exclusions, "quoted phrases", and -"excluded phrases".
+ */
+export function parseQuery(query) {
+  const input = String(query || '').toLowerCase();
+  const include = [];
+  const exclude = [];
+  let i = 0;
+  const len = input.length;
+
+  while (i < len) {
+    while (i < len && /\s/.test(input[i])) i += 1;
+    if (i >= len) break;
+
+    const isExclude = input[i] === '-';
+    if (isExclude) {
+      i += 1;
+      if (i >= len || /\s/.test(input[i])) {
+        continue; // lone '-' is ignored
+      }
+    }
+
+    if (input[i] === '"') {
+      i += 1;
+      const start = i;
+      while (i < len && input[i] !== '"') i += 1;
+      const phrase = input.slice(start, i).trim();
+      if (i < len && input[i] === '"') i += 1;
+      if (phrase) {
+        if (isExclude) exclude.push(phrase);
+        else include.push(phrase);
+      }
+    } else {
+      const start = i;
+      while (i < len && !/\s/.test(input[i])) i += 1;
+      const term = input.slice(start, i).trim();
+      if (term) {
+        if (isExclude) exclude.push(term);
+        else include.push(term);
+      }
     }
   }
-  return true;
+
+  return { include, exclude };
+}
+
+/**
+ * Match a searchable text blob against the shared search syntax (BUILD-SPEC 3.2).
+ */
+export function matchesQuery(haystack, query) {
+  const { include, exclude } = parseQuery(query);
+  if (include.length === 0 && exclude.length === 0) return true;
+  const text = String(haystack || '').toLowerCase();
+  return (
+    include.every((t) => text.includes(t)) &&
+    !exclude.some((t) => text.includes(t))
+  );
 }
 
 /**
@@ -510,6 +871,38 @@ export function downloadCsv(columns, rows, filename = 'results.csv') {
   const link = document.createElement('a');
   link.href = url;
   link.download = filename.endsWith('.csv') ? filename : `${filename}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * Build JSON export rows keyed by column key (BUILD-SPEC 3.1.11).
+ */
+export function buildJson(columns, rows) {
+  return rows.map((row) => {
+    const obj = {};
+    for (const col of columns) {
+      const val = col.exportValue
+        ? col.exportValue(row)
+        : (col.accessor ? col.accessor(row) : row[col.key]);
+      obj[col.key] = val === undefined ? null : val;
+    }
+    return obj;
+  });
+}
+
+/**
+ * Trigger a browser download of JSON data (2-space indented).
+ */
+export function downloadJson(columns, rows, filename = 'results.json') {
+  const json = JSON.stringify(buildJson(columns, rows), null, 2);
+  const blob = new Blob([json], { type: 'application/json;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename.endsWith('.json') ? filename : `${filename}.json`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

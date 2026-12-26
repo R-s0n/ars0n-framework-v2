@@ -10,11 +10,10 @@ import { TARGET_TYPES } from '../../data/targetTypes';
 import { TOOL_NAMES } from '../../data/toolNames';
 import { AUTO_SCAN_STEP_SECTION } from '../../utils/autoScanConstants';
 import {
-  formatAbsoluteTime,
   formatCount,
   formatElapsedClock,
   formatExactTime,
-  formatRelativeTime,
+  formatTimestamp,
 } from '../../utils/formatters';
 import { useWorkspace } from '../WorkspaceContext';
 import {
@@ -27,7 +26,6 @@ import {
 } from '../sections';
 
 const noopSubscribe = () => () => {};
-const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
 function useStoreVersion(store) {
   return useSyncExternalStore(
@@ -50,10 +48,7 @@ function buildOverviewLead(workflow, activeTarget, sectionCount) {
 
 function formatTableTime(tsMs, nowMs) {
   if (!tsMs) return '-';
-  if (Math.abs(nowMs - tsMs) < ONE_DAY_MS) {
-    return formatRelativeTime(tsMs, nowMs);
-  }
-  return formatAbsoluteTime(tsMs);
+  return formatTimestamp(tsMs, nowMs, { empty: '-' });
 }
 
 function isAutoScanLiveStatus(st) {
@@ -423,6 +418,7 @@ export default function OverviewPane({
     {
       key: 'section',
       label: 'Section',
+      sortable: false,
       render: (sec) => {
         const idx = displayIndex(sec, workflow);
         const grp = sec.group ? groupById.get(sec.group) : null;
@@ -438,6 +434,7 @@ export default function OverviewPane({
     {
       key: 'tools',
       label: 'Tools',
+      sortable: false,
       render: (sec) => {
         const st = rowStates.get(sec.id);
         if (!st?.hasJobs) return <span className="af-overview-muted">-</span>;
@@ -451,6 +448,7 @@ export default function OverviewPane({
     {
       key: 'state',
       label: 'State',
+      sortable: false,
       render: (sec) => {
         const st = rowStates.get(sec.id);
         if (!st?.stateKey) return <span className="af-overview-muted">-</span>;
@@ -464,7 +462,8 @@ export default function OverviewPane({
     {
       key: 'result',
       label: 'Result',
-      align: 'right',
+      align: 'end',
+      sortable: false,
       render: (sec) => {
         const st = rowStates.get(sec.id);
         const hl = headlineOf(sec, ws);
@@ -481,7 +480,8 @@ export default function OverviewPane({
     {
       key: 'lastRun',
       label: 'Last run',
-      align: 'right',
+      align: 'end',
+      sortable: false,
       render: (sec) => {
         const st = rowStates.get(sec.id);
         if (st?.stateKey === 'running') {
