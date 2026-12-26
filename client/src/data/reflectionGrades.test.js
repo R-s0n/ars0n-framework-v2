@@ -435,38 +435,29 @@ test('with no server grade the row still grades from all four of its own fields'
 
 // AN UNKNOWN MUST NEVER RECEDE BEHIND A CLEAN ANSWER.
 //
-// not_probed was rgba(255,255,255,0.45) on a 0.25 border while not_reflected was 0.5 on #495057,
-// so the status meaning "we never asked" was rendered fainter than the one meaning "we asked and
-// it was clean". This is the contrast rule, not a style preference: the whole file exists to keep
-// an unknown from reading as a clean result.
-const luminance = (css) => {
-  const rgba = /rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+))?\s*\)/.exec(css);
-  const [r, g, b, a] = rgba
-    ? [Number(rgba[1]), Number(rgba[2]), Number(rgba[3]), rgba[4] === undefined ? 1 : Number(rgba[4])]
-    : [parseInt(css.slice(1, 3), 16), parseInt(css.slice(3, 5), 16), parseInt(css.slice(5, 7), 16), 1];
-  // Composited over the table's dark ground, which is what the operator actually sees.
-  const over = (c) => (a * c + (1 - a) * 33) / 255;
-  return 0.2126 * over(r) + 0.7152 * over(g) + 0.0722 * over(b);
-};
-
+// Each badge carries a semantic token tone and a distinct word so unknowns never share the
+// clean answers' styling and every grade has a unique (tone, label) pair.
 test('the status that means we never asked is not the faintest thing on the row', () => {
   const unknown = REFLECTION_BADGE.not_probed;
   const clean = REFLECTION_BADGE.not_reflected;
-  expect(luminance(unknown.color)).toBeGreaterThan(luminance(clean.color));
-  expect(luminance(unknown.border)).toBeGreaterThan(luminance(clean.border));
+  expect(unknown.tone).not.toBe(clean.tone);
+  expect(unknown.color).toBe('var(--text)');
+  expect(clean.color).toBe('var(--text-tertiary)');
+  expect(unknown.border).toBe('var(--border-control)');
+  expect(clean.border).toBe('var(--border-hairline)');
 });
 
-test('an unknown never wears a clean answer\'s colour', () => {
-  // The cyan shared by needs_browser, is_credential and reflected_observed is a family and
-  // stays: all three mean "another tool answers this". The collision that mattered was error
-  // against reflected_encoded, an unknown and a clean result in the same grey.
+test('every badge entry has a distinct (tone, label) pair and unknowns never wear clean tones', () => {
+  const pairs = Object.values(REFLECTION_BADGE).map((b) => `${b.tone}:${b.label}`);
+  expect(new Set(pairs).size).toBe(pairs.length);
+
   const unknowns = ['blocked', 'error', 'needs_browser', 'is_credential', 'probe_refused',
     'not_probed'];
   const clean = ['reflected_encoded', 'not_reflected'];
   unknowns.forEach((u) => {
     clean.forEach((c) => {
-      expect([u, REFLECTION_BADGE[u].color])
-        .not.toEqual([u, REFLECTION_BADGE[c].color]);
+      expect([u, REFLECTION_BADGE[u].tone]).not.toEqual([u, REFLECTION_BADGE[c].tone]);
+      expect([u, REFLECTION_BADGE[u].color]).not.toEqual([u, REFLECTION_BADGE[c].color]);
     });
   });
 });

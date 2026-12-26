@@ -1,6 +1,16 @@
-import { Modal, Container, Row, Col, Table, Badge, Card, Button, OverlayTrigger, Tooltip, Spinner, Collapse } from 'react-bootstrap';
-import { useState, useEffect, useMemo, memo } from 'react';
-import { showToast } from './ui';
+import React, { useState, useEffect, useMemo, memo, useCallback } from 'react';
+import {
+  AppModal,
+  Button,
+  DataTable,
+  HttpStatusCode,
+  InlineConfirm,
+  MetricGrid,
+  SeverityBadge,
+  showToast,
+  standardRowActions,
+} from './ui';
+import { formatBytes, formatCount } from '../utils/formatters';
 
 const INTERESTING_PATH_PATTERNS = [
   { pattern: /\/admin/i, label: 'admin panel' },
@@ -596,567 +606,50 @@ export const getPriorityLevel = (score) => {
   return PRIORITY_LEVELS.find(level => score >= level.threshold) || PRIORITY_LEVELS[PRIORITY_LEVELS.length - 1];
 };
 
-const SummaryBanner = memo(({ sortedTargets }) => {
-  const priorityCounts = useMemo(() => {
-    const counts = { Critical: 0, High: 0, Medium: 0, Low: 0 };
-    for (const t of sortedTargets) {
-      const { label } = getPriorityLevel(t._score);
-      counts[label] = (counts[label] || 0) + 1;
-    }
-    return counts;
-  }, [sortedTargets]);
-
-  return (
-    <Card className="bg-dark border-danger mb-4">
-      <Card.Body className="p-3">
-        <h6 className="text-danger mb-2">Priority Distribution</h6>
-        <div className="d-flex gap-2 flex-wrap">
-          <Badge bg="danger" className="p-2 fs-6">Critical: {priorityCounts.Critical}</Badge>
-          <Badge bg="danger" className="p-2 fs-6" style={{ opacity: 0.75 }}>High: {priorityCounts.High}</Badge>
-          <Badge bg="warning" text="dark" className="p-2 fs-6">Medium: {priorityCounts.Medium}</Badge>
-          <Badge bg="secondary" className="p-2 fs-6">Low: {priorityCounts.Low}</Badge>
-        </div>
-      </Card.Body>
-    </Card>
-  );
-});
-
-const TargetSection = memo(({ targetURL, roiScore, breakdown, onDelete, onAddAsScope, isDeleting, isAdding, isAlreadyScope }) => {
-  const [showLightbox, setShowLightbox] = useState(false);
-  const [showBreakdown, setShowBreakdown] = useState(false);
-
-  useEffect(() => {
-    const handleEsc = (e) => {
-      if (e.key === 'Escape' && showLightbox) setShowLightbox(false);
-    };
-    window.addEventListener('keydown', handleEsc);
-    return () => window.removeEventListener('keydown', handleEsc);
-  }, [showLightbox]);
-
-  const processedData = useMemo(() => {
-    let httpResponse = '';
-    try {
-      if (targetURL.http_response) {
-        if (typeof targetURL.http_response === 'string') {
-          httpResponse = targetURL.http_response;
-        } else if (targetURL.http_response.String) {
-          httpResponse = targetURL.http_response.String;
-        }
-      }
-    } catch {}
-    // The whole body, not the first 25 lines. This is what the target sent back, and the
-    // thing worth finding in it (a stack trace, an internal hostname, a key in a bootstrap
-    // blob) is almost never in the head. The <pre> below scrolls; nothing here decides
-    // what is worth seeing.
-
-    let httpHeaders = {};
-    try {
-      if (targetURL.http_response_headers) {
-        if (typeof targetURL.http_response_headers === 'string') {
-          httpHeaders = JSON.parse(targetURL.http_response_headers);
-        } else {
-          httpHeaders = targetURL.http_response_headers;
-        }
-      }
-    } catch {}
-
-    const title = targetURL.title || '';
-    const webServer = targetURL.web_server || '';
-    const technologies = Array.isArray(targetURL.technologies) ? targetURL.technologies : [];
-    const katanaCount = parseKatanaURLs(targetURL.katana_results).length;
-    const ffufCount = parseFfufEndpoints(targetURL.ffuf_results).length;
-
-    return { httpResponse, httpHeaders, title, webServer, technologies, katanaCount, ffufCount };
-  }, [targetURL]);
-
-  const { httpResponse, httpHeaders, title, webServer, technologies, katanaCount, ffufCount } = processedData;
-
-  const priority = getPriorityLevel(roiScore);
-  const screenshotSrc = getScreenshotSrc(targetURL);
-
-  const scanCoverage = [
-    { label: 'Screenshot', available: !!screenshotSrc, icon: 'bi-camera' },
-    { label: 'Tech Scan', available: !!(httpHeaders && Object.keys(httpHeaders).length > 0), icon: 'bi-cpu' },
-    { label: 'SSL Scan', available: !!(targetURL.has_deprecated_tls !== undefined), icon: 'bi-shield-check' },
-    { label: 'Katana', available: katanaCount > 0, icon: 'bi-diagram-3' },
-    { label: 'FFUF', available: ffufCount > 0, icon: 'bi-braces' },
-  ];
-
-  return (
-    <div className="mb-3 pb-3 border-bottom border-danger">
-      <Row className="mb-3">
-        <Col md={8}>
-          <Card className="bg-dark border-danger">
-            <Card.Body className="p-3">
-              <div className="d-flex justify-content-between align-items-start mb-4">
-                <div className="d-flex align-items-start flex-grow-1">
-                  <div className="me-3 text-center" style={{ minWidth: '80px' }}>
-                    <div className={`display-4 fw-bold text-${priority.variant}`}>{roiScore}</div>
-                    <Badge bg={priority.variant} className="mt-1 px-2">{priority.label}</Badge>
-                  </div>
-                  <div className="h3 mb-0 text-white pt-2">
-                    <a href={targetURL.url} target="_blank" rel="noopener noreferrer" className={`text-${priority.variant}`}>{targetURL.url}</a>
-                  </div>
-                </div>
-                <div className="d-flex align-items-center gap-2 ms-3 flex-shrink-0">
-                  {isAlreadyScope ? (
-                    <OverlayTrigger placement="top" overlay={<Tooltip>Already added as URL Scope Target</Tooltip>}>
-                      <Button variant="outline-secondary" size="sm" disabled style={{ padding: '0.25rem 0.5rem' }}>
-                        <i className="bi bi-check-circle"></i>
-                      </Button>
-                    </OverlayTrigger>
-                  ) : (
-                    <OverlayTrigger placement="top" overlay={<Tooltip>Add as URL Scope Target</Tooltip>}>
-                      <Button
-                        variant="outline-success"
-                        size="sm"
-                        onClick={() => onAddAsScope(targetURL)}
-                        disabled={isAdding}
-                        style={{ padding: '0.25rem 0.5rem' }}
-                      >
-                        {isAdding ? <i className="bi bi-hourglass-split"></i> : <i className="bi bi-plus-circle"></i>}
-                      </Button>
-                    </OverlayTrigger>
-                  )}
-                  <OverlayTrigger placement="top" overlay={<Tooltip>Delete from results</Tooltip>}>
-                    <Button
-                      variant="outline-danger"
-                      size="sm"
-                      onClick={() => onDelete(targetURL.id)}
-                      disabled={isDeleting}
-                      style={{ padding: '0.25rem 0.5rem' }}
-                    >
-                      {isDeleting ? <i className="bi bi-hourglass-split"></i> : <i className="bi bi-trash"></i>}
-                    </Button>
-                  </OverlayTrigger>
-                </div>
-              </div>
-
-              <Table className="table-dark mb-2">
-                <tbody>
-                  <tr>
-                    <td className="fw-bold" style={{ width: '160px' }}>Response Code:</td>
-                    <td>
-                      <Badge bg={
-                        targetURL.status_code >= 200 && targetURL.status_code < 300 ? 'success' :
-                        targetURL.status_code >= 300 && targetURL.status_code < 400 ? 'info' :
-                        targetURL.status_code >= 400 && targetURL.status_code < 500 ? 'warning' :
-                        targetURL.status_code >= 500 ? 'danger' : 'secondary'
-                      }>
-                        {targetURL.status_code || 'N/A'}
-                      </Badge>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="fw-bold">Page Title:</td>
-                    <td>{title || 'N/A'}</td>
-                  </tr>
-                  <tr>
-                    <td className="fw-bold">Server Type:</td>
-                    <td>{webServer || 'N/A'}</td>
-                  </tr>
-                  <tr>
-                    <td className="fw-bold">Response Size:</td>
-                    <td>{targetURL.content_length ? `${targetURL.content_length.toLocaleString()} bytes` : '0 bytes'}</td>
-                  </tr>
-                  <tr>
-                    <td className="fw-bold">Tech Stack:</td>
-                    <td>
-                      {technologies.length > 0 ? (
-                        technologies.map((tech, index) => (
-                          <Badge key={index} bg="danger" className="me-1 mb-1">
-                            {typeof tech === 'string' ? tech : ''}
-                          </Badge>
-                        ))
-                      ) : 'N/A'}
-                    </td>
-                  </tr>
-                </tbody>
-              </Table>
-
-              <div className="mt-3">
-                <Button
-                  variant="outline-secondary"
-                  size="sm"
-                  onClick={() => setShowBreakdown(v => !v)}
-                  className="d-flex align-items-center gap-1"
-                >
-                  <i className={`bi bi-${showBreakdown ? 'chevron-up' : 'chevron-down'}`}></i>
-                  {showBreakdown ? 'Hide' : 'Show'} Score Breakdown
-                  {breakdown.length > 0 && (
-                    <Badge bg="secondary" className="ms-1">{breakdown.length} signal{breakdown.length !== 1 ? 's' : ''}</Badge>
-                  )}
-                </Button>
-                <Collapse in={showBreakdown}>
-                  <div className="mt-2">
-                    <Table className="table-dark table-sm mb-0" style={{ fontSize: '0.85rem' }}>
-                      <thead>
-                        <tr>
-                          <th style={{ width: '65px' }}>Points</th>
-                          <th>Signal Detected</th>
-                          <th style={{ width: '90px' }}>Category</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {breakdown.map((item, i) => (
-                          <tr key={i}>
-                            <td className={`${item.points >= 0 ? 'text-success' : 'text-danger'} fw-bold`}>{item.points >= 0 ? '+' : ''}{item.points}</td>
-                            <td className="text-white">
-                              <i className={`bi ${CATEGORY_ICONS[item.category] || 'bi-circle'} me-1 text-${CATEGORY_VARIANTS[item.category] || 'secondary'}`}></i>
-                              {item.label}
-                            </td>
-                            <td>
-                              <Badge bg={CATEGORY_VARIANTS[item.category] || 'secondary'} style={{ fontSize: '0.75rem' }}>
-                                {item.category}
-                              </Badge>
-                            </td>
-                          </tr>
-                        ))}
-                        {breakdown.length === 0 && (
-                          <tr>
-                            <td colSpan={3} className="text-white-50 text-center py-2">
-                              <i className="bi bi-info-circle me-1"></i>
-                              No signals detected - run more scan steps for a meaningful score
-                            </td>
-                          </tr>
-                        )}
-                        {breakdown.length > 0 && (
-                          <tr className="border-top border-secondary">
-                            <td className="fw-bold text-white">={roiScore}</td>
-                            <td className="fw-bold text-white">Total Score</td>
-                            <td><Badge bg={priority.variant}>{priority.label}</Badge></td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </Table>
-                  </div>
-                </Collapse>
-              </div>
-            </Card.Body>
-          </Card>
-        </Col>
-
-        <Col md={4} className="d-flex flex-column gap-2">
-          {screenshotSrc ? (
-            <Card className="bg-dark border-danger flex-grow-1">
-              <Card.Body className="p-2 d-flex align-items-center justify-content-center">
-                <OverlayTrigger placement="top" overlay={<Tooltip>Click to view full size</Tooltip>}>
-                  <img
-                    src={screenshotSrc}
-                    loading="lazy"
-                    alt="Target Screenshot"
-                    className="img-fluid"
-                    onClick={() => setShowLightbox(true)}
-                    style={{
-                      maxHeight: '180px',
-                      maxWidth: '100%',
-                      objectFit: 'contain',
-                      margin: 'auto',
-                      display: 'block',
-                      cursor: 'pointer',
-                      transition: 'transform 0.2s',
-                    }}
-                    onMouseOver={(e) => e.currentTarget.style.transform = 'scale(1.05)'}
-                    onMouseOut={(e) => e.currentTarget.style.transform = 'scale(1)'}
-                  />
-                </OverlayTrigger>
-              </Card.Body>
-            </Card>
-          ) : (
-            <Card className="bg-dark border-secondary flex-grow-1">
-              <Card.Body className="p-2 d-flex align-items-center justify-content-center">
-                <div className="text-center text-white-50">
-                  <i className="bi bi-camera-slash fs-2 d-block mb-1"></i>
-                  <small>No screenshot available</small>
-                </div>
-              </Card.Body>
-            </Card>
-          )}
-
-          <Card className="bg-dark border-secondary">
-            <Card.Body className="p-2">
-              <div className="text-white-50 small mb-2 fw-bold">Data Coverage</div>
-              <div className="d-flex flex-wrap gap-1">
-                {scanCoverage.map(({ label, available, icon }) => (
-                  <OverlayTrigger
-                    key={label}
-                    placement="top"
-                    overlay={<Tooltip>{available ? `${label}: data collected` : `${label}: not run or no results`}</Tooltip>}
-                  >
-                    <Badge bg={available ? 'success' : 'secondary'} className="d-flex align-items-center gap-1 p-1 px-2" style={{ fontSize: '0.75rem' }}>
-                      <i className={`bi ${icon}`}></i>
-                      {label}
-                    </Badge>
-                  </OverlayTrigger>
-                ))}
-              </div>
-            </Card.Body>
-          </Card>
-        </Col>
-      </Row>
-
-      <Row className="mb-3">
-        <Col>
-          <Card className="bg-dark border-danger">
-            <Card.Body className="p-3">
-              <h5 className="text-danger mb-2">SSL/TLS Security Issues</h5>
-              <div className="d-flex flex-wrap gap-2">
-                {Object.entries({
-                  'Deprecated TLS': targetURL.has_deprecated_tls,
-                  'Expired SSL': targetURL.has_expired_ssl,
-                  'Mismatched SSL': targetURL.has_mismatched_ssl,
-                  'Revoked SSL': targetURL.has_revoked_ssl,
-                  'Self-Signed SSL': targetURL.has_self_signed_ssl,
-                  'Untrusted Root': targetURL.has_untrusted_root_ssl,
-                  'Wildcard TLS': targetURL.has_wildcard_tls,
-                }).map(([name, value]) => (
-                  <Badge key={name} bg={value ? 'danger' : 'secondary'} className="p-2">
-                    {value ? '❌' : '✓'} {name}
-                  </Badge>
-                ))}
-              </div>
-            </Card.Body>
-          </Card>
-        </Col>
-      </Row>
-
-      <Row className="mb-3">
-        <Col md={6}>
-          <Card className="bg-dark border-danger h-100">
-            <Card.Body className="p-3">
-              <h5 className="text-danger mb-2">DNS Analysis</h5>
-              <div style={{ maxHeight: '200px', overflowY: 'auto' }}>
-                <Table className="table-dark">
-                  <tbody>
-                    {[
-                      ['A', targetURL.dns_a_records],
-                      ['AAAA', targetURL.dns_aaaa_records],
-                      ['CNAME', targetURL.dns_cname_records],
-                      ['MX', targetURL.dns_mx_records],
-                      ['TXT', targetURL.dns_txt_records],
-                      ['NS', targetURL.dns_ns_records],
-                      ['PTR', targetURL.dns_ptr_records],
-                      ['SRV', targetURL.dns_srv_records],
-                    ].map(([type, records]) => records && Array.isArray(records) && records.length > 0 && (
-                      <tr key={type}>
-                        <td className="fw-bold" style={{ width: '60px' }}>{type}:</td>
-                        <td>
-                          {records.map((r, i) => {
-                            const isSuspicious = type === 'CNAME' && SUBDOMAIN_TAKEOVER_SERVICES.some(svc => r.toLowerCase().includes(svc));
-                            return (
-                              <span key={i}>
-                                {isSuspicious ? (
-                                  <Badge bg="danger" className="me-1">
-                                    <i className="bi bi-exclamation-triangle me-1"></i>{r}
-                                  </Badge>
-                                ) : (
-                                  <span className="me-1">{r}</span>
-                                )}
-                              </span>
-                            );
-                          })}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </Table>
-              </div>
-            </Card.Body>
-          </Card>
-        </Col>
-        <Col md={6}>
-          <Card className="bg-dark border-danger h-100">
-            <Card.Body className="p-3">
-              <h5 className="text-danger mb-2">Attack Surface</h5>
-              <Table className="table-dark mb-3">
-                <tbody>
-                  <tr>
-                    <td>Crawl Results (Katana):</td>
-                    <td>
-                      <Badge bg={katanaCount > 0 ? 'primary' : 'secondary'}>{katanaCount} URLs</Badge>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td>Fuzz Results (FFUF):</td>
-                    <td>
-                      <Badge bg={ffufCount > 0 ? 'primary' : 'secondary'}>{ffufCount} endpoints</Badge>
-                    </td>
-                  </tr>
-                </tbody>
-              </Table>
-              <h5 className="text-danger mb-2">Response Headers</h5>
-              <div style={{ maxHeight: '150px', overflowY: 'auto' }}>
-                <Table className="table-dark table-sm">
-                  <tbody>
-                    {Object.entries(httpHeaders || {}).map(([key, value]) => {
-                      const isSecurityHeader = ['content-security-policy', 'x-frame-options', 'access-control-allow-origin', 'set-cookie'].includes(key.toLowerCase());
-                      return (
-                        <tr key={key}>
-                          <td className="fw-bold" style={{ width: '200px' }}>
-                            {isSecurityHeader ? (
-                              <span className="text-success"><i className="bi bi-shield-check me-1"></i>{key}</span>
-                            ) : key}:
-                          </td>
-                          <td style={{ wordBreak: 'break-all' }}>
-                            {typeof value === 'string' ? value : JSON.stringify(value)}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </Table>
-              </div>
-            </Card.Body>
-          </Card>
-        </Col>
-      </Row>
-
-      <Row>
-        <Col>
-          <Card className="bg-dark border-danger">
-            <Card.Body className="p-3">
-              <h5 className="text-danger mb-2">Response</h5>
-              <pre className="bg-dark text-white p-2 border border-danger rounded" style={{ maxHeight: '320px', overflowY: 'auto', fontSize: '0.85rem', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-                {httpResponse || <span className="text-white-50">No response data - run Technology Detection step to capture response</span>}
-              </pre>
-            </Card.Body>
-          </Card>
-        </Col>
-      </Row>
-
-      {showLightbox && screenshotSrc && (
-        <div
-          style={{
-            position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-            backgroundColor: 'rgba(0,0,0,0.95)', zIndex: 9999,
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            cursor: 'pointer', animation: 'fadeIn 0.2s ease-in',
-          }}
-          onClick={() => setShowLightbox(false)}
-        >
-          <div
-            style={{ position: 'relative', maxWidth: '95vw', maxHeight: '95vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              onClick={() => setShowLightbox(false)}
-              style={{
-                position: 'absolute', top: '-40px', right: '-40px',
-                backgroundColor: 'transparent', border: 'none', color: 'white',
-                fontSize: '32px', cursor: 'pointer', width: '40px', height: '40px',
-                display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'color 0.2s',
-              }}
-              onMouseOver={(e) => e.currentTarget.style.color = '#dc3545'}
-              onMouseOut={(e) => e.currentTarget.style.color = 'white'}
-            >
-              ×
-            </button>
-            <img
-              src={screenshotSrc}
-              alt="Target Screenshot - Full Size"
-              style={{
-                maxWidth: '100%', maxHeight: '95vh', objectFit: 'contain',
-                borderRadius: '8px', boxShadow: '0 0 30px rgba(220,53,69,0.5)',
-                animation: 'zoomIn 0.2s ease-out',
-              }}
-            />
-          </div>
-          <div style={{ position: 'absolute', bottom: '20px', left: '50%', transform: 'translateX(-50%)', color: 'rgba(255,255,255,0.7)', fontSize: '14px', textAlign: 'center' }}>
-            Click anywhere or press ESC to close
-          </div>
-        </div>
-      )}
-    </div>
-  );
-});
+const PRIORITY_SEVERITY = {
+  Critical: 'critical',
+  High: 'high',
+  Medium: 'medium',
+  Low: 'low',
+};
 
 const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchScopeTargets }) => {
-  const safeTargetURLs = targetURLs || [];
-
-  const [currentPage, setCurrentPage] = useState(1);
-  const [deletingUrls, setDeletingUrls] = useState(new Set());
-  const [addingUrls, setAddingUrls] = useState(new Set());
-  const [existingScopeTargets, setExistingScopeTargets] = useState([]);
+  const safeTargetURLs = Array.isArray(targetURLs) ? targetURLs : [];
+  const [sortedTargets, setSortedTargets] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [priorityFilter, setPriorityFilter] = useState('');
+  const [deletingUrls, setDeletingUrls] = useState(() => new Set());
+  const [addingUrls, setAddingUrls] = useState(() => new Set());
+  const [existingScopeTargets, setExistingScopeTargets] = useState([]);
+  const [drawerDeleteId, setDrawerDeleteId] = useState(null);
+  const [footerMeta, setFooterMeta] = useState('');
 
-  const itemsPerPage = 1;
+  const fetchExistingScopeTargets = useCallback(async () => {
+    try {
+      const response = await fetch('/api/scopetarget/read');
+      if (response.ok) {
+        const data = await response.json();
+        setExistingScopeTargets(Array.isArray(data) ? data : []);
+      }
+    } catch {
+      // Non-blocking lookup
+    }
+  }, []);
 
   useEffect(() => {
     if (show) {
       setIsLoading(true);
+      setDrawerDeleteId(null);
       fetchExistingScopeTargets();
     } else {
       setIsLoading(true);
-      setCurrentPage(1);
     }
-  }, [show]);
-
-  const fetchExistingScopeTargets = async () => {
-    try {
-      const response = await fetch(`/api/scopetarget/read`);
-      if (response.ok) {
-        const data = await response.json();
-        setExistingScopeTargets(data);
-      }
-    } catch {}
-  };
-
-  const isUrlAlreadyScopeTarget = (url) => {
-    return existingScopeTargets.some(target => target.type === 'URL' && target.scope_target === url);
-  };
-
-  const handleDeleteUrl = async (urlId) => {
-    if (deletingUrls.has(urlId)) return;
-    setDeletingUrls(prev => new Set(prev).add(urlId));
-    try {
-      const response = await fetch(`/api/api/target-urls/${urlId}`, { method: 'DELETE' });
-      if (!response.ok) throw new Error('Failed to delete URL from database');
-      const updatedUrls = safeTargetURLs.filter(url => url.id !== urlId);
-      if (setTargetURLs) setTargetURLs(updatedUrls);
-      if (currentPage > 1 && updatedUrls.length <= (currentPage - 1) * itemsPerPage) {
-        setCurrentPage(currentPage - 1);
-      }
-    } catch (error) {
-      showToast(`Failed to delete URL: ${error.message}`, 'danger');
-    } finally {
-      setDeletingUrls(prev => { const s = new Set(prev); s.delete(urlId); return s; });
-    }
-  };
-
-  const handleAddAsScopeTarget = async (url) => {
-    if (addingUrls.has(url.id)) return;
-    setAddingUrls(prev => new Set(prev).add(url.id));
-    try {
-      const payload = { type: 'URL', mode: 'Passive', scope_target: url.url, active: false };
-      const response = await fetch(`/api/scopetarget/add`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`Failed to add URL as scope target: ${response.status} - ${errorText}`);
-      }
-      await fetchExistingScopeTargets();
-      if (fetchScopeTargets) await fetchScopeTargets();
-    } catch (error) {
-      showToast(`Failed to add ${url.url} as scope target: ${error.message}`, 'danger');
-    } finally {
-      setAddingUrls(prev => { const s = new Set(prev); s.delete(url.id); return s; });
-    }
-  };
-
-  // G1.12: score + sort without freezing the main thread. calculateROIScore runs ~40 regexes per
-  // target; doing all of them synchronously (the old useMemo) blocked the UI for seconds at 10k.
-  // Instead we score in small chunks and yield to the browser between chunks, so the modal and its
-  // spinner stay responsive. Cancelable - a close or a target/data change abandons an in-flight
-  // pass. (A web worker / server-side scoring would take it fully off-thread; deferred to avoid a
-  // risky scoring-logic extraction. The latter also unblocks G1.3's DB roi_score.)
-  const [sortedTargets, setSortedTargets] = useState([]);
+  }, [show, fetchExistingScopeTargets]);
 
   useEffect(() => {
-    if (!show || !Array.isArray(safeTargetURLs) || safeTargetURLs.length === 0) {
+    if (!show || safeTargetURLs.length === 0) {
       setSortedTargets([]);
+      setIsLoading(false);
       return undefined;
     }
 
@@ -1168,12 +661,17 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
       for (let i = 0; i < safeTargetURLs.length; i += CHUNK_SIZE) {
         if (cancelled) return;
         const end = Math.min(i + CHUNK_SIZE, safeTargetURLs.length);
-        for (let j = i; j < end; j++) {
+        for (let j = i; j < end; j += 1) {
           const target = safeTargetURLs[j];
           const { score, breakdown } = calculateROIScore(target);
-          scored.push({ ...target, _score: score, _breakdown: breakdown });
+          const priority = getPriorityLevel(score);
+          scored.push({
+            ...target,
+            _score: score,
+            _breakdown: breakdown,
+            _priority: priority.label,
+          });
         }
-        // Let the browser paint between chunks so there's no long blocking task.
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
       if (cancelled) return;
@@ -1183,87 +681,383 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
     };
 
     scoreInChunks();
-
     return () => {
       cancelled = true;
     };
   }, [show, safeTargetURLs]);
 
-  const totalPages = Math.ceil(sortedTargets.length / itemsPerPage);
-  const currentTarget = sortedTargets[currentPage - 1];
+  const existingUrlSet = useMemo(() => {
+    const s = new Set();
+    for (const t of existingScopeTargets) {
+      if (t.type === 'URL' && t.scope_target) s.add(t.scope_target);
+    }
+    return s;
+  }, [existingScopeTargets]);
 
-  const handlePreviousPage = () => setCurrentPage(prev => Math.max(prev - 1, 1));
-  const handleNextPage = () => setCurrentPage(prev => Math.min(prev + 1, totalPages));
+  const handleDeleteUrl = useCallback(async (urlId) => {
+    if (!urlId || deletingUrls.has(urlId)) return;
+    setDeletingUrls((prev) => new Set(prev).add(urlId));
+    try {
+      const response = await fetch(`/api/api/target-urls/${urlId}`, { method: 'DELETE' });
+      if (!response.ok) throw new Error('Failed to delete URL from database');
+      const updatedUrls = safeTargetURLs.filter((u) => u.id !== urlId);
+      if (setTargetURLs) setTargetURLs(updatedUrls);
+      setDrawerDeleteId(null);
+      showToast('URL removed from ROI report', 'success');
+    } catch (error) {
+      showToast(`Failed to delete URL: ${error.message}`, 'danger');
+    } finally {
+      setDeletingUrls((prev) => {
+        const next = new Set(prev);
+        next.delete(urlId);
+        return next;
+      });
+    }
+  }, [deletingUrls, safeTargetURLs, setTargetURLs]);
 
-  const PaginationControls = () => (
-    <div className="d-flex justify-content-between align-items-center mb-3">
-      <Button variant="outline-danger" onClick={handlePreviousPage} disabled={currentPage === 1}>
-        ← Previous
-      </Button>
-      <div className="text-center">
-        <span className="text-white">Target {currentPage} of {totalPages}</span>
-        {currentTarget && (
-          <div>
-            <Badge bg={getPriorityLevel(currentTarget._score).variant} className="ms-2">
-              Score: {currentTarget._score} - {getPriorityLevel(currentTarget._score).label} Priority
-            </Badge>
-          </div>
-        )}
-      </div>
-      <Button variant="outline-danger" onClick={handleNextPage} disabled={currentPage === totalPages}>
-        Next →
-      </Button>
-    </div>
+  const handleAddAsScopeTarget = useCallback(async (urlObj) => {
+    if (!urlObj?.url || addingUrls.has(urlObj.id)) return;
+    if (existingUrlSet.has(urlObj.url)) {
+      showToast(`${urlObj.url} is already a URL scope target`, 'info');
+      return;
+    }
+    setAddingUrls((prev) => new Set(prev).add(urlObj.id));
+    try {
+      const response = await fetch('/api/scopetarget/add', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'URL',
+          mode: 'Passive',
+          scope_target: urlObj.url,
+          active: false,
+        }),
+      });
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`${response.status} - ${errorText}`);
+      }
+      await fetchExistingScopeTargets();
+      if (fetchScopeTargets) await fetchScopeTargets();
+      showToast(`Added ${urlObj.url} as a URL scope target`, 'success');
+    } catch (error) {
+      showToast(`Failed to add ${urlObj.url} as scope target: ${error.message}`, 'danger');
+    } finally {
+      setAddingUrls((prev) => {
+        const next = new Set(prev);
+        next.delete(urlObj.id);
+        return next;
+      });
+    }
+  }, [addingUrls, existingUrlSet, fetchExistingScopeTargets, fetchScopeTargets]);
+
+  const priorityCounts = useMemo(() => {
+    const counts = { Critical: 0, High: 0, Medium: 0, Low: 0 };
+    for (const t of sortedTargets) {
+      counts[t._priority] = (counts[t._priority] || 0) + 1;
+    }
+    return counts;
+  }, [sortedTargets]);
+
+  const filteredTargets = useMemo(() => {
+    if (!priorityFilter) return sortedTargets;
+    return sortedTargets.filter((t) => t._priority === priorityFilter);
+  }, [sortedTargets, priorityFilter]);
+
+  const columns = useMemo(
+    () => [
+      {
+        key: 'url',
+        label: 'URL',
+        type: 'url',
+        accessor: (t) => t.url || '',
+        searchValue: (t) => `${t.url || ''} ${t.title || ''} ${t.web_server || ''} ${(t._breakdown || []).map((b) => b.label).join(' ')}`,
+      },
+      {
+        key: 'score',
+        label: 'Score',
+        type: 'score',
+        accessor: (t) => t._score,
+      },
+      {
+        key: 'priority',
+        label: 'Priority',
+        type: 'text',
+        accessor: (t) => t._priority,
+        render: (t) => <SeverityBadge severity={PRIORITY_SEVERITY[t._priority] || 'low'} />,
+      },
+      {
+        key: 'signals',
+        label: 'Signals',
+        type: 'text',
+        accessor: (t) => (t._breakdown || []).length,
+        render: (t) => {
+          const list = t._breakdown || [];
+          const top = list.slice(0, 2).map((b) => b.label).join('; ');
+          return (
+            <span title={list.map((b) => `${b.points >= 0 ? '+' : ''}${b.points} ${b.label}`).join('\n')}>
+              {list.length > 0 ? `${list.length} (${top}${list.length > 2 ? ', ...' : ''})` : '-'}
+            </span>
+          );
+        },
+      },
+      {
+        key: 'status_code',
+        label: 'Status',
+        type: 'status-code',
+        defaultHidden: true,
+        accessor: (t) => (t.status_code ? Number(t.status_code) : null),
+      },
+      {
+        key: 'title',
+        label: 'Title',
+        type: 'text',
+        defaultHidden: true,
+        accessor: (t) => t.title || '',
+      },
+    ],
+    []
   );
 
+  const detailConfig = useMemo(
+    () => ({
+      ariaLabel: 'ROI target details',
+      render: (t) => {
+        const screenshotSrc = getScreenshotSrc(t);
+        const headers = parseHeaders(t.http_response_headers) || {};
+        const body = getResponseBody(t);
+        const katanaCount = parseKatanaURLs(t.katana_results).length;
+        const ffufCount = parseFfufEndpoints(t.ffuf_results).length;
+        const techs = Array.isArray(t.technologies) ? t.technologies : [];
+
+        const facts = [
+          { label: 'URL', value: t.url || '-', mono: true },
+          { label: 'Score', value: String(t._score), mono: true },
+          { label: 'Priority', value: <SeverityBadge severity={PRIORITY_SEVERITY[t._priority] || 'low'} /> },
+          { label: 'Status', value: <HttpStatusCode code={t.status_code} /> },
+          { label: 'Title', value: t.title || '-' },
+          { label: 'Server', value: t.web_server || '-' },
+        ];
+
+        const sections = [];
+        if (screenshotSrc) {
+          sections.push({
+            key: 'screenshot',
+            type: 'image',
+            title: 'Screenshot',
+            content: { src: screenshotSrc, alt: `Screenshot of ${t.url}` },
+          });
+        }
+
+        sections.push({
+          key: 'breakdown',
+          type: 'key-value',
+          title: 'Score breakdown',
+          content: (t._breakdown || []).length > 0
+            ? t._breakdown.map((b) => ({
+                label: `${b.points >= 0 ? '+' : ''}${b.points} (${b.category})`,
+                value: b.label,
+              }))
+            : [{ label: 'Signals', value: 'No signals detected yet' }],
+        });
+
+        const sslPairs = [
+          ['Deprecated TLS', t.has_deprecated_tls],
+          ['Expired SSL', t.has_expired_ssl],
+          ['Mismatched SSL', t.has_mismatched_ssl],
+          ['Revoked SSL', t.has_revoked_ssl],
+          ['Self-signed SSL', t.has_self_signed_ssl],
+          ['Untrusted root SSL', t.has_untrusted_root_ssl],
+          ['Wildcard TLS', t.has_wildcard_tls],
+        ].filter(([, flag]) => Boolean(flag));
+        if (sslPairs.length > 0) {
+          sections.push({
+            key: 'ssl',
+            type: 'key-value',
+            title: 'SSL/TLS issues',
+            content: sslPairs.map(([label]) => ({ label, value: 'Detected' })),
+          });
+        }
+
+        const dnsPairs = [
+          ['A', t.dns_a_records],
+          ['AAAA', t.dns_aaaa_records],
+          ['CNAME', t.dns_cname_records],
+          ['MX', t.dns_mx_records],
+          ['TXT', t.dns_txt_records],
+          ['NS', t.dns_ns_records],
+          ['PTR', t.dns_ptr_records],
+          ['SRV', t.dns_srv_records],
+        ]
+          .filter(([, recs]) => Array.isArray(recs) && recs.length > 0)
+          .map(([label, recs]) => ({ label, value: recs.join(', '), mono: true }));
+        if (dnsPairs.length > 0) {
+          sections.push({
+            key: 'dns',
+            type: 'key-value',
+            title: 'DNS analysis',
+            content: dnsPairs,
+          });
+        }
+
+        sections.push({
+          key: 'attack-surface',
+          type: 'key-value',
+          title: 'Attack surface',
+          content: [
+            { label: 'Crawled URLs (Katana)', value: `${formatCount(katanaCount)} URLs` },
+            { label: 'Fuzzed endpoints (ffuf)', value: `${formatCount(ffufCount)} endpoints` },
+            { label: 'Technologies', value: techs.length > 0 ? techs.join(', ') : 'None detected' },
+          ],
+        });
+
+        const headerPairs = Object.entries(headers).map(([k, v]) => ({
+          label: k,
+          value: Array.isArray(v) ? v.join(', ') : String(v ?? ''),
+          mono: true,
+        }));
+        if (headerPairs.length > 0) {
+          sections.push({
+            key: 'headers',
+            type: 'key-value',
+            title: 'Response headers',
+            content: headerPairs,
+          });
+        }
+
+        if (body) {
+          sections.push({
+            key: 'response',
+            type: 'http-response',
+            title: 'Response',
+            content: body,
+          });
+        }
+
+        const allFields = [
+          { label: 'Content length', value: t.content_length ? formatBytes(t.content_length) : '0 B' },
+          { label: 'IP address', value: t.ip_address || '-' },
+          { label: 'Created', value: t.created_at || '-' },
+          { label: 'Updated', value: t.updated_at || '-' },
+        ];
+
+        const isAdded = existingUrlSet.has(t.url);
+        const isDeleting = deletingUrls.has(t.id);
+        const showConfirm = drawerDeleteId === t.id;
+
+        return {
+          title: t.url || 'Target',
+          tone: <SeverityBadge severity={PRIORITY_SEVERITY[t._priority] || 'low'} />,
+          facts,
+          sections,
+          allFields,
+          footer: showConfirm ? (
+            <InlineConfirm
+              tone="danger"
+              title="Delete this URL?"
+              body="This removes the target URL and its captured metadata. This cannot be undone."
+              confirmLabel="Delete URL"
+              pendingLabel="Deleting\u2026"
+              pending={isDeleting}
+              onConfirm={() => handleDeleteUrl(t.id)}
+              onCancel={() => setDrawerDeleteId(null)}
+            />
+          ) : (
+            <>
+              <Button
+                tier="primary"
+                size="sm"
+                disabled={isAdded || addingUrls.has(t.id)}
+                onClick={() => handleAddAsScopeTarget(t)}
+              >
+                {isAdded ? 'Scope target added' : 'Add as scope target'}
+              </Button>
+              <Button tier="secondary" size="sm" onClick={() => setDrawerDeleteId(t.id)}>
+                Delete
+              </Button>
+            </>
+          ),
+        };
+      },
+    }),
+    [existingUrlSet, addingUrls, deletingUrls, drawerDeleteId, handleAddAsScopeTarget, handleDeleteUrl]
+  );
+
+  const rowActions = useMemo(
+    () =>
+      standardRowActions({
+        copy: (t) => t.url,
+        url: (t) => t.url,
+        onAddScopeTarget: handleAddAsScopeTarget,
+        onDelete: (t) => handleDeleteUrl(t.id),
+        deleteLabel: 'Delete URL',
+        deleteConfirm: (t) => ({
+          title: 'Delete this URL?',
+          body: `Remove ${t.url} from ROI report? This cannot be undone.`,
+          confirmLabel: 'Delete URL',
+          tone: 'danger',
+        }),
+      }),
+    [handleAddAsScopeTarget, handleDeleteUrl]
+  );
+
+  const priorityChips = ['Critical', 'High', 'Medium', 'Low'].map((p) => ({
+    key: p,
+    label: p,
+    count: priorityCounts[p] || 0,
+    pressed: priorityFilter === p,
+    onToggle: () => setPriorityFilter((prev) => (prev === p ? '' : p)),
+  }));
+
   return (
-    <Modal
+    <AppModal
       show={show}
       onHide={onHide}
       size="xl"
-      fullscreen={true}
-      backdrop="static"
-      className="bg-dark text-white"
-      data-bs-theme="dark"
+      title="ROI report"
+      lead="Prioritized target URLs ranked by attack surface signals, headers, SSL hygiene, and crawl depth"
+      tools={
+        <MetricGrid
+          metrics={[
+            { label: 'Critical', value: formatCount(priorityCounts.Critical) },
+            { label: 'High', value: formatCount(priorityCounts.High) },
+            { label: 'Medium', value: formatCount(priorityCounts.Medium) },
+            { label: 'Low', value: formatCount(priorityCounts.Low) },
+          ]}
+        />
+      }
+      closeInFooter
+      footerMeta={footerMeta || `${formatCount(sortedTargets.length)} targets`}
     >
-      <Modal.Header closeButton className="bg-dark border-danger">
-        <Modal.Title className="text-danger">
-          <i className="bi bi-graph-up-arrow me-2"></i>
-          Bug Bounty Target ROI Analysis
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="bg-dark">
-        <Container fluid>
-          {isLoading ? (
-            <div className="d-flex justify-content-center align-items-center" style={{ minHeight: '400px' }}>
-              <div className="text-center">
-                <Spinner animation="border" variant="danger" />
-                <p className="text-white mt-3">Loading ROI Analysis...</p>
-              </div>
-            </div>
-          ) : (
-            <>
-              {sortedTargets.length > 0 && <SummaryBanner sortedTargets={sortedTargets} />}
-              <PaginationControls />
-              {currentTarget && (
-                <TargetSection
-                  key={currentTarget.id}
-                  targetURL={currentTarget}
-                  roiScore={currentTarget._score}
-                  breakdown={currentTarget._breakdown}
-                  onDelete={handleDeleteUrl}
-                  onAddAsScope={handleAddAsScopeTarget}
-                  isDeleting={deletingUrls.has(currentTarget.id)}
-                  isAdding={addingUrls.has(currentTarget.id)}
-                  isAlreadyScope={isUrlAlreadyScopeTarget(currentTarget.url)}
-                />
-              )}
-              <PaginationControls />
-            </>
-          )}
-        </Container>
-      </Modal.Body>
-    </Modal>
+      <DataTable
+        tableId="roi-report"
+        noun={{ one: 'target', many: 'targets' }}
+        rows={filteredTargets}
+        columns={columns}
+        columnCap={4}
+        density="user"
+        status={isLoading ? 'loading' : 'ready'}
+        rowKey={(t, i) => t.id || `${t.url}-${i}`}
+        initialSort={[{ key: 'score', dir: 'desc' }]}
+        filter={{
+          preset: 'triage',
+          placeholder: 'Filter targets, titles, servers or signals\u2026 (-term to exclude)',
+          chips: priorityChips,
+          hasActiveFilters: Boolean(priorityFilter),
+        }}
+        hasExternalFilters={Boolean(priorityFilter)}
+        onClearExternalFilters={() => setPriorityFilter('')}
+        detail={detailConfig}
+        rowActions={rowActions}
+        copyAccessor={(t) => t.url}
+        exportFilename="roi-report"
+        onFooterMetaChange={setFooterMeta}
+        empty={{
+          title: 'No targets to score yet',
+          description: 'Capture metadata on live web servers to build the ROI report.',
+        }}
+      />
+    </AppModal>
   );
 });
 

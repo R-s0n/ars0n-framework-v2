@@ -71,6 +71,13 @@
   --severity-low: #6cb6ff;
   --severity-info: #a6a6a6;
 
+  /* Chain and highlight tokens for reflection and pointer triage */
+  --af-chain-bg: #2e2040;
+  --af-chain-text: #d7b8ff;
+  --af-chain-border: #a370f7;
+  --af-mark-bg: #4c3b15;
+  --af-mark-fg: #ffe08a;
+
   /* Type. Inter for the UI; JetBrains Mono only for technical values. */
   --font-ui: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas,
@@ -135,6 +142,8 @@
   --rail-w-collapsed: 64px;
   --pane-max: 1600px;
   --drawer-w: 420px;
+  --af-table-head-bg: var(--surface-panel);
+  --af-detail-w: 28rem;
   --modal-sm: 34rem;
   --modal-md: 45rem;
   --modal-lg: 64rem;

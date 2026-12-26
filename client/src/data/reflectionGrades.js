@@ -217,16 +217,18 @@ export const vectorReflectionStatus = (v) => String((v && v.reflection_status) |
 export const REFLECTION_BADGE = {
   reflected_raw_html: {
     label: 'XSS High',
-    color: '#ffffff',
-    border: '#dc3545',
-    background: '#dc3545',
+    tone: 'danger',
+    color: 'var(--red-fg)',
+    border: 'var(--danger-icon)',
+    background: 'var(--danger-bg)',
     why: 'The canary came back with angle brackets or quotes unencoded AND the response is HTML, so a browser will parse it. This is the one worth a payload.',
   },
   reflected_raw_chain: {
     label: 'Needs a Chain',
-    color: '#ffffff',
-    border: '#6f42c1',
-    background: '#6f42c1',
+    tone: 'chain',
+    color: 'var(--af-chain-text)',
+    border: 'var(--af-chain-border)',
+    background: 'var(--af-chain-bg)',
     why: 'The canary came back unencoded AND the response renders it, so the payload would execute. '
       + 'What is missing is DELIVERY: this input is a cookie, a header or a request body, which the '
       + 'browser the victim already has is what sets, so on its own it is self-XSS. It becomes '
@@ -236,15 +238,17 @@ export const REFLECTION_BADGE = {
   },
   reflected_raw_other: {
     label: 'XSS Low',
-    color: '#ffc107',
-    border: '#ffc107',
+    tone: 'warning',
+    color: 'var(--warning-text)',
+    border: 'var(--warning-icon)',
     background: 'transparent',
     why: 'Raw reflection, but the response is not a type a browser renders as markup (JSON, plain text). Real reflection, no way to render it yet. Worth recording, not worth chasing until you can move the content type.',
   },
   reflected_observed: {
     label: 'Echoed',
-    color: '#0dcaf0',
-    border: '#0dcaf0',
+    tone: 'info',
+    color: 'var(--info-text)',
+    border: 'var(--info-icon)',
     background: 'transparent',
     why: 'Found WITHOUT SENDING ANYTHING. A value this request really carried came back whole in '
       + 'the response that was really stored for it, so this input is echoed into the page. What is '
@@ -254,48 +258,51 @@ export const REFLECTION_BADGE = {
   },
   reflected_encoded: {
     label: 'Encoded',
-    color: '#adb5bd',
-    border: '#6c757d',
+    tone: 'clean',
+    color: 'var(--text-secondary)',
+    border: 'var(--border-subtle)',
     background: 'transparent',
     why: 'The canary came back, but every dangerous character was encoded or stripped. The value reaches the page and the encoder is doing its job.',
   },
   not_reflected: {
     label: 'No Reflection',
+    tone: 'clean-quiet',
     // The faintest badge in the table, deliberately: it is an answer, and it is the answer with
     // nothing left to do about it.
-    color: 'rgba(255,255,255,0.45)',
-    border: '#495057',
+    color: 'var(--text-tertiary)',
+    border: 'var(--border-hairline)',
     background: 'transparent',
     why: 'The canary was not in the response body. Nothing here to render.',
   },
   blocked: {
     label: 'Blocked',
-    color: '#fd7e14',
-    border: '#fd7e14',
+    tone: 'unknown-warn',
+    color: 'var(--severity-high)',
+    border: 'var(--severity-high)',
     background: 'transparent',
     why: 'The probe request was REJECTED (403, 406, 429 or a WAF signature), so whether this vector reflects is UNKNOWN. A payload containing an angle bracket is exactly what a WAF drops. This is not a clean result.',
   },
   error: {
     label: 'Probe Error',
-    // Orange, matching its own border and the blocked badge beside it: both are a request that
-    // produced no answer. It shared reflected_encoded's grey until an unknown and a clean result
-    // were the same colour at 0.6rem.
-    color: '#fd7e14',
-    border: '#fd7e14',
+    tone: 'unknown-warn',
+    color: 'var(--severity-high)',
+    border: 'var(--severity-high)',
     background: 'transparent',
     why: 'The probe request failed (timeout, DNS, TLS), so reflection is UNKNOWN. Not a clean result. Probe again.',
   },
   needs_browser: {
     label: 'Needs Browser',
-    color: '#0dcaf0',
-    border: '#0dcaf0',
+    tone: 'unknown-info',
+    color: 'var(--info-icon)',
+    border: 'var(--info-icon)',
     background: 'transparent',
     why: 'A fragment never leaves the browser, so an HTTP probe structurally cannot see whether it is reflected. domdig is the only tool here that can answer this.',
   },
   is_credential: {
     label: 'Is the Credential',
-    color: '#0dcaf0',
-    border: '#0dcaf0',
+    tone: 'unknown-info',
+    color: 'var(--info-icon)',
+    border: 'var(--info-icon)',
     background: 'transparent',
     why: 'This input IS the credential for this host: the Authorization header, the session cookie, '
       + 'the API key. A canary there does not test the input, it throws the session away, and the '
@@ -305,8 +312,9 @@ export const REFLECTION_BADGE = {
   },
   probe_refused: {
     label: 'Probe Refused',
-    color: '#fd7e14',
-    border: '#fd7e14',
+    tone: 'unknown-warn',
+    color: 'var(--severity-high)',
+    border: 'var(--severity-high)',
     background: 'transparent',
     why: 'The PROBE declined to send this request, and nothing failed. A body vector is never sent '
       + 'at a verb that changes data, and there is no setting that unlocks it: the passive pass '
@@ -316,10 +324,11 @@ export const REFLECTION_BADGE = {
   },
   not_probed: {
     label: 'Not Probed',
+    tone: 'unknown-neutral',
     // Brighter than either clean answer. There is no accent colour here on purpose, because
     // nothing happened: it is present without claiming to be a finding.
-    color: 'rgba(255,255,255,0.75)',
-    border: 'rgba(255,255,255,0.5)',
+    color: 'var(--text)',
+    border: 'var(--border-control)',
     background: 'transparent',
     why: 'No reflection probe has run against this vector. Unknown, not clean.',
   },
