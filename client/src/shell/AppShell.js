@@ -12,6 +12,8 @@ import Toolbar from './Toolbar';
 import TargetBar from './TargetBar';
 import WorkflowRail from './WorkflowRail';
 import ActivityDrawer from './ActivityDrawer';
+import HelpPanel from './HelpPanel';
+import { HelpPanelProvider, useOptionalHelpPanel } from '../contexts/HelpPanelContext';
 import { serializeHashRoute } from './useHashRoute';
 
 const KnowledgeBasePage = lazy(() => import('../workspace/KnowledgeBasePage'));
@@ -25,7 +27,15 @@ const AutoScanConfigModal = lazy(() => import('../modals/autoScanConfigModal'));
  * Top-level workspace frame (BUILD-SPEC 1.4).
  * Renders skip link, 60px Toolbar, 56px TargetBar, sticky WorkflowRail, and single-section pane.
  */
-export default function AppShell({
+export default function AppShell(props) {
+  return (
+    <HelpPanelProvider>
+      <AppShellInner {...props} />
+    </HelpPanelProvider>
+  );
+}
+
+function AppShellInner({
   route,
   navigate,
   lastWorkspaceHash,
@@ -36,6 +46,7 @@ export default function AppShell({
   onToolsInitialUrlsUsed,
 }) {
   const ws = useWorkspace();
+  const helpPanel = useOptionalHelpPanel();
   const {
     targetsLoaded,
     targetsLoadError,
@@ -218,9 +229,11 @@ export default function AppShell({
         brandHref={brandHref}
         workspaceHref={workspaceHref}
         onOpenNotes={() => setShowNotesModal(true)}
-        onOpenSettings={handleOpenSettingsModal}
+        onOpenSettings={() => handleOpenSettingsModal()}
         onOpenAccountSecurity={() => setShowAccountSecurityModal(true)}
         onOpenTeamAdmin={() => setShowTeamAdminModal(true)}
+        onToggleHelp={isDocs ? null : () => helpPanel?.toggleHelp()}
+        helpOpen={Boolean(helpPanel?.open) && !isDocs}
         activitySlot={activitySlot}
       />
 
@@ -238,7 +251,7 @@ export default function AppShell({
       />
 
       <div
-        className={`af-work${showRail ? '' : ' af-work--single'}`}
+        className={`af-work${showRail ? '' : ' af-work--single'}${helpPanel?.open && !isDocs ? ' has-help-panel' : ''}`}
         data-view={workDataView}
       >
         {showRail && (
@@ -258,6 +271,12 @@ export default function AppShell({
         <main id="af-main" className="af-pane" tabIndex={-1}>
           {paneContent}
         </main>
+        <HelpPanel
+          route={route}
+          activeWorkflowDef={activeWorkflowDef}
+          onNavigate={navigate}
+          onOpenSettings={(tab) => handleOpenSettingsModal?.(tab)}
+        />
       </div>
 
       {drawerSlot !== null ? drawerSlot : <ActivityDrawer />}

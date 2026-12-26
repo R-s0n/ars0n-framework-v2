@@ -4461,7 +4461,10 @@ function App() {
     setShowROIReport(false);
   };
 
-  const handleOpenSettingsModal = () => {
+  const handleOpenSettingsModal = (tab) => {
+    if (typeof tab === 'string' && tab) {
+      setSettingsModalInitialTab(tab);
+    }
     setShowSettingsModal(true);
   };
 
@@ -4796,18 +4799,20 @@ function App() {
     if (typeof window.scrollTo === 'function') {
       window.scrollTo(0, 0);
     }
-    if (navReasonRef.current !== 'initial') {
+    if (navReasonRef.current !== 'initial' && navReasonRef.current !== 'replace') {
       const focusHeading = () => {
+        const activeEl = document.activeElement;
+        if (activeEl && activeEl.closest?.('[role="dialog"], [role="menu"]')) return;
         const h1 = document.getElementById('af-section-title');
         if (h1 && typeof h1.focus === 'function') {
           h1.focus({ preventScroll: true });
         }
       };
       if (typeof window.requestAnimationFrame === 'function') {
-        window.requestAnimationFrame(focusHeading);
-      } else {
-        focusHeading();
+        const rafId = window.requestAnimationFrame(focusHeading);
+        return () => window.cancelAnimationFrame?.(rafId);
       }
+      focusHeading();
     }
   }, [
     targetsLoaded,
