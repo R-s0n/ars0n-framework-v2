@@ -616,6 +616,41 @@ class TestNewCharacterisationTests(unittest.TestCase):
         def skip(self, test_id, reason):
             self.skipped.append({"test": test_id, "reason": reason})
 
+    # ---- recovery polling after a stop ---------------------------------------------------
+
+    def _refused(self):
+        r = self._Resp(0, "error", 0)
+        r.error = "budget:aborted"
+        return r
+
+    def test_load_recovery_claims_nothing_after_a_stop_or_a_dropped_connection(self):
+        limited = {"load_ramp": {"verdict": "rate_limited"}}
+        script = [self._Resp(429, "rate_limited"), self._refused()]
+        out = tests_load.load_recovery(self._Ctx(limited, lambda *_: script.pop(0)))
+        self.assertEqual((out["verdict"], out["recommended_backoff_s"], len(out["polls"])),
+                         ("unknown", None, 1))
+
+        script = [self._Resp(0, "error"), self._Resp(429, "rate_limited"), self._Resp()]
+        out = tests_load.load_recovery(self._Ctx(limited, lambda *_: script.pop(0)))
+        self.assertEqual((out["verdict"], out["recovered_after_s"]), ("recovered", 15.0))
+
+    def test_stickiness_claims_nothing_after_a_stop(self):
+        matrix = {"waf_class_matrix": {"classes_inspected": ["sqli_error"]}}
+
+        def run(*answers):
+            script = list(answers)
+            return tests_waf.waf_stickiness(self._Ctx(matrix, lambda *_: script.pop(0)))
+
+        blocked, ok = self._Resp(403, "blocked"), self._Resp()
+        self.assertEqual(run(blocked, self._refused())["verdict"], "unknown")
+
+        out = run(blocked, blocked, blocked, blocked, blocked, blocked, self._refused())
+        self.assertEqual((out["verdict"], out["recovery"]["recovered"]), ("sticky", None))
+
+        out = run(blocked, blocked, blocked, blocked, blocked, blocked, blocked, ok)
+        self.assertEqual((out["verdict"], out["recovery"]["recovered"]), ("sticky", True))
+        self.assertEqual(run(blocked, ok, blocked, ok, blocked, ok)["verdict"], "per_request")
+
     # ---- waf_surface_matrix ------------------------------------------------------------
 
     def test_surface_matrix_reports_partial_coverage(self):

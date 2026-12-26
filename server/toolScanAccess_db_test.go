@@ -251,6 +251,13 @@ func TestToolOutputRunRequiresTargetAccess(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("orphan ip_port_scan for member got HTTP %d (%s), want 403", rec.Code, strings.TrimSpace(rec.Body.String()))
 	}
+	// The run's own routes follow the same rule as /tool-output.
+	for user, want := range map[*utils.AuthUser]int{f.outsider: http.StatusForbidden, f.admin: http.StatusOK} {
+		rec = doReq(user, http.MethodGet, "/ip-port-scan/status/"+f.orphanIPPort)
+		if rec.Code != want {
+			t.Errorf("orphan ip_port_scan status for %s got HTTP %d (%s), want %d", user.Role, rec.Code, strings.TrimSpace(rec.Body.String()), want)
+		}
+	}
 
 	// Writes unchanged: non-member gets 403 on POST /scans/subfinder/<restricted run>/cancel with CSRF.
 	rec = doReq(f.outsider, http.MethodPost, "/scans/subfinder/"+f.subfinderID+"/cancel")

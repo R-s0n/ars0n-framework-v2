@@ -4305,19 +4305,21 @@ const visibleTargetSQL = `($2::uuid IS NULL
 						OR EXISTS (SELECT 1 FROM scope_target_members m WHERE m.scope_target_id = st.id AND m.user_id = $2::uuid))`
 
 // configReader returns the user id visibleTargetSQL filters by, or nil for an admin, who sees all.
+// A request without a user gets an id nobody has, so it sees shared targets only.
 func configReader(r *http.Request) interface{} {
-	if u := utils.AuthUserFromContext(r.Context()); u != nil && !u.IsAdmin() {
-		return u.ID
+	u := utils.AuthUserFromContext(r.Context())
+	if u == nil {
+		return uuid.Nil.String()
 	}
-	return nil
+	if u.IsAdmin() {
+		return nil
+	}
+	return u.ID
 }
 
 // canWriteConfig reports whether the caller may write a config to targetID.
 func canWriteConfig(r *http.Request, targetID string) bool {
 	u := utils.AuthUserFromContext(r.Context())
-	if u == nil {
-		return true
-	}
 	allowed, _, _, err := utils.CanAccessScopeTarget(r.Context(), u, targetID, true)
 	return err == nil && allowed
 }
@@ -4352,8 +4354,8 @@ func getHttpxConfig(w http.ResponseWriter, r *http.Request) {
 
 				var config map[string]interface{}
 				if fallbackErr == nil && json.Unmarshal(configJSON, &config) == nil {
-					// Headers and proxy can carry the other target's session.
-					for _, k := range []string{"customHeaders", "httpProxy", "proxy"} {
+					// These can carry the other target's session, or belong to its hosts and DNS only.
+					for _, k := range []string{"customHeaders", "httpProxy", "proxy", "body", "requestMethods", "path", "resolvers"} {
 						delete(config, k)
 					}
 					json.NewEncoder(w).Encode(config)
@@ -4488,15 +4490,12 @@ func getNucleiConfig(w http.ResponseWriter, r *http.Request) {
 
 				if fallbackErr == nil {
 					log.Printf("[INFO] Found fallback Nuclei config from another wildcard target")
-					var uploadedTemplatesData []interface{}
-					if len(uploadedTemplates) > 0 {
-						json.Unmarshal(uploadedTemplates, &uploadedTemplatesData)
-					}
 					var advConfig map[string]interface{}
 					if len(advancedConfigJSON) > 0 {
 						json.Unmarshal(advancedConfigJSON, &advConfig)
 					}
 					// These can carry the other target's session or send this target's traffic elsewhere.
+					// The uploaded templates stay behind too: they often hold a session or that target's URLs.
 					for _, k := range []string{"custom_headers", "proxy", "interactsh_server", "interactsh_token"} {
 						delete(advConfig, k)
 					}
@@ -4504,7 +4503,7 @@ func getNucleiConfig(w http.ResponseWriter, r *http.Request) {
 						"targets":            []string{},
 						"templates":          templates,
 						"severities":         severities,
-						"uploaded_templates": uploadedTemplatesData,
+						"uploaded_templates": []interface{}{},
 						"created_at":         nil,
 						"target_mode":        targetMode.String,
 						"template_ids":       templateIDs,

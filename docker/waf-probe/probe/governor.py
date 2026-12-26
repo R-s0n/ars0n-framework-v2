@@ -14,7 +14,7 @@ The three ceilings are independent and any one of them ends the run:
 import threading
 import time
 
-from .util import is_block_class, jitter, median
+from .util import is_answer_class, is_block_class, jitter, median
 
 
 class AbortSignal(Exception):
@@ -277,7 +277,7 @@ class Canary:
         if not self.samples:
             return None
         last = self.samples[-1]
-        return last["class"] in ("ok", "redirect", "not_found")
+        return is_answer_class(last["class"])
 
     def recovery_check(self):
         """After a load phase, confirm the target came back. A rate recommendation derived from a
@@ -287,14 +287,15 @@ class Canary:
         cooldown = int(self.cfg.get("cooldown_s", 15))
         deadline = time.time() + max_s
 
-        time.sleep(min(cooldown, max(0, deadline - time.time())))
+        if not self.governor.aborted:
+            time.sleep(min(cooldown, max(0, deadline - time.time())))
 
         healthy = 0
         latencies = []
         while time.time() < deadline and healthy < probes and not self.governor.aborted:
             resp = self.check(reason="recovery")
             latencies.append(resp.ms)
-            if resp.class_ in ("ok", "redirect", "not_found"):
+            if is_answer_class(resp.class_):
                 healthy += 1
             else:
                 healthy = 0

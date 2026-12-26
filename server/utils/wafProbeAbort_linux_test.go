@@ -37,6 +37,7 @@ case "$1" in
   python)
     env "$tag" sh "$dir/probe.sh" "$dir/started-${tag#*=}" >"$dir/out.$$" 2>/dev/null </dev/null &
     wait
+    [ "$PROBE_MODE" = slow ] && { : >"$dir/ended"; sleep 1.5; }
     cat "$dir/out.$$"
     ;;
   sh)
@@ -50,6 +51,8 @@ esac
 
 const fakeProbe = `if [ "$PROBE_MODE" = deaf ]; then
   trap '' TERM
+elif [ "$PROBE_MODE" = silent ]; then
+  trap 'exit 1' TERM
 else
   trap 'trap "" TERM; sleep 0.6; printf "%s" "{\"run\":{\"status\":\"aborted\"},\"verdict\":{\"posture\":\"waf\"},\"findings\":[1],\"recommendations\":{},\"budget\":{\"requests_sent\":41,\"trips_used\":0}}"; exit 0' TERM
 fi
@@ -226,6 +229,85 @@ func TestWAFProbeAbortEndsAtOnceWhenNothingWasSignalled(t *testing.T) {
 	waitProbeEnd(t, ended, 3*time.Second)
 	if status, result, _ := probeRow(t, ctx, scanID); status != "aborted" || !strings.Contains(result, "operator_kill") {
 		t.Fatalf("stored (%s, %s), want the checkpoint marked as stopped by the operator", status, result)
+	}
+}
+
+// A probe can die on the signal without a document, long before the abort stops waiting for one.
+func TestWAFProbeAbortKeepsTheCheckpointOfAProbeThatDiesSilently(t *testing.T) {
+	ctx := triageTestDB(t)
+	targetID := triageTestTarget(t, ctx)
+	dir := fakeProbeDocker(t, "silent")
+	scanID := insertProbeRow(t, ctx, targetID, "")
+	ended := startProbe(t, dir, scanID, targetID)
+
+	res, _, err := CancelScan(ctx, nil, "waf_probe", scanID, "", CancelOptions{Stop: &StopCause{By: "user"}})
+	if err != nil || res.KilledProcesses == 0 {
+		t.Fatalf("cancel = (%+v, %v)", res, err)
+	}
+	waitProbeEnd(t, ended, 5*time.Second)
+	if status, result, requests := probeRow(t, ctx, scanID); status != "aborted" || !strings.Contains(result, "operator_kill") || requests != 3 {
+		t.Fatalf("stored (%s, %d requests, %q), want the checkpoint", status, requests, result)
+	}
+}
+
+func TestWAFProbeSecondCancelLeavesADocumentOnItsWayAlone(t *testing.T) {
+	ctx := triageTestDB(t)
+	targetID := triageTestTarget(t, ctx)
+	dir := fakeProbeDocker(t, "slow")
+	scanID := insertProbeRow(t, ctx, targetID, "")
+	ended := startProbe(t, dir, scanID, targetID)
+
+	if _, _, err := CancelScan(ctx, nil, "waf_probe", scanID, "", CancelOptions{Stop: &StopCause{By: "user"}}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; ; i++ { // the probe has ended, its document has not arrived
+		if _, err := os.Stat(filepath.Join(dir, "ended")); err == nil {
+			break
+		}
+		if i > 100 {
+			t.Fatal("the probe did not end")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	again, _, err := CancelScan(ctx, nil, "waf_probe", scanID, "", CancelOptions{})
+	if err != nil || again.KilledProcesses != 0 || !again.RunnerStillAlive {
+		t.Fatalf("second cancel = (%+v, %v)", again, err)
+	}
+	waitProbeEnd(t, ended, 5*time.Second)
+	if status, result, _ := probeRow(t, ctx, scanID); status != "aborted" || !strings.Contains(result, `"verdict"`) {
+		t.Fatalf("stored (%s, %q), want the full document", status, result)
+	}
+}
+
+func TestWAFProbeCancelledBeforeItStartsSendsNothing(t *testing.T) {
+	ctx := triageTestDB(t)
+	targetID := triageTestTarget(t, ctx)
+	dir := fakeProbeDocker(t, "answer")
+
+	// The cancel marks the row after the runner has read it as pending and before it claims it.
+	scanID := insertProbeRow(t, ctx, targetID, "")
+	prev := scanRunRowFn
+	scanRunRowFn = func(c context.Context, kind, id string) (string, string, error) {
+		status, target, err := prev(c, kind, id)
+		_, _ = dbPool.Exec(ctx, `UPDATE waf_probe_scans SET status = 'aborted' WHERE scan_id = $1`, id)
+		return status, target, err
+	}
+	ExecuteAndParseWAFProbeScan(scanID, "https://probe-abort.invalid", targetID, []byte(`{}`))
+	scanRunRowFn = prev
+	if _, err := os.Stat(filepath.Join(dir, "started-"+scanID)); err == nil {
+		t.Fatal("a cancelled probe was started")
+	}
+
+	// A batch that moves to its next probe while the cancel runs: that probe has a runner already.
+	runID := uuid.New().String()
+	next := insertProbeRow(t, ctx, targetID, runID)
+	runCtx, finish := BeginScanRun("waf_probe", next)
+	defer finish()
+	if _, _, err := CancelScan(ctx, nil, "waf_probe_run", runID, "", CancelOptions{Stop: &StopCause{By: "user"}}); err != nil {
+		t.Fatal(err)
+	}
+	if runCtx.Err() == nil {
+		t.Fatal("the batch's next probe was not stopped")
 	}
 }
 

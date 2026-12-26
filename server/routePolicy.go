@@ -652,7 +652,11 @@ func authAndRBACMiddleware(next http.Handler) http.Handler {
 					if !enforceTargetAccess(ctx, w, r, user, targetID, writeReq) {
 						return
 					}
-				} else if cerr != nil && !errors.Is(cerr, pgx.ErrNoRows) {
+				} else if cerr == nil {
+					if !allowWithoutTarget(w, user) {
+						return
+					}
+				} else if !errors.Is(cerr, pgx.ErrNoRows) {
 					log.Printf("[WARN] RBAC child lookup failed (%s=%s): %v", policy.Child.Table, resID, cerr)
 					utils.WriteError(w, http.StatusForbidden, "target_access_denied", "Cannot verify access to scope target")
 					return
@@ -687,9 +691,8 @@ func authAndRBACMiddleware(next http.Handler) http.Handler {
 					if !enforceTargetAccess(ctx, w, r, user, targetID, writeReq) {
 						return
 					}
-				case cerr == nil: // the run exists and has no target: admins only
-					if !user.IsAdmin() {
-						utils.WriteError(w, http.StatusForbidden, "target_access_denied", "Only an admin can open a run that has no scope target")
+				case cerr == nil:
+					if !allowWithoutTarget(w, user) {
 						return
 					}
 				case errors.Is(cerr, pgx.ErrNoRows):
@@ -712,7 +715,11 @@ func authAndRBACMiddleware(next http.Handler) http.Handler {
 						if !enforceTargetAccess(ctx, w, r, user, targetID, writeReq) {
 							return
 						}
-					} else if cerr != nil && !errors.Is(cerr, pgx.ErrNoRows) {
+					} else if cerr == nil {
+						if !allowWithoutTarget(w, user) {
+							return
+						}
+					} else if !errors.Is(cerr, pgx.ErrNoRows) {
 						log.Printf("[WARN] RBAC replay flow lookup failed (%s): %v", flowID, cerr)
 						utils.WriteError(w, http.StatusForbidden, "target_access_denied", "Cannot verify access to scope target")
 						return
@@ -725,6 +732,16 @@ func authAndRBACMiddleware(next http.Handler) http.Handler {
 
 		utils.WriteError(w, http.StatusForbidden, "unclassified_route", "Access denied")
 	})
+}
+
+// allowWithoutTarget decides access to a record that exists but has no scope target. Nobody owns it, so
+// only an admin may open or change it.
+func allowWithoutTarget(w http.ResponseWriter, user *utils.AuthUser) bool {
+	if user.IsAdmin() {
+		return true
+	}
+	utils.WriteError(w, http.StatusForbidden, "target_access_denied", "Only an admin can open a run that has no scope target")
+	return false
 }
 
 func unknownScanToolMessage(tool string, writeReq bool) string {
