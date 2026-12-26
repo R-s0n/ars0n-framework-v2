@@ -8,7 +8,10 @@ Ars0n Framework v2 stores all scan data, scope targets, encrypted API keys, user
    ```bash
    docker exec ars0n-framework-v2-db-1 pg_dump -U postgres -d ars0n -Fc > ars0n-backup-$(date +%Y%m%d-%H%M%S).dump
    ```
-2. **Back up your Master KEK** if running in production mode (`ARS0N_MASTER_KEY` or `/run/secrets/ars0n_master_key`), or confirm `/app/temp/.ars0n_master_key` inside the `api` container / volume is preserved.
+2. **Back up your Master KEK** if running in production mode (`ARS0N_MASTER_KEY` or `/run/secrets/ars0n_master_key`). On a local install the generated key is in the `api_secrets` Docker volume and survives updates. A PostgreSQL backup does not contain it, so back it up as well:
+   ```bash
+   docker cp ars0n-framework-v2-api-1:/app/temp/.ars0n_master_key ./ars0n-master-key.backup
+   ```
 3. **Check `CHANGELOG.md`** for any new required environment variables or overlay changes.
 
 ## Standard Upgrade (Built-in Update Scripts)
