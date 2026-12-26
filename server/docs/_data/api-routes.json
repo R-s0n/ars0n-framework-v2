@@ -1,0 +1,4811 @@
+{
+  "routes": [
+    {
+      "method": "POST",
+      "path": "/api/access-bypass/finding/{id}/triage",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/access-bypass/tools",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/access-bypass/trace/{id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/access-bypass/{scope_target_id}/candidate-endpoints",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/access-bypass/{scope_target_id}/denied-endpoints",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/access-bypass/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/access-bypass/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/access-bypass/{scope_target_id}/{tool}/cancel",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/access-bypass/{scope_target_id}/{tool}/results",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/access-bypass/{scope_target_id}/{tool}/runs",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/access-bypass/{scope_target_id}/{tool}/scan",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/access-bypass/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/access-bypass/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/access-bypass/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/access-bypass/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/access-bypass/{scope_target_id}/{tool}/status",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/activity",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/audit-log",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/invites",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/invites",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/admin/invites/{id}",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/users",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/admin/users/{id}",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "POST",
+      "path": "/api/amass-enum-company/run/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/amass-enum-company/status/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/amass-enum-company/{scan_id}/cloud-domains",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/amass-enum-company/{scan_id}/raw-results",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/amass-enum-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/amass-enum-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/amass-intel-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/amass-intel-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/amass-intel/network-range/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/amass-intel/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/amass-intel/scan/{scan_id}/network-ranges",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/amass-intel/{scanID}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/amass-intel/{scan_id}/asn",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/amass-intel/{scan_id}/networks",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/amass/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/amass/{scanID}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/amass/{scan_id}/asn",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/amass/{scan_id}/cloud",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/amass/{scan_id}/dns",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/amass/{scan_id}/ip",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/amass/{scan_id}/sp",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/amass/{scan_id}/subdomain",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/amass/{scan_id}/subnet",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/api-populator/process",
+      "policy": "auth",
+      "access": "Signed-in user (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/api/ai-api-keys",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "POST",
+      "path": "/api/api/ai-api-keys",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/api/ai-api-keys/{id}",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/api/ai-api-keys/{id}",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "GET",
+      "path": "/api/api/api-keys",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "POST",
+      "path": "/api/api/api-keys",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/api/api-keys/{id}",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/api/api-keys/{id}",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "GET",
+      "path": "/api/api/auto-scan-config",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/api/auto-scan-config",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "GET",
+      "path": "/api/api/auto-scan-state/{target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/api/auto-scan-state/{target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/api/auto-scan/session/start",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/api/auto-scan/session/{id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/api/auto-scan/session/{id}/cancel",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/api/auto-scan/session/{id}/final-stats",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/api/auto-scan/sessions",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/api/build-wordlist/{scope_target_id}/{type}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/api/company-domains/{scope_target_id}/{tool}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/api/company-domains/{scope_target_id}/{tool}/all",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/api/company-domains/{scope_target_id}/{tool}/{domain}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/api/database-export",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "POST",
+      "path": "/api/api/database-import",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "POST",
+      "path": "/api/api/database-import-base64",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "POST",
+      "path": "/api/api/database-import-url",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "POST",
+      "path": "/api/api/debug-export-file",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "POST",
+      "path": "/api/api/export-data",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "POST",
+      "path": "/api/api/google-dorking-domains",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/api/google-dorking-domains/{domain_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/api/google-dorking-domains/{target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/api/hackerone/program",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/api/hackerone/programs",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/api/hackerone/test-key",
+      "policy": "auth",
+      "access": "Signed-in user (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/api/maintenance/prune",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "GET",
+      "path": "/api/api/mcp-config",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/api/mcp-config",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "GET",
+      "path": "/api/api/mcp-config/health",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/api/reverse-whois-domains",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/api/reverse-whois-domains/{domain_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/api/reverse-whois-domains/{target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/api/scope-targets-for-export",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "GET",
+      "path": "/api/api/scope-targets/{id}/shufflednscustom-scans",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/api/scope-targets/{id}/target-urls",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/api/target-urls/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/api/target-urls/{id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/api/target-urls/{id}/roi-score",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/api/target-urls/{id}/screenshot",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/application-questions/answers/{answer_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/application-questions/answers/{answer_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/application-questions/{scope_target_id}/answers",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/application-questions/{scope_target_id}/answers",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/archive-hosts/{tool}/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/arjun-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/arjun-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/arjun/results/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/arjun/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/arjun/status/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/assetfinder/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/assetfinder/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/attack-surface-asset-counts/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/attack-surface-assets/add",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/attack-surface-assets/{asset_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/attack-surface-assets/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/attack-vector-model",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/attack-vectors/item/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/attack-vectors/item/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/attack-vectors/item/{id}/notes",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/attack-vectors/item/{id}/request",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/attack-vectors/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/attack-vectors/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/attack-vectors/{scope_target_id}/completeness",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/attack-vectors/{scope_target_id}/consolidate",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/attack-vectors/{scope_target_id}/coverage",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/attack-vectors/{scope_target_id}/pointers",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/attack-vectors/{scope_target_id}/pointers/{pointer_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/attack-vectors/{scope_target_id}/reflection-probe",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/attack-vectors/{scope_target_id}/reflection-probe/cancel",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/attack-vectors/{scope_target_id}/reflection-probe/results",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/attack-vectors/{scope_target_id}/reflection-probe/status",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/attack-vectors/{scope_target_id}/selection",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/attack-vectors/{scope_target_id}/selection",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/attack-vectors/{scope_target_id}/summary",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/auth-flows/flow/{flow_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/auth-flows/flow/{flow_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth-flows/flow/{flow_id}/refresh-classification",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth-flows/flow/{flow_id}/replay",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth-flows/flow/{flow_id}/steps",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth-flows/flow/{flow_id}/steps",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/auth-flows/steps/{step_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/auth-flows/steps/{step_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth-flows/steps/{step_id}/replay",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth-flows/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth-flows/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth-flows/{scope_target_id}/from-captures",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth-flows/{scope_target_id}/refresh-from-captures",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth-recording/active/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth-recording/capture",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth-recording/heartbeat",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth-recording/start",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth-recording/stop",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth-recording/target/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/auth-recording/{recording_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth-recording/{recording_id}/import",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth-recording/{recording_id}/requests",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/auth-recording/{recording_id}/requests",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/accept-invite",
+      "policy": "public",
+      "access": "Public (no sign-in required)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/extension/exchange",
+      "policy": "public",
+      "access": "Public (no sign-in required)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/extension/pair-code",
+      "policy": "auth",
+      "access": "Signed-in user (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/login",
+      "policy": "public",
+      "access": "Public (no sign-in required)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/logout",
+      "policy": "auth",
+      "access": "Signed-in user (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/mfa/enroll",
+      "policy": "auth",
+      "access": "Signed-in user (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/mfa/recovery-codes",
+      "policy": "auth",
+      "access": "Signed-in user (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/mfa/verify",
+      "policy": "auth",
+      "access": "Signed-in user (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/password",
+      "policy": "auth",
+      "access": "Signed-in user (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/sessions",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/auth/sessions/{id}",
+      "policy": "auth",
+      "access": "Signed-in user (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/setup",
+      "policy": "public",
+      "access": "Public (no sign-in required)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/status",
+      "policy": "public",
+      "access": "Public (no sign-in required)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/tokens",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/tokens",
+      "policy": "auth",
+      "access": "Signed-in user (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/auth/tokens/{id}",
+      "policy": "auth",
+      "access": "Signed-in user (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/webauthn/credentials",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/auth/webauthn/credentials/{id}",
+      "policy": "auth",
+      "access": "Signed-in user (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/webauthn/login/begin",
+      "policy": "public",
+      "access": "Public (no sign-in required)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/webauthn/login/finish",
+      "policy": "public",
+      "access": "Public (no sign-in required)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/webauthn/register/begin",
+      "policy": "auth",
+      "access": "Signed-in user (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/webauthn/register/finish",
+      "policy": "auth",
+      "access": "Signed-in user (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/authz/client-identifiers/id/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/authz/client-identifiers/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/authz/client-identifiers/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/authz/client-identifiers/{scope_target_id}/auto-detect",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/authz/dac/level/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/authz/dac/level/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/authz/dac/object/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/authz/dac/object/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/authz/dac/object/{id}/levels",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/authz/dac/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/authz/dac/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/authz/identity-patterns/id/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/authz/identity-patterns/id/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/authz/identity-patterns/id/{id}/replay",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/authz/identity-patterns/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/authz/identity-patterns/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/authz/policy/entity/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/authz/policy/entity/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/authz/policy/entity/{id}/instances",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/authz/policy/entity/{id}/permissions",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/authz/policy/instance/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/authz/policy/instance/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/authz/policy/instance/{id}/settings",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/authz/policy/permission/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/authz/policy/permission/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/authz/policy/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/authz/policy/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/authz/rbac/action/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/authz/rbac/action/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/authz/rbac/role/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/authz/rbac/role/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/authz/rbac/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/authz/rbac/{scope_target_id}/actions",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/authz/rbac/{scope_target_id}/matrix",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/authz/rbac/{scope_target_id}/roles",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/authz/summary/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/burpsuite/populate",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "POST",
+      "path": "/api/cache/finding/{id}/triage",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cache/tools",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cache/trace/{id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cache/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/cache/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/cache/{scope_target_id}/{tool}/cancel",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cache/{scope_target_id}/{tool}/results",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cache/{scope_target_id}/{tool}/runs",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/cache/{scope_target_id}/{tool}/scan",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cache/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/cache/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cache/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/cache/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cache/{scope_target_id}/{tool}/status",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/censys-company/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/censys-company/status/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/cewl-urls/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/cewl-wordlist/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cewl-wordlist/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/cewl/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cewl/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cloud-enum-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/cloud-enum-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/cloud-enum/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cloud-enum/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/cmdi/finding/{id}/triage",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cmdi/tools",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cmdi/trace/{id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cmdi/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/cmdi/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/cmdi/{scope_target_id}/{tool}/cancel",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cmdi/{scope_target_id}/{tool}/results",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cmdi/{scope_target_id}/{tool}/runs",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/cmdi/{scope_target_id}/{tool}/scan",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cmdi/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/cmdi/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cmdi/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/cmdi/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cmdi/{scope_target_id}/{tool}/status",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/company-tools",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/company-tools/{scope_target_id}/settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/company-tools/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/company-tools/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/consolidate-attack-surface/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/consolidate-company-domains/{id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/consolidate-company-domains/{id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/consolidate-network-ranges/{id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/consolidate-network-ranges/{id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/consolidate-subdomains/{id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/consolidate-subdomains/{id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/consolidated-company-domains/{id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/consolidated-endpoints/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/consolidated-endpoints/{scope_target_id}/add",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/consolidated-endpoints/{scope_target_id}/consolidate",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/consolidated-endpoints/{scope_target_id}/delete",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/consolidated-endpoints/{scope_target_id}/override",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/consolidated-endpoints/{scope_target_id}/repair-keys",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/consolidated-endpoints/{scope_target_id}/restore",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/consolidated-endpoints/{scope_target_id}/status/{scan_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/consolidated-network-ranges/{id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/consolidated-subdomains/{id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/ctl-company/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/ctl-company/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/ctl/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/ctl/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/discovered-endpoints/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dnsx-company/run/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dnsx-company/status/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dnsx-company/{scan_id}/dns-records",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dnsx-company/{scan_id}/raw-results",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dnsx-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dnsx-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/docs",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/docs/file",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/docs/image",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/docs/search",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/endpoint-investigation/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/endpoint-investigation/{scope_target_id}/results",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/endpoint-investigation/{scope_target_id}/status/{scan_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/endpoint-scan/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/endpoint-scan/{scope_target_id}/cancel/{run_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/endpoint-scan/{scope_target_id}/latest",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/endpoint-scan/{scope_target_id}/results",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/endpoint-scan/{scope_target_id}/status/{run_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/endpoint-validation/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/endpoint-validation/{scope_target_id}/latest",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/endpoint-validation/{scope_target_id}/status/{scan_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/exposed-git/finding/{id}/triage",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/exposed-git/tools",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/exposed-git/trace/{id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/exposed-git/{scope_target_id}/candidate-endpoints",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/exposed-git/{scope_target_id}/git-endpoints",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/exposed-git/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/exposed-git/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/exposed-git/{scope_target_id}/{tool}/cancel",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/exposed-git/{scope_target_id}/{tool}/results",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/exposed-git/{scope_target_id}/{tool}/runs",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/exposed-git/{scope_target_id}/{tool}/scan",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/exposed-git/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/exposed-git/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/exposed-git/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/exposed-git/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/exposed-git/{scope_target_id}/{tool}/status",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/ffuf-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/ffuf-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/ffuf-url/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/ffuf-url/status/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/ffuf-wordlists",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/ffuf-wordlists/upload",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/ffuf-wordlists/{wordlist_id}",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "GET",
+      "path": "/api/flow-config/{scope_target_id}/detection",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/flow-config/{scope_target_id}/detection",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/flow-config/{scope_target_id}/endpoints",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/flow-config/{scope_target_id}/endpoints/selection",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/flow-config/{scope_target_id}/endpoints/summary",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/flow-config/{scope_target_id}/engagement",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/flow-config/{scope_target_id}/engagement",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/flow-config/{scope_target_id}/engagement/{field}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/flow-detection/exclusions/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/flow-detection/{scope_target_id}/cancel",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/flow-detection/{scope_target_id}/dry-run",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/flow-detection/{scope_target_id}/exclusions",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/flow-detection/{scope_target_id}/exclusions",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/flow-detection/{scope_target_id}/run",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/flow-detection/{scope_target_id}/status",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/flow-metrics/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/flow-threat-links/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/flow-threat-links/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/fuzz/findings/triage",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/fuzz/findings/{finding_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/fuzz/flow/{flow_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/fuzz/flow/{flow_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/fuzz/option-reference",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/fuzz/runs/{run_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/fuzz/runs/{run_id}/cancel",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/fuzz/seed/{endpoint_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/fuzz/steps/{step_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/fuzz/steps/{step_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/fuzz/steps/{step_id}/preview",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/fuzz/triage-states",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/fuzz/{scope_target_id}/endpoints",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/fuzz/{scope_target_id}/findings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/fuzz/{scope_target_id}/flow",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/fuzz/{scope_target_id}/flows",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/fuzz/{scope_target_id}/flows",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/fuzz/{scope_target_id}/latest-run",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/fuzz/{scope_target_id}/run",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/fuzz/{scope_target_id}/settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/fuzz/{scope_target_id}/settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/fuzz/{scope_target_id}/steps",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/fuzz/{scope_target_id}/steps/reorder",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/gau-url-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/gau-url-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/gau-url/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/gau-url/status/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/gau/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/gau/{scanID}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/github-recon/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/github-recon/status/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/goals",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/goals/{goal_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/goals/{goal_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/goals/{goal_id}/activate",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/goals/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/goals/{scope_target_id}/coverage",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/gospider-url-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/gospider-url-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/gospider-url/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/gospider-url/status/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/gospider/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/gospider/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/graphql/detect-endpoints",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/graphql/finding/{id}/triage",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/graphql/tools",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/graphql/trace/{id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/graphql/{scope_target_id}/candidate-endpoints",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/graphql/{scope_target_id}/known-endpoints",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/graphql/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/graphql/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/graphql/{scope_target_id}/{tool}/cancel",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/graphql/{scope_target_id}/{tool}/results",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/graphql/{scope_target_id}/{tool}/runs",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/graphql/{scope_target_id}/{tool}/scan",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/graphql/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/graphql/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/graphql/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/graphql/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/graphql/{scope_target_id}/{tool}/status",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/health",
+      "policy": "public",
+      "access": "Public (no sign-in required)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/healthz",
+      "policy": "public",
+      "access": "Public (no sign-in required)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/httpx-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/httpx-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/httpx/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/httpx/{scanID}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/hunt-coverage/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/investigate-fqdns/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/investigate/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/investigate/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/ip-port-scan/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/ip-port-scan/status/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/ip-port-scan/{scan_id}/discovered-ips",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/ip-port-scan/{scan_id}/live-web-servers",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/ip-port-scan/{scan_id}/metadata-results",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/ip-port-scan/{scan_id}/metadata-scans",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/katana-company-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/katana-company-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/katana-company/run/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/katana-company/status/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/katana-company/target/{scope_target_id}/cloud-assets",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/katana-url-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/katana-url-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/katana-url/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/katana-url/status/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/knowledge-base",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/knowledge-base/file",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/knowledge-base/search",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/lfi/finding/{id}/triage",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/lfi/tools",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/lfi/trace/{id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/lfi/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/lfi/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/lfi/{scope_target_id}/{tool}/cancel",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/lfi/{scope_target_id}/{tool}/results",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/lfi/{scope_target_id}/{tool}/runs",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/lfi/{scope_target_id}/{tool}/scan",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/lfi/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/lfi/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/lfi/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/lfi/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/lfi/{scope_target_id}/{tool}/status",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/linkfinder-js-files/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/linkfinder-url-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/linkfinder-url-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/linkfinder-url/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/linkfinder-url/status/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/manual-crawl/capture",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/manual-crawl/capture/batch",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/manual-crawl/captures/target/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/manual-crawl/captures/target/{scope_target_id}/auth-candidates",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/manual-crawl/captures/{session_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/manual-crawl/cleanup",
+      "policy": "auth",
+      "access": "Signed-in user (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/manual-crawl/endpoints/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/manual-crawl/heartbeat",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/manual-crawl/hosts/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/manual-crawl/hosts/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/manual-crawl/hosts/{scope_target_id}/promote",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/manual-crawl/hosts/{scope_target_id}/purge-out-of-scope",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/manual-crawl/probe-candidates/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/manual-crawl/sessions/all",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/manual-crawl/sessions/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/manual-crawl/start",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/manual-crawl/stop",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/mcp-config",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/mcp-config",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "GET",
+      "path": "/api/mcp-config/health",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/mechanisms/examples/{example_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/mechanisms/examples/{example_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/mechanisms/{scope_target_id}/examples",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/mechanisms/{scope_target_id}/examples",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/metabigor-asn/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/metabigor-company/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/metabigor-company/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/metabigor-company/{scan_id}/asn",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/metabigor-company/{scan_id}/networks",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/metabigor-ip/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/metabigor-ip/{scan_id}/intelligence",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/metabigor-netd/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/metabigor/network-range/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/metabigor/scan/{scan_id}/network-ranges",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/metadata/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/metadata/run-company",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/metadata/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/metadata/{scan_id}/cancel",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/methodology",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/methodology/{scope_target_id}/advice",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/methodology/{step}",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/misc/finding/{id}/triage",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/misc/tools",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/misc/trace/{id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/misc/{scope_target_id}/found-jwts",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/misc/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/misc/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/misc/{scope_target_id}/upload-candidates",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/misc/{scope_target_id}/{tool}/cancel",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/misc/{scope_target_id}/{tool}/results",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/misc/{scope_target_id}/{tool}/runs",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/misc/{scope_target_id}/{tool}/scan",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/misc/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/misc/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/misc/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/misc/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/misc/{scope_target_id}/{tool}/status",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/notable-objects/{object_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/notable-objects/{object_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/notable-objects/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/notable-objects/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/notes",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/notes/{note_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/notes/{note_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/notes/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/nuclei-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/nuclei-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/nuclei-scan/{scan_id}/status",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/nuclei-screenshot/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/nuclei-screenshot/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/nuclei-templates",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/oob-webhook",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/oob-webhook",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "POST",
+      "path": "/api/oob-webhook/rs0n/create",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "POST",
+      "path": "/api/oob-webhook/rs0n/sync",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "POST",
+      "path": "/api/oob-webhook/test",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "GET",
+      "path": "/api/param-enum/{scope_target_id}/preview",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/param-enum/{scope_target_id}/selection",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/param-enum/{scope_target_id}/targets",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/readyz",
+      "policy": "public",
+      "access": "Public (no sign-in required)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/redirect-ssrf/finding/{id}/triage",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/redirect-ssrf/tools",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/redirect-ssrf/trace/{id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/redirect-ssrf/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/redirect-ssrf/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/redirect-ssrf/{scope_target_id}/{tool}/cancel",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/redirect-ssrf/{scope_target_id}/{tool}/results",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/redirect-ssrf/{scope_target_id}/{tool}/runs",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/redirect-ssrf/{scope_target_id}/{tool}/scan",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/redirect-ssrf/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/redirect-ssrf/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/redirect-ssrf/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/redirect-ssrf/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/redirect-ssrf/{scope_target_id}/{tool}/status",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/replay-request/capture/{id}/raw",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/replay-request/flow/{flow_id}",
+      "policy": "replay_flow",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/replay-request/flow/{flow_id}/name",
+      "policy": "replay_flow",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/replay-request/flow/{flow_id}/name",
+      "policy": "replay_flow",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/replay-request/flow/{flow_id}/run",
+      "policy": "replay_flow",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/replay-request/flow/{flow_id}/run/{run_id}",
+      "policy": "replay_flow",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/replay-request/flow/{flow_id}/run/{run_id}/cancel",
+      "policy": "replay_flow",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/replay-request/send",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/replay-request/versions/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/replay-request/versions/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/replay-request/versions/{id}/send",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/replay-request/{scope_target_id}/captures",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/replay-request/{scope_target_id}/flows",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/replay-request/{scope_target_id}/variant-meta",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/replay-request/{scope_target_id}/variant-meta",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/replay-request/{scope_target_id}/variants",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/replay-request/{scope_target_id}/versions",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/replay-request/{scope_target_id}/versions",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/request-flow-builder/flow/{flow_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/request-flow-builder/flow/{flow_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/request-flow-builder/flow/{flow_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/request-flow-builder/flow/{flow_id}/preview",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/request-flow-builder/flow/{flow_id}/replay",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/request-flow-builder/flow/{flow_id}/runs",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/request-flow-builder/flow/{flow_id}/steps",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/request-flow-builder/flow/{flow_id}/steps/order",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/request-flow-builder/steps/{step_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/request-flow-builder/steps/{step_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/request-flow-builder/steps/{step_id}/move",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/request-flow-builder/steps/{step_id}/replay",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/request-flow-builder/{scope_target_id}/flows",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/request-flow-builder/{scope_target_id}/flows",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/request-flow-builder/{scope_target_id}/from-captures",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/request-flow-builder/{scope_target_id}/from-flow",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/roles",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/roles/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/roles/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/roles/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scan-hosts/{tool}/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/scans/{tool}/{scan_id}",
+      "policy": "tool_scan",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/scans/{tool}/{scan_id}/cancel",
+      "policy": "tool_scan",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scans/{tool}/{scan_id}/state",
+      "policy": "tool_scan",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/scope-rules",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/scope-rules/preview",
+      "policy": "auth",
+      "access": "Signed-in user (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/scope-rules/{rule_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/scope-rules/{rule_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scope-rules/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scope-target-metrics",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scope-target/{scope_target_id}/live-web-servers-count",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scope-targets/{scope_target_id}/hunt-coverage",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/scopetarget/add",
+      "policy": "auth",
+      "access": "Signed-in user (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/scopetarget/delete/{id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/read",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/access",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/scopetarget/{id}/access",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/scopetarget/{id}/activate",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/children",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/scopetarget/{id}/children",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/data",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/scopetarget/{id}/members",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/scopetarget/{id}/members/{user_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/scopetarget/{id}/nuclei-screenshot/run",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/amass",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/amass-enum-company",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/amass-intel",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/arjun",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/assetfinder",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/censys-company",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/cewl",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/cloud-enum",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/ctl",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/ctl-company",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/dnsx-company",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/ffuf-url",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/gau",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/gau-url",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/github-recon",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/gospider",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/gospider-url",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/httpx",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/investigate",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/ip-port",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/katana-company",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/katana-url",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/linkfinder-url",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/metabigor-company",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/metadata",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/nuclei",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/nuclei-screenshot",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/scopetarget/{id}/scans/nuclei/start",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/securitytrails-company",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/shodan-company",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/shuffledns",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/subdomainizer",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/subfinder",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/sublist3r",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/waf-probe",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/waybackurls",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/scans/x8",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/wildcard-nuclei-targets",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/scopetarget/{id}/workflow",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/security-controls/notes/{note_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/security-controls/notes/{note_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/security-controls/{scope_target_id}/notes",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/security-controls/{scope_target_id}/notes",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/securitytrails-company/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/securitytrails-company/status/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sensitive-leak/finding/{id}/triage",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sensitive-leak/tools",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sensitive-leak/trace/{id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sensitive-leak/{scope_target_id}/candidate-endpoints",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sensitive-leak/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sensitive-leak/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sensitive-leak/{scope_target_id}/{tool}/cancel",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sensitive-leak/{scope_target_id}/{tool}/results",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sensitive-leak/{scope_target_id}/{tool}/runs",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sensitive-leak/{scope_target_id}/{tool}/scan",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sensitive-leak/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sensitive-leak/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sensitive-leak/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sensitive-leak/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sensitive-leak/{scope_target_id}/{tool}/status",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/session-keepers/target/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/session-keepers/target/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/session-keepers/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/session-keepers/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/session-keepers/{id}/adopt-cookies",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/session-keepers/{id}/credentials",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/session-keepers/{id}/login-config",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/session-keepers/{id}/start",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/session-keepers/{id}/stop",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/session-refresh-runs/{run_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/session-refresh-runs/{run_id}/cancel",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/session-refresh-runs/{run_id}/input",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/session-tokens/target/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/session-tokens/target/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/session-tokens/target/{scope_target_id}/capture-oauth",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/session-tokens/target/{scope_target_id}/investigate",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/session-tokens/target/{scope_target_id}/investigate",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/session-tokens/target/{scope_target_id}/parse",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/session-tokens/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/session-tokens/{id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/session-tokens/{id}/activate",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/session-tokens/{id}/events",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/session-tokens/{id}/prove-refresh",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/session-tokens/{id}/refresh",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/session-tokens/{id}/refresh-recapture",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/session-tokens/{id}/validate",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/shodan-company/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/shodan-company/status/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/shuffledns/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/shuffledns/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/smuggling/finding/{id}/triage",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/smuggling/tools",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/smuggling/trace/{id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/smuggling/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/smuggling/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/smuggling/{scope_target_id}/{tool}/cancel",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/smuggling/{scope_target_id}/{tool}/results",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/smuggling/{scope_target_id}/{tool}/runs",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/smuggling/{scope_target_id}/{tool}/scan",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/smuggling/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/smuggling/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/smuggling/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/smuggling/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/smuggling/{scope_target_id}/{tool}/status",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sqli/finding/{id}/triage",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sqli/tools",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sqli/trace/{id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sqli/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sqli/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sqli/{scope_target_id}/{tool}/cancel",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sqli/{scope_target_id}/{tool}/results",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sqli/{scope_target_id}/{tool}/runs",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sqli/{scope_target_id}/{tool}/scan",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sqli/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sqli/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sqli/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sqli/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sqli/{scope_target_id}/{tool}/status",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/subdomainizer/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/subdomainizer/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/subfinder/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/subfinder/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sublist3r/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sublist3r/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/threat-model/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/threat-model/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/threat-model/{threat_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/threat-model/{threat_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/threat-model/{threat_id}/test-status",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/threat-notes",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/threat-notes/{note_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/threat-notes/{note_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/threat-notes/{threat_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/tool-endpoint-counts/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/tool-endpoints/{scope_target_id}/{tool}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/tool-guidance",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/tool-output/run/{tool}/{scan_id}",
+      "policy": "tool_scan",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/tool-output/runs/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/tool-output/tools",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/tool-preferences/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/tool-preferences/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/triage/{scope_target_id}/run",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/triage/{scope_target_id}/run/cancel",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/triage/{scope_target_id}/run/evidence",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/triage/{scope_target_id}/run/response",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/triage/{scope_target_id}/run/status",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/triage/{scope_target_id}/run/verdicts",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/triage/{scope_target_id}/settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/triage/{scope_target_id}/settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/user/preferences",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/user/preferences",
+      "policy": "auth",
+      "access": "Signed-in user (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/user/settings",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/user/settings",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "GET",
+      "path": "/api/users/collaborators",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/version",
+      "policy": "public",
+      "access": "Public (no sign-in required)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/waf-probe/abort/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/waf-probe/config-schema",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/waf-probe/config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/waf-probe/config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/waf-probe/dry-run/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/waf-probe/recommendations/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/waf-probe/recommendations/{scope_target_id}/{scan_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/waf-probe/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/waf-probe/run-multi",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/waf-probe/run/{run_id}/results",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/waf-probe/status/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/waf-probe/trip-ledger",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/waybackurls-url-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/waybackurls-url-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/waybackurls/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/waybackurls/status/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/wildcard-tools",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/wildcard-tools/{scope_target_id}/settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/wildcard-tools/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/wildcard-tools/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workflows",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflows",
+      "policy": "auth",
+      "access": "Signed-in user (api:write)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/workflows/{id}",
+      "policy": "auth",
+      "access": "Signed-in user (api:write)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/workflows/{id}",
+      "policy": "auth",
+      "access": "Signed-in user (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/x8-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/x8-config/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/x8/results/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/x8/run",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/x8/status/{scan_id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/xss/finding/{id}/triage",
+      "policy": "child_resource",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/xss/tools",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/xss/trace/{id}",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/xss/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/xss/{scope_target_id}/section-settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/xss/{scope_target_id}/{tool}/cancel",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/xss/{scope_target_id}/{tool}/results",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/xss/{scope_target_id}/{tool}/runs",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/xss/{scope_target_id}/{tool}/scan",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/xss/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/xss/{scope_target_id}/{tool}/selection",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/xss/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/xss/{scope_target_id}/{tool}/settings",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/xss/{scope_target_id}/{tool}/status",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    }
+  ],
+  "total_routes": 801
+}

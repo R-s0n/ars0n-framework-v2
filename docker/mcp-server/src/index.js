@@ -76,6 +76,7 @@ const { replayRequestSchema, replayRequest, manageRequestVersionsSchema, manageR
 const { manageFlowDetectionSchema, manageFlowDetection, manageFlowConfigSchema, manageFlowConfig, getFlowMetricsSchema, getFlowMetrics } = require('./tools/flowdetection');
 const { manageFlowBuilderSchema, manageFlowBuilder } = require('./tools/flowbuilder');
 const { browseKnowledgeBaseSchema, browseKnowledgeBase, readKnowledgeFileSchema, readKnowledgeFile, searchKnowledgeBaseSchema, searchKnowledgeBase } = require('./tools/knowledgebase');
+const { searchDocsSchema, searchDocs, readDocsSchema, readDocs } = require('./tools/docs');
 const { getAttackPlaybookSchema, getAttackPlaybook } = require('./tools/attackplaybook');
 const { getSessionRefreshPlaybookSchema, getSessionRefreshPlaybook } = require('./tools/sessionrefresh');
 const { listWorkflowsSchema, listWorkflows, getWorkflowSchema, getWorkflow } = require('./tools/workflowbook');
@@ -877,6 +878,16 @@ OWNED FLAGS ARE NOT OPTIONS. Pass owned_flags true to option_reference; the reas
 
   server.tool('search_knowledge_base', 'Search the vendored bug bounty knowledge base by literal substring OR structured facets (attack_id from attackCatalog.json, tech stack, attack surface, auth_state, severity, min_bounty, program) across 732 offline-enriched accepted reports, 119 rejection/false-positive rules, and 4,454 deduplicated HackerOne reports. Always check category="rejected" before writing a report to rule out common N/A or duplicate traps. Pass any hit\'s path and line_number as offset to read_knowledge_file for full context.', searchKnowledgeBaseSchema.shape, async (params) => {
     const result = await searchKnowledgeBase(params);
+    return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+  });
+
+  server.tool('search_docs', 'Search the built-in Ars0n Framework documentation (install, workflows, tools, settings, API, troubleshooting, and lessons). These docs explain how the app works; use search_knowledge_base for bug bounty hunting methodology and disclosed reports. Pass any hit\'s path and line_number as offset to read_docs.', searchDocsSchema.shape, async (params) => {
+    const result = await searchDocs(params);
+    return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+  });
+
+  server.tool('read_docs', 'Read one Ars0n Framework documentation page, a window at a time (1-based line offset and limit, with a 20,000-character ceiling). These docs explain how the app works; use read_knowledge_file for bug bounty hunting methodology and disclosed reports.', readDocsSchema.shape, async (params) => {
+    const result = await readDocs(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 

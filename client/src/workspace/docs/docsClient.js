@@ -206,13 +206,22 @@ const TOOL_KEY_TO_DOC_SLUG = {
   'upload-bypass': 'upload-bypass',
   'jwt-tool': 'jwt-tool',
   pphack: 'pphack',
+  // Workflow-native workspace cards that link directly to their step/guide docs
+  authentication: 'workflows/url/authentication',
+  authorization: 'workflows/url/authorization',
+  'endpoint-consolidation': 'workflows/url/endpoints',
+  'flow-detection': 'workflows/url/request-flows',
+  investigate: 'workflows/company/consolidate-root-domains',
+  'manual-crawl': 'guides/record-a-manual-crawl',
+  stride: 'workflows/url/threat-modeling',
+  triage: 'workflows/url/attack-vectors',
 };
 
 export function docPathForTool(toolKey) {
   if (!toolKey) return null;
   const k = String(toolKey).trim().toLowerCase();
-  const slug = TOOL_KEY_TO_DOC_SLUG[k] || k.replace(/_/g, '-');
-  return `tools/${slug}`;
+  const mapped = TOOL_KEY_TO_DOC_SLUG[k] || k.replace(/_/g, '-');
+  return mapped.includes('/') ? mapped : `tools/${mapped}`;
 }
 
 export function docPathForWorkflowStep(workflowKey, sectionId) {

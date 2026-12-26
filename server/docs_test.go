@@ -98,7 +98,14 @@ func TestEmbeddedDocsIndexFileSearchAndImageGuards(t *testing.T) {
 	if err := json.Unmarshal(recSearch.Body.Bytes(), &searchResp); err != nil {
 		t.Fatalf("decode /docs/search: %v", err)
 	}
-	if searchResp.Returned == 0 || searchResp.Hits[0].Path != "run/update-the-framework" {
+	foundUpdate := false
+	for _, h := range searchResp.Hits {
+		if h.Path == "run/update-the-framework" {
+			foundUpdate = true
+			break
+		}
+	}
+	if searchResp.Returned == 0 || !foundUpdate {
 		t.Fatalf("unexpected search hits: %+v", searchResp)
 	}
 

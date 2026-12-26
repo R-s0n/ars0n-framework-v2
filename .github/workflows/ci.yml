@@ -157,6 +157,7 @@ jobs:
           set -euo pipefail
           node scripts/gen-attack-catalog.mjs --check
           node scripts/gen-knowledge-index.mjs --check
+          node scripts/gen-docs.mjs --check
           node scripts/bump-version.mjs --check
           node scripts/supply-chain/release-audit.mjs
       - name: Verify docker-compose manifests and PostgreSQL 18 pin
