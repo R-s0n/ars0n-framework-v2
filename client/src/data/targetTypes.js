@@ -5,12 +5,21 @@
  * @property {string} tag
  * @property {string} phrase
  * @property {string} oneLine
+ * @property {string} unlocks
+ * @property {string} inputHint
+ * @property {string} placeholder
+ * @property {(value: string) => { valid: boolean, message: string }} validate
+ * @property {(value: string) => string} identityKey
  * @property {'company'|'wildcard'|'url'} workflow
  * @property {{ key: string, noun: string, nounOne: string }} headlineMetric
  * @property {boolean} hasAutoScan
  * @property {Array<{ id: string, label: string, run: (target: any) => void }>} rowActions
  * @property {'available'|'coming-soon'} status
  */
+
+const DOMAIN_REGEX = /^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+const URL_REGEX = /^(https?:\/\/)?[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(\/[a-zA-Z0-9._/-]*)?$/;
+const COMPANY_REGEX = /^[a-zA-Z0-9\s.-]+$/;
 
 /** @type {TargetTypeRecord[]} */
 export const TARGET_TYPES = [
@@ -20,7 +29,22 @@ export const TARGET_TYPES = [
     labelInSentence: 'company',
     tag: 'Company',
     phrase: 'a company',
-    oneLine: "Map an organization's root domains, IP ranges, and cloud assets.",
+    oneLine: 'An organization and everything it owns.',
+    unlocks: 'Unlocks network ranges, root domains and cloud assets.',
+    inputHint: 'Organization name. Letters, numbers, spaces, dots and hyphens.',
+    placeholder: 'Northwind Group',
+    validate: (raw) => {
+      const val = String(raw || '').trim();
+      if (!val || !COMPANY_REGEX.test(val)) {
+        return {
+          valid: false,
+          message:
+            'Invalid Company name. Only letters, numbers, spaces, dots, and hyphens are allowed. Example: Google Inc',
+        };
+      }
+      return { valid: true, message: '' };
+    },
+    identityKey: (raw) => `Company:${String(raw || '').trim().toLowerCase()}`,
     workflow: 'company',
     headlineMetric: { key: 'root_domains', noun: 'root domains', nounOne: 'root domain' },
     hasAutoScan: false,
@@ -33,7 +57,28 @@ export const TARGET_TYPES = [
     labelInSentence: 'wildcard',
     tag: 'Wildcard',
     phrase: 'a wildcard domain',
-    oneLine: 'Discover subdomains, probe live servers, and scan a wildcard domain.',
+    oneLine: 'A domain and everything under it.',
+    unlocks: 'Unlocks subdomain discovery and Auto scan.',
+    inputHint: "As written in the program's scope, with *. in front.",
+    placeholder: '*.northwind.example',
+    validate: (raw) => {
+      let val = String(raw || '').trim();
+      if (!val) {
+        return { valid: false, message: 'Invalid Wildcard format. Example: *.google.com' };
+      }
+      if (!val.startsWith('*.')) {
+        val = `*.${val}`;
+      }
+      if (!DOMAIN_REGEX.test(val.slice(2))) {
+        return { valid: false, message: 'Invalid Wildcard format. Example: *.google.com' };
+      }
+      return { valid: true, message: '' };
+    },
+    identityKey: (raw) => {
+      const trimmed = String(raw || '').trim().toLowerCase();
+      const normalized = trimmed.startsWith('*.') ? trimmed : `*.${trimmed}`;
+      return `Wildcard:${normalized}`;
+    },
     workflow: 'wildcard',
     headlineMetric: { key: 'subdomains', noun: 'subdomains', nounOne: 'subdomain' },
     hasAutoScan: true,
@@ -46,7 +91,28 @@ export const TARGET_TYPES = [
     labelInSentence: 'URL',
     tag: 'URL',
     phrase: 'a single URL',
-    oneLine: 'Crawl, map, and test a single web application origin in depth.',
+    oneLine: 'One web application at a single address.',
+    unlocks: 'Unlocks crawling, attack vectors and the attack tools.',
+    inputHint: 'Full origin or path, starting with https:// or http://.',
+    placeholder: 'https://app.northwind.example',
+    validate: (raw) => {
+      const val = String(raw || '').trim();
+      if (!val || !URL_REGEX.test(val)) {
+        return {
+          valid: false,
+          message: 'Invalid URL. Example: https://example.google.com/path',
+        };
+      }
+      return { valid: true, message: '' };
+    },
+    identityKey: (raw) => {
+      const trimmed = String(raw || '').trim().toLowerCase().replace(/\/+$/, '');
+      const withScheme =
+        trimmed.startsWith('http://') || trimmed.startsWith('https://')
+          ? trimmed
+          : `https://${trimmed}`;
+      return `URL:${withScheme}`;
+    },
     workflow: 'url',
     headlineMetric: { key: 'attack_vectors', noun: 'attack vectors', nounOne: 'attack vector' },
     hasAutoScan: false,

@@ -8561,6 +8561,7 @@ function App() {
         handleSelect={handleSelect}
         handleFormSubmit={handleSubmit}
         errorMessage={errorMessage}
+        scopeTargets={scopeTargets}
       /></Suspense>)}
 
       {showAccountSecurityModal && (<Suspense fallback={null}><AccountSecurityModal
