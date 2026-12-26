@@ -153,6 +153,8 @@ export default function AppShell({
             sectionId={route?.sectionId || 'overview'}
             ws={ws}
             onNavigate={navigate}
+            lockedSections={ws.sectionLocks}
+            freshlyUnlocked={ws.freshlyUnlockedSections}
           />
         )}
         <main id="af-main" className="af-pane" tabIndex={-1}>

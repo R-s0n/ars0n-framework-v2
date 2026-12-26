@@ -22,7 +22,8 @@ import { useAutoScanState } from './workspace/useAutoScanState.js';
 import CompanyWorkflow from './workspace/CompanyWorkflow.js';
 import WildcardWorkflow from './workspace/WildcardWorkflow.js';
 import URLWorkflow from './workspace/URLWorkflow.js';
-import { getSection, sectionLabelFor } from './workspace/sections/index.js';
+import { getSection, getWorkflow, sectionLabelFor } from './workspace/sections/index.js';
+import { computeSectionLocks, useTargetDataLocks } from './workspace/sections/locks.js';
 import { createScanStore } from './scan/scanStore.js';
 import ScanStateProvider from './scan/ScanStateProvider.js';
 import { buildScanSources } from './scan/scanSources.js';
@@ -8381,6 +8382,63 @@ function App() {
     [autoScan?.isRunning, autoScan?.isPaused, autoScan?.currentStep, autoScan?.steps]
   );
 
+  const activeWorkflowDef = useMemo(() => {
+    if (!activeTarget) return null;
+    const key = workflowForTargetType(activeTarget.type);
+    return key ? getWorkflow(key) : null;
+  }, [activeTarget]);
+
+  const targetDataRefreshSignal = [
+    consolidatedNetworkRangesCount,
+    amassIntelNetworkRanges?.length || 0,
+    consolidatedCompanyDomainsCount,
+    attackSurfaceASNsCount,
+    attackSurfaceCloudAssetsCount,
+    attackSurfaceFQDNsCount,
+    attackSurfaceIPAddressesCount,
+    attackSurfaceLiveWebServersCount,
+    attackSurfaceNetworkRangesCount,
+    consolidatedEndpointCount,
+    attackVectorCounts?.total || 0,
+    reverseWhoisDomains?.length || 0,
+    mostRecentIPPortScan?.scan_id || '',
+    mostRecentIPPortScan?.status || '',
+    mostRecentHttpxScan?.scan_id || '',
+    mostRecentHttpxScan?.status || '',
+    mostRecentShuffleDNSScan?.scan_id || '',
+    mostRecentShuffleDNSScan?.status || '',
+    mostRecentShuffleDNSCustomScan?.scan_id || '',
+    mostRecentShuffleDNSCustomScan?.status || '',
+    mostRecentCeWLScan?.scan_id || '',
+    mostRecentCeWLScan?.status || '',
+    mostRecentGoSpiderScan?.scan_id || '',
+    mostRecentGoSpiderScan?.status || '',
+    mostRecentSubdomainizerScan?.scan_id || '',
+    mostRecentSubdomainizerScan?.status || '',
+    mostRecentCTLCompanyScan?.status || '',
+    mostRecentSecurityTrailsCompanyScan?.status || '',
+    mostRecentCensysCompanyScan?.status || '',
+    mostRecentGitHubReconScan?.status || '',
+    mostRecentShodanCompanyScan?.status || '',
+    mostRecentMetabigorCompanyScan?.status || '',
+    mostRecentGoogleDorkingScanStatus || '',
+    autoScan?.currentStep || '',
+  ].join('|');
+
+  const {
+    targetData,
+    freshlyUnlockedIds,
+    freshlyUnlockedSet: freshlyUnlockedSections,
+    dismissUnlockedSection,
+    refreshTargetData,
+  } = useTargetDataLocks({
+    activeTarget,
+    workflow: activeWorkflowDef,
+    routeSectionId: route?.sectionId || 'overview',
+    scanStore,
+    refreshSignal: targetDataRefreshSignal,
+  });
+
   const ws = {
     WAF_POSTURE,
     activeTarget,
@@ -8415,6 +8473,7 @@ function App() {
     deleteThreatNote,
     detectRun,
     detectRunLive,
+    dismissUnlockedSection,
     dnsRecords,
     dnsxCompanyDnsRecords,
     dnsxScannedDomainsCount,
@@ -8704,15 +8763,20 @@ function App() {
     needsSetupTools: null,
     openConfigUpload,
     paramTargetCounts,
+    refreshTargetData,
     replace,
     reverseWhoisDomains,
     route,
     scanHistory,
     scopeTargets,
     screenshotCount,
+    sectionLocks: null,
     selectTarget,
     sessionTokenCounts,
     sessionTtl,
+    freshlyUnlockedIds,
+    freshlyUnlockedSections,
+    targetData,
     setAccessModalTarget,
     setCompanyConfigTool,
     setCrawlerConfigTool,
@@ -8816,6 +8880,7 @@ function App() {
     wafProbeTargetCount,
     wildfireProgress,
   };
+  ws.sectionLocks = computeSectionLocks(activeWorkflowDef, targetData, ws, scanStore);
 
   return (
     <ScanStateProvider
