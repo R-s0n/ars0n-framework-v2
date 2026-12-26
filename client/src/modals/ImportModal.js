@@ -1,139 +1,90 @@
-import { Modal, Button, Form, Spinner, Alert, Card, Badge, ButtonGroup } from 'react-bootstrap';
-import { FaUpload, FaFileImport, FaDatabase, FaCheckCircle, FaExclamationTriangle, FaArrowLeft, FaLink, FaFile } from '../components/ui/icons';
-import { useState, useRef } from 'react';
+import React, { useRef, useState } from 'react';
+import { Form } from 'react-bootstrap';
+import { AppModal, Button, Callout, SegmentedControl } from '../components/ui';
+import { formatBytes } from '../utils/formatters';
 
-function ImportModal({ show, handleClose, onSuccess, showBackButton, onBackClick }) {
+function isValidUrl(str) {
+  try {
+    const parsed = new URL(str);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function uploadFileWithProgress(url, formData, onProgress) {
+  return new Promise((resolve, reject) => {
+    if (typeof XMLHttpRequest === 'undefined') {
+      fetch(url, { method: 'POST', body: formData })
+        .then(async (res) => {
+          if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
+          return res.json();
+        })
+        .then(resolve)
+        .catch(reject);
+      return;
+    }
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url);
+    if (xhr.upload && typeof onProgress === 'function') {
+      xhr.upload.onprogress = (evt) => {
+        if (evt.lengthComputable && evt.total > 0) {
+          onProgress(Math.round((evt.loaded / evt.total) * 100));
+        }
+      };
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve(JSON.parse(xhr.responseText || '{}'));
+        } catch {
+          resolve({});
+        }
+      } else {
+        reject(new Error(xhr.responseText || `Import failed (HTTP ${xhr.status})`));
+      }
+    };
+    xhr.onerror = () => reject(new Error('Network error while uploading file.'));
+    xhr.send(formData);
+  });
+}
+
+export default function ImportModal({
+  show,
+  handleClose,
+  onHide,
+  onSuccess,
+  showBackButton = false,
+  onBackClick = null,
+}) {
+  const closeFn = onHide || handleClose;
+
+  const [importMethod, setImportMethod] = useState('file');
   const [selectedFile, setSelectedFile] = useState(null);
   const [importUrl, setImportUrl] = useState('');
-  const [importMethod, setImportMethod] = useState('file'); // 'file' or 'url'
   const [isImporting, setIsImporting] = useState(false);
+  const [uploadPct, setUploadPct] = useState(null);
   const [importResult, setImportResult] = useState(null);
   const [error, setError] = useState('');
   const [isDragOver, setIsDragOver] = useState(false);
   const fileInputRef = useRef(null);
 
-  const handleFileSelect = (event) => {
-    const file = event.target.files[0];
-    handleFileSelection(file);
-  };
-
   const handleFileSelection = (file) => {
     setError('');
     setImportResult(null);
-    
-    if (file) {
-      if (!file.name.endsWith('.rs0n')) {
-        setError('Invalid file type. Please select a .rs0n file.');
-        setSelectedFile(null);
-        return;
-      }
-      
-      if (file.size > 2 * 1024 * 1024 * 1024) { // 2GB limit
-        setError('File is too large. Maximum size is 2GB.');
-        setSelectedFile(null);
-        return;
-      }
-      
-      setSelectedFile(file);
-    }
-  };
-
-  const handleDragOver = (event) => {
-    event.preventDefault();
-    setIsDragOver(true);
-  };
-
-  const handleDragLeave = (event) => {
-    event.preventDefault();
-    setIsDragOver(false);
-  };
-
-  const handleDrop = (event) => {
-    event.preventDefault();
-    setIsDragOver(false);
-    
-    const files = event.dataTransfer.files;
-    if (files.length > 0) {
-      handleFileSelection(files[0]);
-    }
-  };
-
-  const handleImport = async () => {
-    if (importMethod === 'file' && !selectedFile) {
-      setError('Please select a file to import.');
-      return;
-    }
-
-    if (importMethod === 'url' && !importUrl.trim()) {
-      setError('Please enter a URL to import.');
-      return;
-    }
-
-    if (importMethod === 'url' && !isValidUrl(importUrl.trim())) {
-      setError('Please enter a valid URL.');
-      return;
-    }
-
-    setIsImporting(true);
-    setError('');
-    setImportResult(null);
-
-    try {
-      let response;
-      
-      if (importMethod === 'file') {
-        const formData = new FormData();
-        formData.append('file', selectedFile);
-
-        response = await fetch(`/api/api/database-import`, {
-          method: 'POST',
-          body: formData
-        });
-      } else {
-        response = await fetch(`/api/api/database-import-url`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ url: importUrl.trim() })
-        });
-      }
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`Import failed: ${errorText}`);
-      }
-
-      const result = await response.json();
-      setImportResult(result);
+    if (!file) return;
+    if (!file.name.endsWith('.rs0n')) {
+      setError('Invalid file type. Select a .rs0n file.');
       setSelectedFile(null);
-      setImportUrl('');
-      
-      // Reset file input
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
-      }
-      
-      // Call success callback if provided
-      if (onSuccess && typeof onSuccess === 'function') {
-        onSuccess(result);
-      }
-      
-    } catch (error) {
-      console.error('Import failed:', error);
-      setError(`Import failed: ${error.message}`);
-    } finally {
-      setIsImporting(false);
+      return;
     }
-  };
-
-  const isValidUrl = (string) => {
-    try {
-      new URL(string);
-      return true;
-    } catch (_) {
-      return false;
+    if (file.size > 2 * 1024 * 1024 * 1024) {
+      setError('File is too large. Maximum size is 2 GB.');
+      setSelectedFile(null);
+      return;
     }
+    setSelectedFile(file);
   };
 
   const handleReset = () => {
@@ -141,260 +92,243 @@ function ImportModal({ show, handleClose, onSuccess, showBackButton, onBackClick
     setImportUrl('');
     setError('');
     setImportResult(null);
+    setUploadPct(null);
     setIsDragOver(false);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleModalClose = () => {
+    if (isImporting) return;
     handleReset();
-    handleClose();
+    closeFn?.();
   };
 
-  const formatFileSize = (bytes) => {
-    if (bytes === 0) return '0 Bytes';
-    const k = 1024;
-    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+  const handleImport = async () => {
+    if (importMethod === 'file' && !selectedFile) {
+      setError('Select a .rs0n file to import.');
+      return;
+    }
+    if (importMethod === 'url' && !isValidUrl(importUrl.trim())) {
+      setError('Enter a valid http:// or https:// URL.');
+      return;
+    }
+
+    setIsImporting(true);
+    setUploadPct(importMethod === 'file' ? 0 : null);
+    setError('');
+    setImportResult(null);
+
+    try {
+      let result;
+      if (importMethod === 'file') {
+        const formData = new FormData();
+        formData.append('file', selectedFile);
+        result = await uploadFileWithProgress('/api/api/database-import', formData, setUploadPct);
+      } else {
+        const response = await fetch('/api/api/database-import-url', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: importUrl.trim() }),
+        });
+        if (!response.ok) {
+          throw new Error((await response.text()) || `HTTP ${response.status}`);
+        }
+        result = await response.json();
+      }
+
+      setImportResult(result);
+      setSelectedFile(null);
+      setImportUrl('');
+      setUploadPct(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      onSuccess?.(result);
+    } catch (err) {
+      setError(`Import failed: ${err.message}`);
+    } finally {
+      setIsImporting(false);
+      setUploadPct(null);
+    }
   };
+
+  const urlValid = importUrl.trim() ? isValidUrl(importUrl.trim()) : false;
+  const canImport =
+    !isImporting && (importMethod === 'file' ? Boolean(selectedFile) : urlValid);
+  const footerMeta =
+    importMethod === 'file' && selectedFile ? formatBytes(selectedFile.size) : 'Maximum 2 GB (.rs0n)';
 
   return (
-    <Modal data-bs-theme="dark" show={show} onHide={handleModalClose} size="lg">
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">
-          <FaFileImport className="me-2" />
-          Import Database
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        {error && (
-          <Alert variant="danger" dismissible onClose={() => setError('')}>
-            <FaExclamationTriangle className="me-2" />
-            {error}
-          </Alert>
-        )}
+    <AppModal
+      show={show}
+      onHide={handleModalClose}
+      size="md"
+      title="Import database"
+      lead="Restore scope targets and scan records from an exported .rs0n archive."
+      footerMeta={footerMeta}
+      footerActions={
+        <>
+          <Button
+            tier="primary"
+            size="lg"
+            busy={isImporting}
+            busyLabel="Importing\u2026"
+            disabled={!canImport}
+            onClick={handleImport}
+          >
+            Import database
+          </Button>
+          {showBackButton && onBackClick && (
+            <Button tier="secondary" size="lg" disabled={isImporting} onClick={onBackClick}>
+              Back
+            </Button>
+          )}
+          <Button tier="link" size="lg" disabled={isImporting} onClick={handleModalClose}>
+            Cancel
+          </Button>
+        </>
+      }
+    >
+      <div className="af-form-stack">
+        <SegmentedControl
+          label="Import method"
+          value={importMethod}
+          onChange={(next) => {
+            setImportMethod(next);
+            setError('');
+          }}
+          options={[
+            { value: 'file', label: 'Upload file' },
+            { value: 'url', label: 'Import from URL' },
+          ]}
+        />
 
         {importResult && (
-          <Alert variant="success" dismissible onClose={() => setImportResult(null)}>
-            <FaCheckCircle className="me-2" />
-            <strong>Import Successful!</strong>
-            <ul className="mt-2 mb-0">
-              <li>Imported {importResult.imported_scope_targets} scope targets</li>
-              <li>Processed {importResult.imported_tables} database tables</li>
-              <li>Total records imported: {importResult.total_records}</li>
-            </ul>
-          </Alert>
+          <Callout tone="success" compact>
+            <strong>Import complete.</strong> Imported {importResult.imported_scope_targets} scope
+            targets across {importResult.imported_tables} tables ({importResult.total_records}{' '}
+            records).
+          </Callout>
         )}
 
-        <div className="mb-4">
-          <h6 className="text-white mb-2">
-            <FaDatabase className="me-2" />
-            Database Import
-          </h6>
-          <p className="text-white-50 small mb-3">
-            Import a previously exported .rs0n database file to restore scope targets and all associated data. 
-            This will merge the data with existing records, updating any conflicts.
-          </p>
-          
-          {/* Import Method Toggle */}
-          <div className="mb-3">
-            <ButtonGroup className="w-100">
-              <Button
-                variant={importMethod === 'file' ? 'danger' : 'outline-danger'}
-                onClick={() => setImportMethod('file')}
-                className="d-flex align-items-center justify-content-center"
-              >
-                <FaFile className="me-2" />
-                Upload File
-              </Button>
-              <Button
-                variant={importMethod === 'url' ? 'danger' : 'outline-danger'}
-                onClick={() => setImportMethod('url')}
-                className="d-flex align-items-center justify-content-center"
-              >
-                <FaLink className="me-2" />
-                Import from URL
-              </Button>
-            </ButtonGroup>
-          </div>
-        </div>
-
-        {/* File Upload Area */}
-        {importMethod === 'file' && (
-          <>
-            <Card 
-              className={`mb-4 border-2 ${isDragOver ? 'border-danger bg-danger bg-opacity-10' : selectedFile ? 'border-success' : 'border-dashed border-secondary'}`}
-              style={{ 
-                cursor: 'pointer',
-                transition: 'all 0.2s ease-in-out',
-                borderStyle: selectedFile ? 'solid' : 'dashed'
+        {importMethod === 'file' ? (
+          <div className="af-a5-stack">
+            <div
+              role="button"
+              tabIndex={0}
+              className={`af-dropzone${isDragOver ? ' is-dragover' : ''}${selectedFile ? ' has-file' : ''}`}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragOver(true);
               }}
-              onDragOver={handleDragOver}
-              onDragLeave={handleDragLeave}
-              onDrop={handleDrop}
+              onDragLeave={(e) => {
+                e.preventDefault();
+                setIsDragOver(false);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragOver(false);
+                if (e.dataTransfer.files?.length > 0) {
+                  handleFileSelection(e.dataTransfer.files[0]);
+                }
+              }}
               onClick={() => fileInputRef.current?.click()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  fileInputRef.current?.click();
+                }
+              }}
             >
-              <Card.Body className="text-center py-5">
-                {selectedFile ? (
-                  <div>
-                    <FaCheckCircle className="text-success mb-3" size={48} />
-                    <h5 className="text-white mb-2">{selectedFile.name}</h5>
-                    <p className="text-white-50 mb-2">
-                      Size: {formatFileSize(selectedFile.size)}
-                    </p>
-                    <Badge bg="success" className="p-2">
-                      <FaFileImport className="me-1" />
-                      Ready to Import
-                    </Badge>
-                  </div>
-                ) : (
-                  <div>
-                    <FaUpload className={`mb-3 ${isDragOver ? 'text-danger' : 'text-white-50'}`} size={48} />
-                    <h5 className={`mb-2 ${isDragOver ? 'text-danger' : 'text-white'}`}>
-                      {isDragOver ? 'Drop your .rs0n file here' : 'Select or drag a .rs0n file'}
-                    </h5>
-                    <p className="text-white-50 mb-0">
-                      Click here or drag and drop your exported .rs0n database file
-                    </p>
-                  </div>
-                )}
-              </Card.Body>
-            </Card>
-
-            <Form.Control
-              ref={fileInputRef}
-              type="file"
-              accept=".rs0n"
-              onChange={handleFileSelect}
-              style={{ display: 'none' }}
-            />
-          </>
-        )}
-
-        {/* URL Input Area */}
-        {importMethod === 'url' && (
-          <Card className="mb-4 border-2 border-dashed border-secondary">
-            <Card.Body className="py-4">
-              <div className="text-center mb-3">
-                <FaLink className="text-white-50 mb-3" size={48} />
-                <h5 className="text-white mb-2">Import from URL</h5>
-                <p className="text-white-50 mb-3">
-                  Enter the URL of a .rs0n database file to import
-                </p>
-              </div>
-              
-              <Form.Group>
-                <Form.Label className="text-white">Database File URL</Form.Label>
-                <Form.Control
-                  type="url"
-                  placeholder="https://example.com/database.rs0n"
-                  value={importUrl}
-                  onChange={(e) => setImportUrl(e.target.value)}
-                  className="mb-3"
-                />
-              </Form.Group>
-
-              {importUrl.trim() && isValidUrl(importUrl.trim()) && (
-                <div className="text-center">
-                  <Badge bg="success" className="p-2">
-                    <FaCheckCircle className="me-1" />
-                    Valid URL - Ready to Import
-                  </Badge>
-                </div>
-              )}
-
-              {importUrl.trim() && !isValidUrl(importUrl.trim()) && (
-                <div className="text-center">
-                  <Badge bg="danger" className="p-2">
-                    <FaExclamationTriangle className="me-1" />
-                    Invalid URL Format
-                  </Badge>
-                </div>
-              )}
-            </Card.Body>
-          </Card>
-        )}
-
-        {/* Requirements */}
-        <Card className="bg-dark border-secondary">
-          <Card.Body className="py-3">
-            <h6 className="text-white mb-2">
-              {importMethod === 'file' ? 'File Requirements:' : 'URL Requirements:'}
-            </h6>
-            {importMethod === 'file' ? (
-              <ul className="text-white-50 small mb-0">
-                <li>File must have .rs0n extension</li>
-                <li>Maximum file size: 2GB</li>
-                <li>Must be a valid exported database file from this framework</li>
-                <li>Import will merge data and update existing records</li>
-              </ul>
-            ) : (
-              <ul className="text-white-50 small mb-0">
-                <li>URL must point to a valid .rs0n file</li>
-                <li>URL must be publicly accessible</li>
-                <li>Maximum file size: 2GB</li>
-                <li>Must be a valid exported database file from this framework</li>
-                <li>Import will merge data and update existing records</li>
-              </ul>
-            )}
-          </Card.Body>
-        </Card>
-      </Modal.Body>
-      
-      <Modal.Footer>
-        <div className="d-flex justify-content-between w-100">
-          <div className="d-flex gap-2">
-            {showBackButton && (
-              <Button
-                variant="outline-danger"
-                onClick={onBackClick}
-                disabled={isImporting}
-              >
-                <FaArrowLeft className="me-1" />
-                Back
-              </Button>
-            )}
-            {((importMethod === 'file' && selectedFile) || (importMethod === 'url' && importUrl.trim())) && (
-              <Button variant="outline-light" onClick={handleReset} disabled={isImporting}>
-                Clear {importMethod === 'file' ? 'Selection' : 'URL'}
-              </Button>
-            )}
-          </div>
-          <div className="d-flex gap-2">
-            <Button variant="secondary" onClick={handleModalClose} disabled={isImporting}>
-              Cancel
-            </Button>
-            <Button 
-              variant="danger" 
-              onClick={handleImport}
-              disabled={(importMethod === 'file' && !selectedFile) || (importMethod === 'url' && (!importUrl.trim() || !isValidUrl(importUrl.trim()))) || isImporting}
-            >
-              {isImporting ? (
+              <i
+                className={`bi ${selectedFile ? 'bi-check-circle' : 'bi-upload'}`}
+                style={{ fontSize: 'var(--font-size-20)' }}
+                aria-hidden="true"
+              />
+              {selectedFile ? (
                 <>
-                  <Spinner
-                    as="span"
-                    animation="border"
-                    size="sm"
-                    role="status"
-                    aria-hidden="true"
-                    className="me-2"
-                  />
-                  Importing...
+                  <strong>{selectedFile.name}</strong>
+                  <div className="af-a5-inline">
+                    <span className="af-a5-muted">{formatBytes(selectedFile.size)}</span>
+                    <Button
+                      tier="link"
+                      size="sm"
+                      disabled={isImporting}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleReset();
+                      }}
+                    >
+                      Clear
+                    </Button>
+                  </div>
                 </>
               ) : (
                 <>
-                  <FaFileImport className="me-2" />
-                  Import Database
+                  <strong>
+                    {isDragOver ? 'Drop your .rs0n file here' : 'Select or drag a .rs0n file'}
+                  </strong>
+                  <span className="af-a5-hint">
+                    Merges exported targets and updates existing records on conflict.
+                  </span>
                 </>
               )}
-            </Button>
+            </div>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".rs0n"
+              style={{ display: 'none' }}
+              onChange={(e) => handleFileSelection(e.target.files?.[0] || null)}
+            />
+
+            {isImporting && uploadPct !== null && (
+              <div className="af-a5-stack">
+                <div className="af-a5-split-head af-a5-hint">
+                  <span>{uploadPct < 100 ? 'Uploading archive\u2026' : 'Restoring database\u2026'}</span>
+                  <span className="af-tabular">{uploadPct}%</span>
+                </div>
+                <div
+                  className="af-progress-track"
+                  role="progressbar"
+                  aria-valuenow={uploadPct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                >
+                  <div className="af-progress-fill" style={{ width: `${uploadPct}%` }} />
+                </div>
+              </div>
+            )}
           </div>
-        </div>
-      </Modal.Footer>
-    </Modal>
+        ) : (
+          <Form.Group controlId="af-import-url">
+            <Form.Label className="af-a5-muted mb-1">Database file URL</Form.Label>
+            <div className="af-a5-inline">
+              <Form.Control
+                type="url"
+                style={{ flex: '1 1 16rem' }}
+                placeholder="https://example.com/database.rs0n"
+                value={importUrl}
+                disabled={isImporting}
+                isInvalid={Boolean(importUrl.trim()) && !urlValid}
+                onChange={(e) => {
+                  setImportUrl(e.target.value);
+                  setError('');
+                }}
+              />
+              {importUrl.trim() && (
+                <Button tier="link" size="sm" disabled={isImporting} onClick={handleReset}>
+                  Clear
+                </Button>
+              )}
+            </div>
+            <div className="af-a5-hint mt-1">
+              Must point to a publicly accessible .rs0n archive (maximum 2 GB).
+            </div>
+          </Form.Group>
+        )}
+
+        {error && <Callout tone="danger" compact>{error}</Callout>}
+      </div>
+    </AppModal>
   );
 }
-
-export default ImportModal; 

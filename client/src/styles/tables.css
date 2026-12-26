@@ -2539,3 +2539,201 @@
   border-bottom: 1px solid var(--border-hairline);
   background-color: var(--surface-panel);
 }
+
+/* ============================================================================
+ * A7 Form dialogs: radio cards, stepper, dropzone, progress (BUILD-SPEC 3.12, 3.20.2)
+ * ============================================================================ */
+
+.af-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.af-radio-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.af-radio-card {
+  appearance: none;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-panel);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: var(--transition-colors);
+}
+
+.af-radio-card:hover {
+  background-color: var(--surface-raised);
+}
+
+.af-radio-card[aria-checked="true"] {
+  background-color: var(--surface-raised);
+  border-color: var(--red-tint);
+  box-shadow: inset 2px 0 0 var(--red-tint);
+}
+
+.af-radio-card:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.af-radio-card.is-coming-soon {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.af-radio-dot {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 3px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--border-control);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.af-radio-card[aria-checked="true"] .af-radio-dot {
+  border-color: var(--red-tint);
+}
+
+.af-radio-card[aria-checked="true"] .af-radio-dot::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background-color: var(--red-tint);
+}
+
+.af-radio-card-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.af-radio-card-title {
+  font-size: var(--font-size-14);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text);
+}
+
+.af-radio-card-desc {
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+}
+
+.af-radio-card-unlocks {
+  font-size: var(--font-size-12);
+  color: var(--text-tertiary);
+}
+
+.af-stepper {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.af-stepper-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-13);
+  color: var(--text-tertiary);
+}
+
+.af-stepper-item.is-active {
+  color: var(--text);
+  font-weight: var(--font-weight-semibold);
+}
+
+.af-stepper-item.is-done {
+  color: var(--text-secondary);
+}
+
+.af-stepper-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-control);
+  font-size: var(--font-size-12);
+  font-variant-numeric: tabular-nums;
+}
+
+.af-stepper-item.is-active .af-stepper-num {
+  border-color: var(--red-tint);
+  color: var(--text);
+  background-color: var(--surface-raised);
+}
+
+.af-stepper-item.is-done .af-stepper-num {
+  border-color: var(--success-icon);
+  color: var(--success-text);
+  background-color: var(--success-bg);
+}
+
+.af-stepper-sep {
+  color: var(--text-tertiary);
+}
+
+.af-dropzone {
+  border: 1.5px dashed var(--border-control);
+  border-radius: var(--radius-lg);
+  background-color: var(--surface-panel);
+  padding: var(--space-6) var(--space-4);
+  text-align: center;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  transition: var(--transition-colors);
+}
+
+.af-dropzone:hover,
+.af-dropzone.is-dragover {
+  border-color: var(--red-tint);
+  background-color: var(--surface-raised);
+}
+
+.af-dropzone.has-file {
+  border-style: solid;
+  border-color: var(--success-icon);
+}
+
+.af-dropzone:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.af-progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background-color: var(--surface-raised);
+  overflow: hidden;
+}
+
+.af-progress-fill {
+  height: 100%;
+  background-color: var(--red-tint);
+  transition: width var(--duration-fast) var(--ease-out);
+}
