@@ -6,28 +6,55 @@ summary: Subdomains from search engines and public datasets.
 
 ## At a glance
 
-Workflow placement, network reach, prerequisites, and output.
+<!-- generated:glance -->
+| Property | Details |
+| --- | --- |
+| Used in | [Wildcard: Subdomain scraping](../workflows/wildcard/subdomain-scraping.md) |
+| Touches the target | Queries public or third-party sources (does not probe target directly) |
+| Needs | No API key required |
+| Gives you | subdomains |
+| Upstream | https://sidxparab.gitbook.io/subdomain-enumeration-guide/passive-enumeration/passive-sources |
+<!-- /generated -->
 
 ## Run it
 
-How to launch this tool from the workspace.
+1. Open your target in the workspace and navigate to [Wildcard: Subdomain scraping](../workflows/wildcard/subdomain-scraping.md).
+2. On the **Passive OSINT** card, press **Configure** if this tool exposes per-target options.
+3. Press **Scan** to start the run and monitor progress on the card or in **Activity**.
 
 ## Settings
 
-Options, defaults, and ranges generated from the code.
+This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
+
+<!-- generated:settings -->
+| Setting | Default | Range | What it does |
+| --- | --- | --- | --- |
+| Global rate limit (Settings, Rate limits) | `10` | 1 to 50 | Request rate for public passive sources. |
+<!-- /generated -->
 
 ## Read the results
 
-How to inspect, filter, and use the output.
+Press **Results** or the count on the **Passive OSINT** card when the run finishes. You can filter rows, copy selected items, export results, or move directly to the downstream consolidation step.
 
 ## Speed and safety
 
-Rate control and target impact notes.
+> [!WARNING]
+> Passive OSINT queries external public or keyed sources rather than probing the target directly. Keep API rate limits in mind and only work on targets you are authorized to test.
 
 ## Problems
 
-Common errors and how to recover.
+- [A scan fails or finds nothing](../fix/a-scan-fails-or-finds-nothing.md)
+- [Find your error message](../fix/find-your-error-message.md)
+- [Slow down or speed up](../guides/slow-down-or-speed-up.md)
 
 ## API and assistant
 
-How to invoke this tool from the HTTP API or MCP server.
+<!-- generated:api -->
+| Method | Endpoint | Access |
+| --- | --- | --- |
+| `GET` | `/api/scopetarget/{id}/scans/sublist3r` | Target viewer, editor, owner, or admin (api:read) |
+| `POST` | `/api/sublist3r/run` | Target editor, owner, or admin (api:write) |
+| `GET` | `/api/sublist3r/{scan_id}` | Target viewer, editor, owner, or admin (api:read) |
+
+**AI assistant:** Call `run_scan` (see [Assistant tool reference](../assistants/assistant-tool-reference.md)).
+<!-- /generated -->
