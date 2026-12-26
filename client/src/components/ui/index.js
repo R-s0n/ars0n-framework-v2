@@ -10,6 +10,7 @@ export { default as CardGrid } from './CardGrid';
 export { default as DataTable, standardRowActions } from './DataTable';
 export { default as PickerTable } from './PickerTable';
 export { default as ConfigureToolSheet } from './ConfigureToolSheet';
+export { default as MasterDetail, PanelHead } from './MasterDetail';
 export { default as SettingsPane } from './SettingsPane';
 export { useConfigDraft, draftFromToolSettings } from './useConfigDraft';
 export { default as FilterBar } from './FilterBar';

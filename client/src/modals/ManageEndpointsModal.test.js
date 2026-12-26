@@ -69,14 +69,29 @@ async function mount() {
   return document.body;
 }
 
-const tabs = (body) => [...body.querySelectorAll('.nav-link')].map((a) => a.textContent.trim());
-const shownPaths = (body) => [...body.querySelectorAll('.nav-link')].length
-  ? [...body.querySelectorAll('code, .font-monospace')].map((e) => e.textContent)
-  : [];
+const tabs = (body) => [...body.querySelectorAll('[role="tab"]')].map((a) => a.textContent.trim());
+
+async function openMoreFilters(body) {
+  const btn = [...body.querySelectorAll('button')].find((b) =>
+    (b.textContent || '').includes('More filters')
+  );
+  if (btn && btn.getAttribute('aria-expanded') !== 'true') {
+    await act(async () => {
+      btn.click();
+    });
+  }
+}
 
 async function selectValue(body, currentValue, next) {
-  const select = [...body.querySelectorAll('select')].find(
-    (s) => [...s.options].some((o) => o.value === next) && s.value === currentValue);
+  let select = [...body.querySelectorAll('select')].find(
+    (s) => [...s.options].some((o) => o.value === next) && s.value === currentValue
+  );
+  if (!select) {
+    await openMoreFilters(body);
+    select = [...body.querySelectorAll('select')].find(
+      (s) => [...s.options].some((o) => o.value === next) && s.value === currentValue
+    );
+  }
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
     setter.call(select, next);
@@ -86,20 +101,23 @@ async function selectValue(body, currentValue, next) {
 
 test('the tabs are verdict first, in the order work happens', async () => {
   const body = await mount();
-  const labels = tabs(body).map((t) => t.replace(/\s*\(\d+\)$/, ''));
+  const labels = tabs(body).map((t) => t.replace(/\s*\d+$/, '').trim());
   expect(labels).toEqual(['Valid', 'Ruled out', 'Unverified', 'Direct', 'Adjacent', 'All']);
 });
 
 test('it opens on Valid rather than All', async () => {
   const body = await mount();
-  const active = [...body.querySelectorAll('.nav-link')].find((a) => a.classList.contains('active'));
+  const active = [...body.querySelectorAll('[role="tab"]')].find(
+    (a) => a.getAttribute('aria-selected') === 'true'
+  );
   expect(active.textContent).toMatch(/^Valid/);
   // Four rows carry a valid verdict; the ruled out and unverified ones are not on screen.
-  expect(active.textContent).toContain('(4)');
+  expect(active.textContent).toContain('4');
 });
 
 test('the counts and options come from the rows, not from a hardcoded list', async () => {
   const body = await mount();
+  await openMoreFilters(body);
   const options = [...body.querySelectorAll('option')].map((o) => o.textContent);
   // Statuses present in the data, and nothing else.
   expect(options.some((o) => o.startsWith('200'))).toBe(true);
@@ -113,11 +131,12 @@ test('the counts and options come from the rows, not from a hardcoded list', asy
 
 test('parameters can be filtered for, and a query string counts as parameters', async () => {
   const body = await mount();
+  await openMoreFilters(body);
   // Two rows in the whole set take input: one with parameter rows, one with only a query string.
   expect([...body.querySelectorAll('option')].some((o) => o.textContent === 'With parameters (2)'))
     .toBe(true);
   await selectValue(body, '', 'with');
-  expect(body.textContent).toContain('2 shown');
+  expect(body.textContent).toMatch(/2 of 2|2 endpoints/);
 });
 
 test('the header block of counts and validation prose is gone', async () => {
@@ -135,12 +154,13 @@ test('the header block of counts and validation prose is gone', async () => {
 // here: the same bytes a fuzz step would be seeded with, so the two cannot describe different
 // requests.
 async function expandFirstRow(body) {
-  // Selected by its content, not by [role="button"] alone: react-bootstrap gives every Nav.Link that
-  // role too, so the first match is the Valid tab and clicking it expands nothing.
-  const header = [...body.querySelectorAll('[role="button"]')]
-    .find((el) => el.textContent.includes('/a') && el.textContent.includes('reqs'));
-  if (!header) throw new Error('no endpoint row to expand');
-  await act(async () => { header.click(); });
+  const row = [...body.querySelectorAll('tbody tr')].find((tr) => tr.textContent.includes('/a'));
+  if (!row) throw new Error('no endpoint row to expand');
+  const expandBtn = row.querySelector('button[aria-expanded]');
+  if (!expandBtn) throw new Error('no expand button on endpoint row');
+  await act(async () => {
+    expandBtn.click();
+  });
   return body.textContent;
 }
 

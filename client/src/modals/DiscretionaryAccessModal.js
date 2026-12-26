@@ -1,17 +1,17 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Modal, Row, Col, Button, Form, Spinner, Badge, ListGroup, Alert } from 'react-bootstrap';
-import { confirmDialog } from '../components/ui';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Form } from 'react-bootstrap';
+import {
+  AppModal,
+  Button,
+  Callout,
+  EmptyState,
+  InlineConfirm,
+  LoadingState,
+  MasterDetail,
+  PanelHead,
+} from '../components/ui';
+import { formatCount, matchesQuery } from '../utils/formatters';
 
-// Discretionary access control: access a holder can pass on, up to their own level.
-//
-// A Figma board is the canonical shape. The creator is an admin, an admin can invite someone as an
-// admin or as a user, a user can only invite other users. The bug being modelled is a user who
-// manages to hand out admin, so the screen is arranged around one question per level: what can this
-// level create, and what must it never be able to create. That question is answered with two rows
-// of chips rather than a number, because a rank and a ceiling side by side are easy to read past.
-
-// Ranks are stored as plain integers and the ladder reads top down from the most powerful, so the
-// row above is always the level an escalation would be reaching for.
 function byRankDesc(levels) {
   return [...levels].sort((a, b) => {
     const ar = Number.isFinite(a.rank) ? a.rank : 0;
@@ -21,11 +21,6 @@ function byRankDesc(levels) {
   });
 }
 
-// The server derives what each level may hand out, because the rule belongs in one place and the
-// same rule has to hold when something other than this modal reads the model. The local fallback
-// below only exists so a payload that predates the field still renders the right answer instead of
-// an empty column, and it applies exactly the rule the schema comment states: a level may grant any
-// level whose rank is at or below its ceiling.
 function grantableNames(level, levels) {
   const fromServer = level.grantable_levels || level.can_grant_levels;
   if (Array.isArray(fromServer)) {
@@ -33,9 +28,6 @@ function grantableNames(level, levels) {
   }
   if (level.can_grant === false) return [];
   const ceiling = level.grant_ceiling_rank;
-  // A missing ceiling is not the same as a ceiling of zero. Nothing has been recorded, so the level
-  // is unbounded until someone says otherwise, and unbounded is flagged in the UI rather than
-  // quietly treated as safe.
   if (ceiling === null || ceiling === undefined || ceiling === '') {
     return levels.map((l) => l.name);
   }
@@ -44,22 +36,23 @@ function grantableNames(level, levels) {
     .map((l) => l.name);
 }
 
-const DiscretionaryAccessModal = ({ show, handleClose, scopeTargetId }) => {
-  const [objects, setObjects] = useState([]);
-  const [selectedObjectId, setSelectedObjectId] = useState(null);
+export default function DiscretionaryAccessModal({ show, handleClose, onHide, scopeTargetId }) {
+  const closeFn = onHide || handleClose;
 
+  const [objects, setObjects] = useState([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedObjectId, setSelectedObjectId] = useState(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
   const [newObjectName, setNewObjectName] = useState('');
-  const [editingObjectId, setEditingObjectId] = useState(null);
-  const [editingObjectName, setEditingObjectName] = useState('');
+  const [renaming, setRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState('');
+  const [pendingDeleteObject, setPendingDeleteObject] = useState(null);
+  const [pendingDeleteLevel, setPendingDeleteLevel] = useState(null);
 
-  // Text fields commit on blur rather than on every keystroke, so an in progress edit lives here
-  // until it is worth a request. Selects and switches write straight through, since one click is
-  // already a finished decision.
   const [drafts, setDrafts] = useState({});
   const [newLevel, setNewLevel] = useState({ name: '', rank: '', description: '' });
 
@@ -72,12 +65,11 @@ const DiscretionaryAccessModal = ({ show, handleClose, scopeTargetId }) => {
       const data = await res.json();
       const list = Array.isArray(data) ? data : [];
       setObjects(list);
-      setSelectedObjectId((prev) => (prev && list.some((o) => o.id === prev)
-        ? prev
-        : (list[0] ? list[0].id : null)));
+      setSelectedObjectId((prev) =>
+        prev && list.some((o) => o.id === prev) ? prev : (list[0] ? list[0].id : null)
+      );
       setDrafts({});
     } catch (e) {
-      console.error('[DiscretionaryAccess] fetchObjects failed:', e);
       setError(`Could not load discretionary objects: ${e.message}`);
       setObjects([]);
     } finally {
@@ -90,7 +82,11 @@ const DiscretionaryAccessModal = ({ show, handleClose, scopeTargetId }) => {
     if (!show) {
       setSelectedObjectId(null);
       setNewObjectName('');
-      setEditingObjectId(null);
+      setRenaming(false);
+      setRenameValue('');
+      setPendingDeleteObject(null);
+      setPendingDeleteLevel(null);
+      setSearchQuery('');
       setDrafts({});
       setNewLevel({ name: '', rank: '', description: '' });
       setError('');
@@ -104,13 +100,10 @@ const DiscretionaryAccessModal = ({ show, handleClose, scopeTargetId }) => {
   );
 
   const levels = useMemo(
-    () => byRankDesc(Array.isArray(selectedObject && selectedObject.levels) ? selectedObject.levels : []),
+    () => byRankDesc(Array.isArray(selectedObject?.levels) ? selectedObject.levels : []),
     [selectedObject]
   );
 
-  // Distinct ranks, highest first, for the ceiling picker. The ceiling is stored as a number but
-  // choosing it by level name is the only way the choice reads as the sentence it represents:
-  // "may hand out anything at or below user".
   const ceilingOptions = useMemo(() => {
     const seen = new Set();
     const out = [];
@@ -123,9 +116,8 @@ const DiscretionaryAccessModal = ({ show, handleClose, scopeTargetId }) => {
     return out;
   }, [levels]);
 
-  // ---- objects ------------------------------------------------------------
-
-  const createObject = async () => {
+  const createObject = async (e) => {
+    if (e) e.preventDefault();
     const name = newObjectName.trim();
     if (!name || !scopeTargetId) return;
     setBusy(true);
@@ -141,8 +133,8 @@ const DiscretionaryAccessModal = ({ show, handleClose, scopeTargetId }) => {
       setNewObjectName('');
       await fetchObjects();
       if (created && created.id) setSelectedObjectId(created.id);
-    } catch (e) {
-      setError(e.message);
+    } catch (e2) {
+      setError(e2.message);
     } finally {
       setBusy(false);
     }
@@ -170,15 +162,16 @@ const DiscretionaryAccessModal = ({ show, handleClose, scopeTargetId }) => {
     }
   };
 
-  const deleteObject = async (object) => {
-    if (!(await confirmDialog({ title: 'Delete Object', message: `Delete "${object.name}"? Every level recorded under it goes with it.`, confirmLabel: 'Delete' }))) return;
+  const confirmDeleteObject = async () => {
+    if (!pendingDeleteObject) return;
     setBusy(true);
     try {
-      const res = await fetch(`/api/authz/dac/object/${object.id}`, { method: 'DELETE' });
+      const res = await fetch(`/api/authz/dac/object/${pendingDeleteObject.id}`, { method: 'DELETE' });
       if (!res.ok) throw new Error((await res.text()) || `Delete failed (${res.status})`);
-      if (selectedObjectId === object.id) setSelectedObjectId(null);
+      if (selectedObjectId === pendingDeleteObject.id) setSelectedObjectId(null);
+      setNotice(`Deleted ${pendingDeleteObject.name}.`);
+      setPendingDeleteObject(null);
       await fetchObjects();
-      setNotice(`Deleted ${object.name}.`);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -187,15 +180,11 @@ const DiscretionaryAccessModal = ({ show, handleClose, scopeTargetId }) => {
   };
 
   const commitObjectRename = async () => {
-    const id = editingObjectId;
-    const value = editingObjectName.trim();
-    setEditingObjectId(null);
-    const object = objects.find((o) => o.id === id);
-    if (!object || !value || value === object.name) return;
-    await updateObject(object, { name: value });
+    const value = renameValue.trim();
+    setRenaming(false);
+    if (!selectedObject || !value || value === selectedObject.name) return;
+    await updateObject(selectedObject, { name: value });
   };
-
-  // ---- levels -------------------------------------------------------------
 
   const draftFor = (level) => ({
     name: level.name,
@@ -204,10 +193,11 @@ const DiscretionaryAccessModal = ({ show, handleClose, scopeTargetId }) => {
     ...(drafts[level.id] || {}),
   });
 
-  const setDraft = (levelId, patch) => setDrafts((prev) => ({
-    ...prev,
-    [levelId]: { ...(prev[levelId] || {}), ...patch },
-  }));
+  const setDraft = (levelId, patch) =>
+    setDrafts((prev) => ({
+      ...prev,
+      [levelId]: { ...(prev[levelId] || {}), ...patch },
+    }));
 
   const putLevel = async (level, body) => {
     setBusy(true);
@@ -260,9 +250,6 @@ const DiscretionaryAccessModal = ({ show, handleClose, scopeTargetId }) => {
         body: JSON.stringify({
           name,
           rank,
-          // A new level defaults to granting its own level and nothing higher, which is the Figma
-          // rule and the safe reading. Anything looser has to be an explicit choice, because a
-          // ceiling above a level's own rank is escalation by design and should never be a default.
           grant_ceiling_rank: rank,
           can_grant: true,
           description: newLevel.description,
@@ -271,7 +258,7 @@ const DiscretionaryAccessModal = ({ show, handleClose, scopeTargetId }) => {
       if (!res.ok) throw new Error((await res.text()) || `Create failed (${res.status})`);
       setNewLevel({ name: '', rank: '', description: '' });
       await fetchObjects();
-      setNotice(`Added ${name} at rank ${rank}, granting up to itself. Widen the ceiling only if the application really lets it.`);
+      setNotice(`Added ${name} at rank ${rank}, granting up to itself.`);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -279,12 +266,13 @@ const DiscretionaryAccessModal = ({ show, handleClose, scopeTargetId }) => {
     }
   };
 
-  const deleteLevel = async (level) => {
-    if (!(await confirmDialog({ title: 'Delete Level', message: `Delete the level "${level.name}"?`, confirmLabel: 'Delete' }))) return;
+  const confirmDeleteLevel = async () => {
+    if (!pendingDeleteLevel) return;
     setBusy(true);
     try {
-      const res = await fetch(`/api/authz/dac/level/${level.id}`, { method: 'DELETE' });
+      const res = await fetch(`/api/authz/dac/level/${pendingDeleteLevel.id}`, { method: 'DELETE' });
       if (!res.ok) throw new Error((await res.text()) || `Delete failed (${res.status})`);
+      setPendingDeleteLevel(null);
       await fetchObjects();
     } catch (e) {
       setError(e.message);
@@ -293,13 +281,6 @@ const DiscretionaryAccessModal = ({ show, handleClose, scopeTargetId }) => {
     }
   };
 
-  // Reordering here is not cosmetic. Rank is the thing the model is about, so moving a level swaps
-  // the two ranks for real.
-  //
-  // The ceiling is stored as a rank number rather than a pointer to a level, so a swap would
-  // otherwise leave "may grant its own level" pointing at whoever now occupies that number. When a
-  // level's ceiling equals its own rank, that is a statement about itself, so the ceiling travels
-  // with it. A ceiling deliberately set to some other level is left exactly where it was.
   const moveLevel = async (index, delta) => {
     const target = index + delta;
     if (target < 0 || target >= levels.length) return;
@@ -307,15 +288,10 @@ const DiscretionaryAccessModal = ({ show, handleClose, scopeTargetId }) => {
     const b = levels[target];
     const aRank = Number.isFinite(a.rank) ? a.rank : 0;
     const bRank = Number.isFinite(b.rank) ? b.rank : 0;
-
-    // Two levels sharing a rank cannot be swapped, so the promoted one is pushed one clear of the
-    // other instead. Without this, arrow clicks on a freshly imported ladder do nothing at all.
     const aNew = aRank === bRank ? (delta < 0 ? bRank + 1 : bRank - 1) : bRank;
     const bNew = aRank === bRank ? bRank : aRank;
-
-    const carry = (level, oldRank, newRank) => (
-      level.grant_ceiling_rank === oldRank ? newRank : level.grant_ceiling_rank
-    );
+    const carry = (level, oldRank, newRank) =>
+      level.grant_ceiling_rank === oldRank ? newRank : level.grant_ceiling_rank;
 
     setBusy(true);
     setError('');
@@ -352,384 +328,424 @@ const DiscretionaryAccessModal = ({ show, handleClose, scopeTargetId }) => {
     }
   };
 
-  // ---- rendering ----------------------------------------------------------
+  const filteredObjects = useMemo(() => {
+    const q = searchQuery.trim();
+    if (!q) return objects;
+    return objects.filter((o) => matchesQuery(`${o.name || ''} ${o.description || ''}`, q));
+  }, [objects, searchQuery]);
 
-  const renderLevel = (level, index) => {
-    const d = draftFor(level);
-    const canGrant = level.can_grant !== false;
-    const rank = Number.isFinite(level.rank) ? level.rank : 0;
-    const ceiling = level.grant_ceiling_rank;
-    const unbounded = canGrant && (ceiling === null || ceiling === undefined || ceiling === '');
-    const grantable = grantableNames(level, levels);
-    const grantableSet = new Set(grantable);
-    const blocked = levels.map((l) => l.name).filter((n) => !grantableSet.has(n));
-    const grantsAbove = canGrant && (unbounded
-      ? levels.some((l) => (Number.isFinite(l.rank) ? l.rank : 0) > rank)
-      : Number(ceiling) > rank);
-
-    return (
-      <div key={level.id} className="border border-secondary rounded p-2 mb-2">
-        <Row className="g-2 align-items-end">
-          <Col xs="auto" className="d-flex flex-column" style={{ fontSize: '0.75rem' }}>
-            <i
-              role="button"
-              className="bi bi-arrow-up text-white-50"
-              title="Promote: swap ranks with the level above"
-              onClick={() => moveLevel(index, -1)}
-              style={{ opacity: index === 0 ? 0.25 : 1 }}
-            />
-            <i
-              role="button"
-              className="bi bi-arrow-down text-white-50"
-              title="Demote: swap ranks with the level below"
-              onClick={() => moveLevel(index, 1)}
-              style={{ opacity: index === levels.length - 1 ? 0.25 : 1 }}
-            />
-          </Col>
-          <Col md={3}>
-            <Form.Label className="text-white small mb-1">Level</Form.Label>
-            <Form.Control
-              size="sm"
-              value={d.name}
-              onChange={(e) => setDraft(level.id, { name: e.target.value })}
-              onBlur={() => { if (d.name.trim() && d.name !== level.name) updateLevel(level, {}); }}
-              onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-            />
-          </Col>
-          <Col md={2}>
-            <Form.Label className="text-white small mb-1">Rank</Form.Label>
-            <Form.Control
-              size="sm"
-              type="number"
-              value={d.rank}
-              onChange={(e) => setDraft(level.id, { rank: e.target.value })}
-              onBlur={() => { if (String(rank) !== d.rank) updateLevel(level, {}); }}
-              onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-            />
-          </Col>
-          <Col md={2} className="d-flex align-items-center">
-            <Form.Check
-              type="switch"
-              id={`dac-can-grant-${level.id}`}
-              className="text-white small mt-3"
-              label="Can grant"
-              checked={canGrant}
-              onChange={(e) => updateLevel(level, { can_grant: e.target.checked })}
-            />
-          </Col>
-          <Col md={3}>
-            <Form.Label className="text-white small mb-1">Grant ceiling</Form.Label>
-            <Form.Select
-              size="sm"
-              disabled={!canGrant}
-              value={ceiling === null || ceiling === undefined ? '' : String(ceiling)}
-              onChange={(e) => updateLevel(level, {
-                grant_ceiling_rank: e.target.value === '' ? null : parseInt(e.target.value, 10),
-              })}
-            >
-              <option value="">No ceiling recorded</option>
-              {ceilingOptions.map((o) => (
-                <option key={o.rank} value={String(o.rank)}>
-                  up to {o.name} (rank {o.rank})
-                </option>
-              ))}
-            </Form.Select>
-          </Col>
-          <Col md={1} className="d-flex align-items-center justify-content-end">
-            <i
-              role="button"
-              className="bi bi-trash text-danger mt-3"
-              title="Delete level"
-              onClick={() => deleteLevel(level)}
-            />
-          </Col>
-        </Row>
-
-        {/* The answer to the only question this screen asks, spelled out for every level so it can
-            be read without doing arithmetic on two numbers. */}
-        <div className="d-flex flex-wrap align-items-center gap-2 mt-2">
-          <span className="text-white-50" style={{ fontSize: '0.72rem', minWidth: '108px' }}>
-            {level.name} may create
-          </span>
-          {!canGrant ? (
-            <span className="text-white-50 fst-italic" style={{ fontSize: '0.72rem' }}>
-              nothing, this level cannot hand out access at all
-            </span>
-          ) : grantable.length === 0 ? (
-            <span className="text-white-50 fst-italic" style={{ fontSize: '0.72rem' }}>
-              nothing at or below the ceiling
-            </span>
-          ) : (
-            grantable.map((n) => (
-              <Badge key={n} bg="success" style={{ fontWeight: 500 }}>{n}</Badge>
-            ))
-          )}
-        </div>
-        {blocked.length > 0 && (
-          <div className="d-flex flex-wrap align-items-center gap-2 mt-1">
-            <span className="text-white-50" style={{ fontSize: '0.72rem', minWidth: '108px' }}>
-              must not create
-            </span>
-            {blocked.map((n) => (
-              <span
-                key={n}
-                style={{
-                  border: '1px solid #dc3545',
-                  color: '#ff8a8a',
-                  borderRadius: '4px',
-                  padding: '1px 8px',
-                  fontSize: '0.7rem',
-                  fontWeight: 600,
-                }}
-              >
-                {n}
-              </span>
-            ))}
-            <span className="text-white-50" style={{ fontSize: '0.68rem' }}>
-              a grant that lands here is the escalation
-            </span>
-          </div>
-        )}
-        {unbounded && (
-          <div className="text-warning mt-1" style={{ fontSize: '0.7rem' }}>
-            No ceiling recorded, so this level is treated as able to hand out anything, including
-            levels above itself. Pin the ceiling down before testing, otherwise nothing it grants can
-            be called a violation.
-          </div>
-        )}
-        {grantsAbove && !unbounded && (
-          <div className="text-warning mt-1" style={{ fontSize: '0.7rem' }}>
-            This level can grant above its own rank. That is escalation by design, so record why the
-            application allows it.
-          </div>
-        )}
-      </div>
-    );
-  };
+  const footerMeta = `${formatCount(objects.length)} ${objects.length === 1 ? 'object' : 'objects'}`;
 
   return (
-    <Modal data-bs-theme="dark" show={show} onHide={handleClose} size="xl" dialogClassName="modal-90w">
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">Discretionary Access Control</Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="text-white" style={{ minHeight: '72vh' }}>
-        {!scopeTargetId ? (
-          <div className="text-center text-white-50 py-5">Select a scope target first.</div>
-        ) : (
-          <>
-            {error && <Alert variant="danger" dismissible onClose={() => setError('')}>{error}</Alert>}
-            {notice && <Alert variant="info" dismissible onClose={() => setNotice('')} className="py-2 small">{notice}</Alert>}
+    <AppModal
+      show={show}
+      onHide={closeFn}
+      size="xl"
+      bodyFlush
+      title="Discretionary access control"
+      lead="Model grant ladders and escalation ceilings per object"
+      headerActions={
+        <Button
+          tier="icon"
+          size="sm"
+          icon="bi-arrow-clockwise"
+          aria-label="Reload discretionary objects"
+          disabled={loading || busy}
+          onClick={fetchObjects}
+        />
+      }
+      closeInFooter
+      footerMeta={footerMeta}
+    >
+      {!scopeTargetId ? (
+        <div className="af-md-empty-wrap">
+          <EmptyState title="No scope target selected" description="Select a scope target first." />
+        </div>
+      ) : loading && objects.length === 0 ? (
+        <div className="af-md-empty-wrap">
+          <LoadingState label="Loading discretionary access objects\u2026" />
+        </div>
+      ) : (
+        <MasterDetail
+          items={filteredObjects}
+          itemKey={(o) => String(o.id)}
+          selectedKey={selectedObjectId ? String(selectedObjectId) : null}
+          onSelect={(_, o) => {
+            setSelectedObjectId(o.id);
+            setRenaming(false);
+            setPendingDeleteObject(null);
+            setPendingDeleteLevel(null);
+          }}
+          listAriaLabel="Discretionary objects"
+          listHead={{
+            title: 'Objects',
+            count: objects.length,
+            emptyText: 'No objects recorded yet.',
+          }}
+          filter={{
+            query: searchQuery,
+            onQueryChange: setSearchQuery,
+            placeholder: 'Filter objects\u2026',
+            total: objects.length,
+            shown: filteredObjects.length,
+          }}
+          listFooter={
+            <Form className="af-a5-inline" onSubmit={createObject}>
+              <Form.Control
+                size="sm"
+                style={{ flex: '1 1 8rem' }}
+                placeholder="Board, document, project"
+                value={newObjectName}
+                onChange={(e) => setNewObjectName(e.target.value)}
+              />
+              <Button
+                type="submit"
+                tier="primary"
+                size="sm"
+                disabled={busy || !newObjectName.trim()}
+              >
+                Add
+              </Button>
+            </Form>
+          }
+          renderItem={(o) => (
+            <>
+              <div className="af-md-item-title-row">
+                <span className="af-md-item-title">{o.name}</span>
+                <span className="af-a5-tag af-tabular">
+                  {Array.isArray(o.levels) ? o.levels.length : 0}
+                </span>
+              </div>
+              {o.description && <span className="af-md-item-meta">{o.description}</span>}
+            </>
+          )}
+          empty={{
+            title: objects.length === 0 ? 'No objects yet' : 'Select an object',
+            description:
+              'An object is whatever access is held over and then passed on: a board, workspace, or shared document.',
+          }}
+          detail={
+            selectedObject ? (
+              <div className="af-a5-stack">
+                <PanelHead
+                  title={
+                    renaming ? (
+                      <Form.Control
+                        size="sm"
+                        autoFocus
+                        value={renameValue}
+                        onChange={(e) => setRenameValue(e.target.value)}
+                        onBlur={commitObjectRename}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') { e.preventDefault(); commitObjectRename(); }
+                          if (e.key === 'Escape') setRenaming(false);
+                        }}
+                      />
+                    ) : (
+                      selectedObject.name
+                    )
+                  }
+                  lead="Levels ordered most powerful first. A level may grant anything at or below its ceiling."
+                  actions={
+                    <>
+                      {!renaming && (
+                        <Button
+                          tier="secondary"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => {
+                            setRenaming(true);
+                            setRenameValue(selectedObject.name);
+                          }}
+                        >
+                          Rename
+                        </Button>
+                      )}
+                      <Button
+                        tier="secondary"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => setPendingDeleteObject(selectedObject)}
+                      >
+                        Delete object
+                      </Button>
+                    </>
+                  }
+                />
 
-            <Row>
-              {/* LEFT: the things access is held over */}
-              <Col md={3} className="border-end border-secondary" style={{ maxHeight: '68vh', overflowY: 'auto' }}>
-                <div className="text-white-50 small text-uppercase mb-2">Objects</div>
-                <div className="d-flex gap-2 mb-2">
-                  <Form.Control
-                    size="sm"
-                    placeholder="Board, document, project"
-                    value={newObjectName}
-                    onChange={(e) => setNewObjectName(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); createObject(); } }}
-                  />
-                  <Button size="sm" variant="outline-danger" disabled={busy || !newObjectName.trim()} onClick={createObject}>
-                    <i className="bi bi-plus-lg" />
-                  </Button>
+                {error && <Callout tone="danger" compact>{error}</Callout>}
+                {notice && <Callout tone="info" compact>{notice}</Callout>}
+
+                <InlineConfirm
+                  open={Boolean(pendingDeleteObject)}
+                  tone="danger"
+                  title={pendingDeleteObject ? `Delete "${pendingDeleteObject.name}"?` : ''}
+                  body="This can't be undone. Every level recorded under it goes with it."
+                  confirmLabel="Delete object"
+                  pending={busy}
+                  pendingLabel="Deleting\u2026"
+                  onCancel={() => {
+                    if (busy) return;
+                    setPendingDeleteObject(null);
+                  }}
+                  onConfirm={confirmDeleteObject}
+                />
+
+                <InlineConfirm
+                  open={Boolean(pendingDeleteLevel)}
+                  tone="danger"
+                  title={pendingDeleteLevel ? `Delete level "${pendingDeleteLevel.name}"?` : ''}
+                  body="This can't be undone."
+                  confirmLabel="Delete level"
+                  pending={busy}
+                  pendingLabel="Deleting\u2026"
+                  onCancel={() => {
+                    if (busy) return;
+                    setPendingDeleteLevel(null);
+                  }}
+                  onConfirm={confirmDeleteLevel}
+                />
+
+                <div className="af-a5-form-grid">
+                  <div>
+                    <Form.Label htmlFor="af-dac-desc" className="af-a5-muted mb-1">Description</Form.Label>
+                    <Form.Control
+                      id="af-dac-desc"
+                      size="sm"
+                      placeholder="What this object is in the application"
+                      defaultValue={selectedObject.description || ''}
+                      key={`desc-${selectedObject.id}`}
+                      onBlur={(e) => {
+                        if (e.target.value !== (selectedObject.description || '')) {
+                          updateObject(selectedObject, { description: e.target.value });
+                        }
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <Form.Label htmlFor="af-dac-notes" className="af-a5-muted mb-1">Notes</Form.Label>
+                    <Form.Control
+                      id="af-dac-notes"
+                      size="sm"
+                      placeholder="Which endpoint issues invites and which account was used"
+                      defaultValue={selectedObject.notes || ''}
+                      key={`notes-${selectedObject.id}`}
+                      onBlur={(e) => {
+                        if (e.target.value !== (selectedObject.notes || '')) {
+                          updateObject(selectedObject, { notes: e.target.value });
+                        }
+                      }}
+                    />
+                  </div>
                 </div>
 
-                {loading ? (
-                  <div className="text-center py-3"><Spinner size="sm" animation="border" variant="danger" /></div>
-                ) : objects.length === 0 ? (
-                  <div className="text-white-50 small fst-italic">
-                    Nothing recorded yet. An object is whatever access is held over and then passed
-                    on: a board, a workspace, a shared document.
+                {levels.length === 0 ? (
+                  <div className="af-a5-muted">
+                    No levels yet. Start with the level the creator gets, then add the ones it can invite.
                   </div>
                 ) : (
-                  <ListGroup variant="flush">
-                    {objects.map((o) => {
-                      const count = Array.isArray(o.levels) ? o.levels.length : 0;
-                      const isEditing = editingObjectId === o.id;
+                  <div className="af-a5-stack">
+                    {levels.map((level, index) => {
+                      const d = draftFor(level);
+                      const canGrant = level.can_grant !== false;
+                      const rank = Number.isFinite(level.rank) ? level.rank : 0;
+                      const ceiling = level.grant_ceiling_rank;
+                      const unbounded = canGrant && (ceiling === null || ceiling === undefined || ceiling === '');
+                      const grantable = grantableNames(level, levels);
+                      const grantableSet = new Set(grantable);
+                      const blocked = levels.map((l) => l.name).filter((n) => !grantableSet.has(n));
+                      const grantsAbove =
+                        canGrant &&
+                        (unbounded
+                          ? levels.some((l) => (Number.isFinite(l.rank) ? l.rank : 0) > rank)
+                          : Number(ceiling) > rank);
+
                       return (
-                        <ListGroup.Item
-                          key={o.id}
-                          action={!isEditing}
-                          active={o.id === selectedObjectId}
-                          onClick={() => { if (!isEditing) setSelectedObjectId(o.id); }}
-                          className="bg-dark text-white py-2"
-                        >
-                          {isEditing ? (
-                            <Form.Control
-                              size="sm"
-                              autoFocus
-                              value={editingObjectName}
-                              onChange={(e) => setEditingObjectName(e.target.value)}
-                              onBlur={commitObjectRename}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') { e.preventDefault(); commitObjectRename(); }
-                                if (e.key === 'Escape') setEditingObjectId(null);
-                              }}
+                        <div key={level.id} className="af-a5-card">
+                          <div className="af-a5-form-grid">
+                            <div>
+                              <Form.Label className="af-a5-hint mb-1">Level</Form.Label>
+                              <Form.Control
+                                size="sm"
+                                value={d.name}
+                                onChange={(e) => setDraft(level.id, { name: e.target.value })}
+                                onBlur={() => {
+                                  if (d.name.trim() && d.name !== level.name) updateLevel(level, {});
+                                }}
+                                onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                              />
+                            </div>
+                            <div>
+                              <Form.Label className="af-a5-hint mb-1">Rank</Form.Label>
+                              <Form.Control
+                                size="sm"
+                                type="number"
+                                value={d.rank}
+                                onChange={(e) => setDraft(level.id, { rank: e.target.value })}
+                                onBlur={() => {
+                                  if (String(rank) !== d.rank) updateLevel(level, {});
+                                }}
+                                onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                              />
+                            </div>
+                            <div>
+                              <Form.Label className="af-a5-hint mb-1">Grant ceiling</Form.Label>
+                              <Form.Select
+                                size="sm"
+                                disabled={!canGrant}
+                                value={ceiling === null || ceiling === undefined ? '' : String(ceiling)}
+                                onChange={(e) =>
+                                  updateLevel(level, {
+                                    grant_ceiling_rank:
+                                      e.target.value === '' ? null : parseInt(e.target.value, 10),
+                                  })
+                                }
+                              >
+                                <option value="">No ceiling recorded</option>
+                                {ceilingOptions.map((o) => (
+                                  <option key={o.rank} value={String(o.rank)}>
+                                    up to {o.name} (rank {o.rank})
+                                  </option>
+                                ))}
+                              </Form.Select>
+                            </div>
+                          </div>
+
+                          <div className="af-a5-split-head">
+                            <Form.Check
+                              type="switch"
+                              id={`dac-can-grant-${level.id}`}
+                              className="af-a5-muted"
+                              label="Can grant"
+                              checked={canGrant}
+                              onChange={(e) => updateLevel(level, { can_grant: e.target.checked })}
                             />
-                          ) : (
-                            <div className="d-flex justify-content-between align-items-center">
-                              <span className="text-truncate me-2" title={o.description || o.name}>{o.name}</span>
-                              <span className="d-flex align-items-center gap-2 flex-shrink-0">
-                                <Badge bg="secondary">{count}</Badge>
-                                <i
-                                  role="button"
-                                  className="bi bi-pencil text-white-50"
-                                  title="Rename"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setEditingObjectId(o.id);
-                                    setEditingObjectName(o.name);
-                                  }}
-                                />
-                                <i
-                                  role="button"
-                                  className="bi bi-trash text-danger"
-                                  title="Delete"
-                                  onClick={(e) => { e.stopPropagation(); deleteObject(o); }}
-                                />
-                              </span>
+                            <div className="af-a5-inline">
+                              <Button
+                                tier="icon"
+                                size="sm"
+                                icon="bi-arrow-up"
+                                aria-label={`Promote ${level.name}`}
+                                disabled={index === 0 || busy}
+                                onClick={() => moveLevel(index, -1)}
+                              />
+                              <Button
+                                tier="icon"
+                                size="sm"
+                                icon="bi-arrow-down"
+                                aria-label={`Demote ${level.name}`}
+                                disabled={index === levels.length - 1 || busy}
+                                onClick={() => moveLevel(index, 1)}
+                              />
+                              <Button
+                                tier="secondary"
+                                size="sm"
+                                disabled={busy}
+                                onClick={() => setPendingDeleteLevel(level)}
+                              >
+                                Delete
+                              </Button>
+                            </div>
+                          </div>
+
+                          <div className="af-a5-inline">
+                            <span className="af-a5-hint">{level.name} may create:</span>
+                            {!canGrant ? (
+                              <span className="af-a5-hint">nothing (cannot hand out access)</span>
+                            ) : grantable.length === 0 ? (
+                              <span className="af-a5-hint">nothing at or below the ceiling</span>
+                            ) : (
+                              grantable.map((n) => (
+                                <span key={n} className="af-a5-tag is-success">{n}</span>
+                              ))
+                            )}
+                          </div>
+
+                          {blocked.length > 0 && (
+                            <div className="af-a5-inline">
+                              <span className="af-a5-hint">Must not create:</span>
+                              {blocked.map((n) => (
+                                <span key={n} className="af-a5-tag is-danger">{n}</span>
+                              ))}
+                              <span className="af-a5-hint">a grant here is an escalation</span>
                             </div>
                           )}
-                        </ListGroup.Item>
+
+                          {unbounded && (
+                            <Callout tone="warning" compact>
+                              No ceiling recorded, so this level is treated as able to hand out any level. Pin the ceiling before testing.
+                            </Callout>
+                          )}
+                          {grantsAbove && !unbounded && (
+                            <Callout tone="warning" compact>
+                              This level can grant above its own rank. Record why the application allows it.
+                            </Callout>
+                          )}
+                        </div>
                       );
                     })}
-                  </ListGroup>
-                )}
-              </Col>
-
-              {/* RIGHT: the ladder for the selected object */}
-              <Col md={9} style={{ maxHeight: '68vh', overflowY: 'auto' }}>
-                {!selectedObject ? (
-                  <div className="text-center text-white-50 py-5">
-                    Select an object to model who can hand out what.
                   </div>
-                ) : (
-                  <>
-                    <div className="d-flex justify-content-between align-items-center mb-2">
-                      <span className="text-white-50 small text-uppercase">
-                        Levels on {selectedObject.name}, most powerful first
-                      </span>
-                      <Button size="sm" variant="outline-secondary" disabled={loading || busy} onClick={fetchObjects}>
-                        {loading ? <Spinner size="sm" animation="border" /> : 'Reload'}
-                      </Button>
-                    </div>
-
-                    <div className="text-white-50 mb-2" style={{ fontSize: '0.72rem' }}>
-                      Rank is how much the level holds, the ceiling is how far down the ladder it may
-                      hand out. A level may grant anything at or below its ceiling, so admin with a
-                      ceiling of admin can create more admins, and user with a ceiling of user cannot.
-                      A user who manages to create an admin is the escalation this records.
-                    </div>
-
-                    {/* These two are uncontrolled so typing does not fire a request per keystroke.
-                        The key is the object id on purpose: an uncontrolled input keeps its first
-                        defaultValue forever, so without it, switching objects would leave the
-                        previous object's description sitting in the box. */}
-                    <Row className="g-2 mb-3">
-                      <Col md={5}>
-                        <Form.Label className="text-white small mb-1">Description</Form.Label>
-                        <Form.Control
-                          size="sm"
-                          placeholder="What this object is in the application"
-                          defaultValue={selectedObject.description || ''}
-                          key={`desc-${selectedObject.id}`}
-                          onBlur={(e) => {
-                            if (e.target.value !== (selectedObject.description || '')) {
-                              updateObject(selectedObject, { description: e.target.value });
-                            }
-                          }}
-                        />
-                      </Col>
-                      <Col md={7}>
-                        <Form.Label className="text-white small mb-1">Notes</Form.Label>
-                        <Form.Control
-                          size="sm"
-                          placeholder="Which endpoint issues the invite, which account was used, anything a re-read needs"
-                          defaultValue={selectedObject.notes || ''}
-                          key={`notes-${selectedObject.id}`}
-                          onBlur={(e) => {
-                            if (e.target.value !== (selectedObject.notes || '')) {
-                              updateObject(selectedObject, { notes: e.target.value });
-                            }
-                          }}
-                        />
-                      </Col>
-                    </Row>
-
-                    {levels.length === 0 ? (
-                      <div className="text-white-50 small fst-italic mb-3">
-                        No levels yet. Start with the level the creator gets, then add the ones it can
-                        invite.
-                      </div>
-                    ) : (
-                      levels.map((l, i) => renderLevel(l, i))
-                    )}
-
-                    <div className="border border-secondary rounded p-2">
-                      <div className="text-white-50 small text-uppercase mb-2">Add level</div>
-                      <Row className="g-2 align-items-end">
-                        <Col md={3}>
-                          <Form.Label className="text-white small mb-1">Name</Form.Label>
-                          <Form.Control
-                            size="sm"
-                            placeholder="admin, editor, viewer"
-                            value={newLevel.name}
-                            onChange={(e) => setNewLevel({ ...newLevel, name: e.target.value })}
-                            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); createLevel(); } }}
-                          />
-                        </Col>
-                        <Col md={2}>
-                          <Form.Label className="text-white small mb-1">Rank</Form.Label>
-                          <Form.Control
-                            size="sm"
-                            type="number"
-                            placeholder={String(levels.reduce((m, l) => Math.max(m, Number.isFinite(l.rank) ? l.rank : 0), -1) + 1)}
-                            value={newLevel.rank}
-                            onChange={(e) => setNewLevel({ ...newLevel, rank: e.target.value })}
-                          />
-                        </Col>
-                        <Col md={5}>
-                          <Form.Label className="text-white small mb-1">Description</Form.Label>
-                          <Form.Control
-                            size="sm"
-                            placeholder="What this level is allowed to do with the object itself"
-                            value={newLevel.description}
-                            onChange={(e) => setNewLevel({ ...newLevel, description: e.target.value })}
-                          />
-                        </Col>
-                        <Col md={2}>
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            className="w-100"
-                            disabled={busy || !newLevel.name.trim()}
-                            onClick={createLevel}
-                          >
-                            {busy ? <Spinner size="sm" animation="border" /> : 'Add'}
-                          </Button>
-                        </Col>
-                      </Row>
-                      <div className="text-white-50 mt-1" style={{ fontSize: '0.7rem' }}>
-                        A new level starts able to hand out its own level and nothing higher. Widen
-                        the ceiling only when the application really allows it, because a ceiling
-                        above a level's own rank is escalation the vendor built on purpose.
-                      </div>
-                    </div>
-                  </>
                 )}
-              </Col>
-            </Row>
-          </>
-        )}
-      </Modal.Body>
-      <Modal.Footer>
-        <Button variant="outline-secondary" onClick={handleClose}>Close</Button>
-      </Modal.Footer>
-    </Modal>
-  );
-};
 
-export default DiscretionaryAccessModal;
+                <div className="af-a5-card">
+                  <strong className="af-a5-card-title">Add level</strong>
+                  <div className="af-a5-form-grid">
+                    <div>
+                      <Form.Label htmlFor="af-dac-new-name" className="af-a5-hint mb-1">Name</Form.Label>
+                      <Form.Control
+                        id="af-dac-new-name"
+                        size="sm"
+                        placeholder="admin, editor, viewer"
+                        value={newLevel.name}
+                        onChange={(e) => setNewLevel({ ...newLevel, name: e.target.value })}
+                        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); createLevel(); } }}
+                      />
+                    </div>
+                    <div>
+                      <Form.Label htmlFor="af-dac-new-rank" className="af-a5-hint mb-1">Rank</Form.Label>
+                      <Form.Control
+                        id="af-dac-new-rank"
+                        size="sm"
+                        type="number"
+                        placeholder={String(
+                          levels.reduce((m, l) => Math.max(m, Number.isFinite(l.rank) ? l.rank : 0), -1) + 1
+                        )}
+                        value={newLevel.rank}
+                        onChange={(e) => setNewLevel({ ...newLevel, rank: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <Form.Label htmlFor="af-dac-new-desc" className="af-a5-hint mb-1">Description</Form.Label>
+                      <Form.Control
+                        id="af-dac-new-desc"
+                        size="sm"
+                        placeholder="What this level can do with the object"
+                        value={newLevel.description}
+                        onChange={(e) => setNewLevel({ ...newLevel, description: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                  <div className="af-a5-inline">
+                    <Button
+                      tier="primary"
+                      size="sm"
+                      busy={busy}
+                      busyLabel="Adding\u2026"
+                      disabled={busy || !newLevel.name.trim()}
+                      onClick={createLevel}
+                    >
+                      Add level
+                    </Button>
+                    <span className="af-a5-hint">
+                      Starts able to hand out its own level and nothing higher.
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ) : null
+          }
+        />
+      )}
+    </AppModal>
+  );
+}

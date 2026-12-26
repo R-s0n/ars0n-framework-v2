@@ -1,8 +1,7 @@
 import { useMemo, useState } from 'react';
 
 // RequestFlowChart: a hand-built vertical tree of the requests that make up one flow through the
-// application. Same spirit as AuthFlowChart, one size larger: no graph library, status-coloured
-// nodes, click to select with a red border.
+// application. No graph library, status-coloured nodes, click to select with a red border.
 //
 // The point of this view is the EDGES, not the nodes. A list of requests already exists in the
 // Single Request sitemap. What that list cannot show is that a POST answered 302, which pulled a
