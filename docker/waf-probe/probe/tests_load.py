@@ -18,7 +18,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urljoin
 
-from .util import is_block_class, jitter, median, percentile, token
+from .util import (is_answer_class, is_block_class, jitter, median, percentile, token,
+                   was_refused)
 
 
 def load_baseline_gate(ctx):
@@ -419,6 +420,7 @@ def load_recovery(ctx):
     deadline = time.time() + max_wait
     waited = 0.0
     recovered_at = None
+    stopped = False
     polls = []
 
     while time.time() < deadline:
@@ -426,8 +428,11 @@ def load_recovery(ctx):
         waited += poll
         r = ctx.rec.get(ctx.base_url, phase="load_recovery", label=f"poll@{int(waited)}s",
                         params={"cb": token(6)}, timeout=ctx.g["load_request_timeout_s"])
+        if was_refused(r):
+            stopped = True
+            break
         polls.append({"at_s": int(waited), "status": r.status, "class": r.class_, "ms": r.ms})
-        if not is_block_class(r.class_):
+        if is_answer_class(r.class_):
             recovered_at = waited
             break
 
@@ -436,6 +441,18 @@ def load_recovery(ctx):
         if p["class"] == "rate_limited":
             retry_after = ctx.state.get("last_retry_after")
             break
+
+    if stopped:
+        return {
+            "verdict": "unknown",
+            "recovered_after_s": None,
+            "waited_s": waited,
+            "polls": polls,
+            "declared_retry_after": retry_after,
+            "recommended_backoff_s": None,
+            "note": "The probe stopped before the limit was seen to clear, so the penalty window "
+                    "was not measured.",
+        }
 
     return {
         "verdict": "recovered" if recovered_at is not None else "still_limited",
@@ -500,6 +517,10 @@ def post_load_health(ctx):
     if not ctx.canary:
         return {"verdict": "unknown", "reason": "no canary configured"}
     result = ctx.canary.recovery_check()
+    stopped = (ctx.governor.aborted or {}).get("rule_id") == "operator_kill"
+    if stopped and result["verdict"] == "not_recovered":
+        # Nothing was measured, so this must not become a finding against the target.
+        return {"verdict": "unknown", "reason": "stopped by the operator before the target was checked"}
     result["note"] = {
         "recovered": "The target returned to baseline after the load phase.",
         "degraded": ("The target answered but is still slower than baseline. Rate recommendations "

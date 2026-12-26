@@ -594,7 +594,8 @@ func RunAmassScan(w http.ResponseWriter, r *http.Request) {
 }
 
 func ExecuteAndParseAmassScan(scanID, domain string) {
-	defer trackDiscoveryRunner(scanID)()
+	ctx, end := BeginScanRun("amass", scanID)
+	defer end()
 	log.Printf("[INFO] Starting Amass scan for domain %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
 
@@ -605,7 +606,6 @@ func ExecuteAndParseAmassScan(scanID, domain string) {
 	// The per-target Wildcard configuration for this tool, if the operator has set any. Absent is the
 	// normal case and produces exactly the command line this runner has always built; see
 	// amassWildcardCommandArgs in wildcardWire.go for the composition and precedence rules.
-	ctx := context.Background()
 	stored, scopeTargetID := wildcardWireStoredSettings(ctx, "amass_scans", scanID, "amass")
 	args, configNotes := amassWildcardCommandArgs(domain, rateLimit, stored)
 	if len(stored) > 0 {
@@ -618,15 +618,15 @@ func ExecuteAndParseAmassScan(scanID, domain string) {
 		log.Printf("[WARN] Amass Wildcard configuration for scope target %s: %s", scopeTargetID, note)
 	}
 
-	// Labelled with the scan id so a cancel or timeout stops this run's ephemeral container.
-	runCtx, runCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(60*time.Minute))
-	defer runCancel()
-	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, append([]string{"docker"}, tagDiscoveryDockerArgs(args, scanID)...))
-
-	if discoveryScanCancelled("amass", scanID) {
-		stopWatch()
+	if ScanStopped(ctx, "amass", scanID) {
 		return
 	}
+
+	// Labelled with the scan id so a cancel or timeout stops this run's ephemeral container.
+	runCtx, runCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(60*time.Minute))
+	defer runCancel()
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, append([]string{"docker"}, args...))
+
 	log.Printf("[INFO] Executing command: %s", cmd.String())
 
 	var stdout, stderr bytes.Buffer
@@ -638,6 +638,14 @@ func ExecuteAndParseAmassScan(scanID, domain string) {
 	execTime := time.Since(startTime).String()
 
 	if err != nil {
+		if ScanRunCancelled(ctx) {
+			return
+		}
+		if sc, ok := ScanStopCauseOf(runCtx); ok && sc.By == "limit" {
+			RecordScanStop(ctx, "amass", scanID, sc)
+			UpdateScanStatus(scanID, "cancelled", "", stderr.String(), cmd.String(), execTime)
+			return
+		}
 		log.Printf("[ERROR] Amass scan failed for %s: %v", domain, err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
 		UpdateScanStatus(scanID, "error", "", stderr.String(), cmd.String(), execTime)
@@ -649,7 +657,7 @@ func ExecuteAndParseAmassScan(scanID, domain string) {
 	log.Printf("[DEBUG] Raw output length: %d bytes", len(result))
 
 	// Cancelled while amass ran: store nothing, or its child rows outlive the cancelled run.
-	if discoveryScanCancelled("amass", scanID) {
+	if ScanStopped(ctx, "amass", scanID) {
 		return
 	}
 	if result != "" {
@@ -666,7 +674,7 @@ func ExecuteAndParseAmassScan(scanID, domain string) {
 
 func UpdateScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating scan status for %s to %s", scanID, status)
-	query := `UPDATE amass_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6 AND status IS DISTINCT FROM 'cancelled'`
+	query := `UPDATE amass_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update scan status for %s: %v", scanID, err)

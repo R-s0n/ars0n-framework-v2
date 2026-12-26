@@ -193,9 +193,14 @@ var defaultHttpxPorts = []int{443}
 
 // ExecuteAndParseHttpxScan runs the httpx scan and processes its results
 func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig) {
-	defer trackDiscoveryRunner(scanID)()
+	ctx, end := BeginScanRun("httpx", scanID)
+	defer end()
 	log.Printf("[INFO] Starting httpx scan for domain %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
+
+	if ScanStopped(ctx, "httpx", scanID) {
+		return
+	}
 
 	rateLimit := GetHttpxRateLimit()
 	log.Printf("[INFO] Using rate limit of %d for HTTPX scan", rateLimit)
@@ -246,14 +251,19 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 	containerDomainsFile := containerDir + "/domains.txt"
 	containerOutputFile := containerDir + "/httpx-output.json"
 
-	if out, err := exec.Command("docker", "exec", "ars0n-framework-v2-httpx-1", "mkdir", "-p", containerDir).CombinedOutput(); err != nil {
-		log.Printf("[ERROR] Failed to create temp directory in httpx container: %v (%s)", err, string(out))
-		UpdateHttpxScanStatus(scanID, "error", "", fmt.Sprintf("Failed to create temp directory: %v", err), "", time.Since(startTime).String())
+	mkCtx, mkCancel := scanHousekeepingCtx(ctx)
+	out, mkErr := exec.CommandContext(mkCtx, "docker", "exec", "ars0n-framework-v2-httpx-1", "mkdir", "-p", containerDir).CombinedOutput()
+	mkCancel()
+	if mkErr != nil {
+		log.Printf("[ERROR] Failed to create temp directory in httpx container: %v (%s)", mkErr, string(out))
+		UpdateHttpxScanStatus(scanID, "error", "", fmt.Sprintf("Failed to create temp directory: %v", mkErr), "", time.Since(startTime).String())
 		return
 	}
 	defer func() {
 		log.Printf("[DEBUG] Cleaning up httpx container directory: %s", containerDir)
-		exec.Command("docker", "exec", "ars0n-framework-v2-httpx-1", "rm", "-rf", containerDir).Run()
+		rmCtx, rmCancel := scanHousekeepingCtx(ctx)
+		defer rmCancel()
+		_ = exec.CommandContext(rmCtx, "docker", "exec", "ars0n-framework-v2-httpx-1", "rm", "-rf", containerDir).Run()
 	}()
 
 	if err := writeContainerFile(context.Background(), "ars0n-framework-v2-httpx-1", containerDomainsFile, strings.Join(domainsToScan, "\n")+"\n"); err != nil {
@@ -542,51 +552,60 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 	}
 
 	dockerCmd = append(dockerCmd, "-o", containerOutputFile)
-	dockerCmd = tagDiscoveryDockerArgs(dockerCmd, scanID)
 
-	if discoveryScanCancelled("httpx", scanID) {
+	if ScanStopped(ctx, "httpx", scanID) {
 		return
 	}
-	runCtx, runCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(60*time.Minute))
+	runCtx, runCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(60*time.Minute))
 	defer runCancel()
 	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, dockerCmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	log.Printf("[DEBUG] Running command: %s", strings.Join(dockerCmd, " "))
+	log.Printf("[DEBUG] Running command: %s", cmd.String())
 	err = cmd.Run()
 	stopWatch()
 	execTime := time.Since(startTime).String()
 
 	if err != nil {
+		if ScanRunCancelled(ctx) {
+			return
+		}
+		if sc, ok := ScanStopCauseOf(runCtx); ok && sc.By == "limit" {
+			RecordScanStop(ctx, "httpx", scanID, sc)
+			UpdateHttpxScanStatus(scanID, "cancelled", "", stderr.String(), cmd.String(), execTime)
+			return
+		}
 		errMsg := stderr.String()
 		log.Printf("[ERROR] httpx scan failed for %s: %v\nStderr: %s", domain, err, errMsg)
 		log.Printf("[DEBUG] Command stdout: %s", stdout.String())
-		UpdateHttpxScanStatus(scanID, "error", "", errMsg, strings.Join(dockerCmd, " "), execTime)
+		UpdateHttpxScanStatus(scanID, "error", "", errMsg, cmd.String(), execTime)
 		return
 	}
 	log.Printf("[DEBUG] httpx scan completed successfully in %s", execTime)
 
 	// Cancelled after httpx exited cleanly: do not write target_urls or mark other hosts no longer
 	// live on behalf of a scan the operator stopped.
-	if discoveryScanCancelled("httpx", scanID) {
+	if ScanStopped(ctx, "httpx", scanID) {
 		return
 	}
 
 	// Read the output file directly from the isolated httpx container
 	log.Printf("[DEBUG] Reading httpx container output file: %s", containerOutputFile)
-	result, err := exec.Command("docker", "exec", "ars0n-framework-v2-httpx-1", "cat", containerOutputFile).Output()
+	catCtx, catCancel := scanHousekeepingCtx(ctx)
+	result, err := exec.CommandContext(catCtx, "docker", "exec", "ars0n-framework-v2-httpx-1", "cat", containerOutputFile).Output()
+	catCancel()
 	if err != nil {
 		log.Printf("[ERROR] Failed to read output file: %v", err)
-		UpdateHttpxScanStatus(scanID, "error", "", fmt.Sprintf("Failed to read output file: %v", err), strings.Join(dockerCmd, " "), execTime)
+		UpdateHttpxScanStatus(scanID, "error", "", fmt.Sprintf("Failed to read output file: %v", err), cmd.String(), execTime)
 		return
 	}
 
 	resultStr := string(result)
 	if resultStr == "" {
 		log.Printf("[INFO] No results found in output file")
-		UpdateHttpxScanStatus(scanID, "completed", "", "No results found", strings.Join(dockerCmd, " "), execTime)
+		UpdateHttpxScanStatus(scanID, "completed", "", "No results found", cmd.String(), execTime)
 		return
 	}
 	// Process results and update target URLs
@@ -617,14 +636,14 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 		log.Printf("[WARN] Failed to mark old target URLs as no longer live: %v", err)
 	}
 
-	UpdateHttpxScanStatus(scanID, "success", resultStr, stderr.String(), strings.Join(dockerCmd, " "), execTime)
+	UpdateHttpxScanStatus(scanID, "success", resultStr, stderr.String(), cmd.String(), execTime)
 	log.Printf("[INFO] HTTPX scan completed in %s", execTime)
 }
 
 // UpdateHttpxScanStatus updates the status of a httpx scan in the database
 func UpdateHttpxScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating httpx scan status for %s to %s", scanID, status)
-	query := `UPDATE httpx_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6 AND status IS DISTINCT FROM 'cancelled'`
+	query := `UPDATE httpx_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update httpx scan status for %s: %v", scanID, err)

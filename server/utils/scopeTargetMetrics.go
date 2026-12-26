@@ -38,28 +38,30 @@ type scopeMetricDef struct {
 // scopeMetricDefinitions is the contract. Adding a column here and nowhere else is enough.
 var scopeMetricDefinitions = map[string][]scopeMetricDef{
 	// The Company workflow maps an organisation onto infrastructure: root domains it owns, the ranges
-	// it runs on, what it has in cloud, and what of that actually answers HTTP.
+	// it runs on, what it has in cloud, what answers HTTP, and Nuclei findings.
 	"Company": {
-		{Key: "root_domains", Label: "Root Domains", Hint: "Consolidated root domains owned by this company."},
-		{Key: "network_ranges", Label: "Ranges", Hint: "Consolidated ASN and CIDR network ranges."},
-		{Key: "cloud_assets", Label: "Cloud", Hint: "Cloud assets found in the consolidated attack surface."},
-		{Key: "live_servers", Label: "Live Servers", Hint: "Live web servers in the consolidated attack surface.", Emphasis: true},
+		{Key: "root_domains", Label: "Root domains", Hint: "Consolidated root domains owned by this company."},
+		{Key: "network_ranges", Label: "Network ranges", Hint: "Consolidated ASN and CIDR network ranges."},
+		{Key: "cloud_assets", Label: "Cloud assets", Hint: "Cloud assets found in the consolidated attack surface."},
+		{Key: "live_servers", Label: "Live web servers", Hint: "Live web servers in the consolidated attack surface.", Emphasis: true},
+		{Key: "findings", Label: "Findings", Hint: "Findings from the most recent successful Nuclei scan."},
 	},
 	// The Wildcard workflow expands a domain into subdomains, finds which answer, and scans them.
 	"Wildcard": {
 		{Key: "subdomains", Label: "Subdomains", Hint: "Consolidated subdomains discovered across every scraping and brute-force round."},
-		{Key: "live_servers", Label: "Live Servers", Hint: "Subdomains that answered httpx and became target URLs."},
+		{Key: "live_servers", Label: "Live web servers", Hint: "Subdomains that answered httpx and became target URLs."},
 		{Key: "findings", Label: "Findings", Hint: "Findings from the most recent successful Nuclei scan."},
-		{Key: "impactful", Label: "Impactful", Hint: "Those findings rated critical, high or medium.", Emphasis: true},
+		{Key: "impactful", Label: "Impactful findings", Hint: "Those findings rated critical, high or medium.", Emphasis: true},
 	},
 	// The URL workflow works one host in depth: the domains in its scope, the endpoints it exposes,
-	// the parameters it takes, the leads worth testing, and the attack-vector surface those add up to.
+	// the parameters it takes, the leads worth testing, the attack-vector surface, and tool findings.
 	"URL": {
 		{Key: "domains", Label: "Domains", Hint: "The target's own domain (always 1) plus every adjacent host promoted into scope from the manual crawl."},
 		{Key: "endpoints", Label: "Endpoints", Hint: "Consolidated endpoints currently in scope, excluding deleted ones."},
 		{Key: "parameters", Label: "Parameters", Hint: "Hidden parameters found by Arjun and x8."},
 		{Key: "pointers", Label: "Pointers", Hint: "Prioritised leads from the Investigate Attack Vectors pass: the vectors the evidence says are worth testing, and which tool to aim at each.", Emphasis: true},
-		{Key: "attack_vectors", Label: "Attack Vectors", Hint: "Consolidated attack vectors, summed across every insertion point (query, body, path, header, cookie, fragment)."},
+		{Key: "attack_vectors", Label: "Attack vectors", Hint: "Consolidated attack vectors, summed across every insertion point (query, body, path, header, cookie, fragment)."},
+		{Key: "findings", Label: "Findings", Hint: "Findings from the latest completed run of each attack tool."},
 	},
 }
 
@@ -180,6 +182,20 @@ func GetScopeTargetMetrics(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[WARN] scope target metrics (nuclei): %v", err)
 	}
 
+	// URL attack-tool findings: sum the finding_count of the latest completed vector_scans row
+	// per (scope_target_id, tool), matching the URL Overview "Tool findings" tile (1.12.8).
+	countInto("findings", `
+		SELECT scope_target_id::text, sum(finding_count)::int
+		FROM (
+			SELECT DISTINCT ON (scope_target_id, tool)
+				scope_target_id,
+				COALESCE(finding_count, 0) AS finding_count
+			FROM vector_scans
+			WHERE status = 'completed'
+			ORDER BY scope_target_id, tool, created_at DESC
+		) t
+		GROUP BY 1`)
+
 	// URL-target-only metrics, one pass over the URL targets.
 	//
 	// Domains always counts the direct domain itself, so every URL target starts at 1 and the adjacent
@@ -211,9 +227,12 @@ func GetScopeTargetMetrics(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[WARN] scope target metrics (url targets): %v", err)
 	}
 
+	latestRuns := QueryLatestRunsByTarget(ctx, allowedIDs)
+
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"metrics":     metrics,
 		"definitions": scopeMetricDefinitions,
+		"latest_runs": latestRuns,
 	})
 }
 

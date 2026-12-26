@@ -103,6 +103,13 @@ func executeEndpointScan(runID, scopeTargetID string, probe ProbeContext, total 
 		return
 	}
 
+	// The time limit is not a cancel. What validation did not reach is recorded as unverified and is
+	// still investigated, so the run goes on and ends partial.
+	if vStatus == "cancelled" && vAbort == "" &&
+		timeLimitStop("endpoint_validation", validationScanID) != nil {
+		vStatus = "partial"
+	}
+
 	// Nothing measured, so nothing to investigate against.
 	if vStatus == "error" || vStatus == "" {
 		msg := vError
@@ -118,11 +125,21 @@ func executeEndpointScan(runID, scopeTargetID string, probe ProbeContext, total 
 	// The budget ladder stopped the run. Investigation sends more requests per endpoint than
 	// validation does, so continuing here would push harder on a target that has already been
 	// measured as degraded, and every result it produced would describe that degraded state.
-	if vStatus == "aborted" {
+	if vStatus == "aborted" || (vStatus == "cancelled" && vAbort != "") {
+		RecordScanStop(context.Background(), "endpoint_scan", runID, &StopCause{
+			By:     "limit",
+			Reason: "safety_limit",
+			Detail: vAbort,
+		})
 		note := "Validation stopped early: " + orDefault(vAbort, "the pacing ladder aborted the run") +
 			". Investigation was not started, because it sends more traffic per endpoint than " +
 			"validation does and every measurement it took would describe a degraded target."
 		finishEndpointScan(runID, "aborted", "", note, started)
+		return
+	}
+	if vStatus == "cancelled" {
+		finishEndpointScan(runID, "aborted", "",
+			"Validation was stopped before completion; investigation was not started.", started)
 		return
 	}
 
@@ -167,7 +184,13 @@ func executeEndpointScan(runID, scopeTargetID string, probe ProbeContext, total 
 	status := "success"
 	note := ""
 	errMsg := ""
+	limitStop := timeLimitStop("endpoint_investigation", investigationScanID)
 	switch {
+	case iStatus == "cancelled" && limitStop != nil && !endpointRunCancelled(runID):
+		RecordScanStop(context.Background(), "endpoint_scan", runID, limitStop)
+		status = "aborted"
+		note = "The deep checks reached their 45-minute limit. The validation verdicts and everything " +
+			"the investigation found before the limit are saved."
 	case iStatus == "cancelled":
 		status = "aborted"
 		note = "The scan was cancelled by the operator. The validation verdicts and every endpoint " +
@@ -183,6 +206,19 @@ func executeEndpointScan(runID, scopeTargetID string, probe ProbeContext, total 
 	}
 
 	finishEndpointScanWithEligibility(runID, status, errMsg, note, eligible, breakdownJSON, started)
+}
+
+// timeLimitStop returns the recorded stop of a phase that ended at its own run time limit, or nil
+// when it ended any other way.
+func timeLimitStop(kindKey, runID string) *StopCause {
+	c := &StopCause{}
+	if err := dbPool.QueryRow(context.Background(), `
+		SELECT COALESCE(stopped_by, ''), COALESCE(stop_reason, ''), COALESCE(stop_detail, '')
+		FROM scan_run_meta WHERE kind = $1 AND run_id = $2`,
+		kindKey, runID).Scan(&c.By, &c.Reason, &c.Detail); err != nil || c.Reason != "run_time_limit" {
+		return nil
+	}
+	return c
 }
 
 // countInvestigationEligible reports how many endpoints phase 2 will take, and what verdicts they
@@ -283,31 +319,24 @@ func GetEndpointScanLatest(w http.ResponseWriter, r *http.Request) {
 // side for (the dead-AbortNow defect).
 func CancelEndpointScan(w http.ResponseWriter, r *http.Request) {
 	runID := mux.Vars(r)["run_id"]
-	run, ok := loadEndpointScanRun(`WHERE run_id = $1`, runID)
-	if !ok {
-		http.Error(w, "No such endpoint scan run", http.StatusNotFound)
+	res, statusCode, err := CancelScan(
+		r.Context(),
+		AuthUserFromContext(r.Context()),
+		"endpoint_scan",
+		runID,
+		ClientIPFromRequest(r),
+		CancelOptions{},
+	)
+	if err != nil {
+		_, msg := cancelErrInfo(err)
+		http.Error(w, msg, statusCode)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	// Already finished: nothing to stop, report where it landed.
-	switch run.Status {
-	case "success", "error", "aborted", "partial", "cancelled":
-		json.NewEncoder(w).Encode(map[string]string{"status": run.Status})
+	if res.AlreadyFinished {
+		json.NewEncoder(w).Encode(map[string]string{"status": res.Status})
 		return
-	}
-
-	_, _ = dbPool.Exec(context.Background(),
-		`UPDATE endpoint_scan_runs SET status = 'cancelled', updated_at = NOW() WHERE run_id = $1`, runID)
-	if run.InvestigationID != "" {
-		_, _ = dbPool.Exec(context.Background(),
-			`UPDATE endpoint_investigation_scans SET status = 'cancelled' WHERE scan_id = $1 AND status IN ('pending','running')`,
-			run.InvestigationID)
-	}
-	if run.ValidationScanID != "" {
-		_, _ = dbPool.Exec(context.Background(),
-			`UPDATE endpoint_validation_scans SET status = 'cancelled' WHERE scan_id = $1 AND status IN ('pending','running')`,
-			run.ValidationScanID)
 	}
 	log.Printf("[ENDPOINT-SCAN] %s cancellation requested by operator", runID)
 	json.NewEncoder(w).Encode(map[string]string{"status": "cancelling"})

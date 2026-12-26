@@ -3793,11 +3793,15 @@ func TestATriagePassThatNeverStartedLeavesARowAndNotAnAbsence(t *testing.T) {
 
 	var status, phase, errText string
 	var planned int
+	var finished bool
 	if err := dbPool.QueryRow(ctx, `
-		SELECT status, phase, COALESCE(error, ''), planned_pairs
+		SELECT status, phase, COALESCE(error, ''), planned_pairs, finished_at IS NOT NULL
 		FROM triage_runs WHERE scope_target_id = $1 ORDER BY created_at DESC LIMIT 1`, target).
-		Scan(&status, &phase, &errText, &planned); err != nil {
+		Scan(&status, &phase, &errText, &planned, &finished); err != nil {
 		t.Fatalf("read the newest run: %v", err)
+	}
+	if !finished {
+		t.Error("the gap row has no finished_at, so the Activity drawer never lists it")
 	}
 	if status != TriageRunError {
 		t.Errorf("the gap row is status %q; only 'completed' may certify and a pass that never ran must not be one of the other two by accident", status)

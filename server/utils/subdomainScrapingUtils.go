@@ -163,13 +163,14 @@ func RunSublist3rScan(w http.ResponseWriter, r *http.Request) {
 // the CTL scan already covers crt.sh + certspotter. Each source is best-effort: one failing (e.g. a
 // rate-limit) doesn't fail the scan as long as another returns data.
 func ExecuteAndParseSublist3rScan(scanID, domain string) {
-	defer trackDiscoveryRunner(scanID)()
+	ctx, end := BeginScanRun("sublist3r", scanID)
+	defer end()
 	log.Printf("[PASSIVE-OSINT] Starting passive subdomain enumeration for %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
 
 	sources := []struct {
 		name  string
-		fetch func(string) ([]string, error)
+		fetch func(context.Context, string) ([]string, error)
 	}{
 		{"rapiddns", fetchSubdomainsFromRapidDNS},
 		{"urlscan", fetchSubdomainsFromURLScan},
@@ -181,8 +182,14 @@ func ExecuteAndParseSublist3rScan(scanID, domain string) {
 	var usedSources []string
 	var errs []string
 	for _, s := range sources {
-		subs, err := s.fetch(domain)
+		if ScanStopped(ctx, "sublist3r", scanID) {
+			return
+		}
+		subs, err := s.fetch(ctx, domain)
 		if err != nil {
+			if ScanRunCancelled(ctx) {
+				return
+			}
 			log.Printf("[PASSIVE-OSINT] source %s failed for %s: %v", s.name, domain, err)
 			errs = append(errs, fmt.Sprintf("%s: %v", s.name, err))
 			continue
@@ -191,6 +198,10 @@ func ExecuteAndParseSublist3rScan(scanID, domain string) {
 			unique[sub] = true
 		}
 		usedSources = append(usedSources, fmt.Sprintf("%s(%d)", s.name, len(subs)))
+	}
+
+	if ScanStopped(ctx, "sublist3r", scanID) {
+		return
 	}
 
 	command := "passive sources: rapiddns, urlscan, otx, hackertarget"
@@ -219,12 +230,12 @@ func ExecuteAndParseSublist3rScan(scanID, domain string) {
 // fetchSubdomainsFromRapidDNS scrapes RapidDNS's free subdomain page (no API key). The response is
 // an HTML table of "<subdomain></td><td><ip>"; we regex out every hostname ending in the target
 // domain and let filterCTSubdomains validate/dedupe.
-func fetchSubdomainsFromRapidDNS(domain string) ([]string, error) {
+func fetchSubdomainsFromRapidDNS(ctx context.Context, domain string) ([]string, error) {
 	requestURL := fmt.Sprintf("https://rapiddns.io/subdomain/%s?full=1", url.QueryEscape(domain))
 	log.Printf("[PASSIVE-OSINT] [DEBUG] Requesting RapidDNS: %s", requestURL)
 	client := &http.Client{Timeout: 30 * time.Second}
 
-	req, err := http.NewRequest("GET", requestURL, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", requestURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -256,12 +267,12 @@ func fetchSubdomainsFromRapidDNS(domain string) ([]string, error) {
 
 // fetchSubdomainsFromURLScan queries urlscan.io's free search API (no API key for search) and pulls
 // hostnames out of the indexed page/task domains for the target.
-func fetchSubdomainsFromURLScan(domain string) ([]string, error) {
+func fetchSubdomainsFromURLScan(ctx context.Context, domain string) ([]string, error) {
 	requestURL := fmt.Sprintf("https://urlscan.io/api/v1/search/?q=domain:%s&size=100", url.QueryEscape(domain))
 	log.Printf("[PASSIVE-OSINT] [DEBUG] Requesting URLScan: %s", requestURL)
 	client := &http.Client{Timeout: 30 * time.Second}
 
-	req, err := http.NewRequest("GET", requestURL, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", requestURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -310,12 +321,12 @@ func fetchSubdomainsFromURLScan(domain string) ([]string, error) {
 }
 
 // fetchSubdomainsFromHackerTarget queries HackerTarget's free hostsearch API (subdomain,ip lines).
-func fetchSubdomainsFromHackerTarget(domain string) ([]string, error) {
+func fetchSubdomainsFromHackerTarget(ctx context.Context, domain string) ([]string, error) {
 	requestURL := fmt.Sprintf("https://api.hackertarget.com/hostsearch/?q=%s", url.QueryEscape(domain))
 	log.Printf("[PASSIVE-OSINT] [DEBUG] Requesting HackerTarget: %s", requestURL)
 	client := &http.Client{Timeout: 30 * time.Second}
 
-	req, err := http.NewRequest("GET", requestURL, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", requestURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -352,12 +363,12 @@ func fetchSubdomainsFromHackerTarget(domain string) ([]string, error) {
 }
 
 // fetchSubdomainsFromOTX queries AlienVault OTX passive DNS (free, but aggressively rate-limited).
-func fetchSubdomainsFromOTX(domain string) ([]string, error) {
+func fetchSubdomainsFromOTX(ctx context.Context, domain string) ([]string, error) {
 	requestURL := fmt.Sprintf("https://otx.alienvault.com/api/v1/indicators/domain/%s/passive_dns", url.QueryEscape(domain))
 	log.Printf("[PASSIVE-OSINT] [DEBUG] Requesting OTX: %s", requestURL)
 	client := &http.Client{Timeout: 30 * time.Second}
 
-	req, err := http.NewRequest("GET", requestURL, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", requestURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -397,7 +408,7 @@ func fetchSubdomainsFromOTX(domain string) ([]string, error) {
 
 func UpdateSublist3rScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating Sublist3r scan status for scan ID %s to %s", scanID, status)
-	query := `UPDATE sublist3r_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6 AND status IS DISTINCT FROM 'cancelled'`
+	query := `UPDATE sublist3r_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Sublist3r scan status: %v", err)
@@ -411,7 +422,7 @@ func GetSublist3rScanStatus(w http.ResponseWriter, r *http.Request) {
 	scanID := vars["scan_id"]
 
 	var scan Sublist3rScanStatus
-	query := `SELECT * FROM sublist3r_scans WHERE scan_id = $1`
+	query := `SELECT id, scan_id, domain, status, result, error, stdout, stderr, command, execution_time, created_at, scope_target_id, auto_scan_session_id FROM sublist3r_scans WHERE scan_id = $1`
 	err := dbPool.QueryRow(context.Background(), query, scanID).Scan(
 		&scan.ID,
 		&scan.ScanID,
@@ -468,7 +479,7 @@ func GetSublist3rScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `SELECT * FROM sublist3r_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
+	query := `SELECT id, scan_id, domain, status, result, error, stdout, stderr, command, execution_time, created_at, scope_target_id, auto_scan_session_id FROM sublist3r_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
 	rows, err := dbPool.Query(context.Background(), query, scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get scans: %v", err)
@@ -568,25 +579,26 @@ func RunAssetfinderScan(w http.ResponseWriter, r *http.Request) {
 }
 
 func ExecuteAndParseAssetfinderScan(scanID, domain string) {
-	defer trackDiscoveryRunner(scanID)()
+	ctx, end := BeginScanRun("assetfinder", scanID)
+	defer end()
 	log.Printf("[INFO] Starting Assetfinder scan for domain %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
 
-	runCtx, runCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(30*time.Minute))
+	if ScanStopped(ctx, "assetfinder", scanID) {
+		return
+	}
+
+	runCtx, runCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(30*time.Minute))
 	defer runCancel()
-	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, tagDiscoveryDockerArgs([]string{
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, []string{
 		"docker",
 		"exec",
 		"ars0n-framework-v2-assetfinder-1",
 		"assetfinder",
 		"--subs-only",
 		domain,
-	}, scanID))
+	})
 
-	if discoveryScanCancelled("assetfinder", scanID) {
-		stopWatch()
-		return
-	}
 	log.Printf("[INFO] Executing command: %s", cmd.String())
 
 	var stdout, stderr bytes.Buffer
@@ -598,9 +610,21 @@ func ExecuteAndParseAssetfinderScan(scanID, domain string) {
 	execTime := time.Since(startTime).String()
 
 	if err != nil {
+		if ScanRunCancelled(ctx) {
+			return
+		}
+		if sc, ok := ScanStopCauseOf(runCtx); ok && sc.By == "limit" {
+			RecordScanStop(ctx, "assetfinder", scanID, sc)
+			UpdateAssetfinderScanStatus(scanID, "cancelled", "", stderr.String(), cmd.String(), execTime)
+			return
+		}
 		log.Printf("[ERROR] Assetfinder scan failed for %s: %v", domain, err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
 		UpdateAssetfinderScanStatus(scanID, "error", "", stderr.String(), cmd.String(), execTime)
+		return
+	}
+
+	if ScanStopped(ctx, "assetfinder", scanID) {
 		return
 	}
 
@@ -621,7 +645,7 @@ func ExecuteAndParseAssetfinderScan(scanID, domain string) {
 
 func UpdateAssetfinderScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating Assetfinder scan status for %s to %s", scanID, status)
-	query := `UPDATE assetfinder_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6 AND status IS DISTINCT FROM 'cancelled'`
+	query := `UPDATE assetfinder_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Assetfinder scan status for %s: %v", scanID, err)
@@ -635,7 +659,7 @@ func GetAssetfinderScanStatus(w http.ResponseWriter, r *http.Request) {
 	scanID := vars["scan_id"]
 
 	var scan AssetfinderScanStatus
-	query := `SELECT * FROM assetfinder_scans WHERE scan_id = $1`
+	query := `SELECT id, scan_id, domain, status, result, error, stdout, stderr, command, execution_time, created_at, scope_target_id, auto_scan_session_id FROM assetfinder_scans WHERE scan_id = $1`
 	err := dbPool.QueryRow(context.Background(), query, scanID).Scan(
 		&scan.ID,
 		&scan.ScanID,
@@ -692,7 +716,7 @@ func GetAssetfinderScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `SELECT * FROM assetfinder_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
+	query := `SELECT id, scan_id, domain, status, result, error, stdout, stderr, command, execution_time, created_at, scope_target_id, auto_scan_session_id FROM assetfinder_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
 	rows, err := dbPool.Query(context.Background(), query, scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get scans: %v", err)
@@ -793,7 +817,8 @@ func RunGauScan(w http.ResponseWriter, r *http.Request) {
 }
 
 func ExecuteAndParseGauScan(scanID, domain string) {
-	defer trackDiscoveryRunner(scanID)()
+	ctx, end := BeginScanRun("gau", scanID)
+	defer end()
 	log.Printf("[INFO] Starting GAU scan for domain %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
 
@@ -805,8 +830,8 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 
 	// The operator's stored Wildcard configuration for gau, if any. Absent is the normal case and
 	// leaves the command line below byte-identical to what it was before this store existed.
-	gauSettings := wildcardStoredSettings(context.Background(),
-		wildcardScopeTargetID(context.Background(),
+	gauSettings := wildcardStoredSettings(ctx,
+		wildcardScopeTargetID(ctx,
 			`SELECT scope_target_id::text FROM gau_scans WHERE scan_id = $1`, scanID),
 		"gau")
 
@@ -829,17 +854,15 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 	for _, note := range configNotes {
 		log.Printf("[WARN] [GAU config] %s", note)
 	}
-	// Labelled with the scan id so a cancel can find this run's ephemeral container and nothing else.
-	dockerCmd = tagDiscoveryDockerArgs(dockerCmd, scanID)
 
-	if discoveryScanCancelled("gau", scanID) {
+	if ScanStopped(ctx, "gau", scanID) {
 		return
 	}
 	// Note: GAU does not support custom headers or user agent
-	gauCtx, gauCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(45*time.Minute))
+	gauCtx, gauCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(45*time.Minute))
 	cmd, stopGau := NewTaggedDockerCommand(gauCtx, scanID, dockerCmd)
 
-	log.Printf("[INFO] Executing command: %s", strings.Join(dockerCmd, " "))
+	log.Printf("[INFO] Executing command: %s", cmd.String())
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -847,15 +870,24 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 
 	err := cmd.Run()
 	stopGau()
-	gauCancel()
 	execTime := time.Since(startTime).String()
 
 	if err != nil {
+		gauCancel()
+		if ScanRunCancelled(ctx) {
+			return
+		}
+		if sc, ok := ScanStopCauseOf(gauCtx); ok && sc.By == "limit" {
+			RecordScanStop(ctx, "gau", scanID, sc)
+			UpdateGauScanStatus(scanID, "cancelled", "", wildcardAnnotatedStderr(stderr.String(), configNotes), cmd.String(), execTime)
+			return
+		}
 		log.Printf("[ERROR] GAU scan failed for %s: %v", domain, err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
-		UpdateGauScanStatus(scanID, "error", "", wildcardAnnotatedStderr(stderr.String(), configNotes), strings.Join(dockerCmd, " "), execTime)
+		UpdateGauScanStatus(scanID, "error", "", wildcardAnnotatedStderr(stderr.String(), configNotes), cmd.String(), execTime)
 		return
 	}
+	gauCancel()
 
 	result := stdout.String()
 	log.Printf("[INFO] GAU scan completed in %s for domain %s", execTime, domain)
@@ -866,15 +898,6 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 
 	// Check if we have actual results
 	if result == "" {
-		// Try a second attempt with different flags.
-		//
-		// THE OPERATOR'S SETTINGS GOVERN THIS ATTEMPT TOO, and that is a deliberate decision rather
-		// than an oversight. This retry hardcodes a DIFFERENT provider list, thread count, timeout and
-		// retry count, and gau has four measured ways to return an empty first attempt (an all-invalid
-		// provider list, an unreachable proxy, a date window that predates the archive history, and a
-		// match filter that matches nothing), so it fires often. Applying the configuration to only
-		// the first attempt would mean an operator who set providers=wayback,otx silently got
-		// wayback,otx,urlscan at 5 threads whenever it did.
 		retryBase := []string{
 			"docker", "exec",
 			"ars0n-framework-v2-gau-1",
@@ -892,29 +915,38 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 			log.Printf("[WARN] [GAU config] retry attempt: %s", note)
 			configNotes = append(configNotes, "retry attempt: "+note)
 		}
-		dockerCmd = tagDiscoveryDockerArgs(dockerCmd, scanID)
 
-		// An empty first attempt is also what a cancelled one looks like if its container was removed
-		// after it exited cleanly; do not start a second archive sweep for a scan nobody wants.
-		if discoveryScanCancelled("gau", scanID) {
+		if ScanStopped(ctx, "gau", scanID) {
 			return
 		}
 
-		log.Printf("[INFO] No results from first attempt, trying second attempt with command: %s", strings.Join(dockerCmd, " "))
-
 		stdout.Reset()
 		stderr.Reset()
-		retryCtx, retryCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(45*time.Minute))
+		retryCtx, retryCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(45*time.Minute))
 		cmd, stopRetry := NewTaggedDockerCommand(retryCtx, scanID, dockerCmd)
+		log.Printf("[INFO] No results from first attempt, trying second attempt with command: %s", cmd.String())
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
 		err = cmd.Run()
 		stopRetry()
-		retryCancel()
-
-		if err == nil {
+		if err != nil {
+			retryCancel()
+			if ScanRunCancelled(ctx) {
+				return
+			}
+			if sc, ok := ScanStopCauseOf(retryCtx); ok && sc.By == "limit" {
+				RecordScanStop(ctx, "gau", scanID, sc)
+				UpdateGauScanStatus(scanID, "cancelled", "", wildcardAnnotatedStderr(stderr.String(), configNotes), cmd.String(), time.Since(startTime).String())
+				return
+			}
+		} else {
+			retryCancel()
 			result = stdout.String()
 		}
+	}
+
+	if ScanStopped(ctx, "gau", scanID) {
+		return
 	}
 
 	// Process results to limit the number of URLs if necessary
@@ -928,7 +960,7 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 			log.Printf("[INFO] Results exceed 1000 URLs, setting status to 'processing' while reducing to unique subdomains")
 
 			// Update status to "processing" to let the frontend know we're still working
-			UpdateGauScanStatus(scanID, "processing", "", "Processing large result set...", strings.Join(dockerCmd, " "), execTime)
+			UpdateGauScanStatus(scanID, "processing", "", "Processing large result set...", cmd.String(), execTime)
 
 			// Map to store unique subdomains and their representative URL
 			uniqueSubdomains := make(map[string]string)
@@ -993,14 +1025,14 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 			log.Printf("[INFO] Reduced %d URLs to %d unique subdomain URLs", lineCount, len(uniqueResults))
 
 			// Now update with the final result and set status to success
-			UpdateGauScanStatus(scanID, "success", result, wildcardAnnotatedStderr(stderr.String(), configNotes), strings.Join(dockerCmd, " "), execTime)
+			UpdateGauScanStatus(scanID, "success", result, wildcardAnnotatedStderr(stderr.String(), configNotes), cmd.String(), execTime)
 		} else {
 			// If results don't exceed 1000, just update with success directly
-			UpdateGauScanStatus(scanID, "success", result, wildcardAnnotatedStderr(stderr.String(), configNotes), strings.Join(dockerCmd, " "), execTime)
+			UpdateGauScanStatus(scanID, "success", result, wildcardAnnotatedStderr(stderr.String(), configNotes), cmd.String(), execTime)
 		}
 	} else {
 		// Empty result, update with success status
-		UpdateGauScanStatus(scanID, "success", result, wildcardAnnotatedStderr(stderr.String(), configNotes), strings.Join(dockerCmd, " "), execTime)
+		UpdateGauScanStatus(scanID, "success", result, wildcardAnnotatedStderr(stderr.String(), configNotes), cmd.String(), execTime)
 	}
 
 	log.Printf("[INFO] Scan status updated for scan %s", scanID)
@@ -1008,7 +1040,7 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 
 func UpdateGauScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating GAU scan status for %s to %s", scanID, status)
-	query := `UPDATE gau_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6 AND status IS DISTINCT FROM 'cancelled'`
+	query := `UPDATE gau_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update GAU scan status for %s: %v", scanID, err)
@@ -1022,7 +1054,7 @@ func GetGauScanStatus(w http.ResponseWriter, r *http.Request) {
 	scanID := vars["scanID"]
 
 	var scan GauScanStatus
-	query := `SELECT * FROM gau_scans WHERE scan_id = $1`
+	query := `SELECT id, scan_id, domain, status, result, error, stdout, stderr, command, execution_time, created_at, scope_target_id, auto_scan_session_id FROM gau_scans WHERE scan_id = $1`
 	err := dbPool.QueryRow(context.Background(), query, scanID).Scan(
 		&scan.ID,
 		&scan.ScanID,
@@ -1079,7 +1111,7 @@ func GetGauScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `SELECT * FROM gau_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
+	query := `SELECT id, scan_id, domain, status, result, error, stdout, stderr, command, execution_time, created_at, scope_target_id, auto_scan_session_id FROM gau_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
 	rows, err := dbPool.Query(context.Background(), query, scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get scans: %v", err)
@@ -1187,15 +1219,20 @@ func RunCTLScan(w http.ResponseWriter, r *http.Request) {
 }
 
 func ExecuteAndParseCTLScan(scanID, domain string) {
-	defer trackDiscoveryRunner(scanID)()
+	ctx, end := BeginScanRun("ctl", scanID)
+	defer end()
 	log.Printf("[INFO] Starting CTL scan execution for domain %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
+
+	if ScanStopped(ctx, "ctl", scanID) {
+		return
+	}
 
 	// CTL has no command line, so its stored configuration is read into a struct rather than composed
 	// into arguments. With nothing stored, ctlRunConfigFrom returns the exact literals this function
 	// used before the store existed and every request below is unchanged.
-	ctlSettings := wildcardStoredSettings(context.Background(),
-		wildcardScopeTargetID(context.Background(),
+	ctlSettings := wildcardStoredSettings(ctx,
+		wildcardScopeTargetID(ctx,
 			`SELECT scope_target_id::text FROM ctl_scans WHERE scan_id = $1`, scanID),
 		"ctl")
 	cfg, configNotes := ctlRunConfigFrom(ctlSettings)
@@ -1203,20 +1240,23 @@ func ExecuteAndParseCTLScan(scanID, domain string) {
 		log.Printf("[WARN] [CTL config] %s", note)
 	}
 
-	subdomains, source, err := fetchCTLSubdomains(domain, cfg)
+	subdomains, source, err := fetchCTLSubdomains(ctx, domain, cfg)
 	if err != nil {
+		if ScanRunCancelled(ctx) {
+			return
+		}
 		log.Printf("[CTL] [ERROR] All CT sources failed for %s: %v", domain, err)
 		UpdateCTLScanStatus(scanID, "error", "", wildcardAnnotatedStderr(err.Error(), configNotes), "", time.Since(startTime).String())
+		return
+	}
+
+	if ScanStopped(ctx, "ctl", scanID) {
 		return
 	}
 
 	subdomains, policyNotes := ctlApplyResultPolicy(subdomains, domain, cfg)
 	configNotes = append(configNotes, policyNotes...)
 
-	// The two anti-silent-nothing controls, both OFF by default so the stored row is unchanged for an
-	// unconfigured target. crt.sh answers HTTP 200 with a valid empty array for a domain it knows
-	// nothing about, and can answer 200 with a short body when its backend is degraded, so without
-	// these a scan that SAW nothing and a scan that FOUND nothing are the same row in ctl_scans.
 	if cfg.minResultsWarn > 0 && len(subdomains) < cfg.minResultsWarn {
 		warning := fmt.Sprintf("Only %d subdomains were returned, below the configured warning threshold of %d. "+
 			"Source: %s. An unauthenticated certspotter fallback returns single-digit counts for domains with "+
@@ -1238,50 +1278,40 @@ func ExecuteAndParseCTLScan(scanID, domain string) {
 	log.Printf("[INFO] CTL scan completed and results stored successfully for domain %s", domain)
 }
 
-// fetchCTLSubdomains queries Certificate Transparency logs for subdomains of domain.
-//
-// The DEFAULT strategy is unchanged: crt.sh (the most complete aggregator) with a certspotter
-// fallback, because crt.sh is chronically overloaded and frequently returns 502/timeouts. cfg can
-// select the other three strategies, and union_both exists because the two sources are not
-// equivalent and the either/or wastes one of them: when crt.sh succeeds, certspotter's unique names
-// are never seen at all.
-//
-// The returned source string is stored in ctl_scans.command, so which source a result came from and
-// which URL was actually requested stays answerable after the fact.
-func fetchCTLSubdomains(domain string, cfg ctlRunConfig) (subdomains []string, source string, err error) {
+func fetchCTLSubdomains(ctx context.Context, domain string, cfg ctlRunConfig) (subdomains []string, source string, err error) {
 	crtShSource := "GET " + ctlCrtShQuery(domain, cfg)
 	certspotterSource := fmt.Sprintf("GET https://api.certspotter.com/v1/issuances?domain=%s&include_subdomains=true&expand=dns_names", domain)
 	if cfg.certspotterAPIKey != "" {
 		certspotterSource += " (authenticated)"
 	}
 
-	crtSh := func() ([]string, error) { return fetchCTLFromCrtSh(domain, cfg) }
-	certspotter := func() ([]string, error) { return fetchCTLFromCertspotter(domain, cfg) }
+	crtSh := func() ([]string, error) { return fetchCTLFromCrtSh(ctx, domain, cfg) }
+	certspotter := func() ([]string, error) { return fetchCTLFromCertspotter(ctx, domain, cfg) }
 
 	switch cfg.sourceMode {
 	case "crtsh_only":
-		subs, crtErr := ctlFetchWithRetries(cfg, crtSh)
+		subs, crtErr := ctlFetchWithRetriesCtx(ctx, cfg, crtSh)
 		if crtErr != nil {
 			return nil, "", fmt.Errorf("crt.sh failed and sourceMode is crtsh_only, so there is no fallback: %v", crtErr)
 		}
 		return subs, crtShSource + " (crtsh_only)", nil
 
 	case "certspotter_only":
-		subs, csErr := ctlFetchWithRetries(cfg, certspotter)
+		subs, csErr := ctlFetchWithRetriesCtx(ctx, cfg, certspotter)
 		if csErr != nil {
 			return nil, "", fmt.Errorf("certspotter failed and sourceMode is certspotter_only, so there is no fallback: %v", csErr)
 		}
 		return subs, certspotterSource + " (certspotter_only)", nil
 
 	case "union_both":
-		crtSubs, crtErr := ctlFetchWithRetries(cfg, crtSh)
-		csSubs, csErr := ctlFetchWithRetries(cfg, certspotter)
+		crtSubs, crtErr := ctlFetchWithRetriesCtx(ctx, cfg, crtSh)
+		if ctx != nil && ctx.Err() != nil {
+			return nil, "", ctx.Err()
+		}
+		csSubs, csErr := ctlFetchWithRetriesCtx(ctx, cfg, certspotter)
 		if crtErr != nil && csErr != nil {
 			return nil, "", fmt.Errorf("both Certificate Transparency sources failed. crt.sh: %v. certspotter: %v", crtErr, csErr)
 		}
-		// Deliberately NOT an error when one source fails: a union that lost half its inputs is still
-		// better than nothing, and which half it lost is recorded in the source string rather than
-		// left for the operator to guess.
 		merged := filterCTSubdomains(append(append([]string{}, crtSubs...), csSubs...), domain)
 		unionSource := fmt.Sprintf("union_both: %s [%s] + %s [%s]",
 			crtShSource, ctlSourceOutcome(len(crtSubs), crtErr),
@@ -1295,14 +1325,16 @@ func fetchCTLSubdomains(domain string, cfg ctlRunConfig) (subdomains []string, s
 		return merged, unionSource, nil
 	}
 
-	// crtsh_then_certspotter, the default and the behaviour this function has always had.
-	subs, crtErr := ctlFetchWithRetries(cfg, crtSh)
+	subs, crtErr := ctlFetchWithRetriesCtx(ctx, cfg, crtSh)
 	if crtErr == nil {
 		return subs, crtShSource, nil
 	}
+	if ctx != nil && ctx.Err() != nil {
+		return nil, "", ctx.Err()
+	}
 	log.Printf("[CTL] [WARN] crt.sh failed for %s (%v) - falling back to certspotter", domain, crtErr)
 
-	subs, csErr := ctlFetchWithRetries(cfg, certspotter)
+	subs, csErr := ctlFetchWithRetriesCtx(ctx, cfg, certspotter)
 	if csErr == nil {
 		return subs, certspotterSource + " (crt.sh fallback)", nil
 	}
@@ -1335,16 +1367,12 @@ func filterCTSubdomains(names []string, domain string) []string {
 	return out
 }
 
-func fetchCTLFromCrtSh(domain string, cfg ctlRunConfig) ([]string, error) {
-	// crt.sh blocks/deprioritizes Go's default User-Agent, so present as a browser. The timeout is a
-	// COVERAGE setting wearing a timeout's clothes: cutting it makes the certspotter fallback fire
-	// more often, and the fallback silently returns a fraction of the data. It defaults to the 45s
-	// this code has always used.
+func fetchCTLFromCrtSh(ctx context.Context, domain string, cfg ctlRunConfig) ([]string, error) {
 	requestURL := ctlCrtShQuery(domain, cfg)
 	log.Printf("[CTL] [DEBUG] Requesting crt.sh URL: %s", requestURL)
 	client := &http.Client{Timeout: cfg.crtShTimeout}
 
-	req, err := http.NewRequest("GET", requestURL, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", requestURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1387,21 +1415,17 @@ func fetchCTLFromCrtSh(domain string, cfg ctlRunConfig) ([]string, error) {
 	return filterCTSubdomains(names, domain), nil
 }
 
-func fetchCTLFromCertspotter(domain string, cfg ctlRunConfig) ([]string, error) {
+func fetchCTLFromCertspotter(ctx context.Context, domain string, cfg ctlRunConfig) ([]string, error) {
 	requestURL := fmt.Sprintf("https://api.certspotter.com/v1/issuances?domain=%s&include_subdomains=true&expand=dns_names", domain)
 	log.Printf("[CTL] [DEBUG] Requesting certspotter URL: %s", requestURL)
 	client := &http.Client{Timeout: cfg.certspotterTimeout}
 
-	req, err := http.NewRequest("GET", requestURL, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", requestURL, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "ars0n-framework-v2")
 	req.Header.Set("Accept", "application/json")
-	// MEASURED: unauthenticated certspotter returned 17 issuances and 9 unique DNS names for
-	// hackerone.com, and &limit=1000 and the documented after= cursor both changed nothing, so that
-	// is the hard unauthenticated ceiling rather than a pagination bug. A bogus bearer token returned
-	// HTTP 401, which proves the header is read and only a real key was ever missing.
 	if cfg.certspotterAPIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+cfg.certspotterAPIKey)
 	}
@@ -1437,7 +1461,7 @@ func fetchCTLFromCertspotter(domain string, cfg ctlRunConfig) ([]string, error) 
 
 func UpdateCTLScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating CTL scan status for scan ID %s to %s", scanID, status)
-	query := `UPDATE ctl_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6 AND status IS DISTINCT FROM 'cancelled'`
+	query := `UPDATE ctl_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
@@ -1455,7 +1479,7 @@ func GetCTLScanStatus(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[INFO] Retrieving CTL scan status for scan ID: %s", scanID)
 
 	var scan CTLScanStatus
-	query := `SELECT * FROM ctl_scans WHERE scan_id = $1`
+	query := `SELECT id, scan_id, domain, status, result, error, stdout, stderr, command, execution_time, created_at, scope_target_id, auto_scan_session_id FROM ctl_scans WHERE scan_id = $1`
 	err := dbPool.QueryRow(context.Background(), query, scanID).Scan(
 		&scan.ID,
 		&scan.ScanID,
@@ -1522,7 +1546,7 @@ func GetCTLScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `SELECT * FROM ctl_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
+	query := `SELECT id, scan_id, domain, status, result, error, stdout, stderr, command, execution_time, created_at, scope_target_id, auto_scan_session_id FROM ctl_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
 	rows, err := dbPool.Query(context.Background(), query, scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get scans: %v", err)
@@ -1622,33 +1646,28 @@ func RunSubfinderScan(w http.ResponseWriter, r *http.Request) {
 }
 
 func ExecuteAndParseSubfinderScan(scanID, domain string) {
-	defer trackDiscoveryRunner(scanID)()
+	ctx, end := BeginScanRun("subfinder", scanID)
+	defer end()
 	log.Printf("[INFO] Starting Subfinder scan for domain %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
 
-	// The per-target Wildcard configuration for this tool, if the operator has set any. Absent is the
-	// normal case and adds nothing to the command line. subfinderWildcardCommandArgs also documents
-	// the deliberate -silent -> -stats change and the rate-limit precedence.
-	ctx := context.Background()
 	stored, scopeTargetID := wildcardWireStoredSettings(ctx, "subfinder_scans", scanID, "subfinder")
 	args, configNotes := subfinderWildcardCommandArgs(domain, GetSubfinderRateLimit(), stored)
 	if len(stored) > 0 {
 		log.Printf("[INFO] Subfinder is using %d stored Wildcard setting(s) for scope target %s", len(stored), scopeTargetID)
 	}
-	// Anything the configuration asked for that did NOT reach the command line, named with its reason
-	// rather than dropped in silence.
 	for _, note := range configNotes {
 		log.Printf("[WARN] Subfinder Wildcard configuration for scope target %s: %s", scopeTargetID, note)
 	}
 
-	runCtx, runCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(45*time.Minute))
-	defer runCancel()
-	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, append([]string{"docker"}, tagDiscoveryDockerArgs(args, scanID)...))
-
-	if discoveryScanCancelled("subfinder", scanID) {
-		stopWatch()
+	if ScanStopped(ctx, "subfinder", scanID) {
 		return
 	}
+
+	runCtx, runCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(45*time.Minute))
+	defer runCancel()
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, append([]string{"docker"}, args...))
+
 	log.Printf("[INFO] Executing command: %s", cmd.String())
 
 	var stdout, stderr bytes.Buffer
@@ -1660,9 +1679,21 @@ func ExecuteAndParseSubfinderScan(scanID, domain string) {
 	execTime := time.Since(startTime).String()
 
 	if err != nil {
+		if ScanRunCancelled(ctx) {
+			return
+		}
+		if sc, ok := ScanStopCauseOf(runCtx); ok && sc.By == "limit" {
+			RecordScanStop(ctx, "subfinder", scanID, sc)
+			UpdateSubfinderScanStatus(scanID, "cancelled", "", stderr.String(), cmd.String(), execTime)
+			return
+		}
 		log.Printf("[ERROR] Subfinder scan failed for %s: %v", domain, err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
 		UpdateSubfinderScanStatus(scanID, "error", "", stderr.String(), cmd.String(), execTime)
+		return
+	}
+
+	if ScanStopped(ctx, "subfinder", scanID) {
 		return
 	}
 
@@ -1672,15 +1703,6 @@ func ExecuteAndParseSubfinderScan(scanID, domain string) {
 
 	if result == "" {
 		log.Printf("[WARN] No output from Subfinder scan")
-		// The zero-result path is the one that used to be undiagnosable: it overwrote stderr with the
-		// literal "No results found", so a scan where a bad proxy made every source fail was stored
-		// identically to a domain that genuinely has none. Now that the runner passes -stats instead of
-		// -silent, stderr carries the per-source table (source, duration, results, requests, errors) and
-		// that is the only evidence which of the two happened, so it is KEPT.
-		//
-		// The STATUS is deliberately unchanged. Turning "every source errored" into an error is a change
-		// to a success path and belongs to whoever owns that decision; this only stops the evidence for
-		// it being thrown away.
 		diagnostics := strings.TrimSpace(stderr.String())
 		if diagnostics == "" {
 			diagnostics = "No results found"
@@ -1698,7 +1720,7 @@ func ExecuteAndParseSubfinderScan(scanID, domain string) {
 
 func UpdateSubfinderScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating Subfinder scan status for %s to %s", scanID, status)
-	query := `UPDATE subfinder_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6 AND status IS DISTINCT FROM 'cancelled'`
+	query := `UPDATE subfinder_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Subfinder scan status for %s: %v", scanID, err)
@@ -1712,7 +1734,7 @@ func GetSubfinderScanStatus(w http.ResponseWriter, r *http.Request) {
 	scanID := vars["scan_id"]
 
 	var scan SubfinderScanStatus
-	query := `SELECT * FROM subfinder_scans WHERE scan_id = $1`
+	query := `SELECT id, scan_id, domain, status, result, error, stdout, stderr, command, execution_time, created_at, scope_target_id, auto_scan_session_id FROM subfinder_scans WHERE scan_id = $1`
 	err := dbPool.QueryRow(context.Background(), query, scanID).Scan(
 		&scan.ID,
 		&scan.ScanID,
@@ -1769,7 +1791,7 @@ func GetSubfinderScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `SELECT * FROM subfinder_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
+	query := `SELECT id, scan_id, domain, status, result, error, stdout, stderr, command, execution_time, created_at, scope_target_id, auto_scan_session_id FROM subfinder_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
 	rows, err := dbPool.Query(context.Background(), query, scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get scans: %v", err)

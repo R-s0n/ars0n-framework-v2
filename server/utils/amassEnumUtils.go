@@ -99,6 +99,11 @@ func RunAmassEnumCompanyScan(w http.ResponseWriter, r *http.Request) {
 func ExecuteAmassEnumCompanyScan(scanID string, domains []string, scopeTargetID string) {
 	log.Printf("[AMASS-ENUM-COMPANY] [INFO] Starting Amass Enum Company scan (scan ID: %s) for %d domains", scanID, len(domains))
 	startTime := time.Now()
+	ctx, finishRun := BeginScanRun("amass_enum_company", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "amass_enum_company", scanID) {
+		return
+	}
 
 	UpdateAmassEnumCompanyScanStatus(scanID, "running", "", "", "", "")
 
@@ -148,6 +153,10 @@ func ExecuteAmassEnumCompanyScan(scanID string, domains []string, scopeTargetID 
 	failedDomains := 0
 
 	for i, domain := range domains {
+		if ScanStopped(ctx, "amass_enum_company", scanID) {
+			break
+		}
+		ReportScanProgress(ctx, "amass_enum_company", scanID, i, len(domains), "Domain", domain)
 		log.Printf("[AMASS-ENUM-COMPANY] [INFO] Processing domain %d/%d: %s", i+1, len(domains), domain)
 
 		rateLimit := GetAmassRateLimit()
@@ -159,7 +168,7 @@ func ExecuteAmassEnumCompanyScan(scanID string, domains []string, scopeTargetID 
 			companyLogNotes("AMASS-ENUM-COMPANY", notes)
 			settingsRecorded = true
 		}
-		runCtx, runCancel := context.WithTimeout(context.Background(), ScanWallClockTimeout(30*time.Minute))
+		runCtx, runCancel := context.WithTimeout(ctx, 30*time.Minute)
 		cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
 
 		commandsExecuted = append(commandsExecuted, cmd.String())
@@ -172,6 +181,9 @@ func ExecuteAmassEnumCompanyScan(scanID string, domains []string, scopeTargetID 
 		err := cmd.Run()
 		stopWatch()
 		runCancel()
+		if ScanStopped(ctx, "amass_enum_company", scanID) {
+			break
+		}
 		if err != nil {
 			// THE RUNNER FAILS OPEN AT THE DOMAIN LEVEL, and this is where it happens: the domain is
 			// skipped and the whole scan is still finalised as 'success' with whatever the other domains
@@ -199,6 +211,7 @@ func ExecuteAmassEnumCompanyScan(scanID string, domains []string, scopeTargetID 
 			allCloudDomains = append(allCloudDomains, cloudDomains...)
 			allDNSRecords = append(allDNSRecords, dnsRecords...)
 		}
+		ReportScanProgress(ctx, "amass_enum_company", scanID, i+1, len(domains), "Domain", domain)
 	}
 
 	log.Printf("[AMASS-ENUM-COMPANY] [INFO] Found %d cloud domains and %d DNS records", len(allCloudDomains), len(allDNSRecords))
@@ -244,7 +257,11 @@ func ExecuteAmassEnumCompanyScan(scanID string, domains []string, scopeTargetID 
 		commandsStr += "\n" + preamble
 	}
 
-	UpdateAmassEnumCompanyScanStatus(scanID, "success", string(resultJSON), "", commandsStr, execTime)
+	finalStatus := "success"
+	if ScanStopped(ctx, "amass_enum_company", scanID) {
+		finalStatus = "cancelled"
+	}
+	UpdateAmassEnumCompanyScanStatus(scanID, finalStatus, string(resultJSON), "", commandsStr, execTime)
 
 	log.Printf("[AMASS-ENUM-COMPANY] [INFO] Amass Enum Company scan completed (scan ID: %s) in %s", scanID, execTime)
 }
@@ -500,7 +517,7 @@ func ParseAmassEnumResultsDomainCentric(scopeTargetID, domain, result string) ([
 
 func UpdateAmassEnumCompanyScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[AMASS-ENUM-COMPANY] [INFO] Updating scan status for %s to %s", scanID, status)
-	query := `UPDATE amass_enum_company_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
+	query := `UPDATE amass_enum_company_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[AMASS-ENUM-COMPANY] [ERROR] Failed to update scan status for %s: %v", scanID, err)

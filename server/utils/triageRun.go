@@ -353,15 +353,26 @@ func StartTriageRunHandler(w http.ResponseWriter, r *http.Request) {
 func CancelTriageRunHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	var runUUID string
-	err := dbPool.QueryRow(context.Background(), `
-		UPDATE triage_runs SET cancel_requested = TRUE
-		WHERE id = (SELECT id FROM triage_runs
-		            WHERE scope_target_id = $1 AND status = 'running'
-		            ORDER BY created_at DESC LIMIT 1)
-		RETURNING id::text`, mux.Vars(r)["scope_target_id"]).Scan(&runUUID)
+	err := dbPool.QueryRow(r.Context(), `
+		SELECT id::text FROM triage_runs
+		WHERE scope_target_id = $1 AND status = 'running'
+		ORDER BY created_at DESC LIMIT 1`, mux.Vars(r)["scope_target_id"]).Scan(&runUUID)
 	if err != nil {
 		writeJSONError(w, http.StatusNotFound, "no_running_triage_run",
 			"No triage run is running for this target.")
+		return
+	}
+	_, statusCode, cerr := CancelScan(
+		r.Context(),
+		AuthUserFromContext(r.Context()),
+		"triage_run",
+		runUUID,
+		ClientIPFromRequest(r),
+		CancelOptions{},
+	)
+	if cerr != nil {
+		code, msg := cancelErrInfo(cerr)
+		writeJSONError(w, statusCode, code, msg)
 		return
 	}
 	json.NewEncoder(w).Encode(map[string]string{"run_id": runUUID, "status": "cancelling"})

@@ -87,11 +87,16 @@ func RunCTLCompanyScan(w http.ResponseWriter, r *http.Request) {
 func ExecuteAndParseCTLCompanyScan(scanID, companyName string) {
 	log.Printf("[CTL-COMPANY] [INFO] Starting CTL Company scan execution for company %s (scan ID: %s)", companyName, scanID)
 	startTime := time.Now()
+	ctx, finishRun := BeginScanRun("ctl_company", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "ctl_company", scanID) {
+		return
+	}
 
 	// The per-target Company settings, from the ONE store the Settings screen and the MCP company tool
 	// both write. Absent is the normal case and produces exactly the request and exactly the filters
 	// this runner has always used.
-	scopeTargetID := companyScopeTargetForScan(context.Background(), "ctl_company_scans", scanID, "ctl_company")
+	scopeTargetID := companyScopeTargetForScan(ctx, "ctl_company_scans", scanID, "ctl_company")
 	tool, settings, notes := companyRunnerSettings(scopeTargetID, "ctl_company")
 	plan := ctlCompanyPlanFor(companyName, settings)
 	if plan.Configured {
@@ -129,7 +134,7 @@ func ExecuteAndParseCTLCompanyScan(scanID, companyName string) {
 
 	client := &http.Client{Timeout: plan.Timeout}
 
-	req, err := http.NewRequest("GET", requestURL, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", requestURL, nil)
 	if err != nil {
 		log.Printf("[CTL-COMPANY] [ERROR] Failed to create HTTP request: %v", err)
 		UpdateCTLCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Failed to create HTTP request: %v", err), errorCommand(), time.Since(startTime).String())
@@ -160,7 +165,16 @@ func ExecuteAndParseCTLCompanyScan(scanID, companyName string) {
 	// currently ends the scan outright.
 	var resp *http.Response
 	for attempt := 0; ; attempt++ {
+		if ScanStopped(ctx, "ctl_company", scanID) {
+			return
+		}
 		resp, err = client.Do(req)
+		if ScanStopped(ctx, "ctl_company", scanID) {
+			if resp != nil {
+				resp.Body.Close()
+			}
+			return
+		}
 		retryable := err != nil || (resp != nil && resp.StatusCode >= 500)
 		if !retryable || attempt >= plan.Retries {
 			break
@@ -173,8 +187,16 @@ func ExecuteAndParseCTLCompanyScan(scanID, companyName string) {
 		notes = append(notes, fmt.Sprintf("crt.sh attempt %d of %d failed and was retried.",
 			attempt+1, plan.Retries+1))
 		if plan.RetryBackoff > 0 {
-			time.Sleep(plan.RetryBackoff)
+			if sleepCtx(ctx, plan.RetryBackoff) != nil {
+				return
+			}
 		}
+	}
+	if ScanStopped(ctx, "ctl_company", scanID) {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		return
 	}
 	if err != nil {
 		log.Printf("[CTL-COMPANY] [ERROR] Failed to make request to crt.sh: %v", err)
@@ -263,13 +285,17 @@ func ExecuteAndParseCTLCompanyScan(scanID, companyName string) {
 		return
 	}
 
+	if ScanStopped(ctx, "ctl_company", scanID) {
+		return
+	}
+
 	UpdateCTLCompanyScanStatus(scanID, "success", result, "", command(), time.Since(startTime).String())
 	log.Printf("[CTL-COMPANY] [INFO] CTL Company scan completed and results stored successfully for company %s", companyName)
 }
 
 func UpdateCTLCompanyScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[CTL-COMPANY] [INFO] Updating CTL Company scan status for scan ID %s to %s", scanID, status)
-	query := `UPDATE ctl_company_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
+	query := `UPDATE ctl_company_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
