@@ -1,5 +1,15 @@
 import { useState, useEffect } from 'react';
-import { Modal, Button, Form, ListGroup, Badge, Spinner, Alert, Card } from 'react-bootstrap';
+import { Form } from 'react-bootstrap';
+import {
+  AppModal,
+  Button,
+  Callout,
+  InlineConfirm,
+  LoadingState,
+  MasterDetail,
+  PanelHead,
+} from '../components/ui';
+import { formatTimestamp } from '../utils/formatters';
 
 const DEFAULT_OBJECTS = [
   'User Object',
@@ -54,6 +64,8 @@ const DEFAULT_OBJECTS = [
   'Certificate Object',
   'DNS Record Object'
 ];
+
+const LOAD_ERROR = 'Failed to load objects';
 
 export const NotableObjectsModal = ({ 
   show, 
@@ -113,14 +125,14 @@ export const NotableObjectsModal = ({
       setObjects(objectsMap);
     } catch (error) {
       console.error('Error fetching objects:', error);
-      setError('Failed to load objects');
+      setError(LOAD_ERROR);
     } finally {
       setLoading(false);
     }
   };
 
   const handleSaveObject = async () => {
-    if (!selectedObject || !activeTarget) return;
+    if (!selectedObject || !activeTarget) return false;
 
     let jsonToSave = editedJson.trim();
     
@@ -129,7 +141,7 @@ export const NotableObjectsModal = ({
         JSON.parse(jsonToSave);
       } catch (e) {
         setError('Invalid JSON format. Please check your syntax.');
-        return;
+        return false;
       }
     }
 
@@ -163,9 +175,11 @@ export const NotableObjectsModal = ({
       }));
 
       setIsEditing(false);
+      return true;
     } catch (error) {
       console.error('Error saving object:', error);
       setError('Failed to save object');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -252,6 +266,7 @@ export const NotableObjectsModal = ({
 
       if (selectedObject === objectToDelete) {
         setSelectedObject(null);
+        setIsEditing(false);
       }
     } catch (error) {
       console.error('Error deleting object:', error);
@@ -273,8 +288,21 @@ export const NotableObjectsModal = ({
   };
 
   const handleCancelEdit = () => {
+    clearActionError();
     setIsEditing(false);
     setEditedJson(objects[selectedObject]?.object_json || '');
+  };
+
+  const dirty = isEditing && editedJson !== (objects[selectedObject]?.object_json || '');
+
+  const clearActionError = () => setError((prev) => (prev === LOAD_ERROR ? prev : null));
+
+  const openObject = (name) => {
+    handleCancelDelete();
+    clearActionError();
+    setIsEditing(false);
+    setEditedJson(objects[name]?.object_json || '');
+    setSelectedObject(name);
   };
 
   const allObjectNames = [...new Set([...DEFAULT_OBJECTS, ...Object.keys(objects)])].sort();
@@ -294,379 +322,222 @@ export const NotableObjectsModal = ({
 
   return (
     <>
-    <Modal 
-      show={show} 
-      onHide={handleClose} 
-      fullscreen
-      data-bs-theme="dark"
-    >
-      <Modal.Header closeButton className="bg-dark border-danger">
-        <Modal.Title className="text-danger">
-          Notable Objects
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="p-0">
-        <div className="d-flex h-100" style={{ height: 'calc(100vh - 120px)' }}>
-          <div 
-            className="border-end border-danger" 
-            style={{ 
-              width: '350px', 
-              minWidth: '350px',
-              maxWidth: '350px',
-              flexShrink: 0,
-              overflowY: 'auto', 
-              backgroundColor: '#1a1a1a' 
-            }}
-          >
-            <div className="p-3 bg-dark border-bottom border-danger d-flex justify-content-between align-items-center">
-              <h6 className="text-danger mb-0">Object Types</h6>
-              <Button 
-                variant="outline-danger" 
-                size="sm"
-                onClick={() => setShowAddObject(true)}
-              >
-                Add New
-              </Button>
-            </div>
-            <div className="p-3 border-bottom border-secondary">
-              <Form.Control
-                type="text"
-                placeholder="Search objects..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                data-bs-theme="dark"
-                size="sm"
-              />
-            </div>
-            <ListGroup variant="flush">
-              {filteredObjectNames.map((objectName, index) => {
-                const hasData = objects[objectName] && objects[objectName].object_json;
-                const isSelected = selectedObject === objectName;
-                return (
-                  <ListGroup.Item
-                    key={index}
-                    action
-                    active={isSelected}
-                    onClick={() => setSelectedObject(objectName)}
-                    className={`bg-dark text-white ${isSelected ? 'border-start border-3 border-danger' : ''}`}
-                    style={{ 
-                      cursor: 'pointer',
-                      backgroundColor: isSelected ? '#2a1a1a' : undefined,
-                      border: 'none',
-                      borderBottom: '1px solid #333'
-                    }}
-                  >
-                    <div className="d-flex justify-content-between align-items-center" style={{ gap: '8px' }}>
-                      <span className="small" style={{ flex: '1 1 auto', minWidth: 0, wordWrap: 'break-word' }}>
-                        {objectName}
-                      </span>
-                      {hasData && (
-                        <Badge bg="success" className="flex-shrink-0" style={{ minWidth: '20px', textAlign: 'center' }}>
-                          ✓
-                        </Badge>
-                      )}
-                    </div>
-                  </ListGroup.Item>
-                );
-              })}
-            </ListGroup>
-          </div>
-
-          <div className="flex-fill p-4" style={{ overflowY: 'auto' }}>
-            {loading ? (
-              <div className="text-center py-5">
-                <Spinner animation="border" variant="danger">
-                  <span className="visually-hidden">Loading...</span>
-                </Spinner>
+      <AppModal
+        show={show}
+        onHide={handleClose}
+        size="full"
+        surface="workspace"
+        bodyFlush
+        title="Notable objects"
+        lead={activeTarget?.scope_target || 'Capture real JSON object shapes for threat modeling'}
+        dirty={dirty}
+        onSaveFromGuard={handleSaveObject}
+        onDiscardFromGuard={handleCancelEdit}
+      >
+        <MasterDetail
+          items={filteredObjectNames.map((name) => ({ name }))}
+          itemKey={(item) => item.name}
+          selectedKey={selectedObject}
+          onSelect={(_, item) => openObject(item.name)}
+          dirty={dirty}
+          onSaveBeforeSwitch={handleSaveObject}
+          onDiscardBeforeSwitch={handleCancelEdit}
+          listHead={{
+            title: 'Object types',
+            createLabel: 'New object type',
+            onCreate: () => {
+              handleCancelDelete();
+              clearActionError();
+              setShowAddObject(true);
+            },
+            emptyText: 'No object types match this search.',
+          }}
+          filter={{
+            query: searchTerm,
+            onQueryChange: setSearchTerm,
+            placeholder: 'Search objects...',
+          }}
+          renderItem={(item) => {
+            const hasData = Boolean(objects[item.name] && objects[item.name].object_json);
+            return (
+              <div className="af-a5-split-head">
+                <span style={{ fontSize: 'var(--font-size-13)' }}>{item.name}</span>
+                {hasData && <span className="af-a5-tag is-success">Saved</span>}
               </div>
-            ) : selectedObject ? (
-              <>
-                {error && (
-                  <Alert variant="danger" dismissible onClose={() => setError(null)}>
-                    {error}
-                  </Alert>
-                )}
+            );
+          }}
+          detail={
+            <div className="af-a6-scroll">
+              {loading ? (
+                <LoadingState label="Loading notable objects..." />
+              ) : selectedObject ? (
+                <div className="af-a5-stack">
+                  {error && <Callout tone="danger" compact>{error}</Callout>}
 
-                <div className="mb-4">
-                  <div className="d-flex justify-content-between align-items-center">
-                    <h5 className="text-danger mb-0">{selectedObject}</h5>
-                    {objects[selectedObject] && (
-                      <Button
-                        variant="outline-danger"
-                        size="sm"
-                        onClick={() => handleDeleteClick(selectedObject)}
-                      >
-                        Delete Object Type
-                      </Button>
-                    )}
-                  </div>
-                </div>
-
-                {isEditing ? (
-                  <div>
-                    <Form.Group className="mb-3">
-                      <Form.Label className="text-white">
-                        JSON Object Structure
-                        <small className="text-white-50 ms-2">(Paste example JSON with key/value pairs)</small>
-                      </Form.Label>
-                      <Form.Control
-                        as="textarea"
-                        rows={20}
-                        value={editedJson}
-                        onChange={(e) => setEditedJson(e.target.value)}
-                        data-bs-theme="dark"
-                        placeholder={`{\n  "id": "12345",\n  "username": "example_user",\n  "email": "user@example.com",\n  "created_at": "2024-01-01T00:00:00Z"\n}`}
-                        style={{ fontFamily: 'monospace', fontSize: '0.9rem' }}
-                      />
-                      <Form.Text className="text-white-50">
-                        Paste an example of this object from the application. Include all relevant fields and their data types.
-                      </Form.Text>
-                    </Form.Group>
-                    <div className="d-flex gap-2">
-                      <Button
-                        variant="success"
-                        onClick={handleSaveObject}
-                        disabled={saving}
-                      >
-                        {saving ? (
-                          <>
-                            <Spinner animation="border" size="sm" className="me-2" />
-                            Saving...
-                          </>
-                        ) : (
-                          'Save'
-                        )}
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        onClick={handleCancelEdit}
-                        disabled={saving}
-                      >
-                        Cancel
-                      </Button>
-                      {editedJson && (
+                  <PanelHead
+                    title={selectedObject}
+                    lead="Example JSON object structure"
+                    actions={
+                      objects[selectedObject] ? (
                         <Button
-                          variant="outline-info"
-                          onClick={() => setEditedJson(formatJson(editedJson))}
+                          tier="secondary"
+                          size="sm"
+                          onClick={() => handleDeleteClick(selectedObject)}
                         >
-                          Format JSON
+                          Delete object type
                         </Button>
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <div>
-                    {objects[selectedObject] && objects[selectedObject].object_json ? (
-                      <div>
-                        <div className="mb-3 d-flex justify-content-between align-items-center">
-                          <h6 className="text-white mb-0">Object Structure</h6>
-                          <Button
-                            variant="outline-warning"
-                            size="sm"
-                            onClick={handleStartEdit}
-                          >
-                            Edit
-                          </Button>
+                      ) : null
+                    }
+                  />
+
+                  <InlineConfirm
+                    open={showDeleteConfirm}
+                    tone="danger"
+                    title={objectToDelete ? `Delete "${objectToDelete}"?` : 'Delete object type?'}
+                    body="This removes the object type and its saved JSON structure. This action cannot be undone."
+                    confirmLabel="Delete object type"
+                    pending={saving}
+                    pendingLabel="Deleting..."
+                    onCancel={handleCancelDelete}
+                    onConfirm={handleConfirmDelete}
+                  />
+
+                  {isEditing ? (
+                    <div className="af-a5-stack">
+                      <Form.Group>
+                        <Form.Label htmlFor="af-notable-object-json">JSON object structure</Form.Label>
+                        <Form.Control
+                          id="af-notable-object-json"
+                          as="textarea"
+                          rows={18}
+                          className="af-mono"
+                          value={editedJson}
+                          onChange={(e) => setEditedJson(e.target.value)}
+                          placeholder={'{\n  "id": "12345",\n  "username": "example_user",\n  "email": "user@example.com"\n}'}
+                        />
+                        <div className="af-a5-hint mt-1">
+                          Paste an example of this object from API responses or network traffic.
                         </div>
-                        <pre 
-                          className="bg-dark text-white p-3 border border-secondary rounded" 
-                          style={{ 
-                            maxHeight: '600px', 
-                            overflowY: 'auto',
-                            fontFamily: 'monospace',
-                            fontSize: '0.9rem'
-                          }}
-                        >
-                          {formatJson(objects[selectedObject].object_json)}
-                        </pre>
-                        {objects[selectedObject].updated_at && (
-                          <small className="text-white-50 d-block mt-2">
-                            Last updated: {new Date(objects[selectedObject].updated_at).toLocaleString()}
-                          </small>
-                        )}
-                      </div>
-                    ) : (
-                      <div>
-                        <Alert variant="info">
-                          No JSON structure documented yet for this object type.
-                        </Alert>
+                      </Form.Group>
+                      <div className="af-a5-inline">
                         <Button
-                          variant="danger"
-                          onClick={handleStartEdit}
+                          tier="primary"
+                          size="md"
+                          busy={saving}
+                          disabled={saving}
+                          onClick={handleSaveObject}
                         >
-                          Add Object Structure
+                          Save
+                        </Button>
+                        {editedJson && (
+                          <Button
+                            tier="secondary"
+                            size="md"
+                            onClick={() => setEditedJson(formatJson(editedJson))}
+                          >
+                            Format JSON
+                          </Button>
+                        )}
+                        <Button
+                          tier="link"
+                          size="md"
+                          disabled={saving}
+                          onClick={handleCancelEdit}
+                        >
+                          Cancel
                         </Button>
                       </div>
-                    )}
-                  </div>
-                )}
-              </>
-            ) : (
-              <div className="py-4 px-4">
-                <Card className="bg-dark border-danger">
-                  <Card.Body>
-                    <h4 className="text-danger mb-4">Notable Objects</h4>
-                    
-                    <div className="text-white mb-4">
-                      <h5 className="text-danger mb-3">Threat Target Identification</h5>
-                      <p>
-                        Notable Objects define what attackers can target in your threat model. Each documented object represents 
-                        a potential asset that can be spoofed, tampered with, disclosed, or manipulated. By capturing actual data 
-                        structures with their fields and data types, you identify exactly what needs protection and what an attacker 
-                        might seek to compromise.
-                      </p>
                     </div>
-
-                    <div className="text-white mb-4">
-                      <h5 className="text-danger mb-3">Objects as STRIDE Threat Targets</h5>
-                      <ul className="mb-2">
-                        <li><strong>Spoofing</strong> - Identity objects (User, Session, Token) can be forged or stolen</li>
-                        <li><strong>Tampering</strong> - Any object field can be modified; privileged fields (role, permissions) are critical targets</li>
-                        <li><strong>Repudiation</strong> - Objects lacking audit fields (created_by, modified_at) enable denial of actions</li>
-                        <li><strong>Information Disclosure</strong> - Sensitive object fields (PII, credentials, secrets) can be exposed</li>
-                        <li><strong>Denial of Service</strong> - Large objects or expensive operations can exhaust resources</li>
-                        <li><strong>Elevation of Privilege</strong> - Authorization objects (Role, Permission) control access levels</li>
-                      </ul>
-                    </div>
-
-                    <div className="text-white mb-3">
-                      <h5 className="text-danger mb-3">Threat Modeling Workflow</h5>
-                      <ol className="mb-2">
-                        <li className="mb-2">
-                          <strong>Capture object structures</strong> - Document real JSON from API responses, storage, or network traffic
-                        </li>
-                        <li className="mb-2">
-                          <strong>Identify sensitive fields</strong> - Mark fields containing PII, credentials, or business-critical data
-                        </li>
-                        <li className="mb-2">
-                          <strong>Map to threats</strong> - Each object becomes a target in your threat model entries
-                        </li>
-                        <li className="mb-2">
-                          <strong>Analyze relationships</strong> - ID fields reveal how objects link together in attack chains
-                        </li>
-                        <li className="mb-2">
-                          <strong>Track changes</strong> - Update objects as you discover new fields or behaviors
-                        </li>
-                      </ol>
-                    </div>
-
-                    <div className="text-white mb-3">
-                      <h5 className="text-danger mb-3">Example</h5>
-                      <p className="mb-2">When you select "User Object", you might document:</p>
-                      <pre 
-                        className="bg-secondary p-3 rounded text-white" 
-                        style={{ fontSize: '0.85rem' }}
-                      >
-{`{
-  "id": "usr_abc123",
-  "username": "testuser",
-  "email": "test@example.com",
-  "role": "user",
-  "is_admin": false,
-  "created_at": "2024-01-01T00:00:00Z",
-  "permissions": ["read", "write"],
-  "organization_id": "org_xyz789"
-}`}
+                  ) : objects[selectedObject] && objects[selectedObject].object_json ? (
+                    <div className="af-a5-stack">
+                      <div className="af-a5-split-head">
+                        <strong className="af-a5-card-title">Object structure</strong>
+                        <Button tier="secondary" size="sm" onClick={handleStartEdit}>
+                          Edit
+                        </Button>
+                      </div>
+                      <pre className="af-a5-well" style={{ maxHeight: '36rem', overflowY: 'auto' }}>
+                        {formatJson(objects[selectedObject].object_json)}
                       </pre>
+                      {objects[selectedObject].updated_at && (
+                        <span className="af-a5-hint">
+                          Last updated {formatTimestamp(objects[selectedObject].updated_at)}
+                        </span>
+                      )}
                     </div>
+                  ) : (
+                    <div className="af-a5-stack">
+                      <Callout tone="info" compact>
+                        No JSON structure documented yet for this object type.
+                      </Callout>
+                      <div>
+                        <Button tier="primary" size="md" onClick={handleStartEdit}>
+                          Add object structure
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="af-a10-prose">
+                  <h3>Threat target identification</h3>
+                  <p>
+                    Notable objects define what attackers can target in your threat model. Capturing
+                    real JSON shapes exposes sensitive fields, privilege flags, and object relationships.
+                  </p>
+                  <Callout tone="info" compact>
+                    Select an object type on the left or click New object type to document a JSON payload.
+                  </Callout>
+                </div>
+              )}
+            </div>
+          }
+        />
+      </AppModal>
 
-                    <Alert variant="info" className="mb-0 mt-4">
-                      <strong>Get started:</strong> Select an object type from the left sidebar or click "Add New" to 
-                      create a custom object type. Then paste an example JSON structure from the application.
-                    </Alert>
-                  </Card.Body>
-                </Card>
-              </div>
-            )}
-          </div>
-        </div>
-      </Modal.Body>
-      <Modal.Footer className="bg-dark border-danger">
-        <Button variant="outline-danger" onClick={handleClose}>
-          Close
-        </Button>
-      </Modal.Footer>
-    </Modal>
-
-    <Modal 
-      show={showAddObject} 
-      onHide={() => setShowAddObject(false)}
-      centered
-      data-bs-theme="dark"
-    >
-      <Modal.Header closeButton className="bg-dark border-danger">
-        <Modal.Title className="text-danger">Add New Object Type</Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="bg-dark">
+      <AppModal
+        show={showAddObject}
+        onHide={() => setShowAddObject(false)}
+        size="sm"
+        surface="dialog"
+        title="Add new object type"
+        lead="Create a custom object type for this target."
+        footer={
+          <>
+            <Button
+              tier="primary"
+              size="lg"
+              busy={saving}
+              disabled={saving || !newObjectName.trim()}
+              onClick={handleAddNewObject}
+            >
+              Add object type
+            </Button>
+            <Button tier="link" size="lg" onClick={() => setShowAddObject(false)}>
+              Cancel
+            </Button>
+          </>
+        }
+      >
+        {error && <Callout tone="danger" compact className="mb-3">{error}</Callout>}
         <Form.Group>
-          <Form.Label className="text-white">Object Name</Form.Label>
+          <Form.Label htmlFor="af-new-object-name">Object name</Form.Label>
           <Form.Control
+            id="af-new-object-name"
             type="text"
+            autoFocus
             value={newObjectName}
             onChange={(e) => setNewObjectName(e.target.value)}
-            placeholder="e.g., Custom API Response, Widget Object"
-            data-bs-theme="dark"
-            onKeyPress={(e) => {
+            placeholder="Custom API response or object name"
+            onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();
                 handleAddNewObject();
               }
             }}
           />
-          <Form.Text className="text-white-50">
-            Enter a descriptive name for this object type
-          </Form.Text>
         </Form.Group>
-      </Modal.Body>
-      <Modal.Footer className="bg-dark border-danger">
-        <Button variant="outline-secondary" onClick={() => setShowAddObject(false)}>
-          Cancel
-        </Button>
-        <Button 
-          variant="danger" 
-          onClick={handleAddNewObject} 
-          disabled={saving || !newObjectName.trim()}
-        >
-          {saving ? (
-            <>
-              <Spinner animation="border" size="sm" className="me-2" />
-              Creating...
-            </>
-          ) : (
-            'Create Object Type'
-          )}
-        </Button>
-      </Modal.Footer>
-    </Modal>
-
-    <Modal 
-      show={showDeleteConfirm} 
-      onHide={handleCancelDelete}
-      centered
-      data-bs-theme="dark"
-    >
-      <Modal.Header closeButton className="bg-dark border-danger">
-        <Modal.Title className="text-danger">Confirm Delete</Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="bg-dark text-white">
-        Are you sure you want to delete <strong>{objectToDelete}</strong>? This will remove the entire object type and its JSON structure. This action cannot be undone.
-      </Modal.Body>
-      <Modal.Footer className="bg-dark border-danger">
-        <Button variant="outline-secondary" onClick={handleCancelDelete}>
-          Cancel
-        </Button>
-        <Button variant="danger" onClick={handleConfirmDelete} disabled={saving}>
-          {saving ? (
-            <>
-              <Spinner animation="border" size="sm" className="me-2" />
-              Deleting...
-            </>
-          ) : (
-            'Delete'
-          )}
-        </Button>
-      </Modal.Footer>
-    </Modal>
+      </AppModal>
     </>
   );
 };

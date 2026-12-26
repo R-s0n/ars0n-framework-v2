@@ -1,3 +1,4 @@
+import { pollTimeout, targetFetch } from './scanPolling';
 import { notifyScanError } from './apiClient';
 export const monitorActiveScan = async (
   scanId,
@@ -8,7 +9,7 @@ export const monitorActiveScan = async (
   activeTarget
 ) => {
   try {
-    const response = await fetch(`/api/x8/status/${scanId}`);
+    const response = await targetFetch(`/api/x8/status/${scanId}`);
     if (!response.ok) {
       throw new Error('Failed to fetch x8 scan status');
     }
@@ -24,7 +25,7 @@ export const monitorActiveScan = async (
     setMostRecentX8ScanStatus(scanStatus.status);
 
     if (scanStatus.status === 'running' || scanStatus.status === 'pending') {
-      setTimeout(
+      pollTimeout(
         () =>
           monitorActiveScan(
             scanId,
@@ -69,7 +70,7 @@ const monitorX8ScanStatus = async (
   }
 
   try {
-    const response = await fetch(`/api/scopetarget/${activeTarget.id}/scans/x8`);
+    const response = await targetFetch(`/api/scopetarget/${activeTarget.id}/scans/x8`);
     if (!response.ok) {
       throw new Error('Failed to fetch x8 scans');
     }
@@ -84,7 +85,7 @@ const monitorX8ScanStatus = async (
 
       if (mostRecentScan.status === 'running' || mostRecentScan.status === 'pending') {
         setIsX8Scanning(true);
-        setTimeout(
+        pollTimeout(
           () =>
             monitorX8ScanStatus(
               activeTarget,
@@ -122,7 +123,7 @@ export const initiateX8Scan = async (
   setIsX8Scanning(true);
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/x8/run`,
       {
         method: 'POST',
@@ -150,8 +151,10 @@ export const initiateX8Scan = async (
     );
 
   } catch (error) {
+    notifyScanError('X8 scan', error);
     console.error('[X8] Error initiating x8 scan:', error);
     setIsX8Scanning(false);
+    return false;
   }
 };
 

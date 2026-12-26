@@ -1,4 +1,4 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
 const monitorInvestigateScanStatus = async (
   activeTarget,
   setInvestigateScans,
@@ -17,7 +17,7 @@ const monitorInvestigateScanStatus = async (
   const targetId = activeTarget.id;
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${targetId}/scans/investigate`
     );
     

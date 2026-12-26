@@ -1,4 +1,4 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
 const monitorKatanaURLScanStatus = async (
   activeTarget,
   setKatanaURLScans,
@@ -11,7 +11,7 @@ const monitorKatanaURLScanStatus = async (
   try {
     console.log('[KATANA-URL] Monitoring scan status for target:', activeTarget.id);
     
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/katana-url`
     );
 
@@ -43,6 +43,14 @@ const monitorKatanaURLScanStatus = async (
       if (mostRecentScan.status === 'pending' || mostRecentScan.status === 'running') {
         console.log('[KATANA-URL] Active scan detected, setting scanning state to true');
         setIsKatanaURLScanning(true);
+        monitorActiveScan(
+          mostRecentScan.scan_id,
+          setIsKatanaURLScanning,
+          setKatanaURLScans,
+          setMostRecentKatanaURLScan,
+          setMostRecentKatanaURLScanStatus,
+          activeTarget
+        );
       } else {
         setIsKatanaURLScanning(false);
       }
@@ -67,7 +75,7 @@ export const monitorActiveScan = async (
 ) => {
   const poll = async () => {
     try {
-      const response = await fetch(
+      const response = await targetFetch(
         `/api/katana-url/status/${scanId}`
       );
       
@@ -98,7 +106,7 @@ export const monitorActiveScan = async (
         
         if (activeTarget && setKatanaURLScans) {
           try {
-            const refreshResponse = await fetch(
+            const refreshResponse = await targetFetch(
               `/api/scopetarget/${activeTarget.id}/scans/katana-url`
             );
             if (refreshResponse.ok) {
@@ -118,12 +126,12 @@ export const monitorActiveScan = async (
         }
         
         return scanStatus;
-      } else if (scanStatus.status === 'failed' || scanStatus.status === 'error') {
-        setIsKatanaURLScanning(false);
-        console.error('Katana URL scan failed:', scanStatus.error);
-        return scanStatus;
       } else if (scanStatus.status === 'pending' || scanStatus.status === 'running') {
         pollTimeout(poll, 1000);
+      } else {
+        setIsKatanaURLScanning(false);
+        console.error('Katana URL scan ended:', scanStatus.status, scanStatus.error);
+        return scanStatus;
       }
     } catch (error) {
       console.error('Error monitoring Katana URL scan:', error);

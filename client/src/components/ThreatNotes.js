@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Button, Form, Spinner } from 'react-bootstrap';
+import { Form, Spinner } from 'react-bootstrap';
+import { Button } from './ui';
 
 // Ad hoc notes on ONE threat: what the operator worked out while reading and testing it.
 //
@@ -156,7 +157,7 @@ const ThreatNotes = ({
   };
 
   const editor = (
-    <div className="mt-2 px-2 py-2" style={{ backgroundColor: '#212529', border: '1px solid #343a40', borderRadius: '0.25rem' }}>
+    <div className="mt-2 px-2 py-2" style={{ backgroundColor: 'var(--flow-card-bg)', border: '1px solid var(--border-subtle)', borderRadius: '0.25rem' }}>
       <Form.Control
         size="sm"
         data-bs-theme="dark"
@@ -169,7 +170,7 @@ const ThreatNotes = ({
         style={{ fontSize: '0.8rem' }}
       />
       {triedSave && titleMissing && (
-        <div className="text-warning mb-2" style={{ fontSize: '0.7rem' }}>
+        <div className="text-warning mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
           A note needs a title. It is what this note is findable by later.
         </div>
       )}
@@ -186,25 +187,22 @@ const ThreatNotes = ({
       />
       <div className="d-flex align-items-center flex-wrap mt-2" style={{ gap: '0.6rem' }}>
         <Button
-          variant="outline-light"
+          tier="secondary"
           size="sm"
-          style={{ fontSize: '0.72rem' }}
           disabled={busy}
           onClick={save}
         >
           {busy ? <Spinner animation="border" size="sm" /> : (editing === ADDING ? 'Save note' : 'Save changes')}
         </Button>
         <Button
-          variant="link"
+          tier="link"
           size="sm"
-          className="p-0 text-white-50 text-decoration-none"
-          style={{ fontSize: '0.72rem' }}
           disabled={busy}
           onClick={closeEditor}
         >
           Cancel
         </Button>
-        <span className="text-white-50" style={{ fontSize: '0.68rem' }}>
+        <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
           A note with no body is fine. The title on its own is a note.
         </span>
       </div>
@@ -215,10 +213,9 @@ const ThreatNotes = ({
     <div className="mt-3 pt-3 border-top border-secondary">
       <div className="d-flex align-items-center flex-wrap" style={{ gap: '0.6rem' }}>
         <Button
-          variant="link"
+          tier="link"
           size="sm"
-          className="p-0 text-decoration-none"
-          style={{ fontSize: '0.72rem', letterSpacing: '0.04em', color: '#8ab4f8' }}
+          style={{ letterSpacing: '0.04em', color: 'var(--info-icon)' }}
           onClick={toggle}
           aria-expanded={open}
           title="Your own notes on this threat. Stored on the threat, and deleted with it."
@@ -235,9 +232,8 @@ const ThreatNotes = ({
             enforced at both entry points or it is not a rule, it is a coincidence. */}
         {open && onCreate && editing === '' && (
           <Button
-            variant="outline-light"
+            tier="secondary"
             size="sm"
-            style={{ fontSize: '0.72rem' }}
             disabled={busy}
             onClick={startAdd}
           >
@@ -263,10 +259,10 @@ const ThreatNotes = ({
             <div className="text-warning mt-2" style={{ fontSize: '0.78rem' }}>
               The notes for this threat could not be read, so they are unknown: {error}
               <Button
-                variant="link"
+                tier="link"
                 size="sm"
-                className="p-0 ms-2 text-decoration-none"
-                style={{ fontSize: '0.72rem', color: '#8ab4f8' }}
+                className="ms-2"
+                style={{ color: 'var(--info-icon)' }}
                 disabled={loading}
                 onClick={() => onOpen && onOpen(threatId)}
               >
@@ -295,8 +291,8 @@ const ThreatNotes = ({
                     key={id}
                     className="mb-2 px-2 py-2"
                     style={{
-                      backgroundColor: '#212529',
-                      border: '1px solid #343a40',
+                      backgroundColor: 'var(--flow-card-bg)',
+                      border: '1px solid var(--border-subtle)',
                       borderRadius: '0.25rem',
                     }}
                   >
@@ -305,7 +301,7 @@ const ThreatNotes = ({
                         <div className="text-white fw-semibold" style={{ fontSize: '0.82rem', wordBreak: 'break-word' }}>
                           {note.title}
                         </div>
-                        <div className="text-white-50" style={{ fontSize: '0.68rem' }} title={exactTime(note.updated_at)}>
+                        <div className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }} title={exactTime(note.updated_at)}>
                           edited {relativeTime(note.updated_at)}
                         </div>
                       </div>
@@ -320,10 +316,9 @@ const ThreatNotes = ({
                               remove() already closes the editor when it is that note's own. */}
                           {onUpdate && (
                             <Button
-                              variant="link"
+                              tier="link"
                               size="sm"
-                              className="p-0 text-decoration-none"
-                              style={{ fontSize: '0.7rem', color: '#8ab4f8' }}
+                              style={{ color: 'var(--info-icon)' }}
                               disabled={busy || editing !== ''}
                               title={editing !== ''
                                 ? 'Save or cancel the note you have open first.'
@@ -337,23 +332,20 @@ const ThreatNotes = ({
                               click is asked for. Nothing in this application restores a deleted row. */}
                           {onDelete && (confirmId === id ? (
                             <>
-                              <span className="text-warning" style={{ fontSize: '0.68rem' }}>
+                              <span className="text-warning" style={{ fontSize: 'var(--font-size-12)' }}>
                                 Delete for good?
                               </span>
                               <Button
-                                variant="danger"
+                                tier="danger"
                                 size="sm"
-                                style={{ fontSize: '0.7rem' }}
                                 disabled={busy}
                                 onClick={() => remove(note)}
                               >
-                                {busy ? <Spinner animation="border" size="sm" /> : 'Delete'}
+                                Delete
                               </Button>
                               <Button
-                                variant="link"
+                                tier="link"
                                 size="sm"
-                                className="p-0 text-white-50 text-decoration-none"
-                                style={{ fontSize: '0.7rem' }}
                                 disabled={busy}
                                 onClick={() => setConfirmId('')}
                               >
@@ -362,10 +354,9 @@ const ThreatNotes = ({
                             </>
                           ) : (
                             <Button
-                              variant="link"
+                              tier="link"
                               size="sm"
-                              className="p-0 text-decoration-none"
-                              style={{ fontSize: '0.7rem', color: '#f1959b' }}
+                              style={{ color: 'var(--danger-text)' }}
                               disabled={busy}
                               onClick={() => setConfirmId(id)}
                             >
@@ -386,10 +377,9 @@ const ThreatNotes = ({
                         </div>
                         {long && (
                           <Button
-                            variant="link"
+                            tier="link"
                             size="sm"
-                            className="p-0 text-decoration-none"
-                            style={{ fontSize: '0.68rem', color: '#8ab4f8' }}
+                            style={{ color: 'var(--info-icon)' }}
                             onClick={() => setExpanded((prev) => ({ ...prev, [id]: !prev[id] }))}
                           >
                             {expanded[id] ? 'Show less' : 'Show more'}

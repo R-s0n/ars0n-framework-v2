@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import { act } from 'react-dom/test-utils';
+import { act } from 'react';
 import FFUFSettingsModal from './FFUFSettingsModal';
 
 // The form is generated from the server's vocabulary, so what is worth testing is that it renders
@@ -58,36 +58,29 @@ async function mount(props = {}) {
   return document.body;
 }
 
-const tabNames = (body) => [...body.querySelectorAll('.nav-link')].map((a) => a.textContent);
-
-async function openTab(body, name) {
-  const link = [...body.querySelectorAll('.nav-link')].find((a) => a.textContent.startsWith(name));
-  if (!link) throw new Error(`no tab named ${name}, have: ${tabNames(body).join(' | ')}`);
-  await act(async () => { link.click(); });
-  return body.textContent;
-}
+const groupHeadings = (body) =>
+  [...body.querySelectorAll('.af-settings-group-head')].map((h) => h.textContent.trim());
 
 async function clickSave(body) {
-  const btn = [...body.querySelectorAll('button')].find((b) => b.textContent.includes('Save Settings'));
+  const btn = [...body.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Save');
   await act(async () => { btn.click(); });
 }
 
-test('each ffuf category is a tab, and only the open one is rendered', async () => {
+test('each ffuf category renders as a headed group inside the Options tab', async () => {
   const body = await mount();
+  const headings = groupHeadings(body);
   ['Pacing', 'Matchers', 'Filters'].forEach((g) =>
-    expect(tabNames(body).some((t) => t.startsWith(g))).toBe(true));
+    expect(headings.some((t) => t.startsWith(g))).toBe(true));
 
-  // Pacing opens first, so the filters are NOT on screen. That is the point of tabbing them.
   expect(body.textContent).toContain('Threads');
-  expect(body.textContent).not.toContain('status codes to discard doc');
-  expect(await openTab(body, 'Filters')).toContain('status codes to discard doc');
+  expect(body.textContent).toContain('status codes to discard doc');
 });
 
-test('the framework, refused and framework-owned tabs are gone', async () => {
+test('the framework, refused and framework-owned groups are gone', async () => {
   const body = await mount();
-  const tabs = tabNames(body);
+  const headings = groupHeadings(body);
   ['Framework', 'Refused', 'Framework-owned'].forEach((name) =>
-    expect(tabs.some((t) => t.startsWith(name))).toBe(false));
+    expect(headings.some((t) => t.startsWith(name))).toBe(false));
   // And their contents are nowhere on the screen either.
   expect(body.textContent).not.toContain('Noise guard');
   expect(body.textContent).not.toContain('NOT SUPPORTED HERE');
@@ -107,22 +100,21 @@ test('settings it does not show survive a save untouched', async () => {
   expect(posted.settings.filterStatus).toBe('404');
 });
 
-test('each tab counts the settings it holds a value for', async () => {
+test('each group counts the settings it holds a value for', async () => {
   const body = await mount();
-  const pacing = [...body.querySelectorAll('.nav-link')].find((a) => a.textContent.startsWith('Pacing'));
-  expect(pacing.textContent).toMatch(/Pacing\s*1/);
+  const pacing = groupHeadings(body).find((t) => t.startsWith('Pacing'));
+  expect(pacing).toMatch(/Pacing\s*1 set/);
 });
 
 test('it shows the server own documentation rather than a paraphrase', async () => {
   const body = await mount();
   expect(body.textContent).toContain('concurrent requests doc');
-  expect(await openTab(body, 'Filters')).toContain('status codes to discard doc');
+  expect(body.textContent).toContain('status codes to discard doc');
 });
 
 test('stored values populate the controls', async () => {
   const body = await mount();
   expect([...body.querySelectorAll('input')].some((i) => i.value === '5')).toBe(true);
-  await openTab(body, 'Filters');
   expect([...body.querySelectorAll('input')].some((i) => i.value === '404')).toBe(true);
 });
 

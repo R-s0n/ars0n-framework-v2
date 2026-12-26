@@ -1,32 +1,31 @@
-import { useState, useMemo, useEffect, useCallback } from 'react';
-import { Modal, Button, Badge, Table, Alert, Spinner, Tabs, Tab, Accordion,
-         ListGroup, Row, Col } from 'react-bootstrap';
-
-// Results for the Target Behaviour Probe.
-//
-// The ordering is deliberate. An operator reads the top of this modal and then goes back to work,
-// so the first screen answers only two questions: what rate can I scan at, and what is going to
-// break. Everything else is one tab away.
-//
-// Recommendations are shown, not applied. The probe used to write its numbers into the tool configs
-// directly, and when a translation was wrong nothing said so: a delay that did not fit the tool's
-// field decoded to zero and the tool ran with no rate limit at all, while this modal reported the
-// rate as applied. Reading a value off the screen and typing it in is slower and is honest, so each
-// recommendation names the tool's own setting, its units, and the modal to set it in.
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Row, Col } from 'react-bootstrap';
+import {
+  AppModal,
+  Button,
+  Callout,
+  DataTable,
+  HttpStatusCode,
+  MetricGrid,
+  RunHistoryTable,
+  Spin,
+  StatusPill,
+  Tabs,
+  showToast,
+} from '../components/ui';
+import { formatCount, formatTimestamp } from '../utils/formatters';
 
 const POSTURE = {
-  DEFENDED:           { variant: 'danger',    text: 'Defended' },
-  PARTIALLY_DEFENDED: { variant: 'warning',   text: 'Partially defended' },
-  OPEN:               { variant: 'success',   text: 'Open' },
-  // A bot-management / interactive challenge is in front of everything: scripted tooling cannot
-  // pass, so it is its own posture rather than a vague "inconclusive".
-  CHALLENGE_WALL:     { variant: 'danger',    text: 'Challenge wall' },
-  INCONCLUSIVE:       { variant: 'secondary', text: 'Inconclusive' },
-  UNKNOWN:            { variant: 'secondary', text: 'Unknown' },
-  REFUSED:            { variant: 'dark',      text: 'Refused' },
+  DEFENDED: { tone: 'danger', text: 'Defended' },
+  PARTIALLY_DEFENDED: { tone: 'warning', text: 'Partially defended' },
+  OPEN: { tone: 'success', text: 'Open' },
+  CHALLENGE_WALL: { tone: 'danger', text: 'Challenge wall' },
+  INCONCLUSIVE: { tone: 'muted', text: 'Inconclusive' },
+  UNKNOWN: { tone: 'muted', text: 'Unknown' },
+  REFUSED: { tone: 'muted', text: 'Refused' },
 };
 
-const TIER = { P0: 'danger', P1: 'warning', P2: 'info', P3: 'secondary' };
+const TIER_TONE = { P0: 'danger', P1: 'warning', P2: 'info', P3: 'muted' };
 
 const CONFIDENCE_HELP = {
   measured: 'The probe observed this directly.',
@@ -34,45 +33,90 @@ const CONFIDENCE_HELP = {
   assumed: 'A conservative default. Not a measurement.',
 };
 
-const parseResult = (scan) => {
+function parseResult(scan) {
   if (!scan || !scan.result) return null;
   try {
     return typeof scan.result === 'string' ? JSON.parse(scan.result) : scan.result;
   } catch {
     return null;
   }
-};
+}
 
-export const WAFProbeResultsModal = ({ show, handleClose, activeTarget,
-                                       mostRecentWAFProbeScan, wafProbeScans = [] }) => {
+function formatValue(v) {
+  if (v === null || v === undefined || v === '') return 'unset';
+  if (typeof v === 'boolean') return v ? 'on' : 'off';
+  if (Array.isArray(v)) {
+    return v.map((x) => (x && x.name ? `${x.name}: ${x.value}` : String(x))).join('; ');
+  }
+  if (typeof v === 'object') return JSON.stringify(v);
+  return String(v);
+}
+
+function rowRate(row) {
+  if (!row?.result) return '';
+  let parsed;
+  try {
+    parsed = typeof row.result === 'string' ? JSON.parse(row.result) : row.result;
+  } catch {
+    return '';
+  }
+  const v = parsed?.verdict || {};
+  if (!v.safe_rps) return '';
+  const confidence = v.safe_rps_confidence;
+  return `${v.safe_rps} req/s${confidence && confidence !== 'measured' ? ` (${confidence})` : ''}`;
+}
+
+function formatAbortReason(reason) {
+  if (!reason) return '';
+  if (typeof reason === 'string') return reason.endsWith('.') ? reason : `${reason}.`;
+  const detail = reason.detail || reason.rule_id || '';
+  if (!detail) return '';
+  const where = [
+    reason.phase ? `in ${reason.phase}` : '',
+    reason.request_n ? `at request #${reason.request_n}` : '',
+  ].filter(Boolean).join(' ');
+  return where ? `${detail} (${where}).` : `${detail}.`;
+}
+
+function headerLines(headers) {
+  if (!headers || typeof headers !== 'object') return '(none recorded)';
+  const keys = Object.keys(headers);
+  if (keys.length === 0) return '(none recorded)';
+  return keys
+    .map((k) => {
+      const v = headers[k];
+      return Array.isArray(v) ? v.map((one) => `${k}: ${one}`).join('\n') : `${k}: ${v}`;
+    })
+    .join('\n');
+}
+
+export const WAFProbeResultsModal = ({
+  show,
+  handleClose,
+  activeTarget,
+  mostRecentWAFProbeScan,
+  wafProbeScans = [],
+}) => {
   const [viewScan, setViewScan] = useState(null);
   const [tab, setTab] = useState('verdict');
-  // Resolved server-side, because turning a measured rate into a tool's own setting means knowing
-  // that arjun counts seconds and x8 counts milliseconds. Duplicating that here would let the two
-  // drift, and a stale copy would hand the operator a number that is wrong by a factor of 1000.
   const [recs, setRecs] = useState(null);
   const [recsLoading, setRecsLoading] = useState(false);
   const [copied, setCopied] = useState('');
-  // The sibling scans of a multi-endpoint run. A run probes each selected endpoint separately, so
-  // "the result" for such a run is N results; this is what lets the operator move between them
-  // without going back to the history tab and matching timestamps by eye.
   const [runData, setRunData] = useState(null);
+  const [tierFilter, setTierFilter] = useState('');
+  const [footerMeta, setFooterMeta] = useState('');
 
   const scan = viewScan || mostRecentWAFProbeScan;
   const probe = useMemo(() => parseResult(scan), [scan]);
 
   const verdict = probe?.verdict || {};
-  const findings = probe?.findings || [];
+  const findings = useMemo(
+    () => (probe?.findings || []).map((f, i) => ({ ...f, __key: `${f.id || 'f'}-${i}` })),
+    [probe]
+  );
   const run = probe?.run || {};
-  // Memoised because `rows` derives from it and an effect resets the apply selection when `rows`
-  // changes. A fresh object literal every render would clear the operator's checkboxes each time
-  // anything else on the page re-rendered.
   const recommendations = useMemo(() => probe?.recommendations || {}, [probe]);
 
-  // Flatten the per-tool recommendation map into apply rows. Fields beginning with an underscore
-  // are advisory notes for the launcher (gau and waybackurls query public archives, not the
-  // target, so the rate budget does not apply to them) and are shown separately rather than
-  // offered as settings to write.
   const { rows, notes } = useMemo(() => {
     const byTool = recommendations.by_tool || {};
     const outRows = [];
@@ -90,8 +134,6 @@ export const WAFProbeResultsModal = ({ show, handleClose, activeTarget,
   const suppressed = recommendations.suppressed || [];
   const rateChain = recommendations.rate_chain || probe?.verdict?.rate_chain || [];
 
-  // Tied to the scan being viewed, not to the target's newest scan. Reading an older result and
-  // seeing the newest scan's numbers would be the same confusion the old wholesale apply caused.
   const loadRecommendations = useCallback(async (scanID) => {
     if (!activeTarget) return;
     setRecsLoading(true);
@@ -102,7 +144,7 @@ export const WAFProbeResultsModal = ({ show, handleClose, activeTarget,
       const res = await fetch(url);
       setRecs(res.ok ? await res.json() : null);
     } catch {
-      setRecs(null);   // shown as "could not load", never as "no recommendations"
+      setRecs(null);
     } finally {
       setRecsLoading(false);
     }
@@ -112,6 +154,7 @@ export const WAFProbeResultsModal = ({ show, handleClose, activeTarget,
     if (!show) return;
     setViewScan(null);
     setTab('verdict');
+    setTierFilter('');
   }, [show]);
 
   useEffect(() => {
@@ -119,15 +162,14 @@ export const WAFProbeResultsModal = ({ show, handleClose, activeTarget,
     loadRecommendations(scan?.scan_id);
   }, [show, scan?.scan_id, loadRecommendations]);
 
-  // Endpoints run strictly one at a time, so a run is in flight for as long as the sum of its
-  // endpoints' durations. Polling while it is means the operator can leave this modal open and
-  // watch it advance, rather than reopening it to find out whether it is still going.
   const runID = scan?.run_id || '';
   useEffect(() => {
-    if (!show || !runID) { setRunData(null); return; }
+    if (!show || !runID) {
+      setRunData(null);
+      return undefined;
+    }
     let cancelled = false;
     let timer = null;
-
     const poll = async () => {
       try {
         const res = await fetch(`/api/waf-probe/run/${runID}/results`);
@@ -138,25 +180,21 @@ export const WAFProbeResultsModal = ({ show, handleClose, activeTarget,
           if (data.in_progress) timer = setTimeout(poll, 5000);
         }
       } catch {
-        // A failed poll is not worth an error banner: the next one may succeed, and the results
-        // already on screen stay valid regardless.
+        // Keep last valid state on poll error
       }
     };
     poll();
-    return () => { cancelled = true; if (timer) clearTimeout(timer); };
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
   }, [show, runID]);
 
-  // Switching endpoints must carry run_id, or the poll above tears down the moment the operator
-  // clicks a sibling and the strip disappears mid-run.
   const viewRunEndpoint = useCallback((row) => {
     setViewScan({ ...row, run_id: runID });
     setTab('verdict');
   }, [runID]);
 
-  // Opening the modal mid-run lands on the newest scan, which in a multi-endpoint run is the LAST
-  // endpoint: still queued, no result, an empty panel while earlier endpoints have real findings.
-  // Fall forward to the most recent endpoint that actually produced something. Only when the
-  // operator has not chosen one themselves, so this never overrides a click.
   useEffect(() => {
     if (!show || viewScan || probe || !runData) return;
     const finished = (runData.endpoints || []).filter((e) => e.result);
@@ -164,53 +202,90 @@ export const WAFProbeResultsModal = ({ show, handleClose, activeTarget,
   }, [show, viewScan, probe, runData, viewRunEndpoint]);
 
   const copyTool = (tool, settings) => {
-    const text = settings.map((s) =>
-      `${s.setting} = ${formatValue(s.value)}${s.unit ? `   (${s.unit})` : ''}`).join('\n');
+    const text = settings
+      .map((s) => `${s.setting} = ${formatValue(s.value)}${s.unit ? `   (${s.unit})` : ''}`)
+      .join('\n');
     navigator.clipboard?.writeText(text)
-      .then(() => { setCopied(tool); setTimeout(() => setCopied(''), 1500); })
-      .catch(() => { /* clipboard can be blocked; the values are on screen regardless */ });
+      .then(() => {
+        setCopied(tool);
+        setTimeout(() => setCopied(''), 1500);
+        showToast(`Copied ${tool} recommendations`, 'success');
+      })
+      .catch(() => {});
   };
 
   const posture = POSTURE[verdict.posture] || POSTURE.UNKNOWN;
+  const recsCount = recs?.tools?.reduce((n, t) => n + t.settings.length, 0) ?? rows.length;
+  const probeLogRows = useMemo(
+    () => (probe?.probe_log || []).map((e, i) => ({ ...e, __key: `${e.n ?? i}-${i}` })),
+    [probe]
+  );
+  const transcriptRows = useMemo(
+    () => (probe?.transcript || []).map((t, i) => ({ ...t, __key: `${t.n ?? i}-${i}` })),
+    [probe]
+  );
+  const testDetailRows = useMemo(
+    () =>
+      Object.keys(probe?.results || {})
+        .sort()
+        .map((id) => ({ id, ...(probe.results[id] || {}) })),
+    [probe]
+  );
+
+  const tierCounts = useMemo(() => {
+    const counts = { P0: 0, P1: 0, P2: 0, P3: 0 };
+    for (const f of findings) {
+      if (counts[f.tier] !== undefined) counts[f.tier] += 1;
+    }
+    return counts;
+  }, [findings]);
+
+  const filteredFindings = useMemo(
+    () => (tierFilter ? findings.filter((f) => f.tier === tierFilter) : findings),
+    [findings, tierFilter]
+  );
+
+  const tabs = [
+    { key: 'verdict', label: 'Verdict' },
+    { key: 'findings', label: 'Findings', count: findings.length },
+    { key: 'apply', label: 'Recommendations', count: recsCount },
+    { key: 'tests', label: 'Test detail', count: testDetailRows.length },
+    { key: 'history', label: 'History', count: wafProbeScans.length },
+    { key: 'log', label: 'Request log', count: probeLogRows.length },
+    { key: 'transcript', label: 'Transcript', count: transcriptRows.length },
+  ];
+
+  const leadParts = [];
+  if (scan?.endpoint_label) leadParts.push(scan.endpoint_label);
+  if (probe?.probe_version) leadParts.push(`v${probe.probe_version}`);
+  if (viewScan) {
+    const inRun = runData && (runData.endpoints || []).some((e) => e.scan_id === viewScan.scan_id);
+    leadParts.push(inRun ? 'Viewing one endpoint of this run' : `Historical run (${formatTimestamp(viewScan.created_at)})`);
+  }
 
   return (
-    <Modal data-bs-theme="dark" show={show} onHide={handleClose} size="xl" scrollable>
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">
-          Target Behaviour Probe Results
-          {/* Named in the title because every panel below describes one endpoint, and with several
-              in a run it is otherwise easy to read one endpoint's verdict as the estate's. */}
-          {scan?.endpoint_label && (
-            <span className="text-white ms-2" style={{ fontSize: '0.85rem' }}>
-              - {scan.endpoint_label}
-            </span>
-          )}
-          {probe?.probe_version && (
-            <span className="text-white-50 ms-2" style={{ fontSize: '0.8rem' }}>
-              v{probe.probe_version}
-            </span>
-          )}
-        </Modal.Title>
-      </Modal.Header>
-
-      <Modal.Body className="text-white">
-        {/* The run strip sits above everything, including the empty state, because when a run is
-            still working through its endpoints the earlier ones already have results worth reading
-            while the current one is measured. */}
+    <AppModal
+      show={show}
+      onHide={handleClose}
+      size="xl"
+      title="Routing and WAF probe results"
+      lead={leadParts.join(' \u00b7 ') || 'Target behaviour, safe pacing, and per-tool recommendations'}
+      status={scan?.status ? <StatusPill status={scan.status} /> : null}
+      tabs={probe ? <Tabs tabs={tabs} active={tab} onChange={setTab} /> : null}
+      closeInFooter
+      footerMeta={footerMeta}
+    >
+      <div className="d-flex flex-column gap-3">
         {runData && runData.endpoint_count > 1 && (
-          <div className="rounded p-2 mb-3" style={{ border: '1px solid rgba(220,53,69,0.45)' }}>
-            <div className="d-flex align-items-center gap-2 mb-2 flex-wrap">
-              <span className="text-danger fw-bold small">
-                Multi-endpoint run
-              </span>
-              <span className="text-white-50 small">
-                {runData.completed_count} of {runData.endpoint_count} finished
-                {' · '}{runData.total_requests_sent || 0} requests
-                {' · '}{runData.total_trips_used || 0} deliberate blocks
+          <div className="af-a2-card">
+            <div className="d-flex align-items-center gap-2 flex-wrap">
+              <strong style={{ fontSize: 'var(--font-size-13)' }}>Multi-endpoint run</strong>
+              <span style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
+                {`${runData.completed_count} of ${runData.endpoint_count} finished \u00b7 ${runData.total_requests_sent || 0} requests \u00b7 ${runData.total_trips_used || 0} deliberate blocks`}
               </span>
               {runData.in_progress && (
-                <span className="text-white-50 small">
-                  <Spinner size="sm" animation="border" className="me-2" />
+                <span className="d-inline-flex align-items-center gap-2" style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
+                  <Spin size={12} />
                   probing one at a time
                 </span>
               )}
@@ -219,60 +294,37 @@ export const WAFProbeResultsModal = ({ show, handleClose, activeTarget,
               {(runData.endpoints || []).map((row, i) => {
                 const rowPosture = POSTURE[row.posture] || POSTURE.UNKNOWN;
                 const isCurrent = row.scan_id === scan?.scan_id;
-                // Anything that is no longer queued or in flight has a result worth opening. An
-                // aborted scan especially: an abort rule firing is the probe stopping itself
-                // because it learned something, and everything measured up to that point stands.
                 const done = row.status !== 'pending' && row.status !== 'running';
                 return (
-                  <div
+                  <button
                     key={row.scan_id}
-                    role={done ? 'button' : undefined}
+                    type="button"
+                    disabled={!done}
                     onClick={done ? () => viewRunEndpoint(row) : undefined}
-                    className={`d-flex align-items-center gap-2 rounded px-2 py-1 ${isCurrent ? 'border border-danger' : ''}`}
-                    style={{
-                      backgroundColor: isCurrent ? 'rgba(220,53,69,0.12)' : 'transparent',
-                      cursor: done ? 'pointer' : 'default',
-                      opacity: done ? 1 : 0.65,
-                    }}
+                    className={`af-a2-list-item ${isCurrent ? 'is-active' : ''}`.trim()}
+                    style={{ padding: 'var(--space-2) var(--space-3)', opacity: done ? 1 : 0.65 }}
                   >
-                    <Badge bg="secondary">{i + 1}</Badge>
-                    <span className="text-white small" style={{ minWidth: '150px' }}>
-                      {row.endpoint_label || row.url}
-                    </span>
-                    {row.status === 'running' && (
-                      <Badge bg="info" text="dark">running</Badge>
-                    )}
-                    {row.status === 'pending' && <Badge bg="dark">queued</Badge>}
-                    {row.status === 'error' && <Badge bg="danger">failed</Badge>}
-                    {row.status === 'aborted' && (
-                      <Badge bg="warning" text="dark"
-                             title="An abort rule stopped this scan early. What it measured before stopping is valid.">
-                        stopped early
-                      </Badge>
-                    )}
-                    {done && row.posture && (
-                      <Badge bg={rowPosture.variant}>{rowPosture.text}</Badge>
-                    )}
-                    <span className="text-white-50 text-truncate"
-                          style={{ fontSize: '0.7rem', flex: 1 }} title={row.url}>
-                      {row.url}
-                    </span>
-                    {/* The safe rate is the number every later tool paces against, and it is per
-                        host rather than per estate. Showing it inline is what makes the strip a
-                        comparison rather than a list. */}
-                    {rowRate(row) && (
-                      <Badge bg="dark" className="border border-secondary text-white"
-                             style={{ fontSize: '0.62rem' }}
-                             title="Safe request rate measured for this endpoint">
-                        {rowRate(row)}
-                      </Badge>
-                    )}
-                    {row.requests_sent > 0 && (
-                      <span className="text-white-50" style={{ fontSize: '0.7rem' }}>
-                        {row.requests_sent} req
+                    <div className="d-flex align-items-center gap-2 flex-wrap">
+                      <span className="af-a2-badge is-muted">{i + 1}</span>
+                      <strong style={{ fontSize: 'var(--font-size-13)' }}>{row.endpoint_label || row.url}</strong>
+                      {row.status === 'running' && <span className="af-a2-badge is-info">running</span>}
+                      {row.status === 'pending' && <span className="af-a2-badge is-muted">queued</span>}
+                      {row.status === 'error' && <span className="af-a2-badge is-danger">failed</span>}
+                      {row.status === 'aborted' && <span className="af-a2-badge is-warning">stopped early</span>}
+                      {done && row.posture && (
+                        <span className={`af-a2-badge is-${rowPosture.tone}`}>{rowPosture.text}</span>
+                      )}
+                      <span className="af-mono" style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)', flex: 1 }}>
+                        {row.url}
                       </span>
-                    )}
-                  </div>
+                      {rowRate(row) && <span className="af-a2-badge is-muted">{rowRate(row)}</span>}
+                      {row.requests_sent > 0 && (
+                        <span style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-tertiary)' }}>
+                          {row.requests_sent} req
+                        </span>
+                      )}
+                    </div>
+                  </button>
                 );
               })}
             </div>
@@ -280,543 +332,446 @@ export const WAFProbeResultsModal = ({ show, handleClose, activeTarget,
         )}
 
         {!probe && (
-          <Alert variant="secondary">
+          <Callout tone={scan?.status === 'error' ? 'danger' : 'info'} compact>
             {scan?.status === 'error'
               ? `The probe failed: ${scan.error || 'no detail was recorded'}`
               : scan?.status === 'running' || scan?.status === 'pending'
                 ? 'This endpoint has not been probed yet. Its result appears here when it finishes.'
                 : 'No probe result is available for this target yet. Run a scan from the card.'}
-          </Alert>
+          </Callout>
         )}
 
         {probe && (
           <>
-            {/* -------------------------------------------------- the five-second answer */}
-            <div className="rounded p-3 mb-3" style={{ border: '1px solid rgba(220,53,69,0.45)' }}>
-              <div className="d-flex align-items-center gap-2 mb-2 flex-wrap">
-                <Badge bg={posture.variant}>{posture.text}</Badge>
-                {run.status === 'partial' && <Badge bg="warning" text="dark">Partial result</Badge>}
-                {run.status === 'aborted' && <Badge bg="warning" text="dark">Aborted</Badge>}
-                <span className="text-white-50 small">
-                  {run.tests_run?.length || 0} tests ran, {run.tests_skipped || 0} skipped,
-                  {' '}{probe.budget?.requests_sent ?? scan?.requests_sent ?? 0} requests,
-                  {' '}{run.duration_seconds}s
+            <div className="af-a2-card">
+              <div className="d-flex align-items-center gap-2 flex-wrap">
+                <span className={`af-a2-badge is-${posture.tone}`}>{posture.text}</span>
+                {run.status === 'partial' && <span className="af-a2-badge is-warning">Partial result</span>}
+                {run.status === 'aborted' && <span className="af-a2-badge is-warning">Aborted</span>}
+                <span style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
+                  {`${run.tests_run?.length || 0} tests ran, ${run.tests_skipped || 0} skipped, ${probe.budget?.requests_sent ?? scan?.requests_sent ?? 0} requests, ${run.duration_seconds}s`}
                 </span>
               </div>
-              <div style={{ fontSize: '1.05rem' }}>{verdict.headline}</div>
-
-              <div className="d-flex gap-4 mt-3 flex-wrap">
-                <Metric label="Safe rate"
-                        value={verdict.safe_rps ? `${verdict.safe_rps} req/s` : 'not established'}
-                        note={verdict.safe_rps_confidence
-                          ? `${verdict.safe_rps_confidence}${verdict.safe_rps_verified ? ', validated' : ''}`
-                          : null} />
-                <Metric label="Safe concurrency"
-                        value={verdict.safe_concurrency || 'not measured'} />
-                <Metric label="First block"
-                        value={verdict.time_to_first_block
-                          ? `request #${verdict.time_to_first_block.request_n}`
-                          : 'none observed'}
-                        note={verdict.time_to_first_block?.phase} />
-                <Metric label="Findings"
-                        value={`${verdict.counts?.p0 || 0} critical / ${verdict.counts?.total || 0} total`} />
-                {verdict.edge && (
-                  <Metric label="Edge"
-                          value={verdict.edge.bot_manager
-                            || verdict.edge.vendors?.join(', ')
-                            || 'identified'}
-                          note={verdict.edge.is_challenge_wall
-                            ? 'challenge wall: browser only, no scripted tooling'
-                            : (verdict.edge.markers?.length ? verdict.edge.markers.join(', ') : null)} />
-                )}
+              <div style={{ fontSize: 'var(--font-size-16)', fontWeight: 'var(--font-weight-semibold)' }}>
+                {verdict.headline}
               </div>
+              <MetricGrid
+                metrics={[
+                  {
+                    label: 'Safe rate',
+                    value: rowRate(scan) || 'Not established',
+                  },
+                  {
+                    label: 'Safe concurrency',
+                    value: verdict.safe_concurrency ? String(verdict.safe_concurrency) : 'Not measured',
+                  },
+                  {
+                    label: 'First block',
+                    value: verdict.time_to_first_block ? `Request #${verdict.time_to_first_block.request_n}` : 'None observed',
+                  },
+                  {
+                    label: 'Findings',
+                    value: `${verdict.counts?.p0 || 0} critical / ${verdict.counts?.total || 0} total`,
+                  },
+                  ...(verdict.edge
+                    ? [{
+                        label: 'Edge',
+                        value: `${verdict.edge.bot_manager || (verdict.edge.vendors || []).join(', ') || 'Identified'}${verdict.edge.is_challenge_wall ? ' (challenge page)' : ''}`,
+                      }]
+                    : []),
+                ]}
+              />
             </div>
 
             {(run.status === 'partial' || run.status === 'aborted') && (
-              <Alert variant="warning" className="py-2 small">
-                This run did not finish. Everything below was measured before it stopped and is
-                valid; what is missing is missing, not negative.
-                {/* abort_reason is an object with rule_id, detail, phase and request_n. Rendering
-                    it directly threw "Objects are not valid as a React child" and took the whole
-                    modal down, so an aborted scan showed nothing at all. */}
-                {formatAbortReason(run.abort_reason) && (
-                  <> Reason: {formatAbortReason(run.abort_reason)}</>
-                )}
+              <Callout tone="warning" compact>
+                This run did not finish. Everything below was measured before it stopped and is valid.
+                {formatAbortReason(run.abort_reason) && <> Reason: {formatAbortReason(run.abort_reason)}</>}
                 {run.stopped_phases?.length > 0 && <> Stopped phases: {run.stopped_phases.join(', ')}.</>}
-              </Alert>
-            )}
-            {run.status === 'refused' && (
-              <Alert variant="danger" className="py-2 small">
-                The probe refused to start: {(run.problems || []).join('; ')}
-              </Alert>
+              </Callout>
             )}
 
-            <Tabs activeKey={tab} onSelect={setTab} className="mb-3">
-              {/* -------------------------------------------------- verdict */}
-              <Tab eventKey="verdict" title="Verdict">
-                <h6 className="text-danger">What will break your automated scanning</h6>
-                {(verdict.will_break || []).length === 0 ? (
-                  <p className="text-white-50 small">
-                    Nothing the probe measured will corrupt a scan of this target.
-                  </p>
-                ) : (
-                  <ListGroup variant="flush" className="mb-3">
-                    {verdict.will_break.map((w, i) => (
-                      <ListGroup.Item key={i} className="bg-transparent text-white border-secondary">
-                        <Badge bg={TIER[w.tier] || 'secondary'} className="me-2">{w.tier}</Badge>
-                        {w.title}
-                      </ListGroup.Item>
-                    ))}
-                  </ListGroup>
-                )}
+            {run.status === 'refused' && (
+              <Callout tone="danger" compact>
+                The probe refused to start: {(run.problems || []).join('; ')}
+              </Callout>
+            )}
+
+            {tab === 'verdict' && (
+              <div className="d-flex flex-column gap-3">
+                <div>
+                  <h4 style={{ fontSize: 'var(--font-size-14)', fontWeight: 'var(--font-weight-semibold)' }}>
+                    What will break your automated scanning
+                  </h4>
+                  {(verdict.will_break || []).length === 0 ? (
+                    <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
+                      Nothing the probe measured will corrupt a scan of this target.
+                    </div>
+                  ) : (
+                    <div className="d-flex flex-column gap-2">
+                      {verdict.will_break.map((w, i) => (
+                        <div key={i} className="af-a2-card">
+                          <div className="d-flex align-items-center gap-2">
+                            <span className={`af-a2-badge is-${TIER_TONE[w.tier] || 'muted'}`}>{w.tier}</span>
+                            <span style={{ fontSize: 'var(--font-size-13)' }}>{w.title}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
 
                 {rateChain.length > 0 && (
-                  <>
-                    <h6 className="text-danger mt-4">How the safe rate was derived</h6>
-                    <p className="text-white-50 small">
-                      Every step that produced the number above, in order. A rate you cannot
-                      audit is a rate you cannot defend to a program.
-                    </p>
-                    <Table size="sm" variant="dark" className="small">
-                      <thead>
-                        <tr><th>Step</th><th>Value</th><th>Source</th></tr>
-                      </thead>
-                      <tbody>
-                        {rateChain.map((c, i) => (
-                          <tr key={i}>
-                            <td>{c.step}</td>
-                            <td className="text-danger">{c.value ?? '-'}</td>
-                            <td className="text-white-50">{c.source}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </Table>
-                  </>
+                  <div className="d-flex flex-column gap-2">
+                    <h4 style={{ fontSize: 'var(--font-size-14)', fontWeight: 'var(--font-weight-semibold)' }}>
+                      How the safe rate was derived
+                    </h4>
+                    <DataTable
+                      tableId="waf-probe-rate-chain"
+                      noun={{ one: 'step', many: 'steps' }}
+                      rows={rateChain.map((c, i) => ({ ...c, __key: `${c.step}-${i}` }))}
+                      columns={[
+                        { key: 'step', label: 'Step', type: 'text', accessor: (r) => r.step },
+                        { key: 'value', label: 'Value', type: 'text', mono: true, accessor: (r) => r.value ?? '-' },
+                        { key: 'source', label: 'Source', type: 'text', accessor: (r) => r.source || '-' },
+                      ]}
+                      filter={false}
+                      rowKey={(r) => r.__key}
+                    />
+                  </div>
                 )}
 
                 {(probe.skipped || []).length > 0 && (
-                  <>
-                    <h6 className="text-danger mt-4">Skipped ({probe.skipped.length})</h6>
-                    <p className="text-white-50 small">
-                      A test that did not run is listed here with its reason. A skip never means
-                      the target passed that test.
-                    </p>
-                    <Table size="sm" variant="dark" className="small">
-                      <tbody>
-                        {probe.skipped.map((s, i) => (
-                          <tr key={i}>
-                            <td style={{ width: '30%' }}>{s.name || s.test || s.id}</td>
-                            <td className="text-white-50">{s.reason}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </Table>
-                  </>
+                  <div className="d-flex flex-column gap-2">
+                    <h4 style={{ fontSize: 'var(--font-size-14)', fontWeight: 'var(--font-weight-semibold)' }}>
+                      Skipped ({probe.skipped.length})
+                    </h4>
+                    <DataTable
+                      tableId="waf-probe-skipped"
+                      noun={{ one: 'skipped test', many: 'skipped tests' }}
+                      rows={probe.skipped.map((s, i) => ({ ...s, __key: `${s.id || s.name || 's'}-${i}` }))}
+                      columns={[
+                        { key: 'test', label: 'Test', type: 'text', accessor: (r) => r.name || r.test || r.id || '-' },
+                        { key: 'reason', label: 'Reason', type: 'text', accessor: (r) => r.reason || '-' },
+                      ]}
+                      filter={false}
+                      rowKey={(r) => r.__key}
+                    />
+                  </div>
                 )}
-              </Tab>
+              </div>
+            )}
 
-              {/* -------------------------------------------------- findings */}
-              <Tab eventKey="findings" title={`Findings (${findings.length})`}>
-                {findings.length === 0 && (
-                  <p className="text-white-50 small">No findings were raised.</p>
+            {tab === 'findings' && (
+              <DataTable
+                tableId="waf-probe-findings"
+                noun={{ one: 'finding', many: 'findings' }}
+                rows={filteredFindings}
+                columns={[
+                  {
+                    key: 'tier',
+                    label: 'Tier',
+                    type: 'text',
+                    accessor: (r) => r.tier || 'P3',
+                    render: (r) => <span className={`af-a2-badge is-${TIER_TONE[r.tier] || 'muted'}`}>{r.tier}</span>,
+                  },
+                  { key: 'title', label: 'Finding', type: 'text', accessor: (r) => r.title || '' },
+                  {
+                    key: 'confidence',
+                    label: 'Confidence',
+                    type: 'text',
+                    accessor: (r) => r.confidence || '',
+                    render: (r) => (
+                      <span className="af-a2-badge is-muted" title={CONFIDENCE_HELP[r.confidence]}>
+                        {r.confidence}
+                      </span>
+                    ),
+                  },
+                  {
+                    key: 'affected_tools',
+                    label: 'Affected tools',
+                    type: 'tags',
+                    accessor: (r) => r.affected_tools || [],
+                  },
+                ]}
+                columnCap={4}
+                density="user"
+                rowKey={(r) => r.__key}
+                filter={{
+                  preset: 'faceted',
+                  placeholder: 'Filter findings\u2026',
+                  chips: ['P0', 'P1', 'P2', 'P3']
+                    .filter((t) => tierCounts[t] > 0)
+                    .map((t) => ({
+                      key: t,
+                      label: t,
+                      count: tierCounts[t],
+                      pressed: tierFilter === t,
+                      onToggle: () => setTierFilter((prev) => (prev === t ? '' : t)),
+                    })),
+                  hasActiveFilters: Boolean(tierFilter),
+                }}
+                hasExternalFilters={Boolean(tierFilter)}
+                onClearExternalFilters={() => setTierFilter('')}
+                expandable={{
+                  render: (f) => (
+                    <div className="d-flex flex-column gap-2" style={{ fontSize: 'var(--font-size-13)' }}>
+                      <div>{f.detail}</div>
+                      <dl className="af-facts">
+                        <dt>Evidence</dt>
+                        <dd className="af-mono">{f.evidence_test || '-'}</dd>
+                        <dt>Affects</dt>
+                        <dd>{(f.affected_tools || []).join(', ') || '-'}</dd>
+                        <dt>Would disprove this</dt>
+                        <dd>{f.falsifier || '-'}</dd>
+                      </dl>
+                    </div>
+                  ),
+                }}
+                onFooterMetaChange={setFooterMeta}
+                empty={{ title: 'No findings were raised', description: 'No blocking or rate-limiting issues were reported.' }}
+              />
+            )}
+
+            {tab === 'apply' && (
+              <div className="d-flex flex-column gap-3">
+                <Callout tone="info" compact>
+                  Nothing here has been written to any tool configuration. Each row names the tool setting and its units.
+                </Callout>
+
+                {recsLoading && (
+                  <div className="d-flex justify-content-center py-4">
+                    <Spin size={20} />
+                  </div>
                 )}
-                <Accordion alwaysOpen>
-                  {findings.map((f, i) => (
-                    <Accordion.Item eventKey={String(i)} key={f.id + i}
-                                    className="border-secondary mb-2"
-                                    style={{ backgroundColor: '#2b2b2b' }}>
-                      <Accordion.Header>
-                        <Badge bg={TIER[f.tier] || 'secondary'} className="me-2">{f.tier}</Badge>
-                        <span className="me-2">{f.title}</span>
-                        <Badge bg="dark" className="border border-secondary text-white-50"
-                               style={{ fontSize: '0.62rem' }}
-                               title={CONFIDENCE_HELP[f.confidence]}>
-                          {f.confidence}
-                        </Badge>
-                      </Accordion.Header>
-                      <Accordion.Body style={{ backgroundColor: '#2b2b2b' }}>
-                        <p className="small">{f.detail}</p>
-                        <div className="small text-white-50">
-                          <div><strong>Evidence:</strong> {f.evidence_test}</div>
-                          <div><strong>Affects:</strong> {(f.affected_tools || []).join(', ')}</div>
-                          {/* The falsifier is the point. A badge that cannot be disproved is an
-                              opinion, and this probe does not publish opinions. */}
-                          <div className="mt-2"><strong>Would disprove this:</strong> {f.falsifier}</div>
-                        </div>
-                      </Accordion.Body>
-                    </Accordion.Item>
-                  ))}
-                </Accordion>
-              </Tab>
-
-              {/* -------------------------------------------------- apply */}
-              <Tab eventKey="apply"
-                   title={`Recommendations (${recs?.tools?.reduce((n, t) => n + t.settings.length, 0) ?? rows.length})`}>
-                <Alert variant="dark" className="border-secondary py-2 small">
-                  Nothing here has been written to any tool configuration. Each row names the tool's
-                  own setting and the units it counts in, so it can be typed into the modal listed
-                  against that tool.
-                </Alert>
-
-                {recsLoading && <Spinner size="sm" animation="border" variant="danger" />}
 
                 {!recsLoading && !recs && (
-                  <Alert variant="warning" className="py-2 small">
-                    The recommendations could not be loaded. The raw values are still in the
-                    Findings and Test detail tabs.
-                  </Alert>
+                  <Callout tone="warning" compact>
+                    The recommendations could not be loaded. The raw values remain in the Findings and Test detail tabs.
+                  </Callout>
                 )}
 
                 {!recsLoading && recs?.status === 'ok' && recs.tools?.length === 0 && (
-                  <Alert variant="secondary" className="py-2 small">
-                    This run produced no applicable settings.
-                  </Alert>
+                  <Callout tone="info" compact>This run produced no applicable settings.</Callout>
                 )}
 
                 {!recsLoading && recs?.tools?.map((t) => (
-                  <div key={t.tool} className="mb-3">
-                    <div className="d-flex align-items-center gap-2 flex-wrap">
-                      <h6 className="text-danger text-capitalize mb-0">{t.tool}</h6>
-                      {t.where && (
-                        <span className="text-white-50" style={{ fontSize: '0.75rem' }}>
-                          {t.where}
-                        </span>
-                      )}
+                  <div key={t.tool} className="d-flex flex-column gap-2">
+                    <div className="d-flex align-items-center justify-content-between gap-2 flex-wrap">
+                      <div>
+                        <strong className="text-capitalize" style={{ fontSize: 'var(--font-size-14)' }}>{t.tool}</strong>
+                        {t.where && (
+                          <span className="ms-2" style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
+                            {t.where}
+                          </span>
+                        )}
+                      </div>
                       {t.settings.length > 0 && (
-                        <Button variant="outline-secondary" size="sm" className="py-0 ms-auto"
-                                style={{ fontSize: '0.7rem' }}
-                                onClick={() => copyTool(t.tool, t.settings)}>
+                        <Button tier="secondary" size="sm" onClick={() => copyTool(t.tool, t.settings)}>
                           {copied === t.tool ? 'Copied' : 'Copy'}
                         </Button>
                       )}
                     </div>
-
                     {t.settings.length > 0 && (
-                      <Table size="sm" variant="dark" className="small align-middle mt-2">
-                        <thead>
-                          <tr className="text-white-50">
-                            <th style={{ width: '20%' }}>Setting</th>
-                            <th style={{ width: '22%' }}>Set it to</th>
-                            <th>Why</th>
-                            <th style={{ width: '12%' }}>Confidence</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {t.settings.map((s, i) => (
-                            <tr key={`${s.setting}:${i}`}>
-                              <td><code className="text-white">{s.setting}</code></td>
-                              <td>
-                                <span className="text-danger fw-bold">{formatValue(s.value)}</span>
-                                {/* The unit is the point. "delay 2" means two seconds to arjun and
-                                    two milliseconds to x8, and that ambiguity is exactly what made
-                                    the old automatic apply run a thousand times too fast. */}
+                      <DataTable
+                        tableId={`waf-recs-${t.tool}`}
+                        noun={{ one: 'setting', many: 'settings' }}
+                        rows={t.settings.map((s, i) => ({ ...s, __key: `${s.setting}-${i}` }))}
+                        columns={[
+                          { key: 'setting', label: 'Setting', type: 'text', mono: true, accessor: (s) => s.setting },
+                          {
+                            key: 'value',
+                            label: 'Set it to',
+                            type: 'text',
+                            mono: true,
+                            accessor: (s) => formatValue(s.value),
+                            render: (s) => (
+                              <div>
+                                <strong>{formatValue(s.value)}</strong>
                                 {s.unit && (
-                                  <div className="text-white-50" style={{ fontSize: '0.7rem' }}>
+                                  <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
                                     {s.unit}
                                   </div>
                                 )}
-                              </td>
-                              <td className="text-white-50">
+                              </div>
+                            ),
+                          },
+                          {
+                            key: 'why',
+                            label: 'Why',
+                            type: 'text',
+                            accessor: (s) => s.why || '',
+                            render: (s) => (
+                              <span>
                                 {s.why}
-                                {!s.restrictive && (
-                                  <Badge bg="warning" text="dark" className="ms-2"
-                                         style={{ fontSize: '0.6rem' }}>loosening</Badge>
-                                )}
-                              </td>
-                              <td title={CONFIDENCE_HELP[s.confidence]}>{s.confidence}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </Table>
+                                {!s.restrictive && <span className="af-a2-badge is-warning ms-2">loosening</span>}
+                              </span>
+                            ),
+                          },
+                          {
+                            key: 'confidence',
+                            label: 'Confidence',
+                            type: 'text',
+                            accessor: (s) => s.confidence || '',
+                          },
+                        ]}
+                        filter={false}
+                        rowKey={(s) => s.__key}
+                      />
                     )}
-
-                    {/* Said out loud rather than silently dropped. The probe measuring a limit a
-                        tool cannot honour is a real result: it means that tool has to be paced by
-                        hand or left out of the run. */}
                     {t.notes?.map((n, i) => (
-                      <div key={i} className="text-warning small ms-1 mt-1">{n}</div>
+                      <div key={i} style={{ fontSize: 'var(--font-size-12)', color: 'var(--warning-text)' }}>
+                        {n}
+                      </div>
                     ))}
                   </div>
                 ))}
 
                 {notes.length > 0 && (
-                  <>
-                    <h6 className="text-danger mt-3">Exempt from these limits</h6>
-                    <Table size="sm" variant="dark" className="small">
-                      <tbody>
-                        {notes.map((n) => (
-                          <tr key={n.key}>
-                            <td style={{ width: '25%' }} className="text-capitalize">{n.tool}</td>
-                            <td className="text-white-50">{n.why}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </Table>
-                  </>
+                  <div className="d-flex flex-column gap-2">
+                    <h4 style={{ fontSize: 'var(--font-size-14)', fontWeight: 'var(--font-weight-semibold)' }}>
+                      Exempt from these limits
+                    </h4>
+                    <DataTable
+                      tableId="waf-recs-exempt"
+                      noun={{ one: 'tool', many: 'tools' }}
+                      rows={notes}
+                      columns={[
+                        { key: 'tool', label: 'Tool', type: 'text', accessor: (n) => n.tool },
+                        { key: 'why', label: 'Why', type: 'text', accessor: (n) => n.why || '' },
+                      ]}
+                      filter={false}
+                      rowKey={(n) => n.key}
+                    />
+                  </div>
                 )}
 
                 {suppressed.length > 0 && (
-                  <>
-                    <h6 className="text-danger mt-3">Deliberately not recommended</h6>
-                    <p className="text-white-50 small">
-                      The probe had a candidate value for each of these and withheld it. A withheld
-                      setting is a result, not a gap.
-                    </p>
-                    <Table size="sm" variant="dark" className="small">
-                      <tbody>
-                        {suppressed.map((s, i) => (
-                          <tr key={i}>
-                            <td style={{ width: '25%' }}>{s.field}</td>
-                            <td className="text-white-50">{s.reason}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </Table>
-                  </>
+                  <div className="d-flex flex-column gap-2">
+                    <h4 style={{ fontSize: 'var(--font-size-14)', fontWeight: 'var(--font-weight-semibold)' }}>
+                      Deliberately not recommended
+                    </h4>
+                    <DataTable
+                      tableId="waf-recs-suppressed"
+                      noun={{ one: 'setting', many: 'settings' }}
+                      rows={suppressed.map((s, i) => ({ ...s, __key: `${s.field}-${i}` }))}
+                      columns={[
+                        { key: 'field', label: 'Field', type: 'text', mono: true, accessor: (s) => s.field },
+                        { key: 'reason', label: 'Reason', type: 'text', accessor: (s) => s.reason || '' },
+                      ]}
+                      filter={false}
+                      rowKey={(s) => s.__key}
+                    />
+                  </div>
                 )}
-              </Tab>
+              </div>
+            )}
 
-              {/* -------------------------------------------------- raw tests */}
-              <Tab eventKey="tests" title="Test detail">
-                <Accordion alwaysOpen>
-                  {Object.keys(probe.results || {}).sort().map((id, i) => (
-                    <Accordion.Item eventKey={String(i)} key={id} className="border-secondary mb-2"
-                                    style={{ backgroundColor: '#2b2b2b' }}>
-                      <Accordion.Header>
-                        <span className="me-2">{id}</span>
-                        {probe.results[id]?.verdict && (
-                          <Badge bg="dark" className="border border-secondary text-white-50"
-                                 style={{ fontSize: '0.62rem' }}>
-                            {probe.results[id].verdict}
-                          </Badge>
-                        )}
-                      </Accordion.Header>
-                      <Accordion.Body style={{ backgroundColor: '#2b2b2b' }}>
-                        {probe.results[id]?.note && (
-                          <p className="small">{probe.results[id].note}</p>
-                        )}
-                        <pre className="small text-white-50 mb-0"
-                             style={{ maxHeight: '320px', overflow: 'auto' }}>
-                          {JSON.stringify(probe.results[id], null, 2)}
-                        </pre>
-                      </Accordion.Body>
-                    </Accordion.Item>
-                  ))}
-                </Accordion>
-              </Tab>
+            {tab === 'tests' && (
+              <DataTable
+                tableId="waf-probe-test-detail"
+                noun={{ one: 'test', many: 'tests' }}
+                rows={testDetailRows}
+                columns={[
+                  { key: 'id', label: 'Test', type: 'text', mono: true, accessor: (r) => r.id },
+                  { key: 'verdict', label: 'Verdict', type: 'text', accessor: (r) => r.verdict || '-' },
+                  { key: 'note', label: 'Note', type: 'text', accessor: (r) => r.note || '-' },
+                ]}
+                columnCap={3}
+                rowKey={(r) => r.id}
+                expandable={{
+                  render: (r) => <pre className="af-a2-pre">{JSON.stringify(r, null, 2)}</pre>,
+                }}
+                onFooterMetaChange={setFooterMeta}
+              />
+            )}
 
-              {/* -------------------------------------------------- history */}
-              <Tab eventKey="history" title={`History (${wafProbeScans.length})`}>
-                <Table size="sm" variant="dark" className="small align-middle">
-                  <thead>
-                    <tr><th>When</th><th>Endpoint</th><th>Status</th><th>Posture</th><th>Requests</th>
-                        <th>Trips</th><th /></tr>
-                  </thead>
-                  <tbody>
-                    {wafProbeScans.map((s) => (
-                      <tr key={s.scan_id}
-                          className={s.scan_id === scan?.scan_id ? 'table-active' : ''}>
-                        <td>{new Date(s.created_at).toLocaleString()}</td>
-                        {/* Without this column the history of a multi-endpoint run is N rows with
-                            the same timestamp and no way to tell which host each one measured. */}
-                        <td>{s.endpoint_label || <span className="text-white-50">-</span>}</td>
-                        <td>{s.status}</td>
-                        <td>{s.posture || '-'}</td>
-                        <td>{s.requests_sent ?? '-'}</td>
-                        <td>{s.trips_used ?? '-'}</td>
-                        <td>
-                          <Button size="sm" variant="outline-danger"
-                                  disabled={s.scan_id === scan?.scan_id}
-                                  onClick={() => { setViewScan(s); setTab('verdict'); }}>
-                            View
-                          </Button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </Table>
-                <p className="text-white-50 small">
-                  Comparing two runs of the same target is how you tell a change in the application
-                  from a change in your own egress reputation.
-                </p>
-              </Tab>
-
-              {/* -------------------------------------------------- log */}
-              <Tab eventKey="log" title={`Request log (${(probe.probe_log || []).length})`}>
-                <p className="text-white-50 small">
-                  Every request the probe sent, in order, with the URL it went to. This is the
-                  record of what was put on the target.
-                </p>
-                {/* No row cap and no shortened URL. A probe run is the evidence that a posture was
-                    measured rather than guessed, and the request that mattered is as likely to be
-                    the nine hundredth as the ninth. The container scrolls. */}
-                <div style={{ maxHeight: '60vh', overflowY: 'auto' }}>
-                  <Table size="sm" variant="dark" className="small">
-                    <thead>
-                      <tr><th>#</th><th>Phase</th><th>Method</th><th>URL</th><th>Status</th>
-                          <th>Class</th><th>ms</th></tr>
-                    </thead>
-                    <tbody>
-                      {(probe.probe_log || []).map((e, i) => (
-                        <tr key={i}>
-                          <td>{e.n}</td><td>{e.phase}</td><td>{e.method}</td>
-                          <td style={{ wordBreak: 'break-all' }}>{e.url || e.path}</td>
-                          <td>{e.status}</td>
-                          <td>{e.class}</td>
-                          <td>{e.ms}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </Table>
+            {tab === 'history' && (
+              <div className="d-flex flex-column gap-2">
+                <RunHistoryTable
+                  runs={wafProbeScans}
+                  tableId="waf-probe-history"
+                  foundLabel="Requests"
+                  foundValue={(s) => s.requests_sent ?? 0}
+                  extraColumns={[
+                    { key: 'endpoint', label: 'Endpoint', type: 'text', accessor: (r) => r.raw?.endpoint_label || '-' },
+                    { key: 'posture', label: 'Posture', type: 'text', accessor: (r) => r.raw?.posture || '-' },
+                    { key: 'trips', label: 'Trips', type: 'count', accessor: (r) => r.raw?.trips_used ?? 0 },
+                  ]}
+                  onOpenRun={(s) => {
+                    setViewScan(s);
+                    setTab('verdict');
+                  }}
+                />
+                <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
+                  Comparing two runs of the same target tells a change in the application from a change in egress reputation.
                 </div>
-              </Tab>
+              </div>
+            )}
 
-              {/* ------------------------------------------- transcript */}
-              {/* The probe records both header sets for every request it sent and, until this tab
-                  existed, none of it reached a screen. A WAF posture is argued from headers: which
-                  edge answered, what it set, what it stripped. Sending them and then not showing
-                  them meant the operator had to take the verdict on trust.
+            {tab === 'log' && (
+              <DataTable
+                tableId="waf-probe-request-log"
+                noun={{ one: 'request', many: 'requests' }}
+                rows={probeLogRows}
+                columns={[
+                  { key: 'n', label: 'Req', type: 'count', accessor: (e) => e.n ?? null },
+                  { key: 'phase', label: 'Phase', type: 'text', accessor: (e) => e.phase || '-' },
+                  { key: 'method', label: 'Method', type: 'text', mono: true, accessor: (e) => e.method || '' },
+                  { key: 'url', label: 'URL', type: 'url', accessor: (e) => e.url || e.path || '' },
+                  { key: 'status', label: 'Status', type: 'status-code', accessor: (e) => (e.status ? Number(e.status) : null) },
+                  { key: 'class', label: 'Class', type: 'text', accessor: (e) => e.class || '-' },
+                  { key: 'ms', label: 'Time', type: 'duration', defaultHidden: true, accessor: (e) => e.ms ?? null },
+                ]}
+                columnCap={6}
+                density="user"
+                rowKey={(e) => e.__key}
+                onFooterMetaChange={setFooterMeta}
+                empty={{ title: 'No requests logged', description: 'This run recorded no probe requests.' }}
+              />
+            )}
 
-                  The waf-probe container still writes <redacted> over header values it classes as
-                  sensitive (docker/waf-probe/probe/util.py, redact_headers). Where a value reads
-                  that way, the bytes were destroyed before they were stored and no screen can get
-                  them back; that redaction is the container's to remove. */}
-              <Tab eventKey="transcript" title={`Transcript (${(probe.transcript || []).length})`}>
-                {(probe.transcript || []).length === 0 ? (
-                  <p className="text-white-50 small">
-                    This run stored no transcript. Turn on the transcript in the probe configuration
-                    to keep the headers of every request.
-                  </p>
-                ) : (
-                  <>
-                    <p className="text-white-50 small">
-                      The request and response headers of every request the probe sent.
-                    </p>
-                    <div style={{ maxHeight: '60vh', overflowY: 'auto' }}>
-                      {(probe.transcript || []).map((t, i) => (
-                        <div key={i} className="border border-secondary rounded p-2 mb-2">
-                          <div className="small text-white-50 mb-1" style={{ wordBreak: 'break-all' }}>
-                            <Badge bg="dark" className="border border-secondary text-white-50 me-2"
-                                   style={{ fontSize: '0.62rem' }}>{t.n}</Badge>
-                            <strong className="text-light">{t.method}</strong>{' '}{t.url}
-                            {' '}<span className="text-danger">{t.status}</span>
-                            {t.class && <span className="ms-2">{t.class}</span>}
-                            {t.error && <span className="ms-2 text-warning">{t.error}</span>}
-                          </div>
-                          <Row>
-                            <Col md={6}>
-                              <div className="text-white-50" style={{ fontSize: '0.68rem' }}>REQUEST HEADERS</div>
-                              <pre className="small text-light mb-0"
-                                   style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
-                                {headerLines(t.request_headers)}
-                              </pre>
-                            </Col>
-                            <Col md={6}>
-                              <div className="text-white-50" style={{ fontSize: '0.68rem' }}>RESPONSE HEADERS</div>
-                              <pre className="small text-light mb-0"
-                                   style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
-                                {headerLines(t.response_headers)}
-                              </pre>
-                            </Col>
-                          </Row>
-                        </div>
-                      ))}
-                    </div>
-                  </>
-                )}
-              </Tab>
-            </Tabs>
+            {tab === 'transcript' && (
+              <DataTable
+                tableId="waf-probe-transcript"
+                noun={{ one: 'exchange', many: 'exchanges' }}
+                rows={transcriptRows}
+                columns={[
+                  { key: 'n', label: 'Req', type: 'count', accessor: (t) => t.n ?? null },
+                  { key: 'method', label: 'Method', type: 'text', mono: true, accessor: (t) => t.method || '' },
+                  { key: 'url', label: 'URL', type: 'url', accessor: (t) => t.url || '' },
+                  { key: 'status', label: 'Status', type: 'status-code', accessor: (t) => (t.status ? Number(t.status) : null) },
+                  { key: 'class', label: 'Class', type: 'text', accessor: (t) => t.class || t.error || '-' },
+                ]}
+                columnCap={5}
+                density="user"
+                rowKey={(t) => t.__key}
+                expandable={{
+                  render: (t) => (
+                    <Row className="g-3">
+                      <Col md={6}>
+                        <div className="af-a2-strip-label mb-1">Request headers</div>
+                        <pre className="af-a2-pre">{headerLines(t.request_headers)}</pre>
+                      </Col>
+                      <Col md={6}>
+                        <div className="af-a2-strip-label mb-1">Response headers</div>
+                        <pre className="af-a2-pre">{headerLines(t.response_headers)}</pre>
+                      </Col>
+                    </Row>
+                  ),
+                }}
+                onFooterMetaChange={setFooterMeta}
+                empty={{
+                  title: 'No transcript stored for this run',
+                  description: 'Turn on the transcript in Configure to keep request and response headers.',
+                }}
+              />
+            )}
           </>
         )}
-      </Modal.Body>
-
-      <Modal.Footer>
-        {/* Clicking a sibling endpoint in the run strip also sets viewScan, and calling that a
-            historical run would be wrong: it is one endpoint of the run being looked at. */}
-        {viewScan && (
-          runData && (runData.endpoints || []).some((e) => e.scan_id === viewScan.scan_id) ? (
-            <span className="text-white-50 small me-auto">
-              Viewing one endpoint of this run. The other endpoints are in the strip above.
-            </span>
-          ) : (
-            <span className="text-warning small me-auto">
-              Viewing a historical run from {new Date(viewScan.created_at).toLocaleString()}.
-            </span>
-          )
-        )}
-        <Button variant="outline-danger" onClick={handleClose}>Close</Button>
-      </Modal.Footer>
-    </Modal>
+      </div>
+    </AppModal>
   );
 };
-
-/* ------------------------------------------------------------------ pieces */
-
-// Renders one header map as it came off the wire. The probe stores a value as a string or, when a
-// header repeated, as a list, and a repeated Set-Cookie is exactly the case worth reading, so each
-// occurrence gets its own line rather than being collapsed into one.
-const headerLines = (headers) => {
-  if (!headers || typeof headers !== 'object') return '(none recorded)';
-  const keys = Object.keys(headers);
-  if (keys.length === 0) return '(none recorded)';
-  return keys.map((k) => {
-    const v = headers[k];
-    return Array.isArray(v)
-      ? v.map((one) => `${k}: ${one}`).join('\n')
-      : `${k}: ${v}`;
-  }).join('\n');
-};
-
-
-const Metric = ({ label, value, note }) => (
-  <div>
-    <div className="text-white-50" style={{ fontSize: '0.7rem' }}>{label}</div>
-    <div style={{ fontSize: '1.1rem' }}>{value}</div>
-    {note && <div className="text-white-50" style={{ fontSize: '0.65rem' }}>{note}</div>}
-  </div>
-);
-
-/* ------------------------------------------------------------------ helpers */
-
-function formatValue(v) {
-  if (v === null || v === undefined || v === '') return 'unset';
-  if (typeof v === 'boolean') return v ? 'on' : 'off';
-  if (Array.isArray(v)) {
-    return v.map((x) => (x && x.name ? `${x.name}: ${x.value}` : String(x))).join('; ');
-  }
-  if (typeof v === 'object') return JSON.stringify(v);
-  return String(v);
-}
-
-// The safe rate for one endpoint of a run, read from its stored result. Marked when it is a
-// conservative default rather than a measurement: the safe preset runs no load test, so its rate is
-// an assumption, and a bare "5 req/s" would read as measured.
-function rowRate(row) {
-  if (!row?.result) return '';
-  let parsed;
-  try {
-    parsed = typeof row.result === 'string' ? JSON.parse(row.result) : row.result;
-  } catch {
-    return '';
-  }
-  const v = parsed?.verdict || {};
-  if (!v.safe_rps) return '';
-  const assumed = v.safe_rps_confidence && v.safe_rps_confidence !== 'measured';
-  return `${v.safe_rps} req/s${assumed ? ' (assumed)' : ''}`;
-}
-
-// The probe writes abort_reason as an object, but older results carry a bare string. Both have to
-// render, and neither may be handed to React as-is.
-function formatAbortReason(reason) {
-  if (!reason) return '';
-  if (typeof reason === 'string') return reason.endsWith('.') ? reason : `${reason}.`;
-  const detail = reason.detail || reason.rule_id || '';
-  if (!detail) return '';
-  const where = [
-    reason.phase ? `in ${reason.phase}` : '',
-    reason.request_n ? `at request #${reason.request_n}` : '',
-  ].filter(Boolean).join(' ');
-  return where ? `${detail} (${where}).` : `${detail}.`;
-}
 
 export default WAFProbeResultsModal;

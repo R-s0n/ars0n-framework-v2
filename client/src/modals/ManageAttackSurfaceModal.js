@@ -1,582 +1,443 @@
-import React, { useState, useEffect } from 'react';
-import { Modal, Button, Form, Table, Nav, InputGroup, Spinner, Alert, Badge } from 'react-bootstrap';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Form } from 'react-bootstrap';
+import {
+  AppModal,
+  Button,
+  Callout,
+  DataTable,
+  HttpStatusCode,
+  InlineConfirm,
+  Tabs,
+  standardRowActions,
+} from '../components/ui';
+import { showToast } from '../components/ui/ToastProvider';
 import fetchAttackSurfaceAssets from '../utils/fetchAttackSurfaceAssets';
-import { confirmDialog } from '../components/ui';
+import { formatCount, formatTimestamp } from '../utils/formatters';
 
-const ManageAttackSurfaceModal = ({ 
-  show, 
-  handleClose, 
+const ASSET_TYPES = [
+  { key: 'asn', label: 'ASNs', placeholder: 'AS15169' },
+  { key: 'network_range', label: 'Network ranges', placeholder: '192.168.1.0/24' },
+  { key: 'ip_address', label: 'IP addresses', placeholder: '192.168.1.1' },
+  { key: 'fqdn', label: 'Domain names', placeholder: 'example.com' },
+  { key: 'cloud_asset', label: 'Cloud assets', placeholder: 's3.amazonaws.com/bucket-name' },
+  { key: 'live_web_server', label: 'Live web servers', placeholder: 'https://example.com' },
+];
+
+function assetDisplayText(asset) {
+  switch (asset.asset_type) {
+    case 'asn':
+      return `AS${asset.asn_number || ''}`;
+    case 'network_range':
+      return asset.cidr_block || asset.asset_identifier || '';
+    case 'ip_address':
+      return asset.ip_address || asset.asset_identifier || '';
+    case 'fqdn':
+      return asset.fqdn || asset.asset_identifier || '';
+    case 'live_web_server':
+      return asset.url || asset.asset_identifier || '';
+    default:
+      return asset.asset_identifier || '';
+  }
+}
+
+export default function ManageAttackSurfaceModal({
+  show,
+  handleClose,
+  onHide,
   activeTarget,
-  onAssetChange
-}) => {
-  const [attackSurfaceAssets, setAttackSurfaceAssets] = useState([]);
-  const [filteredAssets, setFilteredAssets] = useState([]);
+  onAssetChange,
+}) {
+  const closeFn = onHide || handleClose;
+
+  const [assets, setAssets] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [activeTab, setActiveTab] = useState('asn');
+  const [addOpen, setAddOpen] = useState(false);
   const [newAssetInput, setNewAssetInput] = useState('');
-  const [selectedAssets, setSelectedAssets] = useState(new Set());
   const [isAdding, setIsAdding] = useState(false);
+  const [selectedKeys, setSelectedKeys] = useState(() => new Set());
+  const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
-  const [successMessage, setSuccessMessage] = useState(null);
-  const [searchTerm, setSearchTerm] = useState('');
+  const [deleteError, setDeleteError] = useState(null);
 
-  const assetTypes = [
-    { key: 'asn', label: 'ASNs', placeholder: 'AS15169' },
-    { key: 'network_range', label: 'Network Ranges', placeholder: '192.168.1.0/24' },
-    { key: 'ip_address', label: 'IP Addresses', placeholder: '192.168.1.1' },
-    { key: 'fqdn', label: 'Domain Names', placeholder: 'example.com' },
-    { key: 'cloud_asset', label: 'Cloud Assets', placeholder: 's3.amazonaws.com/bucket-name' },
-    { key: 'live_web_server', label: 'Live Web Servers', placeholder: 'https://example.com' }
-  ];
-
-  useEffect(() => {
-    if (show && activeTarget) {
-      loadAttackSurfaceAssets();
-    }
-  }, [show, activeTarget]);
-
-  useEffect(() => {
-    filterAssetsByType();
-  }, [attackSurfaceAssets, activeTab, searchTerm]);
-
-  useEffect(() => {
-    setSearchTerm('');
-    setSelectedAssets(new Set());
-  }, [activeTab]);
-
-  const loadAttackSurfaceAssets = async () => {
+  const loadAssets = useCallback(async () => {
     if (!activeTarget) return;
-    
     setLoading(true);
     setError(null);
-    
     try {
       const data = await fetchAttackSurfaceAssets(activeTarget);
-      setAttackSurfaceAssets(data.assets || []);
-      setSelectedAssets(new Set());
+      setAssets(data.assets || []);
+      setSelectedKeys(new Set());
     } catch (err) {
-      setError('Failed to load attack surface assets');
-      console.error('Error loading attack surface assets:', err);
+      setError(err?.message || 'Could not load attack surface assets.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [activeTarget]);
 
-  const filterAssetsByType = () => {
-    let filtered = attackSurfaceAssets.filter(asset => asset.asset_type === activeTab);
-    
-    if (searchTerm.trim()) {
-      const search = searchTerm.toLowerCase();
-      filtered = filtered.filter(asset => {
-        const searchableText = [
-          asset.asset_identifier,
-          asset.asn_number,
-          asset.asn_organization,
-          asset.cidr_block,
-          asset.ip_address,
-          asset.fqdn,
-          asset.url,
-          asset.domain,
-          asset.cloud_provider
-        ].filter(Boolean).join(' ').toLowerCase();
-        
-        return searchableText.includes(search);
-      });
+  useEffect(() => {
+    if (show && activeTarget) {
+      loadAssets();
     }
-    
-    setFilteredAssets(filtered);
-  };
+  }, [show, activeTarget, loadAssets]);
 
-  const getAssetTypeCounts = () => {
-    const counts = {};
-    assetTypes.forEach(type => {
-      counts[type.key] = attackSurfaceAssets.filter(asset => asset.asset_type === type.key).length;
-    });
-    return counts;
-  };
+  useEffect(() => {
+    setSelectedKeys(new Set());
+    setBulkConfirmOpen(false);
+    setDeleteError(null);
+  }, [activeTab]);
 
-  const handleAddAsset = async () => {
-    if (!newAssetInput.trim() || !activeTarget) return;
+  const counts = useMemo(() => {
+    const map = {};
+    for (const type of ASSET_TYPES) map[type.key] = 0;
+    for (const a of assets) {
+      map[a.asset_type] = (map[a.asset_type] || 0) + 1;
+    }
+    return map;
+  }, [assets]);
+
+  const rowsForTab = useMemo(
+    () => assets.filter((a) => a.asset_type === activeTab),
+    [assets, activeTab]
+  );
+
+  const currentType = useMemo(
+    () => ASSET_TYPES.find((t) => t.key === activeTab) || ASSET_TYPES[0],
+    [activeTab]
+  );
+
+  const handleAddAsset = async (e) => {
+    if (e) e.preventDefault();
+    const identifier = newAssetInput.trim();
+    if (!identifier || !activeTarget) return;
 
     setIsAdding(true);
     setError(null);
-    setSuccessMessage(null);
 
     const tempId = `temp-${Date.now()}`;
-    const identifier = newAssetInput.trim();
-    
     const optimisticAsset = {
       id: tempId,
       scope_target_id: activeTarget.id,
       asset_type: activeTab,
       asset_identifier: identifier,
       last_updated: new Date().toISOString(),
-      ...(activeTab === 'asn' && { asn_number: identifier.replace('AS', '') }),
+      ...(activeTab === 'asn' && { asn_number: identifier.replace(/^AS/i, '') }),
       ...(activeTab === 'network_range' && { cidr_block: identifier }),
       ...(activeTab === 'ip_address' && { ip_address: identifier }),
       ...(activeTab === 'fqdn' && { fqdn: identifier.toLowerCase() }),
       ...(activeTab === 'cloud_asset' && { domain: identifier.toLowerCase() }),
-      ...(activeTab === 'live_web_server' && { 
-        url: identifier.startsWith('http') ? identifier : `https://${identifier}` 
-      })
+      ...(activeTab === 'live_web_server' && {
+        url: identifier.startsWith('http') ? identifier : `https://${identifier}`,
+      }),
     };
 
-    setAttackSurfaceAssets(prev => [...prev, optimisticAsset]);
+    setAssets((prev) => [...prev, optimisticAsset]);
     setNewAssetInput('');
 
     try {
       const response = await fetch('/api/attack-surface-assets/add', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           scope_target_id: activeTarget.id,
           asset_type: activeTab,
-          asset_identifier: identifier
+          asset_identifier: identifier,
         }),
       });
-
       if (!response.ok) {
-        const errorData = await response.text();
-        throw new Error(errorData || 'Failed to add asset');
+        throw new Error((await response.text()) || 'Failed to add asset');
       }
-
       const result = await response.json();
-      
-      setAttackSurfaceAssets(prev => 
-        prev.map(asset => 
-          asset.id === tempId 
-            ? { ...asset, id: result.id } 
-            : asset
-        )
+      setAssets((prev) =>
+        prev.map((a) => (a.id === tempId ? { ...a, id: result.id } : a))
       );
-      
-      setSuccessMessage(`Asset added successfully`);
-      setTimeout(() => setSuccessMessage(null), 3000);
-      
-      if (onAssetChange) {
-        onAssetChange();
-      }
+      showToast({ variant: 'success', title: 'Added 1 asset' });
+      onAssetChange?.();
     } catch (err) {
-      setAttackSurfaceAssets(prev => prev.filter(asset => asset.id !== tempId));
-      setError(`Failed to add asset: ${err.message}`);
-      console.error('Error adding asset:', err);
-      setTimeout(() => setError(null), 5000);
+      setAssets((prev) => prev.filter((a) => a.id !== tempId));
+      setError(`Could not add asset: ${err.message}`);
     } finally {
       setIsAdding(false);
     }
   };
 
-  const handleDeleteAsset = async (assetId) => {
-    if (!(await confirmDialog({ title: 'Delete Asset', message: 'Are you sure you want to delete this asset?', confirmLabel: 'Delete' }))) return;
-
-    setIsDeleting(true);
-    setError(null);
-    setSuccessMessage(null);
-
-    const assetToDelete = attackSurfaceAssets.find(a => a.id === assetId);
-    setAttackSurfaceAssets(prev => prev.filter(asset => asset.id !== assetId));
-
-    try {
-      const response = await fetch(`/api/attack-surface-assets/${assetId}`, {
-        method: 'DELETE',
+  const handleDeleteOne = useCallback(
+    async (asset) => {
+      setError(null);
+      setAssets((prev) => prev.filter((a) => a.id !== asset.id));
+      setSelectedKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(String(asset.id));
+        return next;
       });
-
-      if (!response.ok) {
-        const errorData = await response.text();
-        throw new Error(errorData || 'Failed to delete asset');
+      try {
+        const res = await fetch(`/api/attack-surface-assets/${asset.id}`, { method: 'DELETE' });
+        if (!res.ok) throw new Error((await res.text()) || 'Failed to delete asset');
+        showToast({ variant: 'success', title: 'Deleted 1 asset' });
+        onAssetChange?.();
+      } catch (err) {
+        setAssets((prev) => [...prev, asset]);
+        setError(`Could not delete asset: ${err.message}`);
       }
+    },
+    [onAssetChange]
+  );
 
-      setSuccessMessage('Asset deleted successfully');
-      setTimeout(() => setSuccessMessage(null), 3000);
-      
-      if (onAssetChange) {
-        onAssetChange();
-      }
-    } catch (err) {
-      if (assetToDelete) {
-        setAttackSurfaceAssets(prev => [...prev, assetToDelete]);
-      }
-      setError(`Failed to delete asset: ${err.message}`);
-      console.error('Error deleting asset:', err);
-      setTimeout(() => setError(null), 5000);
-    } finally {
-      setIsDeleting(false);
-    }
-  };
-
-  const handleDeleteSelected = async () => {
-    if (selectedAssets.size === 0) return;
-    
-    if (!(await confirmDialog({ title: 'Delete Selected Assets', message: `Are you sure you want to delete ${selectedAssets.size} selected asset(s)?`, confirmLabel: 'Delete Selected' }))) return;
-
+  const handleConfirmBulkDelete = async () => {
+    if (selectedKeys.size === 0) return;
     setIsDeleting(true);
-    setError(null);
-    setSuccessMessage(null);
+    setDeleteError(null);
+    const keySet = new Set(selectedKeys);
+    const toDelete = assets.filter((a) => keySet.has(String(a.id)));
+    const ids = toDelete.map((a) => a.id);
 
-    const assetsToDelete = attackSurfaceAssets.filter(a => selectedAssets.has(a.id));
-    const idsToDelete = Array.from(selectedAssets);
-    
-    setAttackSurfaceAssets(prev => prev.filter(asset => !selectedAssets.has(asset.id)));
-    setSelectedAssets(new Set());
+    setAssets((prev) => prev.filter((a) => !keySet.has(String(a.id))));
+    setSelectedKeys(new Set());
 
     try {
-      const deletePromises = idsToDelete.map(assetId =>
-        fetch(`/api/attack-surface-assets/${assetId}`, {
-          method: 'DELETE',
-        })
+      const results = await Promise.all(
+        ids.map((id) => fetch(`/api/attack-surface-assets/${id}`, { method: 'DELETE' }))
       );
-
-      const results = await Promise.all(deletePromises);
-      const failedDeletes = results.filter(r => !r.ok);
-
-      if (failedDeletes.length > 0) {
-        throw new Error(`Failed to delete ${failedDeletes.length} asset(s)`);
+      const failedCount = results.filter((r) => !r.ok).length;
+      if (failedCount > 0) {
+        throw new Error(`Could not delete ${failedCount} of ${ids.length} assets.`);
       }
-
-      setSuccessMessage(`Successfully deleted ${idsToDelete.length} asset(s)`);
-      setTimeout(() => setSuccessMessage(null), 3000);
-      
-      if (onAssetChange) {
-        onAssetChange();
-      }
+      setBulkConfirmOpen(false);
+      showToast({
+        variant: 'success',
+        title: `Deleted ${formatCount(ids.length)} ${ids.length === 1 ? 'asset' : 'assets'}`,
+      });
+      onAssetChange?.();
     } catch (err) {
-      setAttackSurfaceAssets(prev => [...prev, ...assetsToDelete]);
-      setError(`Failed to delete selected assets: ${err.message}`);
-      console.error('Error deleting selected assets:', err);
-      setTimeout(() => setError(null), 5000);
+      setAssets((prev) => [...prev, ...toDelete]);
+      setDeleteError(err.message);
     } finally {
       setIsDeleting(false);
     }
   };
 
-  const handleToggleAsset = (assetId) => {
-    const newSelected = new Set(selectedAssets);
-    if (newSelected.has(assetId)) {
-      newSelected.delete(assetId);
-    } else {
-      newSelected.add(assetId);
-    }
-    setSelectedAssets(newSelected);
-  };
+  const tabItems = useMemo(
+    () =>
+      ASSET_TYPES.map((t) => ({
+        id: t.key,
+        label: t.label,
+        count: counts[t.key] || 0,
+      })),
+    [counts]
+  );
 
-  const handleSelectAll = () => {
-    if (selectedAssets.size === filteredAssets.length) {
-      setSelectedAssets(new Set());
-    } else {
-      setSelectedAssets(new Set(filteredAssets.map(asset => asset.id)));
-    }
-  };
-
-  const handleSelectNone = () => {
-    setSelectedAssets(new Set());
-  };
-
-  const renderAssetIdentifier = (asset) => {
-    switch (asset.asset_type) {
-      case 'asn':
-        return (
-          <div>
-            <code>AS{asset.asn_number}</code>
-            {asset.asn_organization && (
-              <div className="small text-white-50">{asset.asn_organization}</div>
-            )}
-          </div>
-        );
-      case 'network_range':
-        return <code>{asset.cidr_block}</code>;
-      case 'ip_address':
-        return <code>{asset.ip_address}</code>;
-      case 'fqdn':
-        return <code>{asset.fqdn}</code>;
-      case 'cloud_asset':
-        return <code className="text-info">{asset.asset_identifier}</code>;
-      case 'live_web_server':
-        return (
-          <div>
-            <a href={asset.url} target="_blank" rel="noopener noreferrer" className="text-info">
-              {asset.url}
-            </a>
-            {asset.status_code && (
-              <Badge variant={asset.status_code >= 200 && asset.status_code < 300 ? "success" : "warning"} className="ms-2">
-                {asset.status_code}
-              </Badge>
-            )}
-          </div>
-        );
-      default:
-        return <code>{asset.asset_identifier}</code>;
-    }
-  };
-
-  const getCurrentPlaceholder = () => {
-    const type = assetTypes.find(t => t.key === activeTab);
-    return type ? type.placeholder : '';
-  };
-
-  const counts = getAssetTypeCounts();
-
-  return (
-    <>
-      <Modal 
-        show={show} 
-        onHide={handleClose} 
-        size="xl" 
-        data-bs-theme="dark"
-        dialogClassName="modal-fullscreen"
-      >
-        <Modal.Header closeButton>
-          <Modal.Title className="text-danger">Manage Attack Surface - {activeTarget?.scope_target}</Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          {loading && (
-            <div className="text-center py-4">
-              <div className="spinner-border text-danger" role="status">
-                <span className="visually-hidden">Loading...</span>
-              </div>
-              <p className="mt-2 text-white">Loading attack surface assets...</p>
-            </div>
-          )}
-
-          {error && (
-            <Alert variant="danger" dismissible onClose={() => setError(null)}>
-              {error}
-            </Alert>
-          )}
-
-          {successMessage && (
-            <Alert variant="success" dismissible onClose={() => setSuccessMessage(null)}>
-              {successMessage}
-            </Alert>
-          )}
-
-          {!loading && (
-            <>
-              <Nav variant="tabs" className="mb-4 af-fullscreen-tabs" activeKey={activeTab} onSelect={(k) => setActiveTab(k)}>
-                {assetTypes.map((type) => {
-                  const count = counts[type.key] || 0;
-                  const badge = count > 0 ? (
-                    <Badge bg="danger" className="ms-1">{count}</Badge>
-                  ) : null;
-                  
-                  return (
-                    <Nav.Item key={type.key}>
-                      <Nav.Link eventKey={type.key}>
-                        {type.label} {badge}
-                      </Nav.Link>
-                    </Nav.Item>
-                  );
-                })}
-              </Nav>
-
-              <div className="mb-4 p-3 bg-dark rounded border">
-                <h6 className="text-white mb-3">
-                  <i className="bi bi-plus-circle me-2"></i>
-                  Add New Asset
-                </h6>
-                <InputGroup className="mb-2">
-                  <Form.Control
-                    type="text"
-                    placeholder={getCurrentPlaceholder()}
-                    value={newAssetInput}
-                    onChange={(e) => setNewAssetInput(e.target.value)}
-                    onKeyPress={(e) => {
-                      if (e.key === 'Enter' && !isAdding && newAssetInput.trim()) {
-                        handleAddAsset();
-                      }
-                    }}
-                    data-bs-theme="dark"
-                    disabled={isAdding}
-                  />
-                  <Button 
-                    variant="success" 
-                    onClick={handleAddAsset}
-                    disabled={!newAssetInput.trim() || isAdding}
-                  >
-                    {isAdding ? (
-                      <>
-                        <Spinner animation="border" size="sm" className="me-2" />
-                        Adding...
-                      </>
-                    ) : (
-                      <>
-                        <i className="bi bi-plus-lg me-2"></i>
-                        Add
-                      </>
-                    )}
-                  </Button>
-                </InputGroup>
-                <Form.Text className="text-white-50">
-                  Enter the asset identifier and press Enter or click Add
-                </Form.Text>
-              </div>
-
-              <div className="mb-3 p-3 bg-dark rounded border">
-                <h6 className="text-white mb-3">
-                  <i className="bi bi-search me-2"></i>
-                  Search & Filter
-                </h6>
-                <InputGroup>
-                  <InputGroup.Text className="bg-dark border-secondary">
-                    <i className="bi bi-search text-white-50"></i>
-                  </InputGroup.Text>
-                  <Form.Control
-                    type="text"
-                    placeholder="Search assets..."
-                    value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
-                    data-bs-theme="dark"
-                  />
-                  {searchTerm && (
-                    <Button 
-                      variant="outline-secondary" 
-                      onClick={() => setSearchTerm('')}
-                    >
-                      <i className="bi bi-x-lg"></i>
-                    </Button>
-                  )}
-                </InputGroup>
-                {searchTerm && (
-                  <Form.Text className="text-white-50">
-                    Showing {filteredAssets.length} of {attackSurfaceAssets.filter(a => a.asset_type === activeTab).length} assets
-                  </Form.Text>
+  const columns = useMemo(
+    () => [
+      {
+        key: 'asset_identifier',
+        label: 'Asset identifier',
+        accessor: (a) => assetDisplayText(a),
+        searchValue: (a) =>
+          [
+            a.asset_identifier,
+            a.asn_number,
+            a.asn_organization,
+            a.cidr_block,
+            a.ip_address,
+            a.fqdn,
+            a.url,
+            a.domain,
+            a.cloud_provider,
+          ]
+            .filter(Boolean)
+            .join(' '),
+        wrap: true,
+        render: (asset) => {
+          if (asset.asset_type === 'asn') {
+            return (
+              <div>
+                <code className="af-mono">AS{asset.asn_number}</code>
+                {asset.asn_organization && (
+                  <div className="af-a5-hint">{asset.asn_organization}</div>
                 )}
               </div>
-
-              {filteredAssets.length > 0 && (
-                <>
-                  <div className="mb-3 d-flex justify-content-between align-items-center">
-                    <div>
-                      <Button 
-                        variant="outline-secondary" 
-                        size="sm" 
-                        onClick={handleSelectAll}
-                        className="me-2"
-                      >
-                        {selectedAssets.size === filteredAssets.length ? 'Deselect All' : 'Select All'}
-                      </Button>
-                      <Button 
-                        variant="outline-secondary" 
-                        size="sm" 
-                        onClick={handleSelectNone}
-                        disabled={selectedAssets.size === 0}
-                      >
-                        Select None
-                      </Button>
-                    </div>
-                    <div>
-                      <Button 
-                        variant="danger" 
-                        size="sm" 
-                        onClick={handleDeleteSelected}
-                        disabled={selectedAssets.size === 0 || isDeleting}
-                      >
-                        {isDeleting ? (
-                          <>
-                            <Spinner animation="border" size="sm" className="me-2" />
-                            Deleting...
-                          </>
-                        ) : (
-                          <>
-                            <i className="bi bi-trash me-2"></i>
-                            Delete Selected ({selectedAssets.size})
-                          </>
-                        )}
-                      </Button>
-                    </div>
-                  </div>
-
-                  <div className="table-responsive" style={{ maxHeight: '50vh', overflowY: 'auto' }}>
-                    <Table striped bordered hover variant="dark" className="af-attack-surface-table" style={{ tableLayout: 'fixed' }}>
-                      <thead>
-                        <tr>
-                          <th style={{ width: '60px' }}>
-                            <Form.Check
-                              type="checkbox"
-                              checked={selectedAssets.size === filteredAssets.length && filteredAssets.length > 0}
-                              onChange={handleSelectAll}
-                            />
-                          </th>
-                          <th style={{ width: 'auto' }}>Asset Identifier</th>
-                          <th style={{ width: '200px' }}>Last Updated</th>
-                          <th style={{ width: '100px' }}>Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {filteredAssets.map((asset, index) => {
-                          const isNew = asset.id && asset.id.toString().startsWith('temp-');
-                          return (
-                            <tr 
-                              key={asset.id}
-                              className={isNew ? 'new-item' : ''}
-                            >
-                              <td>
-                                <Form.Check
-                                  type="checkbox"
-                                  checked={selectedAssets.has(asset.id)}
-                                  onChange={() => handleToggleAsset(asset.id)}
-                                  disabled={isNew}
-                                />
-                              </td>
-                              <td style={{ wordBreak: 'break-all', overflowWrap: 'break-word' }}>
-                                {renderAssetIdentifier(asset)}
-                                {isNew && (
-                                  <Spinner animation="border" size="sm" className="ms-2" variant="success" />
-                                )}
-                              </td>
-                              <td style={{ whiteSpace: 'nowrap' }}>{new Date(asset.last_updated).toLocaleString()}</td>
-                              <td className="text-center">
-                                <Button
-                                  variant="outline-danger"
-                                  size="sm"
-                                  onClick={() => handleDeleteAsset(asset.id)}
-                                  disabled={isDeleting || isNew}
-                                >
-                                  <i className="bi bi-trash"></i>
-                                </Button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </Table>
-                  </div>
-                </>
-              )}
-
-              {filteredAssets.length === 0 && !loading && (
-                <div className="text-center py-4">
-                  <i className="bi bi-inbox text-white-50" style={{ fontSize: '3rem' }}></i>
-                  <p className="text-white-50 mt-3">
-                    {searchTerm 
-                      ? `No assets match "${searchTerm}". Try a different search term.`
-                      : 'No assets found for this type. Add one above to get started.'
-                    }
-                  </p>
-                  {searchTerm && (
-                    <Button 
-                      variant="outline-secondary" 
-                      size="sm"
-                      onClick={() => setSearchTerm('')}
-                    >
-                      Clear Search
-                    </Button>
-                  )}
-                </div>
-              )}
-            </>
-          )}
-        </Modal.Body>
-        <Modal.Footer>
-          <Button variant="outline-secondary" onClick={handleClose}>
-            Close
-          </Button>
-        </Modal.Footer>
-      </Modal>
-    </>
+            );
+          }
+          if (asset.asset_type === 'live_web_server') {
+            return (
+              <div className="af-a5-inline">
+                <a href={asset.url} target="_blank" rel="noopener noreferrer" className="af-mono">
+                  {asset.url}
+                </a>
+                {asset.status_code && <HttpStatusCode code={asset.status_code} />}
+              </div>
+            );
+          }
+          return <code className="af-mono">{assetDisplayText(asset)}</code>;
+        },
+      },
+      {
+        key: 'last_updated',
+        label: 'Last updated',
+        type: 'timestamp',
+        accessor: (a) => a.last_updated,
+        render: (a) => (a.last_updated ? formatTimestamp(a.last_updated) : '-'),
+      },
+    ],
+    []
   );
-};
 
-export default ManageAttackSurfaceModal;
+  const rowActions = useMemo(
+    () =>
+      standardRowActions({
+        copy: (a) => assetDisplayText(a),
+        url: (a) => (a.asset_type === 'live_web_server' ? a.url : null),
+        onDelete: (a) => handleDeleteOne(a),
+        deleteLabel: 'Delete',
+        deleteConfirm: (a) => ({
+          title: `Delete ${assetDisplayText(a)}?`,
+          body: "This can't be undone. The asset is removed from this target's attack surface.",
+          confirmLabel: 'Delete asset',
+        }),
+      }),
+    [handleDeleteOne]
+  );
+
+  const selectedCount = selectedKeys.size;
+  const footerMeta = `${formatCount(assets.length)} ${assets.length === 1 ? 'asset' : 'assets'} total \u00b7 ${formatCount(rowsForTab.length)} ${currentType.label.toLowerCase()}`;
+
+  return (
+    <AppModal
+      show={show}
+      onHide={closeFn}
+      size="xl"
+      title="Manage attack surface"
+      lead={activeTarget?.scope_target || 'Add or remove consolidated attack surface assets'}
+      headerActions={
+        <Button
+          tier="icon"
+          size="sm"
+          icon="bi-arrow-clockwise"
+          aria-label="Refresh attack surface assets"
+          disabled={loading}
+          onClick={loadAssets}
+        />
+      }
+      tabs={
+        <Tabs
+          tabs={tabItems}
+          active={activeTab}
+          onChange={setActiveTab}
+          overflowAfter={6}
+          ariaLabel="Asset types"
+        />
+      }
+      closeInFooter
+      footerMeta={footerMeta}
+    >
+      <div className="af-a5-stack">
+        {error && <Callout tone="danger" compact>{error}</Callout>}
+
+        {addOpen && (
+          <Form className="af-a5-add-bar" onSubmit={handleAddAsset}>
+            <div style={{ flex: '1 1 18rem' }}>
+              <Form.Label htmlFor="af-add-surface-asset" className="af-a5-muted mb-1">
+                New {currentType.label.toLowerCase()} identifier
+              </Form.Label>
+              <Form.Control
+                id="af-add-surface-asset"
+                type="text"
+                placeholder={currentType.placeholder}
+                value={newAssetInput}
+                onChange={(e) => setNewAssetInput(e.target.value)}
+                disabled={isAdding}
+              />
+            </div>
+            <Button
+              type="submit"
+              tier="primary"
+              size="md"
+              busy={isAdding}
+              busyLabel="Adding…"
+              disabled={!newAssetInput.trim() || isAdding}
+            >
+              Add asset
+            </Button>
+            <Button
+              tier="link"
+              size="md"
+              onClick={() => {
+                setAddOpen(false);
+                setNewAssetInput('');
+              }}
+            >
+              Cancel
+            </Button>
+          </Form>
+        )}
+
+        <InlineConfirm
+          open={bulkConfirmOpen}
+          tone="danger"
+          title={`Delete ${formatCount(selectedCount)} ${selectedCount === 1 ? 'asset' : 'assets'}?`}
+          body="This can't be undone. The selected assets are removed from this target's attack surface."
+          confirmLabel={`Delete ${formatCount(selectedCount)} ${selectedCount === 1 ? 'asset' : 'assets'}`}
+          pending={isDeleting}
+          pendingLabel="Deleting…"
+          error={deleteError}
+          onCancel={() => {
+            if (isDeleting) return;
+            setBulkConfirmOpen(false);
+            setDeleteError(null);
+          }}
+          onConfirm={handleConfirmBulkDelete}
+        />
+
+        <DataTable
+          tableId={`attack-surface-${activeTab}`}
+          noun={{ one: 'asset', many: 'assets' }}
+          columns={columns}
+          rows={rowsForTab}
+          rowKey={(a) => String(a.id)}
+          filter={{
+            preset: 'faceted',
+            createAction: (
+              <Button
+                tier="primary"
+                size="sm"
+                icon="bi-plus-lg"
+                onClick={() => setAddOpen((prev) => !prev)}
+              >
+                Add asset
+              </Button>
+            ),
+          }}
+          searchable
+          searchPlaceholder={`Filter ${currentType.label.toLowerCase()}\u2026 (-term to exclude)`}
+          copyable
+          copyAccessor={(a) => assetDisplayText(a)}
+          exportable
+          exportFilename={`attack-surface-${activeTab}`}
+          selectable
+          selectedKeys={selectedKeys}
+          onSelectionChange={setSelectedKeys}
+          isRowSelectable={(a) => !String(a.id || '').startsWith('temp-')}
+          bulkActions={
+            selectedCount > 0 ? (
+              <Button
+                tier="secondary"
+                size="sm"
+                disabled={isDeleting}
+                onClick={() => setBulkConfirmOpen(true)}
+              >
+                Delete {formatCount(selectedCount)} {selectedCount === 1 ? 'asset' : 'assets'}
+              </Button>
+            ) : null
+          }
+          rowActions={rowActions}
+          status={loading ? 'loading' : error && assets.length === 0 ? 'error' : 'ready'}
+          error={error}
+          onRetry={loadAssets}
+          emptyTitle={`No ${currentType.label.toLowerCase()} yet`}
+          emptyDescription="Add an asset above or run consolidation to populate this view."
+        />
+      </div>
+    </AppModal>
+  );
+}

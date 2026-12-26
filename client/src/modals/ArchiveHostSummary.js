@@ -1,54 +1,72 @@
-import { Badge, Table } from 'react-bootstrap';
+import React, { useMemo } from 'react';
+import { DataTable } from '../components/ui';
+import { formatCount } from '../utils/formatters';
 
-// Per-host outcomes for an archive run.
-//
-// These scans now query several hosts in one run, and without this the whole run collapses into a
-// single endpoint count. That matters most when it goes partly wrong: a run where three of five
-// hosts were refused still reports "success", and the only place an operator can see which three is
-// here. It also answers the question the counts raise on their own, which is which host the
-// endpoints actually came from.
-export const ArchiveHostSummary = ({ scan }) => {
+export function parseArchiveHostRows(scan) {
   let rows = [];
   try {
     const raw = scan?.target_results;
     if (raw) rows = typeof raw === 'string' ? JSON.parse(raw) : raw;
-  } catch (e) {
-    // A scan from before this column existed, or a malformed blob. Showing the endpoints without
-    // the breakdown is better than failing the whole modal.
+  } catch {
     rows = [];
   }
-  if (!Array.isArray(rows) || rows.length === 0) return null;
+  if (!Array.isArray(rows)) return [];
+  return rows.map((r, i) => ({
+    id: `${r.host || 'host'}-${i}`,
+    host: r.host || '',
+    hostType: r.is_direct ? 'Direct' : 'Adjacent',
+    status: r.status || 'completed',
+    urls: Number(r.urls || 0),
+    elapsed: r.elapsed || '',
+    error: r.error || '',
+  }));
+}
 
-  const tone = { success: 'success', error: 'danger', skipped: 'secondary' };
+export const ArchiveHostSummary = ({ scan }) => {
+  const rows = useMemo(() => parseArchiveHostRows(scan), [scan]);
+
+  const columns = useMemo(
+    () => [
+      { key: 'host', label: 'Host', type: 'host' },
+      { key: 'hostType', label: 'Host type', type: 'tags', width: '110px' },
+      { key: 'status', label: 'Status', type: 'state', width: '120px' },
+      { key: 'urls', label: 'URLs', type: 'count', width: '90px' },
+      { key: 'elapsed', label: 'Duration', type: 'text', mono: true, width: '100px' },
+      { key: 'error', label: 'Error', type: 'text', wrap: true },
+    ],
+    []
+  );
+
+  if (rows.length === 0) return null;
+
+  const errorCount = rows.filter((r) => String(r.status).toLowerCase() === 'error').length;
 
   return (
-    <div className="mb-3">
-      <div className="d-flex align-items-center gap-2 mb-1">
-        <span className="text-danger small fw-bold">HOSTS QUERIED</span>
-        <span className="text-white-50" style={{ fontSize: '0.75rem' }}>
-          one at a time, in this order
-        </span>
+    <details className="af-collapsible mb-3" open={errorCount > 0 || undefined}>
+      <summary className="af-collapsible-summary">
+        <span>Hosts queried ({formatCount(rows.length)})</span>
+        {errorCount > 0 && (
+          <span className="af-tag ms-2">
+            {formatCount(errorCount)} {errorCount === 1 ? 'error' : 'errors'}
+          </span>
+        )}
+      </summary>
+      <div className="mt-2">
+        <DataTable
+          columns={columns}
+          rows={rows}
+          rowKey={(r) => r.id}
+          filter={false}
+          columnsMenu={false}
+          columnCap={Infinity}
+          copyable={false}
+          exportable={false}
+          maxHeight="260px"
+          caption="Hosts queried during this run"
+        />
       </div>
-      <Table size="sm" variant="dark" className="mb-0" style={{ fontSize: '0.8rem' }}>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={`${r.host}-${i}`}>
-              <td style={{ whiteSpace: 'nowrap' }}>
-                {r.host}{' '}
-                {r.is_direct
-                  ? <Badge bg="danger">direct</Badge>
-                  : <Badge bg="secondary">adjacent</Badge>}
-              </td>
-              <td style={{ whiteSpace: 'nowrap' }}>
-                <Badge bg={tone[r.status] || 'secondary'}>{r.status}</Badge>
-              </td>
-              <td style={{ whiteSpace: 'nowrap' }}>{r.urls || 0} URLs</td>
-              <td style={{ whiteSpace: 'nowrap' }} className="text-white-50">{r.elapsed || ''}</td>
-              <td className="text-white-50" style={{ wordBreak: 'break-word' }}>{r.error || ''}</td>
-            </tr>
-          ))}
-        </tbody>
-      </Table>
-    </div>
+    </details>
   );
 };
+
+export default ArchiveHostSummary;

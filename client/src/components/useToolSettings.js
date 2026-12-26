@@ -50,6 +50,7 @@ export function useToolSettings({ base, idPrefix, activeTarget, toolKey, show })
   // under the operator's cursor. Converted on save, which is also where an empty field means "not
   // set" rather than zero.
   const [values, setValues] = useState({});
+  const [baselineValues, setBaselineValues] = useState({});
   // Which fields the operator has finished with. An error is only SHOWN for a field that was already
   // stored, that has been left, or that is standing between them and a save they just attempted.
   // Anything else would put a red message under a field somebody is still halfway through typing.
@@ -97,6 +98,7 @@ export function useToolSettings({ base, idPrefix, activeTarget, toolKey, show })
         editing[k] = String(v);
       });
       setValues(editing);
+      setBaselineValues(editing);
       setTouched(seen);
       setOrphaned(unknown.sort());
     } catch (err) {
@@ -222,7 +224,7 @@ export function useToolSettings({ base, idPrefix, activeTarget, toolKey, show })
       // A save that came back with warnings SUCCEEDED, but it is not the same event as a clean one,
       // and colouring both green is how a compose warning goes unread.
       setNoticeVariant(parts.length ? 'warning' : 'success');
-      setNotice(parts.length ? parts.join(' ') : 'Saved.');
+      setNotice(parts.length ? parts.join(' ') : 'Saved. The next scan uses these settings.');
       await load();
       return true;
     } catch (err) {
@@ -253,6 +255,27 @@ export function useToolSettings({ base, idPrefix, activeTarget, toolKey, show })
     [options, values],
   );
 
+  const dirty = useMemo(() => {
+    const cur = buildSettingsPayload(options, values);
+    const base = buildSettingsPayload(options, baselineValues);
+    const keys = new Set([...Object.keys(cur), ...Object.keys(base)]);
+    for (const k of keys) {
+      if (JSON.stringify(cur[k]) !== JSON.stringify(base[k])) return true;
+    }
+    return false;
+  }, [options, values, baselineValues]);
+
+  const resetToDefaults = useCallback(() => {
+    setValues({});
+    setServerFieldErrors({});
+  }, []);
+
+  const discard = useCallback(() => {
+    setValues({ ...baselineValues });
+    setServerFieldErrors({});
+    setError('');
+  }, [baselineValues]);
+
   return {
     base,
     idPrefix,
@@ -281,7 +304,10 @@ export function useToolSettings({ base, idPrefix, activeTarget, toolKey, show })
     inertReason,
     save,
     reload: load,
-    clearAll: () => { setValues({}); setServerFieldErrors({}); },
+    dirty,
+    resetToDefaults,
+    discard,
+    clearAll: resetToDefaults,
     configuredCount,
     optionCount: Object.keys(options).length,
     hasVocabulary: Object.keys(options).length > 0,

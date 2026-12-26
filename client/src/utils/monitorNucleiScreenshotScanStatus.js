@@ -1,4 +1,5 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
+import { isLiveStatus } from './formatters';
 const monitorNucleiScreenshotScanStatus = async (
   activeTarget,
   setNucleiScreenshotScans,
@@ -9,7 +10,7 @@ const monitorNucleiScreenshotScanStatus = async (
   if (!activeTarget) return;
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/nuclei-screenshot`
     );
 
@@ -28,7 +29,7 @@ const monitorNucleiScreenshotScanStatus = async (
       setMostRecentNucleiScreenshotScan(mostRecentScan);
       setMostRecentNucleiScreenshotScanStatus(mostRecentScan.status);
 
-      if (mostRecentScan.status === 'pending') {
+      if (isLiveStatus(mostRecentScan.status, { pendingMeans: 'running' })) {
         setIsNucleiScreenshotScanning(true);
         pollTimeout(() => {
           monitorNucleiScreenshotScanStatus(

@@ -1,5 +1,17 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Modal, Button, Form, ListGroup, Badge, Spinner, Alert, Card, Nav, Tab } from 'react-bootstrap';
+import { Form } from 'react-bootstrap';
+import {
+  AppModal,
+  Button,
+  Callout,
+  InlineConfirm,
+  LoadingState,
+  MasterDetail,
+  PanelHead,
+  SeverityBadge,
+  Tabs,
+  useUnsavedGuard,
+} from '../components/ui';
 import { attacksForCategory, attacks as ATTACK_CATALOG } from '../data/attacks';
 
 const STRIDE_CATEGORIES = [
@@ -55,20 +67,20 @@ const threatNameOf = (mechanism, targetObject) =>
   `${mechanism || ''}${targetObject ? ` on ${targetObject}` : ''}`;
 
 const MODAL_SEVERITY_COLORS = {
-  critical:      { bg: '#7f1d1d', fg: '#fecaca' },
-  high:          { bg: '#9a3412', fg: '#fed7aa' },
-  moderate:      { bg: '#854d0e', fg: '#fde68a' },
-  low:           { bg: '#1e3a5f', fg: '#bfdbfe' },
-  informational: { bg: '#334155', fg: '#cbd5e1' }
+  critical:      { bg: 'var(--sev-critical-bg)', fg: 'var(--sev-critical-fg)' },
+  high:          { bg: 'var(--sev-high-bg)', fg: 'var(--sev-high-fg)' },
+  moderate:      { bg: 'var(--sev-medium-bg)', fg: 'var(--sev-medium-fg)' },
+  low:           { bg: 'var(--sev-low-bg)', fg: 'var(--sev-low-fg)' },
+  informational: { bg: 'var(--sev-info-bg)', fg: 'var(--sev-info-fg)' }
 };
 
 const SEVERITY_OPTIONS = [
   { value: '', label: 'Not triaged' },
   { value: 'critical', label: 'Critical' },
   { value: 'high', label: 'High' },
-  { value: 'moderate', label: 'Moderate' },
+  { value: 'moderate', label: 'Medium' },
   { value: 'low', label: 'Low' },
-  { value: 'informational', label: 'Informational' }
+  { value: 'informational', label: 'Info' }
 ];
 
 // The select carries strings, so undecided is '' rather than a third boolean-ish value. It converts
@@ -78,6 +90,8 @@ const AUTHENTICATED_OPTIONS = [
   { value: 'true', label: 'Auth Required' },
   { value: 'false', label: 'Unauthenticated' }
 ];
+
+const LOAD_ERROR = 'Failed to load threat model';
 
 export const ThreatModelModal = ({ 
   show, 
@@ -117,6 +131,7 @@ export const ThreatModelModal = ({
   // re-run that effect on every keystroke in the form.
   const categoryAttacks = useMemo(() => attacksForCategory(activeTab), [activeTab]);
 
+  const [editBaseline, setEditBaseline] = useState(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [threatToDelete, setThreatToDelete] = useState(null);
 
@@ -188,7 +203,7 @@ export const ThreatModelModal = ({
       setThreats(threatsMap);
     } catch (error) {
       console.error('Error fetching threats:', error);
-      setError('Failed to load threat model');
+      setError(LOAD_ERROR);
     } finally {
       setLoading(false);
     }
@@ -207,17 +222,17 @@ export const ThreatModelModal = ({
   const handleSaveThreat = async () => {
     if (!activeTarget || !editedThreat.url.trim()) {
       setError('URL is required');
-      return;
+      return false;
     }
     // Checked here as well as server-side so the user is told at the form rather than by a failed
     // request. The list is already filtered to this category, so anything in it is a legal pairing.
     if (!editedThreat.attack_id) {
       setError('Pick the attack this threat is an instance of, or choose Custom attack to name your own');
-      return;
+      return false;
     }
     if (editedThreat.attack_id === CUSTOM_ATTACK && !editedThreat.attack_custom_name.trim()) {
       setError('Enter a name for the custom attack');
-      return;
+      return false;
     }
 
     setSaving(true);
@@ -283,9 +298,11 @@ export const ThreatModelModal = ({
 
       setSelectedThreat(savedThreat.id);
       setIsEditing(false);
+      return true;
     } catch (error) {
       console.error('Error saving threat:', error);
       setError('Failed to save threat');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -338,11 +355,46 @@ export const ThreatModelModal = ({
     setThreatToDelete(null);
   };
 
+  const clearActionError = () => setError((prev) => (prev === LOAD_ERROR ? prev : null));
+
+  const dirty = isEditing && JSON.stringify(editedThreat) !== JSON.stringify(editBaseline);
+
+  const openThreat = (threat) => {
+    handleCancelDelete();
+    clearActionError();
+    setIsEditing(false);
+    // The tab may have changed while the unsaved changes question was open.
+    if (threat.category) setActiveTab(threat.category);
+    setSelectedThreat(threat.id);
+  };
+
+  // A new threat moves to the tab that is opened, form and all. An existing one stays in its category.
+  const tabGuard = useUnsavedGuard({
+    dirty: dirty && Boolean(selectedThreat),
+    onSave: () => handleSaveThreat(),
+    onDiscard: () => handleCancelEdit(),
+    description: 'This threat has edits that have not been saved.',
+    saveLabel: 'Save and switch',
+  });
+
+  const handleTabChange = (key) => {
+    if (key === activeTab) return;
+    tabGuard.request(() => {
+      handleCancelDelete();
+      if (selectedThreat) setIsEditing(false);
+      setActiveTab(key);
+      setSelectedThreat(null);
+    });
+  };
+
   const handleStartEdit = () => {
+    handleCancelDelete();
+    setEditBaseline(editedThreat);
     setIsEditing(true);
   };
 
   const handleCancelEdit = () => {
+    clearActionError();
     setIsEditing(false);
     if (selectedThreat) {
       const threat = threats[activeTab]?.find(t => t.id === selectedThreat);
@@ -370,8 +422,10 @@ export const ThreatModelModal = ({
   };
 
   const handleAddNewThreat = () => {
+    handleCancelDelete();
+    clearActionError();
     setSelectedThreat(null);
-    setEditedThreat({
+    const blank = {
       url: '',
       mechanism: '',
       target_object: '',
@@ -386,7 +440,9 @@ export const ThreatModelModal = ({
       authenticated: '',
       attack_id: '',
       attack_custom_name: ''
-    });
+    };
+    setEditedThreat(blank);
+    setEditBaseline(blank);
     setIsEditing(true);
   };
 
@@ -452,142 +508,131 @@ export const ThreatModelModal = ({
   const threatNameLength = threatNameOf(editedThreat.mechanism, editedThreat.target_object).length;
 
   const currentThreats = threats[activeTab] || [];
+  const [threatSearch, setThreatSearch] = useState('');
   const mechanismsList = mechanisms && Array.isArray(mechanisms) ? mechanisms : [];
   const objectsList = notableObjects && Array.isArray(notableObjects) ? notableObjects : [];
   const securityControlsList = securityControls && Array.isArray(securityControls) ? securityControls : [];
 
+  const filteredThreats = useMemo(() => {
+    const q = threatSearch.trim().toLowerCase();
+    if (!q) return currentThreats;
+    return currentThreats.filter(
+      (t) =>
+        String(t.mechanism || '').toLowerCase().includes(q) ||
+        String(t.target_object || '').toLowerCase().includes(q) ||
+        String(t.one_sentence || '').toLowerCase().includes(q) ||
+        String(t.url || '').toLowerCase().includes(q)
+    );
+  }, [currentThreats, threatSearch]);
+
+  const activeCategory = STRIDE_CATEGORIES.find((c) => c.key === activeTab);
+
   return (
-    <>
-    <Modal 
-      show={show} 
-      onHide={handleClose} 
-      fullscreen
-      data-bs-theme="dark"
-    >
-      <Modal.Header closeButton className="bg-dark border-danger">
-        <Modal.Title className="text-danger">
-          STRIDE Threat Model
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="p-0">
-        <Tab.Container activeKey={activeTab} onSelect={(k) => { setActiveTab(k); setSelectedThreat(null); }}>
-          <div style={{ borderBottom: '1px solid #dc3545' }}>
-            <Nav variant="tabs" className="px-3" style={{ borderBottom: 'none' }}>
-              {STRIDE_CATEGORIES.map((cat) => (
-                <Nav.Item key={cat.key}>
-                  <Nav.Link 
-                    eventKey={cat.key}
-                    className={activeTab === cat.key ? 'text-white bg-danger' : 'text-danger'}
-                    style={{
-                      border: 'none',
-                      borderBottom: activeTab === cat.key ? '3px solid #dc3545' : '3px solid transparent',
-                      backgroundColor: activeTab === cat.key ? '#dc3545' : 'transparent'
-                    }}
-                  >
-                    {cat.label}
-                    {threats[cat.key] && threats[cat.key].length > 0 && (
-                      <Badge bg="light" text="dark" className="ms-2">
-                        {threats[cat.key].length}
-                      </Badge>
-                    )}
-                  </Nav.Link>
-                </Nav.Item>
-              ))}
-            </Nav>
-          </div>
-
-          <div className="d-flex h-100" style={{ height: 'calc(100vh - 180px)' }}>
-            <div 
-              className="border-end border-danger" 
-              style={{ 
-                width: '450px', 
-                minWidth: '450px',
-                maxWidth: '450px',
-                flexShrink: 0,
-                overflowY: 'auto', 
-                backgroundColor: '#1a1a1a' 
-              }}
+    <AppModal
+      show={show}
+      onHide={handleClose}
+      size="full"
+      surface="workspace"
+      bodyFlush
+      title="STRIDE threat model"
+      lead={activeTarget?.scope_target || activeCategory?.description || ''}
+      headerActions={
+        isEditing ? (
+          <>
+            <Button
+              tier="primary"
+              size="sm"
+              busy={saving}
+              disabled={saving || !editedThreat.url.trim()}
+              onClick={handleSaveThreat}
             >
-              <div className="p-3 bg-dark border-bottom border-danger d-flex justify-content-between align-items-center">
-                <h6 className="text-danger mb-0">
-                  {STRIDE_CATEGORIES.find(c => c.key === activeTab)?.label} Threats
-                </h6>
-                <Button 
-                  variant="outline-danger" 
-                  size="sm"
-                  onClick={handleAddNewThreat}
-                >
-                  Add New
-                </Button>
-              </div>
-              
-              <ListGroup variant="flush">
-                {currentThreats.map((threat, index) => {
-                  const isSelected = selectedThreat === threat.id;
-                  return (
-                    <ListGroup.Item
-                      key={threat.id}
-                      action
-                      active={isSelected}
-                      onClick={() => setSelectedThreat(threat.id)}
-                      className={`bg-dark text-white ${isSelected ? 'border-start border-3 border-danger' : ''}`}
-                      style={{ 
-                        cursor: 'pointer',
-                        backgroundColor: isSelected ? '#2a1a1a' : undefined,
-                        border: 'none',
-                        borderBottom: '1px solid #333'
-                      }}
-                    >
-                      <div className="d-flex justify-content-between align-items-start" style={{ gap: '8px' }}>
-                        <div style={{ flex: '1 1 auto', minWidth: 0 }}>
-                          <div className="small fw-bold text-truncate mb-1">
-                            {threat.mechanism || 'Untitled Threat'}
-                          </div>
-                          <div className="small text-white-50 text-truncate">
-                            {threat.target_object || 'No target specified'}
-                          </div>
-                        </div>
-                      </div>
-                    </ListGroup.Item>
-                  );
-                })}
-                {currentThreats.length === 0 && (
-                  <ListGroup.Item className="bg-dark text-white-50 text-center py-4">
-                    No threats documented yet
-                  </ListGroup.Item>
-                )}
-              </ListGroup>
-            </div>
+              Save threat
+            </Button>
+            <Button tier="secondary" size="sm" disabled={saving} onClick={handleCancelEdit}>
+              Cancel edit
+            </Button>
+          </>
+        ) : null
+      }
+      dirty={dirty}
+      onSaveFromGuard={handleSaveThreat}
+      onDiscardFromGuard={handleCancelEdit}
+    >
+      <div className="af-a6-body">
+        <div className="af-a6-bar" style={{ paddingBottom: 0, paddingTop: 'var(--space-2)' }}>
+          <Tabs
+            tabs={STRIDE_CATEGORIES.map((cat) => ({
+              id: cat.key,
+              label: cat.label,
+              count: threats[cat.key]?.length || 0,
+            }))}
+            active={activeTab}
+            onChange={handleTabChange}
+          />
+        </div>
+        {tabGuard.node && <div className="af-md-guard-wrap">{tabGuard.node}</div>}
 
-            <div className="flex-fill p-4" style={{ overflowY: 'auto' }}>
+        <MasterDetail
+          items={filteredThreats}
+          itemKey={(t) => t.id}
+          selectedKey={selectedThreat}
+          onSelect={(_, t) => openThreat(t)}
+          dirty={dirty}
+          onSaveBeforeSwitch={handleSaveThreat}
+          onDiscardBeforeSwitch={handleCancelEdit}
+          listHead={{
+            title: `${activeCategory?.label || ''} threats`,
+            createLabel: 'New threat',
+            onCreate: handleAddNewThreat,
+            emptyText: threatSearch.trim() ? 'No threats match this filter.' : 'No threats documented yet.',
+          }}
+          filter={{
+            query: threatSearch,
+            onQueryChange: setThreatSearch,
+            placeholder: 'Filter threats...',
+          }}
+          renderItem={(threat) => (
+            <div className="af-a5-stack" style={{ gap: '2px' }}>
+              <strong style={{ fontSize: 'var(--font-size-13)' }}>
+                {threat.mechanism || 'Untitled threat'}
+              </strong>
+              <span className="af-a5-hint">
+                {threat.target_object || 'No target specified'}
+              </span>
+            </div>
+          )}
+          detail={
+            <div className="af-a6-scroll">
               {loading ? (
-                <div className="text-center py-5">
-                  <Spinner animation="border" variant="danger">
-                    <span className="visually-hidden">Loading...</span>
-                  </Spinner>
-                </div>
+                <LoadingState label="Loading threats..." />
               ) : selectedThreat || isEditing ? (
-                <>
-                  {error && (
-                    <Alert variant="danger" dismissible onClose={() => setError(null)}>
-                      {error}
-                    </Alert>
-                  )}
+                <div className="af-a5-stack">
+                  {error && <Callout tone="danger" compact>{error}</Callout>}
+
+                  <InlineConfirm
+                    open={showDeleteConfirm}
+                    tone="danger"
+                    title="Delete this threat?"
+                    body="Its notes and its mapped flows go with it. This action cannot be undone."
+                    confirmLabel="Delete threat"
+                    pending={saving}
+                    pendingLabel="Deleting..."
+                    onCancel={handleCancelDelete}
+                    onConfirm={handleConfirmDelete}
+                  />
 
                   {isEditing ? (
-                    <div>
-                      <h5 className="text-danger mb-4">
-                        {selectedThreat ? 'Edit Threat' : 'New Threat'}
-                      </h5>
+                    <div className="af-a5-stack">
+                      <PanelHead
+                        title={selectedThreat ? 'Edit threat' : 'New threat'}
+                        lead={activeCategory?.description || ''}
+                      />
 
-                      <Form.Group className="mb-3">
-                        <Form.Label className="text-white">
-                          Attack <span className="text-danger">*</span>
-                        </Form.Label>
+                      <Form.Group>
+                        <Form.Label>Attack *</Form.Label>
                         <Form.Select
                           value={editedThreat.attack_id}
-                          onChange={(e) => setEditedThreat(prev => ({ ...prev, attack_id: e.target.value }))}
-                          data-bs-theme="dark"
+                          onChange={(e) => setEditedThreat((prev) => ({ ...prev, attack_id: e.target.value }))}
                         >
                           <option value="">Select an attack...</option>
                           {categoryAttacks.map((a) => (
@@ -600,216 +645,170 @@ export const ThreatModelModal = ({
                             type="text"
                             className="mt-2"
                             value={editedThreat.attack_custom_name}
-                            onChange={(e) => setEditedThreat(prev => ({ ...prev, attack_custom_name: e.target.value }))}
+                            onChange={(e) =>
+                              setEditedThreat((prev) => ({ ...prev, attack_custom_name: e.target.value }))
+                            }
                             placeholder="Name the attack, e.g. Insufficient Audit Logging"
                             maxLength={MAX_ATTACK_CUSTOM_NAME}
-                            data-bs-theme="dark"
                             autoFocus
                           />
                         )}
-                        <Form.Text className="text-white-50">
-                          {/* Filtered to the open STRIDE tab, so the options are only attacks that are
-                              actually weaponized to achieve this category. */}
+                        <div className="af-a5-hint mt-1">
                           {editedThreat.attack_id === CUSTOM_ATTACK
-                            ? `Stored on this threat only. It is not added to the Possible Attacks list. ${editedThreat.attack_custom_name.length}/${MAX_ATTACK_CUSTOM_NAME}`
-                            : `The Possible Attacks entry this threat is an instance of. Only attacks that achieve ${
-                                STRIDE_CATEGORIES.find(c => c.key === activeTab)?.label.replace(/[()]/g, '')
-                              } are listed (${categoryAttacks.length} available).`}
-                        </Form.Text>
+                            ? `Stored on this threat only. ${editedThreat.attack_custom_name.length}/${MAX_ATTACK_CUSTOM_NAME}`
+                            : `Attacks mapped to ${activeCategory?.label.replace(/[()]/g, '') || ''} (${categoryAttacks.length} available).`}
+                        </div>
                       </Form.Group>
 
-                      <Form.Group className="mb-3">
-                        <Form.Label className="text-white">Describe the Attack in One Sentence</Form.Label>
+                      <Form.Group>
+                        <Form.Label>Describe the attack in one sentence</Form.Label>
                         <Form.Control
                           type="text"
                           value={editedThreat.one_sentence}
-                          onChange={(e) => setEditedThreat(prev => ({ ...prev, one_sentence: e.target.value }))}
+                          onChange={(e) => setEditedThreat((prev) => ({ ...prev, one_sentence: e.target.value }))}
                           placeholder="An attacker can ..."
-                          data-bs-theme="dark"
                         />
-                        <Form.Text className="text-white-50">
-                          A single sentence naming the attack, shown at the top of the threat
-                        </Form.Text>
                       </Form.Group>
 
-                      <Form.Group className="mb-3">
-                        <Form.Label className="text-white">Summary</Form.Label>
+                      <Form.Group>
+                        <Form.Label>Summary</Form.Label>
                         <Form.Control
                           as="textarea"
                           rows={4}
                           value={editedThreat.summary}
-                          onChange={(e) => setEditedThreat(prev => ({ ...prev, summary: e.target.value }))}
+                          onChange={(e) => setEditedThreat((prev) => ({ ...prev, summary: e.target.value }))}
                           placeholder="What the attack is, why it works, and what it gets the attacker..."
-                          data-bs-theme="dark"
                         />
-                        <Form.Text className="text-white-50">
-                          The fuller explanation, shown above the attack steps
-                        </Form.Text>
                       </Form.Group>
 
-                      <div className="row">
-                        <div className="col-md-6">
-                          <Form.Group className="mb-3">
-                            <Form.Label className="text-white">Severity</Form.Label>
-                            <Form.Select
-                              value={editedThreat.severity}
-                              onChange={(e) => setEditedThreat(prev => ({ ...prev, severity: e.target.value }))}
-                              data-bs-theme="dark"
-                            >
-                              {SEVERITY_OPTIONS.map(opt => (
-                                <option key={opt.value} value={opt.value}>{opt.label}</option>
-                              ))}
-                            </Form.Select>
-                            <Form.Text className="text-white-50">
-                              Left as Not triaged, no severity badge is shown
-                            </Form.Text>
-                          </Form.Group>
-                        </div>
-                        <div className="col-md-6">
-                          <Form.Group className="mb-3">
-                            <Form.Label className="text-white">Authenticated</Form.Label>
-                            <Form.Select
-                              value={editedThreat.authenticated}
-                              onChange={(e) => setEditedThreat(prev => ({ ...prev, authenticated: e.target.value }))}
-                              data-bs-theme="dark"
-                            >
-                              {AUTHENTICATED_OPTIONS.map(opt => (
-                                <option key={opt.value} value={opt.value}>{opt.label}</option>
-                              ))}
-                            </Form.Select>
-                            <Form.Text className="text-white-50">
-                              Whether the attacker needs a session to run this attack
-                            </Form.Text>
-                          </Form.Group>
-                        </div>
+                      <div className="af-a5-field-grid">
+                        <Form.Group>
+                          <Form.Label>Severity</Form.Label>
+                          <Form.Select
+                            value={editedThreat.severity}
+                            onChange={(e) => setEditedThreat((prev) => ({ ...prev, severity: e.target.value }))}
+                          >
+                            {SEVERITY_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>{opt.label}</option>
+                            ))}
+                          </Form.Select>
+                        </Form.Group>
+
+                        <Form.Group>
+                          <Form.Label>Authenticated</Form.Label>
+                          <Form.Select
+                            value={editedThreat.authenticated}
+                            onChange={(e) => setEditedThreat((prev) => ({ ...prev, authenticated: e.target.value }))}
+                          >
+                            {AUTHENTICATED_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>{opt.label}</option>
+                            ))}
+                          </Form.Select>
+                        </Form.Group>
                       </div>
 
-                      <Form.Group className="mb-3">
-                        <Form.Label className="text-white">URL <span className="text-danger">*</span></Form.Label>
+                      <Form.Group>
+                        <Form.Label>URL *</Form.Label>
                         <Form.Control
                           type="text"
                           value={editedThreat.url}
-                          onChange={(e) => setEditedThreat(prev => ({ ...prev, url: e.target.value }))}
+                          onChange={(e) => setEditedThreat((prev) => ({ ...prev, url: e.target.value }))}
                           placeholder="https://example.com/endpoint"
-                          data-bs-theme="dark"
                         />
-                        <Form.Text className="text-white-50">
-                          The URL where this threat could be exploited
-                        </Form.Text>
                       </Form.Group>
 
-                      {/* MEASURED CORRECTION. Both of these were <Form.Select> limited to the values
-                          recon had already documented, while the MCP writes them as free text. A
-                          threat written through the MCP therefore held a value that matched no
-                          <option>, and a controlled select with no matching option renders BLANK.
-                          The value was in the record and in the accordion title the whole time, and
-                          the form was the one place it could not be seen: "Password wrapped under a
-                          published key on SHARED_SECRET in /env.js" displayed as two empty boxes.
+                      <div className="af-a5-field-grid">
+                        <Form.Group>
+                          <Form.Label>Mechanism</Form.Label>
+                          <Form.Control
+                            type="text"
+                            list="threat-mechanism-options"
+                            value={editedThreat.mechanism}
+                            onChange={(e) => setThreatNamePart('mechanism', e.target.value)}
+                            placeholder="Pick or type a mechanism"
+                          />
+                          <datalist id="threat-mechanism-options">
+                            {mechanismsList.map((mech, idx) => (
+                              <option key={idx} value={mech} />
+                            ))}
+                          </datalist>
+                          <div className="af-a5-hint mt-1">
+                            Threat name: {threatNameLength}/{MAX_THREAT_NAME}
+                          </div>
+                        </Form.Group>
 
-                          A text input always shows what it holds, so the recon values move to a
-                          datalist where they stay one click away without being the only thing
-                          accepted. The counter is shared because the budget is. */}
-                      <Form.Group className="mb-3">
-                        <Form.Label className="text-white">Mechanism</Form.Label>
-                        <Form.Control
-                          type="text"
-                          list="threat-mechanism-options"
-                          value={editedThreat.mechanism}
-                          onChange={(e) => setThreatNamePart('mechanism', e.target.value)}
-                          placeholder="Pick one you have documented, or type a new one"
-                          data-bs-theme="dark"
-                        />
-                        <datalist id="threat-mechanism-options">
-                          {mechanismsList.map((mech, idx) => (
-                            <option key={idx} value={mech} />
-                          ))}
-                        </datalist>
-                        <Form.Text className="text-white-50">
-                          The application mechanism being targeted. Threat name: {threatNameLength}/{MAX_THREAT_NAME}
-                        </Form.Text>
-                      </Form.Group>
+                        <Form.Group>
+                          <Form.Label>Target object</Form.Label>
+                          <Form.Control
+                            type="text"
+                            list="threat-target-object-options"
+                            value={editedThreat.target_object}
+                            onChange={(e) => setThreatNamePart('target_object', e.target.value)}
+                            placeholder="Pick or type a target object"
+                          />
+                          <datalist id="threat-target-object-options">
+                            {objectsList.map((obj, idx) => (
+                              <option key={idx} value={obj} />
+                            ))}
+                          </datalist>
+                        </Form.Group>
+                      </div>
 
-                      <Form.Group className="mb-3">
-                        <Form.Label className="text-white">Target Object</Form.Label>
-                        <Form.Control
-                          type="text"
-                          list="threat-target-object-options"
-                          value={editedThreat.target_object}
-                          onChange={(e) => setThreatNamePart('target_object', e.target.value)}
-                          placeholder="Pick one you have documented, or type a new one"
-                          data-bs-theme="dark"
-                        />
-                        <datalist id="threat-target-object-options">
-                          {objectsList.map((obj, idx) => (
-                            <option key={idx} value={obj} />
-                          ))}
-                        </datalist>
-                        <Form.Text className="text-white-50">
-                          The object that would be the target of the attack. Threat name: {threatNameLength}/{MAX_THREAT_NAME}
-                        </Form.Text>
-                      </Form.Group>
-
-                      <Form.Group className="mb-3">
-                        <Form.Label className="text-white">Attack Steps</Form.Label>
+                      <div className="af-a5-card">
+                        <div className="af-a5-split-head">
+                          <strong className="af-a5-card-title">Attack steps</strong>
+                          <Button tier="secondary" size="sm" onClick={handleAddStep}>
+                            Add step
+                          </Button>
+                        </div>
                         {editedThreat.steps.map((step, index) => (
-                          <div key={index} className="d-flex gap-2 mb-2">
+                          <div key={index} className="af-a5-inline">
                             <Form.Control
                               type="text"
                               value={step}
                               onChange={(e) => handleStepChange(index, e.target.value)}
                               placeholder={`Step ${index + 1}...`}
-                              data-bs-theme="dark"
                             />
                             <Button
-                              variant="outline-danger"
+                              tier="secondary"
                               size="sm"
                               onClick={() => handleRemoveStep(index)}
                               disabled={editedThreat.steps.length === 1}
-                              style={{ minWidth: '40px' }}
+                              aria-label={`Remove step ${index + 1}`}
                             >
-                              -
+                              Remove
                             </Button>
                           </div>
                         ))}
-                        <Button
-                          variant="outline-success"
-                          size="sm"
-                          onClick={handleAddStep}
-                          className="mt-2"
-                        >
-                          + Add Step
-                        </Button>
-                        <Form.Text className="text-white-50 d-block mt-2">
-                          Step-by-step instructions for executing the attack
-                        </Form.Text>
-                      </Form.Group>
+                      </div>
 
-                      <Form.Group className="mb-3">
-                        <Form.Label className="text-white">Affected Security Controls</Form.Label>
+                      <div className="af-a5-card">
+                        <div className="af-a5-split-head">
+                          <strong className="af-a5-card-title">Affected security controls</strong>
+                          <Button tier="secondary" size="sm" onClick={handleAddSecurityControl}>
+                            Add security control
+                          </Button>
+                        </div>
                         {editedThreat.security_controls.map((sc, index) => (
-                          <div key={index} className="mb-3 p-3 border border-secondary rounded">
-                            <div className="d-flex gap-2 mb-2 align-items-center">
+                          <div key={index} className="af-a5-stack">
+                            <div className="af-a5-inline">
                               <Form.Select
                                 value={sc.control}
                                 onChange={(e) => handleSecurityControlChange(index, 'control', e.target.value)}
-                                data-bs-theme="dark"
                                 size="sm"
                               >
                                 <option value="">Select a security control...</option>
                                 {securityControlsList.map((ctrl, idx) => (
-                                  <option key={idx} value={ctrl}>
-                                    {ctrl}
-                                  </option>
+                                  <option key={idx} value={ctrl}>{ctrl}</option>
                                 ))}
                               </Form.Select>
                               <Button
-                                variant="outline-danger"
+                                tier="secondary"
                                 size="sm"
                                 onClick={() => handleRemoveSecurityControl(index)}
                                 disabled={editedThreat.security_controls.length === 1}
-                                style={{ minWidth: '40px' }}
                               >
-                                -
+                                Remove
                               </Button>
                             </div>
                             <Form.Control
@@ -817,434 +816,202 @@ export const ThreatModelModal = ({
                               rows={2}
                               value={sc.explanation}
                               onChange={(e) => handleSecurityControlChange(index, 'explanation', e.target.value)}
-                              placeholder="How does this control affect the attack? Does it prevent, mitigate, or detect it?"
-                              data-bs-theme="dark"
+                              placeholder="How does this control affect the attack?"
                               size="sm"
                             />
                           </div>
                         ))}
-                        <Button
-                          variant="outline-success"
-                          size="sm"
-                          onClick={handleAddSecurityControl}
-                          className="mt-2"
-                        >
-                          + Add Security Control
-                        </Button>
-                        <Form.Text className="text-white-50 d-block mt-2">
-                          Document security controls that affect this threat and how they impact the attack
-                        </Form.Text>
-                      </Form.Group>
+                      </div>
 
-                      <Form.Group className="mb-3">
-                        <Form.Label className="text-white">Impact on Customer Data</Form.Label>
+                      <Form.Group>
+                        <Form.Label>Impact on customer data</Form.Label>
                         <Form.Control
                           as="textarea"
                           rows={3}
                           value={editedThreat.impact_customer_data}
-                          onChange={(e) => setEditedThreat(prev => ({ ...prev, impact_customer_data: e.target.value }))}
-                          placeholder="Describe how customer data could be affected..."
-                          data-bs-theme="dark"
+                          onChange={(e) =>
+                            setEditedThreat((prev) => ({ ...prev, impact_customer_data: e.target.value }))
+                          }
                         />
                       </Form.Group>
 
-                      <Form.Group className="mb-3">
-                        <Form.Label className="text-white">Impact on Attacker Scope</Form.Label>
+                      <Form.Group>
+                        <Form.Label>Impact on attacker scope</Form.Label>
                         <Form.Control
                           as="textarea"
                           rows={3}
                           value={editedThreat.impact_attacker_scope}
-                          onChange={(e) => setEditedThreat(prev => ({ ...prev, impact_attacker_scope: e.target.value }))}
-                          placeholder="Describe what access or capabilities the attacker would gain..."
-                          data-bs-theme="dark"
+                          onChange={(e) =>
+                            setEditedThreat((prev) => ({ ...prev, impact_attacker_scope: e.target.value }))
+                          }
                         />
                       </Form.Group>
 
-                      <Form.Group className="mb-4">
-                        <Form.Label className="text-white">Impact on Company Reputation</Form.Label>
+                      <Form.Group>
+                        <Form.Label>Impact on company reputation</Form.Label>
                         <Form.Control
                           as="textarea"
                           rows={3}
                           value={editedThreat.impact_company_reputation}
-                          onChange={(e) => setEditedThreat(prev => ({ ...prev, impact_company_reputation: e.target.value }))}
-                          placeholder="Describe how this could affect the company's reputation..."
-                          data-bs-theme="dark"
+                          onChange={(e) =>
+                            setEditedThreat((prev) => ({ ...prev, impact_company_reputation: e.target.value }))
+                          }
                         />
                       </Form.Group>
 
-                      <div className="d-flex gap-2">
+                      <div className="af-a5-inline">
                         <Button
-                          variant="success"
-                          onClick={handleSaveThreat}
+                          tier="primary"
+                          size="md"
+                          busy={saving}
                           disabled={saving || !editedThreat.url.trim()}
+                          onClick={handleSaveThreat}
                         >
-                          {saving ? (
-                            <>
-                              <Spinner animation="border" size="sm" className="me-2" />
-                              Saving...
-                            </>
-                          ) : (
-                            'Save Threat'
-                          )}
+                          Save threat
                         </Button>
-                        <Button
-                          variant="secondary"
-                          onClick={handleCancelEdit}
-                          disabled={saving}
-                        >
+                        <Button tier="link" size="md" disabled={saving} onClick={handleCancelEdit}>
                           Cancel
                         </Button>
                       </div>
                     </div>
                   ) : (
-                    <div>
-                      <div className="mb-4 d-flex justify-content-between align-items-center">
-                        <h5 className="text-danger mb-0">Threat Details</h5>
-                        <div className="d-flex gap-2">
-                          <Button
-                            variant="outline-warning"
-                            size="sm"
-                            onClick={handleStartEdit}
-                          >
-                            Edit
-                          </Button>
-                          <Button
-                            variant="outline-danger"
-                            size="sm"
-                            onClick={() => handleDeleteClick(selectedThreat)}
-                          >
-                            Delete
-                          </Button>
-                        </div>
-                      </div>
-
-                      {(editedThreat.attack_id || editedThreat.attack_custom_name) && (
-                        <Card className="bg-dark border-secondary mb-3">
-                          <Card.Body>
-                            <h6 className="text-danger">Attack</h6>
-                            <p className="text-white mb-0">
-                              {ATTACK_NAME_BY_ID[editedThreat.attack_id] || editedThreat.attack_custom_name}
-                              {!ATTACK_NAME_BY_ID[editedThreat.attack_id] && editedThreat.attack_custom_name && (
-                                <span className="text-white-50 ms-2" style={{ fontSize: '0.8rem' }}>(custom)</span>
-                              )}
-                            </p>
-                          </Card.Body>
-                        </Card>
-                      )}
+                    <div className="af-a5-stack">
+                      <PanelHead
+                        title={
+                          ATTACK_NAME_BY_ID[editedThreat.attack_id] ||
+                          editedThreat.attack_custom_name ||
+                          editedThreat.mechanism ||
+                          'Threat details'
+                        }
+                        lead={editedThreat.one_sentence || editedThreat.url || ''}
+                        actions={
+                          <div className="af-a5-inline">
+                            <Button tier="secondary" size="sm" onClick={handleStartEdit}>
+                              Edit
+                            </Button>
+                            <Button
+                              tier="secondary"
+                              size="sm"
+                              onClick={() => handleDeleteClick(selectedThreat)}
+                            >
+                              Delete
+                            </Button>
+                          </div>
+                        }
+                      />
 
                       {(editedThreat.severity || editedThreat.authenticated !== '') && (
-                        <div className="d-flex flex-wrap align-items-center mb-3" style={{ gap: '0.35rem' }}>
+                        <div className="af-a5-inline">
                           {editedThreat.severity && (
-                            <Badge bg="" style={{
-                              backgroundColor: MODAL_SEVERITY_COLORS[editedThreat.severity]?.bg,
-                              color: MODAL_SEVERITY_COLORS[editedThreat.severity]?.fg,
-                              textTransform: 'uppercase', letterSpacing: '0.06em'
-                            }}>
-                              {SEVERITY_OPTIONS.find(o => o.value === editedThreat.severity)?.label}
-                            </Badge>
+                            <SeverityBadge severity={editedThreat.severity} />
                           )}
                           {editedThreat.authenticated !== '' && (
-                            <Badge bg="" style={{
-                              backgroundColor: editedThreat.authenticated === 'true' ? '#7f1d1d' : '#14532d',
-                              color: editedThreat.authenticated === 'true' ? '#fecaca' : '#bbf7d0',
-                              textTransform: 'uppercase', letterSpacing: '0.06em'
-                            }}>
-                              {editedThreat.authenticated === 'true' ? 'Auth Required' : 'Unauthenticated'}
-                            </Badge>
+                            <span className={`af-a5-tag${editedThreat.authenticated === 'true' ? '' : ' is-success'}`}>
+                              {editedThreat.authenticated === 'true' ? 'Auth required' : 'Unauthenticated'}
+                            </span>
                           )}
                         </div>
-                      )}
-
-                      {editedThreat.one_sentence && (
-                        <Card className="bg-dark border-secondary mb-3">
-                          <Card.Body>
-                            <h6 className="text-danger">Describe the Attack in One Sentence</h6>
-                            <p className="text-white mb-0">{editedThreat.one_sentence}</p>
-                          </Card.Body>
-                        </Card>
                       )}
 
                       {editedThreat.summary && (
-                        <Card className="bg-dark border-secondary mb-3">
-                          <Card.Body>
-                            <h6 className="text-danger">Summary</h6>
-                            <p className="text-white mb-0" style={{ whiteSpace: 'pre-wrap' }}>
-                              {editedThreat.summary}
-                            </p>
-                          </Card.Body>
-                        </Card>
+                        <div className="af-a5-card">
+                          <strong className="af-a5-card-title">Summary</strong>
+                          <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{editedThreat.summary}</p>
+                        </div>
                       )}
 
-                      <Card className="bg-dark border-secondary mb-3">
-                        <Card.Body>
-                          <h6 className="text-danger">URL</h6>
-                          <a 
-                            href={editedThreat.url} 
-                            target="_blank" 
-                            rel="noopener noreferrer"
-                            className="text-info text-break"
-                          >
+                      <div className="af-a5-card">
+                        <strong className="af-a5-card-title">Target</strong>
+                        <div>
+                          <div className="af-a5-hint">URL</div>
+                          <a href={editedThreat.url} target="_blank" rel="noopener noreferrer">
                             {editedThreat.url}
                           </a>
-                        </Card.Body>
-                      </Card>
+                        </div>
+                        {editedThreat.mechanism && (
+                          <div>
+                            <div className="af-a5-hint">Mechanism</div>
+                            <div>{editedThreat.mechanism}</div>
+                          </div>
+                        )}
+                        {editedThreat.target_object && (
+                          <div>
+                            <div className="af-a5-hint">Target object</div>
+                            <div>{editedThreat.target_object}</div>
+                          </div>
+                        )}
+                      </div>
 
-                      {editedThreat.mechanism && (
-                        <Card className="bg-dark border-secondary mb-3">
-                          <Card.Body>
-                            <h6 className="text-danger">Mechanism</h6>
-                            <p className="text-white mb-0">{editedThreat.mechanism}</p>
-                          </Card.Body>
-                        </Card>
+                      {editedThreat.steps && editedThreat.steps.some(Boolean) && (
+                        <div className="af-a5-card">
+                          <strong className="af-a5-card-title">Attack steps</strong>
+                          <ol className="mb-0">
+                            {editedThreat.steps.map((step, index) => (step ? <li key={index}>{step}</li> : null))}
+                          </ol>
+                        </div>
                       )}
 
-                      {editedThreat.target_object && (
-                        <Card className="bg-dark border-secondary mb-3">
-                          <Card.Body>
-                            <h6 className="text-danger">Target Object</h6>
-                            <p className="text-white mb-0">{editedThreat.target_object}</p>
-                          </Card.Body>
-                        </Card>
-                      )}
-
-                      {editedThreat.steps && editedThreat.steps.length > 0 && editedThreat.steps[0] && (
-                        <Card className="bg-dark border-secondary mb-3">
-                          <Card.Body>
-                            <h6 className="text-danger">Attack Steps</h6>
-                            <ol className="text-white mb-0">
-                              {editedThreat.steps.map((step, index) => (
-                                step && <li key={index}>{step}</li>
-                              ))}
-                            </ol>
-                          </Card.Body>
-                        </Card>
-                      )}
-
-                      {editedThreat.security_controls && editedThreat.security_controls.length > 0 && 
-                       editedThreat.security_controls.some(sc => sc.control || sc.explanation) && (
-                        <Card className="bg-dark border-secondary mb-3">
-                          <Card.Body>
-                            <h6 className="text-danger">Affected Security Controls</h6>
-                            {editedThreat.security_controls.map((sc, index) => (
-                              (sc.control || sc.explanation) && (
-                                <div key={index} className="mb-3 pb-3 border-bottom border-secondary last:border-0">
-                                  {sc.control && (
-                                    <div className="fw-bold text-warning mb-1">{sc.control}</div>
-                                  )}
-                                  {sc.explanation && (
-                                    <div className="text-white small">{sc.explanation}</div>
-                                  )}
+                      {editedThreat.security_controls &&
+                        editedThreat.security_controls.some((sc) => sc.control || sc.explanation) && (
+                          <div className="af-a5-card">
+                            <strong className="af-a5-card-title">Affected security controls</strong>
+                            {editedThreat.security_controls.map((sc, index) =>
+                              sc.control || sc.explanation ? (
+                                <div key={index} className="af-a5-stack" style={{ gap: '2px' }}>
+                                  {sc.control && <strong>{sc.control}</strong>}
+                                  {sc.explanation && <span className="af-a5-hint">{sc.explanation}</span>}
                                 </div>
-                              )
-                            ))}
-                          </Card.Body>
-                        </Card>
-                      )}
+                              ) : null
+                            )}
+                          </div>
+                        )}
 
-                      <h6 className="text-danger mt-4 mb-3">Impact Assessment</h6>
-
-                      {editedThreat.impact_customer_data && (
-                        <Card className="bg-dark border-secondary mb-3">
-                          <Card.Body>
-                            <h6 className="text-warning">Customer Data</h6>
-                            <p className="text-white mb-0" style={{ whiteSpace: 'pre-wrap' }}>
-                              {editedThreat.impact_customer_data}
-                            </p>
-                          </Card.Body>
-                        </Card>
-                      )}
-
-                      {editedThreat.impact_attacker_scope && (
-                        <Card className="bg-dark border-secondary mb-3">
-                          <Card.Body>
-                            <h6 className="text-warning">Attacker Scope</h6>
-                            <p className="text-white mb-0" style={{ whiteSpace: 'pre-wrap' }}>
-                              {editedThreat.impact_attacker_scope}
-                            </p>
-                          </Card.Body>
-                        </Card>
-                      )}
-
-                      {editedThreat.impact_company_reputation && (
-                        <Card className="bg-dark border-secondary mb-3">
-                          <Card.Body>
-                            <h6 className="text-warning">Company Reputation</h6>
-                            <p className="text-white mb-0" style={{ whiteSpace: 'pre-wrap' }}>
-                              {editedThreat.impact_company_reputation}
-                            </p>
-                          </Card.Body>
-                        </Card>
+                      {(editedThreat.impact_customer_data ||
+                        editedThreat.impact_attacker_scope ||
+                        editedThreat.impact_company_reputation) && (
+                        <div className="af-a5-card">
+                          <strong className="af-a5-card-title">Impact assessment</strong>
+                          {editedThreat.impact_customer_data && (
+                            <div>
+                              <div className="af-a5-hint">Customer data</div>
+                              <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{editedThreat.impact_customer_data}</p>
+                            </div>
+                          )}
+                          {editedThreat.impact_attacker_scope && (
+                            <div>
+                              <div className="af-a5-hint">Attacker scope</div>
+                              <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{editedThreat.impact_attacker_scope}</p>
+                            </div>
+                          )}
+                          {editedThreat.impact_company_reputation && (
+                            <div>
+                              <div className="af-a5-hint">Company reputation</div>
+                              <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{editedThreat.impact_company_reputation}</p>
+                            </div>
+                          )}
+                        </div>
                       )}
                     </div>
                   )}
-                </>
+                </div>
               ) : (
-                <div className="py-4 px-4">
-                  <Card className="bg-dark border-danger">
-                  <Card.Body>
-                    <h4 className="text-danger mb-4">STRIDE Threat Modeling</h4>
-                    
-                    <div className="text-white mb-4">
-                      <h5 className="text-danger mb-3">What is STRIDE?</h5>
-                        <p>
-                          STRIDE is a threat modeling methodology developed by Microsoft that helps identify and 
-                          categorize security threats to applications. Each letter represents a different category 
-                          of security threat.
-                        </p>
-                      </div>
-
-                      <div className="text-white mb-4">
-                        <h5 className="text-danger mb-3">STRIDE Categories</h5>
-                        
-                        <div className="mb-3">
-                          <h6 className="text-info">(S)poofing</h6>
-                          <p className="mb-2">
-                            Threats involving impersonation of users, systems, or data. Examples include:
-                          </p>
-                          <ul className="small">
-                            <li>Impersonating another user by stealing session tokens</li>
-                            <li>Spoofing IP addresses or email headers</li>
-                            <li>Bypassing authentication mechanisms</li>
-                          </ul>
-                        </div>
-
-                        <div className="mb-3">
-                          <h6 className="text-info">(T)ampering</h6>
-                          <p className="mb-2">
-                            Threats involving malicious modification of data or code. Examples include:
-                          </p>
-                          <ul className="small">
-                            <li>Modifying data in transit or at rest</li>
-                            <li>Manipulating prices or user privileges</li>
-                            <li>Altering configuration files or database records</li>
-                          </ul>
-                        </div>
-
-                        <div className="mb-3">
-                          <h6 className="text-info">(R)epudiation</h6>
-                          <p className="mb-2">
-                            Threats where users deny performing actions without proper logging. Examples include:
-                          </p>
-                          <ul className="small">
-                            <li>Performing actions without adequate audit trails</li>
-                            <li>Deleting or modifying log files</li>
-                            <li>Denying financial transactions or data modifications</li>
-                          </ul>
-                        </div>
-
-                        <div className="mb-3">
-                          <h6 className="text-info">(I)nformation Disclosure</h6>
-                          <p className="mb-2">
-                            Threats involving exposure of sensitive information. Examples include:
-                          </p>
-                          <ul className="small">
-                            <li>Unauthorized access to sensitive data</li>
-                            <li>Information leakage through error messages</li>
-                            <li>Exposing PII, credentials, or business secrets</li>
-                          </ul>
-                        </div>
-
-                        <div className="mb-3">
-                          <h6 className="text-info">(D)enial of Service</h6>
-                          <p className="mb-2">
-                            Threats that prevent legitimate users from accessing the system. Examples include:
-                          </p>
-                          <ul className="small">
-                            <li>Resource exhaustion attacks</li>
-                            <li>Application crashes or hangs</li>
-                            <li>Account lockouts or service disruptions</li>
-                          </ul>
-                        </div>
-
-                        <div className="mb-3">
-                          <h6 className="text-info">(E)levation of Privilege</h6>
-                          <p className="mb-2">
-                            Threats where attackers gain unauthorized elevated permissions. Examples include:
-                          </p>
-                          <ul className="small">
-                            <li>Bypassing authorization checks</li>
-                            <li>Privilege escalation from user to admin</li>
-                            <li>Accessing restricted functionality or data</li>
-                          </ul>
-                        </div>
-                      </div>
-
-                      <div className="text-white mb-4">
-                        <h5 className="text-danger mb-3">How to use this tool</h5>
-                        <ol className="mb-2">
-                          <li className="mb-2">
-                            <strong>Select a STRIDE category</strong> - Choose the tab that best matches the type of threat
-                          </li>
-                          <li className="mb-2">
-                            <strong>Document threats</strong> - Add specific threats you identify for each category
-                          </li>
-                          <li className="mb-2">
-                            <strong>Link to your recon</strong> - Connect threats to mechanisms and objects you've already documented
-                          </li>
-                          <li className="mb-2">
-                            <strong>Detail the attack</strong> - Provide step-by-step instructions for exploiting the threat
-                          </li>
-                          <li className="mb-2">
-                            <strong>Assess impact</strong> - Document the potential business impact across multiple dimensions
-                          </li>
-                        </ol>
-                      </div>
-
-                      <Alert variant="info" className="mb-0">
-                        <strong>Get started:</strong> Select a STRIDE category tab above, then click "Add New" to 
-                        document your first threat. Start with the mechanisms and objects you've already identified 
-                        during reconnaissance.
-                      </Alert>
-                    </Card.Body>
-                  </Card>
+                <div className="af-a10-prose">
+                  {error && <Callout tone="danger" compact>{error}</Callout>}
+                  <h3>STRIDE threat modeling</h3>
+                  <p>
+                    Categorize threats across Spoofing, Tampering, Repudiation, Information disclosure,
+                    Denial of service, and Elevation of privilege, linked to documented mechanisms and objects.
+                  </p>
+                  <Callout tone="info" compact>
+                    Select a threat on the left or click New threat to document a scenario in {activeCategory?.label || 'this category'}.
+                  </Callout>
                 </div>
               )}
             </div>
-          </div>
-        </Tab.Container>
-      </Modal.Body>
-      <Modal.Footer className="bg-dark border-danger">
-        <Button variant="outline-danger" onClick={handleClose}>
-          Close
-        </Button>
-      </Modal.Footer>
-    </Modal>
-
-    <Modal 
-      show={showDeleteConfirm} 
-      onHide={handleCancelDelete}
-      centered
-      data-bs-theme="dark"
-    >
-      <Modal.Header closeButton className="bg-dark border-danger">
-        <Modal.Title className="text-danger">Confirm Delete</Modal.Title>
-      </Modal.Header>
-      {/* NAMING WHAT ELSE GOES. threat_notes and flow_threat_links both reference threat_model(id)
-          ON DELETE CASCADE, so this button silently takes the operator's own notes on this threat
-          and every flow mapped to it as well. "Cannot be undone" was true before those existed and
-          understates it now: there is no restore, and the notes are prose nothing else holds a copy
-          of. */}
-      <Modal.Body className="bg-dark text-white">
-        Are you sure you want to delete this threat? Its notes and its mapped flows go with it.
-        This action cannot be undone.
-      </Modal.Body>
-      <Modal.Footer className="bg-dark border-danger">
-        <Button variant="outline-secondary" onClick={handleCancelDelete}>
-          Cancel
-        </Button>
-        <Button variant="danger" onClick={handleConfirmDelete} disabled={saving}>
-          {saving ? (
-            <>
-              <Spinner animation="border" size="sm" className="me-2" />
-              Deleting...
-            </>
-          ) : (
-            'Delete'
-          )}
-        </Button>
-      </Modal.Footer>
-    </Modal>
-    </>
+          }
+        />
+      </div>
+    </AppModal>
   );
 };
 

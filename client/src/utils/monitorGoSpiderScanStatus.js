@@ -1,4 +1,5 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
+import { isLiveStatus } from './formatters';
 const monitorGoSpiderScanStatus = async (
   activeTarget,
   setGoSpiderScans,
@@ -14,7 +15,7 @@ const monitorGoSpiderScanStatus = async (
   }
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/gospider`
     );
 
@@ -37,7 +38,7 @@ const monitorGoSpiderScanStatus = async (
       setMostRecentGoSpiderScan(mostRecentScan);
       setMostRecentGoSpiderScanStatus(mostRecentScan.status);
 
-      if (mostRecentScan.status === 'pending') {
+      if (isLiveStatus(mostRecentScan.status, { pendingMeans: 'running' })) {
         setIsGoSpiderScanning(true);
         pollTimeout(() => {
           monitorGoSpiderScanStatus(

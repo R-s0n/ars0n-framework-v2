@@ -171,9 +171,10 @@ beforeEach(() => {
 });
 
 const openTab = async (name) => {
+  const mapped = name === 'Investigate settings' ? 'Options' : (name === 'Endpoints' ? 'Targets' : name);
   render(<AttackVectorConfigureModal show handleClose={() => {}} activeTarget={TARGET} />);
-  await waitFor(() => expect(screen.getByText(name)).toBeInTheDocument());
-  fireEvent.click(screen.getByText(name));
+  await waitFor(() => expect(screen.getByRole('tab', { name: new RegExp(`^${mapped}`) })).toBeInTheDocument());
+  fireEvent.click(screen.getByRole('tab', { name: new RegExp(`^${mapped}`) }));
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -254,7 +255,8 @@ test('the tab reports a 404 when the selection route is not the one the server s
 test('a write goes to the same per-target route the list was read from', async () => {
   render(<AttackVectorConfigureModal show handleClose={() => {}} activeTarget={TARGET} />);
   await waitFor(() => expect(screen.getByText('alpha.example.test')).toBeInTheDocument());
-  fireEvent.click(screen.getAllByRole('checkbox')[0]);
+  fireEvent.click(within(screen.getByTestId('endpoint-rows')).getAllByRole('checkbox')[0]);
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
   await waitFor(() => {
     const post = global.fetch.mock.calls.find(([, init]) => init && init.method === 'POST');
@@ -286,6 +288,7 @@ test('a whole domain is selected by named ids, never by all:true', async () => {
   const rows = screen.getByTestId('endpoint-rows');
   // The first "None" inside the list belongs to the first domain group.
   fireEvent.click(within(rows).getAllByText('None')[0]);
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
   await waitFor(() => {
     const post = global.fetch.mock.calls.find(([, init]) => init && init.method === 'POST');
@@ -303,14 +306,16 @@ test('deselecting one endpoint posts just that vector and shows the server readi
   render(<AttackVectorConfigureModal show handleClose={() => {}} activeTarget={TARGET} />);
   await waitFor(() => expect(screen.getByText('alpha.example.test')).toBeInTheDocument());
   fireEvent.click(screen.getByLabelText('POST https://alpha.example.test/c body'));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
   await waitFor(() => {
     const post = global.fetch.mock.calls.find(([, init]) => init && init.method === 'POST');
+    expect(post).toBeTruthy();
     expect(JSON.parse(post[1].body)).toEqual({ vector_ids: ['v3'], enabled: false });
   });
   await waitFor(() => expect(
-    screen.getByText(/3 vectors are selected, and 1 of the 5 total/),
-  ).toBeInTheDocument());
+    screen.getAllByText(/3 vectors are selected, and 1 of the 5 total/).length,
+  ).toBeGreaterThan(0));
 });
 
 test('an endpoint reply without a vectors array is refused, not read as an empty selection', async () => {

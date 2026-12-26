@@ -1,11 +1,17 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Modal, Row, Col, Button, Form, Spinner, Badge, ListGroup, Alert, Table } from 'react-bootstrap';
-import { confirmDialog } from '../components/ui';
-
-// Session tokens are the credentials every other tool in the framework replays. Getting one wrong
-// is expensive in a way that is easy to miss: the scan still runs, it just runs unauthenticated and
-// quietly reports a smaller attack surface. So this modal is built around a live preview of the
-// exact bytes that go on the wire, and every other control on the screen feeds that preview.
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Form } from 'react-bootstrap';
+import {
+  AppModal,
+  Button,
+  Callout,
+  DataTable,
+  EmptyState,
+  InlineConfirm,
+  LoadingState,
+  MasterDetail,
+  PanelHead,
+} from '../components/ui';
+import { formatCount, matchesQuery } from '../utils/formatters';
 
 const TOKEN_TYPES = [
   { value: 'header', label: 'Header' },
@@ -25,9 +31,6 @@ const FLOW_CATEGORY_LABELS = {
   reset: 'Reset',
 };
 
-// Sensible starting points per type. They only fill fields that are still blank when the operator
-// switches type, so flipping between Header and Bearer to compare the preview never eats a value
-// that was already typed in.
 const TYPE_DEFAULTS = {
   header: { header_name: 'Authorization', value_prefix: 'Bearer ' },
   bearer: { header_name: 'Authorization', value_prefix: 'Bearer ' },
@@ -57,8 +60,6 @@ const EMPTY_FORM = {
   expires_at: '',
   is_active: true,
   notes: '',
-  // What the row holds. A new token has none of the three, which is what makes the value box
-  // required for it and optional on an edit.
   has_value: false,
   value_fingerprint: '',
   value_length: 0,
@@ -70,61 +71,54 @@ Cookie: session=abc123; csrftoken=xyz789
 or
 session=abc123; csrftoken=xyz789`;
 
+const REJECTED_STATUSES = new Set([
+  'expired',
+  'not_honoured',
+  'invalid',
+  'unauthorized',
+  'rejected',
+  'failed',
+  'revoked',
+]);
+
 function hostFromUrl(u) {
   if (!u) return '';
   try {
     return new URL(u.includes('://') ? u : `https://${u}`).host;
-  } catch (_) {
+  } catch {
     return String(u).replace(/^https?:\/\//, '').split('/')[0];
   }
 }
 
-// datetime-local speaks local wall-clock time with no zone, and the column stores an instant. Shift
-// by the offset before trimming the Z form, otherwise a token set to expire at 17:00 local shows up
-// in the box as whatever 17:00 UTC happens to be locally and drifts a little further every edit.
 function toLocalInput(iso) {
   if (!iso) return '';
   const d = new Date(iso);
-  if (isNaN(d.getTime())) return '';
+  if (Number.isNaN(d.getTime())) return '';
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
 function fromLocalInput(local) {
   if (!local) return null;
   const d = new Date(local);
-  return isNaN(d.getTime()) ? null : d.toISOString();
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
-// storedCredentialSummary identifies the credential the row holds.
-//
-// A row with a credential and a row with none MUST NOT READ THE SAME: "no value stored" is why a
-// scan on this target is going out unauthenticated, and it has the opposite fix to a row whose
-// credential is fine. The fingerprint and the length are how two long opaque strings are told
-// apart at a glance; the value itself is in the box and in the preview above it.
 export function storedCredentialSummary(row) {
   if (!row || row.has_value !== true) return 'No value stored on this row.';
-  const fingerprint = row.value_fingerprint && row.value_fingerprint !== 'none'
-    ? row.value_fingerprint : 'unknown';
+  const fingerprint =
+    row.value_fingerprint && row.value_fingerprint !== 'none'
+      ? row.value_fingerprint
+      : 'unknown';
   const length = Number(row.value_length);
   const size = Number.isFinite(length) && length > 0 ? `, ${length} bytes` : '';
   return `A credential is stored: fingerprint ${fingerprint}${size}.`;
 }
 
-// credentialForWire is the credential, or a word saying there is not one. An absence is a fact the
-// operator has to act on; it is not the value being withheld.
 function credentialForWire(row) {
   if (row && row.token_value) return row.token_value;
   return row && row.has_value === true ? '<the stored credential>' : '<no value stored>';
 }
 
-// Build the request sketch shown in the preview panel. This is deliberately the whole first few
-// lines of a request rather than just the header: the query-parameter type does not produce a
-// header at all, and showing only a header would make that type look broken.
-//
-// THE CREDENTIAL IS IN IT, IN FULL. The preview is the exact bytes that go on the wire, which is
-// what makes it worth copying into a repeater tab and what makes a captured credential provable.
-// It draws whatever the box holds: the value the list served for a stored token, or the one the
-// operator is part way through typing over it.
 export function buildWire(form, host) {
   const shown = credentialForWire(form);
   const prefix = form.value_prefix || '';
@@ -136,8 +130,6 @@ export function buildWire(form, host) {
 
   switch (form.token_type) {
     case 'bearer':
-      // Bearer is Header with both fields pinned, so nobody ships "authorization: bearer" or drops
-      // the space after the scheme. That is the whole reason it exists as a separate type.
       headerLine = `Authorization: Bearer ${shown}`;
       break;
     case 'api_key':
@@ -161,42 +153,31 @@ export function buildWire(form, host) {
   return { text: lines.join('\n'), headerLine, location };
 }
 
-function validationVariant(status) {
+function validationTagTone(status) {
   const s = String(status || '').toLowerCase();
-  if (!s) return 'secondary';
-  if (s === 'valid' || s === 'ok' || s === 'active') return 'success';
-  // A companion is a routing cookie, not a credential, so it is never graded honoured or not. It
-  // gets its own colour because the grey fallback reads as "nobody has checked this yet", and this
-  // one has been checked: the answer is that the question does not apply.
-  if (s === 'companion') return 'info';
-  // not_honoured is one of the four verdicts the server actually emits, and it is the most
-  // actionable of them: the target answered identically with and without the credential. Leaving it
-  // out made it fall through to the same grey badge as a token nobody has checked yet.
-  if (s === 'expired' || s === 'not_honoured' || s === 'invalid' || s === 'unauthorized'
-      || s === 'rejected' || s === 'failed') return 'danger';
-  if (s === 'error' || s === 'unknown' || s === 'inconclusive') return 'warning';
-  return 'secondary';
+  if (!s) return '';
+  if (s === 'valid' || s === 'ok' || s === 'active') return 'is-success';
+  if (s === 'companion') return 'is-info';
+  if (REJECTED_STATUSES.has(s)) return 'is-danger';
+  if (s === 'error' || s === 'unknown' || s === 'inconclusive') return 'is-warning';
+  return '';
 }
 
-// The verdicts that mean the target refused the token, matching RefreshSessionModal and the server's
-// sessionTokenRejectedStatuses. A companion is deliberately absent: it is a routing cookie, never
-// graded on its own, so it must not read as expired.
-const REJECTED_STATUSES = new Set(['expired', 'not_honoured', 'invalid', 'unauthorized', 'rejected', 'failed', 'revoked']);
-
-// keeperStatusVariant maps a session keeper's lifecycle state to a Bootstrap badge colour.
-function keeperStatusVariant(status) {
+function keeperTagTone(status) {
   switch (status) {
-    case 'live': return 'success';
-    case 'logging_in': return 'primary';
-    case 'needs_recapture': return 'warning';
-    case 'error': return 'danger';
-    case 'stopped': return 'secondary';
-    default: return 'info'; // pending / seeding
+    case 'live':
+      return 'is-success';
+    case 'logging_in':
+      return 'is-info';
+    case 'needs_recapture':
+      return 'is-warning';
+    case 'error':
+      return 'is-danger';
+    default:
+      return '';
   }
 }
 
-// isTokenExpired: the token's own clock has passed, or its last validation verdict was a rejection.
-// This is the check Manage Sessions was missing, so an on-but-dead token read as a green "active".
 function isTokenExpired(t) {
   if (t.expires_at) {
     const exp = new Date(t.expires_at).getTime();
@@ -205,9 +186,18 @@ function isTokenExpired(t) {
   return REJECTED_STATUSES.has(String(t.last_validation_status || '').toLowerCase());
 }
 
-const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl }) => {
+export default function ManageSessionsModal({
+  show,
+  handleClose,
+  onHide,
+  scopeTargetId,
+  scopeTargetUrl,
+}) {
+  const closeFn = onHide || handleClose;
+
   const [tokens, setTokens] = useState([]);
   const [flows, setFlows] = useState([]);
+  const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -222,30 +212,24 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
   const [pasteName, setPasteName] = useState('');
   const [pasteResult, setPasteResult] = useState(null);
 
-  // Durable session keepers: a framework-run headless browser that holds the IdP session and keeps
-  // the bearer fresh on a loop so a short-lived token stops forcing a manual paste.
+  const [keepersOpen, setKeepersOpen] = useState(false);
   const [keepers, setKeepers] = useState([]);
   const [keeperForm, setKeeperForm] = useState({ name: '', target_url: '', cadence_seconds: 600 });
-
-  // Per-keeper auto-login configuration (login URL + form fill sequence + success probe + credentials).
-  // null = panel closed. The password is WRITE-ONLY: it is never loaded from the server (no read ever
-  // returns it), so an empty password box on an already-configured keeper means "keep the stored
-  // password", exactly like the token Value box. The username is not a secret, so it is loaded as a hint.
   const [loginCfg, setLoginCfg] = useState(null);
+
+  const [pendingDeleteToken, setPendingDeleteToken] = useState(null);
+  const [pendingDeleteKeeper, setPendingDeleteKeeper] = useState(null);
 
   const targetHost = useMemo(() => hostFromUrl(scopeTargetUrl), [scopeTargetUrl]);
   const expiredActiveCount = useMemo(
-    // Mirror the per-row "expired" badge, which excludes refresh secrets (a refresh token is not graded
-    // as a credential), so the header count and the visible badges agree.
     () => tokens.filter((t) => t.is_active !== false && t.token_role !== 'refresh' && isTokenExpired(t)).length,
-    [tokens],
+    [tokens]
   );
-  const wire = useMemo(() => buildWire(form, form.scope_domains[0] || targetHost),
-    [form, targetHost]);
+  const wire = useMemo(
+    () => buildWire(form, form.scope_domains[0] || targetHost),
+    [form, targetHost]
+  );
 
-  // A prefix that does not end in a space concatenates straight onto the value, which produces
-  // "BearereyJhbGc..." and a 401 nobody can explain. The preview above already shows it, this just
-  // names it so it is not read past.
   const prefixNeedsSpace = useMemo(() => {
     if (form.token_type !== 'header' && form.token_type !== 'api_key') return false;
     const p = form.value_prefix || '';
@@ -260,7 +244,6 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
       const data = res.ok ? await res.json() : [];
       setTokens(Array.isArray(data) ? data : []);
     } catch (e) {
-      console.error('[ManageSessions] fetchTokens failed:', e);
       setError(`Could not load session tokens: ${e.message}`);
       setTokens([]);
     } finally {
@@ -274,8 +257,7 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
       const res = await fetch(`/api/auth-flows/${scopeTargetId}`);
       const data = res.ok ? await res.json() : [];
       setFlows(Array.isArray(data) ? data : []);
-    } catch (e) {
-      console.error('[ManageSessions] fetchFlows failed:', e);
+    } catch {
       setFlows([]);
     }
   }, [scopeTargetId]);
@@ -286,11 +268,35 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
       const res = await fetch(`/api/session-keepers/target/${scopeTargetId}`);
       const data = res.ok ? await res.json() : {};
       setKeepers(Array.isArray(data.keepers) ? data.keepers : []);
-    } catch (e) {
-      console.error('[ManageSessions] fetchKeepers failed:', e);
+    } catch {
       setKeepers([]);
     }
   }, [scopeTargetId]);
+
+  useEffect(() => {
+    if (show && scopeTargetId) {
+      fetchTokens();
+      fetchFlows();
+      fetchKeepers();
+    }
+    if (!show) {
+      setForm(EMPTY_FORM);
+      setDomainDraft('');
+      setSearchQuery('');
+      setPasteOpen(false);
+      setPasteRaw('');
+      setPasteFlowId('');
+      setPasteName('');
+      setPasteResult(null);
+      setKeepersOpen(false);
+      setPendingDeleteToken(null);
+      setPendingDeleteKeeper(null);
+      setError('');
+      setNotice('');
+      setKeeperForm({ name: '', target_url: '', cadence_seconds: 600 });
+      setLoginCfg(null);
+    }
+  }, [show, scopeTargetId, fetchTokens, fetchFlows, fetchKeepers]);
 
   const createKeeper = useCallback(async () => {
     if (!scopeTargetId) return;
@@ -316,41 +322,55 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
     }
   }, [scopeTargetId, keeperForm, fetchKeepers]);
 
-  const keeperAction = useCallback(async (id, action) => {
-    setBusy(true);
-    try {
-      const method = action === 'delete' ? 'DELETE' : 'POST';
-      const path = action === 'delete' ? `/api/session-keepers/${id}` : `/api/session-keepers/${id}/${action}`;
-      const res = await fetch(path, { method });
-      if (!res.ok) throw new Error(`framework returned ${res.status}`);
-      if (action === 'adopt-cookies') {
-        const data = await res.json().catch(() => ({}));
-        setNotice(`Claimed ${data.claimed ?? 0} untagged cookie(s) for keeper "${data.account}" (now owns ${data.owned ?? 0}). The keeper will seed only these on its next reload.`);
+  const keeperAction = useCallback(
+    async (id, action) => {
+      setBusy(true);
+      try {
+        const method = action === 'delete' ? 'DELETE' : 'POST';
+        const path =
+          action === 'delete'
+            ? `/api/session-keepers/${id}`
+            : `/api/session-keepers/${id}/${action}`;
+        const res = await fetch(path, { method });
+        if (!res.ok) throw new Error(`framework returned ${res.status}`);
+        if (action === 'adopt-cookies') {
+          const data = await res.json().catch(() => ({}));
+          setNotice(
+            `Claimed ${data.claimed ?? 0} untagged cookies for keeper "${data.account}" (now owns ${data.owned ?? 0}).`
+          );
+        }
+        if (action === 'delete') {
+          setPendingDeleteKeeper(null);
+        }
+        await fetchKeepers();
+        await fetchTokens();
+      } catch (e) {
+        setError(`Keeper ${action} failed: ${e.message}`);
+      } finally {
+        setBusy(false);
       }
-      await fetchKeepers();
-      await fetchTokens();
-    } catch (e) {
-      setError(`Keeper ${action} failed: ${e.message}`);
-    } finally {
-      setBusy(false);
-    }
-  }, [fetchKeepers, fetchTokens]);
+    },
+    [fetchKeepers, fetchTokens]
+  );
 
   const openLoginConfig = useCallback((k) => {
     setLoginCfg({
       keeper_id: k.id,
       name: k.name,
       login_url: k.login_url || '',
-      steps: Array.isArray(k.fill_sequence) && k.fill_sequence.length
-        ? k.fill_sequence.map((s) => ({
-            selector: s.selector || '', action: s.action || 'type',
-            value_ref: s.value_ref || 'literal', literal: s.literal || '',
-          }))
-        : [
-            { selector: '', action: 'type', value_ref: 'username', literal: '' },
-            { selector: '', action: 'type', value_ref: 'password', literal: '' },
-            { selector: '', action: 'click', value_ref: 'literal', literal: '' },
-          ],
+      steps:
+        Array.isArray(k.fill_sequence) && k.fill_sequence.length
+          ? k.fill_sequence.map((s) => ({
+              selector: s.selector || '',
+              action: s.action || 'type',
+              value_ref: s.value_ref || 'literal',
+              literal: s.literal || '',
+            }))
+          : [
+              { selector: '', action: 'type', value_ref: 'username', literal: '' },
+              { selector: '', action: 'type', value_ref: 'password', literal: '' },
+              { selector: '', action: 'click', value_ref: 'literal', literal: '' },
+            ],
       probe_kind: (k.success_probe && k.success_probe.kind) || 'bearer',
       probe_value: (k.success_probe && k.success_probe.value) || '',
       username: k.username || '',
@@ -362,15 +382,16 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
     setNotice('');
   }, []);
 
-  const addLoginStep = () => setLoginCfg((p) => p && ({
-    ...p, steps: [...p.steps, { selector: '', action: 'type', value_ref: 'literal', literal: '' }],
-  }));
-  const removeLoginStep = (i) => setLoginCfg((p) => p && ({
-    ...p, steps: p.steps.filter((_, idx) => idx !== i),
-  }));
-  const updateLoginStep = (i, patch) => setLoginCfg((p) => p && ({
-    ...p, steps: p.steps.map((s, idx) => (idx === i ? { ...s, ...patch } : s)),
-  }));
+  const addLoginStep = () =>
+    setLoginCfg(
+      (p) => p && { ...p, steps: [...p.steps, { selector: '', action: 'type', value_ref: 'literal', literal: '' }] }
+    );
+  const removeLoginStep = (i) =>
+    setLoginCfg((p) => p && { ...p, steps: p.steps.filter((_, idx) => idx !== i) });
+  const updateLoginStep = (i, patch) =>
+    setLoginCfg(
+      (p) => p && { ...p, steps: p.steps.map((s, idx) => (idx === i ? { ...s, ...patch } : s)) }
+    );
 
   const saveLoginConfig = useCallback(async () => {
     if (!loginCfg) return;
@@ -378,10 +399,6 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
     setError('');
     setNotice('');
     try {
-      // 1) Credentials FIRST when a password was typed, so that if auto-login is being enabled in the
-      // same save the credential is already stored when the login-config enable check runs. The box is
-      // write-only, so an empty box leaves the stored password untouched; the username rides along only
-      // with a password so an account is never half-saved without the secret that pairs with it.
       if (loginCfg.password !== '') {
         const credRes = await fetch(`/api/session-keepers/${loginCfg.keeper_id}/credentials`, {
           method: 'PUT',
@@ -390,9 +407,6 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
         });
         if (!credRes.ok) throw new Error((await credRes.text()) || `framework returned ${credRes.status}`);
       }
-
-      // 2) The non-secret configuration. A submit step may legitimately have no selector (it presses
-      // Enter), so keep submit steps even when their selector is blank.
       const steps = loginCfg.steps
         .filter((s) => s.selector.trim() !== '' || s.action === 'submit')
         .map((s) => {
@@ -414,7 +428,7 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
       });
       if (!cfgRes.ok) throw new Error((await cfgRes.text()) || `framework returned ${cfgRes.status}`);
 
-      setNotice('Auto-login configuration saved. The keeper re-logs in on its own only when auto-login is enabled, credentials are stored, and the session cannot be kept warm any other way.');
+      setNotice('Auto-login configuration saved.');
       setLoginCfg(null);
       await fetchKeepers();
     } catch (e) {
@@ -424,32 +438,10 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
     }
   }, [loginCfg, fetchKeepers]);
 
-  useEffect(() => {
-    if (show && scopeTargetId) {
-      fetchTokens();
-      fetchFlows();
-      fetchKeepers();
-    }
-    if (!show) {
-      setForm(EMPTY_FORM);
-      setDomainDraft('');
-      setPasteOpen(false);
-      setPasteRaw('');
-      setPasteFlowId('');
-      setPasteName('');
-      setPasteResult(null);
-      setError('');
-      setNotice('');
-      setKeeperForm({ name: '', target_url: '', cadence_seconds: 600 });
-      setLoginCfg(null);
-    }
-  }, [show, scopeTargetId, fetchTokens, fetchFlows, fetchKeepers]);
-
-  // A login URL and at least one step with a selector are the floor for saving. The enable checks
-  // (credentials stored, host in scope) are enforced by the framework and surfaced as a save error.
-  const canSaveLogin = !!loginCfg
-    && loginCfg.login_url.trim() !== ''
-    && loginCfg.steps.some((s) => s.selector.trim() !== '');
+  const canSaveLogin =
+    Boolean(loginCfg) &&
+    loginCfg.login_url.trim() !== '' &&
+    loginCfg.steps.some((s) => s.selector.trim() !== '');
 
   const flowsById = useMemo(() => {
     const m = {};
@@ -457,14 +449,14 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
     return m;
   }, [flows]);
 
-  // The list endpoint joins the flow name, but a token echoed straight back from a create call does
-  // not carry it. Falling back to the locally loaded flows keeps the row from reading "unlinked"
-  // for the second between saving and reloading.
-  const flowNameOf = useCallback((t) => {
-    if (t.auth_flow_name) return t.auth_flow_name;
-    const f = flowsById[t.auth_flow_id];
-    return f ? f.name : '';
-  }, [flowsById]);
+  const flowNameOf = useCallback(
+    (t) => {
+      if (t.auth_flow_name) return t.auth_flow_name;
+      const f = flowsById[t.auth_flow_id];
+      return f ? f.name : '';
+    },
+    [flowsById]
+  );
 
   const savedForForm = useMemo(
     () => (form.id ? tokens.find((t) => t.id === form.id) || null : null),
@@ -477,18 +469,10 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
     const defaults = TYPE_DEFAULTS[nextType] || {};
     setForm((prev) => {
       const patch = { token_type: nextType };
-      // Bearer pins its wiring rather than defaulting it, and the difference is not cosmetic.
-      //
-      // Switching an existing API key token (header_name "X-Api-Key") to Bearer used to leave that
-      // name in place because it was truthy, while the preview, the list row and the help text all
-      // said "Authorization". The header-name field is hidden for this type, so the stale value was
-      // invisible in the UI and the request went out as "X-Api-Key: Bearer <value>".
       if (nextType === 'bearer') {
         return { ...prev, ...patch, ...defaults };
       }
       Object.entries(defaults).forEach(([k, v]) => {
-        // Only fill what is still empty. Someone comparing two types in the preview should not lose
-        // the header name they just typed.
         if (!prev[k]) patch[k] = v;
       });
       return { ...prev, ...patch };
@@ -498,16 +482,19 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
   const addDomain = (raw) => {
     const d = hostFromUrl(String(raw || '').trim().replace(/,$/, ''));
     if (!d) return;
-    setForm((prev) => (prev.scope_domains.includes(d)
-      ? prev
-      : { ...prev, scope_domains: [...prev.scope_domains, d] }));
+    setForm((prev) =>
+      prev.scope_domains.includes(d)
+        ? prev
+        : { ...prev, scope_domains: [...prev.scope_domains, d] }
+    );
     setDomainDraft('');
   };
 
-  const removeDomain = (d) => setForm((prev) => ({
-    ...prev,
-    scope_domains: prev.scope_domains.filter((x) => x !== d),
-  }));
+  const removeDomain = (d) =>
+    setForm((prev) => ({
+      ...prev,
+      scope_domains: prev.scope_domains.filter((x) => x !== d),
+    }));
 
   const editToken = (t) => {
     setForm({
@@ -519,10 +506,6 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
       cookie_name: t.cookie_name || '',
       param_name: t.param_name || '',
       value_prefix: t.value_prefix || '',
-      // THE STORED CREDENTIAL, as the list serves it. The box shows what is there, so the operator
-      // can read it, copy it and correct it, and a Save writes back exactly what it was given.
-      // Emptying the box means "leave the stored credential alone", because the PUT then omits the
-      // key entirely.
       token_value: t.token_value || '',
       has_value: t.has_value === true,
       value_fingerprint: t.value_fingerprint || '',
@@ -538,6 +521,7 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
       notes: t.notes || '',
     });
     setDomainDraft('');
+    setPendingDeleteToken(null);
     setError('');
     setNotice('');
   };
@@ -545,20 +529,13 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
   const newToken = () => {
     setForm(EMPTY_FORM);
     setDomainDraft('');
+    setPendingDeleteToken(null);
     setError('');
     setNotice('');
   };
 
-  // A NEW token needs a credential typed in; an EXISTING one already has one and the box is a
-  // replace-it box. Requiring the value on an edit is what would force an operator to paste a live
-  // credential into the browser to change a cookie path.
-  //
-  // The auth flow is NOT required. It enables replay-based refresh, but a session from an OAuth or
-  // federated login has no replayable flow to link, and forcing one there would block storing the
-  // session at all. A token with no flow is refreshed by pasting a fresh value instead, which the
-  // refresh screen already handles ("no flow linked, cannot refresh").
-  const canSave = form.name.trim() !== ''
-    && (form.token_value.trim() !== '' || form.has_value === true);
+  const canSave =
+    form.name.trim() !== '' && (form.token_value.trim() !== '' || form.has_value === true);
 
   const saveToken = async () => {
     if (!canSave || !scopeTargetId) return;
@@ -566,12 +543,11 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
     setError('');
     setNotice('');
 
-    // Commit whatever is sitting in the domain box. Typing a domain and hitting Save without
-    // pressing Enter first used to drop it silently, and the token then went out on every host.
     const pending = hostFromUrl(domainDraft.trim());
-    const domains = pending && !form.scope_domains.includes(pending)
-      ? [...form.scope_domains, pending]
-      : form.scope_domains;
+    const domains =
+      pending && !form.scope_domains.includes(pending)
+        ? [...form.scope_domains, pending]
+        : form.scope_domains;
 
     const body = {
       name: form.name.trim(),
@@ -591,16 +567,14 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
       is_active: form.is_active,
       notes: form.notes,
     };
-    // THE KEY IS OMITTED, NOT SENT EMPTY. Every field of the server's write payload is a pointer
-    // so that an update can tell "leave this alone" from "set this to empty", and blanking a
-    // credential because the operator edited a cookie path is precisely the case that distinction
-    // exists for. A typed value replaces the stored one; an empty box changes nothing.
     if (form.token_value.trim() !== '') {
       body.token_value = form.token_value;
     }
 
     try {
-      const url = form.id ? `/api/session-tokens/${form.id}` : `/api/session-tokens/target/${scopeTargetId}`;
+      const url = form.id
+        ? `/api/session-tokens/${form.id}`
+        : `/api/session-tokens/target/${scopeTargetId}`;
       const res = await fetch(url, {
         method: form.id ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -611,9 +585,6 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
       await fetchTokens();
       setDomainDraft('');
       if (!form.id && created && created.id) {
-        // has_value is set because a create always carries a value (canSave requires it), and the POST
-        // response is only {id}. Without this the row summary reads "No value stored" right after a
-        // successful save while the value sits in the box.
         setForm((prev) => ({ ...prev, id: created.id, scope_domains: domains, has_value: true }));
         setNotice('Token saved. It is now available to every tool that sends authenticated requests.');
       } else {
@@ -627,14 +598,15 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
     }
   };
 
-  const deleteToken = async (id) => {
-    if (!(await confirmDialog({ title: 'Delete Session Token', message: 'Delete this session token? Tools using it will fall back to unauthenticated requests.', confirmLabel: 'Delete' }))) return;
+  const confirmDeleteToken = async () => {
+    if (!pendingDeleteToken) return;
     setBusy(true);
     setError('');
     try {
-      const res = await fetch(`/api/session-tokens/${id}`, { method: 'DELETE' });
+      const res = await fetch(`/api/session-tokens/${pendingDeleteToken.id}`, { method: 'DELETE' });
       if (!res.ok && res.status !== 404) throw new Error((await res.text()) || `Delete failed (${res.status})`);
-      if (form.id === id) setForm(EMPTY_FORM);
+      if (form.id === pendingDeleteToken.id) setForm(EMPTY_FORM);
+      setPendingDeleteToken(null);
       await fetchTokens();
       setNotice('Token deleted.');
     } catch (e) {
@@ -645,8 +617,6 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
   };
 
   const parseRaw = async () => {
-    // The flow is optional: pasting a fresh cookie is exactly how a session with no replayable flow
-    // (an OAuth or federated login) is refreshed, so requiring a flow here would block that path.
     if (!pasteRaw.trim() || !scopeTargetId) return;
     setBusy(true);
     setError('');
@@ -663,7 +633,7 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
       setPasteResult(parsed);
       await fetchTokens();
       if (parsed.length === 0) {
-        setNotice('Nothing recognisable in that text. A Set-Cookie line, a Cookie header, or a bare name=value list all work.');
+        setNotice('Nothing recognisable in that text. A Set-Cookie line, Cookie header, or name=value list all work.');
       }
     } catch (e) {
       setError(e.message);
@@ -676,10 +646,9 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
     const text = wire.headerLine || wire.text;
     try {
       await navigator.clipboard.writeText(text);
-      setNotice('Copied the line above. Paste it straight into a proxy repeater tab to sanity check it.');
-    } catch (_) {
-      // Clipboard access is refused in some browser contexts. The line is already on screen and
-      // selectable, so this is not worth an error banner.
+      setNotice('Copied the line above.');
+    } catch {
+      // Clipboard may be restricted
     }
   };
 
@@ -698,566 +667,803 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
       <option value="">No flow (refresh by re-pasting a fresh value)</option>
       {flowOptions.map(([cat, list]) => (
         <optgroup key={cat} label={FLOW_CATEGORY_LABELS[cat] || cat}>
-          {list.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+          {list.map((f) => (
+            <option key={f.id} value={f.id}>{f.name}</option>
+          ))}
         </optgroup>
       ))}
     </Form.Select>
   );
 
-  return (
-    <Modal data-bs-theme="dark" show={show} onHide={handleClose} size="xl" dialogClassName="modal-90w">
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">
-          Manage Sessions{targetHost ? ` - ${targetHost}` : ''}
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="text-white" style={{ minHeight: '72vh' }}>
-        {!scopeTargetId ? (
-          <div className="text-center text-white-50 py-5">Select a scope target first.</div>
-        ) : (
-          <>
-            {error && <Alert variant="danger" dismissible onClose={() => setError('')}>{error}</Alert>}
-            {notice && <Alert variant="info" dismissible onClose={() => setNotice('')} className="py-2 small">{notice}</Alert>}
+  const filteredTokens = useMemo(() => {
+    const q = searchQuery.trim();
+    if (!q) return tokens;
+    return tokens.filter((t) =>
+      matchesQuery(`${t.name || ''} ${t.token_type || ''} ${t.header_name || ''} ${t.cookie_name || ''}`, q)
+    );
+  }, [tokens, searchQuery]);
 
-            <div className="border border-secondary rounded p-2 mb-3" style={{ background: 'rgba(13,202,240,0.06)' }}>
-              <div className="d-flex align-items-center mb-2">
-                <strong className="text-info"><i className="bi bi-arrow-repeat me-1" />Session keepers</strong>
-                <span className="text-white-50 small ms-2">a headless browser that keeps a short-lived bearer fresh, hands-free</span>
-                <Button size="sm" variant="outline-secondary" className="ms-auto py-0 px-2" onClick={fetchKeepers} disabled={busy}>Refresh</Button>
-              </div>
-              <Alert variant="warning" className="py-1 px-2 small mb-2">
-                A keeper holds your IdP session in a framework-run browser, including a long-lived refresh cookie that is an
-                account-takeover credential for your own test account. It is stored like all captured material (not encrypted),
-                and its egress is locked to the in-scope app plus classified auth hosts only. Capture the session cookies first
-                (New token / Paste raw cookie); the keeper seeds from them and parks as <em>needs_recapture</em> when the IdP
-                session finally dies. <strong>Two accounts (A and B) for one target:</strong> capture A, add keeper "A", click
-                <em>Adopt cookies</em>; then capture B, add keeper "B", <em>Adopt cookies</em> again. Each keeper then seeds only
-                its own account, so their sessions never collide. A single account needs no tagging.
-              </Alert>
-              {keepers.length > 0 && (
-                <Table size="sm" variant="dark" bordered className="mb-2" style={{ fontSize: '0.75rem' }}>
-                  <thead><tr><th>Account</th><th>Status</th><th>Last harvest</th><th>Target</th><th /></tr></thead>
-                  <tbody>
-                    {keepers.map((k) => (
-                      <tr key={k.id}>
-                        <td>{k.name}</td>
-                        <td>
-                          <Badge bg={keeperStatusVariant(k.status)}>{k.status}</Badge>
-                          {!k.enabled && <Badge bg="secondary" className="ms-1">off</Badge>}
-                          {k.auto_login_enabled && <Badge bg="dark" className="border border-info text-info ms-1" title="Auto-login is enabled: when the session cannot be kept warm any other way, the keeper re-logs in on its own with the stored credentials, attempt-capped and lockout-safe.">auto-login</Badge>}
-                          {k.last_error && <i className="bi bi-exclamation-triangle text-warning ms-1" title={k.last_error} />}
-                        </td>
-                        <td className="text-white-50">{k.last_harvest_at ? new Date(k.last_harvest_at).toLocaleTimeString() : 'none yet'}</td>
-                        <td className="text-truncate" style={{ maxWidth: 160 }} title={k.target_url}>{hostFromUrl(k.target_url) || k.target_url}</td>
-                        <td className="text-end" style={{ whiteSpace: 'nowrap' }}>
-                          <Button size="sm" variant="outline-light" className="py-0 px-1 me-1" disabled={busy}
-                            title="Claim the target's currently-untagged cookies for this account, so this keeper seeds only them. Do this right after capturing the session for this account."
-                            onClick={() => keeperAction(k.id, 'adopt-cookies')}>Adopt cookies</Button>
-                          <Button size="sm" variant="outline-info" className="py-0 px-1 me-1" disabled={busy}
-                            title="Configure hands-free auto-login for this keeper: a login URL, a form fill sequence, a success probe and stored credentials, so it re-logs in on its own when the session expires."
-                            onClick={() => openLoginConfig(k)}>Auto-login</Button>
-                          {k.enabled
-                            ? <Button size="sm" variant="outline-warning" className="py-0 px-1 me-1" disabled={busy} onClick={() => keeperAction(k.id, 'stop')}>Stop</Button>
-                            : <Button size="sm" variant="outline-success" className="py-0 px-1 me-1" disabled={busy} onClick={() => keeperAction(k.id, 'start')}>Start</Button>}
-                          <Button size="sm" variant="outline-danger" className="py-0 px-1" disabled={busy} onClick={() => keeperAction(k.id, 'delete')}>Delete</Button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </Table>
-              )}
-
-              {loginCfg && (
-                <div className="border border-danger rounded p-3 mb-2" style={{ background: 'rgba(220,53,69,0.06)' }}>
-                  <div className="d-flex align-items-center mb-2">
-                    <strong className="text-danger"><i className="bi bi-box-arrow-in-right me-1" />Auto-login for "{loginCfg.name}"</strong>
-                    <Button size="sm" variant="outline-secondary" className="ms-auto py-0 px-2" onClick={() => setLoginCfg(null)} disabled={busy}>Close</Button>
-                  </div>
-                  <Alert variant="danger" className="py-2 small mb-2">
-                    <strong>This stores a reusable account password, not a session token.</strong> Anyone with access to
-                    this framework or its database can log in as this account for as long as the password is valid, a
-                    wider account-takeover exposure than a captured session. Use a dedicated test account you control,
-                    never a shared or production login. The password is stored encrypted at rest, is used only to drive
-                    this app's own login form in the headless keeper, is never sent to any host outside this target's
-                    scope, and is never shown again once saved. Auto-login is attempt-capped: after one or two failed
-                    logins the keeper stops and parks itself in error rather than retrying, so a changed form, a wrong
-                    password, or an MFA or CAPTCHA prompt can never lock the real account out by repeated attempts.
-                  </Alert>
-                  <Row className="g-2 mb-2">
-                    <Col md={12}>
-                      <Form.Label className="text-white small mb-1">Login URL</Form.Label>
-                      <Form.Control size="sm" placeholder="https://app.example.com/login"
-                        value={loginCfg.login_url}
-                        onChange={(e) => setLoginCfg({ ...loginCfg, login_url: e.target.value })} />
-                      <div className="text-white-50" style={{ fontSize: '0.7rem' }}>
-                        Must be inside this target's scope. The keeper aborts any host it is not allowed to reach.
-                      </div>
-                    </Col>
-                  </Row>
-                  <Form.Label className="text-white small mb-1">Form fill sequence</Form.Label>
-                  <div className="text-white-50 mb-2" style={{ fontSize: '0.7rem' }}>
-                    The steps the headless browser runs on the login page, in order. A type step with "username" or
-                    "password" fills a field from the stored credentials; a literal type step is for anything else (a
-                    tenant slug); a click or submit step sends the form. Form-driven, so it works on any login page.
-                  </div>
-                  <Table size="sm" variant="dark" bordered className="mb-2" style={{ fontSize: '0.72rem' }}>
-                    <thead><tr><th style={{ width: '42%' }}>CSS selector</th><th>Action</th><th>Value</th><th /></tr></thead>
-                    <tbody>
-                      {loginCfg.steps.map((s, i) => (
-                        <tr key={i}>
-                          <td><Form.Control size="sm" placeholder="#username, input[name=email]"
-                            value={s.selector} onChange={(e) => updateLoginStep(i, { selector: e.target.value })} /></td>
-                          <td><Form.Select size="sm" value={s.action} onChange={(e) => updateLoginStep(i, { action: e.target.value })}>
-                            <option value="type">type</option><option value="click">click</option>
-                            <option value="waitFor">waitFor</option><option value="submit">submit</option>
-                          </Form.Select></td>
-                          <td>{s.action === 'type' ? (
-                            <div className="d-flex gap-1">
-                              <Form.Select size="sm" value={s.value_ref} onChange={(e) => updateLoginStep(i, { value_ref: e.target.value })}>
-                                <option value="username">username</option><option value="password">password</option><option value="literal">literal</option>
-                              </Form.Select>
-                              {s.value_ref === 'literal' && (
-                                <Form.Control size="sm" placeholder="literal value" value={s.literal}
-                                  onChange={(e) => updateLoginStep(i, { literal: e.target.value })} />)}
-                            </div>) : <span className="text-white-50">n/a</span>}</td>
-                          <td className="text-end"><i role="button" className="bi bi-trash text-danger" title="Remove step" onClick={() => removeLoginStep(i)} /></td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </Table>
-                  <Button size="sm" variant="outline-light" className="py-0 px-2 mb-3" onClick={addLoginStep}>
-                    <i className="bi bi-plus-lg me-1" />Add step
-                  </Button>
-                  <Row className="g-2 mb-2">
-                    <Col md={5}>
-                      <Form.Label className="text-white small mb-1">Success probe</Form.Label>
-                      <Form.Select size="sm" value={loginCfg.probe_kind} onChange={(e) => setLoginCfg({ ...loginCfg, probe_kind: e.target.value })}>
-                        <option value="bearer">a fresh bearer is harvested (default)</option>
-                        <option value="url">the URL contains</option>
-                        <option value="selector">an element matches</option>
-                        <option value="cookie">a cookie is set</option>
-                      </Form.Select>
-                    </Col>
-                    <Col md={7}>
-                      <Form.Label className="text-white small mb-1">Probe value</Form.Label>
-                      <Form.Control size="sm"
-                        placeholder={loginCfg.probe_kind === 'url' ? '/dashboard'
-                          : loginCfg.probe_kind === 'selector' ? '[data-testid=app-shell]'
-                          : loginCfg.probe_kind === 'cookie' ? 'session' : 'not needed for this probe'}
-                        disabled={loginCfg.probe_kind === 'bearer'}
-                        value={loginCfg.probe_value} onChange={(e) => setLoginCfg({ ...loginCfg, probe_value: e.target.value })} />
-                    </Col>
-                  </Row>
-                  <Row className="g-2 mb-2">
-                    <Col md={6}>
-                      <Form.Label className="text-white small mb-1">Username</Form.Label>
-                      <Form.Control size="sm" autoComplete="off" placeholder="the test account username"
-                        value={loginCfg.username} onChange={(e) => setLoginCfg({ ...loginCfg, username: e.target.value })} />
-                    </Col>
-                    <Col md={6}>
-                      <Form.Label className="text-white small mb-1">Password</Form.Label>
-                      <Form.Control size="sm" type="password" autoComplete="new-password"
-                        placeholder={loginCfg.has_credentials
-                          ? 'A password is stored. Leave blank to keep it, or type a new one to replace it.'
-                          : 'The account password. Stored encrypted, never shown again.'}
-                        value={loginCfg.password} onChange={(e) => setLoginCfg({ ...loginCfg, password: e.target.value })} />
-                      <div className="text-white-50" style={{ fontSize: '0.7rem' }}>
-                        {loginCfg.has_credentials
-                          ? `Credentials are stored for ${loginCfg.username || 'this account'}. The password is never shown.`
-                          : 'No credentials stored yet.'}
-                      </div>
-                    </Col>
-                  </Row>
-                  <div className="d-flex align-items-center gap-3">
-                    <Form.Check type="switch" id="keeper-auto-login" className="text-white small" label="Enable auto-login"
-                      checked={loginCfg.auto_login_enabled} onChange={(e) => setLoginCfg({ ...loginCfg, auto_login_enabled: e.target.checked })} />
-                    <Button size="sm" variant="danger" onClick={saveLoginConfig} disabled={busy || !canSaveLogin}>
-                      {busy ? <Spinner size="sm" animation="border" /> : 'Save auto-login'}
-                    </Button>
-                    {loginCfg.auto_login_enabled && !loginCfg.has_credentials && loginCfg.password === '' && (
-                      <span className="text-warning small">Enabling does nothing until a password is stored.</span>)}
-                    {!canSaveLogin && <span className="text-white-50 small">A login URL and at least one step with a selector are required.</span>}
-                  </div>
-                </div>
-              )}
-
-              <Row className="g-1 align-items-end">
-                <Col xs={3}>
-                  <Form.Label className="small mb-0 text-white-50">Account label</Form.Label>
-                  <Form.Control size="sm" placeholder="default" value={keeperForm.name}
-                    onChange={(e) => setKeeperForm({ ...keeperForm, name: e.target.value })} />
-                </Col>
-                <Col xs={5}>
-                  <Form.Label className="small mb-0 text-white-50">SPA URL (blank = target host)</Form.Label>
-                  <Form.Control size="sm" placeholder="https://app.example.com" value={keeperForm.target_url}
-                    onChange={(e) => setKeeperForm({ ...keeperForm, target_url: e.target.value })} />
-                </Col>
-                <Col xs={2}>
-                  <Form.Label className="small mb-0 text-white-50">Reload (s)</Form.Label>
-                  <Form.Control size="sm" type="number" min={120} value={keeperForm.cadence_seconds}
-                    onChange={(e) => setKeeperForm({ ...keeperForm, cadence_seconds: e.target.value })} />
-                </Col>
-                <Col xs={2}>
-                  <Button size="sm" variant="outline-info" className="w-100" disabled={busy} onClick={createKeeper}>Add keeper</Button>
-                </Col>
-              </Row>
-            </div>
-
-            <div className="d-flex flex-wrap gap-2 align-items-center mb-3">
-              <Button size="sm" variant="outline-danger" onClick={newToken} disabled={busy}>
-                <i className="bi bi-plus-lg me-1" />New token
-              </Button>
-              <Button size="sm" variant="outline-danger" onClick={() => setPasteOpen(!pasteOpen)} disabled={busy}>
-                <i className="bi bi-clipboard me-1" />Paste raw cookie
-              </Button>
-              <Button size="sm" variant="outline-secondary" onClick={fetchTokens} disabled={loading || busy}>
-                {loading ? <Spinner size="sm" animation="border" /> : 'Refresh list'}
-              </Button>
-              <span className="text-white-50 small ms-auto">
-                {tokens.length} token(s), {tokens.filter((t) => t.is_active !== false).length} active
-                {expiredActiveCount > 0 && (
-                  <span className="text-danger"> ({expiredActiveCount} expired)</span>
-                )}
-              </span>
-            </div>
-
-            {flows.length === 0 && (
-              <Alert variant="secondary" className="py-2 small">
-                No auth flows exist for this target yet. You can still store and paste session tokens.
-                Linking a token to a login flow is what lets Refresh Session re-mint it automatically;
-                without one, refresh it by pasting a fresh value. A replayable login flow can be
-                recorded or written under Authentication.
-              </Alert>
+  const keeperColumns = useMemo(
+    () => [
+      { key: 'name', label: 'Account', sortable: false },
+      {
+        key: 'status',
+        label: 'Status',
+        sortable: false,
+        render: (k) => (
+          <div className="af-a5-inline">
+            <span className={`af-a5-tag ${keeperTagTone(k.status)}`.trim()}>{k.status}</span>
+            {!k.enabled && <span className="af-a5-tag">off</span>}
+            {k.auto_login_enabled && <span className="af-a5-tag is-info">auto-login</span>}
+            {k.last_error && (
+              <span className="af-a5-tag is-warning" title={k.last_error}>error</span>
             )}
+          </div>
+        ),
+      },
+      {
+        key: 'last_harvest_at',
+        label: 'Last harvest',
+        sortable: false,
+        render: (k) => (k.last_harvest_at ? new Date(k.last_harvest_at).toLocaleTimeString() : 'none yet'),
+      },
+      {
+        key: 'target_url',
+        label: 'Target',
+        sortable: false,
+        render: (k) => hostFromUrl(k.target_url) || k.target_url || '-',
+      },
+      {
+        key: 'actions',
+        label: 'Actions',
+        sortable: false,
+        align: 'right',
+        render: (k) => (
+          <div className="af-a5-inline" style={{ justifyContent: 'flex-end' }}>
+            <Button tier="secondary" size="sm" disabled={busy} onClick={() => keeperAction(k.id, 'adopt-cookies')}>
+              Adopt cookies
+            </Button>
+            <Button tier="secondary" size="sm" disabled={busy} onClick={() => openLoginConfig(k)}>
+              Auto-login
+            </Button>
+            {k.enabled ? (
+              <Button tier="secondary" size="sm" disabled={busy} onClick={() => keeperAction(k.id, 'stop')}>
+                Stop
+              </Button>
+            ) : (
+              <Button tier="secondary" size="sm" disabled={busy} onClick={() => keeperAction(k.id, 'start')}>
+                Start
+              </Button>
+            )}
+            <Button tier="secondary" size="sm" disabled={busy} onClick={() => setPendingDeleteKeeper(k)}>
+              Delete
+            </Button>
+          </div>
+        ),
+      },
+    ],
+    [busy, keeperAction, openLoginConfig]
+  );
 
-            {pasteOpen && (
-              <div className="border border-secondary rounded p-3 mb-3">
-                <div className="text-white-50 small text-uppercase mb-2">Paste raw cookie</div>
-                <div className="text-white-50 small mb-2">
-                  Paste a <code className="text-white">Set-Cookie</code> response line, a whole{' '}
-                  <code className="text-white">Cookie</code> request header, or a bare{' '}
-                  <code className="text-white">a=1; b=2</code> string. Every cookie in it becomes its own
-                  token, with the flags and the scope taken from the text rather than guessed.
-                </div>
+  const loginStepColumns = useMemo(
+    () => [
+      {
+        key: 'selector',
+        label: 'CSS selector',
+        sortable: false,
+        render: (s, idx) => (
+          <Form.Control
+            size="sm"
+            placeholder="#username, input[name=email]"
+            value={s.selector}
+            onChange={(e) => updateLoginStep(idx, { selector: e.target.value })}
+          />
+        ),
+      },
+      {
+        key: 'action',
+        label: 'Action',
+        sortable: false,
+        render: (s, idx) => (
+          <Form.Select
+            size="sm"
+            value={s.action}
+            onChange={(e) => updateLoginStep(idx, { action: e.target.value })}
+          >
+            <option value="type">type</option>
+            <option value="click">click</option>
+            <option value="waitFor">waitFor</option>
+            <option value="submit">submit</option>
+          </Form.Select>
+        ),
+      },
+      {
+        key: 'value',
+        label: 'Value',
+        sortable: false,
+        render: (s, idx) =>
+          s.action === 'type' ? (
+            <div className="af-a5-inline">
+              <Form.Select
+                size="sm"
+                value={s.value_ref}
+                onChange={(e) => updateLoginStep(idx, { value_ref: e.target.value })}
+              >
+                <option value="username">username</option>
+                <option value="password">password</option>
+                <option value="literal">literal</option>
+              </Form.Select>
+              {s.value_ref === 'literal' && (
                 <Form.Control
-                  as="textarea"
-                  rows={4}
-                  className="mb-2"
-                  style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}
-                  placeholder={RAW_PASTE_PLACEHOLDER}
-                  value={pasteRaw}
-                  onChange={(e) => setPasteRaw(e.target.value)}
+                  size="sm"
+                  placeholder="literal value"
+                  value={s.literal}
+                  onChange={(e) => updateLoginStep(idx, { literal: e.target.value })}
                 />
-                <Row className="g-2 mb-2">
-                  <Col md={5}>
-                    <Form.Label className="text-white small mb-1">Auth flow (optional)</Form.Label>
-                    {renderFlowSelect(pasteFlowId, setPasteFlowId, 'paste-flow')}
-                  </Col>
-                  <Col md={4}>
-                    <Form.Label className="text-white small mb-1">Name prefix (optional)</Form.Label>
-                    <Form.Control
-                      size="sm"
-                      placeholder="e.g. admin session"
-                      value={pasteName}
-                      onChange={(e) => setPasteName(e.target.value)}
-                    />
-                  </Col>
-                  <Col md={3} className="d-flex align-items-end">
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      className="w-100"
-                      onClick={parseRaw}
-                      disabled={busy || !pasteRaw.trim()}
-                    >
-                      {busy ? <Spinner size="sm" animation="border" /> : 'Parse and create'}
-                    </Button>
-                  </Col>
-                </Row>
+              )}
+            </div>
+          ) : (
+            <span className="af-cell-muted">n/a</span>
+          ),
+      },
+      {
+        key: 'remove',
+        label: '',
+        sortable: false,
+        align: 'right',
+        render: (_, idx) => (
+          <Button
+            tier="icon"
+            size="sm"
+            icon="bi-trash"
+            aria-label={`Remove step ${idx + 1}`}
+            onClick={() => removeLoginStep(idx)}
+          />
+        ),
+      },
+    ],
+    []
+  );
 
-                {pasteResult && pasteResult.length > 0 && (
-                  <Table size="sm" variant="dark" bordered className="mb-0" style={{ fontSize: '0.75rem' }}>
-                    <thead>
-                      <tr>
-                        <th>Name</th>
-                        <th>Cookie</th>
-                        <th>Flags</th>
-                        <th>Path</th>
-                        <th>Scope</th>
-                        <th>Expires</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {pasteResult.map((t) => (
-                        <tr key={t.id || t.cookie_name}>
-                          <td>{t.name}</td>
-                          <td><code className="text-white">{t.cookie_name}</code></td>
-                          <td>
-                            {t.cookie_secure && <Badge bg="success" className="me-1">Secure</Badge>}
-                            {t.cookie_httponly && <Badge bg="success" className="me-1">HttpOnly</Badge>}
-                            {t.cookie_samesite && <Badge bg="secondary">SameSite={t.cookie_samesite}</Badge>}
-                            {!t.cookie_secure && !t.cookie_httponly && !t.cookie_samesite && (
-                              <span className="text-white-50">none set</span>
-                            )}
-                          </td>
-                          <td><code className="text-white">{t.cookie_path || '/'}</code></td>
-                          <td>
-                            {(t.scope_domains && t.scope_domains.length > 0)
-                              ? t.scope_domains.join(', ')
-                              : (t.cookie_domain || targetHost || 'target domain')}
-                          </td>
-                          <td>{t.expires_at ? new Date(t.expires_at).toLocaleString() : 'session'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </Table>
-                )}
-              </div>
+  const pasteColumns = useMemo(
+    () => [
+      { key: 'name', label: 'Name', sortable: false },
+      { key: 'cookie_name', label: 'Cookie', type: 'text', mono: true, sortable: false },
+      {
+        key: 'flags',
+        label: 'Flags',
+        sortable: false,
+        render: (t) => (
+          <div className="af-a5-inline">
+            {t.cookie_secure && <span className="af-a5-tag is-success">Secure</span>}
+            {t.cookie_httponly && <span className="af-a5-tag is-success">HttpOnly</span>}
+            {t.cookie_samesite && <span className="af-a5-tag">SameSite={t.cookie_samesite}</span>}
+            {!t.cookie_secure && !t.cookie_httponly && !t.cookie_samesite && (
+              <span className="af-cell-muted">none set</span>
             )}
+          </div>
+        ),
+      },
+      {
+        key: 'cookie_path',
+        label: 'Path',
+        sortable: false,
+        render: (t) => <code className="af-mono">{t.cookie_path || '/'}</code>,
+      },
+      {
+        key: 'scope',
+        label: 'Scope',
+        sortable: false,
+        render: (t) =>
+          t.scope_domains?.length > 0
+            ? t.scope_domains.join(', ')
+            : (t.cookie_domain || targetHost || 'target domain'),
+      },
+      {
+        key: 'expires_at',
+        label: 'Expires',
+        sortable: false,
+        render: (t) => (t.expires_at ? new Date(t.expires_at).toLocaleString() : 'session'),
+      },
+    ],
+    [targetHost]
+  );
 
-            <Row>
-              {/* LEFT: saved tokens */}
-              <Col md={4} className="border-end border-secondary" style={{ maxHeight: '64vh', overflowY: 'auto' }}>
-                <div className="text-white-50 small text-uppercase mb-2">Saved tokens</div>
-                {loading ? (
-                  <div className="text-center py-3"><Spinner size="sm" animation="border" variant="danger" /></div>
-                ) : tokens.length === 0 ? (
-                  <div className="text-white-50 small fst-italic">
-                    No session tokens yet. Create one on the right, or paste a raw cookie above.
+  const activeCount = tokens.filter((t) => t.is_active !== false).length;
+  const footerMeta = `${formatCount(tokens.length)} ${tokens.length === 1 ? 'token' : 'tokens'} \u00b7 ${formatCount(activeCount)} active${expiredActiveCount > 0 ? ` \u00b7 ${formatCount(expiredActiveCount)} expired` : ''}`;
+
+  return (
+    <AppModal
+      show={show}
+      onHide={closeFn}
+      size="xl"
+      bodyFlush
+      title="Manage sessions"
+      lead={targetHost || 'Define and manage authenticated session credentials'}
+      headerActions={
+        <Button
+          tier="icon"
+          size="sm"
+          icon="bi-arrow-clockwise"
+          aria-label="Refresh sessions"
+          disabled={loading || busy}
+          onClick={() => {
+            fetchTokens();
+            fetchKeepers();
+          }}
+        />
+      }
+      tools={
+        <div className="af-a5-toolbar-row" style={{ width: '100%' }}>
+          <Button
+            tier="secondary"
+            size="sm"
+            icon="bi-clipboard"
+            disabled={busy}
+            onClick={() => setPasteOpen((v) => !v)}
+          >
+            {pasteOpen ? 'Hide paste cookie' : 'Paste raw cookie'}
+          </Button>
+          <Button
+            tier="secondary"
+            size="sm"
+            icon="bi-arrow-repeat"
+            disabled={busy}
+            onClick={() => setKeepersOpen((v) => !v)}
+          >
+            Session keepers ({formatCount(keepers.length)})
+          </Button>
+        </div>
+      }
+      closeInFooter
+      footerMeta={footerMeta}
+    >
+      {!scopeTargetId ? (
+        <div className="af-md-empty-wrap">
+          <EmptyState title="No scope target selected" description="Select a scope target first." />
+        </div>
+      ) : (
+        <div className="af-a5-stack" style={{ minHeight: '62vh' }}>
+          {(error || notice || pasteOpen || keepersOpen) && (
+            <div style={{ padding: 'var(--space-3) var(--space-4) 0' }} className="af-a5-stack">
+              {error && <Callout tone="danger" compact>{error}</Callout>}
+              {notice && <Callout tone="info" compact>{notice}</Callout>}
+
+              {keepersOpen && (
+                <div className="af-a5-card">
+                  <div className="af-a5-split-head">
+                    <div>
+                      <strong className="af-a5-card-title">Session keepers</strong>
+                      <div className="af-a5-hint">
+                        A headless browser that keeps a short-lived bearer token fresh hands-free.
+                      </div>
+                    </div>
+                    <Button tier="secondary" size="sm" disabled={busy} onClick={fetchKeepers}>
+                      Refresh keepers
+                    </Button>
                   </div>
-                ) : (
-                  <ListGroup variant="flush">
-                    {tokens.map((t) => {
-                      const summary = buildWire({
-                        token_type: t.token_type,
-                        header_name: t.header_name,
-                        cookie_name: t.cookie_name,
-                        param_name: t.param_name,
-                        value_prefix: t.value_prefix,
-                        // The row draws the real request line, credential included. It is clipped
-                        // to the column width by CSS and the whole line is on the title attribute,
-                        // so nothing is cut out of the value.
-                        token_value: t.token_value,
-                        has_value: t.has_value === true,
-                        value_fingerprint: t.value_fingerprint,
-                        value_length: t.value_length,
-                      }, '');
-                      return (
-                        <ListGroup.Item
-                          key={t.id}
-                          action
-                          active={t.id === form.id}
-                          onClick={() => editToken(t)}
-                          className="bg-dark text-white py-2"
-                        >
-                          <div className="d-flex justify-content-between align-items-center">
-                            <span className="text-truncate me-2">{t.name}</span>
-                            <span className="d-flex align-items-center gap-1 flex-shrink-0">
-                              <Badge bg="secondary">{TYPE_LABEL[t.token_type] || t.token_type}</Badge>
-                              {t.token_role === 'companion' && (
-                                <Badge bg="info" title="A routing / CSRF cookie, not a credential. Refreshed alongside the credential it accompanies, never graded on its own.">companion</Badge>
-                              )}
-                              {t.token_role === 'refresh' && (
-                                <Badge bg="warning" text="dark" title="A refresh secret: spent to mint a fresh credential, never sent on a resource request and never graded on its own.">refresh secret</Badge>
-                              )}
-                              {t.credential_kind === 'oauth_access_token' && (
-                                <Badge bg="dark" className="border border-info text-info" title="An OAuth access token captured from a token endpoint response.">OAuth access</Badge>
-                              )}
-                              {t.keeper_name && (
-                                <Badge bg="dark" className="border border-light text-white-50" title={`Belongs to session-keeper account "${t.keeper_name}". Only that keeper seeds this cookie.`}>acct: {t.keeper_name}</Badge>
-                              )}
-                              {t.is_active !== false
-                                ? <Badge bg={isTokenExpired(t) ? 'secondary' : 'success'}>active</Badge>
-                                : <Badge bg="dark" className="border border-secondary text-white-50">off</Badge>}
-                              {isTokenExpired(t) && t.token_role !== 'refresh' && <Badge bg="danger">expired</Badge>}
-                              {t.auto_refresh && (
-                                <Badge bg="dark" className="border border-info text-info" title="Opted into unattended refresh: the server renews it as it nears expiry (only while its flow stays a pure replay).">auto</Badge>
-                              )}
-                              <i
-                                role="button"
-                                className="bi bi-trash text-danger ms-1"
-                                title="Delete token"
-                                onClick={(e) => { e.stopPropagation(); deleteToken(t.id); }}
-                              />
-                            </span>
-                          </div>
-                          <div
-                            className="text-info text-truncate"
-                            style={{ fontFamily: 'monospace', fontSize: '0.7rem' }}
-                            title={summary.headerLine || summary.text}
+
+                  <Callout tone="warning" compact>
+                    A keeper holds your IdP session in a framework-run browser. Capture session cookies first; for two accounts (A and B), capture A, add keeper &quot;A&quot;, click Adopt cookies, then repeat for B.
+                  </Callout>
+
+                  <InlineConfirm
+                    open={Boolean(pendingDeleteKeeper)}
+                    tone="danger"
+                    title={pendingDeleteKeeper ? `Delete keeper "${pendingDeleteKeeper.name}"?` : ''}
+                    body="This stops the headless keeper and removes its configuration."
+                    confirmLabel="Delete keeper"
+                    pending={busy}
+                    pendingLabel="Deleting…"
+                    onCancel={() => {
+                      if (busy) return;
+                      setPendingDeleteKeeper(null);
+                    }}
+                    onConfirm={() => pendingDeleteKeeper && keeperAction(pendingDeleteKeeper.id, 'delete')}
+                  />
+
+                  {keepers.length > 0 && (
+                    <DataTable
+                      columns={keeperColumns}
+                      columnCap={5}
+                      rows={keepers}
+                      rowKey={(k) => String(k.id)}
+                      filter={false}
+                      maxHeight="14rem"
+                      density="compact"
+                      persist={false}
+                    />
+                  )}
+
+                  {loginCfg && (
+                    <div className="af-a5-card">
+                      <div className="af-a5-split-head">
+                        <strong className="af-a5-card-title">
+                          Auto-login for &quot;{loginCfg.name}&quot;
+                        </strong>
+                        <Button tier="link" size="sm" disabled={busy} onClick={() => setLoginCfg(null)}>
+                          Close
+                        </Button>
+                      </div>
+                      <Callout tone="danger" compact>
+                        This stores a reusable account password for a dedicated test account you control. Passwords are stored encrypted at rest, never shown again, and auto-login stops after failed attempts to avoid lockouts.
+                      </Callout>
+                      <div>
+                        <Form.Label className="af-a5-muted mb-1">Login URL</Form.Label>
+                        <Form.Control
+                          size="sm"
+                          placeholder="https://app.example.com/login"
+                          value={loginCfg.login_url}
+                          onChange={(e) => setLoginCfg({ ...loginCfg, login_url: e.target.value })}
+                        />
+                      </div>
+                      <div className="af-a5-stack">
+                        <div className="af-a5-split-head">
+                          <strong className="af-a5-muted">Form fill sequence</strong>
+                          <Button tier="secondary" size="sm" icon="bi-plus-lg" onClick={addLoginStep}>
+                            Add step
+                          </Button>
+                        </div>
+                        <DataTable
+                          columns={loginStepColumns}
+                          rows={loginCfg.steps}
+                          rowKey={(_, idx) => String(idx)}
+                          filter={false}
+                          maxHeight="14rem"
+                          density="compact"
+                          persist={false}
+                        />
+                      </div>
+                      <div className="af-a5-form-grid">
+                        <div>
+                          <Form.Label className="af-a5-muted mb-1">Success probe</Form.Label>
+                          <Form.Select
+                            size="sm"
+                            value={loginCfg.probe_kind}
+                            onChange={(e) => setLoginCfg({ ...loginCfg, probe_kind: e.target.value })}
                           >
-                            {summary.headerLine || summary.text.split('\n')[0]}
-                          </div>
-                          <div className="text-white-50" style={{ fontSize: '0.66rem' }}>
-                            {flowNameOf(t) || 'no flow linked'}
-                            {t.last_validation_status ? ` | last check: ${t.last_validation_status}` : ''}
-                          </div>
-                        </ListGroup.Item>
-                      );
-                    })}
-                  </ListGroup>
-                )}
-              </Col>
-
-              {/* RIGHT: editor plus the wire preview */}
-              <Col md={8} style={{ maxHeight: '64vh', overflowY: 'auto' }}>
-                {/* The preview sits above the fields, not below them. It is the answer to the only
-                    question that matters here, so it should not need scrolling to. */}
-                <div className="border border-secondary rounded p-2 mb-3">
-                  <div className="d-flex justify-content-between align-items-center mb-1">
-                    <span className="text-white-50 small text-uppercase">How this will be sent on the wire</span>
-                    <span className="d-flex align-items-center gap-2">
-                      <Badge bg="secondary">{wire.location}</Badge>
-                      {/* THERE IS NO "SHOW FULL VALUE" SWITCH. The preview already shows the full
-                          value, so a switch would have nothing left to reveal. */}
-                      <Button size="sm" variant="outline-secondary" onClick={copyWire}>Copy</Button>
-                    </span>
-                  </div>
-                  <pre
-                    className="bg-black text-white p-2 rounded mb-1"
-                    style={{ fontSize: '0.78rem', whiteSpace: 'pre-wrap', userSelect: 'text', marginBottom: 0 }}
-                  >
-                    {wire.text}
-                  </pre>
-                  {prefixNeedsSpace && (
-                    <div className="text-warning" style={{ fontSize: '0.72rem' }}>
-                      The prefix has no trailing space, so it runs straight into the value. Add a space
-                      after it unless the target really expects them joined.
+                            <option value="bearer">Fresh bearer harvested (default)</option>
+                            <option value="url">URL contains</option>
+                            <option value="selector">Element matches</option>
+                            <option value="cookie">Cookie is set</option>
+                          </Form.Select>
+                        </div>
+                        <div>
+                          <Form.Label className="af-a5-muted mb-1">Probe value</Form.Label>
+                          <Form.Control
+                            size="sm"
+                            disabled={loginCfg.probe_kind === 'bearer'}
+                            value={loginCfg.probe_value}
+                            onChange={(e) => setLoginCfg({ ...loginCfg, probe_value: e.target.value })}
+                          />
+                        </div>
+                        <div>
+                          <Form.Label className="af-a5-muted mb-1">Username</Form.Label>
+                          <Form.Control
+                            size="sm"
+                            autoComplete="off"
+                            value={loginCfg.username}
+                            onChange={(e) => setLoginCfg({ ...loginCfg, username: e.target.value })}
+                          />
+                        </div>
+                        <div>
+                          <Form.Label className="af-a5-muted mb-1">Password</Form.Label>
+                          <Form.Control
+                            size="sm"
+                            type="password"
+                            autoComplete="new-password"
+                            placeholder={
+                              loginCfg.has_credentials
+                                ? 'Leave blank to keep stored password'
+                                : 'Account password'
+                            }
+                            value={loginCfg.password}
+                            onChange={(e) => setLoginCfg({ ...loginCfg, password: e.target.value })}
+                          />
+                        </div>
+                      </div>
+                      <div className="af-a5-inline">
+                        <Form.Check
+                          type="switch"
+                          id="keeper-auto-login"
+                          className="af-a5-muted"
+                          label="Enable auto-login"
+                          checked={loginCfg.auto_login_enabled}
+                          onChange={(e) =>
+                            setLoginCfg({ ...loginCfg, auto_login_enabled: e.target.checked })
+                          }
+                        />
+                        <Button
+                          tier="primary"
+                          size="sm"
+                          busy={busy}
+                          busyLabel="Saving…"
+                          disabled={busy || !canSaveLogin}
+                          onClick={saveLoginConfig}
+                        >
+                          Save auto-login
+                        </Button>
+                      </div>
                     </div>
                   )}
-                  <div className="text-white-50" style={{ fontSize: '0.72rem' }}>
-                    {/* Which of the two this says decides what the operator does next: a row with
-                        no credential at all is why the scans on this target are going out
-                        unauthenticated. */}
-                    {storedCredentialSummary(form)}
-                    {form.has_value === true && !form.token_value
-                      ? ' The Value box is empty, so a Save leaves what is stored alone.'
-                      : ' The preview is the Value box, exactly as it will be sent.'}
+
+                  <div className="af-a5-add-bar">
+                    <div style={{ flex: '1 1 8rem' }}>
+                      <Form.Label className="af-a5-hint mb-1">Account label</Form.Label>
+                      <Form.Control
+                        size="sm"
+                        placeholder="default"
+                        value={keeperForm.name}
+                        onChange={(e) => setKeeperForm({ ...keeperForm, name: e.target.value })}
+                      />
+                    </div>
+                    <div style={{ flex: '2 1 14rem' }}>
+                      <Form.Label className="af-a5-hint mb-1">SPA URL (blank = target host)</Form.Label>
+                      <Form.Control
+                        size="sm"
+                        placeholder="https://app.example.com"
+                        value={keeperForm.target_url}
+                        onChange={(e) => setKeeperForm({ ...keeperForm, target_url: e.target.value })}
+                      />
+                    </div>
+                    <div style={{ width: '7rem' }}>
+                      <Form.Label className="af-a5-hint mb-1">Reload (s)</Form.Label>
+                      <Form.Control
+                        size="sm"
+                        type="number"
+                        min={120}
+                        value={keeperForm.cadence_seconds}
+                        onChange={(e) =>
+                          setKeeperForm({ ...keeperForm, cadence_seconds: e.target.value })
+                        }
+                      />
+                    </div>
+                    <Button tier="primary" size="sm" disabled={busy} onClick={createKeeper}>
+                      Add keeper
+                    </Button>
                   </div>
                 </div>
+              )}
 
-                <Row className="g-2">
-                  <Col md={6}>
-                    <Form.Label className="text-white small mb-1">Name</Form.Label>
-                    <Form.Control
+              {pasteOpen && (
+                <div className="af-a5-card">
+                  <div className="af-a5-split-head">
+                    <strong className="af-a5-card-title">Paste raw cookie</strong>
+                    <Button tier="link" size="sm" onClick={() => setPasteOpen(false)}>
+                      Close
+                    </Button>
+                  </div>
+                  <div className="af-a5-hint">
+                    Paste a <code>Set-Cookie</code> line, a <code>Cookie</code> header, or a <code>a=1; b=2</code> string.
+                  </div>
+                  <Form.Control
+                    as="textarea"
+                    rows={4}
+                    className="af-mono"
+                    placeholder={RAW_PASTE_PLACEHOLDER}
+                    value={pasteRaw}
+                    onChange={(e) => setPasteRaw(e.target.value)}
+                  />
+                  <div className="af-a5-form-grid">
+                    <div>
+                      <Form.Label className="af-a5-hint mb-1">Auth flow (optional)</Form.Label>
+                      {renderFlowSelect(pasteFlowId, setPasteFlowId, 'paste-flow')}
+                    </div>
+                    <div>
+                      <Form.Label className="af-a5-hint mb-1">Name prefix (optional)</Form.Label>
+                      <Form.Control
+                        size="sm"
+                        placeholder="e.g. admin session"
+                        value={pasteName}
+                        onChange={(e) => setPasteName(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <Button
+                      tier="primary"
                       size="sm"
-                      placeholder="e.g. admin session, low-priv user"
-                      value={form.name}
-                      onChange={(e) => setField({ name: e.target.value })}
+                      busy={busy}
+                      busyLabel="Parsing…"
+                      disabled={busy || !pasteRaw.trim()}
+                      onClick={parseRaw}
+                    >
+                      Parse and create
+                    </Button>
+                  </div>
+                  {pasteResult && pasteResult.length > 0 && (
+                    <DataTable
+                      columns={pasteColumns}
+                      columnCap={6}
+                      rows={pasteResult}
+                      rowKey={(t, idx) => String(t.id || t.cookie_name || idx)}
+                      filter={false}
+                      maxHeight="14rem"
+                      density="compact"
+                      persist={false}
                     />
-                  </Col>
-                  <Col md={6}>
-                    <Form.Label className="text-white small mb-1">Type</Form.Label>
-                    <Form.Select size="sm" value={form.token_type} onChange={(e) => changeType(e.target.value)}>
-                      {TOKEN_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-                    </Form.Select>
-                  </Col>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
-                  {/* Only the fields the chosen type actually puts on the wire. Showing a cookie name
-                      box next to a Bearer token invites someone to fill it in and then wonder why it
-                      never appears in the preview. */}
+          {loading && tokens.length === 0 ? (
+            <div className="af-md-empty-wrap">
+              <LoadingState label="Loading session tokens…" />
+            </div>
+          ) : (
+            <MasterDetail
+              items={filteredTokens}
+              itemKey={(t) => String(t.id)}
+              selectedKey={form.id ? String(form.id) : null}
+              onSelect={(_, t) => editToken(t)}
+              listAriaLabel="Saved session tokens"
+              listHead={{
+                title: 'Saved tokens',
+                count: tokens.length,
+                createLabel: 'New token',
+                onCreate: newToken,
+                createDisabled: busy,
+                emptyText: 'No session tokens yet.',
+              }}
+              filter={{
+                query: searchQuery,
+                onQueryChange: setSearchQuery,
+                placeholder: 'Filter tokens\u2026',
+                total: tokens.length,
+                shown: filteredTokens.length,
+              }}
+              renderItem={(t) => {
+                const summary = buildWire(
+                  {
+                    token_type: t.token_type,
+                    header_name: t.header_name,
+                    cookie_name: t.cookie_name,
+                    param_name: t.param_name,
+                    value_prefix: t.value_prefix,
+                    token_value: t.token_value,
+                    has_value: t.has_value === true,
+                    value_fingerprint: t.value_fingerprint,
+                    value_length: t.value_length,
+                  },
+                  ''
+                );
+                const expired = isTokenExpired(t);
+                return (
+                  <>
+                    <div className="af-md-item-title-row">
+                      <span className="af-md-item-title">{t.name}</span>
+                      <div className="af-a5-inline">
+                        <span className="af-a5-tag">{TYPE_LABEL[t.token_type] || t.token_type}</span>
+                        {t.is_active !== false ? (
+                          <span className={`af-a5-tag${expired ? '' : ' is-success'}`}>active</span>
+                        ) : (
+                          <span className="af-a5-tag">off</span>
+                        )}
+                        {expired && t.token_role !== 'refresh' && (
+                          <span className="af-a5-tag is-danger">expired</span>
+                        )}
+                      </div>
+                    </div>
+                    <span
+                      className="af-md-item-meta af-mono"
+                      title={summary.headerLine || summary.text}
+                    >
+                      {summary.headerLine || summary.text.split('\n')[0]}
+                    </span>
+                    <span className="af-md-item-meta">
+                      {flowNameOf(t) || 'no flow linked'}
+                      {t.last_validation_status ? ` \u00b7 ${t.last_validation_status}` : ''}
+                    </span>
+                  </>
+                );
+              }}
+              detail={
+                <div className="af-a5-stack">
+                  <PanelHead
+                    title={form.id ? (form.name || 'Edit token') : 'New token'}
+                    actions={
+                      <>
+                        <Button
+                          tier="primary"
+                          size="sm"
+                          busy={busy}
+                          busyLabel="Saving…"
+                          disabled={busy || !canSave}
+                          onClick={saveToken}
+                        >
+                          {form.id ? 'Save changes' : 'Create token'}
+                        </Button>
+                        {form.id && (
+                          <Button tier="secondary" size="sm" disabled={busy} onClick={newToken}>
+                            Cancel edit
+                          </Button>
+                        )}
+                        {form.id && (
+                          <Button
+                            tier="secondary"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => setPendingDeleteToken(savedForForm || { id: form.id, name: form.name })}
+                          >
+                            Delete
+                          </Button>
+                        )}
+                      </>
+                    }
+                  />
+
+                  <InlineConfirm
+                    open={Boolean(pendingDeleteToken)}
+                    tone="danger"
+                    title={pendingDeleteToken ? `Delete "${pendingDeleteToken.name || 'this token'}"?` : ''}
+                    body="Tools using this token will fall back to unauthenticated requests."
+                    confirmLabel="Delete token"
+                    pending={busy}
+                    pendingLabel="Deleting…"
+                    onCancel={() => {
+                      if (busy) return;
+                      setPendingDeleteToken(null);
+                    }}
+                    onConfirm={confirmDeleteToken}
+                  />
+
+                  {flows.length === 0 && (
+                    <Callout tone="info" compact>
+                      No auth flows exist for this target yet. You can still store and paste session tokens; linking a login flow enables automatic refresh.
+                    </Callout>
+                  )}
+
+                  <div className="af-a5-card">
+                    <div className="af-a5-split-head">
+                      <strong className="af-a5-card-title">How this will be sent on the wire</strong>
+                      <div className="af-a5-inline">
+                        <span className="af-a5-tag">{wire.location}</span>
+                        <Button tier="secondary" size="sm" onClick={copyWire}>
+                          Copy
+                        </Button>
+                      </div>
+                    </div>
+                    <pre className="af-a5-well">{wire.text}</pre>
+                    {prefixNeedsSpace && (
+                      <Callout tone="warning" compact>
+                        The prefix has no trailing space, so it runs straight into the value.
+                      </Callout>
+                    )}
+                    <div className="af-a5-hint">
+                      {storedCredentialSummary(form)}
+                      {form.has_value === true && !form.token_value
+                        ? ' The Value box is empty, so a Save leaves what is stored alone.'
+                        : ' The preview is the Value box, as it will be sent.'}
+                    </div>
+                  </div>
+
+                  <div className="af-a5-form-grid">
+                    <div>
+                      <Form.Label htmlFor="af-ms-name" className="af-a5-muted mb-1">Name</Form.Label>
+                      <Form.Control
+                        id="af-ms-name"
+                        size="sm"
+                        placeholder="e.g. admin session, low-priv user"
+                        value={form.name}
+                        onChange={(e) => setField({ name: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <Form.Label htmlFor="af-ms-type" className="af-a5-muted mb-1">Type</Form.Label>
+                      <Form.Select
+                        id="af-ms-type"
+                        size="sm"
+                        value={form.token_type}
+                        onChange={(e) => changeType(e.target.value)}
+                      >
+                        {TOKEN_TYPES.map((t) => (
+                          <option key={t.value} value={t.value}>{t.label}</option>
+                        ))}
+                      </Form.Select>
+                    </div>
+                  </div>
+
                   {(form.token_type === 'header' || form.token_type === 'api_key') && (
-                    <>
-                      <Col md={6}>
-                        <Form.Label className="text-white small mb-1">Header name</Form.Label>
+                    <div className="af-a5-form-grid">
+                      <div>
+                        <Form.Label htmlFor="af-ms-header" className="af-a5-muted mb-1">Header name</Form.Label>
                         <Form.Control
+                          id="af-ms-header"
                           size="sm"
                           placeholder="Authorization"
                           value={form.header_name}
                           onChange={(e) => setField({ header_name: e.target.value })}
                         />
-                      </Col>
-                      <Col md={6}>
-                        <Form.Label className="text-white small mb-1">Value prefix</Form.Label>
+                      </div>
+                      <div>
+                        <Form.Label htmlFor="af-ms-prefix" className="af-a5-muted mb-1">Value prefix</Form.Label>
                         <Form.Control
+                          id="af-ms-prefix"
                           size="sm"
                           placeholder="Bearer "
                           value={form.value_prefix}
                           onChange={(e) => setField({ value_prefix: e.target.value })}
                         />
-                      </Col>
-                    </>
+                      </div>
+                    </div>
                   )}
 
                   {form.token_type === 'bearer' && (
-                    <Col md={12}>
-                      <div className="text-white-50 small">
-                        Bearer pins the header to <code className="text-white">Authorization</code> and the
-                        prefix to <code className="text-white">Bearer </code>. Use the Header type instead if
-                        the target wants anything else.
-                      </div>
-                    </Col>
+                    <div className="af-a5-hint">
+                      Bearer pins the header to <code>Authorization</code> and the prefix to <code>Bearer </code>.
+                    </div>
                   )}
 
                   {form.token_type === 'cookie' && (
-                    <Col md={6}>
-                      <Form.Label className="text-white small mb-1">Cookie name</Form.Label>
+                    <div>
+                      <Form.Label htmlFor="af-ms-cookie" className="af-a5-muted mb-1">Cookie name</Form.Label>
                       <Form.Control
+                        id="af-ms-cookie"
                         size="sm"
                         placeholder="session"
                         value={form.cookie_name}
                         onChange={(e) => setField({ cookie_name: e.target.value })}
                       />
-                    </Col>
+                    </div>
                   )}
 
                   {form.token_type === 'query' && (
-                    <Col md={6}>
-                      <Form.Label className="text-white small mb-1">Query parameter name</Form.Label>
+                    <div>
+                      <Form.Label htmlFor="af-ms-param" className="af-a5-muted mb-1">Query parameter name</Form.Label>
                       <Form.Control
+                        id="af-ms-param"
                         size="sm"
                         placeholder="token"
                         value={form.param_name}
                         onChange={(e) => setField({ param_name: e.target.value })}
                       />
-                    </Col>
+                    </div>
                   )}
 
-                  <Col md={12}>
-                    <Form.Label className="text-white small mb-1">Value</Form.Label>
+                  <div>
+                    <Form.Label htmlFor="af-ms-value" className="af-a5-muted mb-1">Value</Form.Label>
                     <Form.Control
+                      id="af-ms-value"
                       as="textarea"
                       rows={3}
-                      style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}
-                      placeholder={form.has_value === true
-                        ? 'Empty leaves the stored credential alone. Paste a new one to replace it.'
-                        : 'Paste the token exactly as the application issued it, with no prefix'}
+                      className="af-mono"
+                      placeholder={
+                        form.has_value === true
+                          ? 'Empty leaves the stored credential alone. Paste a new one to replace it.'
+                          : 'Paste the token as issued, with no prefix'
+                      }
                       value={form.token_value}
                       onChange={(e) => setField({ token_value: e.target.value })}
                     />
-                    <div className="text-white-50" style={{ fontSize: '0.7rem' }}>
-                      {storedCredentialSummary(form)}
-                      {' '}
-                      Leave the scheme out of this box. The prefix field adds it, so the same value can be
-                      reused if the header ever changes.
+                    <div className="af-a5-hint mt-1">
+                      {storedCredentialSummary(form)} Leave the scheme out; the prefix field adds it.
                     </div>
-                  </Col>
+                  </div>
 
-                  {/* Cookie attributes. They do not change what is sent on a request, they record what
-                      the application set, which is what makes a missing Secure or HttpOnly flag
-                      reportable later. */}
                   {form.token_type === 'cookie' && (
-                    <>
-                      <Col md={3}>
-                        <Form.Label className="text-white small mb-1">Cookie path</Form.Label>
+                    <div className="af-a5-form-grid">
+                      <div>
+                        <Form.Label className="af-a5-hint mb-1">Cookie path</Form.Label>
                         <Form.Control
                           size="sm"
                           placeholder="/"
                           value={form.cookie_path}
                           onChange={(e) => setField({ cookie_path: e.target.value })}
                         />
-                      </Col>
-                      <Col md={3}>
-                        <Form.Label className="text-white small mb-1">Cookie domain</Form.Label>
+                      </div>
+                      <div>
+                        <Form.Label className="af-a5-hint mb-1">Cookie domain</Form.Label>
                         <Form.Control
                           size="sm"
                           placeholder={targetHost || 'example.com'}
                           value={form.cookie_domain}
                           onChange={(e) => setField({ cookie_domain: e.target.value })}
                         />
-                      </Col>
-                      <Col md={3}>
-                        <Form.Label className="text-white small mb-1">SameSite</Form.Label>
+                      </div>
+                      <div>
+                        <Form.Label className="af-a5-hint mb-1">SameSite</Form.Label>
                         <Form.Select
                           size="sm"
                           value={form.cookie_samesite}
@@ -1267,12 +1473,12 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
                             <option key={s || 'none'} value={s}>{s || 'not set'}</option>
                           ))}
                         </Form.Select>
-                      </Col>
-                      <Col md={3} className="d-flex align-items-end gap-3">
+                      </div>
+                      <div className="af-a5-inline">
                         <Form.Check
                           type="switch"
                           id="cookie-secure"
-                          className="text-white small"
+                          className="af-a5-muted"
                           label="Secure"
                           checked={form.cookie_secure}
                           onChange={(e) => setField({ cookie_secure: e.target.checked })}
@@ -1280,144 +1486,114 @@ const ManageSessionsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
                         <Form.Check
                           type="switch"
                           id="cookie-httponly"
-                          className="text-white small"
+                          className="af-a5-muted"
                           label="HttpOnly"
                           checked={form.cookie_httponly}
                           onChange={(e) => setField({ cookie_httponly: e.target.checked })}
                         />
-                      </Col>
-                    </>
+                      </div>
+                    </div>
                   )}
 
-                  <Col md={12}>
-                    <Form.Label className="text-white small mb-1">Scoped to domains</Form.Label>
-                    <div className="border border-secondary rounded p-2 d-flex flex-wrap gap-1 align-items-center">
+                  <div>
+                    <Form.Label className="af-a5-muted mb-1">Scoped to domains</Form.Label>
+                    <div className="af-a5-inline">
                       {form.scope_domains.map((d) => (
-                        <Badge bg="danger" key={d} className="d-flex align-items-center gap-1">
+                        <span key={d} className="af-a5-tag">
                           {d}
-                          <i role="button" className="bi bi-x" title="Remove" onClick={() => removeDomain(d)} />
-                        </Badge>
+                          <button
+                            type="button"
+                            className="af-option-chip-remove"
+                            aria-label={`Remove ${d}`}
+                            onClick={() => removeDomain(d)}
+                          >
+                            &times;
+                          </button>
+                        </span>
                       ))}
+                    </div>
+                    <Form.Control
+                      size="sm"
+                      className="mt-1"
+                      placeholder={
+                        form.scope_domains.length === 0
+                          ? `Empty means ${targetHost || "the target's own domain"} only`
+                          : 'Add another host, then press Enter'
+                      }
+                      value={domainDraft}
+                      onChange={(e) => {
+                        if (e.target.value.endsWith(',')) addDomain(e.target.value);
+                        else setDomainDraft(e.target.value);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') { e.preventDefault(); addDomain(domainDraft); }
+                        if (e.key === 'Backspace' && domainDraft === '' && form.scope_domains.length > 0) {
+                          removeDomain(form.scope_domains[form.scope_domains.length - 1]);
+                        }
+                      }}
+                      onBlur={() => addDomain(domainDraft)}
+                    />
+                  </div>
+
+                  <div className="af-a5-form-grid">
+                    <div>
+                      <Form.Label htmlFor="token-flow" className="af-a5-muted mb-1">
+                        Auth flow (optional)
+                      </Form.Label>
+                      {renderFlowSelect(form.auth_flow_id, (v) => setField({ auth_flow_id: v }), 'token-flow')}
+                    </div>
+                    <div>
+                      <Form.Label htmlFor="af-ms-expires" className="af-a5-muted mb-1">Expires at</Form.Label>
                       <Form.Control
+                        id="af-ms-expires"
                         size="sm"
-                        className="border-0 bg-transparent text-white flex-grow-1"
-                        style={{ minWidth: '160px', boxShadow: 'none' }}
-                        placeholder={form.scope_domains.length === 0
-                          ? `empty means ${targetHost || "the target's own domain"} only`
-                          : 'add another host, then press Enter'}
-                        value={domainDraft}
-                        onChange={(e) => {
-                          // A pasted list is common, so a comma commits the chip the same way Enter does.
-                          if (e.target.value.endsWith(',')) addDomain(e.target.value);
-                          else setDomainDraft(e.target.value);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') { e.preventDefault(); addDomain(domainDraft); }
-                          if (e.key === 'Backspace' && domainDraft === '' && form.scope_domains.length > 0) {
-                            removeDomain(form.scope_domains[form.scope_domains.length - 1]);
-                          }
-                        }}
-                        onBlur={() => addDomain(domainDraft)}
+                        type="datetime-local"
+                        value={form.expires_at}
+                        onChange={(e) => setField({ expires_at: e.target.value })}
                       />
                     </div>
-                    <div className="text-white-50" style={{ fontSize: '0.7rem' }}>
-                      The token is only attached to requests going to these hosts. Widening this sends your
-                      session to third parties, so add a host only when you know the application does too.
+                    <div className="af-a5-inline">
+                      <Form.Check
+                        type="switch"
+                        id="token-active"
+                        className="af-a5-muted"
+                        label="Active"
+                        checked={form.is_active}
+                        onChange={(e) => setField({ is_active: e.target.checked })}
+                      />
                     </div>
-                  </Col>
+                  </div>
 
-                  <Col md={6}>
-                    <Form.Label className="text-white small mb-1">Auth flow (optional)</Form.Label>
-                    {renderFlowSelect(form.auth_flow_id, (v) => setField({ auth_flow_id: v }), 'token-flow')}
-                    <div className="text-white-50" style={{ fontSize: '0.7rem' }}>
-                      Linking a login flow is what lets Refresh Session re-mint this token automatically:
-                      when it expires, Refresh replays the flow and lifts the new value out of the response.
-                      Leave it blank for a session with no replayable flow (an OAuth or federated login) and
-                      refresh it by pasting a fresh value instead.
-                    </div>
-                  </Col>
-                  <Col md={3}>
-                    <Form.Label className="text-white small mb-1">Expires at</Form.Label>
+                  <div>
+                    <Form.Label htmlFor="af-ms-notes" className="af-a5-muted mb-1">Notes</Form.Label>
                     <Form.Control
+                      id="af-ms-notes"
                       size="sm"
-                      type="datetime-local"
-                      value={form.expires_at}
-                      onChange={(e) => setField({ expires_at: e.target.value })}
-                    />
-                    <div className="text-white-50" style={{ fontSize: '0.7rem' }}>
-                      Optional. Drives Refresh all expired.
-                    </div>
-                  </Col>
-                  <Col md={3} className="d-flex align-items-center">
-                    <Form.Check
-                      type="switch"
-                      id="token-active"
-                      className="text-white small mt-3"
-                      label="Active"
-                      checked={form.is_active}
-                      onChange={(e) => setField({ is_active: e.target.checked })}
-                    />
-                  </Col>
-
-                  <Col md={12}>
-                    <Form.Label className="text-white small mb-1">Notes</Form.Label>
-                    <Form.Control
-                      size="sm"
-                      placeholder="Which account this belongs to, what role it has, anything a re-read needs"
+                      placeholder="Which account this belongs to and what role it has"
                       value={form.notes}
                       onChange={(e) => setField({ notes: e.target.value })}
                     />
-                  </Col>
+                  </div>
 
-                  <Col md={12} className="d-flex align-items-center gap-2 mt-3">
-                    <Button variant="danger" size="sm" onClick={saveToken} disabled={busy || !canSave}>
-                      {busy ? <Spinner size="sm" animation="border" /> : (form.id ? 'Save changes' : 'Create token')}
-                    </Button>
-                    {form.id && (
-                      <Button variant="outline-secondary" size="sm" onClick={newToken} disabled={busy}>
-                        Cancel edit
-                      </Button>
-                    )}
-                    {form.id && (
-                      <Button variant="outline-danger" size="sm" onClick={() => deleteToken(form.id)} disabled={busy}>
-                        Delete
-                      </Button>
-                    )}
-                    {!canSave && (
-                      <span className="text-white-50 small">
-                        {form.has_value === true
-                          ? 'A name is required.'
-                          : 'A name and a value are required.'}
+                  {savedForForm && savedForForm.last_validation_status && (
+                    <div className="af-a5-inline">
+                      <span className={`af-a5-tag ${validationTagTone(savedForForm.last_validation_status)}`.trim()}>
+                        {savedForForm.last_validation_status}
                       </span>
-                    )}
-                    {/* The verdict lives on the saved row rather than in the form, because the form
-                        holds what is being typed and a validation result is something the server
-                        measured. Read it from the list so an unsaved edit cannot appear validated. */}
-                    {savedForForm && savedForForm.last_validation_status && (
-                      <span className="d-flex align-items-center gap-2">
-                        <Badge bg={validationVariant(savedForForm.last_validation_status)}>
-                          {savedForForm.last_validation_status}
-                        </Badge>
-                        <span className="text-white-50 small">
-                          {savedForForm.last_validated_at
-                            ? `checked ${new Date(savedForForm.last_validated_at).toLocaleString()}`
-                            : ''}
-                          . Test and refresh live in Refresh Sessions.
-                        </span>
+                      <span className="af-a5-hint">
+                        {savedForForm.last_validated_at
+                          ? `Checked ${new Date(savedForForm.last_validated_at).toLocaleString()}. `
+                          : ''}
+                        Test and refresh live in Refresh Sessions.
                       </span>
-                    )}
-                  </Col>
-                </Row>
-              </Col>
-            </Row>
-          </>
-        )}
-      </Modal.Body>
-      <Modal.Footer>
-        <Button variant="outline-secondary" onClick={handleClose}>Close</Button>
-      </Modal.Footer>
-    </Modal>
+                    </div>
+                  )}
+                </div>
+              }
+            />
+          )}
+        </div>
+      )}
+    </AppModal>
   );
-};
-
-export default ManageSessionsModal;
+}

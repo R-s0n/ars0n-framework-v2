@@ -1,339 +1,220 @@
-import { useState, useEffect, useMemo } from 'react';
-import { Modal, Button, Form, Table, Badge, OverlayTrigger, Tooltip, InputGroup, Row, Col, Alert } from 'react-bootstrap';
+import React, { useEffect, useMemo } from 'react';
+import { Form } from 'react-bootstrap';
+import {
+  Callout,
+  ConfigureToolSheet,
+  PickerTable,
+  SettingsPane,
+  useConfigDraft,
+} from '../components/ui';
+import { formatCount } from '../utils/formatters';
 
-const ConfigureMetaDataModal = ({ 
-  show, 
-  handleClose, 
+const DEFAULT_STEPS = {
+  screenshots: true,
+  katana: false,
+  ffuf: false,
+  technology: true,
+  ssl: true,
+};
+
+const STANDARD_STEPS = [
+  {
+    key: 'screenshots',
+    label: 'Screenshots',
+    description: 'Capture visual screenshots of web applications for manual analysis',
+  },
+  {
+    key: 'technology',
+    label: 'Technology detection',
+    description: 'Identify frameworks, CMS platforms, server software, and third-party services',
+  },
+  {
+    key: 'ssl',
+    label: 'SSL/TLS analysis',
+    description: 'Certificate details, encryption settings, and potential misconfigurations',
+  },
+];
+
+const ADVANCED_STEPS = [
+  {
+    key: 'katana',
+    label: 'Katana crawl for endpoints',
+    description: 'Fast web crawler for discovering hidden endpoints and content',
+  },
+  {
+    key: 'ffuf',
+    label: 'ffuf fuzz for endpoints',
+    description: 'Fast web fuzzer with support for multiple protocols and filtering',
+  },
+];
+
+const ConfigureMetaDataModal = ({
+  show,
+  handleClose,
   targetURLs = [],
   onSaveConfig,
-  currentConfig
+  currentConfig,
+  activeTarget,
+  loading = false,
+  error = null,
 }) => {
-  const [selectedURLs, setSelectedURLs] = useState(new Set());
-  const [selectedSteps, setSelectedSteps] = useState({
-    screenshots: true,
-    katana: false,
-    ffuf: false,
-    technology: true,
-    ssl: true
+  const allIds = useMemo(() => targetURLs.map((u) => String(u.id)), [targetURLs]);
+
+  const draft = useConfigDraft({
+    show,
+    load: async () => {
+      const steps = currentConfig?.steps ? { ...DEFAULT_STEPS, ...currentConfig.steps } : { ...DEFAULT_STEPS };
+      const urls = currentConfig?.urls
+        ? currentConfig.urls.map((id) => String(id))
+        : allIds;
+      return {
+        values: { steps },
+        defaults: { steps: { ...DEFAULT_STEPS } },
+        selection: new Set(urls),
+        defaultSelection: new Set(allIds),
+      };
+    },
+    validate: ({ values, selection }) => {
+      const steps = values.steps || DEFAULT_STEPS;
+      const anyStep = Object.values(steps).some(Boolean);
+      if (selection.size === 0) return { blockedReason: 'Select at least one URL.' };
+      if (!anyStep) return { blockedReason: 'Select at least one scan step.' };
+      return { blockedReason: null };
+    },
+    save: async ({ values, selection }) => {
+      const idLookup = new Map(targetURLs.map((u) => [String(u.id), u.id]));
+      const urls = [...selection].map((k) => (idLookup.has(k) ? idLookup.get(k) : k));
+      await onSaveConfig?.({ urls, steps: values.steps || DEFAULT_STEPS });
+      return { ok: true };
+    },
   });
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectAll, setSelectAll] = useState(true);
 
-  const standardSteps = [
-    { 
-      key: 'screenshots', 
-      label: 'Screenshots',
-      description: 'Capture visual screenshots of web applications for manual analysis'
-    },
-    { 
-      key: 'technology', 
-      label: 'Technology Detection',
-      description: 'Identify frameworks, CMS platforms, server software, and third-party services'
-    },
-    { 
-      key: 'ssl', 
-      label: 'SSL/TLS Analysis',
-      description: 'Certificate details, encryption settings, and potential vulnerabilities'
-    }
-  ];
-
-  const advancedSteps = [
-    { 
-      key: 'katana', 
-      label: 'Katana - Crawl for Endpoints',
-      description: 'Fast web crawler for discovering hidden endpoints and content'
-    },
-    { 
-      key: 'ffuf', 
-      label: 'FFuf - Fuzz for Endpoints',
-      description: 'Fast web fuzzer with support for multiple protocols and advanced filtering'
-    }
-  ];
-
+  // The list can arrive after the dialog opened. With nothing stored, every URL is selected.
+  const idsKey = allIds.join();
   useEffect(() => {
-    if (show) {
-      if (currentConfig) {
-        setSelectedURLs(new Set(currentConfig.urls || []));
-        setSelectedSteps(currentConfig.steps || {
-          screenshots: true,
-          katana: false,
-          ffuf: false,
-          technology: true,
-          ssl: true
-        });
-        setSelectAll(currentConfig.urls?.length === targetURLs.length);
-      } else if (targetURLs.length > 0) {
-        const allURLIds = new Set(targetURLs.map(url => url.id));
-        setSelectedURLs(allURLIds);
-        setSelectAll(true);
-        setSelectedSteps({
-          screenshots: true,
-          katana: false,
-          ffuf: false,
-          technology: true,
-          ssl: true
-        });
-      }
-    }
-  }, [show, targetURLs, currentConfig]);
+    if (!show || currentConfig?.urls) return;
+    if (!draft.dirty) draft.reload();
+    else if (!draft.dirtyTabs.has('targets')) draft.setSelection(allIds);
+  }, [show, idsKey, currentConfig]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const filteredURLs = useMemo(() => {
-    if (!searchTerm) return targetURLs;
-    const lower = searchTerm.toLowerCase();
-    return targetURLs.filter(url => 
-      url.url.toLowerCase().includes(lower) ||
-      (url.title && url.title.toLowerCase().includes(lower))
-    );
-  }, [targetURLs, searchTerm]);
+  const steps = draft.values?.steps || DEFAULT_STEPS;
+  const enabledStepCount = Object.values(steps).filter(Boolean).length;
 
-  const handleToggleURL = (urlId) => {
-    setSelectedURLs(prev => {
-      const newSet = new Set(prev);
-      if (newSet.has(urlId)) {
-        newSet.delete(urlId);
-      } else {
-        newSet.add(urlId);
-      }
-      setSelectAll(newSet.size === targetURLs.length);
-      return newSet;
-    });
+  const toggleStep = (key) => {
+    draft.setValue('steps', { ...steps, [key]: !steps[key] });
   };
 
-  const handleToggleAll = () => {
-    if (selectAll) {
-      setSelectedURLs(new Set());
-      setSelectAll(false);
-    } else {
-      const allURLIds = new Set(targetURLs.map(url => url.id));
-      setSelectedURLs(allURLIds);
-      setSelectAll(true);
-    }
-  };
+  const columns = useMemo(
+    () => [
+      { key: 'url', label: 'URL', type: 'url', accessor: (u) => u.url },
+      { key: 'title', label: 'Title', type: 'text', accessor: (u) => u.title || '-' },
+      {
+        key: 'status_code',
+        label: 'Status',
+        type: 'status-code',
+        accessor: (u) => (u.status_code != null ? Number(u.status_code) : null),
+      },
+    ],
+    []
+  );
 
-  const handleToggleStep = (stepKey) => {
-    setSelectedSteps(prev => ({
-      ...prev,
-      [stepKey]: !prev[stepKey]
-    }));
-  };
+  const tabs = [
+    {
+      key: 'targets',
+      kind: 'targets',
+      label: 'Targets',
+      count: draft.selection.size,
+      render: () => (
+        <PickerTable
+          tableId="metadata-config-urls"
+          noun={{ one: 'URL', many: 'URLs' }}
+          rows={targetURLs}
+          columns={columns}
+          rowKey={(u) => u.id}
+          selection={draft.selection}
+          onSelectionChange={draft.setSelection}
+          status={loading ? 'loading' : error ? 'error' : 'ready'}
+          error={error}
+          empty={{
+            title: 'No target URLs yet',
+            description: 'Run httpx first to discover live web servers before configuring metadata.',
+          }}
+        />
+      ),
+    },
+    {
+      key: 'options',
+      kind: 'options',
+      label: 'Options',
+      count: `${enabledStepCount} set`,
+      render: () => (
+        <SettingsPane
+          groups={[
+            {
+              key: 'standard',
+              title: 'Standard scans',
+              fullWidth: true,
+              content: (
+                <div className="d-flex flex-column gap-3">
+                  {STANDARD_STEPS.map((step) => (
+                    <div key={step.key}>
+                      <Form.Check
+                        type="switch"
+                        id={`step-${step.key}`}
+                        checked={Boolean(steps[step.key])}
+                        onChange={() => toggleStep(step.key)}
+                        label={step.label}
+                      />
+                      <div className="af-option-help">{step.description}</div>
+                    </div>
+                  ))}
+                </div>
+              ),
+            },
+            {
+              key: 'advanced',
+              title: 'Advanced scans',
+              fullWidth: true,
+              content: (
+                <div className="d-flex flex-column gap-3">
+                  <Callout tone="warning" compact>
+                    These scans can significantly increase scan time (10x to 100x longer). Use selectively for high-value targets.
+                  </Callout>
+                  {ADVANCED_STEPS.map((step) => (
+                    <div key={step.key}>
+                      <Form.Check
+                        type="switch"
+                        id={`step-${step.key}`}
+                        checked={Boolean(steps[step.key])}
+                        onChange={() => toggleStep(step.key)}
+                        label={step.label}
+                      />
+                      <div className="af-option-help">{step.description}</div>
+                    </div>
+                  ))}
+                </div>
+              ),
+            },
+          ]}
+        />
+      ),
+    },
+  ];
 
-  const handleSaveConfig = () => {
-    const config = {
-      urls: Array.from(selectedURLs),
-      steps: selectedSteps
-    };
-    onSaveConfig(config);
-    handleClose();
-  };
-
-  const atLeastOneStepSelected = Object.values(selectedSteps).some(v => v);
+  const leadParts = [activeTarget?.scope_target, 'Metadata collection'].filter(Boolean);
 
   return (
-    <Modal 
-      data-bs-theme="dark" 
-      show={show} 
-      onHide={handleClose} 
+    <ConfigureToolSheet
+      show={show}
+      onHide={handleClose}
       size="xl"
-      dialogClassName="modal-90w"
-    >
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">Configure Metadata Scan</Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        <Row>
-          <Col md={6}>
-            <h5 className="text-danger mb-3">Select Scan Steps</h5>
-            
-            <div className="mb-4">
-              <h6 className="text-white mb-3">Standard Scans</h6>
-              <Form>
-                {standardSteps.map(step => (
-                  <div key={step.key} className="mb-3">
-                    <Form.Check
-                      type="checkbox"
-                      id={`step-${step.key}`}
-                      checked={selectedSteps[step.key]}
-                      onChange={() => handleToggleStep(step.key)}
-                      label={
-                        <div>
-                          <div className="text-white fw-bold">{step.label}</div>
-                          <div className="text-white-50 small">{step.description}</div>
-                        </div>
-                      }
-                    />
-                  </div>
-                ))}
-              </Form>
-            </div>
-
-            <div className="border-top border-secondary pt-4 mb-4">
-              <div className="d-flex align-items-center mb-3">
-                <h6 className="text-warning mb-0 me-2">Advanced Scans</h6>
-                <i className="bi bi-exclamation-triangle-fill text-warning"></i>
-              </div>
-              <Alert variant="warning" className="py-2 px-3 mb-3" style={{ fontSize: '0.85rem' }}>
-                <i className="bi bi-clock-history me-2"></i>
-                <strong>Warning:</strong> These scans can significantly increase scan time (10x-100x longer). 
-                Use selectively for high-value targets.
-              </Alert>
-              <Form>
-                {advancedSteps.map(step => (
-                  <div key={step.key} className="mb-3">
-                    <Form.Check
-                      type="checkbox"
-                      id={`step-${step.key}`}
-                      checked={selectedSteps[step.key]}
-                      onChange={() => handleToggleStep(step.key)}
-                      label={
-                        <div>
-                          <div className="text-white fw-bold">{step.label}</div>
-                          <div className="text-white-50 small">{step.description}</div>
-                        </div>
-                      }
-                    />
-                  </div>
-                ))}
-              </Form>
-            </div>
-
-            {!atLeastOneStepSelected && (
-              <Alert variant="danger">
-                <i className="bi bi-exclamation-triangle me-2"></i>
-                Please select at least one scan step
-              </Alert>
-            )}
-          </Col>
-
-          <Col md={6}>
-            <div className="d-flex justify-content-between align-items-center mb-3">
-              <h5 className="text-danger mb-0">Select Target URLs</h5>
-              <Badge bg="secondary">
-                {selectedURLs.size} of {targetURLs.length} selected
-              </Badge>
-            </div>
-
-            <InputGroup className="mb-3">
-              <InputGroup.Text>
-                <i className="bi bi-search"></i>
-              </InputGroup.Text>
-              <Form.Control
-                type="text"
-                placeholder="Search URLs or titles..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-              />
-              {searchTerm && (
-                <Button 
-                  variant="outline-secondary" 
-                  onClick={() => setSearchTerm('')}
-                >
-                  <i className="bi bi-x"></i>
-                </Button>
-              )}
-            </InputGroup>
-
-            <div className="mb-3">
-              <Form.Check
-                type="checkbox"
-                id="select-all"
-                checked={selectAll}
-                onChange={handleToggleAll}
-                label={<span className="fw-bold">Select All URLs</span>}
-              />
-            </div>
-
-            <div style={{ maxHeight: '400px', overflowY: 'auto' }}>
-              <Table striped hover size="sm" className="mb-0">
-                <thead className="sticky-top bg-dark">
-                  <tr>
-                    <th style={{ width: '50px' }}>
-                      <Form.Check
-                        type="checkbox"
-                        checked={selectAll}
-                        onChange={handleToggleAll}
-                      />
-                    </th>
-                    <th>URL</th>
-                    <th style={{ width: '100px' }} className="text-center">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredURLs.map(url => (
-                    <tr key={url.id}>
-                      <td>
-                        <Form.Check
-                          type="checkbox"
-                          checked={selectedURLs.has(url.id)}
-                          onChange={() => handleToggleURL(url.id)}
-                        />
-                      </td>
-                      <td>
-                        <OverlayTrigger
-                          placement="top"
-                          overlay={<Tooltip>{url.url}</Tooltip>}
-                        >
-                          <div 
-                            className="text-truncate" 
-                            style={{ maxWidth: '300px', cursor: 'pointer' }}
-                          >
-                            {url.url}
-                          </div>
-                        </OverlayTrigger>
-                        {url.title && (
-                          <div className="text-white-50 small text-truncate" style={{ maxWidth: '300px' }}>
-                            {url.title}
-                          </div>
-                        )}
-                      </td>
-                      <td className="text-center">
-                        <Badge bg={url.status_code >= 200 && url.status_code < 300 ? 'success' : 'warning'}>
-                          {url.status_code || 'N/A'}
-                        </Badge>
-                      </td>
-                    </tr>
-                  ))}
-                  {filteredURLs.length === 0 && (
-                    <tr>
-                      <td colSpan="3" className="text-center text-white-50">
-                        No URLs match your search
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </Table>
-            </div>
-          </Col>
-        </Row>
-      </Modal.Body>
-      <Modal.Footer>
-        <div className="d-flex justify-content-between w-100 align-items-center">
-          <div className="text-white-50">
-            <i className="bi bi-info-circle me-2"></i>
-            {selectedURLs.size > 0 && atLeastOneStepSelected ? (
-              <span>
-                Configuration: {selectedURLs.size} URL{selectedURLs.size !== 1 ? 's' : ''} with{' '}
-                {Object.values(selectedSteps).filter(v => v).length} step{Object.values(selectedSteps).filter(v => v).length !== 1 ? 's' : ''}
-              </span>
-            ) : (
-              <span>Select at least one URL and one scan step</span>
-            )}
-          </div>
-          <div>
-            <Button variant="secondary" onClick={handleClose} className="me-2">
-              Cancel
-            </Button>
-            <Button 
-              variant="danger" 
-              onClick={handleSaveConfig}
-              disabled={selectedURLs.size === 0 || !atLeastOneStepSelected}
-            >
-              <i className="bi bi-save me-2"></i>
-              Save Configuration
-            </Button>
-          </div>
-        </div>
-      </Modal.Footer>
-    </Modal>
+      title="Configure metadata"
+      lead={leadParts.join(' \u00b7 ')}
+      tabs={tabs}
+      draft={draft}
+      saveLabel={`Save (${formatCount(draft.selection.size)} ${draft.selection.size === 1 ? 'URL' : 'URLs'})`}
+      metaText={`${formatCount(draft.selection.size)} URLs \u00b7 ${enabledStepCount} ${enabledStepCount === 1 ? 'step' : 'steps'}`}
+    />
   );
 };
 

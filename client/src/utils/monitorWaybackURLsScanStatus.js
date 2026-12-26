@@ -1,4 +1,4 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
 const monitorWaybackURLsScanStatus = async (
   activeTarget,
   setWaybackURLsScans,
@@ -9,7 +9,7 @@ const monitorWaybackURLsScanStatus = async (
   if (!activeTarget) return;
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/waybackurls`
     );
 
@@ -38,6 +38,14 @@ const monitorWaybackURLsScanStatus = async (
 
       if (mostRecentScan.status === 'pending' || mostRecentScan.status === 'running') {
         setIsWaybackURLsScanning(true);
+        monitorActiveScan(
+          mostRecentScan.scan_id,
+          setIsWaybackURLsScanning,
+          setWaybackURLsScans,
+          setMostRecentWaybackURLsScan,
+          setMostRecentWaybackURLsScanStatus,
+          activeTarget
+        );
       } else {
         setIsWaybackURLsScanning(false);
       }
@@ -62,7 +70,7 @@ export const monitorActiveScan = async (
 ) => {
   const poll = async () => {
     try {
-      const response = await fetch(
+      const response = await targetFetch(
         `/api/waybackurls/status/${scanId}`
       );
       
@@ -88,11 +96,11 @@ export const monitorActiveScan = async (
         });
       }
       
-      if (scanStatus.status === 'success' || scanStatus.status === 'failed' || scanStatus.status === 'error') {
+      if (scanStatus.status === 'pending' || scanStatus.status === 'running') {
+        pollTimeout(poll, 1000);
+      } else {
         setIsWaybackURLsScanning(false);
         return scanStatus;
-      } else if (scanStatus.status === 'pending' || scanStatus.status === 'running') {
-        pollTimeout(poll, 1000);
       }
     } catch (error) {
       console.error('Error monitoring WaybackURLs scan:', error);

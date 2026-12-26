@@ -61,6 +61,8 @@ npx vitest run
 npm run build
 ```
 
+The UI contract test (`npx vitest run src/styles/uiContract.test.js`) enforces tool record names, one-lines, closed status words, and requirement vocabularies with zero allowlist.
+
 ### 5. MCP Server (`docker/mcp-server/`)
 
 ```bash

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, Form, InputGroup, Button, Spinner, ProgressBar } from 'react-bootstrap';
+import { Form, InputGroup, Button, Spinner, ProgressBar } from 'react-bootstrap';
+import { AppModal, Callout } from '../components/ui';
 import RequestFlowChart from '../components/RequestFlowChart';
 import BuiltFlowRunMap from '../components/BuiltFlowRunMap';
 import QueryLanguageHelp from '../components/QueryLanguageHelp';
@@ -287,12 +288,12 @@ const RUN_TERMINAL_STATUSES = [
 // it does render straight from node data is the status badge, so that is the channel the results
 // travel down.
 const RUN_STATE_PAINT = {
-  pending: { bg: '#343a40', fg: '#adb5bd', word: 'pending' },
-  running: { bg: '#0dcaf0', fg: '#04252b', word: 'sending' },
-  skipped: { bg: '#ffc107', fg: '#332701', word: 'skipped' },
-  failed: { bg: '#dc3545', fg: '#ffffff', word: 'failed' },
-  never_ran: { bg: '#5a4300', fg: '#ffc107', word: 'never ran' },
-  sent_no_status: { bg: '#495057', fg: '#e9ecef', word: 'sent, no status' },
+  pending: { bg: 'var(--surface-raised)', fg: 'var(--flow-silver)', word: 'pending' },
+  running: { bg: 'var(--flow-cyan)', fg: 'var(--flow-cyan-bg)', word: 'sending' },
+  skipped: { bg: 'var(--warning-icon)', fg: 'var(--flow-warn-deep)', word: 'skipped' },
+  failed: { bg: 'var(--danger-icon)', fg: 'var(--red-fg)', word: 'failed' },
+  never_ran: { bg: 'var(--flow-warn-amber)', fg: 'var(--warning-icon)', word: 'never ran' },
+  sent_no_status: { bg: 'var(--flow-border)', fg: 'var(--flow-badge-light)', word: 'sent, no status' },
 };
 
 const RUN_LEGEND = [
@@ -694,14 +695,14 @@ const SourceBadge = ({ source }) => {
     return (
       <span
         className="d-inline-flex align-items-center rounded overflow-hidden me-1 align-middle"
-        style={{ fontSize: '0.72rem', border: '1px solid #dc3545', lineHeight: 1.7 }}
+        style={{ fontSize: 'var(--font-size-12)', border: '1px solid var(--danger-icon)', lineHeight: 1.7 }}
         title={SOURCE_TITLES[SOURCE_BOTH]}
       >
-        <span style={{ background: '#495057', color: '#e9ecef', padding: '0 5px' }}>
+        <span style={{ background: 'var(--flow-border)', color: 'var(--flow-badge-light)', padding: '0 5px' }}>
           <i className="bi bi-eye me-1" />
           passive
         </span>
-        <span style={{ background: '#dc3545', color: '#fff', fontWeight: 700, padding: '0 5px' }}>
+        <span style={{ background: 'var(--danger-icon)', color: 'var(--red-fg)', fontWeight: 700, padding: '0 5px' }}>
           <i className="bi bi-broadcast-pin me-1" />
           active
         </span>
@@ -712,7 +713,7 @@ const SourceBadge = ({ source }) => {
     return (
       <span
         className="badge bg-dark border border-danger text-danger me-1"
-        style={{ fontSize: '0.72rem' }}
+        style={{ fontSize: 'var(--font-size-12)' }}
         title={SOURCE_TITLES[SOURCE_ACTIVE]}
       >
         <i className="bi bi-broadcast-pin me-1" />
@@ -724,7 +725,7 @@ const SourceBadge = ({ source }) => {
     return (
       <span
         className="badge bg-dark border border-secondary text-white-50 me-1"
-        style={{ fontSize: '0.72rem' }}
+        style={{ fontSize: 'var(--font-size-12)' }}
         title={SOURCE_TITLES[SOURCE_PASSIVE]}
       >
         <i className="bi bi-eye me-1" />
@@ -736,7 +737,7 @@ const SourceBadge = ({ source }) => {
 };
 
 const DetailRow = ({ label, mono, children }) => (
-  <div className="d-flex mb-1" style={{ fontSize: '0.72rem' }}>
+  <div className="d-flex mb-1" style={{ fontSize: 'var(--font-size-12)' }}>
     <div className="text-white-50 flex-shrink-0" style={{ width: '86px' }}>{label}</div>
     <div
       className="text-white"
@@ -762,7 +763,7 @@ const DetailRow = ({ label, mono, children }) => (
 // read, so its connector says "redirect" alone while the graph is in run mode. That only happens for
 // steps this run did not send, where there is no run status to label it with anyway.
 function runStateBadge(paintKey, overrideWord) {
-  const paint = RUN_STATE_PAINT[paintKey] || { bg: '#495057', fg: '#ffffff', word: paintKey };
+  const paint = RUN_STATE_PAINT[paintKey] || { bg: 'var(--flow-border)', fg: 'var(--red-fg)', word: paintKey };
   return (
     <span
       style={{
@@ -785,8 +786,8 @@ const RunLegendChip = ({ item }) => {
   if (item.key === 'sent') {
     return (
       <span className="d-inline-flex align-items-center me-3" title={item.hint}>
-        <span className="badge bg-success me-1" style={{ fontSize: '0.72rem' }}>200</span>
-        <span className="text-white-50" style={{ fontSize: '0.72rem' }}>{item.label}</span>
+        <span className="badge bg-success me-1" style={{ fontSize: 'var(--font-size-12)' }}>200</span>
+        <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>{item.label}</span>
       </span>
     );
   }
@@ -798,7 +799,7 @@ const RunLegendChip = ({ item }) => {
         style={{
           background: paint.bg,
           color: paint.fg,
-          fontSize: '0.72rem',
+          fontSize: 'var(--font-size-12)',
           fontWeight: 700,
           borderRadius: 3,
           padding: '1px 5px',
@@ -2191,7 +2192,7 @@ export const RequestFlowsModal = ({
     if (!entries.length) return null;
     entries.sort((a, b) => a[0].localeCompare(b[0]));
     return entries.map(([key, count]) => (
-      <span key={key} className={`badge bg-${statusClassVariant(key)} me-1`} style={{ fontSize: '0.72rem' }}>
+      <span key={key} className={`badge bg-${statusClassVariant(key)} me-1`} style={{ fontSize: 'var(--font-size-12)' }}>
         {key} {count}
       </span>
     ));
@@ -2233,8 +2234,8 @@ export const RequestFlowsModal = ({
         className="rfl-flow-row px-2 py-2 border-bottom border-secondary"
         style={{
           cursor: 'pointer',
-          borderLeft: `3px solid ${selected ? '#dc3545' : 'transparent'}`,
-          backgroundColor: selected ? '#2b3035' : 'transparent',
+          borderLeft: `3px solid ${selected ? 'var(--danger-icon)' : 'transparent'}`,
+          backgroundColor: selected ? 'var(--flow-card-bg-alt)' : 'transparent',
         }}
         title={[
           title ? `${title}${placeholderTitle ? ' (not named yet)' : ''}\n` : '',
@@ -2268,7 +2269,7 @@ export const RequestFlowsModal = ({
             {built && (
               <span
                 className="badge bg-primary ms-1 flex-shrink-0"
-                style={{ fontSize: '0.72rem' }}
+                style={{ fontSize: 'var(--font-size-12)' }}
                 title="A built flow: ordered steps you can edit, condition and branch in the Request Flow Builder. It is not a recording of traffic; its map is drawn from the trace of a run."
               >
                 built
@@ -2280,7 +2281,7 @@ export const RequestFlowsModal = ({
             {verification && (
               <span
                 className={`badge ms-1 flex-shrink-0 ${VERIFY_BADGES[verification].className}`}
-                style={{ fontSize: '0.72rem' }}
+                style={{ fontSize: 'var(--font-size-12)' }}
                 title={`${VERIFY_BADGES[verification].hint}${lastRunAt ? `\n\nLast run: ${lastRunAt}` : ''}`}
               >
                 <i className={`bi ${VERIFY_BADGES[verification].icon} me-1`} />
@@ -2292,7 +2293,7 @@ export const RequestFlowsModal = ({
             {runOutcome && (
               <span
                 className={`badge ms-1 flex-shrink-0 ${runOutcome.className}`}
-                style={{ fontSize: '0.72rem' }}
+                style={{ fontSize: 'var(--font-size-12)' }}
                 title={runOutcome.hint}
               >
                 {runOutcome.word}
@@ -2302,7 +2303,7 @@ export const RequestFlowsModal = ({
         )}
         <div
           className="text-truncate"
-          style={{ fontFamily: built ? undefined : MONO, fontSize: title ? '0.68rem' : '0.75rem' }}
+          style={{ fontFamily: built ? undefined : MONO, fontSize: 'var(--font-size-12)' }}
         >
           {method && !built && (
             <span className={`fw-bold me-1 ${title ? 'text-white-50' : 'text-warning'}`}>{method}</span>
@@ -2316,7 +2317,7 @@ export const RequestFlowsModal = ({
           {owningRun && (
             <span
               className={`badge bg-${runIsLive ? 'danger' : 'secondary'} me-1`}
-              style={{ fontSize: '0.72rem' }}
+              style={{ fontSize: 'var(--font-size-12)' }}
               title={runIsLive ? 'A run of this flow is in progress.' : 'This flow was run in this session.'}
             >
               <i className="bi bi-play-fill me-1" />
@@ -2329,17 +2330,17 @@ export const RequestFlowsModal = ({
               false for the rest - so none of them is drawn for one. */}
           {!built && renderStatusSummary(flow.status_summary)}
           {!built && flow.has_redirects && (
-            <span className="badge bg-info me-1" style={{ fontSize: '0.72rem' }}>
+            <span className="badge bg-info me-1" style={{ fontSize: 'var(--font-size-12)' }}>
               <i className="bi bi-signpost-split me-1" />redirects
             </span>
           )}
           {!built && flow.has_body && (
-            <span className="badge bg-secondary me-1" style={{ fontSize: '0.72rem' }}>body</span>
+            <span className="badge bg-secondary me-1" style={{ fontSize: 'var(--font-size-12)' }}>body</span>
           )}
           {!built && flow.root_kind === 'burst' && (
             <span
               className="badge bg-dark border border-secondary text-white-50"
-              style={{ fontSize: '0.72rem' }}
+              style={{ fontSize: 'var(--font-size-12)' }}
               title="No navigation rooted this one. It was cut out of a tab that never navigated, using an idle gap, so its boundaries are a heuristic rather than a page load."
             >
               burst
@@ -2363,7 +2364,7 @@ export const RequestFlowsModal = ({
             </>
           )}
         </div>
-        <div className="text-white-50" style={{ fontSize: '0.72rem' }}>
+        <div className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
           {/* started_at on a built flow is its created_at (BuiltFlowSummaries scans the two columns
               into StartedAt/EndedAt), so it is labelled for what it is rather than as a start. */}
           {built && formatTimestamp(flow.started_at) ? 'created ' : ''}
@@ -2382,7 +2383,7 @@ export const RequestFlowsModal = ({
         value={selectedVersionId}
         onChange={(e) => pickVersion(e.target.value)}
         className="bg-dark text-white border-secondary"
-        style={{ fontSize: '0.7rem' }}
+        style={{ fontSize: 'var(--font-size-12)' }}
         data-bs-theme="dark"
         aria-label="Which saved version of this request to edit, and to send when the flow runs"
       >
@@ -2414,12 +2415,12 @@ export const RequestFlowsModal = ({
         {versions.length > 0 && (
           <div className="mb-2">
             {renderVersionPicker()}
-            <div className="text-white-50 mt-1" style={{ fontSize: '0.72rem' }}>
+            <div className="text-white-50 mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
               {versions.length === 1
                 ? 'One version: the request as it was captured.'
                 : `${versions.length} versions. The original is what the target actually sent and cannot be changed.`}
             </div>
-            <div className="text-info mt-1" style={{ fontSize: '0.72rem' }}>
+            <div className="text-info mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
               <i className="bi bi-play-circle me-1" />
               Running the flow sends the version selected here for this request.
             </div>
@@ -2427,7 +2428,7 @@ export const RequestFlowsModal = ({
         )}
 
         {editorError && (
-          <div className="text-danger mb-2" style={{ fontSize: '0.7rem' }}>
+          <div className="text-danger mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
             <i className="bi bi-exclamation-triangle me-1" />
             {editorError}
           </div>
@@ -2449,7 +2450,7 @@ export const RequestFlowsModal = ({
           className="bg-dark text-white border-secondary"
           style={{
             fontFamily: MONO,
-            fontSize: '0.7rem',
+            fontSize: 'var(--font-size-12)',
             whiteSpace: 'pre',
             overflowWrap: 'normal',
             overflowX: 'auto',
@@ -2480,13 +2481,13 @@ export const RequestFlowsModal = ({
         </InputGroup>
 
         {saveError && (
-          <div className="text-danger mt-2" style={{ fontSize: '0.7rem' }}>
+          <div className="text-danger mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
             <i className="bi bi-exclamation-triangle me-1" />
             {saveError}
           </div>
         )}
         {saveNotice && (
-          <div className="text-info mt-2" style={{ fontSize: '0.7rem' }}>
+          <div className="text-info mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
             <i className="bi bi-info-circle me-1" />
             {saveNotice}
           </div>
@@ -2506,8 +2507,8 @@ export const RequestFlowsModal = ({
         <div className="d-flex gap-2 mt-2">
           <Button
             size="sm"
-            variant="danger"
-            className="flex-grow-1"
+            variant="light"
+            className="af-btn-primary flex-grow-1"
             disabled={!versionsAvailable || !dirty || saving || editorLoading}
             onClick={saveVersion}
             title={
@@ -2524,7 +2525,7 @@ export const RequestFlowsModal = ({
           </Button>
           <Button
             size="sm"
-            variant="outline-secondary"
+            variant="secondary"
             disabled={!dirty || saving || !selectedVersion}
             onClick={revertDraft}
             title="Throw away the unsaved edits and go back to the selected version's bytes."
@@ -2533,7 +2534,7 @@ export const RequestFlowsModal = ({
           </Button>
         </div>
 
-        <div className="text-white-50 mt-2" style={{ fontSize: '0.72rem' }}>
+        <div className="text-white-50 mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
           {original
             ? 'Editing the original as it was captured. Saving creates a child version; the original itself is never changed.'
             : 'Saving creates a new version below the one selected above. Nothing is ever overwritten, so every earlier version stays reachable.'}
@@ -2633,7 +2634,7 @@ export const RequestFlowsModal = ({
       </label>
       <textarea
         className="form-control form-control-sm bg-dark text-white border-secondary"
-        style={{ fontSize: '0.74rem' }}
+        style={{ fontSize: 'var(--font-size-12)' }}
         rows={4}
         placeholder="What does this flow do, and what is it for?"
         value={descDraft}
@@ -2643,8 +2644,8 @@ export const RequestFlowsModal = ({
       <div className="d-flex align-items-center mt-2">
         <button
           type="button"
-          className="btn btn-sm btn-danger me-2"
-          style={{ fontSize: '0.72rem' }}
+          className="btn btn-sm af-btn-primary me-2"
+          style={{ fontSize: 'var(--font-size-12)' }}
           onClick={saveFlowName}
           disabled={namingSaving || !namingDirty || !nameDraft.trim()}
           title={
@@ -2660,8 +2661,8 @@ export const RequestFlowsModal = ({
         {allowClear && (savedName || savedDesc) && (
           <button
             type="button"
-            className="btn btn-sm btn-outline-secondary me-2"
-            style={{ fontSize: '0.72rem' }}
+            className="btn btn-sm btn-secondary me-2"
+            style={{ fontSize: 'var(--font-size-12)' }}
             onClick={clearFlowName}
             disabled={namingSaving}
             title="Remove the name and description. The flow goes back to showing the request that started it."
@@ -2729,7 +2730,8 @@ export const RequestFlowsModal = ({
   const renderRunFlowButton = (label) => (
     <Button
       size="sm"
-      variant="danger"
+      variant="light"
+      className="af-btn-primary"
       disabled={builtReplaying || builtLoading || !selectedFlowId}
       onClick={replayBuiltFlow}
       title={builtPlan.known
@@ -2779,13 +2781,13 @@ export const RequestFlowsModal = ({
     const header = (
       <div className="mb-2">
         {builtReplayError && (
-          <div className="text-danger mb-2" style={{ fontSize: '0.7rem' }}>
+          <div className="text-danger mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
             <i className="bi bi-exclamation-triangle me-1" />
             {builtReplayError}
           </div>
         )}
         {builtRunError && (
-          <div className="text-warning mb-2" style={{ fontSize: '0.7rem' }}>
+          <div className="text-warning mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
             <i className="bi bi-exclamation-triangle me-1" />
             {builtRunError}
           </div>
@@ -2809,7 +2811,7 @@ export const RequestFlowsModal = ({
                   This flow has run before, but that run&apos;s trace could not be read, so its map
                   cannot be drawn.
                 </div>
-                <div className="mt-2" style={{ fontSize: '0.72rem' }}>
+                <div className="mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
                   {builtRunAt && <>The run was at {builtRunAt}. </>}
                   Running it again records a new trace and draws the map from that.
                 </div>
@@ -2817,14 +2819,14 @@ export const RequestFlowsModal = ({
             ) : (
               <>
                 <div className="fw-semibold text-warning">This flow has never been run.</div>
-                <div className="mt-2 mx-auto" style={{ fontSize: '0.74rem', maxWidth: '46rem' }}>
+                <div className="mt-2 mx-auto" style={{ fontSize: 'var(--font-size-12)', maxWidth: '46rem' }}>
                   There is no map because nothing has been sent yet. A built flow is ordered steps
                   somebody wrote: until it runs, nothing has confirmed the target still answers them,
                   that its placeholders resolve, or that the branch it is built around is the branch
                   that fires. That is what makes it UNVERIFIED, and it is a statement about evidence,
                   not about the flow being wrong.
                 </div>
-                <div className="mt-2 mx-auto" style={{ fontSize: '0.74rem', maxWidth: '46rem' }}>
+                <div className="mt-2 mx-auto" style={{ fontSize: 'var(--font-size-12)', maxWidth: '46rem' }}>
                   Run it and the runner records every execution in order, the condition that matched
                   on each one, the branch it took and where it stopped. That trace is the map, and it
                   is drawn here.
@@ -2858,7 +2860,7 @@ export const RequestFlowsModal = ({
           {builtVerification && (
             <span
               className={`badge ${VERIFY_BADGES[builtVerification].className}`}
-              style={{ fontSize: '0.72rem' }}
+              style={{ fontSize: 'var(--font-size-12)' }}
               title={VERIFY_BADGES[builtVerification].hint}
             >
               <i className={`bi ${VERIFY_BADGES[builtVerification].icon} me-1`} />
@@ -2866,7 +2868,7 @@ export const RequestFlowsModal = ({
             </span>
           )}
           {builtRunFresh && (
-            <span className="badge bg-dark border border-success text-success" style={{ fontSize: '0.72rem' }}
+            <span className="badge bg-dark border border-success text-success" style={{ fontSize: 'var(--font-size-12)' }}
               title="This run happened just now, from this screen. The map below is its trace.">
               <i className="bi bi-check-circle me-1" />
               just ran
@@ -2883,7 +2885,7 @@ export const RequestFlowsModal = ({
               failed at its first step is still a current map of a flow that failed at its first
               step. */}
           {String(builtRun.outcome || '').trim().toLowerCase() !== 'completed' && (
-            <span className="badge bg-danger" style={{ fontSize: '0.72rem' }}
+            <span className="badge bg-danger" style={{ fontSize: 'var(--font-size-12)' }}
               title="The run's own verdict. Being current and being successful are different facts.">
               <i className="bi bi-flag-fill me-1" />
               that run {String(builtRun.outcome || 'ended').trim()}
@@ -2934,13 +2936,13 @@ export const RequestFlowsModal = ({
           BUILT FLOW
         </div>
         {builtLoading && (
-          <div className="text-white-50 mb-2" style={{ fontSize: '0.7rem' }}>
+          <div className="text-white-50 mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
             <Spinner animation="border" size="sm" variant="danger" className="me-2" />
             Reading it from the builder.
           </div>
         )}
         {builtDetailError && (
-          <div className="text-danger mb-2" style={{ fontSize: '0.7rem' }}>
+          <div className="text-danger mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
             <i className="bi bi-exclamation-triangle me-1" />
             {builtDetailError}
           </div>
@@ -2977,7 +2979,7 @@ export const RequestFlowsModal = ({
             <>
               <span
                 className={`badge ${VERIFY_BADGES[builtVerification].className}`}
-                style={{ fontSize: '0.72rem' }}
+                style={{ fontSize: 'var(--font-size-12)' }}
                 title={VERIFY_BADGES[builtVerification].hint}
               >
                 <i className={`bi ${VERIFY_BADGES[builtVerification].icon} me-1`} />
@@ -2998,7 +3000,7 @@ export const RequestFlowsModal = ({
             STEPS
           </div>
           {steps.length === 0 ? (
-            <div className="text-white-50 fst-italic" style={{ fontSize: '0.72rem' }}>
+            <div className="text-white-50 fst-italic" style={{ fontSize: 'var(--font-size-12)' }}>
               {builtLoading ? 'Loading.' : 'No steps came back for this flow.'}
             </div>
           ) : (
@@ -3017,22 +3019,22 @@ export const RequestFlowsModal = ({
                 <div
                   key={step.id}
                   className="border-bottom border-secondary py-1 px-1"
-                  style={picked ? { backgroundColor: '#2b3035', borderLeft: '3px solid #dc3545' } : undefined}
+                  style={picked ? { backgroundColor: 'var(--flow-card-bg-alt)', borderLeft: '3px solid var(--danger-icon)' } : undefined}
                 >
                   <div className="d-flex align-items-center">
                     <span className="text-white-50 me-2" style={{ fontSize: '0.75rem' }}>
                       {step.step_order}
                     </span>
-                    <span className="text-white text-truncate flex-grow-1" style={{ fontSize: '0.72rem' }}>
+                    <span className="text-white text-truncate flex-grow-1" style={{ fontSize: 'var(--font-size-12)' }}>
                       {step.name || '(unnamed step)'}
                     </span>
                     {step.enabled === false && (
-                      <span className="badge bg-secondary ms-1" style={{ fontSize: '0.72rem' }} title="Turned off: a run skips it.">
+                      <span className="badge bg-secondary ms-1" style={{ fontSize: 'var(--font-size-12)' }} title="Turned off: a run skips it.">
                         off
                       </span>
                     )}
                     {pv.in_scope === false && (
-                      <span className="badge bg-danger ms-1" style={{ fontSize: '0.72rem' }} title="Outside this target's scope rules. A replay refuses it.">
+                      <span className="badge bg-danger ms-1" style={{ fontSize: 'var(--font-size-12)' }} title="Outside this target's scope rules. A replay refuses it.">
                         out of scope
                       </span>
                     )}
@@ -3042,18 +3044,18 @@ export const RequestFlowsModal = ({
                     <span className="text-info">{line.path || pv.target || ''}</span>
                   </div>
                   {Number(pv.conditions) > 0 && (
-                    <div className="text-white-50" style={{ fontSize: '0.72rem' }}>
+                    <div className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
                       {Number(pv.conditions)} condition{Number(pv.conditions) === 1 ? '' : 's'} decide what happens next
                     </div>
                   )}
                   {ranTimes !== null && (
                     ranTimes > 0 ? (
-                      <div className="text-white-50" style={{ fontSize: '0.72rem' }}>
+                      <div className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
                         <i className="bi bi-play-circle me-1" />
                         entered {ranTimes} time{ranTimes === 1 ? '' : 's'} on the run drawn on the left
                       </div>
                     ) : (
-                      <div className="text-warning" style={{ fontSize: '0.72rem' }}>
+                      <div className="text-warning" style={{ fontSize: 'var(--font-size-12)' }}>
                         <i className="bi bi-dash-circle me-1" />
                         not in that run&apos;s trace. Not the same as passing.
                       </div>
@@ -3073,7 +3075,7 @@ export const RequestFlowsModal = ({
 
         <Button
           size="sm"
-          variant="outline-info"
+          variant="secondary"
           className="w-100 mt-3"
           disabled={!onEditAsFlow}
           onClick={() => onEditAsFlow && onEditAsFlow(String(selectedFlowId))}
@@ -3085,7 +3087,7 @@ export const RequestFlowsModal = ({
           Open in Request Flow Builder
         </Button>
         {!onEditAsFlow && (
-          <div className="text-white-50 mt-1" style={{ fontSize: '0.72rem' }}>
+          <div className="text-white-50 mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
             This view was opened without a builder to hand the flow to. Open Request Flow Builder
             from the URL workflow and this flow is in its list.
           </div>
@@ -3164,7 +3166,7 @@ export const RequestFlowsModal = ({
             SELECTED REQUEST
           </div>
           {!selectedNode ? (
-            <div className="text-white-50 fst-italic" style={{ fontSize: '0.72rem' }}>
+            <div className="text-white-50 fst-italic" style={{ fontSize: 'var(--font-size-12)' }}>
               Click a request in the graph to see it, edit its bytes, and replay it.
             </div>
           ) : (
@@ -3205,7 +3207,7 @@ export const RequestFlowsModal = ({
               {/* The one and only way to move this request into the repeater. */}
               <Button
                 size="sm"
-                variant="outline-danger"
+                variant="secondary"
                 className="w-100 mt-2"
                 disabled={!onOpenInRepeater}
                 onClick={() => onOpenInRepeater && onOpenInRepeater(String(selectedNode.id))}
@@ -3217,7 +3219,7 @@ export const RequestFlowsModal = ({
                 Replay Single Request
               </Button>
               {!onOpenInRepeater && (
-                <div className="text-white-50 mt-1" style={{ fontSize: '0.72rem' }}>
+                <div className="text-white-50 mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
                   This view was opened without a repeater to hand requests to.
                 </div>
               )}
@@ -3260,7 +3262,7 @@ export const RequestFlowsModal = ({
                 </span>
                 <span
                   className="badge bg-dark border border-secondary text-white-50"
-                  style={{ fontSize: '0.72rem', minWidth: 44 }}
+                  style={{ fontSize: 'var(--font-size-12)', minWidth: 44 }}
                 >
                   {step.method || (send && send.node && send.node.method) || '?'}
                 </span>
@@ -3274,7 +3276,7 @@ export const RequestFlowsModal = ({
                 {send && send.edited && (
                   <span
                     className="badge bg-warning text-dark"
-                    style={{ fontSize: '0.72rem' }}
+                    style={{ fontSize: 'var(--font-size-12)' }}
                     title={`Your edited bytes will be sent: "${(send.version && send.version.label) || 'edited'}"`}
                   >
                     <i className="bi bi-pencil-fill me-1" />
@@ -3325,12 +3327,12 @@ export const RequestFlowsModal = ({
       : 'danger';
     const elapsed = elapsedText(run.startedAt, run.completedAt, runStartedAtRef.current);
     return (
-      <div className="border border-secondary rounded p-2 mt-2" style={{ background: '#212529' }}>
+      <div className="border border-secondary rounded p-2 mt-2" style={{ background: 'var(--flow-card-bg)' }}>
         <div className="d-flex align-items-center mb-1 flex-wrap gap-2">
           <span className={`badge bg-${variant}`} style={{ fontSize: '0.75rem' }}>
             {run.status || 'unknown'}
           </span>
-          <span className="text-white-50" style={{ fontSize: '0.7rem' }}>
+          <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
             {sent.toLocaleString()} sent of {planned.toLocaleString()} planned
             {run.counts.skipped > 0 && (
               <span className="text-warning ms-2">{run.counts.skipped.toLocaleString()} skipped</span>
@@ -3344,7 +3346,7 @@ export const RequestFlowsModal = ({
             <span className="ms-auto d-inline-flex align-items-center gap-2">
               <Button
                 size="sm"
-                variant="outline-warning"
+                variant="secondary"
                 disabled={cancelling}
                 onClick={cancelRun}
                 style={{ fontSize: '0.75rem', padding: '0.1rem 0.5rem' }}
@@ -3361,14 +3363,14 @@ export const RequestFlowsModal = ({
         <ProgressBar now={pct} variant={variant} style={{ height: '6px' }} />
 
         {cancelNotice && (
-          <div className="text-warning mt-2" style={{ fontSize: '0.7rem' }}>
+          <div className="text-warning mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
             <i className="bi bi-stop-circle me-1" />
             {cancelNotice}
           </div>
         )}
 
         {run.stopReason && (
-          <div className="text-danger mt-2" style={{ fontSize: '0.72rem' }}>
+          <div className="text-danger mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
             <i className="bi bi-exclamation-octagon me-1" />
             <strong>Stopped early:</strong> {run.stopReason}
             {/* The cap's own code, beside the sentence rather than instead of it. The sentence is
@@ -3379,7 +3381,7 @@ export const RequestFlowsModal = ({
           </div>
         )}
         {run.terminal && !run.stopReason && unexplainedStop > 0 && (
-          <div className="text-warning mt-2" style={{ fontSize: '0.7rem' }}>
+          <div className="text-warning mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
             <i className="bi bi-exclamation-triangle me-1" />
             This run ended with {unexplainedStop.toLocaleString()} request
             {unexplainedStop === 1 ? '' : 's'} never attempted, and the server gave no reason. Treat
@@ -3387,7 +3389,7 @@ export const RequestFlowsModal = ({
           </div>
         )}
         {run.unrecognisedStatus && (
-          <div className="text-warning mt-2" style={{ fontSize: '0.7rem' }}>
+          <div className="text-warning mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
             <i className="bi bi-exclamation-triangle me-1" />
             The server reports this run&apos;s status as{' '}
             <code className="text-warning">{run.status}</code>, which this view does not recognise as
@@ -3402,7 +3404,7 @@ export const RequestFlowsModal = ({
           </div>
         )}
         {!run.readable && (
-          <div className="text-warning mt-2" style={{ fontSize: '0.7rem' }}>
+          <div className="text-warning mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
             <i className="bi bi-exclamation-triangle me-1" />
             The run is on the server, but this view could not find a per-step list in what it
             answered (it looked for <code>steps</code>, <code>results</code>,{' '}
@@ -3434,9 +3436,9 @@ export const RequestFlowsModal = ({
   const renderRunPanel = () => {
     if (!runPanelOpen && !runOnThisFlow) return null;
     return (
-      <div className="border-bottom border-secondary p-2" style={{ background: '#191c1f' }}>
+      <div className="border-bottom border-secondary p-2" style={{ background: 'var(--flow-panel-darker)' }}>
         <div className="d-flex align-items-center mb-2">
-          <span className="text-danger" style={{ fontSize: '0.72rem', letterSpacing: '0.04em' }}>
+          <span className="text-danger" style={{ fontSize: 'var(--font-size-12)', letterSpacing: '0.04em' }}>
             <i className="bi bi-play-circle me-1" />
             RUN THIS FLOW
           </span>
@@ -3448,7 +3450,7 @@ export const RequestFlowsModal = ({
             size="sm"
             variant="link"
             className="ms-auto p-0 text-white-50 text-decoration-none"
-            style={{ fontSize: '0.7rem' }}
+            style={{ fontSize: 'var(--font-size-12)' }}
             disabled={runOnThisFlow && runIsLive}
             onClick={() => {
               if (runOnThisFlow) {
@@ -3469,12 +3471,12 @@ export const RequestFlowsModal = ({
                 : 'Close the run panel. Nothing has been sent.')}
           >
             {runOnThisFlow && !runIsLive
-              ? <span style={{ fontSize: '0.7rem' }}>dismiss run <i className="bi bi-x-lg" /></span>
+              ? <span style={{ fontSize: 'var(--font-size-12)' }}>dismiss run <i className="bi bi-x-lg" /></span>
               : <i className="bi bi-x-lg" />}
           </Button>
         </div>
 
-        <div className="text-white-50 mb-2" style={{ fontSize: '0.72rem' }}>
+        <div className="text-white-50 mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
           The steps are sent in the order they were captured. A detected flow has no conditions and
           no branches: it is a straight line. Use <span className="text-warning">Edit as flow</span>
           {' '}to branch on a response.
@@ -3483,7 +3485,7 @@ export const RequestFlowsModal = ({
         <div className="d-flex align-items-center gap-2 flex-wrap">
           <Button
             size="sm"
-            variant="outline-info"
+            variant="secondary"
             disabled={!selectedFlowId || planning || runIsLive}
             onClick={runDryRun}
             title="Work out what would be sent. Sends nothing."
@@ -3494,7 +3496,8 @@ export const RequestFlowsModal = ({
           </Button>
           <Button
             size="sm"
-            variant="danger"
+            variant="light"
+            className="af-btn-primary"
             disabled={!canSend}
             onClick={startRun}
             title={canSend
@@ -3524,28 +3527,28 @@ export const RequestFlowsModal = ({
         </div>
 
         {startError && (
-          <div className="text-danger mt-2" style={{ fontSize: '0.7rem' }}>
+          <div className="text-danger mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
             <i className="bi bi-exclamation-triangle me-1" />
             {startError}
           </div>
         )}
         {planError && (
-          <div className="text-danger mt-2" style={{ fontSize: '0.7rem' }}>
+          <div className="text-danger mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
             <i className="bi bi-exclamation-triangle me-1" />
             {planError}
           </div>
         )}
 
         {plan && (
-          <div className="mt-2 border border-secondary rounded p-2" style={{ background: '#212529' }}>
+          <div className="mt-2 border border-secondary rounded p-2" style={{ background: 'var(--flow-card-bg)' }}>
             {!planIsForThisConfig && (
-              <div className="text-warning mb-2" style={{ fontSize: '0.7rem' }}>
+              <div className="text-warning mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
                 <i className="bi bi-exclamation-triangle me-1" />
                 This preview is for the previous configuration. Run the dry run again to see what
                 would be sent now.
               </div>
             )}
-            <div className="d-flex flex-wrap gap-3" style={{ fontSize: '0.7rem' }}>
+            <div className="d-flex flex-wrap gap-3" style={{ fontSize: 'var(--font-size-12)' }}>
               <span className="text-white-50">
                 would send{' '}
                 <span className="text-white fw-bold">
@@ -3584,13 +3587,13 @@ export const RequestFlowsModal = ({
               )}
             </div>
 
-            <div className="mt-2" style={{ fontSize: '0.7rem' }}>
+            <div className="mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
               {editedCount > 0 ? (
                 <span className="text-warning">
                   <i className="bi bi-pencil-fill me-1" />
                   <strong>{editedCount}</strong> of {nodes.length} request
                   {nodes.length === 1 ? '' : 's'} will be sent as the bytes YOU edited, not as they
-                  were captured. They are marked <span className="badge bg-warning text-dark" style={{ fontSize: '0.72rem' }}>edited</span> below.
+                  were captured. They are marked <span className="badge bg-warning text-dark" style={{ fontSize: 'var(--font-size-12)' }}>edited</span> below.
                 </span>
               ) : (
                 <span className="text-white-50">
@@ -3607,7 +3610,7 @@ export const RequestFlowsModal = ({
             </div>
 
             {String(firstOf(plan, ['warning', 'note']) || '') !== '' && (
-              <div className="text-warning mt-2" style={{ fontSize: '0.7rem' }}>
+              <div className="text-warning mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
                 <i className="bi bi-exclamation-triangle me-1" />
                 {String(firstOf(plan, ['warning', 'note']))}
               </div>
@@ -3669,7 +3672,7 @@ export const RequestFlowsModal = ({
           <i className="bi bi-eye me-1" />
           Dry run under review. The {planSkipped.length.toLocaleString()} request
           {planSkipped.length === 1 ? '' : 's'} the run would NOT send are marked{' '}
-          <span style={{ background: '#ffc107', color: '#332701', fontWeight: 700, borderRadius: 3, padding: '0 4px' }}>skipped</span>{' '}
+          <span style={{ background: 'var(--warning-icon)', color: 'var(--flow-warn-deep)', fontWeight: 700, borderRadius: 3, padding: '0 4px' }}>skipped</span>{' '}
           below. Every other node still shows the status it was captured with. Nothing has been sent.
         </div>
       );
@@ -3733,13 +3736,13 @@ export const RequestFlowsModal = ({
                 aria-label="Filter flows"
               />
               {flowQuery !== '' && (
-                <Button variant="outline-secondary" onClick={() => setFlowQuery('')} title="Clear the query">
+                <Button variant="secondary" onClick={() => setFlowQuery('')} title="Clear the query">
                   <i className="bi bi-x" />
                 </Button>
               )}
             </InputGroup>
             {flowsError && (
-              <div className="text-danger mt-1" style={{ fontSize: '0.72rem' }}>
+              <div className="text-danger mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
                 <i className="bi bi-exclamation-triangle me-1" />
                 {flowsError}
               </div>
@@ -3751,16 +3754,38 @@ export const RequestFlowsModal = ({
                   ({flowsBuiltCount.toLocaleString()} built, {Math.max(flows.length - flowsBuiltCount, 0).toLocaleString()} detected)
                 </span>
               )}
-              {flowsTruncated && (
-                <span className="text-warning ms-1">
-                  (more than {FLOW_LIMIT.toLocaleString()} matched, the ceiling one search can scan; narrow the query to see the rest)
-                </span>
-              )}
             </div>
-            {/* The explanatory notes about how the query relates to flows, how built flows are handled,
-                and their run state live in the "How to search" accordion at the top of the modal (passed
-                as `extra` to QueryLanguageHelp), not here - this column stays just the box and the count,
-                the same shape the Replay Requests sitemap column has. */}
+            {flowsTruncated && (
+              <Callout tone="warning" compact className="mt-2">
+                More than {FLOW_LIMIT.toLocaleString()} flows matched. Narrow the query to see the rest.
+              </Callout>
+            )}
+            {flowsBuiltCount > 0 && (
+              <div className="af-a5-hint mt-1">
+                {flowsBuiltNote || (
+                  'Built flows are listed first and are NOT filtered by the query: the query matches '
+                  + 'captured requests, and a built flow holds steps that may never have been sent.'
+                )}
+              </div>
+            )}
+            {builtVerificationTally.reported > 0 && (
+              <div className={`mt-1 ${builtVerificationTally.verified === 0 ? 'text-warning' : 'af-a5-hint'}`} style={{ fontSize: 'var(--font-size-12)' }}>
+                {builtVerificationTally.verified === 0 ? (
+                  <span className="fw-semibold">
+                    Not one of these {builtVerificationTally.reported} built flow
+                    {builtVerificationTally.reported === 1 ? ' has' : 's has'} a current run.{' '}
+                  </span>
+                ) : (
+                  <>{builtVerificationTally.verified} of {builtVerificationTally.reported} built flows verified. </>
+                )}
+                {builtVerificationTally.unverified > 0 && (
+                  <>{builtVerificationTally.unverified} never run. </>
+                )}
+                {builtVerificationTally.stale > 0 && (
+                  <>{builtVerificationTally.stale} stale (ran, then a step was edited). </>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="flex-grow-1" style={{ overflowY: 'auto', overflowX: 'hidden', minHeight: 0 }}>
@@ -3785,7 +3810,7 @@ export const RequestFlowsModal = ({
               node panel: it is the primary action of this modal and it operates on the whole flow,
               not on whichever request happens to be selected. */}
           <div className="d-flex align-items-center gap-2 px-2 py-2 border-bottom border-secondary flex-wrap">
-            <span className="text-white-50" style={{ fontSize: '0.72rem' }}>REQUEST FLOW</span>
+            <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>REQUEST FLOW</span>
             {loadingDetail && <Spinner animation="border" size="sm" variant="danger" />}
 
             {/* TWO RUNNERS, ONE BUTTON POSITION, because "run this flow" is one idea to the operator
@@ -3805,7 +3830,8 @@ export const RequestFlowsModal = ({
             {selectedIsBuilt ? (
               <Button
                 size="sm"
-                variant="danger"
+                variant="light"
+                className="af-btn-primary"
                 disabled={builtReplaying || builtLoading}
                 onClick={replayBuiltFlow}
                 title={builtPlan.known
@@ -3822,7 +3848,8 @@ export const RequestFlowsModal = ({
             ) : (
               <Button
                 size="sm"
-                variant={runPanelOpen ? 'outline-danger' : 'danger'}
+                variant={runPanelOpen ? 'secondary' : 'light'}
+                className={runPanelOpen ? undefined : 'af-btn-primary'}
                 disabled={!selectedFlowId}
                 onClick={openRunPanel}
                 title={!selectedFlowId
@@ -3838,7 +3865,7 @@ export const RequestFlowsModal = ({
             {selectedIsBuilt ? (
               <Button
                 size="sm"
-                variant="outline-info"
+                variant="secondary"
                 disabled={!onEditAsFlow}
                 onClick={() => onEditAsFlow && onEditAsFlow(String(selectedFlowId))}
                 title={onEditAsFlow
@@ -3851,7 +3878,7 @@ export const RequestFlowsModal = ({
             ) : (
               <Button
                 size="sm"
-                variant="outline-info"
+                variant="secondary"
                 disabled={!selectedFlowId || promoting}
                 onClick={editAsFlow}
                 title="Copy this detected flow into the Request Flow Builder as editable, ordered steps.
@@ -3866,7 +3893,7 @@ That is where conditions and branches live: a detected flow is a reading of hist
             {nodes.length > 0 && (
               <span
                 className={`badge ${editedCount > 0 ? 'bg-warning text-dark' : 'bg-dark border border-secondary text-white-50'}`}
-                style={{ fontSize: '0.72rem' }}
+                style={{ fontSize: 'var(--font-size-12)' }}
                 title={editedCount > 0
                   ? 'A run of this flow sends your edited bytes for these requests, not the ones the target originally saw.'
                   : 'No request in this flow has a saved edit, so a run would send all of them as captured.'}
@@ -3882,7 +3909,7 @@ That is where conditions and branches live: a detected flow is a reading of hist
             {selectedIsBuilt && (
               <span
                 className="badge bg-primary"
-                style={{ fontSize: '0.72rem' }}
+                style={{ fontSize: 'var(--font-size-12)' }}
                 title="A built flow: ordered steps in the Request Flow Builder, not a recording of traffic. It has no graph here."
               >
                 built flow
@@ -3890,7 +3917,7 @@ That is where conditions and branches live: a detected flow is a reading of hist
             )}
 
             {(flowSummary || selectedIsBuilt) && (
-              <span className="text-white-50 ms-auto text-truncate" style={{ fontSize: '0.7rem', maxWidth: '30%' }}>
+              <span className="text-white-50 ms-auto text-truncate" style={{ fontSize: 'var(--font-size-12)', maxWidth: '30%' }}>
                 {selectedIsBuilt
                   ? ((builtFlow && hostLikeOf(builtFlow.base_url)) || (selectedFlowRow && selectedFlowRow.host) || '')
                   : flowSummary.host}
@@ -3901,7 +3928,7 @@ That is where conditions and branches live: a detected flow is a reading of hist
           {(promoteError || promoteNotice) && (
             <div
               className={`px-2 py-1 border-bottom border-secondary ${promoteError ? 'text-danger' : 'text-info'}`}
-              style={{ fontSize: '0.7rem' }}
+              style={{ fontSize: 'var(--font-size-12)' }}
             >
               <i className={`bi ${promoteError ? 'bi-exclamation-triangle' : 'bi-diagram-2'} me-1`} />
               {promoteError || promoteNotice}
@@ -3934,7 +3961,7 @@ That is where conditions and branches live: a detected flow is a reading of hist
           )}
           {renderGraphModeBanner()}
           {flowDetailError && (
-            <div className="text-danger px-2 py-1 border-bottom border-secondary" style={{ fontSize: '0.72rem' }}>
+            <div className="text-danger px-2 py-1 border-bottom border-secondary" style={{ fontSize: 'var(--font-size-12)' }}>
               <i className="bi bi-exclamation-triangle me-1" />
               {flowDetailError}
             </div>
@@ -3979,7 +4006,7 @@ That is where conditions and branches live: a detected flow is a reading of hist
           style={{ width: '34%', minWidth: '360px', minHeight: 0 }}
         >
           <div className="px-2 py-1 border-bottom border-secondary">
-            <span className="text-white-50" style={{ fontSize: '0.72rem' }}>DETAILS AND EDITOR</span>
+            <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>DETAILS AND EDITOR</span>
           </div>
           <div className="flex-grow-1" style={{ overflowY: 'auto', minHeight: 0 }}>
             {renderDetails()}
@@ -3990,23 +4017,16 @@ That is where conditions and branches live: a detected flow is a reading of hist
   };
 
   return (
-    <Modal show={show} onHide={handleClose} fullscreen data-bs-theme="dark">
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">
-          <i className="bi bi-diagram-3 me-2" />
-          Request Flows
-          {activeTarget && activeTarget.scope_target && (
-            <span className="text-white-50 ms-2" style={{ fontSize: '0.9rem' }}>{activeTarget.scope_target}</span>
-          )}
-        </Modal.Title>
-      </Modal.Header>
-
-      <Modal.Body className="d-flex flex-column p-0" style={{ minHeight: 0, overflow: 'hidden' }}>
-        {/* The query-language help, the SAME dropdown accordion the Replay Requests repeater uses, at
-            the top of the modal. The flows list and the repeater filter the capture corpus with one
-            grammar, so they share one help panel (QueryLanguageHelp). The flow-specific notes - how the
-            query relates to flows, how built flows are handled, their run state - ride along as `extra`
-            so they live here instead of cluttering the list column. */}
+    <AppModal
+      show={show}
+      onHide={handleClose}
+      size="full"
+      surface="workspace"
+      bodyFlush
+      title="Request flows"
+      lead={activeTarget?.scope_target || ''}
+    >
+      <div className="af-a6-body">
         {activeTarget && (
           <div className="px-2 pt-2">
             <QueryLanguageHelp
@@ -4019,44 +4039,12 @@ That is where conditions and branches live: a detected flow is a reading of hist
                     A flow is a mechanism: two or more requests in succession, such as a page loading
                     its data over several API calls, an OAuth redirect chain, or a create that POSTs
                     and then reads the result back. A single request that returns or changes data on
-                    its own is not a flow and is shown in Replay Requests, not here. Active detection
-                    sends one request per endpoint, so it produces a flow only when that request
-                    redirects; its single-hop answers are in Replay Requests too.
+                    its own is not a flow and is shown in Replay Requests, not here.
                   </div>
-                  {flowsBuiltCount > 0 && (
-                    <div className="text-info mt-1">
-                      <i className="bi bi-funnel me-1" />
-                      {flowsBuiltNote || (
-                        'Built flows are listed first and are NOT filtered by the query: the query matches '
-                        + 'captured requests, and a built flow holds steps that may never have been sent.'
-                      )}
-                    </div>
-                  )}
-                  {builtVerificationTally.reported > 0 && (
-                    <div className={`mt-1 ${builtVerificationTally.verified === 0 ? 'text-warning' : 'text-white-50'}`}>
-                      <i className={`bi ${builtVerificationTally.verified === 0 ? 'bi-exclamation-triangle' : 'bi-check-circle'} me-1`} />
-                      {builtVerificationTally.verified === 0 ? (
-                        <span className="fw-semibold">
-                          Not one of these {builtVerificationTally.reported} built flow
-                          {builtVerificationTally.reported === 1 ? ' has' : 's has'} a current run.{' '}
-                        </span>
-                      ) : (
-                        <>{builtVerificationTally.verified} of {builtVerificationTally.reported} built flows verified. </>
-                      )}
-                      {builtVerificationTally.unverified > 0 && (
-                        <>{builtVerificationTally.unverified} never run. </>
-                      )}
-                      {builtVerificationTally.stale > 0 && (
-                        <>{builtVerificationTally.stale} stale (ran, then a step was edited). </>
-                      )}
-                      A built flow is text somebody wrote until it runs, and its map is the trace of a run.
-                    </div>
-                  )}
                   {flowsLoaded && flows.length > 0 && !anySourceReported && (
                     <div className="mt-1">
-                      <i className="bi bi-info-circle me-1" />
                       This build&apos;s flow list does not report a detection source, so no
-                      Passive/Active/Both badge is shown. Nothing is being guessed.
+                      Passive/Active/Both badge is shown.
                     </div>
                   )}
                 </div>
@@ -4065,8 +4053,8 @@ That is where conditions and branches live: a detected flow is a reading of hist
           </div>
         )}
         {renderBody()}
-      </Modal.Body>
-    </Modal>
+      </div>
+    </AppModal>
   );
 };
 

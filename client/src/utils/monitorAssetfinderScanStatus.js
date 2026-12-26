@@ -1,4 +1,5 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
+import { isLiveStatus } from './formatters';
 const monitorAssetfinderScanStatus = async (
   activeTarget,
   setAssetfinderScans,
@@ -14,7 +15,7 @@ const monitorAssetfinderScanStatus = async (
   }
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/assetfinder`
     );
 
@@ -37,7 +38,7 @@ const monitorAssetfinderScanStatus = async (
       setMostRecentAssetfinderScan(mostRecentScan);
       setMostRecentAssetfinderScanStatus(mostRecentScan.status);
 
-      if (mostRecentScan.status === 'pending') {
+      if (isLiveStatus(mostRecentScan.status, { pendingMeans: 'running' })) {
         setIsAssetfinderScanning(true);
         pollTimeout(() => {
           monitorAssetfinderScanStatus(

@@ -8,7 +8,7 @@ import {
 } from '../utils/authClient';
 import { AuthProvider } from '../contexts/AuthContext';
 import AuthGate from './AuthGate';
-import Ars0nFrameworkHeader from './ars0nFrameworkHeader';
+import Toolbar from '../shell/Toolbar';
 import TargetAccessModal from '../modals/TargetAccessModal';
 
 function jsonResponse(body, status = 200, headers = {}) {
@@ -111,14 +111,15 @@ describe('Phase 2B AuthGate & RBAC UI', () => {
       </AuthProvider>
     );
 
-    await screen.findByText(/First-Run Admin Setup/i);
-    fireEvent.change(screen.getByLabelText(/One-Time Bootstrap Token/i), { target: { value: 'tok-123' } });
-    fireEvent.change(screen.getByLabelText(/Admin Email/i), { target: { value: 'admin@test.local' } });
+    await screen.findByText(/Create the admin account/i);
+    expect(screen.getByText(/Step 1 of 3: admin account/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Setup token/i), { target: { value: 'tok-123' } });
+    fireEvent.change(screen.getByLabelText(/^Email$/i), { target: { value: 'admin@test.local' } });
     fireEvent.change(screen.getByLabelText(/^Password/i), { target: { value: 'SuperSecretPass123!' } });
-    fireEvent.change(screen.getByLabelText(/Confirm Password/i), { target: { value: 'SuperSecretPass123!' } });
-    fireEvent.click(screen.getByRole('button', { name: /Create Initial Admin Account/i }));
+    fireEvent.change(screen.getByLabelText(/Confirm password/i), { target: { value: 'SuperSecretPass123!' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create admin account/i }));
 
-    await screen.findByText(/Initial Admin Created/i);
+    await screen.findByText(/Save your authenticator key and recovery codes/i);
     expect(screen.getByText('JBSWY3DPEHPK3PXP')).toBeInTheDocument();
     expect(screen.getByText('AAAA-BBBB')).toBeInTheDocument();
   });
@@ -152,19 +153,19 @@ describe('Phase 2B AuthGate & RBAC UI', () => {
       </AuthProvider>
     );
 
-    await screen.findByRole('heading', { name: /Sign In/i });
+    await screen.findByRole('heading', { name: /Sign in/i });
     fireEvent.change(screen.getByLabelText(/Email/i), { target: { value: 'rs0n@test.local' } });
     fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: 'Correct-Horse-2026!' } });
-    fireEvent.click(screen.getByRole('button', { name: /^Sign In$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Sign in$/i }));
 
-    const totpInput = await screen.findByLabelText(/6-Digit Authenticator Code/i);
+    const totpInput = await screen.findByLabelText(/6-digit authenticator code/i);
     fireEvent.change(totpInput, { target: { value: '654321' } });
-    fireEvent.click(screen.getByRole('button', { name: /Verify & Sign In/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Verify and sign in/i }));
 
     await screen.findByText('WORKSPACE_UNLOCKED');
   });
 
-  it('hides admin-only Team and Import/Export icons for non-admin members in header', async () => {
+  it('hides admin-only Team and Import/Export items for non-admin members in Toolbar', async () => {
     window.fetch = vi.fn(async () =>
       jsonResponse({
         setup_required: false,
@@ -175,20 +176,32 @@ describe('Phase 2B AuthGate & RBAC UI', () => {
 
     render(
       <AuthProvider>
-        <Ars0nFrameworkHeader
-          onImportClick={() => {}}
-          onExportClick={() => {}}
-          onAccountSecurityClick={() => {}}
-          onTeamAdminClick={() => {}}
+        <Toolbar
+          view="workspace"
+          onOpenNotes={() => {}}
+          onOpenSettings={() => {}}
+          onOpenImport={() => {}}
+          onOpenExport={() => {}}
+          onOpenAccountSecurity={() => {}}
+          onOpenTeamAdmin={() => {}}
         />
       </AuthProvider>
     );
 
-    await screen.findByText('Collab');
-    expect(screen.queryByTitle('Team, Invites & Audit Log')).not.toBeInTheDocument();
-    expect(screen.queryByTitle('Import Database')).not.toBeInTheDocument();
-    expect(screen.queryByTitle('Export Data')).not.toBeInTheDocument();
-    expect(screen.getByTitle('Account Security, Passkeys & Extension Pairing')).toBeInTheDocument();
+    // Tools is a plain link, never a menu button.
+    const toolsLink = screen.getByRole('link', { name: 'Tools' });
+    expect(toolsLink).toHaveAttribute('href', '#/tools');
+    expect(toolsLink).not.toHaveAttribute('aria-haspopup');
+
+    // Open the account menu once user loads.
+    const accountBtn = await screen.findByRole('button', { name: /Account menu, Collab/i });
+    fireEvent.click(accountBtn);
+
+    expect(screen.getByText('Collab')).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Team and audit log/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Import database/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Export data/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /Account security/i })).toBeInTheDocument();
   });
 
   it('updates target visibility via TargetAccessModal', async () => {
@@ -222,7 +235,7 @@ describe('Phase 2B AuthGate & RBAC UI', () => {
       />
     );
 
-    const restrictBtn = await screen.findByRole('button', { name: /Restricted/i });
+    const restrictBtn = await screen.findByRole('radio', { name: /Restricted/i });
     fireEvent.click(restrictBtn);
 
     await waitFor(() => {

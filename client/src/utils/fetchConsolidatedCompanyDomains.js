@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 const fetchConsolidatedCompanyDomains = async (activeTarget, setConsolidatedCompanyDomains, setConsolidatedCompanyDomainsCount) => {
     if (!activeTarget || !activeTarget.id) {
         console.log('No active target available for fetching consolidated company domains');
@@ -7,7 +8,7 @@ const fetchConsolidatedCompanyDomains = async (activeTarget, setConsolidatedComp
     }
 
     try {
-        const response = await fetch(
+        const response = await targetFetch(
             `/api/consolidated-company-domains/${activeTarget.id}`
         );
 

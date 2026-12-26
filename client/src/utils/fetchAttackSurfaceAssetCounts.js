@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 const fetchAttackSurfaceAssetCounts = async (activeTarget, setASNsCount, setNetworkRangesCount, setIPAddressesCount, setLiveWebServersCount, setCloudAssetsCount, setFQDNsCount) => {
     if (!activeTarget || !activeTarget.id) {
         console.error('No active target available');
@@ -11,7 +12,7 @@ const fetchAttackSurfaceAssetCounts = async (activeTarget, setASNsCount, setNetw
     }
 
     try {
-        const response = await fetch(
+        const response = await targetFetch(
             `/api/attack-surface-asset-counts/${activeTarget.id}`,
             {
                 method: 'GET',

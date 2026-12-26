@@ -1,12 +1,14 @@
-import { useMemo } from 'react';
-import { AppModal, DataTable } from '../components/ui';
-import { formatCount } from '../utils/formatters';
+import React, { useMemo, useState } from 'react';
+import { AppModal, DataTable, StatusPill, standardRowActions } from '../components/ui';
+import { formatTimestamp } from '../utils/formatters';
 
 export const ShuffleDNSResultsModal = ({
   showShuffleDNSResultsModal,
   handleCloseShuffleDNSResultsModal,
   shuffleDNSResults,
 }) => {
+  const [footerMeta, setFooterMeta] = useState('');
+
   const rows = useMemo(() => {
     if (!shuffleDNSResults?.result) return [];
     try {
@@ -14,39 +16,50 @@ export const ShuffleDNSResultsModal = ({
         .split('\n')
         .map((line) => line.trim())
         .filter(Boolean)
-        .map((subdomain, idx) => ({ id: idx + 1, subdomain }));
+        .map((subdomain, idx) => ({ id: `${subdomain}-${idx}`, subdomain }));
     } catch (error) {
       console.error('Error parsing ShuffleDNS results:', error);
       return [];
     }
   }, [shuffleDNSResults]);
 
-  const columns = useMemo(() => [
-    { key: 'id', label: '#', sortable: true, width: '68px', cellClassName: 'af-mono text-secondary' },
-    { key: 'subdomain', label: 'Subdomain', sortable: true, cellClassName: 'af-mono' },
-  ], []);
+  const columns = useMemo(
+    () => [{ key: 'subdomain', label: 'Subdomain', type: 'host' }],
+    []
+  );
+
+  const lead = shuffleDNSResults?.created_at
+    ? `completed ${formatTimestamp(shuffleDNSResults.created_at)}`
+    : null;
 
   return (
     <AppModal
       show={showShuffleDNSResultsModal}
       onHide={handleCloseShuffleDNSResultsModal}
-      title="ShuffleDNS Results"
-      badge={<span className="af-tag af-num">{formatCount(rows.length)}</span>}
-      size="xl"
+      title="ShuffleDNS results"
+      lead={lead}
+      badge={shuffleDNSResults ? <StatusPill status={shuffleDNSResults.status} /> : null}
+      size="lg"
+      surface="sheet"
       showDefaultClose
+      footerMeta={footerMeta}
     >
       <DataTable
+        tableId="shuffledns-results"
+        noun={{ one: 'subdomain', many: 'subdomains' }}
         columns={columns}
         rows={rows}
-        searchable
-        searchPlaceholder="Filter subdomains... (use -term to exclude)"
-        copyable
+        rowKey={(r) => r.id}
+        filter={{ preset: 'simple', placeholder: 'Filter subdomains... (-term to exclude)' }}
+        rowActions={standardRowActions({ copy: (r) => r.subdomain })}
         copyAccessor={(r) => r.subdomain}
-        exportable
-        exportFilename="shuffledns-subdomains.csv"
+        exportFilename="shuffledns-subdomains"
         initialSort={{ key: 'subdomain', dir: 'asc' }}
-        emptyTitle="No subdomains found"
-        emptyDescription="Run a ShuffleDNS brute-force scan to resolve subdomains."
+        onFooterMetaChange={setFooterMeta}
+        empty={{
+          title: 'No subdomains yet',
+          description: 'Run a ShuffleDNS brute-force scan to resolve subdomains.',
+        }}
       />
     </AppModal>
   );

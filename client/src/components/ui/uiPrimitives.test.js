@@ -9,6 +9,7 @@ import {
   useConfirm,
   confirmDialog,
   AppModal,
+  FormField,
   LoadingState,
   EmptyState,
   ErrorBanner,
@@ -101,7 +102,7 @@ describe('Shared UI Primitives (Phase 3B)', () => {
         <BoomComponent />
       </ErrorBoundary>
     );
-    expect(screen.getByText('Interface Error Recovered')).toBeInTheDocument();
+    expect(screen.getByText('Interface error recovered')).toBeInTheDocument();
     expect(screen.getByText('Synthetic render crash')).toBeInTheDocument();
     spy.mockRestore();
   });
@@ -168,7 +169,7 @@ describe('Shared UI Primitives (Phase 3B)', () => {
 
     expect(screen.getByText('Completed')).toBeInTheDocument();
     expect(screen.getByText('Critical')).toBeInTheDocument();
-    expect(screen.getByText('Showing 3 of 10')).toBeInTheDocument();
+    expect(screen.getByText((_, node) => node?.classList?.contains('af-filter-meta-count') && node.textContent === '3 of 10')).toBeInTheDocument();
 
     const searchInputs = screen.getAllByRole('searchbox');
     const tableSearch = searchInputs[searchInputs.length - 1];
@@ -176,12 +177,36 @@ describe('Shared UI Primitives (Phase 3B)', () => {
 
     expect(screen.getByText('api.prod.example.com')).toBeInTheDocument();
     expect(screen.queryByText('api.staging.example.com')).not.toBeInTheDocument();
-    expect(screen.getByText('Showing 1 of 3')).toBeInTheDocument();
+    expect(screen.getByText((_, node) => node?.classList?.contains('af-filter-meta-count') && node.textContent === '1 of 3')).toBeInTheDocument();
 
     const hostSortBtn = screen.getByRole('button', { name: 'Host' });
     fireEvent.click(hostSortBtn);
     expect(hostSortBtn.closest('th')).toHaveAttribute('aria-sort', 'ascending');
     fireEvent.click(hostSortBtn);
     expect(hostSortBtn.closest('th')).toHaveAttribute('aria-sort', 'descending');
+  });
+
+  test('FormField links its label to the input through htmlFor, id or its own id', () => {
+    render(
+      <div>
+        <FormField label="Threads" htmlFor="threads" hint="1 to 50"><input id="threads" /></FormField>
+        <FormField label="Timeout" id="timeout"><input id="timeout" /></FormField>
+        <FormField label="Depth">{(field) => <input {...field} />}</FormField>
+      </div>
+    );
+    expect(screen.getByLabelText('Threads')).toHaveAttribute('id', 'threads');
+    expect(screen.getByLabelText('Timeout')).toHaveAttribute('id', 'timeout');
+    expect(screen.getByLabelText('Depth').tagName).toBe('INPUT');
+  });
+
+  test('LoadingState and DataTable show the loading text they are given', () => {
+    render(
+      <div>
+        <LoadingState label="Loading notes..." />
+        <DataTable status="loading" loadingLabel="Loading Wildcard targets..." />
+      </div>
+    );
+    expect(screen.getByText('Loading notes...')).toBeInTheDocument();
+    expect(screen.getByText('Loading Wildcard targets...')).toBeInTheDocument();
   });
 });

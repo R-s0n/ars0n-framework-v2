@@ -1,4 +1,5 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
+import { isTerminalStatus } from './formatters';
 const monitorDNSxCompanyScanStatus = async (
   scanId, 
   setIsScanning, 
@@ -9,7 +10,7 @@ const monitorDNSxCompanyScanStatus = async (
 ) => {
   const poll = async () => {
     try {
-      const response = await fetch(
+      const response = await targetFetch(
         `/api/dnsx-company/status/${scanId}`
       );
       
@@ -20,13 +21,13 @@ const monitorDNSxCompanyScanStatus = async (
         setMostRecentDNSxCompanyScan(scan);
         setMostRecentDNSxCompanyScanStatus(scan.status);
         
-        if (scan.status === 'success' || scan.status === 'error') {
+        if (isTerminalStatus(scan.status, { pendingMeans: 'running' })) {
           setIsScanning(false);
           
           // Fetch updated scan list
           if (setDNSxCompanyScans) {
             try {
-              const scansResponse = await fetch(
+              const scansResponse = await targetFetch(
                 `/api/scopetarget/${scan.scope_target_id}/scans/dnsx-company`
               );
               if (scansResponse.ok) {
@@ -41,7 +42,7 @@ const monitorDNSxCompanyScanStatus = async (
           // Fetch DNS records if the scan was successful
           if (scan.status === 'success' && setDNSxCompanyDNSRecords) {
             try {
-              const recordsResponse = await fetch(
+              const recordsResponse = await targetFetch(
                 `/api/dnsx-company/${scanId}/dns-records`
               );
               if (recordsResponse.ok) {

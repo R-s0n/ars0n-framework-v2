@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 import { notifyScanError } from './apiClient';
 import monitorAmassEnumCompanyScanStatus from './monitorAmassEnumCompanyScanStatus.js';
 
@@ -8,7 +9,7 @@ export const initiateAmassEnumCompanyScan = async (activeTarget, domains, setIsS
   }
 
   try {
-    const response = await fetch(`/api/amass-enum-company/run/${activeTarget.id}`, {
+    const response = await targetFetch(`/api/amass-enum-company/run/${activeTarget.id}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ domains }),
@@ -39,6 +40,7 @@ export const initiateAmassEnumCompanyScan = async (activeTarget, domains, setIsS
     notifyScanError('Amass Enum Company scan', error);
     console.error('Error initiating Amass Enum Company scan:', error);
     setIsScanning(false);
+    return false;
   }
 };
 

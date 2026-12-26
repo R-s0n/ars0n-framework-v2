@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 const fetchConsolidatedSubdomains = async (activeTarget, setConsolidatedSubdomains, setConsolidatedCount) => {
     if (!activeTarget || !activeTarget.id) {
         console.log('No active target available for fetching consolidated subdomains');
@@ -7,7 +8,7 @@ const fetchConsolidatedSubdomains = async (activeTarget, setConsolidatedSubdomai
     }
 
     try {
-        const response = await fetch(
+        const response = await targetFetch(
             `/api/consolidated-subdomains/${activeTarget.id}`
         );
 

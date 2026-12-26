@@ -1,4 +1,4 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
 const monitorKatanaCompanyScanStatus = async (
   activeTarget,
   setKatanaCompanyScans,
@@ -12,7 +12,7 @@ const monitorKatanaCompanyScanStatus = async (
   try {
     console.log('[KATANA-COMPANY] Monitoring scan status for target:', activeTarget.id);
     
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/katana-company`
     );
 
@@ -52,13 +52,22 @@ const monitorKatanaCompanyScanStatus = async (
       if (mostRecentScan.status === 'pending' || mostRecentScan.status === 'running') {
         console.log('[KATANA-COMPANY] Active scan detected, setting scanning state to true');
         setIsKatanaCompanyScanning(true);
+        monitorActiveScan(
+          mostRecentScan.scan_id,
+          setIsKatanaCompanyScanning,
+          setKatanaCompanyScans,
+          setMostRecentKatanaCompanyScan,
+          setMostRecentKatanaCompanyScanStatus,
+          setKatanaCompanyCloudAssets,
+          activeTarget
+        );
       } else {
         setIsKatanaCompanyScanning(false);
         
         // Fetch cloud assets for completed scans
         if (setKatanaCompanyCloudAssets && mostRecentScan.status === 'success') {
           try {
-            const assetsResponse = await fetch(
+            const assetsResponse = await targetFetch(
               `/api/katana-company/target/${activeTarget.id}/cloud-assets`
             );
             if (assetsResponse.ok) {
@@ -99,7 +108,7 @@ export const monitorActiveScan = async (
 ) => {
   const poll = async () => {
     try {
-      const response = await fetch(
+      const response = await targetFetch(
         `/api/katana-company/status/${scanId}`
       );
       
@@ -133,7 +142,7 @@ export const monitorActiveScan = async (
         // Fetch accumulated cloud assets from the backend API
         if (setKatanaCompanyCloudAssets && activeTarget) {
           try {
-            const assetsResponse = await fetch(
+            const assetsResponse = await targetFetch(
               `/api/katana-company/target/${activeTarget.id}/cloud-assets`
             );
             if (assetsResponse.ok) {
@@ -152,7 +161,7 @@ export const monitorActiveScan = async (
         // Refresh the complete scan list when scan completes to ensure UI consistency
         if (activeTarget && setKatanaCompanyScans) {
           try {
-            const refreshResponse = await fetch(
+            const refreshResponse = await targetFetch(
               `/api/scopetarget/${activeTarget.id}/scans/katana-company`
             );
             if (refreshResponse.ok) {
@@ -176,13 +185,13 @@ export const monitorActiveScan = async (
         }
         
         return scanStatus;
-      } else if (scanStatus.status === 'failed' || scanStatus.status === 'error') {
-        setIsKatanaCompanyScanning(false);
-        console.error('Katana Company scan failed:', scanStatus.error);
-        return scanStatus;
       } else if (scanStatus.status === 'pending' || scanStatus.status === 'running') {
         // Continue polling - no timeout limits for long-running scans
         pollTimeout(poll, 1000);
+      } else {
+        setIsKatanaCompanyScanning(false);
+        console.error('Katana Company scan ended:', scanStatus.status, scanStatus.error);
+        return scanStatus;
       }
     } catch (error) {
       console.error('Error monitoring Katana Company scan:', error);

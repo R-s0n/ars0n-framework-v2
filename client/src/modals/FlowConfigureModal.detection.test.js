@@ -104,9 +104,9 @@ describe('the Configure modal detection section', () => {
   };
 
   const verbButton = (name) => document.querySelector(`#detect-method-${name}`);
-  const isOn = (name) => verbButton(name).classList.contains('btn-danger');
+  const isOn = (name) => verbButton(name).getAttribute('aria-pressed') === 'true';
   const saveButton = () => Array.from(document.querySelectorAll('button'))
-    .find((b) => b.textContent.includes('Save configuration'));
+    .find((b) => b.textContent.trim() === 'Save');
   const putCalls = () => calls.filter((c) => c.method === 'PUT' && /\/detection$/.test(c.url));
 
   test('all seven verbs open selected and enabled', async () => {
@@ -143,6 +143,20 @@ describe('the Configure modal detection section', () => {
     await settle();
     expect(putCalls()).toHaveLength(1);
     expect(putCalls()[0].body.methods).toEqual(['DELETE']);
+  });
+
+  test('settings that failed to load cannot replace the stored ones', async () => {
+    const answer = global.fetch;
+    global.fetch = vi.fn((url, init) => (
+      String(url).endsWith('/detection') && !init?.method ? respond({ error: 'database is down' }, 500) : answer(url, init)
+    ));
+    await openDetection();
+    expect(document.body.textContent).toContain('database is down');
+    expect(verbButton('DELETE').disabled).toBe(true);
+    await act(async () => { verbButton('DELETE').click(); });
+    await act(async () => { saveButton().click(); });
+    await settle();
+    expect(putCalls()).toEqual([]);
   });
 
   test('a verb outside the seven is added and saved; a non-token is refused for its shape', async () => {

@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 const fetchMetabigorCompanyScans = async (
   activeTarget,
   setMetabigorCompanyScans,
@@ -8,7 +9,7 @@ const fetchMetabigorCompanyScans = async (
   if (!activeTarget || !activeTarget.id) return;
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/metabigor-company`
     );
     if (!response.ok) {
@@ -25,7 +26,7 @@ const fetchMetabigorCompanyScans = async (
       // Fetch network ranges for the most recent scan
       if (mostRecentScan.scan_id && setMetabigorNetworkRanges) {
         try {
-          const networkRangesResponse = await fetch(
+          const networkRangesResponse = await targetFetch(
             `/api/metabigor-company/${mostRecentScan.scan_id}/networks`
           );
           if (networkRangesResponse.ok) {

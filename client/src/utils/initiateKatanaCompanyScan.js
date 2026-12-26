@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 import { notifyScanError } from './apiClient';
 import { monitorActiveScan } from './monitorKatanaCompanyScanStatus.js';
 
@@ -19,7 +20,7 @@ export const initiateKatanaCompanyScan = async (
   setIsKatanaCompanyScanning(true);
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/katana-company/run/${activeTarget.id}`, 
       {
         method: 'POST',
@@ -52,5 +53,6 @@ export const initiateKatanaCompanyScan = async (
     notifyScanError('Katana Company scan', error);
     console.error('[KATANA-COMPANY] Error initiating Katana Company scan:', error);
     setIsKatanaCompanyScanning(false);
+    return false;
   }
 }; 

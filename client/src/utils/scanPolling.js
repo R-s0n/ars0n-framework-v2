@@ -9,9 +9,8 @@
 // This fixes the timer leak (chains used to accumulate on every target switch - the effects had
 // no cleanup, so each switch started a fresh recursive setTimeout chain while the old ones kept
 // running forever) and the bulk of the stale-write races (a cancelled chain no longer fetches +
-// setState for a target you've navigated away from). The only residual is a single fetch that is
-// already in flight at the moment of a switch; it resolves once and is immediately corrected by
-// the new target's pollers.
+// setState for a target you've navigated away from). A request that is already in flight at the
+// moment of a switch is handled by targetFetch() below.
 
 let epoch = 0;
 const timers = new Set();
@@ -38,6 +37,36 @@ export const cancelAllScanPolls = () => {
     clearTimeout(id);
   }
   timers.clear();
+};
+
+let targetEpoch = 0;
+
+// Called in the same step that makes another target active.
+export const leaveTarget = () => {
+  targetEpoch += 1;
+  cancelAllScanPolls();
+};
+
+const whileOnTarget = (promise, startedIn) => new Promise((resolve, reject) => {
+  Promise.resolve(promise).then(
+    (value) => { if (startedIn === targetEpoch) resolve(value); },
+    (error) => { if (startedIn === targetEpoch) reject(error); }
+  );
+});
+
+// fetch() for data of the active target. An answer that arrives after a switch never resolves, so
+// the code behind it cannot write the old target's data into the new one or poll on.
+// Do not use it where a caller must always get an answer, such as Wildfire or a Save button.
+export const targetFetch = async (...args) => {
+  const startedIn = targetEpoch;
+  const response = await whileOnTarget(fetch(...args), startedIn);
+  for (const read of ['json', 'text']) {
+    const original = response?.[read];
+    if (typeof original === 'function') {
+      response[read] = () => whileOnTarget(original.call(response), startedIn);
+    }
+  }
+  return response;
 };
 
 // Exposed for debugging / verification (the live-timer count should stay bounded, not grow per

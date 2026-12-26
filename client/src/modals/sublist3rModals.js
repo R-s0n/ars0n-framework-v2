@@ -1,12 +1,14 @@
-import { useMemo } from 'react';
-import { AppModal, DataTable } from '../components/ui';
-import { formatCount } from '../utils/formatters';
+import React, { useMemo, useState } from 'react';
+import { AppModal, DataTable, StatusPill, standardRowActions } from '../components/ui';
+import { formatTimestamp } from '../utils/formatters';
 
 export const Sublist3rResultsModal = ({
   showSublist3rResultsModal,
   handleCloseSublist3rResultsModal,
   sublist3rResults,
 }) => {
+  const [footerMeta, setFooterMeta] = useState('');
+
   const rows = useMemo(() => {
     if (!sublist3rResults?.result) return [];
     try {
@@ -14,39 +16,50 @@ export const Sublist3rResultsModal = ({
         .split('\n')
         .map((line) => line.trim())
         .filter(Boolean)
-        .map((subdomain, idx) => ({ id: idx + 1, subdomain }));
+        .map((subdomain, idx) => ({ id: `${subdomain}-${idx}`, subdomain }));
     } catch (error) {
-      console.error('Error parsing Sublist3r results:', error);
+      console.error('Error parsing Passive OSINT results:', error);
       return [];
     }
   }, [sublist3rResults]);
 
-  const columns = useMemo(() => [
-    { key: 'id', label: '#', sortable: true, width: '68px', cellClassName: 'af-mono text-secondary' },
-    { key: 'subdomain', label: 'Subdomain', sortable: true, cellClassName: 'af-mono' },
-  ], []);
+  const columns = useMemo(
+    () => [{ key: 'subdomain', label: 'Subdomain', type: 'host' }],
+    []
+  );
+
+  const lead = sublist3rResults?.created_at
+    ? `completed ${formatTimestamp(sublist3rResults.created_at)}`
+    : null;
 
   return (
     <AppModal
       show={showSublist3rResultsModal}
       onHide={handleCloseSublist3rResultsModal}
-      title="Passive OSINT Results"
-      badge={<span className="af-tag af-num">{formatCount(rows.length)}</span>}
-      size="xl"
+      title="Passive OSINT results"
+      lead={lead}
+      badge={sublist3rResults ? <StatusPill status={sublist3rResults.status} /> : null}
+      size="lg"
+      surface="sheet"
       showDefaultClose
+      footerMeta={footerMeta}
     >
       <DataTable
+        tableId="passive-osint-results"
+        noun={{ one: 'subdomain', many: 'subdomains' }}
         columns={columns}
         rows={rows}
-        searchable
-        searchPlaceholder="Filter subdomains... (use -term to exclude)"
-        copyable
+        rowKey={(r) => r.id}
+        filter={{ preset: 'simple', placeholder: 'Filter subdomains... (-term to exclude)' }}
+        rowActions={standardRowActions({ copy: (r) => r.subdomain })}
         copyAccessor={(r) => r.subdomain}
-        exportable
-        exportFilename="passive-osint-subdomains.csv"
+        exportFilename="passive-osint-subdomains"
         initialSort={{ key: 'subdomain', dir: 'asc' }}
-        emptyTitle="No subdomains found"
-        emptyDescription="Run Passive OSINT to gather subdomains from free keyless sources."
+        onFooterMetaChange={setFooterMeta}
+        empty={{
+          title: 'No subdomains yet',
+          description: 'Run Passive OSINT to gather subdomains from free keyless sources.',
+        }}
       />
     </AppModal>
   );

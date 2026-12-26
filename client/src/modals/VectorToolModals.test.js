@@ -1,7 +1,7 @@
 import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import VectorToolResultsModal from './VectorToolResultsModal';
 import VectorToolConfigModal from './VectorToolConfigModal';
-import AttackToolCard from '../components/AttackToolCard';
+import { VectorScanCard } from '../workspace/url/URLAttackSectionBodies';
 import GraphQLEndpointHelper, { appendEndpoints } from './GraphQLEndpointHelper';
 import { ATTACK_TOOL_SECTIONS } from '../data/attackTools';
 import { WIRED_CATEGORIES } from '../data/wiredCategories';
@@ -52,11 +52,9 @@ const SELECTION = {
   note: 'Selection is per tool and stored sparsely.',
 };
 
-// Opening the tab is two steps in every selection test, so it is one function here.
+// Targets is the first tab in the A4 fixed tab order.
 const openVectorTab = async () => {
   render(<VectorToolConfigModal show handleClose={() => {}} activeTarget={TARGET} tool={TOOL} category="xss" />);
-  await waitFor(() => expect(screen.getByText('Attack vectors')).toBeInTheDocument());
-  fireEvent.click(screen.getByText('Attack vectors'));
   await waitFor(() => expect(screen.getByText(/vectors will be scanned/)).toBeInTheDocument());
 };
 
@@ -96,12 +94,14 @@ test('the results modal mounts and shows the findings', async () => {
 test('the results modal reports how many vectors were never tested', async () => {
   render(<VectorToolResultsModal show handleClose={() => {}} activeTarget={TARGET} tool={TOOL} category="xss" />);
   await waitFor(() => expect(screen.getByText(/never tested/)).toBeInTheDocument());
-  expect(screen.getByText(/Not tested \(2\)/)).toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: /Not tested\s*2/ })).toBeInTheDocument();
   expect(screen.getByText(/vectors tested/)).toBeInTheDocument();
 });
 
 test('the config modal mounts and builds its form from the served vocabulary', async () => {
   render(<VectorToolConfigModal show handleClose={() => {}} activeTarget={TARGET} tool={TOOL} category="xss" />);
+  await waitFor(() => expect(screen.getByRole('tab', { name: /Options/ })).toBeInTheDocument());
+  fireEvent.click(screen.getByRole('tab', { name: /Options/ }));
   // The label comes from the server, not from a list in the modal. If the form were hand written
   // this would pass with the server sending nothing at all.
   await waitFor(() => expect(screen.getByText('Modes')).toBeInTheDocument());
@@ -110,6 +110,8 @@ test('the config modal mounts and builds its form from the served vocabulary', a
 
 test('the config modal states how much of the vector table the tool can reach', async () => {
   render(<VectorToolConfigModal show handleClose={() => {}} activeTarget={TARGET} tool={TOOL} category="xss" />);
+  await waitFor(() => expect(screen.getByRole('tab', { name: /Options/ })).toBeInTheDocument());
+  fireEvent.click(screen.getByRole('tab', { name: /Options/ }));
   await waitFor(() => expect(screen.getByText(/of 71/)).toBeInTheDocument());
   expect(screen.getByText('27')).toBeInTheDocument();
 });
@@ -120,8 +122,9 @@ test('the config modal states how much of the vector table the tool can reach', 
 test('the vector tab states both counts and the gap between them', async () => {
   await openVectorTab();
   // What will actually be sent.
-  expect(screen.getByText('of 5 vectors will be scanned')).toBeInTheDocument();
-  expect(screen.getByText('2')).toBeInTheDocument();
+  const scannedLabel = screen.getByText('of 5 vectors will be scanned');
+  expect(scannedLabel).toBeInTheDocument();
+  expect(scannedLabel.previousSibling.textContent).toBe('2');
   // What the operator chose, and what they switched off, which is a different number again.
   expect(screen.getByText(/4 of 5 selected, 1 switched off here\./)).toBeInTheDocument();
   // The gap. Phrased as the consequence, not as the mechanism: a tool that CAN reach a body vector
@@ -174,25 +177,31 @@ test('the vectors are grouped by insertion point, each group counting both numbe
   expect(screen.getByText('domdig cannot reach a body insertion point')).toBeInTheDocument();
 });
 
-test('ticking a switched-off vector back on posts just that vector for just this tool', async () => {
+test('ticking a switched-off vector back on posts just that vector for just this tool on Save', async () => {
   await openVectorTab();
   fireEvent.click(screen.getByLabelText('GET http://t/b?q=1'));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
   await waitFor(() => {
-    const posts = global.fetch.mock.calls.filter(([, init]) => init && init.method === 'POST');
+    const posts = global.fetch.mock.calls.filter(
+      ([u, init]) => String(u).endsWith('/selection') && init && init.method === 'POST'
+    );
     expect(posts).toHaveLength(1);
     expect(posts[0][0]).toBe(`/api/xss/${TARGET.id}/domdig/selection`);
     expect(JSON.parse(posts[0][1].body)).toEqual({ vector_ids: ['v2'], enabled: true });
   });
 });
 
-test('deselect all switches off every vector this tool has, in one call', async () => {
+test('deselect all switches off every vector this tool has, in one call on Save', async () => {
   await openVectorTab();
   // The first None is the one above the groups; the group ones follow it.
   fireEvent.click(screen.getAllByRole('button', { name: 'None' })[0]);
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
   await waitFor(() => {
-    const posts = global.fetch.mock.calls.filter(([, init]) => init && init.method === 'POST');
+    const posts = global.fetch.mock.calls.filter(
+      ([u, init]) => String(u).endsWith('/selection') && init && init.method === 'POST'
+    );
     expect(posts).toHaveLength(1);
     // all:true, because the server resolves it against the vectors this tool actually has rather
     // than against whatever the modal happens to be holding.
@@ -201,12 +210,15 @@ test('deselect all switches off every vector this tool has, in one call', async 
 });
 
 // A group action must name its vectors. all:true would switch off the whole table.
-test('a group action names only that group vectors', async () => {
+test('a group action names only that group vectors on Save', async () => {
   await openVectorTab();
   fireEvent.click(screen.getAllByRole('button', { name: 'None' })[1]);
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
   await waitFor(() => {
-    const posts = global.fetch.mock.calls.filter(([, init]) => init && init.method === 'POST');
+    const posts = global.fetch.mock.calls.filter(
+      ([u, init]) => String(u).endsWith('/selection') && init && init.method === 'POST'
+    );
     expect(posts).toHaveLength(1);
     expect(JSON.parse(posts[0][1].body)).toEqual({
       vector_ids: ['v1', 'v2', 'v5'], enabled: false,
@@ -309,9 +321,9 @@ test('the coverage panel is not drawn twice while the vector tab is open', async
 // The card must never advertise the full table for a tool that cannot scan it, or the operator reads
 // a clean result for vectors that were never sent.
 test('the card shows eligible of total rather than total', () => {
-  render(<AttackToolCard tool={TOOL} status={STATUS} />);
-  expect(screen.getByText('27/71')).toBeInTheDocument();
-  expect(screen.getByText('Eligible Attack Vectors')).toBeInTheDocument();
+  render(<VectorScanCard tool={TOOL} status={STATUS} />);
+  expect(document.querySelector('.af-stat-v').textContent).toMatch(/27\s*\/\s*71/);
+  expect(screen.getByText('Eligible vectors')).toBeInTheDocument();
 });
 
 test('the card shows scan position while a scan is running', () => {
@@ -319,11 +331,12 @@ test('the card shows scan position while a scan is running', () => {
     ...STATUS,
     scan: { ...STATUS.scan, status: 'running', completed_vectors: 14, finding_count: 3 },
   };
-  render(<AttackToolCard tool={TOOL} status={running} />);
-  expect(screen.getByText('14/27')).toBeInTheDocument();
-  expect(screen.getByText('Vectors Scanned')).toBeInTheDocument();
-  // Scan is disabled while one is already running, so a second is not started by accident.
-  expect(screen.getByRole('button', { name: 'Scanning' })).toBeDisabled();
+  render(<VectorScanCard tool={TOOL} status={running} />);
+  expect(screen.getByText('Vector 14 of 27')).toBeInTheDocument();
+  // Busy primary keeps focus via aria-busy/aria-disabled rather than HTML disabled.
+  const busyBtn = screen.getByRole('button', { name: /Scanning\u2026/i });
+  expect(busyBtn).toHaveAttribute('aria-busy', 'true');
+  expect(busyBtn).toHaveAttribute('aria-disabled', 'true');
 });
 
 // A cache scan tests a URL, and vectors sharing one are scanned once between them. The card must
@@ -334,23 +347,19 @@ test('the card counts URLs, not vectors, for a tool that deduplicates', () => {
     eligibility: { eligible: 71, total: 71, scan_count: 34, scan_unit: 'URL', reachable: ['query'] },
     scan: { status: 'completed', finding_count: 2, eligible_vectors: 34, completed_vectors: 34 },
   };
-  render(<AttackToolCard tool={TOOL} status={cache} />);
+  render(<VectorScanCard tool={TOOL} status={cache} />);
   expect(screen.getByText('34')).toBeInTheDocument();
-  expect(screen.getByText('URLs to Scan')).toBeInTheDocument();
-  // The dedupe sublabel was removed from the card: it made the card's height depend on the data,
-  // which shifted the buttons relative to the card beside it. The number it explained is still on
-  // screen, and the explanation lives in the results modal.
+  expect(screen.getByText('URLs to scan')).toBeInTheDocument();
   expect(screen.queryByText(/from 71 attack vectors/)).not.toBeInTheDocument();
 });
 
 test('the card renders without a status, for tools that are not wired up', () => {
-  render(<AttackToolCard tool={{ key: 'x', name: 'X', url: 'https://e.invalid', description: 'd' }} />);
+  render(<VectorScanCard tool={{ key: 'x', name: 'X', url: 'https://e.invalid', description: 'd' }} />);
   expect(screen.getByRole('button', { name: 'Scan' })).toBeInTheDocument();
 });
 
 // The card must render its numbers from the EXACT payload the API returns before any scan has run,
-// which has no `scan` key at all. The mocked status used above always carried one, so a card that
-// only rendered when a scan existed would have passed every test and shown nothing in the app.
+// which has no `scan` key at all.
 test('the card shows numbers before any scan has ever run', () => {
   const beforeAnyScan = {
     eligibility: {
@@ -364,11 +373,9 @@ test('the card shows numbers before any scan has ever run', () => {
     tool: 'nuclei-dast', tool_name: 'Nuclei DAST',
     // No `scan` key: nothing has run yet.
   };
-  render(<AttackToolCard tool={TOOL} status={beforeAnyScan} />);
-  expect(screen.getByText('39/71')).toBeInTheDocument();
-  expect(screen.getByText('Eligible Attack Vectors')).toBeInTheDocument();
-  // The insertion-point sublabel was removed for the same reason. Pinned as ABSENT so it is not
-  // reintroduced by accident.
+  render(<VectorScanCard tool={TOOL} status={beforeAnyScan} />);
+  expect(document.querySelector('.af-stat-v').textContent).toMatch(/39\s*\/\s*71/);
+  expect(screen.getByText('Eligible vectors')).toBeInTheDocument();
   expect(screen.queryByText('query, body only')).not.toBeInTheDocument();
 });
 
@@ -431,7 +438,7 @@ test('the graphql endpoint helper lets you PICK an endpoint rather than type it'
   expect(screen.getByText('likely')).toBeInTheDocument();
 
   // Ticking one marks it for this tool.
-  fireEvent.click(screen.getAllByRole('checkbox')[0]);
+  fireEvent.click(screen.getByLabelText(/Select https:\/\/x\.test\/graphql/));
   expect(onAppend).toHaveBeenCalledWith(['https://x.test/graphql']);
 
   // And an endpoint another tool holds is surfaced, because this tool would otherwise skip it.

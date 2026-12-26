@@ -14,6 +14,7 @@ export default function SegmentedControl({
   disabled = false,
   className = '',
   ariaLabel = undefined,
+  label = undefined,
   ...rest
 }) {
   const buttonRefs = useRef([]);
@@ -62,7 +63,7 @@ export default function SegmentedControl({
     }
   };
 
-  const groupAriaLabel = rest['aria-label'] ?? ariaLabel;
+  const groupAriaLabel = rest['aria-label'] ?? ariaLabel ?? label;
   const classes = ['af-seg', className].filter(Boolean).join(' ');
 
   return (

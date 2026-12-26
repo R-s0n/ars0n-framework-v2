@@ -1,5 +1,15 @@
-import { useState, useEffect } from 'react';
-import { Modal, Button, Form, ListGroup, Badge, Spinner, Alert, Accordion, Card } from 'react-bootstrap';
+import { useState, useEffect, useMemo } from 'react';
+import { Form, Accordion } from 'react-bootstrap';
+import {
+  AppModal,
+  Button,
+  Callout,
+  InlineConfirm,
+  LoadingState,
+  MasterDetail,
+  PanelHead,
+} from '../components/ui';
+import { formatTimestamp } from '../utils/formatters';
 
 const QUESTIONS = [
   {
@@ -792,6 +802,8 @@ Document whether CSP is present, how strict it is, and any identified bypass pos
   }
 };
 
+const LOAD_ERROR = 'Failed to load answers';
+
 export const ApplicationQuestionsModal = ({ 
   show, 
   handleClose, 
@@ -814,12 +826,6 @@ export const ApplicationQuestionsModal = ({
       fetchAnswers();
     }
   }, [show, activeTarget]);
-
-  useEffect(() => {
-    if (selectedQuestion && answers[selectedQuestion]) {
-      setNewAnswerText('');
-    }
-  }, [selectedQuestion, answers]);
 
   const fetchAnswers = async () => {
     if (!activeTarget) return;
@@ -851,14 +857,14 @@ export const ApplicationQuestionsModal = ({
       setAnswers(answersMap);
     } catch (error) {
       console.error('Error fetching answers:', error);
-      setError('Failed to load answers');
+      setError(LOAD_ERROR);
     } finally {
       setLoading(false);
     }
   };
 
   const handleSaveAnswer = async () => {
-    if (!selectedQuestion || !newAnswerText.trim() || !activeTarget) return;
+    if (!selectedQuestion || !newAnswerText.trim() || !activeTarget) return false;
 
     setSaving(true);
     setError(null);
@@ -892,16 +898,18 @@ export const ApplicationQuestionsModal = ({
       });
 
       setNewAnswerText('');
+      return true;
     } catch (error) {
       console.error('Error saving answer:', error);
       setError('Failed to save answer');
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
   const handleUpdateAnswer = async (answerId) => {
-    if (!editAnswerText.trim()) return;
+    if (!editAnswerText.trim()) return false;
 
     setSaving(true);
     setError(null);
@@ -936,9 +944,11 @@ export const ApplicationQuestionsModal = ({
 
       setEditingAnswerId(null);
       setEditAnswerText('');
+      return true;
     } catch (error) {
       console.error('Error updating answer:', error);
       setError('Failed to update answer');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -999,6 +1009,27 @@ export const ApplicationQuestionsModal = ({
     setEditAnswerText('');
   };
 
+  const editingAnswer = (answers[selectedQuestion] || []).find((a) => a.id === editingAnswerId);
+  const editDirty = Boolean(editingAnswer) && editAnswerText !== editingAnswer.answer;
+  const newDirty = Boolean(newAnswerText.trim());
+  const blockedReason = editDirty && !editAnswerText.trim() ? 'An answer cannot be empty.' : null;
+
+  const discardDrafts = () => {
+    handleCancelEdit();
+    setNewAnswerText('');
+  };
+
+  const saveDrafts = async () =>
+    (!newDirty || (await handleSaveAnswer())) &&
+    (!editDirty || (await handleUpdateAnswer(editingAnswerId)));
+
+  const openQuestion = (question) => {
+    handleCancelDelete();
+    discardDrafts();
+    setError((prev) => (prev === LOAD_ERROR ? prev : null));
+    setSelectedQuestion(question);
+  };
+
   const getQuestionCategory = (question) => {
     for (const category of QUESTIONS) {
       if (category.questions.includes(question)) {
@@ -1008,200 +1039,150 @@ export const ApplicationQuestionsModal = ({
     return 'Unknown';
   };
 
-  const allQuestions = QUESTIONS.flatMap(cat => cat.questions);
+  const questionGroups = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return QUESTIONS.map((category, catIndex) => {
+      const items = category.questions
+        .filter((question) => !q || question.toLowerCase().includes(q))
+        .map((question) => ({ question, category: category.category }));
+      return { key: String(catIndex), label: category.category, items };
+    }).filter((g) => g.items.length > 0);
+  }, [searchTerm]);
 
   return (
-    <>
-    <Modal 
-      show={show} 
-      onHide={handleClose} 
-      fullscreen
-      data-bs-theme="dark"
+    <AppModal
+      show={show}
+      onHide={handleClose}
+      size="full"
+      surface="workspace"
+      bodyFlush
+      title="High-level questions"
+      lead={activeTarget?.scope_target || 'Document architecture, auth, and data model for threat modeling'}
+      dirty={editDirty || newDirty}
+      onSaveFromGuard={saveDrafts}
+      onDiscardFromGuard={discardDrafts}
+      guardBlockedReason={blockedReason}
     >
-      <Modal.Header closeButton className="bg-dark border-danger">
-        <Modal.Title className="text-danger">
-          Manual Recon
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="p-0">
-        <div className="d-flex h-100" style={{ height: 'calc(100vh - 120px)' }}>
-          <div 
-            className="border-end border-danger" 
-            style={{ 
-              width: '400px', 
-              minWidth: '400px',
-              maxWidth: '400px',
-              flexShrink: 0,
-              overflowY: 'auto', 
-              backgroundColor: '#1a1a1a' 
-            }}
-          >
-            <div className="p-3 bg-dark border-bottom border-danger">
-              <h6 className="text-danger mb-0">Questions by Category</h6>
+      <MasterDetail
+        groups={questionGroups}
+        itemKey={(item) => item.question}
+        selectedKey={selectedQuestion}
+        onSelect={(_, item) => openQuestion(item.question)}
+        dirty={editDirty || newDirty}
+        onSaveBeforeSwitch={saveDrafts}
+        onDiscardBeforeSwitch={discardDrafts}
+        guardBlockedReason={blockedReason}
+        listHead={{ title: 'Questions by category', emptyText: 'No questions match this search.' }}
+        filter={{
+          query: searchTerm,
+          onQueryChange: setSearchTerm,
+          placeholder: 'Search questions...',
+        }}
+        renderItem={(item) => {
+          const count = answers[item.question]?.length || 0;
+          return (
+            <div className="af-a5-split-head" style={{ alignItems: 'flex-start' }}>
+              <span style={{ fontSize: 'var(--font-size-13)' }}>{item.question}</span>
+              {count > 0 && <span className="af-a5-tag is-success">{count}</span>}
             </div>
-            <div className="p-3 border-bottom border-secondary">
-              <Form.Control
-                type="text"
-                placeholder="Search questions..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                data-bs-theme="dark"
-                size="sm"
-              />
-            </div>
-            {QUESTIONS.map((category, catIndex) => {
-              const filteredQuestions = category.questions.filter(q => 
-                q.toLowerCase().includes(searchTerm.toLowerCase())
-              );
-              if (filteredQuestions.length === 0) return null;
-              return (
-              <div key={catIndex} className="border-bottom border-secondary">
-                <div className="p-2 bg-dark">
-                  <strong className="text-danger small">{category.category}</strong>
-                </div>
-                <ListGroup variant="flush">
-                  {filteredQuestions.map((question, qIndex) => {
-                    const hasAnswers = answers[question] && answers[question].length > 0;
-                    const isSelected = selectedQuestion === question;
-                    return (
-                      <ListGroup.Item
-                        key={qIndex}
-                        action
-                        active={isSelected}
-                        onClick={() => setSelectedQuestion(question)}
-                        className={`bg-dark text-white ${isSelected ? 'border-start border-3 border-danger' : ''}`}
-                        style={{ 
-                          cursor: 'pointer',
-                          backgroundColor: isSelected ? '#2a1a1a' : undefined,
-                          border: 'none',
-                          borderBottom: '1px solid #333'
-                        }}
-                      >
-                        <div className="d-flex justify-content-between align-items-start" style={{ gap: '8px' }}>
-                          <span className="small" style={{ flex: '1 1 auto', minWidth: 0, wordWrap: 'break-word' }}>{question}</span>
-                          {hasAnswers && (
-                            <Badge bg="success" className="flex-shrink-0" style={{ minWidth: '24px', textAlign: 'center' }}>
-                              {answers[question].length}
-                            </Badge>
-                          )}
-                        </div>
-                      </ListGroup.Item>
-                    );
-                  })}
-                </ListGroup>
-              </div>
-              );
-            })}
-          </div>
-
-          <div className="flex-fill p-4" style={{ overflowY: 'auto' }}>
+          );
+        }}
+        detail={
+          <div className="af-a6-scroll">
             {loading ? (
-              <div className="text-center py-5">
-                <Spinner animation="border" variant="danger">
-                  <span className="visually-hidden">Loading...</span>
-                </Spinner>
-              </div>
+              <LoadingState label="Loading answers..." />
             ) : selectedQuestion ? (
-              <>
-                {error && (
-                  <Alert variant="danger" dismissible onClose={() => setError(null)}>
-                    {error}
-                  </Alert>
-                )}
+              <div className="af-a5-stack">
+                {error && <Callout tone="danger" compact>{error}</Callout>}
 
-                <div className="mb-4">
-                  <h5 className="text-danger mb-2">{selectedQuestion}</h5>
-                  <Badge bg="secondary" className="mb-3">
-                    {getQuestionCategory(selectedQuestion)}
-                  </Badge>
-                </div>
+                <PanelHead
+                  title={selectedQuestion}
+                  lead={getQuestionCategory(selectedQuestion)}
+                />
 
                 {QUESTION_GUIDANCE[selectedQuestion] && (
-                  <div className="mb-4">
-                    <Accordion data-bs-theme="dark">
-                      <Accordion.Item eventKey="0" className="bg-dark border-danger">
-                        <Accordion.Header>
-                          <strong className="text-danger">Help Me Learn!</strong>
-                        </Accordion.Header>
-                        <Accordion.Body className="bg-dark text-white">
-                          <div className="mb-4">
-                            <h6 className="text-danger mb-3">
-                              Why is this important?
-                            </h6>
-                            <div style={{ lineHeight: '1.8' }}>
-                              {QUESTION_GUIDANCE[selectedQuestion].why.split('\n\n').map((paragraph, idx) => (
-                                <p key={idx} className="mb-3">
-                                  {paragraph}
-                                </p>
-                              ))}
-                            </div>
-                          </div>
-                          <div>
-                            <h6 className="text-danger mb-3">
-                              How do I find this information?
-                            </h6>
-                            <div style={{ lineHeight: '1.8' }}>
-                              {QUESTION_GUIDANCE[selectedQuestion].how.split('\n\n').map((paragraph, idx) => (
-                                <p key={idx} className="mb-3">
-                                  {paragraph}
-                                </p>
-                              ))}
-                            </div>
-                          </div>
-                        </Accordion.Body>
-                      </Accordion.Item>
-                    </Accordion>
-                  </div>
+                  <Accordion data-bs-theme="dark">
+                    <Accordion.Item eventKey="0">
+                      <Accordion.Header>Help me learn</Accordion.Header>
+                      <Accordion.Body>
+                        <div className="af-a10-prose">
+                          <section className="af-a5-stack">
+                            <h4>Why is this important?</h4>
+                            {QUESTION_GUIDANCE[selectedQuestion].why.split('\n\n').map((paragraph, idx) => (
+                              <p key={idx}>{paragraph}</p>
+                            ))}
+                          </section>
+                          <section className="af-a5-stack">
+                            <h4>How do I find this information?</h4>
+                            {QUESTION_GUIDANCE[selectedQuestion].how.split('\n\n').map((paragraph, idx) => (
+                              <p key={idx}>{paragraph}</p>
+                            ))}
+                          </section>
+                        </div>
+                      </Accordion.Body>
+                    </Accordion.Item>
+                  </Accordion>
                 )}
 
-                <div className="mb-4">
-                  <h6 className="text-white mb-3">Your Answers</h6>
+                <InlineConfirm
+                  open={showDeleteConfirm}
+                  tone="danger"
+                  title="Delete this answer?"
+                  body="This action cannot be undone."
+                  confirmLabel="Delete answer"
+                  pending={saving}
+                  pendingLabel="Deleting..."
+                  onCancel={handleCancelDelete}
+                  onConfirm={handleConfirmDelete}
+                />
+
+                <div className="af-a5-stack">
+                  <strong className="af-a5-card-title">Your answers</strong>
                   {answers[selectedQuestion] && answers[selectedQuestion].length > 0 ? (
-                    <div className="space-y-3">
-                      {answers[selectedQuestion].map((answer) => (
-                        <div key={answer.id} className="border border-secondary rounded p-3 mb-3 bg-dark">
-                          {editingAnswerId === answer.id ? (
-                            <div>
-                              <Form.Control
-                                as="textarea"
-                                rows={3}
-                                value={editAnswerText}
-                                onChange={(e) => setEditAnswerText(e.target.value)}
-                                className="mb-2"
-                                data-bs-theme="dark"
-                              />
-                              <div className="d-flex gap-2">
-                                <Button
-                                  variant="success"
-                                  size="sm"
-                                  onClick={() => handleUpdateAnswer(answer.id)}
-                                  disabled={saving || !editAnswerText.trim()}
-                                >
-                                  {saving ? <Spinner animation="border" size="sm" /> : 'Save'}
-                                </Button>
-                                <Button
-                                  variant="secondary"
-                                  size="sm"
-                                  onClick={handleCancelEdit}
-                                  disabled={saving}
-                                >
-                                  Cancel
-                                </Button>
-                              </div>
+                    answers[selectedQuestion].map((answer) => (
+                      <div key={answer.id} className="af-a5-card">
+                        {editingAnswerId === answer.id ? (
+                          <div className="af-a5-stack">
+                            <Form.Control
+                              as="textarea"
+                              rows={3}
+                              value={editAnswerText}
+                              onChange={(e) => setEditAnswerText(e.target.value)}
+                            />
+                            <div className="af-a5-inline">
+                              <Button
+                                tier="primary"
+                                size="sm"
+                                busy={saving}
+                                disabled={saving || !editAnswerText.trim()}
+                                onClick={() => handleUpdateAnswer(answer.id)}
+                              >
+                                Save
+                              </Button>
+                              <Button
+                                tier="link"
+                                size="sm"
+                                disabled={saving}
+                                onClick={handleCancelEdit}
+                              >
+                                Cancel
+                              </Button>
                             </div>
-                          ) : (
-                            <div>
-                              <p className="text-white mb-2">{answer.answer}</p>
-                              <div className="d-flex gap-2">
+                          </div>
+                        ) : (
+                          <div className="af-a5-stack">
+                            <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{answer.answer}</p>
+                            <div className="af-a5-split-head">
+                              <div className="af-a5-inline">
                                 <Button
-                                  variant="outline-warning"
+                                  tier="secondary"
                                   size="sm"
                                   onClick={() => handleStartEdit(answer)}
                                 >
                                   Edit
                                 </Button>
                                 <Button
-                                  variant="outline-danger"
+                                  tier="secondary"
                                   size="sm"
                                   onClick={() => handleDeleteClick(answer.id)}
                                 >
@@ -1209,181 +1190,67 @@ export const ApplicationQuestionsModal = ({
                                 </Button>
                               </div>
                               {answer.created_at && (
-                                <small className="text-white-50 d-block mt-2">
-                                  {new Date(answer.created_at).toLocaleString()}
-                                </small>
+                                <span className="af-a5-hint">{formatTimestamp(answer.created_at)}</span>
                               )}
                             </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
+                          </div>
+                        )}
+                      </div>
+                    ))
                   ) : (
-                    <p className="text-white-50">No answers yet. Add your first answer below.</p>
+                    <span className="af-a5-hint">No answers yet. Add your first answer below.</span>
                   )}
                 </div>
 
-                <div className="border-top border-secondary pt-4">
-                  <h6 className="text-white mb-3">Add New Answer</h6>
+                <div className="af-a5-card">
+                  <strong className="af-a5-card-title">Add new answer</strong>
                   <Form.Control
                     as="textarea"
                     rows={4}
                     value={newAnswerText}
                     onChange={(e) => setNewAnswerText(e.target.value)}
                     placeholder="Enter your answer here..."
-                    className="mb-3"
-                    data-bs-theme="dark"
                   />
-                  <Button
-                    variant="danger"
-                    onClick={handleSaveAnswer}
-                    disabled={saving || !newAnswerText.trim()}
-                  >
-                    {saving ? (
-                      <>
-                        <Spinner animation="border" size="sm" className="me-2" />
-                        Saving...
-                      </>
-                    ) : (
-                      'Save Answer'
-                    )}
-                  </Button>
+                  <div>
+                    <Button
+                      tier="primary"
+                      size="md"
+                      busy={saving}
+                      disabled={saving || !newAnswerText.trim()}
+                      onClick={handleSaveAnswer}
+                    >
+                      Save answer
+                    </Button>
+                  </div>
                 </div>
-              </>
+              </div>
             ) : (
-              <div className="py-4 px-4">
-                <Card className="bg-dark border-danger">
-                  <Card.Body>
-                    <h4 className="text-danger mb-4">High-Level Questions</h4>
-                    
-                    <div className="text-white mb-4">
-                      <h5 className="text-danger mb-3">Foundation for Threat Modeling</h5>
-                      <p>
-                        High-level questions help you deeply understand the target application's architecture, authentication, 
-                        authorization, data handling, and business logic. This foundational knowledge is essential for effective 
-                        STRIDE threat modeling, as you cannot identify threats without first understanding how the system works.
-                      </p>
-                    </div>
-
-                    <div className="text-white mb-4">
-                      <h5 className="text-danger mb-3">How This Supports Threat Modeling</h5>
-                      <p className="mb-2">
-                        By systematically answering these questions, you'll identify:
-                      </p>
-                      <ul className="mb-2">
-                        <li><strong>Spoofing opportunities</strong> - Authentication mechanisms and identity verification points</li>
-                        <li><strong>Tampering targets</strong> - Data flows, storage locations, and integrity controls</li>
-                        <li><strong>Repudiation risks</strong> - Logging mechanisms, audit trails, and accountability systems</li>
-                        <li><strong>Information disclosure vectors</strong> - Sensitive data locations, access controls, and data exposure points</li>
-                        <li><strong>Denial of service weaknesses</strong> - Resource-intensive operations, rate limiting, and availability controls</li>
-                        <li><strong>Elevation of privilege paths</strong> - Authorization boundaries, privilege levels, and trust boundaries</li>
-                      </ul>
-                    </div>
-
-                    <div className="text-white mb-4">
-                      <h5 className="text-danger mb-3">How to use this effectively</h5>
-                      <ol className="mb-2">
-                        <li className="mb-2">
-                          <strong>Start early:</strong> Begin answering questions during initial reconnaissance before diving into 
-                          vulnerability testing. Your answers will guide your testing strategy.
-                        </li>
-                        <li className="mb-2">
-                          <strong>Be thorough:</strong> Each question comes with educational content explaining why it matters 
-                          and how to find the answer. Click any question to see the "Help Me Learn!" section.
-                        </li>
-                        <li className="mb-2">
-                          <strong>Update continuously:</strong> As you discover new information during testing, come back and 
-                          add it. You can have multiple answers per question as your understanding evolves.
-                        </li>
-                        <li className="mb-2">
-                          <strong>Use it as a checklist:</strong> Questions marked with a green badge have been answered. 
-                          Aim to answer questions across all 8 categories for complete coverage.
-                        </li>
-                        <li className="mb-2">
-                          <strong>Reference during testing:</strong> When you find something interesting during vulnerability 
-                          testing, check your answers here to understand the broader context and implications.
-                        </li>
-                      </ol>
-                    </div>
-
-                    <div className="text-white mb-3">
-                      <h5 className="text-danger mb-3">The 8 Categories</h5>
-                      <p className="mb-2">Questions are organized into these categories:</p>
-                      <div className="row g-2">
-                        <div className="col-md-6">
-                          <Badge bg="secondary" className="w-100 text-start p-2">Application Identity & Scope</Badge>
-                        </div>
-                        <div className="col-md-6">
-                          <Badge bg="secondary" className="w-100 text-start p-2">Technology Stack & Frameworks</Badge>
-                        </div>
-                        <div className="col-md-6">
-                          <Badge bg="secondary" className="w-100 text-start p-2">Hosting, Infrastructure & Delivery</Badge>
-                        </div>
-                        <div className="col-md-6">
-                          <Badge bg="secondary" className="w-100 text-start p-2">Network & Transport Security</Badge>
-                        </div>
-                        <div className="col-md-6">
-                          <Badge bg="secondary" className="w-100 text-start p-2">Traffic Controls & Abuse Protection</Badge>
-                        </div>
-                        <div className="col-md-6">
-                          <Badge bg="secondary" className="w-100 text-start p-2">Authentication & Identity Model</Badge>
-                        </div>
-                        <div className="col-md-6">
-                          <Badge bg="secondary" className="w-100 text-start p-2">Authorization, Roles & Data Model</Badge>
-                        </div>
-                        <div className="col-md-6">
-                          <Badge bg="secondary" className="w-100 text-start p-2">Client-Side, Integrations & Policies</Badge>
-                        </div>
-                      </div>
-                    </div>
-
-                    <Alert variant="info" className="mb-0 mt-4">
-                      <strong>Get started:</strong> Select any question from the left sidebar to begin. Each question includes 
-                      contextual help explaining its importance in security testing and practical guidance on finding the answer.
-                    </Alert>
-                  </Card.Body>
-                </Card>
+              <div className="af-a10-prose">
+                <h3>Foundation for threat modeling</h3>
+                <p>
+                  High-level questions help you map the application architecture, authentication,
+                  authorization, data handling, and business logic before identifying STRIDE threats.
+                </p>
+                <section className="af-a5-stack">
+                  <h4>How this supports threat modeling</h4>
+                  <ul>
+                    <li><strong>Spoofing</strong>: authentication mechanisms and identity verification points.</li>
+                    <li><strong>Tampering</strong>: data flows, storage locations, and integrity controls.</li>
+                    <li><strong>Repudiation</strong>: logging mechanisms, audit trails, and accountability.</li>
+                    <li><strong>Information disclosure</strong>: sensitive data locations and access controls.</li>
+                    <li><strong>Denial of service</strong>: resource-intensive operations and rate limits.</li>
+                    <li><strong>Elevation of privilege</strong>: authorization boundaries and trust boundaries.</li>
+                  </ul>
+                </section>
+                <Callout tone="info" compact>
+                  Select any question from the list on the left to read its guidance and record answers.
+                </Callout>
               </div>
             )}
           </div>
-        </div>
-      </Modal.Body>
-      <Modal.Footer className="bg-dark border-danger">
-        <Button variant="outline-danger" onClick={handleClose}>
-          Close
-        </Button>
-      </Modal.Footer>
-    </Modal>
-
-    <Modal 
-      show={showDeleteConfirm} 
-      onHide={handleCancelDelete}
-      centered
-      data-bs-theme="dark"
-    >
-      <Modal.Header closeButton className="bg-dark border-danger">
-        <Modal.Title className="text-danger">Confirm Delete</Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="bg-dark text-white">
-        Are you sure you want to delete this answer? This action cannot be undone.
-      </Modal.Body>
-      <Modal.Footer className="bg-dark border-danger">
-        <Button variant="outline-secondary" onClick={handleCancelDelete}>
-          Cancel
-        </Button>
-        <Button variant="danger" onClick={handleConfirmDelete} disabled={saving}>
-          {saving ? (
-            <>
-              <Spinner animation="border" size="sm" className="me-2" />
-              Deleting...
-            </>
-          ) : (
-            'Delete'
-          )}
-        </Button>
-      </Modal.Footer>
-    </Modal>
-  </>
+        }
+      />
+    </AppModal>
   );
 };
 
