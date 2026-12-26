@@ -63,6 +63,23 @@ func CreateScopeTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	rawType := strings.TrimSpace(payload.Type)
+	switch strings.ToLower(rawType) {
+	case "company":
+		payload.Type = "Company"
+	case "wildcard":
+		payload.Type = "Wildcard"
+	case "url":
+		payload.Type = "URL"
+	default:
+		if rawType == "" {
+			http.Error(w, "Target type is required. Supported types are Company, Wildcard, and URL.", http.StatusBadRequest)
+		} else {
+			http.Error(w, "Target type "+rawType+" is not supported yet. Supported types are Company, Wildcard, and URL.", http.StatusBadRequest)
+		}
+		return
+	}
+
 	// MODE IS DEFAULTED AND VALIDATED HERE rather than being passed through untouched.
 	//
 	// The column carries CHECK (mode IN ('Passive','Active')), and this handler used to forward

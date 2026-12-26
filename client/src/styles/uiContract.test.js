@@ -9,7 +9,7 @@ import {
   KNOWN_PROVIDERS,
 } from '../data/toolNames';
 import { WORKFLOW_CARDS } from '../data/workflowCards';
-import { TARGET_TYPES } from '../data/targetTypes';
+import { PLANNED_TARGET_TYPES, TARGET_TYPES } from '../data/targetTypes';
 import { ADD_TARGET_METHODS } from '../data/addTargetMethods';
 import { STATUS_WORDS, SCAN_STATUS, normalizeScanStatus } from '../utils/formatters';
 import { WORKFLOWS } from '../workspace/sections';
@@ -315,6 +315,7 @@ describe('UI contract test (BUILD-SPEC 5.10.9)', () => {
     const all = [
       ...Object.entries(TOOL_NAMES).map(([id, t]) => ({ source: 'toolNames', id, oneLine: t.oneLine })),
       ...TARGET_TYPES.map((t) => ({ source: 'targetTypes', id: t.id, oneLine: t.oneLine })),
+      ...PLANNED_TARGET_TYPES.map((t) => ({ source: 'plannedTargetTypes', id: t.id, oneLine: t.oneLine })),
       ...ADD_TARGET_METHODS.map((m) => ({ source: 'addTargetMethods', id: m.id, oneLine: m.oneLine })),
     ];
     expect(checkOneLines(all)).toEqual([]);
