@@ -257,6 +257,9 @@ function DataTable({
   selectedKeys: controlledSelectedKeys = undefined,
   onSelectionChange = null,
   isRowSelectable = null,
+  renderLockedCheck = null,
+  rowCheckboxLabel = null,
+  tbodyTestId = null,
   rowActions = null,
   onRowClick = null,
   detail = null,
@@ -552,7 +555,9 @@ function DataTable({
       key: gKey,
       rows: sortRowList(gRows),
     }));
-    if (groupBy.order !== 'first-seen') {
+    if (typeof groupBy.sort === 'function') {
+      entries.sort(groupBy.sort);
+    } else if (groupBy.order !== 'first-seen') {
       entries.sort((a, b) => compareValues(a.key, b.key, 'asc'));
     }
     const flat = [];
@@ -1055,7 +1060,7 @@ function DataTable({
           const gSelected = gKeys.filter((k) => selectedSet.has(k)).length;
           return (
             <div className="af-group-head-inner">
-              {selectable && (
+              {selectable && groupBy.checkbox !== false && (
                 <input
                   type="checkbox"
                   className="form-check-input af-table-check"
@@ -1169,15 +1174,19 @@ function DataTable({
         >
           {selectable && (
             <td className="af-table-col-check" onClick={(e) => e.stopPropagation()}>
-              <input
-                type="checkbox"
-                className="form-check-input af-table-check"
-                aria-label={`Select ${identifier || `${safeNoun.one} ${idx + 1}`}`}
-                disabled={!selState.allowed}
-                title={selState.reason || undefined}
-                checked={isSelected}
-                onChange={(e) => handleToggleRowSelection(rKey, e.nativeEvent?.shiftKey)}
-              />
+              {!selState.allowed && renderLockedCheck ? (
+                renderLockedCheck(row, selState.reason)
+              ) : (
+                <input
+                  type="checkbox"
+                  className="form-check-input af-table-check"
+                  aria-label={rowCheckboxLabel ? rowCheckboxLabel(row) : `Select ${identifier || `${safeNoun.one} ${idx + 1}`}`}
+                  disabled={!selState.allowed}
+                  title={selState.reason || undefined}
+                  checked={isSelected}
+                  onChange={(e) => handleToggleRowSelection(rKey, e.nativeEvent?.shiftKey)}
+                />
+              )}
             </td>
           )}
 
@@ -1351,7 +1360,7 @@ function DataTable({
 
     if (useVirtual) {
       return (
-        <div className={`af-table-wrap${stale ? ' is-stale' : ''}`}>
+        <div className={`af-table-wrap${stale ? ' is-stale' : ''}`} data-testid={tbodyTestId || undefined}>
           <VirtualizedTable
             ref={vtableRef}
             columns={virtualColumns}
@@ -1403,11 +1412,14 @@ function DataTable({
               const identifier = getIdentifier(row);
               if (colKey === '__select') {
                 const selState = selectableCheck(row);
+                if (!selState.allowed && renderLockedCheck) {
+                  return renderLockedCheck(row, selState.reason);
+                }
                 return (
                   <input
                     type="checkbox"
                     className="form-check-input af-table-check"
-                    aria-label={`Select ${identifier || `${safeNoun.one} ${idx + 1}`}`}
+                    aria-label={rowCheckboxLabel ? rowCheckboxLabel(row) : `Select ${identifier || `${safeNoun.one} ${idx + 1}`}`}
                     disabled={!selState.allowed}
                     title={selState.reason || undefined}
                     checked={selectedSet.has(rKey)}
@@ -1549,7 +1561,7 @@ function DataTable({
                 )}
               </tr>
             </thead>
-            <tbody>
+            <tbody data-testid={tbodyTestId || undefined}>
               {status === 'loading'
                 ? Array.from({ length: 5 }, (_, rowIdx) => (
                     <tr key={`skel-${rowIdx}`} className="af-table-skel-row" aria-hidden="true">
@@ -1576,7 +1588,7 @@ function DataTable({
                           <tr className="af-table-group-row">
                             <td colSpan={totalColSpan}>
                               <div className="af-group-head-inner">
-                                {selectable && (
+                                {selectable && groupBy.checkbox !== false && (
                                   <input
                                     type="checkbox"
                                     className="form-check-input af-table-check"

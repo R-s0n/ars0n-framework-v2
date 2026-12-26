@@ -218,7 +218,6 @@ const TrimNetworkRangesModal = lazy(() => import('./modals/TrimNetworkRangesModa
 const LiveWebServersResultsModal = lazy(() => import('./modals/LiveWebServersResultsModal.js'));
 const AmassEnumConfigModal = lazy(() => import('./modals/AmassEnumConfigModal.js'));
 const ConfigureHttpxModal = lazy(() => import('./modals/ConfigureHttpxModal.js'));
-const AmassIntelConfigModal = lazy(() => import('./modals/AmassIntelConfigModal.js'));
 const DNSxConfigModal = lazy(() => import('./modals/DNSxConfigModal.js'));
 const AmassEnumCompanyResultsModal = lazyNamed(() => import('./modals/AmassEnumCompanyResultsModal.js'), 'AmassEnumCompanyResultsModal');
 const AmassEnumCompanyHistoryModal = lazyNamed(() => import('./modals/AmassEnumCompanyHistoryModal.js'), 'AmassEnumCompanyHistoryModal');
@@ -876,7 +875,6 @@ function App() {
   const [mostRecentAmassEnumCompanyScanStatus, setMostRecentAmassEnumCompanyScanStatus] = useState(null);
   const [isAmassEnumCompanyScanning, setIsAmassEnumCompanyScanning] = useState(false);
   const [amassEnumCompanyCloudDomains, setAmassEnumCompanyCloudDomains] = useState([]);
-  const [showAmassIntelConfigModal, setShowAmassIntelConfigModal] = useState(false);
   const [amassIntelSelectedNetworkRangesCount, setAmassIntelSelectedNetworkRangesCount] = useState(0);
   const [showDNSxConfigModal, setShowDNSxConfigModal] = useState(false);
   // Removed unused DNSx wildcard targets variable - replaced with domains count below
@@ -1611,15 +1609,6 @@ function App() {
     
     updateDNSxScanResults();
   }, [mostRecentDNSxCompanyScan, mostRecentDNSxCompanyScanStatus]); // Removed activeTarget to prevent race condition
-
-  const handleCloseAmassIntelConfigModal = () => setShowAmassIntelConfigModal(false);
-  const handleOpenAmassIntelConfigModal = () => setShowAmassIntelConfigModal(true);
-
-  const handleAmassIntelConfigSave = (config) => {
-    if (config && config.network_ranges) {
-      setAmassIntelSelectedNetworkRangesCount(config.network_ranges.length);
-    }
-  };
 
   const loadAmassIntelConfig = async () => {
     if (!activeTarget?.id) return;
@@ -3377,8 +3366,6 @@ function App() {
 
   const handleCloudEnumConfigSave = async (config) => {
     console.log('Cloud Enum configuration saved:', config);
-    // Configuration is already saved in the modal, just close it
-    setShowCloudEnumConfigModal(false);
   };
 
   const handleCloseNucleiConfigModal = () => setShowNucleiConfigModal(false);
@@ -3447,7 +3434,6 @@ function App() {
   const handleNucleiConfigSave = async (config) => {
     console.log('Nuclei configuration saved:', config);
     setNucleiConfig(config);
-    setShowNucleiConfigModal(false);
   };
 
   const isNucleiScanDisabled = () => {
@@ -3601,7 +3587,6 @@ function App() {
 
   const handleWildcardNucleiConfigSave = async (config) => {
     setWildcardNucleiConfig(config);
-    setShowWildcardNucleiConfigModal(false);
   };
 
   const isWildcardNucleiScanDisabled = () => {
@@ -9073,13 +9058,6 @@ function App() {
         consolidatedCompanyDomains={consolidatedCompanyDomains}
         onSaveConfig={handleAmassEnumConfigSave}
       /></Suspense>)}
-      {showAmassIntelConfigModal && (<Suspense fallback={null}><AmassIntelConfigModal
-        show={showAmassIntelConfigModal}
-        handleClose={handleCloseAmassIntelConfigModal}
-        activeTarget={activeTarget}
-        consolidatedNetworkRanges={consolidatedNetworkRanges}
-        onSaveConfig={handleAmassIntelConfigSave}
-      /></Suspense>)}
       {showDNSxConfigModal && (<Suspense fallback={null}><DNSxConfigModal
         show={showDNSxConfigModal}
         handleClose={handleCloseDNSxConfigModal}
@@ -9452,15 +9430,8 @@ function App() {
         activeTarget={activeTarget}
         tool={vectorTool}
         category={vectorTool ? VECTOR_TOOL_CATEGORY.get(vectorTool.key) : undefined}
-        // A save used to leave the modal open with a line of grey text under the tabs, which on the
-        // Webhook tab meant an operator could type a callback URL, press Save and have no idea
-        // whether it took. The toast is the app's existing one, so this reads like every other save.
-        onSaved={(message, variant) => {
-          setToastTitle(variant === 'warning' ? 'Check this' : 'Saved');
-          setToastVariant(variant || 'success');
-          setToastMessage(message);
-          setShowToast(true);
-          setTimeout(() => setShowToast(false), variant === 'warning' ? 7000 : 4000);
+        onSaved={() => {
+          if (vectorTool) loadVectorToolStatus(vectorTool.key);
         }}
       /></Suspense>)}
 

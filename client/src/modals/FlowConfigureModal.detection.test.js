@@ -104,9 +104,9 @@ describe('the Configure modal detection section', () => {
   };
 
   const verbButton = (name) => document.querySelector(`#detect-method-${name}`);
-  const isOn = (name) => verbButton(name).classList.contains('btn-danger');
+  const isOn = (name) => verbButton(name).getAttribute('aria-pressed') === 'true';
   const saveButton = () => Array.from(document.querySelectorAll('button'))
-    .find((b) => b.textContent.includes('Save configuration'));
+    .find((b) => b.textContent.trim() === 'Save');
   const putCalls = () => calls.filter((c) => c.method === 'PUT' && /\/detection$/.test(c.url));
 
   test('all seven verbs open selected and enabled', async () => {
