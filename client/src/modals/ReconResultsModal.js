@@ -1,6 +1,13 @@
-import { useMemo } from 'react';
-import { AppModal, DataTable, StatusPill } from '../components/ui';
-import { formatCount, formatDuration } from '../utils/formatters';
+import React, { useMemo, useState } from 'react';
+import { AppModal, DataTable } from '../components/ui';
+
+function getHostLabel(url) {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return '';
+  }
+}
 
 export const ReconResultsModal = ({
   showReconResultsModal,
@@ -16,6 +23,8 @@ export const ReconResultsModal = ({
   subdomainizerResults,
   cewlResults,
 }) => {
+  const [footerMeta, setFooterMeta] = useState('');
+
   const getSubdomainCount = (results, tool) => {
     if (!results) return 0;
 
@@ -61,7 +70,9 @@ export const ReconResultsModal = ({
               }
             });
           }
-          const domains = line.match(/[a-zA-Z0-9][-a-zA-Z0-9]*\.[a-zA-Z0-9][-a-zA-Z0-9]*\.[a-zA-Z]{2,}/g);
+          const domains = line.match(
+            /[a-zA-Z0-9][-a-zA-Z0-9]*\.[a-zA-Z0-9][-a-zA-Z0-9]*\.[a-zA-Z]{2,}/g
+          );
           if (domains) {
             domains.forEach((domain) => uniqueSubdomains.add(domain));
           }
@@ -77,7 +88,9 @@ export const ReconResultsModal = ({
         const lines = results.result.split('\n').filter((line) => line.trim());
         const uniqueSubdomains = new Set();
         lines.forEach((line) => {
-          const urlMatch = line.match(/(?:https?:\/\/)?([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.[a-zA-Z]{2,})/);
+          const urlMatch = line.match(
+            /(?:https?:\/\/)?([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.[a-zA-Z]{2,})/
+          );
           if (urlMatch && urlMatch[1]) {
             uniqueSubdomains.add(urlMatch[1]);
           }
@@ -93,24 +106,25 @@ export const ReconResultsModal = ({
 
   const rows = useMemo(() => {
     const tools = [
-      { name: 'Amass', results: amassResults, link: 'https://github.com/owasp-amass/amass', tool: 'amass' },
+      { name: 'Amass Enum', results: amassResults, link: 'https://github.com/owasp-amass/amass', tool: 'amass' },
       { name: 'Passive OSINT', results: sublist3rResults, link: 'https://sidxparab.gitbook.io/subdomain-enumeration-guide/passive-enumeration/passive-sources' },
       { name: 'Assetfinder', results: assetfinderResults, link: 'https://github.com/tomnomnom/assetfinder' },
       { name: 'GAU', results: gauResults, link: 'https://github.com/lc/gau', tool: 'gau' },
       { name: 'CTL', results: ctlResults, link: 'https://github.com/pdiscoveryio/ctl' },
       { name: 'Subfinder', results: subfinderResults, link: 'https://github.com/projectdiscovery/subfinder' },
       { name: 'ShuffleDNS', results: shuffleDNSResults, link: 'https://github.com/projectdiscovery/shuffledns' },
-      { name: 'CeWL + ShuffleDNS', results: cewlResults, link: 'https://github.com/digininja/CeWL', tool: 'cewl' },
+      { name: 'CeWL', results: cewlResults, link: 'https://github.com/digininja/CeWL', tool: 'cewl' },
       { name: 'GoSpider', results: gospiderResults, link: 'https://github.com/jaeles-project/gospider', tool: 'gospider' },
       { name: 'Subdomainizer', results: subdomainizerResults, link: 'https://github.com/nsonaniya2010/SubDomainizer', tool: 'subdomainizer' },
     ];
-    return tools.map((t, idx) => ({
-      id: idx + 1,
+    return tools.map((t) => ({
+      id: t.name,
       name: t.name,
       link: t.link,
+      host: getHostLabel(t.link),
       status: t.results?.status || 'idle',
       count: getSubdomainCount(t.results, t.tool),
-      executionTime: formatDuration(t.results?.execution_time),
+      executionTime: t.results?.execution_time || null,
     }));
   }, [
     amassResults,
@@ -125,64 +139,51 @@ export const ReconResultsModal = ({
     cewlResults,
   ]);
 
-  const columns = useMemo(() => [
-    {
-      key: 'name',
-      label: 'Tool',
-      sortable: true,
-      render: (r) => (
-        <a
-          href={r.link}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-decoration-none fw-medium"
-          style={{ color: 'var(--af-text)' }}
-        >
-          {r.name}
-        </a>
-      ),
-    },
-    {
-      key: 'status',
-      label: 'Status',
-      sortable: true,
-      width: '150px',
-      render: (r) => <StatusPill status={r.status} />,
-    },
-    {
-      key: 'count',
-      label: 'Subdomains',
-      sortable: true,
-      width: '140px',
-      cellClassName: 'af-mono',
-      render: (r) => formatCount(r.count),
-    },
-    {
-      key: 'executionTime',
-      label: 'Execution Time',
-      sortable: true,
-      width: '160px',
-      cellClassName: 'af-mono text-secondary',
-    },
-  ], []);
+  const columns = useMemo(
+    () => [
+      {
+        key: 'name',
+        label: 'Tool',
+        type: 'text',
+        render: (r) => (
+          <a
+            href={r.link}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="af-link"
+          >
+            {r.name} {r.host ? `(${r.host})` : ''}
+          </a>
+        ),
+      },
+      { key: 'status', label: 'Status', type: 'state', width: '150px' },
+      { key: 'count', label: 'Subdomains', type: 'count', width: '140px' },
+      { key: 'executionTime', label: 'Duration', type: 'duration', width: '150px' },
+    ],
+    []
+  );
 
   return (
     <AppModal
       show={showReconResultsModal}
       onHide={handleCloseReconResultsModal}
-      title="Reconnaissance Results"
-      subtitle="Per-tool summary across wildcard enumeration steps"
+      title="Reconnaissance summary"
+      lead="Per-tool results across wildcard enumeration steps"
       size="lg"
+      surface="sheet"
       showDefaultClose
+      footerMeta={footerMeta}
     >
       <DataTable
+        tableId="recon-results-summary"
+        noun={{ one: 'tool', many: 'tools' }}
         columns={columns}
         rows={rows}
-        searchable
-        searchPlaceholder="Filter tools or statuses..."
-        exportable
-        exportFilename="recon-results-summary.csv"
+        rowKey={(r) => r.id}
+        filter={{ preset: 'simple', placeholder: 'Filter tools or statuses... (-term to exclude)' }}
+        exportFilename="recon-results-summary"
         initialSort={{ key: 'count', dir: 'desc' }}
+        onFooterMetaChange={setFooterMeta}
       />
     </AppModal>
   );

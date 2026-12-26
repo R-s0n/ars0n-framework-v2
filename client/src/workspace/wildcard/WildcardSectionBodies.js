@@ -78,15 +78,13 @@ export function WildcardActiveEnumerationBody({ ws }) {
                 { label: 'Total results', value: totalRes },
               ]}
               onStart={ws.startAmassScan}
-              onResults={ws.handleOpenSubdomainsModal}
+              onResults={ws.handleOpenAmassResults ? () => ws.handleOpenAmassResults('subdomains') : ws.handleOpenSubdomainsModal}
               onHistory={ws.handleOpenScanHistoryModal}
               onConfigure={() =>
                 ws.setWildcardConfigTool({ key: 'amass', name: TOOL_NAMES.amass.name })
               }
               more={[
                 { group: 'views', label: 'Infrastructure map', onClick: ws.handleOpenInfraModal },
-                { group: 'views', label: 'DNS records', onClick: ws.handleOpenDNSRecordsModal },
-                { group: 'views', label: 'Cloud domains', onClick: ws.handleOpenCloudDomainsModal },
               ]}
             />
           ),

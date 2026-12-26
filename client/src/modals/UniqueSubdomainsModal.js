@@ -1,76 +1,51 @@
-import React, { useMemo } from 'react';
-import { Button } from 'react-bootstrap';
-import { AppModal, DataTable } from '../components/ui';
-import { copyToClipboard } from '../utils/miscUtils';
-import { formatCount } from '../utils/formatters';
+import React, { useMemo, useState } from 'react';
+import { AppModal, DataTable, standardRowActions } from '../components/ui';
 
 export const UniqueSubdomainsModal = ({
   showUniqueSubdomainsModal,
   handleCloseUniqueSubdomainsModal,
   consolidatedSubdomains = [],
-  setShowToast,
 }) => {
+  const [footerMeta, setFooterMeta] = useState('');
   const safeList = Array.isArray(consolidatedSubdomains) ? consolidatedSubdomains : [];
 
-  const handleCopySubdomain = async (subdomain) => {
-    const success = await copyToClipboard(subdomain);
-    if (success && setShowToast) {
-      setShowToast(true);
-      setTimeout(() => setShowToast(false), 3000);
-    }
-  };
-
   const rows = useMemo(
-    () => safeList.map((subdomain, idx) => ({ id: idx + 1, subdomain })),
+    () => safeList.map((subdomain, idx) => ({ id: `${subdomain}-${idx}`, subdomain })),
     [safeList]
   );
 
-  const columns = useMemo(() => [
-    { key: 'id', label: '#', sortable: true, width: '68px', cellClassName: 'af-mono text-secondary' },
-    { key: 'subdomain', label: 'Subdomain', sortable: true, cellClassName: 'af-mono' },
-    {
-      key: 'action',
-      label: 'Copy',
-      width: '72px',
-      exportable: false,
-      copyable: false,
-      cellClassName: 'text-end',
-      render: (row) => (
-        <Button
-          variant="secondary"
-          size="sm"
-          className="af-btn-ghost py-0 px-2"
-          onClick={() => handleCopySubdomain(row.subdomain)}
-          title={`Copy ${row.subdomain}`}
-          aria-label={`Copy ${row.subdomain}`}
-        >
-          <i className="bi bi-clipboard" aria-hidden="true" />
-        </Button>
-      ),
-    },
-  ], []);
+  const columns = useMemo(
+    () => [{ key: 'subdomain', label: 'Subdomain', type: 'host' }],
+    []
+  );
 
   return (
     <AppModal
       show={showUniqueSubdomainsModal}
       onHide={handleCloseUniqueSubdomainsModal}
-      title="Unique Subdomains"
-      badge={<span className="af-tag af-num">{formatCount(rows.length)}</span>}
-      size="xl"
+      title="Unique subdomains"
+      lead="Consolidated across subdomain discovery runs"
+      size="lg"
+      surface="sheet"
       showDefaultClose
+      footerMeta={footerMeta}
     >
       <DataTable
+        tableId="unique-subdomains"
+        noun={{ one: 'subdomain', many: 'subdomains' }}
         columns={columns}
         rows={rows}
-        searchable
-        searchPlaceholder="Filter unique subdomains... (use -term to exclude)"
-        copyable
+        rowKey={(r) => r.id}
+        filter={{ preset: 'simple', placeholder: 'Filter unique subdomains... (-term to exclude)' }}
+        rowActions={standardRowActions({ copy: (r) => r.subdomain })}
         copyAccessor={(r) => r.subdomain}
-        exportable
-        exportFilename="unique-subdomains.csv"
+        exportFilename="unique-subdomains"
         initialSort={{ key: 'subdomain', dir: 'asc' }}
-        emptyTitle="No consolidated subdomains"
-        emptyDescription="Run subdomain enumeration tools and click Consolidate to populate this list."
+        onFooterMetaChange={setFooterMeta}
+        empty={{
+          title: 'No consolidated subdomains yet',
+          description: 'Run subdomain enumeration tools and click Consolidate to populate this list.',
+        }}
       />
     </AppModal>
   );
