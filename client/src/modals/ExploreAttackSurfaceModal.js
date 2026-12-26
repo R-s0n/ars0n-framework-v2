@@ -8,7 +8,7 @@ import {
   standardRowActions,
 } from '../components/ui';
 import fetchAttackSurfaceAssets from '../utils/fetchAttackSurfaceAssets';
-import { formatCount } from '../utils/formatters';
+import { formatCount, formatDate } from '../utils/formatters';
 
 const ASSET_TYPES = [
   { key: 'asn', label: 'ASNs' },
@@ -26,8 +26,39 @@ function summarizeDns(asset) {
   if (Array.isArray(asset.cname_records) && asset.cname_records.length) parts.push(`CNAME: ${asset.cname_records.join(', ')}`);
   if (Array.isArray(asset.mx_records) && asset.mx_records.length) parts.push(`MX: ${asset.mx_records.join(', ')}`);
   if (Array.isArray(asset.ns_records) && asset.ns_records.length) parts.push(`NS: ${asset.ns_records.join(', ')}`);
+  if (Array.isArray(asset.txt_records) && asset.txt_records.length) parts.push(`TXT: ${asset.txt_records.join(', ')}`);
+  if (Array.isArray(asset.ptr_records) && asset.ptr_records.length) parts.push(`PTR: ${asset.ptr_records.join(', ')}`);
+  if (Array.isArray(asset.srv_records) && asset.srv_records.length) parts.push(`SRV: ${asset.srv_records.join(', ')}`);
+  if (asset.spf_record) parts.push(`SPF: ${asset.spf_record}`);
+  if (asset.dmarc_record) parts.push(`DMARC: ${asset.dmarc_record}`);
+  if (asset.dkim_record) parts.push(`DKIM: ${asset.dkim_record}`);
   if (Array.isArray(asset.resolved_ips) && asset.resolved_ips.length) parts.push(`Resolved: ${asset.resolved_ips.join(', ')}`);
   return parts.join('; ');
+}
+
+function summarizeSsl(asset) {
+  if (!asset.ssl_expiry_date) return '';
+  const daysLeft = (new Date(asset.ssl_expiry_date) - Date.now()) / 86400000;
+  const state = daysLeft < 0 ? 'Expired' : daysLeft < 30 ? 'Expires soon' : 'Valid';
+  // The server sends a calendar day as midnight UTC. Local noon keeps the day the same everywhere.
+  const day = new Date(`${String(asset.ssl_expiry_date).slice(0, 10)}T12:00:00`);
+  return [state, formatDate(day), asset.ssl_issuer].filter(Boolean).join(', ');
+}
+
+// What the filter box also searches although no column shows it.
+function hiddenSearchText(asset) {
+  return [
+    asset.asset_identifier,
+    asset.domain,
+    asset.root_domain,
+    asset.ip_address,
+    asset.registrar,
+    asset.ssl_issuer,
+    asset.ssl_subject,
+    asset.name_servers,
+    asset.mail_servers,
+    asset.technologies,
+  ].flat().filter(Boolean).join(' ');
 }
 
 const ExploreAttackSurfaceModal = ({ show, handleClose, activeTarget }) => {
@@ -115,6 +146,8 @@ const ExploreAttackSurfaceModal = ({ show, handleClose, activeTarget }) => {
           { key: 'subnet_size', label: 'Hosts', type: 'count', accessor: (a) => a.subnet_size ?? null },
           { key: 'asn_number', label: 'ASN', type: 'text', mono: true, accessor: (a) => (a.asn_number ? `AS${a.asn_number}` : '') },
           { key: 'asn_organization', label: 'Organization', type: 'text', accessor: (a) => a.asn_organization || '' },
+          { key: 'asn_country', label: 'Country', type: 'text', accessor: (a) => a.asn_country || '' },
+          { key: 'asn_description', label: 'Description', type: 'text', defaultHidden: true, accessor: (a) => a.asn_description || '' },
           { key: 'last_updated', label: 'Last updated', type: 'timestamp', accessor: (a) => a.last_updated || '' },
         ];
       case 'ip_address':
@@ -123,11 +156,18 @@ const ExploreAttackSurfaceModal = ({ show, handleClose, activeTarget }) => {
           { key: 'resolved_ips', label: 'DNS / Hostnames', type: 'text', accessor: (a) => summarizeDns(a) },
           { key: 'asn_number', label: 'ASN', type: 'text', mono: true, accessor: (a) => (a.asn_number ? `AS${a.asn_number}` : '') },
           { key: 'asn_organization', label: 'Organization', type: 'text', accessor: (a) => a.asn_organization || '' },
+          { key: 'asn_country', label: 'Country', type: 'text', accessor: (a) => a.asn_country || '' },
           { key: 'last_updated', label: 'Last updated', type: 'timestamp', accessor: (a) => a.last_updated || '' },
         ];
       case 'live_web_server':
         return [
-          { key: 'url', label: 'URL', type: 'url', accessor: (a) => a.url || a.asset_identifier || '' },
+          {
+            key: 'url',
+            label: 'URL',
+            type: 'url',
+            accessor: (a) => a.url || a.asset_identifier || '',
+            searchValue: (a) => `${a.url || ''} ${hiddenSearchText(a)}`,
+          },
           { key: 'status_code', label: 'Status', type: 'status-code', accessor: (a) => (a.status_code ? Number(a.status_code) : null) },
           { key: 'title', label: 'Title', type: 'text', accessor: (a) => a.title || '' },
           { key: 'port', label: 'Port', type: 'count', accessor: (a) => (a.port ? Number(a.port) : null) },
@@ -145,11 +185,17 @@ const ExploreAttackSurfaceModal = ({ show, handleClose, activeTarget }) => {
       case 'fqdn':
       default:
         return [
-          { key: 'fqdn', label: 'FQDN', type: 'host', accessor: (a) => a.fqdn || a.asset_identifier || '' },
+          {
+            key: 'fqdn',
+            label: 'FQDN',
+            type: 'host',
+            accessor: (a) => a.fqdn || a.asset_identifier || '',
+            searchValue: (a) => `${a.fqdn || ''} ${hiddenSearchText(a)}`,
+          },
           { key: 'ip_address', label: 'IP address', type: 'ip', accessor: (a) => a.ip_address || '' },
           { key: 'asn_organization', label: 'Organization', type: 'text', accessor: (a) => a.asn_organization || '' },
           { key: 'http_status', label: 'Status', type: 'status-code', accessor: (a) => (a.http_status || a.status_code ? Number(a.http_status || a.status_code) : null) },
-          { key: 'ssl_status', label: 'SSL', type: 'text', accessor: (a) => a.ssl_status || '' },
+          { key: 'ssl_status', label: 'SSL', type: 'text', accessor: (a) => summarizeSsl(a) },
           { key: 'last_updated', label: 'Last updated', type: 'timestamp', accessor: (a) => a.last_updated || '' },
           { key: 'dns_records', label: 'DNS records', type: 'text', defaultHidden: true, accessor: (a) => summarizeDns(a) },
         ];
@@ -180,6 +226,7 @@ const ExploreAttackSurfaceModal = ({ show, handleClose, activeTarget }) => {
         columns={columns}
         columnCap={6}
         density="user"
+        filter={{ preset: 'simple', placeholder: 'Filter assets\u2026 (-term to exclude)' }}
         selectable={activeTab === 'live_web_server'}
         status={loading ? 'loading' : (error ? 'error' : 'ready')}
         error={error}
@@ -219,17 +266,19 @@ const ExploreAttackSurfaceModal = ({ show, handleClose, activeTarget }) => {
             : null
         }
         extraActions={
-          activeTab === 'live_web_server' && tabRows.length > 0 ? (
-            <Button
-              tier="secondary"
-              size="sm"
-              icon="bi-send"
-              disabled={populating}
-              onClick={() => sendUrlsToBurp(tabRows)}
-            >
-              {populating ? 'Sending\u2026' : 'Send to Burp'}
-            </Button>
-          ) : null
+          activeTab === 'live_web_server'
+            ? (shownRows) => shownRows.length > 0 && (
+                <Button
+                  tier="secondary"
+                  size="sm"
+                  icon="bi-send"
+                  disabled={populating}
+                  onClick={() => sendUrlsToBurp(shownRows)}
+                >
+                  {populating ? 'Sending\u2026' : 'Send to Burp'}
+                </Button>
+              )
+            : null
         }
         rowActions={standardRowActions({
           copy: (a) => a.url || a.fqdn || a.cidr_block || a.ip_address || a.asset_identifier,

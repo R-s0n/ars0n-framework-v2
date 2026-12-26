@@ -79,7 +79,7 @@ function RawRequestPane({ endpointId }) {
         </div>
       </div>
 
-      {state.loading && <div className="af-a5-muted">Rendering request\u2026</div>}
+      {state.loading && <div className="af-a5-muted">Rendering request…</div>}
       {state.error && (
         <div className="af-a5-muted">
           This endpoint could not be rendered as a request ({state.error}). That happens when the URL
@@ -1064,7 +1064,7 @@ export default function ManageEndpointsModal({ show, onHide, scopeTargetId, scop
                 tier="primary"
                 size="sm"
                 busy={busy === 'add'}
-                busyLabel="Adding\u2026"
+                busyLabel="Adding…"
                 disabled={!addText.trim() || busy !== ''}
                 onClick={handleAdd}
               >
@@ -1103,7 +1103,7 @@ export default function ManageEndpointsModal({ show, onHide, scopeTargetId, scop
             facets,
           }}
           searchable
-          searchPlaceholder="Filter endpoints\u2026 (-term to exclude)"
+          searchPlaceholder="Filter endpoints… (-term to exclude)"
           hasExternalFilters={hasExternalFilters}
           onClearExternalFilters={handleClearExternalFilters}
           copyable

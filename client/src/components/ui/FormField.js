@@ -6,6 +6,7 @@ import React, { useId } from 'react';
  */
 export default function FormField({
   id = null,
+  htmlFor = null,
   label,
   hint = null,
   error = null,
@@ -17,7 +18,7 @@ export default function FormField({
   children,
 }) {
   const autoId = useId();
-  const fieldId = id || autoId;
+  const fieldId = id || htmlFor || autoId;
   const hintId = hint ? `${fieldId}-hint` : null;
   const errorId = error ? `${fieldId}-error` : null;
   const caveatId = caveat ? `${fieldId}-caveat` : null;

@@ -243,8 +243,6 @@ export const MetabigorCompanyHistoryModal = ({
       title="Metabigor history"
       lead={`${targetPrefix}ASN and network ranges \u00b7 select a run to see it`}
       runs={metabigorCompanyScans}
-      foundLabel="Network ranges"
-      foundValue={(scan) => Number(scan?.network_ranges_count ?? scan?.ranges_count ?? 0)}
       tableId="metabigor-company-history"
       emptyTitle="No Metabigor runs yet"
       emptyDescription="Run a Metabigor scan to see run history here."

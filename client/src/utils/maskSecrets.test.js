@@ -22,6 +22,7 @@ describe('maskSecrets and SecretText (BUILD-SPEC 3.19.1, 3.18 check 23f)', () =>
     expect(looksLikeKey('https://api.northwind.example/v1/users')).toBe(false);
     expect(looksLikeKey('/usr/share/wordlists/subdomains-top1million.txt')).toBe(false);
     expect(looksLikeKey('two words here')).toBe(false);
+    expect(looksLikeKey('ars0n-framework-v2-subfinder-1')).toBe(false);
   });
 
   test('maskSecrets masks query params, auth headers, custom secretValues, and bare tokens', () => {

@@ -630,7 +630,7 @@ export function URLEndpointsBody({ ws }) {
         disabled: !ws.activeTarget || totalEndpoints === 0 || Boolean(ws.isConsolidatingEndpoints),
         onClick: () => epActions.start(ws.handleInvestigateEndpoints),
       },
-      onCancel: () => epActions.cancel(),
+      cancelActions: epActions,
     },
   ];
 
@@ -669,7 +669,7 @@ export function URLEndpointsBody({ ws }) {
               }}
             >
               {ws.endpointWorkflowError && (
-                <Callout tone="warning" compact>
+                <Callout tone="warning" compact onDismiss={() => ws.setEndpointWorkflowError('')}>
                   {ws.endpointWorkflowError}
                 </Callout>
               )}
@@ -862,7 +862,7 @@ export function URLAttackVectorsBody({ ws }) {
         disabled: !ws.activeTarget || Boolean(ws.isConsolidatingAttackVectors),
         onClick: () => refActions.start(ws.handleProbeReflection),
       },
-      onCancel: () => refActions.cancel(),
+      cancelActions: refActions,
     },
     {
       key: 'triage',
@@ -875,7 +875,7 @@ export function URLAttackVectorsBody({ ws }) {
         disabled: !ws.activeTarget,
         onClick: () => triageActions.start(ws.handleStartTriageRun),
       },
-      onCancel: () => triageActions.cancel(),
+      cancelActions: triageActions,
       view: {
         label: 'Triage coverage',
         disabled: !ws.activeTarget,

@@ -72,6 +72,8 @@ const RUNNING_ALIASES = new Set([
   'investigating',
   'recording',
   'live',
+  'discovering_ips',
+  'port_scanning',
 ]);
 
 const CANCELLING_ALIASES = new Set(['cancelling', 'canceling', 'cancel_requested']);
@@ -314,6 +316,8 @@ export function formatEstimate(seconds, { empty = '-' } = {}) {
  * Parse server timestamps: ISO string, Date, epoch ms, Go sql.NullTime `{ Time, Valid }`.
  * Go zero time `0001-01-01...` returns null.
  */
+const ZONELESS_TIMESTAMP = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/;
+
 export function parseServerTime(value) {
   if (value === null || value === undefined || value === '') return null;
   if (typeof value === 'number') {
@@ -332,7 +336,9 @@ export function parseServerTime(value) {
   }
   const str = String(value).trim();
   if (!str || EMPTY_MARKERS.has(str) || str.startsWith('0001-01-01')) return null;
-  const ms = Date.parse(str);
+  // The database stores UTC and some routes return it without a zone ("2026-12-26 11:50:09.42").
+  // Date.parse would read that as local time, hours off for anyone outside UTC.
+  const ms = Date.parse(ZONELESS_TIMESTAMP.test(str) ? `${str.replace(' ', 'T')}Z` : str);
   if (!Number.isFinite(ms)) return null;
   if (new Date(ms).getUTCFullYear() <= 1) return null;
   return ms;

@@ -11,7 +11,7 @@ import {
 } from '../wildcard/WildcardSectionBodies';
 import { countLines } from '../../scan/adapters';
 import { getHttpxResultsCount } from '../../utils/scanMetrics';
-import { sumOrNull } from './metricHelpers';
+import { gauSubdomainCount, sumOrNull } from './metricHelpers';
 
 export function resolveWildcardRoundSection(ws = {}) {
   const step = ws.autoScan?.currentStep || ws.autoScanCurrentStep;
@@ -67,7 +67,7 @@ export const WILDCARD_SECTIONS = [
     headlineValue: (ws) => sumOrNull([
       scanCountOrNull(ws.mostRecentSublist3rScan),
       scanCountOrNull(ws.mostRecentAssetfinderScan),
-      scanCountOrNull(ws.mostRecentGauScan),
+      gauSubdomainCount(ws.mostRecentGauScan) ?? scanCountOrNull(ws.mostRecentGauScan),
       scanCountOrNull(ws.mostRecentCTLScan),
       scanCountOrNull(ws.mostRecentSubfinderScan),
     ]),

@@ -77,9 +77,9 @@ const SEVERITY_OPTIONS = [
   { value: '', label: 'Not triaged' },
   { value: 'critical', label: 'Critical' },
   { value: 'high', label: 'High' },
-  { value: 'moderate', label: 'Moderate' },
+  { value: 'moderate', label: 'Medium' },
   { value: 'low', label: 'Low' },
-  { value: 'informational', label: 'Informational' }
+  { value: 'informational', label: 'Info' }
 ];
 
 // The select carries strings, so undecided is '' rather than a third boolean-ish value. It converts
@@ -89,6 +89,8 @@ const AUTHENTICATED_OPTIONS = [
   { value: 'true', label: 'Auth Required' },
   { value: 'false', label: 'Unauthenticated' }
 ];
+
+const LOAD_ERROR = 'Failed to load threat model';
 
 export const ThreatModelModal = ({ 
   show, 
@@ -128,6 +130,7 @@ export const ThreatModelModal = ({
   // re-run that effect on every keystroke in the form.
   const categoryAttacks = useMemo(() => attacksForCategory(activeTab), [activeTab]);
 
+  const [editBaseline, setEditBaseline] = useState(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [threatToDelete, setThreatToDelete] = useState(null);
 
@@ -199,7 +202,7 @@ export const ThreatModelModal = ({
       setThreats(threatsMap);
     } catch (error) {
       console.error('Error fetching threats:', error);
-      setError('Failed to load threat model');
+      setError(LOAD_ERROR);
     } finally {
       setLoading(false);
     }
@@ -218,17 +221,17 @@ export const ThreatModelModal = ({
   const handleSaveThreat = async () => {
     if (!activeTarget || !editedThreat.url.trim()) {
       setError('URL is required');
-      return;
+      return false;
     }
     // Checked here as well as server-side so the user is told at the form rather than by a failed
     // request. The list is already filtered to this category, so anything in it is a legal pairing.
     if (!editedThreat.attack_id) {
       setError('Pick the attack this threat is an instance of, or choose Custom attack to name your own');
-      return;
+      return false;
     }
     if (editedThreat.attack_id === CUSTOM_ATTACK && !editedThreat.attack_custom_name.trim()) {
       setError('Enter a name for the custom attack');
-      return;
+      return false;
     }
 
     setSaving(true);
@@ -294,9 +297,11 @@ export const ThreatModelModal = ({
 
       setSelectedThreat(savedThreat.id);
       setIsEditing(false);
+      return true;
     } catch (error) {
       console.error('Error saving threat:', error);
       setError('Failed to save threat');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -349,11 +354,27 @@ export const ThreatModelModal = ({
     setThreatToDelete(null);
   };
 
+  const clearActionError = () => setError((prev) => (prev === LOAD_ERROR ? prev : null));
+
+  const dirty = isEditing && JSON.stringify(editedThreat) !== JSON.stringify(editBaseline);
+
+  const openThreat = (threat) => {
+    handleCancelDelete();
+    clearActionError();
+    setIsEditing(false);
+    // The tab may have changed while the unsaved changes question was open.
+    if (threat.category) setActiveTab(threat.category);
+    setSelectedThreat(threat.id);
+  };
+
   const handleStartEdit = () => {
+    handleCancelDelete();
+    setEditBaseline(editedThreat);
     setIsEditing(true);
   };
 
   const handleCancelEdit = () => {
+    clearActionError();
     setIsEditing(false);
     if (selectedThreat) {
       const threat = threats[activeTab]?.find(t => t.id === selectedThreat);
@@ -381,8 +402,10 @@ export const ThreatModelModal = ({
   };
 
   const handleAddNewThreat = () => {
+    handleCancelDelete();
+    clearActionError();
     setSelectedThreat(null);
-    setEditedThreat({
+    const blank = {
       url: '',
       mechanism: '',
       target_object: '',
@@ -397,7 +420,9 @@ export const ThreatModelModal = ({
       authenticated: '',
       attack_id: '',
       attack_custom_name: ''
-    });
+    };
+    setEditedThreat(blank);
+    setEditBaseline(blank);
     setIsEditing(true);
   };
 
@@ -507,12 +532,11 @@ export const ThreatModelModal = ({
               Cancel edit
             </Button>
           </>
-        ) : (
-          <Button tier="primary" size="sm" icon="bi-plus-lg" onClick={handleAddNewThreat}>
-            New threat
-          </Button>
-        )
+        ) : null
       }
+      dirty={dirty}
+      onSaveFromGuard={handleSaveThreat}
+      onDiscardFromGuard={handleCancelEdit}
     >
       <div className="af-a6-body">
         <div className="af-a6-bar" style={{ paddingBottom: 0, paddingTop: 'var(--space-2)' }}>
@@ -524,6 +548,7 @@ export const ThreatModelModal = ({
             }))}
             active={activeTab}
             onChange={(k) => {
+              handleCancelDelete();
               setActiveTab(k);
               setSelectedThreat(null);
             }}
@@ -534,18 +559,19 @@ export const ThreatModelModal = ({
           items={filteredThreats}
           itemKey={(t) => t.id}
           selectedKey={selectedThreat}
-          onSelect={(t) => setSelectedThreat(t.id)}
+          onSelect={(_, t) => openThreat(t)}
+          dirty={dirty}
+          onSaveBeforeSwitch={handleSaveThreat}
+          onDiscardBeforeSwitch={handleCancelEdit}
           listHead={{
             title: `${activeCategory?.label || ''} threats`,
-            action: (
-              <Button tier="secondary" size="sm" onClick={handleAddNewThreat}>
-                Add new
-              </Button>
-            ),
+            createLabel: 'New threat',
+            onCreate: handleAddNewThreat,
+            emptyText: threatSearch.trim() ? 'No threats match this filter.' : 'No threats documented yet.',
           }}
           filter={{
-            value: threatSearch,
-            onChange: setThreatSearch,
+            query: threatSearch,
+            onQueryChange: setThreatSearch,
             placeholder: 'Filter threats...',
           }}
           renderItem={(threat) => (
@@ -860,10 +886,7 @@ export const ThreatModelModal = ({
                       {(editedThreat.severity || editedThreat.authenticated !== '') && (
                         <div className="af-a5-inline">
                           {editedThreat.severity && (
-                            <SeverityBadge
-                              severity={editedThreat.severity === 'moderate' ? 'medium' : editedThreat.severity}
-                              label={SEVERITY_OPTIONS.find((o) => o.value === editedThreat.severity)?.label}
-                            />
+                            <SeverityBadge severity={editedThreat.severity} />
                           )}
                           {editedThreat.authenticated !== '' && (
                             <span className={`af-a5-tag${editedThreat.authenticated === 'true' ? '' : ' is-success'}`}>
@@ -956,6 +979,7 @@ export const ThreatModelModal = ({
                 </div>
               ) : (
                 <div className="af-a10-prose">
+                  {error && <Callout tone="danger" compact>{error}</Callout>}
                   <h3>STRIDE threat modeling</h3>
                   <p>
                     Categorize threats across Spoofing, Tampering, Repudiation, Information disclosure,

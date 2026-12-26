@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import Button from './Button';
+import InlineConfirm from './InlineConfirm';
 import RunStrip from './RunStrip';
 import { busyLabelFor } from './ActionBar';
 import { toolName } from '../../data/toolNames';
@@ -90,7 +91,8 @@ export default function StepList({
           idleMetaText = joined.join(' \u00b7 ');
         }
 
-        const canCancelStep = isLive && Boolean(step.scan?.canCancel) && typeof step.onCancel === 'function';
+        const cancelActions = step.cancelActions || null;
+        const canCancelStep = isLive && Boolean(step.scan?.canCancel) && Boolean(cancelActions);
 
         return (
           <li
@@ -160,7 +162,8 @@ export default function StepList({
                   tier="link"
                   size="sm"
                   aria-label={`Cancel ${step.name}`}
-                  onClick={step.onCancel}
+                  disabled={step.scan.status === 'cancelling'}
+                  onClick={() => cancelActions.cancel()}
                 >
                   Cancel
                 </Button>
@@ -178,6 +181,21 @@ export default function StepList({
                 </Button>
               )}
             </div>
+            {canCancelStep && cancelActions.confirmCancelOpen && cancelActions.confirmConfig && (
+              <InlineConfirm
+                open
+                tone="danger"
+                className="w-100"
+                title={cancelActions.confirmConfig.title}
+                body={cancelActions.confirmConfig.body}
+                confirmLabel={`Cancel ${String(cancelActions.confirmConfig.confirmLabel || 'scan').replace(/^Cancel\s+/i, '')}`}
+                cancelLabel={cancelActions.confirmConfig.cancelLabel || 'Keep running'}
+                pending={cancelActions.cancelling}
+                error={cancelActions.cancelError}
+                onConfirm={cancelActions.confirmCancel}
+                onCancel={cancelActions.dismissConfirm}
+              />
+            )}
           </li>
         );
       })}

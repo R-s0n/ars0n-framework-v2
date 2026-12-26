@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateCeWLScan = async (
   activeTarget,
@@ -19,7 +20,7 @@ const initiateCeWLScan = async (
     const body = { fqdn: domain };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
 
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/cewl/run`,
       {
         method: 'POST',
@@ -52,6 +53,7 @@ const initiateCeWLScan = async (
     notifyScanError('Ce WL scan', error);
     console.error('Error initiating CeWL scan:', error);
     setIsCeWLScanning(false);
+    return false;
   }
 };
 

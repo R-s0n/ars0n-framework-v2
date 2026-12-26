@@ -84,7 +84,8 @@ export const ArjunConfigModal = ({ show, handleClose, activeTarget }) => {
         fetch(`/api/arjun-config/${targetId}`).catch(() => null),
         fetchPreview().catch(() => null),
       ]);
-      const savedCfg = cfgRes?.ok ? await cfgRes.json() : {};
+      if (!cfgRes?.ok) throw new Error('Could not load the Arjun settings for this target.');
+      const savedCfg = await cfgRes.json();
       const mergedCfg = { ...DEFAULT_CONFIG, ...(savedCfg && typeof savedCfg === 'object' ? savedCfg : {}) };
 
       const enabledIds = new Set();
@@ -172,7 +173,6 @@ export const ArjunConfigModal = ({ show, handleClose, activeTarget }) => {
       if (!cfgRes.ok) {
         return { ok: false, selectionSaved: true, error: 'Targets saved. Settings could not be saved.' };
       }
-      await fetchPreview().catch(() => null);
       return { ok: true };
     },
   });
@@ -520,7 +520,15 @@ export const ArjunConfigModal = ({ show, handleClose, activeTarget }) => {
       title="Configure Arjun"
       lead={leadParts.join(' \u00b7 ')}
       tabs={tabs}
-      draft={draft}
+      // The save can switch on script endpoints, so rows and ticks are read again together.
+      draft={{
+        ...draft,
+        save: async () => {
+          const ok = await draft.save();
+          if (ok) draft.reload();
+          return ok;
+        },
+      }}
       saveLabel={`Save (${formatCount(draft.selection.size)} ${draft.selection.size === 1 ? 'endpoint' : 'endpoints'})`}
       metaText={`${formatCount(draft.selection.size)} endpoints selected`}
     />

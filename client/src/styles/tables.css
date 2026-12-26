@@ -2319,9 +2319,11 @@
 }
 
 @container (max-width: 959px) {
-  .af-md,
-  .af-md.has-third {
-    grid-template-columns: 1fr;
+  /* .af-md is the container of this query, so a rule on it would never match. */
+  .af-md-list-pane,
+  .af-md-detail-pane,
+  .af-md-third-pane {
+    grid-column: 1 / -1;
   }
 
   .af-md-list-pane {

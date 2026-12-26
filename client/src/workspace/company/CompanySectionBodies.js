@@ -152,7 +152,7 @@ export function CompanyLiveWebServersBody({ ws }) {
         disabled: rangesCount === 0,
         onClick: () => ipPortActions.start(ws.handleDiscoverLiveIPs),
       },
-      onCancel: () => ipPortActions.cancel(),
+      cancelActions: ipPortActions,
     },
     {
       key: 'company-metadata',
@@ -169,7 +169,7 @@ export function CompanyLiveWebServersBody({ ws }) {
         disabled: liveCount === 0,
         onClick: () => metaActions.start(ws.handlePortScanning),
       },
-      onCancel: () => metaActions.cancel(),
+      cancelActions: metaActions,
     },
   ];
 
@@ -437,7 +437,7 @@ export function CompanyConsolidateRootDomainsBody({ ws }) {
         disabled: count === 0,
         onClick: () => invActions.start(ws.handleInvestigateRootDomains),
       },
-      onCancel: () => invActions.cancel(),
+      cancelActions: invActions,
     },
     {
       key: 'add-wildcard-targets',

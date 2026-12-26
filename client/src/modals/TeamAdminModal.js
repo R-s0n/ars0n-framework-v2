@@ -643,7 +643,7 @@ export default function TeamAdminModal({ show, handleClose, onHide }) {
                 rowKey={(ev) => String(ev.id)}
                 filter={{ preset: 'faceted', facets: auditFacets }}
                 searchable
-                searchPlaceholder="Filter audit log\u2026"
+                searchPlaceholder="Filter audit log…"
                 hasExternalFilters={Boolean(actorFilter || actionFilter)}
                 onClearExternalFilters={() => {
                   setActorFilter('');

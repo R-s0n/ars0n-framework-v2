@@ -411,8 +411,8 @@ export default function GlobalScansPage() {
         type: 'status-pill',
         render: (r) => {
           if (!r.status || r.status === 'idle') return <span className="af-a5-muted">-</span>;
-          if (r.status === 'skipped') return <StatusPill state="partial" label="Skipped" />;
-          return <StatusPill state={r.status} />;
+          if (r.status === 'skipped') return <StatusPill status="partial" label="Skipped" />;
+          return <StatusPill status={r.status} />;
         },
       },
       {
@@ -535,7 +535,7 @@ export default function GlobalScansPage() {
 
       {(isWildfireRunning || isSlowburnRunning) && (
         <div className="af-global-status-line" role="status" aria-live="polite">
-          <StatusPill state="running" />
+          <StatusPill status="running" />
           <span>{formatElapsedClock(elapsedMs)}</span>
           <span>&middot;</span>
           {isWildfireRunning && wildfireProgress ? (
@@ -622,7 +622,7 @@ export default function GlobalScansPage() {
                 rowKey={(r) => r.id}
                 columnCap={7}
                 selectable={!isWildfireRunning}
-                selection={selectedTargetIds}
+                selectedKeys={selectedTargetIds}
                 onSelectionChange={setSelectedTargetIds}
                 status={loadingStats && wildfireRows.length === 0 ? 'loading' : 'ready'}
                 loadingLabel="Loading Wildcard targets..."

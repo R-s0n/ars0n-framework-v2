@@ -434,7 +434,7 @@ export default function ClientIdentityPatternsModal({
         </div>
       ) : loading && patterns.length === 0 ? (
         <div className="af-md-empty-wrap">
-          <LoadingState label="Loading identity patterns\u2026" />
+          <LoadingState label="Loading identity patterns…" />
         </div>
       ) : (
         <MasterDetail
@@ -505,7 +505,7 @@ export default function ClientIdentityPatternsModal({
                         tier="primary"
                         size="sm"
                         busy={busy}
-                        busyLabel="Saving\u2026"
+                        busyLabel="Saving…"
                         disabled={busy || !canSave}
                         onClick={savePattern}
                       >
@@ -516,7 +516,7 @@ export default function ClientIdentityPatternsModal({
                           tier="secondary"
                           size="sm"
                           busy={replayingId === form.id}
-                          busyLabel="Replaying\u2026"
+                          busyLabel="Replaying…"
                           disabled={replayingId === form.id || !form.raw_request}
                           onClick={() => selectedPattern && replayPattern(selectedPattern)}
                         >
@@ -547,7 +547,7 @@ export default function ClientIdentityPatternsModal({
                   body="This can't be undone."
                   confirmLabel="Delete pattern"
                   pending={busy}
-                  pendingLabel="Deleting\u2026"
+                  pendingLabel="Deleting…"
                   onCancel={() => {
                     if (busy) return;
                     setConfirmDelete(false);

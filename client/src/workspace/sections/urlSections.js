@@ -154,9 +154,9 @@ const RECON_SECTIONS = [
     headlineValue: (ws) => {
       const c = ws.toolEndpointCounts || {};
       return sumOrNull([
-        typeof c.waybackurls === 'number' ? c.waybackurls : null,
-        typeof c.linkfinder === 'number' ? c.linkfinder : null,
-        typeof c.gau === 'number' ? c.gau : null,
+        c.waybackurls?.total ?? null,
+        c.linkfinder?.total ?? null,
+        c.gau?.total ?? null,
       ]);
     },
     Body: URLArchiveJsMiningBody,
@@ -180,8 +180,8 @@ const RECON_SECTIONS = [
     headlineValue: (ws) => {
       const c = ws.toolEndpointCounts || {};
       return sumOrNull([
-        typeof c.katana === 'number' ? c.katana : null,
-        typeof c.gospider === 'number' ? c.gospider : null,
+        c.katana?.total ?? null,
+        c.gospider?.total ?? null,
       ]);
     },
     Body: URLLiveCrawlingBody,

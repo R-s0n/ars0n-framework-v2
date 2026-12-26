@@ -2,7 +2,7 @@ import React from 'react';
 import { Spinner } from 'react-bootstrap';
 import Callout from './Callout';
 
-export function LoadingState({ message = 'Loading...', className = 'py-4' }) {
+export function LoadingState({ message = null, label = null, className = 'py-4' }) {
   return (
     <div
       className={`text-center ${className}`}
@@ -11,7 +11,7 @@ export function LoadingState({ message = 'Loading...', className = 'py-4' }) {
       aria-live="polite"
     >
       <Spinner animation="border" size="sm" className="me-2" />
-      <span>{message}</span>
+      <span>{message || label || 'Loading...'}</span>
     </div>
   );
 }
@@ -20,9 +20,11 @@ export function EmptyState({
   icon = 'bi-inbox',
   title = 'Nothing here yet',
   description = '',
+  body = '',
   action = null,
   className = 'py-4',
 }) {
+  const text = description || body;
   return (
     <div className={`text-center ${className}`} style={{ color: 'var(--af-text-secondary)' }}>
       <i
@@ -33,7 +35,7 @@ export function EmptyState({
       <div className="fw-semibold mb-1" style={{ color: 'var(--af-text)' }}>
         {title}
       </div>
-      {description && <div className="small mb-3">{description}</div>}
+      {text && <div className="small mb-3">{text}</div>}
       {action}
     </div>
   );

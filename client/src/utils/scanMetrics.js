@@ -49,3 +49,20 @@ export const countNucleiSeverities = (result) => {
   }
   return counts;
 };
+
+// What one run found, for history and finish messages. The cards show toolEndpointCounts instead, the
+// total over all runs: the latest run may be a one-host probe.
+//
+// Every URL-discovery tool writes the same summary sentence, so the count is parsed in one place
+// rather than five copies of the same regex.
+export function countURLToolEndpoints(scan) {
+  if (!scan || !scan.result) return null;
+  // TWO summary shapes are in play and this has to read both. The live-target crawlers write
+  // "Found N direct endpoints and M adjacent endpoints with parameters". The archive tools query
+  // several hosts per run and write "Found N direct and M adjacent endpoints across H of T hosts"
+  // so the host count has somewhere to live. Matching only the first shape reported 0 on both
+  // archive cards while their scans were finding hundreds of endpoints, which reads as a broken
+  // tool rather than a parser that stopped matching.
+  const match = String(scan.result).match(/Found (\d+) direct(?: endpoints)? and (\d+) adjacent endpoints/);
+  return match ? parseInt(match[1], 10) + parseInt(match[2], 10) : null;
+}

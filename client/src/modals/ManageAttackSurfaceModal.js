@@ -354,7 +354,7 @@ export default function ManageAttackSurfaceModal({
               tier="primary"
               size="md"
               busy={isAdding}
-              busyLabel="Adding\u2026"
+              busyLabel="Adding…"
               disabled={!newAssetInput.trim() || isAdding}
             >
               Add asset
@@ -379,7 +379,7 @@ export default function ManageAttackSurfaceModal({
           body="This can't be undone. The selected assets are removed from this target's attack surface."
           confirmLabel={`Delete ${formatCount(selectedCount)} ${selectedCount === 1 ? 'asset' : 'assets'}`}
           pending={isDeleting}
-          pendingLabel="Deleting\u2026"
+          pendingLabel="Deleting…"
           error={deleteError}
           onCancel={() => {
             if (isDeleting) return;

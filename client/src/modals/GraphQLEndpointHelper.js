@@ -123,18 +123,15 @@ function GraphQLEndpointHelper({ activeTarget, current, onAppend, onSet, categor
 
   const handleSelectionChange = useCallback(
     (nextSet) => {
-      const visibleKeys = new Set(rows.map((c) => String(picksRequests ? c.id : c.url)));
       const added = [...nextSet].filter((k) => !selected.has(k));
-      const removed = [...selected].filter((k) => visibleKeys.has(k) && !nextSet.has(k));
+      const removed = [...selected].filter((k) => !nextSet.has(k));
       if (added.length > 0 && removed.length === 0 && typeof onAppend === 'function') {
         onAppend(added);
         return;
       }
-      const preserved = [...selected].filter((k) => !visibleKeys.has(k));
-      const combined = [...preserved, ...nextSet];
-      onSet(combined.join('\n'));
+      onSet([...nextSet].join('\n'));
     },
-    [rows, picksRequests, selected, onAppend, onSet]
+    [selected, onAppend, onSet]
   );
 
   const columns = useMemo(

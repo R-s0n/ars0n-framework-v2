@@ -308,7 +308,7 @@ export default function ConfigUploadModal({
               tier="primary"
               size="lg"
               busy={isUploading}
-              busyLabel="Importing\u2026"
+              busyLabel="Importing…"
               disabled={selectedCount === 0 || isUploading}
               onClick={handleConfirmImport}
             >
@@ -336,7 +336,7 @@ export default function ConfigUploadModal({
               tier="primary"
               size="lg"
               busy={isUploading}
-              busyLabel="Parsing\u2026"
+              busyLabel="Parsing…"
               disabled={!selectedFile || isUploading}
               onClick={handleParseFile}
             >
@@ -473,7 +473,7 @@ export default function ConfigUploadModal({
               rowKey={(t) => t.id}
               selection={selectedTargets}
               onSelectionChange={setSelectedTargets}
-              searchPlaceholder="Filter parsed targets\u2026"
+              searchPlaceholder="Filter parsed targets…"
               maxHeight="44vh"
             />
           </>

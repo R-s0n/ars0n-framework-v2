@@ -66,7 +66,7 @@ export default function AppShell({
 
   let paneContent = null;
   if (isLoading) {
-    paneContent = <LoadingState message="Loading scope targets\u2026" />;
+    paneContent = <LoadingState message="Loading scope targets…" />;
   } else if (isError) {
     paneContent = (
       <ErrorBanner

@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateSublist3rScan = async (
   activeTarget,
@@ -23,7 +24,7 @@ const initiateSublist3rScan = async (
     setIsSublist3rScanning(true);
     const body = { fqdn: domain };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/sublist3r/run`,
       {
         method: 'POST',
@@ -59,7 +60,7 @@ const initiateSublist3rScan = async (
     setIsSublist3rScanning(false);
     setMostRecentSublist3rScan(null);
     setMostRecentSublist3rScanStatus(null);
-    return { success: false, error: error.message };
+    return false;
   }
 };
 

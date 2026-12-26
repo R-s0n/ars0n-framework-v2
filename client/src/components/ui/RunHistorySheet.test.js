@@ -44,7 +44,7 @@ describe('RunHistorySheet and AutoScanHistoryModal (BUILD-SPEC 3.11, 4-A3)', () 
         show
         onHide={() => {}}
         title="Shodan CLI / API history"
-        lead="Northwind Group \u00b7 Root domains (API sources) \u00b7 select a run to open its results"
+        lead="Northwind Group · Root domains (API sources) · select a run to open its results"
         runs={runs}
         foundLabel="Domains"
         foundValue={(r) => r.domains_found}

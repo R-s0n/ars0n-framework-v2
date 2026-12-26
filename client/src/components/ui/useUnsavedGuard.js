@@ -122,7 +122,7 @@ export function useUnsavedGuard({
               tier="primary"
               size="md"
               busy={saving}
-              busyLabel="Saving\u2026"
+              busyLabel="Saving…"
               onClick={save}
             >
               {saveLabel}

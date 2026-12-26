@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateSecurityTrailsCompanyScan = async (
   activeTarget,
@@ -18,7 +19,7 @@ const initiateSecurityTrailsCompanyScan = async (
     const body = { company_name: companyName };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
     
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/securitytrails-company/run`,
       {
         method: 'POST',
@@ -52,6 +53,7 @@ const initiateSecurityTrailsCompanyScan = async (
     notifyScanError('Security Trails Company scan', error);
     console.error('[SECURITYTRAILS-COMPANY] Error initiating SecurityTrails Company scan:', error);
     setIsSecurityTrailsCompanyScanning(false);
+    return false;
   }
 };
 

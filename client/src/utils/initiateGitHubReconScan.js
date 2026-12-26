@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateGitHubReconScan = async (
   activeTarget,
@@ -18,7 +19,7 @@ const initiateGitHubReconScan = async (
     const body = { company_name: companyName };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
     
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/github-recon/run`,
       {
         method: 'POST',
@@ -52,6 +53,7 @@ const initiateGitHubReconScan = async (
     notifyScanError('Git Hub Recon scan', error);
     console.error('[GITHUB-RECON] Error initiating GitHub Recon scan:', error);
     setIsGitHubReconScanning(false);
+    return false;
   }
 };
 

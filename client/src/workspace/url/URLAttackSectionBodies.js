@@ -14,7 +14,7 @@ import {
 import { TOOL_NAMES } from '../../data/toolNames';
 import { useScanActions, useScanState } from '../../scan/useScanState';
 import { useToolPreferences } from '../../scan/useToolPreferences';
-import { normalizeScanStatus } from '../../utils/formatters';
+import { normalizeScanStatus, parseServerTime } from '../../utils/formatters';
 import {
   THREAT_AUTH_FILTERS,
   THREAT_SEVERITY_FILTERS,
@@ -80,8 +80,8 @@ function buildStandaloneScanState(tool, status) {
         ? { done: s.completed_vectors || 0, total: s.eligible_vectors, noun: unitInfo.singular }
         : null,
     currentItem: s.current_host || null,
-    startedAt: s.created_at ? new Date(s.created_at).getTime() : null,
-    finishedAt: s.completed_at ? new Date(s.completed_at).getTime() : null,
+    startedAt: parseServerTime(s.created_at),
+    finishedAt: parseServerTime(s.completed_at),
     error: s.error ? { summary: s.error, detail: s.error } : null,
   };
 }

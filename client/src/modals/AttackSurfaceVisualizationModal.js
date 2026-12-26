@@ -288,17 +288,17 @@ export default function AttackSurfaceVisualizationModal({
             searchPlaceholder="Filter assets..."
             facets={[
               {
-                id: 'type',
+                key: 'type',
                 label: 'Asset type',
                 value: filterType,
                 options: typeOptions,
                 onChange: setFilterType,
               },
             ]}
-            count={currentData.nodes.length}
+            shown={currentData.nodes.length}
             total={graphData.nodes.length}
-            noun="assets"
-            onClearAll={() => {
+            noun={{ one: 'asset', many: 'assets' }}
+            onClearFilters={() => {
               setFilterType('');
               setSearchTerm('');
             }}

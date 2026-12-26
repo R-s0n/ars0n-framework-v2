@@ -156,6 +156,33 @@ describe('DataTable v2 and DetailDrawer (BUILD-SPEC 3.18 checks 10-16, 23b-23c)'
     URL.revokeObjectURL = origRevoke;
   });
 
+  test('an export names the group of each row when the table asks for it', async () => {
+    let blob = null;
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: (b) => { blob = b; return 'blob:x'; }, revokeObjectURL: () => {} }));
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    render(
+      <DataTable
+        searchable
+        exportFilename="params"
+        columns={[{ key: 'name', label: 'Parameter' }]}
+        rows={[{ id: '1', name: 'q', endpoint: 'GET /one' }, { id: '2', name: 'q', endpoint: 'POST /two' }]}
+        rowKey={(r) => r.id}
+        groupBy={{
+          key: (r) => r.endpoint,
+          label: (id) => id,
+          exportColumn: { key: 'endpoint', label: 'Endpoint', accessor: (r) => r.endpoint },
+        }}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Export JSON' }));
+    expect(JSON.parse(await blob.text())).toEqual([
+      { endpoint: 'GET /one', name: 'q' },
+      { endpoint: 'POST /two', name: 'q' },
+    ]);
+    vi.unstubAllGlobals();
+  });
+
   test('check 14: persistence restores query and hidden columns across unmount and remount', () => {
     const rows = [
       { id: '1', host: 'api.example.com', ip: '10.0.0.1', port: 443, proto: 'https' },
@@ -334,5 +361,85 @@ describe('DataTable v2 and DetailDrawer (BUILD-SPEC 3.18 checks 10-16, 23b-23c)'
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByText('field_0')).toBeInTheDocument();
+  });
+
+  const hostColumns = [{ key: 'host', label: 'Host', type: 'host' }];
+  const groupedRows = [
+    { id: '1', host: 'b.example.com', kind: 'web' },
+    { id: '2', host: 'a.example.com', kind: 'web' },
+    { id: '3', host: 'dev.example.com', kind: 'dev' },
+  ];
+  const stubClipboard = () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { ...window.navigator, clipboard: { writeText } });
+    return writeText;
+  };
+
+  test('an accessor turns on Copy and a file name turns on Export, unless the prop is false', async () => {
+    const props = { columns: hostColumns, rows: groupedRows, rowKey: (r) => r.id };
+    const { rerender } = render(<DataTable {...props} searchable />);
+    expect(screen.queryByRole('button', { name: /^Copy/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Export' })).toBeNull();
+
+    const names = { copyAccessor: (r) => r.host, exportFilename: 'hosts' };
+    rerender(<DataTable {...props} {...names} searchable copyable={false} exportable={false} />);
+    expect(screen.queryByRole('button', { name: /^Copy/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Export' })).toBeNull();
+
+    rerender(<DataTable {...props} {...names} searchable initialSort={{ key: 'host', dir: 'asc' }} />);
+    expect(screen.getByRole('button', { name: 'Export' })).toBeInTheDocument();
+
+    const writeText = stubClipboard();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '-dev' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Copy 2' }));
+    expect(writeText.mock.calls[0][0].split('\n').sort()).toEqual(['a.example.com', 'b.example.com']);
+    expect(await screen.findByRole('button', { name: 'Copied 2' })).toBeInTheDocument();
+  });
+
+  test('collapsing every group keeps the group headers, and Copy still takes all filtered rows', async () => {
+    const table = (
+      <DataTable
+        tableId="groups-test"
+        columns={hostColumns}
+        rows={groupedRows}
+        rowKey={(r) => r.id}
+        groupBy={{ key: (r) => r.kind }}
+        copyAccessor={(r) => r.host}
+      />
+    );
+    const { unmount } = render(table);
+    for (const toggle of document.querySelectorAll('.af-group-toggle')) fireEvent.click(toggle);
+
+    expect(screen.queryByText('No rows match these filters')).toBeNull();
+    expect(screen.queryByText('a.example.com')).toBeNull();
+    expect(document.querySelectorAll('.af-group-toggle').length).toBe(2);
+    const writeText = stubClipboard();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy 3' }));
+    expect(writeText).toHaveBeenCalledWith('dev.example.com\nb.example.com\na.example.com');
+    expect(await screen.findByRole('button', { name: 'Copied 3' })).toBeInTheDocument();
+    unmount();
+
+    // The collapsed state is kept for the session, so a second visit must still offer the headers.
+    render(table);
+    fireEvent.click(document.querySelectorAll('.af-group-toggle')[1]);
+    expect(screen.getByText('a.example.com')).toBeInTheDocument();
+  });
+
+  test('extraActions as a function gets the rows the filter box leaves', () => {
+    const onSend = vi.fn();
+    render(
+      <DataTable
+        searchable
+        columns={hostColumns}
+        rows={groupedRows}
+        rowKey={(r) => r.id}
+        extraActions={(shown) => (
+          <button type="button" onClick={() => onSend(shown.map((r) => r.host))}>Send</button>
+        )}
+      />
+    );
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'dev' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(onSend).toHaveBeenCalledWith(['dev.example.com']);
   });
 });

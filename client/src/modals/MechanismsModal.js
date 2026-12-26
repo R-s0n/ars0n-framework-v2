@@ -347,6 +347,8 @@ const MECHANISMS = [
   }
 ];
 
+const LOAD_ERROR = 'Failed to load examples';
+
 export const MechanismsModal = ({ 
   show, 
   handleClose, 
@@ -373,13 +375,6 @@ export const MechanismsModal = ({
       fetchExamples();
     }
   }, [show, activeTarget]);
-
-  useEffect(() => {
-    if (selectedMechanism && examples[selectedMechanism]) {
-      setNewExampleUrl('');
-      setNewExampleNotes('');
-    }
-  }, [selectedMechanism, examples]);
 
   const fetchExamples = async () => {
     if (!activeTarget) return;
@@ -411,14 +406,14 @@ export const MechanismsModal = ({
       setExamples(examplesMap);
     } catch (error) {
       console.error('Error fetching examples:', error);
-      setError('Failed to load examples');
+      setError(LOAD_ERROR);
     } finally {
       setLoading(false);
     }
   };
 
   const handleSaveExample = async () => {
-    if (!selectedMechanism || !newExampleUrl.trim() || !activeTarget) return;
+    if (!selectedMechanism || !newExampleUrl.trim() || !activeTarget) return false;
 
     setSaving(true);
     setError(null);
@@ -454,16 +449,18 @@ export const MechanismsModal = ({
 
       setNewExampleUrl('');
       setNewExampleNotes('');
+      return true;
     } catch (error) {
       console.error('Error saving example:', error);
       setError('Failed to save example');
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
   const handleUpdateExample = async (exampleId) => {
-    if (!editExampleUrl.trim()) return;
+    if (!editExampleUrl.trim()) return false;
 
     setSaving(true);
     setError(null);
@@ -500,9 +497,11 @@ export const MechanismsModal = ({
       setEditingExampleId(null);
       setEditExampleUrl('');
       setEditExampleNotes('');
+      return true;
     } catch (error) {
       console.error('Error updating example:', error);
       setError('Failed to update example');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -565,9 +564,34 @@ export const MechanismsModal = ({
     setEditExampleNotes('');
   };
 
+  const editingExample = (examples[selectedMechanism] || []).find((e) => e.id === editingExampleId);
+  const editDirty = Boolean(editingExample) &&
+    (editExampleUrl !== editingExample.url || editExampleNotes !== (editingExample.notes || ''));
+  const newDirty = Boolean(newExampleUrl.trim() || newExampleNotes.trim());
+  const blockedReason = (editDirty && !editExampleUrl.trim()) || (newDirty && !newExampleUrl.trim())
+    ? 'Enter a URL to save this example.'
+    : null;
+
+  const discardDrafts = () => {
+    handleCancelEdit();
+    setNewExampleUrl('');
+    setNewExampleNotes('');
+  };
+
+  const saveDrafts = async () =>
+    (!newDirty || (await handleSaveExample())) &&
+    (!editDirty || (await handleUpdateExample(editingExampleId)));
+
+  const openMechanism = (mechanism) => {
+    handleCancelDelete();
+    discardDrafts();
+    setError((prev) => (prev === LOAD_ERROR ? prev : null));
+    setSelectedMechanism(mechanism);
+  };
+
   const handleAddCustomMechanism = () => {
     if (!newMechanismName.trim()) return;
-    setSelectedMechanism(newMechanismName.trim());
+    openMechanism(newMechanismName.trim());
     setShowAddMechanism(false);
     setNewMechanismName('');
   };
@@ -587,7 +611,7 @@ export const MechanismsModal = ({
       const items = category.mechanisms
         .filter((m) => !q || m.toLowerCase().includes(q))
         .map((m) => ({ name: m, category: category.category }));
-      return { id: String(catIndex), label: category.category, items };
+      return { key: String(catIndex), label: category.category, items };
     }).filter((g) => g.items.length > 0);
 
     const allBuiltIn = new Set(MECHANISMS.flatMap((cat) => cat.mechanisms));
@@ -597,7 +621,7 @@ export const MechanismsModal = ({
       .filter((m) => !q || m.toLowerCase().includes(q));
     if (customNames.length > 0) {
       builtIn.push({
-        id: 'custom',
+        key: 'custom',
         label: 'Custom mechanisms',
         items: customNames.map((m) => ({ name: m, category: 'Custom mechanisms' })),
       });
@@ -615,23 +639,29 @@ export const MechanismsModal = ({
         bodyFlush
         title="Mechanisms"
         lead={activeTarget?.scope_target || 'Catalog application operations and attack vectors'}
+        dirty={editDirty || newDirty}
+        onSaveFromGuard={saveDrafts}
+        onDiscardFromGuard={discardDrafts}
+        guardBlockedReason={blockedReason}
       >
         <MasterDetail
           groups={mechanismGroups}
           itemKey={(item) => item.name}
           selectedKey={selectedMechanism}
-          onSelect={(item) => setSelectedMechanism(item.name)}
+          onSelect={(_, item) => openMechanism(item.name)}
+          dirty={editDirty || newDirty}
+          onSaveBeforeSwitch={saveDrafts}
+          onDiscardBeforeSwitch={discardDrafts}
+          guardBlockedReason={blockedReason}
           listHead={{
             title: 'Mechanisms by category',
-            action: (
-              <Button tier="primary" size="sm" onClick={() => setShowAddMechanism(true)}>
-                New mechanism
-              </Button>
-            ),
+            createLabel: 'New mechanism',
+            onCreate: () => setShowAddMechanism(true),
+            emptyText: 'No mechanisms match this search.',
           }}
           filter={{
-            value: searchTerm,
-            onChange: setSearchTerm,
+            query: searchTerm,
+            onQueryChange: setSearchTerm,
             placeholder: 'Search mechanisms...',
           }}
           renderItem={(item) => {

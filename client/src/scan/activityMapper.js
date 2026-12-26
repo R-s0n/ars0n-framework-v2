@@ -41,6 +41,21 @@ export function resolveToolKeyForActivityItem(item) {
   return item.kind || item.tool || '';
 }
 
+const SAFETY_LIMIT_REASONS = {
+  rate_limited: 'when the target started rate limiting',
+  target_degraded: 'when the target slowed down',
+  transport_collapse: 'when connections to the target kept failing',
+  target_blocking: 'when the target started blocking automated traffic',
+};
+
+// The server sends the run limit in whole seconds.
+function runLimitReason(detail) {
+  const seconds = Number(detail);
+  if (!(seconds > 0)) return 'at the run limit';
+  if (seconds % 3600 === 0) return `at the ${seconds / 3600}-hour run limit`;
+  return `at the ${Math.max(1, Math.round(seconds / 60))}-minute run limit`;
+}
+
 /**
  * Normalize backend `stop` + `result` (4.2.12, 4.4.5) into RunStrip's `stop` shape.
  */
@@ -60,14 +75,14 @@ export function mapServerStop(stop, result = null) {
   } else if (stop.by === 'agent') {
     actor = 'agent';
     actorName = stop.name || null;
+  } else if (stop.reason === 'approval_timeout') {
+    actor = 'no_answer';
   } else if (stop.by === 'limit') {
     actor = 'limit';
-    if (stop.detail) {
-      reason = stop.detail;
-    } else if (stop.reason === 'run_limit') {
-      reason = 'at the 2-hour run limit';
+    if (stop.reason === 'run_time_limit') {
+      reason = runLimitReason(stop.detail);
     } else if (stop.reason === 'safety_limit') {
-      reason = 'by a safety limit';
+      reason = SAFETY_LIMIT_REASONS[stop.detail] || 'by a safety limit';
     } else {
       reason = 'by a limit';
     }

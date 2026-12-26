@@ -16,7 +16,8 @@ export default function TimeAgo({ value, empty = '-', className = '' }) {
 
   const iso = new Date(ms).toISOString();
   const title = formatExactTime(ms, { empty });
-  const text = formatRelativeTime(ms, now, { empty });
+  // The minute clock is rounded down, so something that just happened can be up to a minute "ahead" of it.
+  const text = formatRelativeTime(ms, ms > now && ms - now < 60000 ? ms : now, { empty });
 
   return (
     <time dateTime={iso} title={title} className={className || undefined}>

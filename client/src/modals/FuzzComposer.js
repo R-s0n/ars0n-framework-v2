@@ -533,7 +533,7 @@ export const FuzzComposer = forwardRef(function FuzzComposer(
 
         {run && (
           <div className="af-a5-inline">
-            <StatusPill state={run.status === 'running' ? 'running' : run.status === 'failed' ? 'failed' : 'completed'} />
+            <StatusPill status={run.status} />
             <span className="af-a5-hint af-tabular">
               {run.status === 'running'
                 ? `Step ${run.steps_done + 1} of ${run.steps_total}`

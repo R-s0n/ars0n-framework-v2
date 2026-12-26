@@ -83,7 +83,8 @@ export const WAFProbeConfigModal = ({ show, handleClose, activeTarget, onSaved, 
       setSchema(schemaData);
 
       const cfgRes = await fetch(`/api/waf-probe/config/${activeTarget.id}`);
-      const saved = cfgRes.ok ? await cfgRes.json() : {};
+      if (!cfgRes.ok) throw new Error('Could not load the probe settings for this target.');
+      const saved = await cfgRes.json();
       const base = JSON.parse(JSON.stringify(schemaData.defaults));
       const merged = saved && Object.keys(saved).length ? deepMerge(base, saved) : JSON.parse(JSON.stringify(base));
       merged.target = merged.target || {};

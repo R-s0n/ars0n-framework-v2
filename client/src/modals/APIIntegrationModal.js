@@ -499,7 +499,7 @@ export default function APIIntegrationModal({
               tier="primary"
               size="lg"
               busy={isImporting}
-              busyLabel="Importing\u2026"
+              busyLabel="Importing…"
               disabled={selectedTargets.size === 0 || isImporting}
               onClick={handleConfirmImport}
             >
@@ -528,7 +528,7 @@ export default function APIIntegrationModal({
                 tier="primary"
                 size="lg"
                 busy={isLoadingPrograms}
-                busyLabel="Loading scope\u2026"
+                busyLabel="Loading scope…"
                 disabled={selectedPrograms.size === 0 || isLoadingPrograms}
                 onClick={handleLoadSelectedPrograms}
               >
@@ -583,7 +583,7 @@ export default function APIIntegrationModal({
                   tier={keyTestResult?.success ? 'secondary' : 'primary'}
                   size="sm"
                   busy={isTestingKey}
-                  busyLabel="Testing\u2026"
+                  busyLabel="Testing…"
                   disabled={isTestingKey || !apiKey.trim()}
                   onClick={testApiKey}
                 >
@@ -630,7 +630,7 @@ export default function APIIntegrationModal({
                     tier="primary"
                     size="sm"
                     busy={isSearching}
-                    busyLabel="Searching\u2026"
+                    busyLabel="Searching…"
                     disabled={!isKeyValid || isSearching || !programName.trim()}
                     onClick={searchByProgramName}
                   >
@@ -677,7 +677,7 @@ export default function APIIntegrationModal({
                     tier="primary"
                     size="sm"
                     busy={isLoadingRandom}
-                    busyLabel="Finding program\u2026"
+                    busyLabel="Finding program…"
                     disabled={!isKeyValid || isLoadingRandom}
                     onClick={fetchRandomProgram}
                   >
@@ -695,7 +695,7 @@ export default function APIIntegrationModal({
                       tier="primary"
                       size="sm"
                       busy={isLoadingPrograms}
-                      busyLabel="Loading programs\u2026"
+                      busyLabel="Loading programs…"
                       disabled={!isKeyValid || isLoadingPrograms}
                       onClick={() => fetchProgramsPage(1, false)}
                     >
@@ -711,7 +711,7 @@ export default function APIIntegrationModal({
                     rowKey={(p) => String(p.id)}
                     filter={{ preset: 'faceted', facets: programFacets }}
                     searchable
-                    searchPlaceholder="Filter programs\u2026"
+                    searchPlaceholder="Filter programs…"
                     hasExternalFilters={Boolean(bountyFilter || submissionsFilter)}
                     onClearExternalFilters={() => {
                       setBountyFilter('');
@@ -742,7 +742,7 @@ export default function APIIntegrationModal({
             rowKey={(t) => t.id}
             selection={selectedTargets}
             onSelectionChange={setSelectedTargets}
-            searchPlaceholder="Filter targets\u2026"
+            searchPlaceholder="Filter targets…"
             maxHeight="44vh"
           />
         )}

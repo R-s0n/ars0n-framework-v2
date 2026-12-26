@@ -133,6 +133,7 @@ const NucleiConfigModal = ({
   activeTarget,
   onSaveConfig,
   mode,
+  autoTargets = [],
 }) => {
   const isWildcard = mode === 'wildcard';
   const targetId = activeTarget?.id;
@@ -157,9 +158,10 @@ const NucleiConfigModal = ({
 
   // Read-only registry reference for the What runs tab
   const refCtl = useToolSettings({
-    namespace: isWildcard ? 'wildcard' : 'company',
+    base: isWildcard ? 'wildcard-tools' : 'company-tools',
+    idPrefix: 'nuclei-ref',
+    activeTarget,
     toolKey: 'nuclei',
-    targetId,
     show,
   });
 
@@ -267,35 +269,30 @@ const NucleiConfigModal = ({
       if (!targetId) {
         return { values: defaultValues, defaults: defaultValues, selection: new Set() };
       }
-      try {
-        const response = await fetch(`/api/nuclei-config/${targetId}`);
-        if (!response.ok) {
-          return { values: defaultValues, defaults: defaultValues, selection: new Set() };
-        }
-        const config = await response.json();
-        const values = {
-          templates: Array.isArray(config.templates) && config.templates.length > 0
-            ? config.templates
-            : [...DEFAULT_NUCLEI_TEMPLATES],
-          severities: Array.isArray(config.severities) && config.severities.length > 0
-            ? config.severities
-            : [...DEFAULT_NUCLEI_SEVERITIES],
-          uploaded_templates: Array.isArray(config.uploaded_templates) ? config.uploaded_templates : [],
-          template_ids: Array.isArray(config.template_ids) ? config.template_ids : [],
-          exclude_ids: Array.isArray(config.exclude_ids) ? config.exclude_ids : [],
-          exclude_tags: Array.isArray(config.exclude_tags) ? config.exclude_tags : [],
-          advanced_config: {
-            ...DEFAULT_ADVANCED,
-            ...(config.advanced_config && typeof config.advanced_config === 'object'
-              ? config.advanced_config
-              : {}),
-          },
-        };
-        const sel = new Set(Array.isArray(config.targets) ? config.targets.map(String) : []);
-        return { values, defaults: defaultValues, selection: sel };
-      } catch {
-        return { values: defaultValues, defaults: defaultValues, selection: new Set() };
-      }
+      const response = await fetch(`/api/nuclei-config/${targetId}`);
+      if (!response.ok) throw new Error('Could not load the Nuclei settings for this target.');
+      const config = await response.json();
+      const values = {
+        templates: Array.isArray(config.templates) && config.templates.length > 0
+          ? config.templates
+          : [...DEFAULT_NUCLEI_TEMPLATES],
+        severities: Array.isArray(config.severities) && config.severities.length > 0
+          ? config.severities
+          : [...DEFAULT_NUCLEI_SEVERITIES],
+        uploaded_templates: Array.isArray(config.uploaded_templates) ? config.uploaded_templates : [],
+        template_ids: Array.isArray(config.template_ids) ? config.template_ids : [],
+        exclude_ids: Array.isArray(config.exclude_ids) ? config.exclude_ids : [],
+        exclude_tags: Array.isArray(config.exclude_tags) ? config.exclude_tags : [],
+        advanced_config: {
+          ...DEFAULT_ADVANCED,
+          ...(config.advanced_config && typeof config.advanced_config === 'object'
+            ? config.advanced_config
+            : {}),
+        },
+      };
+      const stored = Array.isArray(config.targets) ? config.targets : [];
+      const sel = new Set((stored.length > 0 ? stored : autoTargets).map(String));
+      return { values, defaults: defaultValues, selection: sel };
     },
     validate: ({ values }) => {
       const cats = Array.isArray(values.templates) ? values.templates : [];
@@ -493,17 +490,7 @@ const NucleiConfigModal = ({
         rows={categoryAssets}
         rowKey={(asset) => String(isWildcard ? asset.url : asset.id)}
         selection={draft.selection}
-        onSelectionChange={(next) => {
-          // Preserve selections in other categories when editing one category
-          if (isWildcard) {
-            draft.setSelection(next);
-            return;
-          }
-          const catKeys = new Set(categoryAssets.map((a) => String(a.id)));
-          const merged = new Set([...draft.selection].filter((k) => !catKeys.has(k)));
-          next.forEach((k) => merged.add(k));
-          draft.setSelection(merged);
-        }}
+        onSelectionChange={draft.setSelection}
         scannedKey={(asset) => scannedTargets.has(String(isWildcard ? asset.url : asset.id))}
         status={loadingAssets ? 'loading' : 'ready'}
         empty={{

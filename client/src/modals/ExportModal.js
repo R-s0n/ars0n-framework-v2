@@ -148,7 +148,7 @@ export default function ExportModal({ show, handleClose, onHide, initialSelected
             tier="primary"
             size="lg"
             busy={isExporting}
-            busyLabel="Exporting\u2026"
+            busyLabel="Exporting…"
             disabled={selectedCount === 0 || isExporting || loadingTargets}
             onClick={handleExport}
           >
@@ -198,7 +198,7 @@ export default function ExportModal({ show, handleClose, onHide, initialSelected
           rowKey={(t) => String(t.id)}
           selection={selectedIds}
           onSelectionChange={setSelectedIds}
-          searchPlaceholder="Filter targets\u2026"
+          searchPlaceholder="Filter targets…"
           status={loadingTargets ? 'loading' : error && scopeTargets.length === 0 ? 'error' : 'ready'}
           error={error}
           onRetry={fetchScopeTargets}

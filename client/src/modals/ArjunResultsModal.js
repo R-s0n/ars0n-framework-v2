@@ -126,6 +126,7 @@ export const ArjunResultsModal = ({ show, handleClose, activeTarget, mostRecentA
         }}
         groupBy={{
           key: (r) => r.endpointGroup,
+          exportColumn: { key: 'endpointGroup', label: 'Endpoint', accessor: (r) => r.endpointGroup },
           label: (groupId, groupRows) => (
             <>
               <span className="af-mono">{groupId}</span>

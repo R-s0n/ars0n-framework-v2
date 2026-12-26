@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 const investigateFQDNs = async (activeTarget) => {
     if (!activeTarget || !activeTarget.id) {
         console.error('No active target available');
@@ -5,7 +6,7 @@ const investigateFQDNs = async (activeTarget) => {
     }
 
     try {
-        const response = await fetch(
+        const response = await targetFetch(
             `/api/investigate-fqdns/${activeTarget.id}`,
             {
                 method: 'POST',

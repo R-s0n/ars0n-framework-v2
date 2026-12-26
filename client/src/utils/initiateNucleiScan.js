@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 import { showToast } from '../components/ui/ToastProvider';
 const initiateNucleiScan = async (
   activeTarget,
@@ -18,7 +19,7 @@ const initiateNucleiScan = async (
   try {
     console.log(`Initiating Nuclei scan for ${activeTarget.scope_target}...`);
 
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/nuclei/start`,
       {
         method: 'POST',
@@ -55,6 +56,7 @@ const initiateNucleiScan = async (
     
     // You might want to show an error message to the user here
     showToast(`Failed to start Nuclei scan: ${error.message}`, 'danger');
+    return false;
   }
 };
 

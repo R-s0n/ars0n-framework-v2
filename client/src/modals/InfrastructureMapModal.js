@@ -213,7 +213,7 @@ export const InfrastructureMapModal = ({
             onClearFilters={() => setFilterQuery('')}
             extraActions={
               <span className="af-filter-count">
-                {formatCount(infraData.subnets.length)} subnets \u00b7 {formatCount(infraData.dnsRecords.length)} DNS records
+                {formatCount(infraData.subnets.length)} subnets · {formatCount(infraData.dnsRecords.length)} DNS records
               </span>
             }
           />

@@ -10,6 +10,7 @@ import {
   StatusPill,
 } from '../components/ui';
 import { showToast } from '../components/ui/ToastProvider';
+import { useAuth } from '../contexts/AuthContext';
 import { TARGET_TYPES, targetTypeById } from '../data/targetTypes';
 import { useNow } from '../scan/useNow';
 import {
@@ -116,6 +117,7 @@ export default function TargetsPage({
   onManageAccess = null,
 }) {
   const ctxWs = useContext(WorkspaceContext);
+  const { user, isAdmin } = useAuth();
   const ws = ctxWs || {};
 
   const scopeTargets = scopeTargetsProp ?? ws.scopeTargets ?? [];
@@ -828,13 +830,15 @@ export default function TargetsPage({
       {selectedIds.size > 0 && (
         <div className="af-targets-bulk" role="region" aria-label="Bulk actions">
           <strong>{formatCount(selectedIds.size)} selected</strong>
-          <Button
-            tier="secondary"
-            size="sm"
-            onClick={() => exportFn?.([...selectedIds])}
-          >
-            Export
-          </Button>
+          {(!user || isAdmin) && (
+            <Button
+              tier="secondary"
+              size="sm"
+              onClick={() => exportFn?.([...selectedIds])}
+            >
+              Export
+            </Button>
+          )}
           <Button
             tier="secondary"
             size="sm"

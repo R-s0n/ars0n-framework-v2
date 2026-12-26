@@ -5,6 +5,7 @@ import {
   Button,
   Callout,
   DataTable,
+  ErrorBanner,
   InlineConfirm,
   LoadingState,
   PanelHead,
@@ -57,6 +58,15 @@ const RATE_LIMIT_SLIDERS = [
   { key: 'nuclei_screenshot', label: 'Nuclei screenshot', min: 1, max: 100, step: 1, desc: 'Concurrent screenshot captures.' },
 ];
 
+// Which request fills each tab. A tab whose request failed shows defaults, so it must not be saved.
+const TAB_SOURCE = {
+  'rate-limits': 'settings',
+  'custom-http': 'settings',
+  integrations: 'settings',
+  'oob-webhook': 'oob',
+  'mcp-server': 'mcp',
+};
+
 const RECON_PROVIDERS = KEY_PROVIDERS.filter((p) => p.store === 'api-keys');
 
 function validateKeyValues(providerId, keyObj) {
@@ -90,6 +100,7 @@ export default function SettingsModal({
   const [activeTab, setActiveTab] = useState(() => normalizeInitialTab(initialTab));
   const [loading, setLoading] = useState(true);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const [loadErrors, setLoadErrors] = useState({});
   const [panelFeedback, setPanelFeedback] = useState({});
   const [savingPanel, setSavingPanel] = useState('');
 
@@ -149,6 +160,10 @@ export default function SettingsModal({
     setPanelFeedback((prev) => ({ ...prev, [panel]: text ? { tone, text } : null }));
   }, []);
 
+  const setLoadErrorFor = useCallback((source, text) => {
+    setLoadErrors((prev) => ({ ...prev, [source]: text }));
+  }, []);
+
   const syncKeyChoicesFromList = useCallback(
     (reconKeys) => {
       const next = {};
@@ -190,18 +205,17 @@ export default function SettingsModal({
     setLoading(true);
     try {
       const res = await fetch('/api/user/settings');
-      if (res.ok) {
-        const data = await res.json();
-        setSettings(data && Object.keys(data).length > 0 ? { ...DEFAULT_SETTINGS, ...data } : DEFAULT_SETTINGS);
-      } else {
-        setSettings(DEFAULT_SETTINGS);
-      }
-    } catch {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setSettings(data && Object.keys(data).length > 0 ? { ...DEFAULT_SETTINGS, ...data } : DEFAULT_SETTINGS);
+      setLoadErrorFor('settings', '');
+    } catch (err) {
       setSettings(DEFAULT_SETTINGS);
+      setLoadErrorFor('settings', `Could not load your settings: ${err.message}`);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [setLoadErrorFor]);
 
   const fetchAllKeys = useCallback(async () => {
     setKeysLoading(true);
@@ -210,13 +224,20 @@ export default function SettingsModal({
         fetch('/api/api/api-keys'),
         fetch('/api/api/ai-api-keys'),
       ]);
-      const reconList = reconRes.ok ? (await reconRes.json()) || [] : [];
-      const aiList = aiRes.ok ? (await aiRes.json()) || [] : [];
-      const safeRecon = Array.isArray(reconList) ? reconList : [];
-      const safeAi = Array.isArray(aiList) ? aiList : [];
-      setApiKeys(safeRecon);
-      setAiApiKeys(safeAi);
-      syncKeyChoicesFromList(safeRecon);
+      if (reconRes.ok) {
+        const reconList = await reconRes.json();
+        const safeRecon = Array.isArray(reconList) ? reconList : [];
+        setApiKeys(safeRecon);
+        syncKeyChoicesFromList(safeRecon);
+      }
+      if (aiRes.ok) {
+        const aiList = await aiRes.json();
+        setAiApiKeys(Array.isArray(aiList) ? aiList : []);
+      }
+      const failed = [reconRes, aiRes].find((r) => !r.ok);
+      if (failed) {
+        throw new Error(failed.status === 403 ? 'only an admin can see them.' : `HTTP ${failed.status}`);
+      }
     } catch (err) {
       setFeedbackFor('api-keys', 'danger', `Could not load API keys: ${err.message}`);
     } finally {
@@ -227,32 +248,31 @@ export default function SettingsModal({
   const fetchOobWebhook = useCallback(async () => {
     try {
       const res = await fetch('/api/oob-webhook');
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.settings) {
-          setOobConfig(data.settings);
-          setOobApiKeyInput('');
-          setOobAuthHeaderInput('');
-          setOobFeedback(null);
-          setOobNeedsCreate(false);
-        }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (data?.settings) {
+        setOobConfig(data.settings);
+        setOobApiKeyInput('');
+        setOobAuthHeaderInput('');
+        setOobFeedback(null);
+        setOobNeedsCreate(false);
       }
-    } catch {
-      // Optional
+      setLoadErrorFor('oob', '');
+    } catch (err) {
+      setLoadErrorFor('oob', `Could not load the OOB settings: ${err.message}`);
     }
-  }, []);
+  }, [setLoadErrorFor]);
 
   const fetchMcpConfig = useCallback(async () => {
     try {
       const res = await fetch('/api/mcp-config');
-      if (res.ok) {
-        const data = await res.json();
-        setMcpConfig(data);
-      }
-    } catch {
-      // Optional
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setMcpConfig(await res.json());
+      setLoadErrorFor('mcp', '');
+    } catch (err) {
+      setLoadErrorFor('mcp', `Could not load the MCP settings: ${err.message}`);
     }
-  }, []);
+  }, [setLoadErrorFor]);
 
   useEffect(() => {
     if (show) {
@@ -750,6 +770,10 @@ export default function SettingsModal({
     return items;
   }, [unifiedKeys.length, isAdmin]);
 
+  const tabSource = TAB_SOURCE[activeTab];
+  const tabLoadError = loadErrors[tabSource] || '';
+  const retryTabLoad = { settings: fetchSettings, oob: fetchOobWebhook, mcp: fetchMcpConfig }[tabSource];
+
   const handleOpenToolsDestination = () => {
     closeFn?.();
     if (typeof onOpenTools === 'function') {
@@ -773,7 +797,7 @@ export default function SettingsModal({
       >
         {loading ? (
           <div className="af-md-empty-wrap">
-            <LoadingState label="Loading settings\u2026" />
+            <LoadingState label="Loading settings…" />
           </div>
         ) : (
           <div className="af-a9-layout">
@@ -815,6 +839,9 @@ export default function SettingsModal({
             </nav>
 
             <section className="af-a9-panel">
+              {tabLoadError && (
+                <ErrorBanner error={tabLoadError} onRetry={retryTabLoad} compact className="mb-0" />
+              )}
               {activeTab === 'rate-limits' && (
                 <>
                   <PanelHead
@@ -860,7 +887,8 @@ export default function SettingsModal({
                       tier="primary"
                       size="md"
                       busy={savingPanel === 'rate-limits'}
-                      busyLabel="Saving\u2026"
+                      busyLabel="Saving…"
+                      disabled={Boolean(tabLoadError)}
                       onClick={() => saveUserSettingsPanel('rate-limits', 'Rate limits saved.')}
                     >
                       Save rate limits
@@ -909,7 +937,8 @@ export default function SettingsModal({
                       tier="primary"
                       size="md"
                       busy={savingPanel === 'custom-http'}
-                      busyLabel="Saving\u2026"
+                      busyLabel="Saving…"
+                      disabled={Boolean(tabLoadError)}
                       onClick={() => saveUserSettingsPanel('custom-http', 'Custom HTTP settings saved.')}
                     >
                       Save custom HTTP
@@ -952,7 +981,7 @@ export default function SettingsModal({
                     }
                     confirmLabel="Delete key"
                     pending={deletingKey}
-                    pendingLabel="Deleting\u2026"
+                    pendingLabel="Deleting…"
                     onCancel={() => {
                       if (deletingKey) return;
                       setPendingDeleteKey(null);
@@ -1222,7 +1251,8 @@ export default function SettingsModal({
                           tier="primary"
                           size="md"
                           busy={savingPanel === 'integrations'}
-                          busyLabel="Saving\u2026"
+                          busyLabel="Saving…"
+                          disabled={Boolean(tabLoadError)}
                           onClick={() =>
                             saveUserSettingsPanel('integrations', 'Burp Suite settings saved.')
                           }
@@ -1450,7 +1480,8 @@ export default function SettingsModal({
                       tier="primary"
                       size="md"
                       busy={oobBusy}
-                      busyLabel="Saving\u2026"
+                      busyLabel="Saving…"
+                      disabled={Boolean(tabLoadError)}
                       onClick={() => saveOobWebhook()}
                     >
                       Save OOB settings
@@ -1467,7 +1498,7 @@ export default function SettingsModal({
                       <Button
                         tier="secondary"
                         size="md"
-                        disabled={oobBusy}
+                        disabled={oobBusy || Boolean(tabLoadError)}
                         onClick={() => saveOobWebhook({ clearSecret: true })}
                       >
                         Clear saved secret
@@ -1582,7 +1613,8 @@ export default function SettingsModal({
                       tier="primary"
                       size="md"
                       busy={savingPanel === 'mcp-server'}
-                      busyLabel="Saving\u2026"
+                      busyLabel="Saving…"
+                      disabled={Boolean(tabLoadError)}
                       onClick={saveMcpConfig}
                     >
                       Save MCP settings

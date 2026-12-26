@@ -107,6 +107,10 @@ describe('UI Formatters', () => {
     expect(parseServerTime('0001-01-01T00:00:00Z')).toBeNull();
     expect(parseServerTime({ Time: '2026-12-21T15:55:00Z', Valid: false })).toBeNull();
     expect(parseServerTime({ Time: '2026-12-21T15:55:00Z', Valid: true })).toBe(fixedNow - 5 * 60 * 1000);
+    // Without a zone the server means UTC, whatever zone the browser is in.
+    expect(parseServerTime('2026-12-21 15:55:00.000000')).toBe(fixedNow - 5 * 60 * 1000);
+    expect(parseServerTime('2026-12-21T15:55:00')).toBe(fixedNow - 5 * 60 * 1000);
+    expect(parseServerTime('2026-12-21 15:55:00+00')).toBe(fixedNow - 5 * 60 * 1000);
 
     expect(formatRelativeTime(fixedNow - 15 * 1000, fixedNow)).toBe('just now');
     expect(formatRelativeTime(fixedNow - 5 * 60 * 1000, fixedNow)).toBe('5 minutes ago');
@@ -173,6 +177,8 @@ describe('UI Formatters', () => {
     expect(isLiveStatus('cancelling')).toBe(true);
     expect(isLiveStatus('paused')).toBe(true);
     expect(isLiveStatus('pending', { pendingMeans: 'running' })).toBe(true);
+    expect(isLiveStatus('discovering_ips')).toBe(true);
+    expect(isLiveStatus('port_scanning')).toBe(true);
     expect(isLiveStatus('error')).toBe(false);
     expect(isTerminalStatus('error')).toBe(true);
     expect(isTerminalStatus('throttled')).toBe(true);

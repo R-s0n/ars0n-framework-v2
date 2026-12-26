@@ -9,6 +9,7 @@ import {
   useConfirm,
   confirmDialog,
   AppModal,
+  FormField,
   LoadingState,
   EmptyState,
   ErrorBanner,
@@ -183,5 +184,29 @@ describe('Shared UI Primitives (Phase 3B)', () => {
     expect(hostSortBtn.closest('th')).toHaveAttribute('aria-sort', 'ascending');
     fireEvent.click(hostSortBtn);
     expect(hostSortBtn.closest('th')).toHaveAttribute('aria-sort', 'descending');
+  });
+
+  test('FormField links its label to the input through htmlFor, id or its own id', () => {
+    render(
+      <div>
+        <FormField label="Threads" htmlFor="threads" hint="1 to 50"><input id="threads" /></FormField>
+        <FormField label="Timeout" id="timeout"><input id="timeout" /></FormField>
+        <FormField label="Depth">{(field) => <input {...field} />}</FormField>
+      </div>
+    );
+    expect(screen.getByLabelText('Threads')).toHaveAttribute('id', 'threads');
+    expect(screen.getByLabelText('Timeout')).toHaveAttribute('id', 'timeout');
+    expect(screen.getByLabelText('Depth').tagName).toBe('INPUT');
+  });
+
+  test('LoadingState and DataTable show the loading text they are given', () => {
+    render(
+      <div>
+        <LoadingState label="Loading notes..." />
+        <DataTable status="loading" loadingLabel="Loading Wildcard targets..." />
+      </div>
+    );
+    expect(screen.getByText('Loading notes...')).toBeInTheDocument();
+    expect(screen.getByText('Loading Wildcard targets...')).toBeInTheDocument();
   });
 });

@@ -12,6 +12,7 @@ import {
 import { ATTACK_TOOL_SECTIONS } from '../../data/attackTools';
 import { TOOL_NAMES } from '../../data/toolNames';
 import { WORKFLOW_CARDS } from '../../data/workflowCards';
+import { cloudEnumAssetCount, gauSubdomainCount } from './metricHelpers';
 import { SECTION_HELP } from '../../data/sectionHelp';
 import { AUTO_SCAN_SECTIONS, AUTO_SCAN_STEP_SECTION } from '../../utils/autoScanConstants';
 
@@ -204,5 +205,22 @@ describe('Workflow section configs (BUILD-SPEC 1.17 A1)', () => {
         expect(cards.length).toBeLessThan(7);
       }
     }
+  });
+
+  test('headlines read the totals of the crawlers and count GAU hosts, not GAU lines', () => {
+    const headline = (wf, id, ws) => WORKFLOWS[wf].sections.find((s) => s.id === id).headlineValue(ws);
+    const toolEndpointCounts = {
+      waybackurls: { total: 5, direct: 3, adjacent: 2 },
+      gau: { total: 4, direct: 4, adjacent: 0 },
+      katana: { total: 775, direct: 700, adjacent: 75 },
+    };
+    expect(headline('url', 'archive-js-mining', { toolEndpointCounts })).toBe(9);
+    expect(headline('url', 'live-crawling', { toolEndpointCounts })).toBe(775);
+    expect(headline('url', 'live-crawling', {})).toBeNull();
+
+    const gau = { result: ['a', 'a', 'b'].map((h, i) => JSON.stringify({ url: `https://${h}.x.example/${i}` })).join('\n') };
+    expect(gauSubdomainCount(gau)).toBe(2);
+    expect(headline('wildcard', 'subdomain-scraping', { mostRecentGauScan: gau })).toBe(2);
+    expect(cloudEnumAssetCount({ result: JSON.stringify([{ platform: 'aws', target: 'x' }, { note: 'y' }]) })).toBe(1);
   });
 });

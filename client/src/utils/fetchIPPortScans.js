@@ -1,6 +1,7 @@
+import { targetFetch } from './scanPolling';
 const fetchIPPortScans = async (activeTarget, setIPPortScans, setMostRecentIPPortScan, setMostRecentIPPortScanStatus) => {
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/ip-port`
     );
     if (!response.ok) throw new Error('Failed to fetch IP/Port scans');
@@ -10,6 +11,8 @@ const fetchIPPortScans = async (activeTarget, setIPPortScans, setMostRecentIPPor
     const scans = data.scans || [];
     setIPPortScans(scans);
     if (scans.length === 0) {
+      setMostRecentIPPortScan(null);
+      setMostRecentIPPortScanStatus(null);
       return null;
     }
 
@@ -18,7 +21,7 @@ const fetchIPPortScans = async (activeTarget, setIPPortScans, setMostRecentIPPor
       return scanDate > new Date(latest.created_at) ? scan : latest;
     }, scans[0]);
 
-    const scanDetailsResponse = await fetch(
+    const scanDetailsResponse = await targetFetch(
       `/api/ip-port-scan/status/${mostRecentScan.scan_id}`
     );
     if (!scanDetailsResponse.ok) throw new Error('Failed to fetch IP/Port scan details');

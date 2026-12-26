@@ -165,7 +165,7 @@ export function TurnOffConfirmDialog({
             tier="primary"
             size="md"
             busy={busy}
-            busyLabel="Turning off\u2026"
+            busyLabel="Turning off…"
             onClick={handleConfirm}
           >
             Turn off

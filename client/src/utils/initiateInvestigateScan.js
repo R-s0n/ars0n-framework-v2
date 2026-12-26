@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateInvestigateScan = async (
   activeTarget,
@@ -16,7 +17,7 @@ const initiateInvestigateScan = async (
 
   try {
     const body = { scope_target_id: targetId };
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/investigate/run`,
       {
         method: 'POST',
@@ -48,6 +49,7 @@ const initiateInvestigateScan = async (
     notifyScanError('Investigate scan', error);
     console.error('Error initiating investigate scan:', error);
     setIsInvestigateScanning(false);
+    return false;
   }
 };
 

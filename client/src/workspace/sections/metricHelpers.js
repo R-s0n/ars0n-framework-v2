@@ -3,11 +3,21 @@ import { visibleThreats } from '../shared/threatHelpers';
 
 export { countLines };
 
+// These counts parse the whole result and are asked for on every render, so each row is read once.
+function oncePerRow(count) {
+  const known = new WeakMap();
+  return (scan) => {
+    if (!scan || typeof scan !== 'object') return null;
+    if (!known.has(scan)) known.set(scan, count(scan));
+    return known.get(scan);
+  };
+}
+
 /**
  * Count unique subdomain hostnames in a Wildcard GAU scan's NDJSON result.
  */
-export function gauSubdomainCount(scan) {
-  if (!scan?.result) return null;
+export const gauSubdomainCount = oncePerRow((scan) => {
+  if (!scan.result) return null;
   const raw = typeof scan.result === 'object' && 'String' in scan.result
     ? (scan.result.Valid ? scan.result.String : '')
     : scan.result;
@@ -29,7 +39,7 @@ export function gauSubdomainCount(scan) {
   } catch {
     return countLines(raw);
   }
-}
+});
 
 /**
  * Sum numbers, returning null if all inputs are null/undefined.
@@ -74,8 +84,7 @@ export function domainsFromScan(scan) {
 /**
  * Count Cloud Enum assets from the latest Cloud Enum scan row.
  */
-export function cloudEnumAssetCount(scan) {
-  if (!scan) return null;
+export const cloudEnumAssetCount = oncePerRow((scan) => {
   const raw = scan.result && typeof scan.result === 'object' && 'String' in scan.result
     ? (scan.result.Valid ? scan.result.String : '')
     : scan.result;
@@ -91,7 +100,7 @@ export function cloudEnumAssetCount(scan) {
     }
   }
   return countLines(raw);
-}
+});
 
 /**
  * Sum the 5 Company attack surface asset counts (excluding live web servers to avoid double-counting).

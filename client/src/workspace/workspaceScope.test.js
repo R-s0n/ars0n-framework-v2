@@ -34,6 +34,7 @@ const ALLOWED_GLOBALS = new Set([
   'Promise',
   'Set',
   'Map',
+  'WeakMap',
   'RegExp',
   'Error',
   'Intl',

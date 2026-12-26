@@ -123,7 +123,9 @@ function ConfigureToolSheet({
   const dirty = Boolean(draft?.dirty);
   const saving = Boolean(draft?.saving);
   const blockedReason = draft?.blockedReason || null;
-  const isSaveDisabled = Boolean(saving || saveDisabled || blockedReason || draft?.status === 'loading');
+  // After a failed load the draft is empty, so saving it would overwrite the stored settings.
+  const notLoaded = draft?.status === 'loading' || draft?.status === 'error';
+  const isSaveDisabled = Boolean(saving || saveDisabled || blockedReason || notLoaded);
 
   const handleSave = async () => {
     if (!draft?.save || isSaveDisabled) return false;
@@ -322,7 +324,7 @@ function ConfigureToolSheet({
           <Button
             tier="secondary"
             size="lg"
-            disabled={saving || draft?.status === 'loading'}
+            disabled={saving || notLoaded}
             onClick={() => setConfirmReset(true)}
           >
             Reset to defaults

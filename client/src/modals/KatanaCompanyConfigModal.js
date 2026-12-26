@@ -29,6 +29,7 @@ const KatanaCompanyConfigModal = ({
   const [baselineDomains, setBaselineDomains] = useState(() => new Set());
   const [savingSelection, setSavingSelection] = useState(false);
   const [selectionError, setSelectionError] = useState('');
+  const [savedLoadFailed, setSavedLoadFailed] = useState(false);
   const [localDomains, setLocalDomains] = useState([]);
   const [loadingDomains, setLoadingDomains] = useState(false);
   const [wildcardDomains, setWildcardDomains] = useState([]);
@@ -197,19 +198,19 @@ const KatanaCompanyConfigModal = ({
     if (!activeTarget?.id) return;
     try {
       const response = await fetch(`/api/katana-company-config/${activeTarget.id}`);
-      if (response.ok) {
-        const config = await response.json();
-        const allSaved = [
-          ...(config.selected_domains || []),
-          ...(config.selected_wildcard_domains || []),
-          ...(config.selected_live_web_servers || []),
-        ];
-        const saved = new Set(allSaved);
-        setSelectedDomains(saved);
-        setBaselineDomains(new Set(saved));
-      }
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const config = await response.json();
+      const allSaved = [
+        ...(config.selected_domains || []),
+        ...(config.selected_wildcard_domains || []),
+        ...(config.selected_live_web_servers || []),
+      ];
+      const saved = new Set(allSaved);
+      setSelectedDomains(saved);
+      setBaselineDomains(new Set(saved));
+      setSavedLoadFailed(false);
     } catch {
-      // Ignore first load miss
+      setSavedLoadFailed(true);
     }
   }, [activeTarget?.id]);
 
@@ -270,8 +271,9 @@ const KatanaCompanyConfigModal = ({
     () =>
       draftFromToolSettings(toolSettings, {
         selectionDirty,
-        selectionBlockedReason:
-          domainsToUse.length > 0 && selectedDomains.size === 0 ? 'Select at least one domain' : null,
+        selectionBlockedReason: savedLoadFailed
+          ? 'Could not load the saved domains. Close this dialog and open it again.'
+          : domainsToUse.length > 0 && selectedDomains.size === 0 ? 'Select at least one domain' : null,
         savingSelection,
         selectionError,
         saveSelection,
@@ -281,6 +283,7 @@ const KatanaCompanyConfigModal = ({
     [
       toolSettings,
       selectionDirty,
+      savedLoadFailed,
       domainsToUse.length,
       selectedDomains.size,
       savingSelection,

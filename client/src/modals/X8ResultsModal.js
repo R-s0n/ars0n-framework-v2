@@ -221,6 +221,7 @@ export const X8ResultsModal = ({ show, handleClose, activeTarget, mostRecentX8Sc
           }}
           groupBy={{
             key: (r) => r.endpointGroup,
+            exportColumn: { key: 'endpointGroup', label: 'Endpoint', accessor: (r) => r.endpointGroup },
             label: (groupId, groupRows) => (
               <>
                 <span className="af-mono">{groupId}</span>

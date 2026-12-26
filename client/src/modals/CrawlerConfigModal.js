@@ -512,6 +512,7 @@ export const CrawlerConfigModal = ({ show, handleClose, activeTarget, tool, onSa
       lead={leadParts.join(' \u00b7 ')}
       tabs={tabs}
       draft={draft}
+      showReset={false}
       metaText={hasHostPicker ? `${customHosts ? draft.selection.size : hostTargets.length} hosts` : undefined}
     />
   );

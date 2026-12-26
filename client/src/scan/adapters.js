@@ -641,6 +641,9 @@ export function fromWafScan({
   if (runError && !snap.error) {
     snap.error = explainScanError('waf-probe', runError);
   }
+  // A run over several endpoints is one row per endpoint: Cancel has to stop the batch.
+  const liveRow = rows?.find((r) => r?.run_id && isLiveStatus(r.status, { pendingMeans: 'running' }));
+  snap.batchRunId = liveRow ? String(liveRow.run_id) : null;
   return snap;
 }
 

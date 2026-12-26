@@ -8,6 +8,7 @@ function snapshotSignature(snap) {
     snap.status || '',
     snap.rawStatus || '',
     snap.runId || '',
+    snap.batchRunId || '',
     snap.startedAt || '',
     snap.finishedAt || '',
     snap.durationMs || '',

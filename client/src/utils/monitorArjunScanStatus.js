@@ -1,4 +1,4 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
 export { monitorActiveScan } from './initiateArjunScan';
 
 const monitorArjunScanStatus = async (
@@ -13,7 +13,7 @@ const monitorArjunScanStatus = async (
   }
 
   try {
-    const response = await fetch(`/api/scopetarget/${activeTarget.id}/scans/arjun`);
+    const response = await targetFetch(`/api/scopetarget/${activeTarget.id}/scans/arjun`);
     if (!response.ok) {
       throw new Error('Failed to fetch Arjun scans');
     }

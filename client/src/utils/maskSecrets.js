@@ -24,6 +24,7 @@ export function looksLikeKey(value) {
   if (SECRET_PREFIX_RE.test(trimmed)) return true;
   if (trimmed.includes('.')) return false;
   if (trimmed.length < 20) return false;
+  if (/^ars0n-framework-v2-[a-z0-9-]+-\d+$/.test(trimmed)) return false; // our own container names
   if (!/^[A-Za-z0-9_-]+$/.test(trimmed)) return false;
   return /[A-Za-z]/.test(trimmed) && /\d/.test(trimmed);
 }

@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateSubfinderScan = async (
   activeTarget,
@@ -22,7 +23,7 @@ const initiateSubfinderScan = async (
   try {
     const body = { fqdn: domain };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/subfinder/run`,
       {
         method: 'POST',
@@ -58,6 +59,7 @@ const initiateSubfinderScan = async (
     setIsSubfinderScanning(false);
     setMostRecentSubfinderScan(null);
     setMostRecentSubfinderScanStatus(null);
+    return false;
   }
 };
 

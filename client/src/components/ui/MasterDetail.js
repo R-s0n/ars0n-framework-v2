@@ -76,10 +76,13 @@ export default function MasterDetail({
     [flatItems, itemKey]
   );
 
+  // Creating clears the selection, and on a narrow window the form must stay in view.
+  const creatingRef = useRef(false);
   useEffect(() => {
-    if (!selectedKey) {
+    if (!selectedKey && !creatingRef.current) {
       setMobileShowDetail(false);
     }
+    creatingRef.current = false;
   }, [selectedKey]);
 
   const guard = useUnsavedGuard({
@@ -110,10 +113,11 @@ export default function MasterDetail({
   const handleCreate = useCallback(() => {
     if (!listHead?.onCreate) return;
     guard.request(() => {
+      creatingRef.current = Boolean(selectedKey);
       listHead.onCreate();
       setMobileShowDetail(true);
     });
-  }, [guard, listHead]);
+  }, [guard, listHead, selectedKey]);
 
   const handleListKeyDown = useCallback(
     (event) => {

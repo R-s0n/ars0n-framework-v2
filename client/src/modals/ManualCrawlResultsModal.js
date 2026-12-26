@@ -14,6 +14,11 @@ import {
 } from '../components/ui';
 import { formatCount, formatTimestamp } from '../utils/formatters';
 
+function summarizeHosts(hosts) {
+  const more = hosts.length > 4 ? ` and ${formatCount(hosts.length - 4)} more` : '';
+  return `${formatCount(hosts.length)} recorded ${hosts.length === 1 ? 'host' : 'hosts'}: ${hosts.slice(0, 4).join(', ')}${more}`;
+}
+
 function getParameterSignature(capture) {
   const getParamNames = capture.get_params
     ? Object.keys(capture.get_params).sort().join(',')
@@ -793,6 +798,14 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
                 {rulePreview && rulePreview.ok && (
                   <div style={{ fontSize: 'var(--font-size-12)', color: rulePreview.rule.blast === 'wide' ? 'var(--warning-text)' : 'var(--info-text)' }}>
                     {rulePreview.rule.sentence}
+                    {rulePreview.newly_allowed?.length > 0 && (
+                      <div className="mt-1">Adds {summarizeHosts(rulePreview.newly_allowed)}</div>
+                    )}
+                    {rulePreview.newly_denied?.length > 0 && (
+                      <div className="mt-1" style={{ color: 'var(--warning-text)' }}>
+                        Removes {summarizeHosts(rulePreview.newly_denied)}
+                      </div>
+                    )}
                     {rulePreview.warning && <div className="mt-1">{rulePreview.warning}</div>}
                   </div>
                 )}

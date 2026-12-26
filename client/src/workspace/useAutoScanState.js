@@ -188,11 +188,12 @@ export function useAutoScanState({
     };
   }, []);
 
-  const effectiveConfig = session?.config_snapshot || config || DEFAULT_CONFIG;
+  const savedConfig = config || DEFAULT_CONFIG;
   const startedAt = parseTimeMs(session?.started_at);
   const endedAt = parseTimeMs(session?.ended_at);
 
   const liveStep = isLiveStep(serverState.currentStep);
+  const progressConfig = (liveStep && session?.config_snapshot) || savedConfig;
   let status = 'idle';
   if (liveStep) {
     if (serverState.isCancelled || cancellingLocal) {
@@ -214,8 +215,8 @@ export function useAutoScanState({
 
   const subCount = Array.isArray(consolidatedSubdomains) ? consolidatedSubdomains.length : 0;
   const liveServersCount = mostRecentHttpxScan ? getHttpxResultsCount(mostRecentHttpxScan) : 0;
-  const maxSubdomains = Number(effectiveConfig?.maxConsolidatedSubdomains ?? 2500);
-  const maxLiveServers = Number(effectiveConfig?.maxLiveWebServers ?? 500);
+  const maxSubdomains = Number(savedConfig.maxConsolidatedSubdomains ?? 2500);
+  const maxLiveServers = Number(savedConfig.maxLiveWebServers ?? 500);
 
   const overSubLimit = maxSubdomains > 0 && subCount > maxSubdomains;
   const overLiveLimit = maxLiveServers > 0 && liveServersCount > maxLiveServers;
@@ -229,13 +230,13 @@ export function useAutoScanState({
   const progress = useMemo(
     () =>
       computeAutoScanProgress({
-        config: effectiveConfig,
+        config: progressConfig,
         currentStep: serverState.currentStep,
         stepsRun: Array.isArray(session?.steps_run) ? session.steps_run : [],
         stepStatus: stepStatus || {},
         turnedOff,
       }),
-    [effectiveConfig, serverState.currentStep, session?.steps_run, stepStatus, turnedOff]
+    [progressConfig, serverState.currentStep, session?.steps_run, stepStatus, turnedOff]
   );
 
   const start = useCallback(async () => {
@@ -400,7 +401,7 @@ export function useAutoScanState({
       liveServers: { value: liveServersCount, max: maxLiveServers, over: overLiveLimit },
     },
     pausedReason,
-    config: effectiveConfig,
+    config: savedConfig,
     showConfigModal,
     setShowConfigModal,
     handleConfigSaved,

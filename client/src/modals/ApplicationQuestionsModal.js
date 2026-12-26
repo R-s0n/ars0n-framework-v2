@@ -802,6 +802,8 @@ Document whether CSP is present, how strict it is, and any identified bypass pos
   }
 };
 
+const LOAD_ERROR = 'Failed to load answers';
+
 export const ApplicationQuestionsModal = ({ 
   show, 
   handleClose, 
@@ -824,12 +826,6 @@ export const ApplicationQuestionsModal = ({
       fetchAnswers();
     }
   }, [show, activeTarget]);
-
-  useEffect(() => {
-    if (selectedQuestion && answers[selectedQuestion]) {
-      setNewAnswerText('');
-    }
-  }, [selectedQuestion, answers]);
 
   const fetchAnswers = async () => {
     if (!activeTarget) return;
@@ -861,14 +857,14 @@ export const ApplicationQuestionsModal = ({
       setAnswers(answersMap);
     } catch (error) {
       console.error('Error fetching answers:', error);
-      setError('Failed to load answers');
+      setError(LOAD_ERROR);
     } finally {
       setLoading(false);
     }
   };
 
   const handleSaveAnswer = async () => {
-    if (!selectedQuestion || !newAnswerText.trim() || !activeTarget) return;
+    if (!selectedQuestion || !newAnswerText.trim() || !activeTarget) return false;
 
     setSaving(true);
     setError(null);
@@ -902,16 +898,18 @@ export const ApplicationQuestionsModal = ({
       });
 
       setNewAnswerText('');
+      return true;
     } catch (error) {
       console.error('Error saving answer:', error);
       setError('Failed to save answer');
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
   const handleUpdateAnswer = async (answerId) => {
-    if (!editAnswerText.trim()) return;
+    if (!editAnswerText.trim()) return false;
 
     setSaving(true);
     setError(null);
@@ -946,9 +944,11 @@ export const ApplicationQuestionsModal = ({
 
       setEditingAnswerId(null);
       setEditAnswerText('');
+      return true;
     } catch (error) {
       console.error('Error updating answer:', error);
       setError('Failed to update answer');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -1009,6 +1009,27 @@ export const ApplicationQuestionsModal = ({
     setEditAnswerText('');
   };
 
+  const editingAnswer = (answers[selectedQuestion] || []).find((a) => a.id === editingAnswerId);
+  const editDirty = Boolean(editingAnswer) && editAnswerText !== editingAnswer.answer;
+  const newDirty = Boolean(newAnswerText.trim());
+  const blockedReason = editDirty && !editAnswerText.trim() ? 'An answer cannot be empty.' : null;
+
+  const discardDrafts = () => {
+    handleCancelEdit();
+    setNewAnswerText('');
+  };
+
+  const saveDrafts = async () =>
+    (!newDirty || (await handleSaveAnswer())) &&
+    (!editDirty || (await handleUpdateAnswer(editingAnswerId)));
+
+  const openQuestion = (question) => {
+    handleCancelDelete();
+    discardDrafts();
+    setError((prev) => (prev === LOAD_ERROR ? prev : null));
+    setSelectedQuestion(question);
+  };
+
   const getQuestionCategory = (question) => {
     for (const category of QUESTIONS) {
       if (category.questions.includes(question)) {
@@ -1024,7 +1045,7 @@ export const ApplicationQuestionsModal = ({
       const items = category.questions
         .filter((question) => !q || question.toLowerCase().includes(q))
         .map((question) => ({ question, category: category.category }));
-      return { id: String(catIndex), label: category.category, items };
+      return { key: String(catIndex), label: category.category, items };
     }).filter((g) => g.items.length > 0);
   }, [searchTerm]);
 
@@ -1037,16 +1058,24 @@ export const ApplicationQuestionsModal = ({
       bodyFlush
       title="High-level questions"
       lead={activeTarget?.scope_target || 'Document architecture, auth, and data model for threat modeling'}
+      dirty={editDirty || newDirty}
+      onSaveFromGuard={saveDrafts}
+      onDiscardFromGuard={discardDrafts}
+      guardBlockedReason={blockedReason}
     >
       <MasterDetail
         groups={questionGroups}
         itemKey={(item) => item.question}
         selectedKey={selectedQuestion}
-        onSelect={(item) => setSelectedQuestion(item.question)}
-        listHead={{ title: 'Questions by category' }}
+        onSelect={(_, item) => openQuestion(item.question)}
+        dirty={editDirty || newDirty}
+        onSaveBeforeSwitch={saveDrafts}
+        onDiscardBeforeSwitch={discardDrafts}
+        guardBlockedReason={blockedReason}
+        listHead={{ title: 'Questions by category', emptyText: 'No questions match this search.' }}
         filter={{
-          value: searchTerm,
-          onChange: setSearchTerm,
+          query: searchTerm,
+          onQueryChange: setSearchTerm,
           placeholder: 'Search questions...',
         }}
         renderItem={(item) => {

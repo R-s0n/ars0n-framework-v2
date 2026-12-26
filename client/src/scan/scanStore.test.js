@@ -13,7 +13,10 @@ import { ToastProvider, StatusPill, TimeAgo } from '../components/ui';
 import { formatElapsedClock } from '../utils/formatters';
 import monitorSubfinderScanStatus from '../utils/monitorSubfinderScanStatus';
 import monitorNucleiScanStatus from '../utils/monitorNucleiScanStatus';
+import initiateSubfinderScan from '../utils/initiateSubfinderScan';
+import { useScanBridge } from './useScanBridge';
 import { cancelAllScanPolls } from '../utils/scanPolling';
+import { AUTO_SCAN_STEP_LABELS } from '../utils/autoScanConstants';
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -141,6 +144,137 @@ describe('scanSources bridge completeness', () => {
       '/api/scans/katana_url/ku-42/cancel',
       expect.objectContaining({ method: 'POST' })
     );
+  });
+
+  test('a start handler that asks for configuration first does not leave the card on Running', async () => {
+    const store = createScanStore();
+    store.publish('dnsx-company', { toolKey: 'dnsx-company', targetId: 't-1', status: 'not_run' });
+    let actionsRef = null;
+    function Harness() {
+      actionsRef = useScanActions('dnsx-company');
+      return null;
+    }
+    render(
+      <ToastProvider>
+        <ScanStateProvider store={store} targetId="t-1" targetLabel="Example" targetType="Company">
+          <Harness />
+        </ScanStateProvider>
+      </ToastProvider>
+    );
+    let started;
+    await act(async () => {
+      started = await actionsRef.start(async () => false);
+    });
+    expect(started).toEqual({ ok: false, skipped: 'not_started' });
+    expect(store.get('dnsx-company').isBusy).toBe(false);
+  });
+
+  test('Cancel stops a WAF probe over several endpoints by its run id', async () => {
+    const waf = (rows, extra = {}) =>
+      buildScanSources({
+        activeTarget: { id: 't-1', scope_target: 'https://a.example', type: 'URL' },
+        isWAFProbeScanning: true,
+        mostRecentWAFProbeScan: { scan_id: 'old', status: 'success' },
+        wafProbeScans: rows,
+        ...extra,
+      })['waf-probe'];
+    const batch = waf([
+      { scan_id: 'b', status: 'pending', run_id: 'run-7' },
+      { scan_id: 'a', status: 'success', run_id: 'run-7' },
+      { scan_id: 'old', status: 'success', run_id: 'run-6' },
+    ]);
+    expect(CANCEL_ROUTES['waf-probe'](batch)).toEqual({
+      url: '/api/scans/waf_probe_run/run-7/cancel',
+      method: 'POST',
+    });
+
+    // A single probe has no run id and keeps its own route.
+    const single = waf([{ scan_id: 'c', status: 'running', run_id: '' }], {
+      mostRecentWAFProbeScan: { scan_id: 'c', status: 'running' },
+    });
+    expect(CANCEL_ROUTES['waf-probe'](single).url).toBe('/api/scans/waf_probe/c/cancel');
+  });
+
+  test('Cancel without a run id tells the user and sends nothing', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    const store = createScanStore();
+    store.publish('katana-url', { toolKey: 'katana-url', targetId: 't-1', status: 'running', runId: null });
+    let actionsRef = null;
+    function Harness() {
+      actionsRef = useScanActions('katana-url');
+      return null;
+    }
+    render(
+      <ToastProvider>
+        <ScanStateProvider store={store} targetId="t-1" targetLabel="Example" targetType="URL">
+          <Harness />
+        </ScanStateProvider>
+      </ToastProvider>
+    );
+    await act(async () => {
+      await actionsRef.cancel();
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.getByText("Couldn't cancel Katana")).toBeInTheDocument();
+  });
+
+  test('a start the server refuses frees the card at once and does not announce the last run again', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let answer = null;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    const store = createScanStore();
+    const transitions = [];
+    store.onTransition((event) => transitions.push(event.record.runId));
+    const target = { id: 't-1', scope_target: '*.example.com', type: 'Wildcard' };
+    const lastRun = { scan_id: 'old', status: 'error', error: 'boom', created_at: '2026-12-21T10:00:00Z' };
+    let actionsRef = null;
+    let setRow = null;
+    function Harness() {
+      const [isSubfinderScanning, setIsScanning] = React.useState(false);
+      const [row, setMostRecent] = React.useState(lastRun);
+      setRow = setMostRecent;
+      actionsRef = useScanActions('subfinder');
+      actionsRef.handler = () => {
+        // The other helpers raise this flag before the request.
+        setIsScanning(true);
+        return initiateSubfinderScan(target, vi.fn(), setIsScanning, vi.fn(), vi.fn(), vi.fn());
+      };
+      useScanBridge(
+        store,
+        buildScanSources({ activeTarget: target, isSubfinderScanning, mostRecentSubfinderScan: row }),
+        't-1'
+      );
+      return null;
+    }
+    render(
+      <ToastProvider>
+        <ScanStateProvider store={store} targetId="t-1" targetLabel="*.example.com" targetType="Wildcard">
+          <Harness />
+        </ScanStateProvider>
+      </ToastProvider>
+    );
+
+    let pending;
+    await act(async () => {
+      pending = actionsRef.start(actionsRef.handler);
+    });
+    expect(store.get('subfinder')).toMatchObject({ status: 'running', runId: 'old' });
+
+    let started;
+    await act(async () => {
+      answer({ ok: false, status: 400, text: async () => 'refused', json: async () => ({}) });
+      started = await pending;
+    });
+    expect(started).toEqual({ ok: false, skipped: 'not_started' });
+    expect(store.get('subfinder').isBusy).toBe(false);
+    expect(store.get('subfinder').status).toBe('failed');
+    expect(transitions).toEqual([]);
+
+    // A new run is still announced, once.
+    await act(async () => setRow({ scan_id: 'new', status: 'running' }));
+    await act(async () => setRow({ scan_id: 'new', status: 'success' }));
+    await act(async () => setRow({ scan_id: 'new', status: 'success', result: 'a.example.com' }));
+    expect(transitions).toEqual(['new']);
   });
 });
 
@@ -360,5 +494,36 @@ describe('scanStore transitions, coalescing, recent retention, and shared ticker
     });
     await monitorSubfinderScanStatus({ id: 't-1' }, vi.fn(), vi.fn(), setIsSf, vi.fn());
     expect(setIsSf).toHaveBeenCalledWith(true);
+  });
+});
+
+describe('Auto scan queue', () => {
+  test('a tool that Auto scan skips is not queued, and a step without a tool shows its label', () => {
+    const store = createScanStore({ persist: false });
+    const meta = (enabled) => ({ active: true, currentStep: 'consolidate', enabledSteps: new Set(enabled) });
+    store.setAutoScanMeta(meta(['consolidate', 'httpx', 'shuffledns']));
+    expect(store.get('shuffledns').queuedBehind).toBe(AUTO_SCAN_STEP_LABELS.consolidate);
+
+    store.setAutoScanMeta(meta(['consolidate', 'httpx']));
+    expect(store.get('shuffledns').queuedBehind).toBeNull();
+    expect(store.get('shuffledns').isBusy).toBe(false);
+  });
+});
+
+describe('result counts', () => {
+  test('GAU counts hosts, Cloud Enum counts assets and the crawlers what the run found', () => {
+    const line = (host, i) => JSON.stringify({ url: `https://${host}.x.example/${i}` });
+    const row = (result) => [{ scan_id: 's', status: 'success', result, created_at: '2026-12-21T10:00:00Z' }];
+    const sources = buildScanSources({
+      activeTarget: { id: 't-1', scope_target: '*.x.example', type: '' },
+      autoScan: { status: 'idle' },
+      gauScans: row(['a', 'a', 'b'].map(line).join('\n')),
+      cloudEnumScans: row(JSON.stringify([{ platform: 'aws', target: 'x' }])),
+      katanaURLScans: row('Found 700 direct endpoints and 75 adjacent endpoints with parameters'),
+      toolEndpointCounts: { katana: { total: 0, direct: 0, adjacent: 0 } },
+    });
+    expect(sources.gau.resultCount).toBe(2);
+    expect(sources['cloud-enum'].resultCount).toBe(1);
+    expect(sources['katana-url'].resultCount).toBe(775);
   });
 });

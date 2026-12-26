@@ -118,7 +118,7 @@ describe('AppModal, ConfirmModal, InlineConfirm, and Tabs overflow (BUILD-SPEC 3
         pending
         title="Delete 12 network ranges?"
         confirmLabel="Delete 12 ranges"
-        pendingLabel="Deleting 4 of 12\u2026"
+        pendingLabel="Deleting 4 of 12…"
         onConfirm={onConfirm}
         onCancel={onCancel}
       />

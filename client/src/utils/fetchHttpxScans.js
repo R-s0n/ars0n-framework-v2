@@ -1,6 +1,7 @@
+import { targetFetch } from './scanPolling';
 const fetchHttpxScans = async (activeTarget, setHttpxScans, setMostRecentHttpxScan, setMostRecentHttpxScanStatus) => {
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/httpx`
     );
     if (!response.ok) throw new Error('Failed to fetch httpx scans');
@@ -18,7 +19,7 @@ const fetchHttpxScans = async (activeTarget, setHttpxScans, setMostRecentHttpxSc
       return scanDate > new Date(latest.created_at) ? scan : latest;
     }, scans[0]);
 
-    const scanDetailsResponse = await fetch(
+    const scanDetailsResponse = await targetFetch(
       `/api/httpx/${mostRecentScan.scan_id}`
     );
     if (!scanDetailsResponse.ok) throw new Error('Failed to fetch httpx scan details');

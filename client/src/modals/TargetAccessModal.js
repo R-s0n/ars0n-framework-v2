@@ -231,7 +231,7 @@ export default function TargetAccessModal({ show, handleClose, onHide, target, o
         {info && <Callout tone="info" compact>{info}</Callout>}
 
         {loading || !access ? (
-          <LoadingState label="Loading target access\u2026" />
+          <LoadingState label="Loading target access…" />
         ) : (
           <>
             <div className="af-a5-card">
@@ -277,7 +277,7 @@ export default function TargetAccessModal({ show, handleClose, onHide, target, o
                     value={selectedUserId}
                     onChange={(e) => setSelectedUserId(e.target.value)}
                   >
-                    <option value="">Select teammate\u2026</option>
+                    <option value="">Select teammate…</option>
                     {collaborators.map((u) => (
                       <option key={u.id} value={u.id}>
                         {u.display_name ? `${u.display_name} (${u.email})` : u.email}
@@ -305,7 +305,7 @@ export default function TargetAccessModal({ show, handleClose, onHide, target, o
                   tier="primary"
                   size="sm"
                   busy={saving}
-                  busyLabel="Saving\u2026"
+                  busyLabel="Saving…"
                   disabled={!selectedUserId || saving}
                 >
                   Save access
@@ -320,7 +320,7 @@ export default function TargetAccessModal({ show, handleClose, onHide, target, o
               body="They will lose explicit access to this scope target."
               confirmLabel="Remove collaborator"
               pending={saving}
-              pendingLabel="Removing\u2026"
+              pendingLabel="Removing…"
               onCancel={() => {
                 if (saving) return;
                 setPendingRemove(null);

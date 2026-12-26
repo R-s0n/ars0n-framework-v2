@@ -1,3 +1,4 @@
+import { pollTimeout, targetFetch } from './scanPolling';
 import { notifyScanError } from './apiClient';
 export const monitorActiveScan = async (
   scanId,
@@ -8,7 +9,7 @@ export const monitorActiveScan = async (
   activeTarget
 ) => {
   try {
-    const response = await fetch(`/api/arjun/status/${scanId}`);
+    const response = await targetFetch(`/api/arjun/status/${scanId}`);
     if (!response.ok) {
       throw new Error('Failed to fetch Arjun scan status');
     }
@@ -26,7 +27,7 @@ export const monitorActiveScan = async (
     setMostRecentArjunScanStatus(scanStatus.status);
 
     if (scanStatus.status === 'running' || scanStatus.status === 'pending') {
-      setTimeout(
+      pollTimeout(
         () =>
           monitorActiveScan(
             scanId,
@@ -72,7 +73,7 @@ const monitorArjunScanStatus = async (
   }
 
   try {
-    const response = await fetch(`/api/scopetarget/${activeTarget.id}/scans/arjun`);
+    const response = await targetFetch(`/api/scopetarget/${activeTarget.id}/scans/arjun`);
     if (!response.ok) {
       throw new Error('Failed to fetch Arjun scans');
     }
@@ -87,7 +88,7 @@ const monitorArjunScanStatus = async (
 
       if (mostRecentScan.status === 'running' || mostRecentScan.status === 'pending') {
         setIsArjunScanning(true);
-        setTimeout(
+        pollTimeout(
           () =>
             monitorArjunScanStatus(
               activeTarget,
@@ -125,7 +126,7 @@ export const initiateArjunScan = async (
   setIsArjunScanning(true);
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/arjun/run`,
       {
         method: 'POST',
@@ -153,8 +154,10 @@ export const initiateArjunScan = async (
     );
 
   } catch (error) {
+    notifyScanError('Arjun scan', error);
     console.error('[ARJUN] Error initiating Arjun scan:', error);
     setIsArjunScanning(false);
+    return false;
   }
 };
 

@@ -198,7 +198,7 @@ export function ActivityProvider({
       if (!targetId) return;
       const found = (scopeTargets || []).find((t) => String(t.id) === String(targetId));
       if (typeof onSelectTarget === 'function') {
-        onSelectTarget(found || { id: targetId });
+        onSelectTarget(found || { id: targetId }, targetHash);
       }
       if (targetHash && typeof onNavigateHash === 'function') {
         onNavigateHash(targetHash);

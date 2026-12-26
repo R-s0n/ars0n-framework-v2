@@ -688,7 +688,7 @@ export default function RefreshSessionModal({
             noun={{ one: 'token', many: 'tokens' }}
             query={searchQuery}
             onQueryChange={setSearchQuery}
-            placeholder="Filter tokens\u2026"
+            placeholder="Filter tokens…"
             total={tokens.length}
             shown={filteredTokens.length}
             extraActions={
@@ -697,7 +697,7 @@ export default function RefreshSessionModal({
                   tier="primary"
                   size="sm"
                   busy={bulk === 'validate'}
-                  busyLabel="Validating\u2026"
+                  busyLabel="Validating…"
                   disabled={anyBusy || tokens.length === 0}
                   onClick={validateAll}
                 >
@@ -707,7 +707,7 @@ export default function RefreshSessionModal({
                   tier="secondary"
                   size="sm"
                   busy={bulk === 'refresh'}
-                  busyLabel="Refreshing\u2026"
+                  busyLabel="Refreshing…"
                   disabled={anyBusy || tokens.length === 0}
                   onClick={refreshAllExpired}
                 >
@@ -717,7 +717,7 @@ export default function RefreshSessionModal({
                   tier="secondary"
                   size="sm"
                   busy={bulk === 'capture_oauth'}
-                  busyLabel="Capturing\u2026"
+                  busyLabel="Capturing…"
                   disabled={anyBusy}
                   onClick={captureOAuthTokens}
                 >
@@ -738,7 +738,7 @@ export default function RefreshSessionModal({
           </div>
 
           {loading && tokens.length === 0 ? (
-            <LoadingState label="Loading session tokens\u2026" />
+            <LoadingState label="Loading session tokens…" />
           ) : tokens.length === 0 ? (
             <EmptyState
               title="No session tokens yet"
@@ -978,7 +978,7 @@ export default function RefreshSessionModal({
                           </Button>
                         </div>
                         {!evList ? (
-                          <LoadingState label="Loading event history\u2026" />
+                          <LoadingState label="Loading event history…" />
                         ) : (
                           <DataTable
                             columns={eventColumns}

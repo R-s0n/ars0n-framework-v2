@@ -113,7 +113,7 @@ export default function AddScopeTargetModal({
             tier="primary"
             size="lg"
             busy={submitting}
-            busyLabel="Adding\u2026"
+            busyLabel="Adding…"
             disabled={submitting || !String(selections.inputText || '').trim()}
             onClick={handleSubmit}
           >
