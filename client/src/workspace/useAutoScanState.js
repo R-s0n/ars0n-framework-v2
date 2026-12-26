@@ -34,8 +34,13 @@ function parseTimeMs(value) {
   return Number.isNaN(ms) ? null : ms;
 }
 
+function normalizeStep(step) {
+  return String(step || '').trim().toLowerCase();
+}
+
 function isLiveStep(step) {
-  return Boolean(step && step !== AUTO_SCAN_STEPS.IDLE && step !== AUTO_SCAN_STEPS.COMPLETED);
+  const s = normalizeStep(step);
+  return Boolean(s && s !== AUTO_SCAN_STEPS.IDLE && s !== AUTO_SCAN_STEPS.COMPLETED);
 }
 
 /**
@@ -131,7 +136,7 @@ export function useAutoScanState({
         const res = await fetch(`/api/api/auto-scan-state/${encodeURIComponent(targetId)}`);
         if (!res.ok || cancelled) return;
         const data = await res.json();
-        const nextStep = data?.current_step || AUTO_SCAN_STEPS.IDLE;
+        const nextStep = normalizeStep(data?.current_step) || AUTO_SCAN_STEPS.IDLE;
         const nextPaused = Boolean(data?.is_paused);
         const nextCancelled = Boolean(data?.is_cancelled);
 

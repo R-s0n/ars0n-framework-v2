@@ -93,6 +93,12 @@ function InteractiveErrorFinder({ errors = [], initialErrorId = '' }) {
     });
   }, [errors, area, query]);
 
+  useEffect(() => {
+    if (filtered.length > 0 && !filtered.some((e) => e.id === expandedId)) {
+      setExpandedId(filtered[0].id);
+    }
+  }, [filtered, expandedId]);
+
   return (
     <div className="af-docs-errfinder">
       <div className="af-docs-errfield">

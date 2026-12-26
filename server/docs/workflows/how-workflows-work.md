@@ -16,6 +16,8 @@ Bug bounty recon and web testing are not flat lists of independent tools. You ca
 
 ### Parent steps, child steps, and dotted numbering
 
+![Workflows catalog showing Company, Wildcard, and URL workflows alongside custom and upcoming workflows](../images/workflows-tree.png)
+
 - Top-level stages are numbered `1`, `2`, `3`, and so on.
 - Steps that depend directly on a parent stage appear nested underneath it with dotted numbers (`1.1`, `1.2`, `1.1.1`) and tree guide lines in the left rail.
 - Long branches can fold in the left rail so large workflows (such as the 24-step URL workflow) stay easy to scan.
