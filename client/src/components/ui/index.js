@@ -7,6 +7,7 @@ export { default as ToolCard, computeToolTags, buildRequirementDisabledReason, T
 export { default as CardGrid } from './CardGrid';
 export { default as DataTable, standardRowActions } from './DataTable';
 export { default as FilterBar } from './FilterBar';
+export { default as MoreFiltersMenu } from './MoreFiltersMenu';
 export { default as DetailDrawer } from './DetailDrawer';
 export { default as SecretText } from './SecretText';
 export { default as StatusPill } from './StatusPill';
