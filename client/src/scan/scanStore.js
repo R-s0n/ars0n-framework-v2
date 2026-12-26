@@ -87,6 +87,7 @@ export function createScanStore() {
   const overrides = new Map();
   const overrideTimers = new Map();
   const startErrors = new Map();
+  const runMeta = new Map();
   const visible = new Set();
   const emittedTransitions = new Set();
   const listeners = new Set();
@@ -156,6 +157,7 @@ export function createScanStore() {
 
     const canCancel = Boolean(isLive && hasCancelRoute(toolKey));
     const effectivePhase = ov?.phase !== undefined ? ov.phase : base.phase;
+    const meta = base.runId ? runMeta.get(`${toolKey}:${base.runId}`) : null;
 
     return {
       ...base,
@@ -172,6 +174,10 @@ export function createScanStore() {
       isLive,
       isBusy,
       startError,
+      stop: base.stop || meta?.stop || null,
+      startedBy: base.startedBy || meta?.startedBy || null,
+      resultCount: base.resultCount !== null ? base.resultCount : (meta?.resultCount ?? null),
+      resultNoun: base.resultNoun || meta?.resultNoun || null,
       partOfAutoScan,
       queuedBehind,
       canCancel,
@@ -419,6 +425,34 @@ export function createScanStore() {
         return;
       }
       startErrors.set(toolKey, errObj);
+      notify();
+    },
+
+    enrichRunMeta(toolKey, runId, meta) {
+      if (!toolKey || !runId || !meta) return;
+      const key = `${toolKey}:${runId}`;
+      const prev = runMeta.get(key) || {};
+      const merged = { ...prev, ...meta };
+      runMeta.set(key, merged);
+
+      // Update any matching recent Activity entry in place so the drawer shows stop/startedBy immediately
+      let recentChanged = false;
+      recent = recent.map((item) => {
+        if (item.toolKey === toolKey && String(item.runId) === String(runId)) {
+          recentChanged = true;
+          return {
+            ...item,
+            stop: merged.stop || item.stop || null,
+            startedBy: merged.startedBy || item.startedBy || null,
+            resultCount: item.resultCount !== null ? item.resultCount : (merged.resultCount ?? null),
+            resultNoun: item.resultNoun || merged.resultNoun || null,
+          };
+        }
+        return item;
+      });
+      if (recentChanged) {
+        writeRecentStorage(recent);
+      }
       notify();
     },
 
