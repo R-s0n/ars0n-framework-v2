@@ -7237,7 +7237,7 @@ function App() {
   // one action that moves this number.
   const fetchArchiveHostCounts = async (targetId) => {
     const id = targetId || (activeTarget && activeTarget.id);
-    if (!id) {
+    if (!id || (!targetId && activeTarget?.type !== 'URL')) {
       setArchiveHostCounts({ waybackurls: null, gau: null, katana: null, gospider: null });
       return;
     }

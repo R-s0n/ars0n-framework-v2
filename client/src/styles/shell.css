@@ -3553,7 +3553,8 @@ button.af-kpi:focus-visible {
 .af-docs-art {
   flex: 1 1 auto;
   min-width: 0;
-  max-width: 760px;
+  width: 100%;
+  max-width: min(760px, 100%);
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -3562,7 +3563,7 @@ button.af-kpi:focus-visible {
 }
 
 .af-docs-art.is-wide {
-  max-width: 1040px;
+  max-width: min(1040px, 100%);
 }
 
 .af-docs-arthead {
@@ -3702,6 +3703,11 @@ button.af-kpi:focus-visible {
 }
 
 /* Rendered Markdown inside Docs and Help Panel */
+.af-docs-md {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .af-docs-md h2 {
   font-size: var(--font-size-20);
   margin: var(--space-5) 0 var(--space-2);
@@ -3827,6 +3833,8 @@ button.af-kpi:focus-visible {
 }
 
 .af-docs-codebox {
+  min-width: 0;
+  max-width: 100%;
   margin: var(--space-3) 0;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
@@ -4466,6 +4474,7 @@ button.af-kpi:focus-visible {
 @media (max-width: 1279px) {
   .af-docs-article-layout {
     flex-direction: column;
+    align-items: stretch;
   }
 
   .af-docs-toc {

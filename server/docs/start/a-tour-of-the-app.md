@@ -33,12 +33,18 @@ When you are juggling multiple wildcards, child URL targets, background scans, a
 
 ### Main pane and right Help panel
 
+![Ars0n Framework workspace on a Wildcard target showing the parent path, step tree, and tool cards](../images/tour-workspace.png)
+
 - **Step header:** Shows the step title, parent context, and a **Help** / **Hide help** button.
 - **Tool cards:** Each card shows its status, latest run timestamp, result count, a **Configure** button (when options exist), a `?` button that opens that exact tool's doc in the Help panel, **Start** / **Cancel**, and **Results**.
 - **Failed-scan fixes:** Whenever a scan fails, its run strip displays a **How to fix it** button that opens the Help panel straight to **Problems** with the matching fix.
 - **Right Help panel (432 px):** Stays open across steps with **This step**, **Tools**, and **Problems** tabs, following whichever step you select.
 
-### Results windows, Activity, and Notes
+![Right Help panel opened to Problems from a failed scan with a direct Settings link](../images/help-panel.png)
+
+### Docs tab, Results windows, Activity, and Notes
+
+![In-app Docs home page with search, Get started checklist, and section tree](../images/docs-home.png)
 
 - **Results windows:** Filterable, sortable tables with copy, CSV export, and drill-down drawers.
 - **Activity drawer:** Tracks active scans across tools, elapsed times, and one-click cancellation.

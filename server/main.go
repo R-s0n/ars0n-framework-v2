@@ -1704,7 +1704,7 @@ func getAutoScanState(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(w).Encode(map[string]interface{}{
 				"scope_target_id": targetID,
-				"current_step":    "IDLE",
+				"current_step":    "idle",
 				"is_paused":       false,
 				"is_cancelled":    false,
 			})
@@ -1747,7 +1747,7 @@ func getAutoScanState(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				json.NewEncoder(w).Encode(map[string]interface{}{
 					"scope_target_id": targetID,
-					"current_step":    "IDLE",
+					"current_step":    "idle",
 					"is_paused":       false,
 					"is_cancelled":    false,
 				})

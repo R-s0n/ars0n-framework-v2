@@ -26,6 +26,8 @@ Everything stays under your control:
 
 ## How it works in the app
 
+![Ars0n Framework workspace showing the workflow rail, nested parent path, and tool cards](../images/tour-workspace.png)
+
 The workspace is organized around three structured workflows, plus custom workflows you can clone and edit:
 
 1. **Company workflow:** Start from an organization name (such as `Northwind Group`). Discover ASNs, IP ranges, live on-prem web servers, root domains, and cloud assets, then open child Wildcard or URL workflows directly from what you find.

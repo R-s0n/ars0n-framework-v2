@@ -68,8 +68,9 @@ async function fetchStatsForTarget(targetId) {
 
     if (autoRes?.ok) {
       const autoData = await autoRes.json();
-      if (autoData?.current_step && autoData.current_step !== 'idle') {
-        s.autoStatus = autoData.current_step === 'completed'
+      const step = String(autoData?.current_step || '').trim().toLowerCase();
+      if (step && step !== 'idle') {
+        s.autoStatus = step === 'completed'
           ? 'completed'
           : autoData.is_cancelled
             ? 'cancelled'
