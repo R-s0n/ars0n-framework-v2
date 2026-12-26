@@ -1,87 +1,213 @@
-import React from 'react';
-import { Modal, Button } from 'react-bootstrap';
+import React, { useCallback, useEffect, useId, useRef } from 'react';
+import { Modal } from 'react-bootstrap';
+import Button from './Button';
+import useUnsavedGuard from './useUnsavedGuard';
 
+const VALID_SIZES = new Set(['sm', 'md', 'lg', 'xl', 'full']);
+
+function resolveModalSize(size, wide, fullscreen) {
+  if (fullscreen) return 'full';
+  if (wide) return 'xl';
+  if (VALID_SIZES.has(size)) return size;
+  return 'lg';
+}
+
+function resolveModalKind(size) {
+  if (size === 'sm' || size === 'md') return 'dialog';
+  if (size === 'full') return 'workspace';
+  return 'sheet';
+}
+
+/**
+ * Single modal shell for every dialog, sheet, and full workspace (BUILD-SPEC 3.6).
+ * This is the only file in client/src that imports Modal from react-bootstrap.
+ */
 function AppModal({
-  show,
+  show = false,
   onHide,
-  title,
+  size = 'lg',
+  title = null,
+  lead = null,
+  status = null,
+  headerActions = null,
+  tabs = null,
+  tools = null,
+  footerActions = null,
+  footerMeta = null,
+  closeInFooter = false,
+  dirty = false,
+  onSaveFromGuard = null,
+  onDiscardFromGuard = null,
+  guardDescription = "Your changes haven't been saved.",
+  guardBlockedReason = null,
+  bodyFlush = false,
+  initialFocus = 'title',
+  className = '',
+  closeLabel = 'Close',
+  // Back-compat deprecated props mapped cleanly until every modal finishes Phase 4
   subtitle = null,
   badge = null,
-  size = 'lg',
   wide = false,
   fullscreen = false,
-  className = '',
   dialogClassName = '',
   bodyClassName = '',
-  headerActions = null,
   footer = null,
   footerLeft = null,
   footerRight = null,
   showDefaultClose = false,
-  closeLabel = 'Close',
   children,
+  // Strip retired static backdrop / keyboard=false props (3.6.4)
+  backdrop: _ignoredBackdrop,
+  keyboard: _ignoredKeyboard,
   ...rest
 }) {
-  const mergedDialogClass = [wide ? 'modal-90w' : '', dialogClassName]
+  const titleId = useId();
+  const leadId = useId();
+  const titleRef = useRef(null);
+
+  const resolvedSize = resolveModalSize(size, wide, fullscreen);
+  const kind = resolveModalKind(resolvedSize);
+  const resolvedLead = lead ?? subtitle;
+  const resolvedCloseInFooter = Boolean(closeInFooter || showDefaultClose);
+  const resolvedFooterActions = footerActions ?? footerLeft;
+  const resolvedFooterMeta = footerMeta ?? footerRight;
+
+  const titleText = typeof title === 'string' ? title : 'this view';
+  const guard = useUnsavedGuard({
+    dirty: Boolean(dirty),
+    onSave: onSaveFromGuard,
+    onDiscard: onDiscardFromGuard,
+    title: `Save your changes to ${titleText}?`,
+    description: guardDescription,
+    blockedReason: guardBlockedReason,
+  });
+
+  const requestClose = useCallback(() => {
+    if (guard.open) {
+      // Escape while the unsaved guard is open means Keep editing (3.8)
+      guard.cancel();
+      return;
+    }
+    if (dirty) {
+      guard.request(() => onHide?.());
+      return;
+    }
+    onHide?.();
+  }, [guard, dirty, onHide]);
+
+  const applyInitialFocus = useCallback(() => {
+    if (initialFocus && typeof initialFocus === 'object' && initialFocus.current) {
+      initialFocus.current.focus?.();
+      return;
+    }
+    if (initialFocus === 'title' && titleRef.current) {
+      titleRef.current.focus?.();
+    }
+  }, [initialFocus]);
+
+  useEffect(() => {
+    if (!show) return undefined;
+    const raf = requestAnimationFrame(applyInitialFocus);
+    return () => cancelAnimationFrame(raf);
+  }, [show, applyInitialFocus]);
+
+  const hasStandardFooter = Boolean(
+    resolvedFooterActions || resolvedFooterMeta || resolvedCloseInFooter
+  );
+  const showFooter = Boolean(guard.open || footer || hasStandardFooter);
+
+  const mergedDialogClass = [
+    'af-modal',
+    `af-modal-${resolvedSize}`,
+    dialogClassName,
+  ]
     .filter(Boolean)
     .join(' ');
 
-  const hasFooter = Boolean(footer || footerLeft || footerRight || showDefaultClose);
+  const mergedContentClass = [
+    'af-modal-content',
+    `is-${kind}`,
+  ].join(' ');
 
   return (
     <Modal
       data-bs-theme="dark"
-      show={show}
-      onHide={onHide}
-      size={fullscreen ? undefined : size}
-      fullscreen={fullscreen}
+      show={Boolean(show)}
+      onHide={requestClose}
+      onEntered={applyInitialFocus}
+      restoreFocus
+      aria-labelledby={title ? titleId : undefined}
+      aria-describedby={resolvedLead ? leadId : undefined}
       className={className}
-      dialogClassName={mergedDialogClass || undefined}
+      dialogClassName={mergedDialogClass}
+      contentClassName={mergedContentClass}
       {...rest}
     >
-      {title && (
-        <Modal.Header closeButton>
-          <div className="d-flex align-items-center justify-content-between gap-3 w-100 min-w-0">
-            <div className="min-w-0">
-              <Modal.Title>
-                <span>{title}</span>
-                {badge}
-              </Modal.Title>
-              {subtitle && <div className="af-modal-subtitle mt-1">{subtitle}</div>}
+      <div className="af-modal-head">
+        <div className="af-modal-head-copy">
+          {title && (
+            <h2 ref={titleRef} id={titleId} tabIndex={-1} className="af-modal-title">
+              <span>{title}</span>
+              {badge}
+            </h2>
+          )}
+          {resolvedLead && (
+            <div id={leadId} className="af-modal-lead">
+              {resolvedLead}
             </div>
-            {headerActions && (
-              <div className="d-flex align-items-center gap-2 flex-shrink-0">
-                {headerActions}
-              </div>
-            )}
-          </div>
-        </Modal.Header>
-      )}
-      <Modal.Body className={bodyClassName || undefined}>{children}</Modal.Body>
-      {hasFooter && (
-        <Modal.Footer className={footerLeft ? 'justify-content-between' : undefined}>
-          {footer ? (
+          )}
+        </div>
+
+        <div className="af-modal-head-right">
+          {status}
+          {headerActions && <div className="af-modal-head-actions">{headerActions}</div>}
+          <Button
+            tier="ghost"
+            icon="bi-x-lg"
+            className="af-modal-close"
+            aria-label="Close"
+            title="Close"
+            onClick={requestClose}
+          />
+        </div>
+      </div>
+
+      {tabs && <div className="af-modal-tabs">{tabs}</div>}
+      {tools && <div className="af-modal-tools">{tools}</div>}
+
+      <div
+        className={`af-modal-body${bodyFlush ? ' is-flush' : ''}${bodyClassName ? ` ${bodyClassName}` : ''}`}
+      >
+        {children}
+      </div>
+
+      {showFooter && (
+        <div className="af-modal-foot">
+          {guard.open ? (
+            guard.node
+          ) : footer ? (
             footer
           ) : (
             <>
-              <div className="d-flex align-items-center gap-2 flex-wrap">
-                {footerLeft}
-              </div>
-              <div className="d-flex align-items-center gap-2 flex-wrap ms-auto">
-                {footerRight}
-                {showDefaultClose && (
-                  <Button
-                    variant="secondary"
-                    className="af-btn-secondary"
-                    onClick={onHide}
-                  >
+              <div className="af-modal-foot-actions">
+                {resolvedFooterActions}
+                {resolvedCloseInFooter && !resolvedFooterActions && (
+                  <Button tier="secondary" size="lg" onClick={requestClose}>
+                    {closeLabel}
+                  </Button>
+                )}
+                {resolvedCloseInFooter && resolvedFooterActions && (
+                  <Button tier="secondary" size="lg" onClick={requestClose}>
                     {closeLabel}
                   </Button>
                 )}
               </div>
+              {resolvedFooterMeta && (
+                <div className="af-modal-meta">{resolvedFooterMeta}</div>
+              )}
             </>
           )}
-        </Modal.Footer>
+        </div>
       )}
     </Modal>
   );

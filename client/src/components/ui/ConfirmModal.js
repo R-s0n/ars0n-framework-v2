@@ -1,25 +1,31 @@
-import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Modal, Button } from 'react-bootstrap';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import AppModal from './AppModal';
+import Button from './Button';
 
 const ConfirmContext = createContext(null);
 
 let imperativeConfirm = null;
 
+function resolveTone(tone, variant) {
+  if (tone === 'primary' || tone === 'danger') return tone;
+  if (variant && variant !== 'danger') return 'primary';
+  return 'danger';
+}
+
 /**
- * Imperative confirmation bridge returning Promise<boolean>.
- * Uses the mounted dark-theme ConfirmProvider modal in the app, and gracefully falls back
- * when invoked in isolated unit tests without a ConfirmProvider wrapper.
+ * Imperative confirmation bridge returning Promise<boolean> (BUILD-SPEC 3.7.2).
+ * Renders through AppModal size="sm" with [Confirm] [Cancel] order and initial focus on Cancel.
  */
 export function confirmDialog(input) {
   const options =
     typeof input === 'string'
-      ? { message: input }
+      ? { body: input }
       : (input || {});
   if (imperativeConfirm) {
     return imperativeConfirm(options);
   }
   if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
-    return Promise.resolve(window.confirm(options.message || 'Confirm this action?'));
+    return Promise.resolve(window.confirm(options.body || options.message || 'Confirm this action?'));
   }
   return Promise.resolve(false);
 }
@@ -27,7 +33,7 @@ export function confirmDialog(input) {
 export function ConfirmProvider({ children }) {
   const [request, setRequest] = useState(null);
   const resolverRef = useRef(null);
-  const titleId = useId();
+  const cancelBtnRef = useRef(null);
 
   const settle = useCallback((result) => {
     const fn = resolverRef.current;
@@ -37,18 +43,19 @@ export function ConfirmProvider({ children }) {
   }, []);
 
   const ask = useCallback((input) => {
-    const opts = typeof input === 'string' ? { message: input } : (input || {});
+    const opts = typeof input === 'string' ? { body: input } : (input || {});
     return new Promise((resolve) => {
       if (resolverRef.current) {
         resolverRef.current(false);
       }
       resolverRef.current = resolve;
       setRequest({
-        title: opts.title || 'Confirm Action',
-        message: opts.message || 'Are you sure you want to continue?',
+        title: opts.title || 'Confirm this action?',
+        body: opts.body !== undefined ? opts.body : (opts.message || 'Are you sure you want to continue?'),
+        facts: Array.isArray(opts.facts) ? opts.facts : null,
         confirmLabel: opts.confirmLabel || 'Confirm',
         cancelLabel: opts.cancelLabel || 'Cancel',
-        variant: opts.variant || 'danger',
+        tone: resolveTone(opts.tone, opts.variant),
       });
     });
   }, []);
@@ -63,45 +70,52 @@ export function ConfirmProvider({ children }) {
   }, [ask]);
 
   const value = useMemo(() => ({ confirm: ask }), [ask]);
-  const isDestructive = (request?.variant || 'danger') === 'danger';
+  const confirmTier = request?.tone || 'primary';
 
   return (
     <ConfirmContext.Provider value={value}>
       {children}
-      <Modal
-        data-bs-theme="dark"
+      <AppModal
         show={Boolean(request)}
         onHide={() => settle(false)}
+        size="sm"
+        title={request?.title || 'Confirm this action?'}
+        initialFocus={cancelBtnRef}
         centered
-        aria-labelledby={titleId}
+        footerActions={
+          <>
+            <Button
+              tier={confirmTier}
+              size="lg"
+              onClick={() => settle(true)}
+            >
+              {request?.confirmLabel || 'Confirm'}
+            </Button>
+            <Button
+              ref={cancelBtnRef}
+              tier="link"
+              size="lg"
+              onClick={() => settle(false)}
+            >
+              {request?.cancelLabel || 'Cancel'}
+            </Button>
+          </>
+        }
       >
-        <Modal.Header closeButton>
-          <Modal.Title id={titleId} className="fs-5">
-            {request?.title || 'Confirm Action'}
-          </Modal.Title>
-        </Modal.Header>
-        <Modal.Body style={{ whiteSpace: 'pre-line' }}>
-          {request?.message}
-        </Modal.Body>
-        <Modal.Footer>
-          {/* Place initial focus on the safe Cancel action per accessible dialog guidance */}
-          <Button
-            variant="secondary"
-            className="af-btn-secondary"
-            autoFocus
-            onClick={() => settle(false)}
-          >
-            {request?.cancelLabel || 'Cancel'}
-          </Button>
-          <Button
-            variant={request?.variant || 'danger'}
-            className={isDestructive ? 'af-btn-danger-solid' : 'af-btn-primary'}
-            onClick={() => settle(true)}
-          >
-            {request?.confirmLabel || 'Confirm'}
-          </Button>
-        </Modal.Footer>
-      </Modal>
+        <div className="af-confirm-body">
+          {request?.body}
+        </div>
+        {request?.facts && request.facts.length > 0 && (
+          <dl className="af-facts af-confirm-facts">
+            {request.facts.map((fact, idx) => (
+              <React.Fragment key={fact.label || idx}>
+                <dt>{fact.label}</dt>
+                <dd>{fact.value}</dd>
+              </React.Fragment>
+            ))}
+          </dl>
+        )}
+      </AppModal>
     </ConfirmContext.Provider>
   );
 }

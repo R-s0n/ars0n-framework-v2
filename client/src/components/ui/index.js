@@ -2,6 +2,8 @@ export { default as ErrorBoundary } from './ErrorBoundary';
 export { ToastProvider, useToast, showToast, dismissToast } from './ToastProvider';
 export { ConfirmProvider, useConfirm, confirmDialog } from './ConfirmModal';
 export { default as AppModal } from './AppModal';
+export { default as FormField } from './FormField';
+export { default as useUnsavedGuard } from './useUnsavedGuard';
 export { LoadingState, EmptyState, ErrorBanner } from './StateBlocks';
 export { default as ToolCard, computeToolTags, buildRequirementDisabledReason, TurnOffConfirmDialog } from './ToolCard';
 export { default as CardGrid } from './CardGrid';
