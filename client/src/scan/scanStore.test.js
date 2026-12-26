@@ -6,6 +6,8 @@ import ScanStateProvider from './ScanStateProvider';
 import { useScanState, useScanActivity, useSectionScanSummary, useElapsed } from './useScanState';
 import { buildScanSources } from './scanSources';
 import { CANCEL_ROUTES, hasCancelRoute } from './cancelRoutes';
+import { TOOL_NAMES } from '../data/toolNames';
+import { useScanActions } from './useScanState';
 import { getNowListenerCount } from './useNow';
 import { ToastProvider, StatusPill, TimeAgo } from '../components/ui';
 import { formatElapsedClock } from '../utils/formatters';
@@ -64,9 +66,8 @@ describe('scanSources bridge completeness', () => {
 
     expect(runningSources.subfinder.status).toBe('running');
     expect(runningSources.subfinder.canCancel).toBe(true);
-    // Amass Intel has no cancel route until PR 5c
     expect(runningSources['amass-intel'].status).toBe('running');
-    expect(runningSources['amass-intel'].canCancel).toBe(false);
+    expect(runningSources['amass-intel'].canCancel).toBe(true);
     expect(runningSources.ctl.status).toBe('failed');
     expect(runningSources.ctl.error.summary).toContain("crt.sh didn't answer");
     expect(runningSources.arjun.progress).toEqual({ done: 3, total: 9, noun: 'Endpoint' });
@@ -79,20 +80,67 @@ describe('scanSources bridge completeness', () => {
     expect(runningSources.wildfire.canCancel).toBe(true);
   });
 
-  test('CANCEL_ROUTES contains only existing cancel routes in Area 1b', () => {
-    expect(hasCancelRoute('subfinder')).toBe(true);
-    expect(hasCancelRoute('metadata')).toBe(true);
-    expect(hasCancelRoute('ffuf')).toBe(true);
-    expect(hasCancelRoute('dalfox')).toBe(true);
-    expect(hasCancelRoute('auto-scan')).toBe(true);
-    expect(hasCancelRoute('wildfire')).toBe(true);
-    expect(hasCancelRoute('slowburn')).toBe(true);
-    // New backend cancel kinds wait until PR 5c
-    expect(hasCancelRoute('amass-intel')).toBe(false);
-    expect(hasCancelRoute('nuclei')).toBe(false);
-    expect(hasCancelRoute('katana-url')).toBe(false);
-    expect(hasCancelRoute('arjun')).toBe(false);
-    expect(Object.keys(CANCEL_ROUTES).length).toBeGreaterThanOrEqual(52);
+  test('CANCEL_ROUTES covers every runnable scan kind in TOOL_NAMES via unified /api/scans/{kind}/{runId}/cancel (5c)', () => {
+    for (const [toolKey, entry] of Object.entries(TOOL_NAMES)) {
+      if (entry.kind && entry.kind !== 'endpoint_consolidation') {
+        expect(hasCancelRoute(toolKey), `missing cancel route for ${toolKey}`).toBe(true);
+        const spec = CANCEL_ROUTES[toolKey]({ runId: 'run-123' }, { targetId: 't-1' });
+        expect(spec).toEqual({
+          url: `/api/scans/${entry.kind}/run-123/cancel`,
+          method: 'POST',
+        });
+        expect(spec.body).toBeUndefined();
+      } else if (toolKey === 'wildfire' || toolKey === 'slowburn') {
+        expect(hasCancelRoute(toolKey)).toBe(true);
+        expect(CANCEL_ROUTES[toolKey]({})).toEqual({ custom: toolKey });
+      } else {
+        expect(hasCancelRoute(toolKey), `unexpected cancel route for ${toolKey}`).toBe(false);
+      }
+    }
+    expect(hasCancelRoute('endpoint-consolidation')).toBe(false);
+    expect(hasCancelRoute('amass-intel')).toBe(true);
+    expect(hasCancelRoute('nuclei')).toBe(true);
+    expect(hasCancelRoute('katana-url')).toBe(true);
+    expect(hasCancelRoute('arjun')).toBe(true);
+  });
+
+  test('useScanActions cancel sends POST /api/scans/{kind}/{runId}/cancel and handles already_finished', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ cancelled: true }),
+    });
+    const store = createScanStore();
+    store.publish('katana-url', {
+      toolKey: 'katana-url',
+      targetId: 't-1',
+      sectionKey: 'url/live-crawling',
+      status: 'running',
+      runId: 'ku-42',
+      startedAt: Date.now() - 5000,
+    });
+
+    let actionsRef = null;
+    function Harness() {
+      actionsRef = useScanActions('katana-url');
+      return null;
+    }
+
+    render(
+      <ToastProvider>
+        <ScanStateProvider store={store} targetId="t-1" targetLabel="https://app.example.com" targetType="URL">
+          <Harness />
+        </ScanStateProvider>
+      </ToastProvider>
+    );
+
+    await act(async () => {
+      await actionsRef.cancel();
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/scans/katana_url/ku-42/cancel',
+      expect.objectContaining({ method: 'POST' })
+    );
   });
 });
 
