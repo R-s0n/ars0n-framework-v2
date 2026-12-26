@@ -1667,10 +1667,20 @@ func executeFlowDetectionRun(ctx context.Context, runID, scopeTargetID, sessionI
 			"target is blocking automated traffic: %d of %d requests were challenged or refused "+
 				"(403/401/429/503 or a bot-management interstitial), so the run stopped rather than "+
 				"record block pages as tested endpoints", blocked, sent)
+		RecordScanStop(context.Background(), "flow_detection", runID, &StopCause{
+			By:     "limit",
+			Reason: "safety_limit",
+			Detail: "target_blocking",
+		})
 	}
 	if reason := budget.Aborted(); reason != "" {
 		status = flowRunAborted
 		abortReason = reason
+		RecordScanStop(context.Background(), "flow_detection", runID, &StopCause{
+			By:     "limit",
+			Reason: "safety_limit",
+			Detail: reason,
+		})
 	}
 	finishFlowDetectionRun(runID, sessionID, status, abortReason, lastError, sent, errors, redirects)
 	log.Printf("[FLOW-DETECT] Run %s %s: %d requests sent, %d errors, %d redirect hops",
@@ -2072,16 +2082,21 @@ func CancelFlowDetection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The DB flag goes first. If this process dies between the two, the runner's poll still sees the
-	// cancel; doing it the other way round would leave a stopped run marked running forever.
-	if _, err := dbPool.Exec(context.Background(),
-		`UPDATE flow_detection_runs SET status = 'cancelling', updated_at = NOW() WHERE id = $1`,
-		runID); err != nil {
-		log.Printf("[FLOW-DETECT] Failed to flag run %s as cancelling: %v", runID, err)
+	res, statusCode, err := CancelScan(
+		r.Context(),
+		AuthUserFromContext(r.Context()),
+		"flow_detection",
+		runID,
+		ClientIPFromRequest(r),
+		CancelOptions{},
+	)
+	if err != nil {
+		code, msg := cancelErrInfo(err)
+		writeJSONError(w, statusCode, code, msg)
+		return
 	}
-	inMemory := cancelFlowRunInMemory(runID)
 
-	log.Printf("[FLOW-DETECT] Cancel requested for run %s (in-memory latch found: %v)", runID, inMemory)
+	log.Printf("[FLOW-DETECT] Cancel requested for run %s (status=%s)", runID, res.Status)
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"run_id": runID,
 		"status": "cancelling",

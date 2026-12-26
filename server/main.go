@@ -207,9 +207,11 @@ func main() {
 func buildRouter() *mux.Router {
 	r := mux.NewRouter()
 
-	// Apply strict CORS first (handles OPTIONS preflight), then fail-closed Auth & RBAC on every route.
+	// Apply strict CORS first (handles OPTIONS preflight), then fail-closed Auth & RBAC on every route,
+	// then ScanStartMiddleware to record who started each scan and its placement.
 	r.Use(corsMiddleware)
 	r.Use(authAndRBACMiddleware)
+	r.Use(utils.ScanStartMiddleware)
 
 	// --- Authentication, Passkeys, MFA, Invites, Scoped Tokens, Admin & Collaboration RBAC ---
 	r.HandleFunc("/auth/status", utils.HandleAuthStatus).Methods("GET", "OPTIONS")
@@ -308,13 +310,18 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/scopetarget/{id}/scans/subfinder", utils.GetSubfinderScansForScopeTarget).Methods("GET", "OPTIONS")
 	r.HandleFunc("/consolidate-subdomains/{id}", utils.HandleConsolidateSubdomains).Methods("POST", "GET", "OPTIONS")
 	r.HandleFunc("/consolidated-subdomains/{id}", utils.GetConsolidatedSubdomains).Methods("GET", "OPTIONS")
-	// Stop a running Wildcard discovery scan (amass, the passive scrapers, httpx, the brute forcers,
-	// the JS link tools), or remove a finished one so the next subdomain merge cannot pick it up.
-	// See discoveryScanControl.go.
-	r.HandleFunc("/scans/{tool}/{scan_id}/cancel", utils.CancelDiscoveryScan).Methods("POST", "OPTIONS")
+	// Stop any registered scan kind (POST /scans/{tool}/{scan_id}/cancel), read one run's Activity
+	// state (GET /scans/{tool}/{scan_id}/state), or delete a finished discovery scan row.
+	r.HandleFunc("/scans/{tool}/{scan_id}/cancel", utils.CancelScanHandler).Methods("POST", "OPTIONS")
+	r.HandleFunc("/scans/{tool}/{scan_id}/state", utils.GetScanRunState).Methods("GET", "OPTIONS")
 	r.HandleFunc("/scans/{tool}/{scan_id}", utils.DeleteDiscoveryScan).Methods("DELETE", "OPTIONS")
+	// Cross-target running and recently finished jobs for the Activity drawer and toolbar count.
+	r.HandleFunc("/activity", utils.GetActivity).Methods("GET", "OPTIONS")
 	// Every target's metrics in one response, with the per-type column definitions alongside them.
 	r.HandleFunc("/scope-target-metrics", utils.GetScopeTargetMetrics).Methods("GET", "OPTIONS")
+	// Per-target and global Turn off tool preferences (2.12).
+	r.HandleFunc("/tool-preferences/{scope_target_id}", utils.GetToolPreferences).Methods("GET", "OPTIONS")
+	r.HandleFunc("/tool-preferences/{scope_target_id}", utils.SetToolPreference).Methods("POST", "OPTIONS")
 
 	// Attack vectors: one request carrying user-controlled input the application processes.
 	r.HandleFunc("/attack-vectors/{scope_target_id}/consolidate", utils.ConsolidateAttackVectors).Methods("POST", "OPTIONS")
@@ -418,6 +425,7 @@ func buildRouter() *mux.Router {
 		r.HandleFunc(prefix+"/{scope_target_id}/{tool}/scan", utils.RunVectorScan).Methods("POST", "OPTIONS")
 		r.HandleFunc(prefix+"/{scope_target_id}/{tool}/cancel", utils.CancelVectorScan).Methods("POST", "OPTIONS")
 		r.HandleFunc(prefix+"/{scope_target_id}/{tool}/status", utils.GetVectorScanStatus).Methods("GET", "OPTIONS")
+		r.HandleFunc(prefix+"/{scope_target_id}/{tool}/runs", utils.GetVectorScanRuns(category)).Methods("GET", "OPTIONS")
 		r.HandleFunc(prefix+"/{scope_target_id}/{tool}/results", utils.GetVectorResults(category)).Methods("GET", "OPTIONS")
 		// Full stdout for ONE exec, fetched on demand. The results payload carries only trace summaries
 		// because a single sqlmap run can print megabytes, and pulling all of them on every poll of the
@@ -2046,7 +2054,7 @@ func getAutoScanSession(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	sessionID := vars["id"]
 	row := dbPool.QueryRow(context.Background(), `
-		SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, error_message, final_consolidated_subdomains, final_live_web_servers
+		SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, COALESCE(skipped_steps, '[]'::jsonb), error_message, final_consolidated_subdomains, final_live_web_servers
 		FROM auto_scan_sessions WHERE id = $1
 	`, sessionID)
 	var session struct {
@@ -2057,11 +2065,12 @@ func getAutoScanSession(w http.ResponseWriter, r *http.Request) {
 		StartedAt                   time.Time   `json:"started_at"`
 		EndedAt                     *time.Time  `json:"ended_at"`
 		StepsRun                    interface{} `json:"steps_run"`
+		SkippedSteps                interface{} `json:"skipped_steps"`
 		ErrorMessage                *string     `json:"error_message"`
 		FinalConsolidatedSubdomains *int        `json:"final_consolidated_subdomains"`
 		FinalLiveWebServers         *int        `json:"final_live_web_servers"`
 	}
-	err := row.Scan(&session.ID, &session.ScopeTargetID, &session.ConfigSnapshot, &session.Status, &session.StartedAt, &session.EndedAt, &session.StepsRun, &session.ErrorMessage, &session.FinalConsolidatedSubdomains, &session.FinalLiveWebServers)
+	err := row.Scan(&session.ID, &session.ScopeTargetID, &session.ConfigSnapshot, &session.Status, &session.StartedAt, &session.EndedAt, &session.StepsRun, &session.SkippedSteps, &session.ErrorMessage, &session.FinalConsolidatedSubdomains, &session.FinalLiveWebServers)
 	if err != nil {
 		http.Error(w, "Session not found", http.StatusNotFound)
 		return
@@ -2088,12 +2097,12 @@ func listAutoScanSessions(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		rows, err = dbPool.Query(ctx, `
-			SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, error_message, final_consolidated_subdomains, final_live_web_servers
+			SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, COALESCE(skipped_steps, '[]'::jsonb), error_message, final_consolidated_subdomains, final_live_web_servers
 			FROM auto_scan_sessions WHERE scope_target_id = $1 ORDER BY started_at DESC
 		`, targetID)
 	} else if u != nil && !u.IsAdmin() {
 		rows, err = dbPool.Query(ctx, `
-			SELECT a.id, a.scope_target_id, a.config_snapshot, a.status, a.started_at, a.ended_at, a.steps_run, a.error_message, a.final_consolidated_subdomains, a.final_live_web_servers
+			SELECT a.id, a.scope_target_id, a.config_snapshot, a.status, a.started_at, a.ended_at, a.steps_run, COALESCE(a.skipped_steps, '[]'::jsonb), a.error_message, a.final_consolidated_subdomains, a.final_live_web_servers
 			FROM auto_scan_sessions a
 			JOIN scope_targets st ON st.id = a.scope_target_id
 			WHERE COALESCE(st.visibility, 'workspace') = 'workspace'
@@ -2104,7 +2113,7 @@ func listAutoScanSessions(w http.ResponseWriter, r *http.Request) {
 		`, u.ID)
 	} else {
 		rows, err = dbPool.Query(ctx, `
-			SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, error_message, final_consolidated_subdomains, final_live_web_servers
+			SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, COALESCE(skipped_steps, '[]'::jsonb), error_message, final_consolidated_subdomains, final_live_web_servers
 			FROM auto_scan_sessions ORDER BY started_at DESC LIMIT 100
 		`)
 	}
@@ -2123,11 +2132,12 @@ func listAutoScanSessions(w http.ResponseWriter, r *http.Request) {
 			StartedAt                   time.Time   `json:"started_at"`
 			EndedAt                     *time.Time  `json:"ended_at"`
 			StepsRun                    interface{} `json:"steps_run"`
+			SkippedSteps                interface{} `json:"skipped_steps"`
 			ErrorMessage                *string     `json:"error_message"`
 			FinalConsolidatedSubdomains *int        `json:"final_consolidated_subdomains"`
 			FinalLiveWebServers         *int        `json:"final_live_web_servers"`
 		}
-		err := rows.Scan(&session.ID, &session.ScopeTargetID, &session.ConfigSnapshot, &session.Status, &session.StartedAt, &session.EndedAt, &session.StepsRun, &session.ErrorMessage, &session.FinalConsolidatedSubdomains, &session.FinalLiveWebServers)
+		err := rows.Scan(&session.ID, &session.ScopeTargetID, &session.ConfigSnapshot, &session.Status, &session.StartedAt, &session.EndedAt, &session.StepsRun, &session.SkippedSteps, &session.ErrorMessage, &session.FinalConsolidatedSubdomains, &session.FinalLiveWebServers)
 		if err == nil {
 			sessions = append(sessions, session)
 		}
@@ -2141,61 +2151,44 @@ func cancelAutoScanSession(w http.ResponseWriter, r *http.Request) {
 	sessionID := vars["id"]
 	log.Printf("Cancelling session %s", sessionID)
 
-	// First, get the current status to see if it's already completed or cancelled
-	var currentStatus string
-	err := dbPool.QueryRow(context.Background(),
-		`SELECT status FROM auto_scan_sessions WHERE id = $1`, sessionID).Scan(&currentStatus)
-
-	if err == nil {
-		log.Printf("Current status for session %s: %s", sessionID, currentStatus)
-
-		// Don't overwrite completed status with cancelled
-		if currentStatus == "completed" {
-			log.Printf("Session %s is already completed, not updating to cancelled", sessionID)
-			w.WriteHeader(http.StatusOK)
-			w.Write([]byte(`{"success": true, "status": "completed", "message": "Session already completed"}`))
+	// Honour ?completed=true exactly as before for the completed code path.
+	if r.URL.Query().Get("completed") == "true" {
+		if utils.CancelAutoScanOrchestrator(sessionID) {
+			log.Printf("Signalled the running orchestrator for session %s", sessionID)
+		}
+		_, err := dbPool.Exec(context.Background(), `
+			UPDATE auto_scan_sessions SET status = 'completed', ended_at = NOW() WHERE id = $1
+		`, sessionID)
+		if err != nil {
+			log.Printf("Error completing session: %v", err)
+			http.Error(w, "Failed to cancel session", http.StatusInternalServerError)
 			return
 		}
-	}
-
-	// Mark as cancelled or completed based on request type
-	// If this is coming from the completed code path, mark as completed
-	status := "cancelled"
-	if r.URL.Query().Get("completed") == "true" {
-		status = "completed"
-	}
-
-	// Stop the goroutine as well as recording the status. Without this the sequencer would carry on
-	// to the next step: the browser's cancel worked only because cancelling also killed the loop.
-	// The tool already running is deliberately left to finish and store its results, which is what
-	// cancel has always meant here.
-	if utils.CancelAutoScanOrchestrator(sessionID) {
-		log.Printf("Signalled the running orchestrator for session %s", sessionID)
-	}
-
-	log.Printf("Setting session %s status to %s", sessionID, status)
-	_, err = dbPool.Exec(context.Background(), `
-		UPDATE auto_scan_sessions SET status = $1, ended_at = NOW() WHERE id = $2
-	`, status, sessionID)
-
-	if err != nil {
-		log.Printf("Error cancelling session: %v", err)
-		http.Error(w, "Failed to cancel session", http.StatusInternalServerError)
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"success": true, "status": "completed"}`))
 		return
 	}
 
-	// Verify the update was successful
-	var newStatus string
-	err = dbPool.QueryRow(context.Background(), `SELECT status FROM auto_scan_sessions WHERE id = $1`,
-		sessionID).Scan(&newStatus)
+	res, statusCode, err := utils.CancelScan(
+		r.Context(),
+		utils.AuthUserFromContext(r.Context()),
+		"auto_scan",
+		sessionID,
+		utils.ClientIPFromRequest(r),
+		utils.CancelOptions{},
+	)
 	if err != nil {
-		log.Printf("Error verifying session update: %v", err)
-	} else {
-		log.Printf("Session %s status after update: %s", sessionID, newStatus)
+		log.Printf("Error cancelling session %s: %v", sessionID, err)
+		http.Error(w, err.Error(), statusCode)
+		return
 	}
-
+	if res.AlreadyFinished && res.Status == "completed" {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"success": true, "status": "completed", "message": "Session already completed"}`))
+		return
+	}
 	w.WriteHeader(http.StatusOK)
-	w.Write([]byte(fmt.Sprintf(`{"success": true, "status": "%s"}`, status)))
+	w.Write([]byte(fmt.Sprintf(`{"success": true, "status": "%s"}`, res.Status)))
 }
 
 func updateAutoScanSessionFinalStats(w http.ResponseWriter, r *http.Request) {
@@ -4305,6 +4298,32 @@ func saveKatanaCompanyConfig(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"status": "success"})
 }
 
+// visibleTargetSQL limits scope_targets st to those the caller may open. $2 is configReader(r).
+const visibleTargetSQL = `($2::uuid IS NULL
+						OR COALESCE(st.visibility, 'workspace') = 'workspace'
+						OR st.created_by = $2::uuid
+						OR EXISTS (SELECT 1 FROM scope_target_members m WHERE m.scope_target_id = st.id AND m.user_id = $2::uuid))`
+
+// configReader returns the user id visibleTargetSQL filters by, or nil for an admin, who sees all.
+// A request without a user gets an id nobody has, so it sees shared targets only.
+func configReader(r *http.Request) interface{} {
+	u := utils.AuthUserFromContext(r.Context())
+	if u == nil {
+		return uuid.Nil.String()
+	}
+	if u.IsAdmin() {
+		return nil
+	}
+	return u.ID
+}
+
+// canWriteConfig reports whether the caller may write a config to targetID.
+func canWriteConfig(r *http.Request, targetID string) bool {
+	u := utils.AuthUserFromContext(r.Context())
+	allowed, _, _, err := utils.CanAccessScopeTarget(r.Context(), u, targetID, true)
+	return err == nil && allowed
+}
+
 func getHttpxConfig(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	vars := mux.Vars(r)
@@ -4330,10 +4349,16 @@ func getHttpxConfig(w http.ResponseWriter, r *http.Request) {
 					`SELECT hc.config FROM httpx_configs hc
 					JOIN scope_targets st ON hc.scope_target_id = st.id
 					WHERE st.type = 'Wildcard' AND hc.scope_target_id != $1::uuid
-					ORDER BY hc.created_at DESC LIMIT 1`, scopeTargetID).Scan(&configJSON)
+						AND `+visibleTargetSQL+`
+					ORDER BY hc.created_at DESC LIMIT 1`, scopeTargetID, configReader(r)).Scan(&configJSON)
 
-				if fallbackErr == nil {
-					w.Write(configJSON)
+				var config map[string]interface{}
+				if fallbackErr == nil && json.Unmarshal(configJSON, &config) == nil {
+					// These can carry the other target's session, or belong to its hosts and DNS only.
+					for _, k := range []string{"customHeaders", "httpProxy", "proxy", "body", "requestMethods", "path", "resolvers"} {
+						delete(config, k)
+					}
+					json.NewEncoder(w).Encode(config)
 					return
 				}
 			}
@@ -4398,7 +4423,7 @@ func saveHttpxConfig(w http.ResponseWriter, r *http.Request) {
 				defer rows.Close()
 				for rows.Next() {
 					var otherID string
-					if rows.Scan(&otherID) == nil {
+					if rows.Scan(&otherID) == nil && canWriteConfig(r, otherID) {
 						_, _ = dbPool.Exec(r.Context(), `
 							INSERT INTO httpx_configs (scope_target_id, config, created_at)
 							VALUES ($1::uuid, $2, NOW())
@@ -4458,25 +4483,27 @@ func getNucleiConfig(w http.ResponseWriter, r *http.Request) {
 					FROM nuclei_configs nc
 					JOIN scope_targets st ON nc.scope_target_id = st.id
 					WHERE st.type = 'Wildcard' AND nc.scope_target_id != $1::uuid
-					ORDER BY nc.created_at DESC LIMIT 1`, scopeTargetID).Scan(
+						AND `+visibleTargetSQL+`
+					ORDER BY nc.created_at DESC LIMIT 1`, scopeTargetID, configReader(r)).Scan(
 					&targets, &templates, &severities, &uploadedTemplates, &createdAt,
 					&targetMode, &templateIDs, &excludeIDs, &excludeTags, &advancedConfigJSON)
 
 				if fallbackErr == nil {
 					log.Printf("[INFO] Found fallback Nuclei config from another wildcard target")
-					var uploadedTemplatesData []interface{}
-					if len(uploadedTemplates) > 0 {
-						json.Unmarshal(uploadedTemplates, &uploadedTemplatesData)
-					}
 					var advConfig map[string]interface{}
 					if len(advancedConfigJSON) > 0 {
 						json.Unmarshal(advancedConfigJSON, &advConfig)
+					}
+					// These can carry the other target's session or send this target's traffic elsewhere.
+					// The uploaded templates stay behind too: they often hold a session or that target's URLs.
+					for _, k := range []string{"custom_headers", "proxy", "interactsh_server", "interactsh_token"} {
+						delete(advConfig, k)
 					}
 					json.NewEncoder(w).Encode(map[string]interface{}{
 						"targets":            []string{},
 						"templates":          templates,
 						"severities":         severities,
-						"uploaded_templates": uploadedTemplatesData,
+						"uploaded_templates": []interface{}{},
 						"created_at":         nil,
 						"target_mode":        targetMode.String,
 						"template_ids":       templateIDs,
@@ -4621,7 +4648,7 @@ func saveNucleiConfig(w http.ResponseWriter, r *http.Request) {
 				defer rows.Close()
 				for rows.Next() {
 					var otherID string
-					if rows.Scan(&otherID) == nil {
+					if rows.Scan(&otherID) == nil && canWriteConfig(r, otherID) {
 						_, _ = dbPool.Exec(r.Context(), `
 							INSERT INTO nuclei_configs (scope_target_id, targets, templates, severities, uploaded_templates,
 								target_mode, template_ids, exclude_ids, exclude_tags, advanced_config, created_at)
@@ -4775,9 +4802,14 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 
 	go func() {
 		log.Printf("[INFO] Starting background Nuclei scan %s (target_mode: %s)", scanID, mode)
+		ctx, finishRun := utils.BeginScanRun("nuclei", scanID)
+		defer finishRun()
+		if utils.ScanStopped(ctx, "nuclei", scanID) {
+			return
+		}
 
 		_, err := dbPool.Exec(context.Background(), `
-			UPDATE nuclei_scans SET status = 'running', updated_at = NOW() WHERE scan_id = $1
+			UPDATE nuclei_scans SET status = 'running', updated_at = NOW() WHERE scan_id = $1 AND status IS DISTINCT FROM 'cancelled'
 		`, scanID)
 
 		if err != nil {
@@ -4793,15 +4825,38 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 
 		if mode == "httpx" {
 			outputFile, findings, scanErr = utils.ExecuteNucleiScanDirect(
-				targets, templates, severities, templateIDs, excludeIDs, excludeTags,
-				uploadedTemplates, advancedConfig)
+				ctx, scanID, targets, templates, severities, templateIDs, excludeIDs, excludeTags,
+				uploadedTemplates, advancedConfig, scopeTargetID)
 		} else {
 			outputFile, findings, scanErr = utils.ExecuteNucleiScanForScopeTarget(
-				scopeTargetID, targets, templates, severities, templateIDs, excludeIDs, excludeTags,
+				ctx, scanID, scopeTargetID, targets, templates, severities, templateIDs, excludeIDs, excludeTags,
 				uploadedTemplates, advancedConfig, dbPool)
 		}
 
 		executionTime := time.Since(startTime)
+
+		if scanErr != nil && (errors.Is(scanErr, utils.ErrCancelledByOperator) || utils.ScanStopped(ctx, "nuclei", scanID)) {
+			if findings == nil {
+				findings = []utils.NucleiFinding{}
+			}
+			findingsJSON, err := json.Marshal(findings)
+			if err != nil {
+				findingsJSON = []byte("[]")
+			}
+			_, _ = dbPool.Exec(context.Background(), `
+				UPDATE nuclei_scans SET
+					status = 'cancelled',
+					result = $1,
+					execution_time = $2,
+					updated_at = NOW()
+				WHERE scan_id = $3
+			`, string(findingsJSON), executionTime.String(), scanID)
+			log.Printf("[INFO] Nuclei scan %s cancelled with %d salvaged findings", scanID, len(findings))
+			if outputFile != "" {
+				os.Remove(outputFile)
+			}
+			return
+		}
 
 		if scanErr != nil {
 			log.Printf("[ERROR] Nuclei scan failed: %v", scanErr)
@@ -4811,7 +4866,7 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 					error = $1, 
 					execution_time = $2,
 					updated_at = NOW() 
-				WHERE scan_id = $3
+				WHERE scan_id = $3 AND status IS DISTINCT FROM 'cancelled'
 			`, scanErr.Error(), executionTime.String(), scanID)
 			if updateErr != nil {
 				log.Printf("[ERROR] Failed to update scan with error: %v", updateErr)
@@ -4819,6 +4874,9 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		if findings == nil {
+			findings = []utils.NucleiFinding{}
+		}
 		findingsJSON, err := json.Marshal(findings)
 		if err != nil {
 			log.Printf("[ERROR] Failed to marshal findings: %v", err)
@@ -4831,7 +4889,7 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 				result = $1, 
 				execution_time = $2,
 				updated_at = NOW() 
-			WHERE scan_id = $3
+			WHERE scan_id = $3 AND status IS DISTINCT FROM 'cancelled'
 		`, string(findingsJSON), executionTime.String(), scanID)
 
 		if err != nil {

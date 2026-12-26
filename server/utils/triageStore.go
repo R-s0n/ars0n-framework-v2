@@ -264,8 +264,8 @@ func RecordTriageRunNotStarted(ctx context.Context, scopeTargetID, reason string
 	markerRunID := "notstarted-" + id
 	var out string
 	err := dbPool.QueryRow(ctx, `
-		INSERT INTO triage_runs (id, scope_target_id, run_id, status, phase, error, completed_at)
-		SELECT $1, $2, $3, $4, $5, $6, NOW()
+		INSERT INTO triage_runs (id, scope_target_id, run_id, status, phase, error, completed_at, finished_at)
+		SELECT $1, $2, $3, $4, $5, $6, NOW(), NOW()
 		WHERE NOT EXISTS (
 			SELECT 1 FROM triage_runs WHERE scope_target_id = $2 AND status = $7)
 		RETURNING id::text`,

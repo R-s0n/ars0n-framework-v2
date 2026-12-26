@@ -158,7 +158,8 @@ function computeKbSha256(relFiles) {
   for (const rel of relFiles) {
     h.update(rel);
     h.update('\0');
-    h.update(fs.readFileSync(path.join(KB_DIR, rel)));
+    // Line endings differ between Windows and Linux checkouts of the same commit.
+    h.update(fs.readFileSync(path.join(KB_DIR, rel), 'utf8').replace(/\r\n/g, '\n'));
     h.update('\0');
   }
   return h.digest('hex').slice(0, 24);

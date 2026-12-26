@@ -112,6 +112,11 @@ func RunSecurityTrailsCompanyScan(w http.ResponseWriter, r *http.Request) {
 func ExecuteSecurityTrailsCompanyScan(scanID, companyName string) {
 	log.Printf("[SECURITYTRAILS-COMPANY] [INFO] Starting SecurityTrails Company scan execution for company %s (scan ID: %s)", companyName, scanID)
 	startTime := time.Now()
+	ctx, finishRun := BeginScanRun("securitytrails_company", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "securitytrails_company", scanID) {
+		return
+	}
 
 	// Get SecurityTrails API key from database
 	var keyRowID, rawKeyValue string
@@ -190,6 +195,9 @@ func ExecuteSecurityTrailsCompanyScan(scanID, companyName string) {
 
 	pageLimit := securityTrailsPageLimit(plan)
 	for page := 1; page <= pageLimit; page++ {
+		if ScanStopped(ctx, "securitytrails_company", scanID) {
+			return
+		}
 		requestURL := securityTrailsRequestURL(plan, page)
 		// Rebuilt per attempt inside securityTrailsNewRequest, because a body reader cannot be read twice
 		// and a retry that sent an empty body would look like a filterless query.
@@ -201,7 +209,10 @@ func ExecuteSecurityTrailsCompanyScan(scanID, companyName string) {
 		// tiers and one 429 currently destroys the whole scan.
 		var resp *http.Response
 		for attempt := 0; ; attempt++ {
-			req, reqErr := securityTrailsNewRequest(plan, requestURL, requestBody, apiKey)
+			if ScanStopped(ctx, "securitytrails_company", scanID) {
+				return
+			}
+			req, reqErr := securityTrailsNewRequest(ctx, plan, requestURL, requestBody, apiKey)
 			if reqErr != nil {
 				log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] Failed to create HTTP request: %v", reqErr)
 				UpdateSecurityTrailsCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Failed to create HTTP request: %v", reqErr), securityTrailsCommand(tool, plan, scopeTargetID, settings, notes), time.Since(startTime).String())
@@ -210,6 +221,12 @@ func ExecuteSecurityTrailsCompanyScan(scanID, companyName string) {
 			log.Printf("[SECURITYTRAILS-COMPANY] [INFO] Making %s request to SecurityTrails API: %s",
 				plan.Method, requestURL)
 			resp, err = client.Do(req)
+			if ScanStopped(ctx, "securitytrails_company", scanID) {
+				if resp != nil {
+					resp.Body.Close()
+				}
+				return
+			}
 			retryable := err != nil || (resp != nil && (resp.StatusCode == 429 || resp.StatusCode >= 500))
 			if !retryable || attempt >= plan.Retries {
 				break
@@ -220,8 +237,16 @@ func ExecuteSecurityTrailsCompanyScan(scanID, companyName string) {
 			notes = append(notes, fmt.Sprintf("SecurityTrails page %d attempt %d of %d failed and was retried.",
 				page, attempt+1, plan.Retries+1))
 			if plan.RetryBackoff > 0 {
-				time.Sleep(plan.RetryBackoff)
+				if sleepCtx(ctx, plan.RetryBackoff) != nil {
+					return
+				}
 			}
+		}
+		if ScanStopped(ctx, "securitytrails_company", scanID) {
+			if resp != nil {
+				resp.Body.Close()
+			}
+			return
 		}
 		if err != nil {
 			log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] Failed to make request to SecurityTrails API: %v", err)
@@ -361,6 +386,10 @@ func ExecuteSecurityTrailsCompanyScan(scanID, companyName string) {
 		return
 	}
 
+	if ScanStopped(ctx, "securitytrails_company", scanID) {
+		return
+	}
+
 	// Update scan status with success
 	UpdateSecurityTrailsCompanyScanStatus(scanID, "success", string(resultJSON), "", securityTrailsCommand(tool, plan, scopeTargetID, settings, notes), time.Since(startTime).String())
 	log.Printf("[SECURITYTRAILS-COMPANY] [INFO] Successfully completed SecurityTrails Company scan for company %s (scan ID: %s)", companyName, scanID)
@@ -429,13 +458,16 @@ func (r securityTrailsResponse) records() []securityTrailsRecord {
 
 // securityTrailsNewRequest builds one request. GET keeps the query-string form the runner has always
 // used; POST sends the documented JSON body.
-func securityTrailsNewRequest(plan securityTrailsCompanyPlan, requestURL, body, apiKey string) (*http.Request, error) {
+func securityTrailsNewRequest(ctx context.Context, plan securityTrailsCompanyPlan, requestURL, body, apiKey string) (*http.Request, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var req *http.Request
 	var err error
 	if body == "" {
-		req, err = http.NewRequest("GET", requestURL, nil)
+		req, err = http.NewRequestWithContext(ctx, "GET", requestURL, nil)
 	} else {
-		req, err = http.NewRequest("POST", requestURL, strings.NewReader(body))
+		req, err = http.NewRequestWithContext(ctx, "POST", requestURL, strings.NewReader(body))
 		if err == nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -467,7 +499,7 @@ func securityTrailsCommand(tool CompanyTool, plan securityTrailsCompanyPlan, sco
 
 func UpdateSecurityTrailsCompanyScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[SECURITYTRAILS-COMPANY] [INFO] Updating SecurityTrails Company scan status for scan ID %s to %s", scanID, status)
-	query := `UPDATE securitytrails_company_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
+	query := `UPDATE securitytrails_company_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
 	if err != nil {

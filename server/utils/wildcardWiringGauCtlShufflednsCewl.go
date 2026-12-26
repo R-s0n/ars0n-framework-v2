@@ -499,17 +499,29 @@ func ctlCrtShQuery(domain string, cfg ctlRunConfig) string {
 // the cost of not retrying is the certspotter fallback: measured at 17 issuances and 9 unique names
 // for hackerone.com where crt.sh returns hundreds.
 func ctlFetchWithRetries(cfg ctlRunConfig, fetch func() ([]string, error)) ([]string, error) {
+	return ctlFetchWithRetriesCtx(context.Background(), cfg, fetch)
+}
+
+func ctlFetchWithRetriesCtx(ctx context.Context, cfg ctlRunConfig, fetch func() ([]string, error)) ([]string, error) {
 	attempts := cfg.retries + 1
 	var lastErr error
 	for attempt := 0; attempt < attempts; attempt++ {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if attempt > 0 && cfg.retryBackoff > 0 {
 			// Backoff is not optional politeness. crt.sh is chronically overloaded, and retrying a 502
 			// with no gap is adding to the outage that caused it.
-			time.Sleep(cfg.retryBackoff)
+			if err := sleepCtx(ctx, cfg.retryBackoff); err != nil {
+				return nil, err
+			}
 		}
 		subs, err := fetch()
 		if err == nil {
 			return subs, nil
+		}
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
 		lastErr = err
 	}

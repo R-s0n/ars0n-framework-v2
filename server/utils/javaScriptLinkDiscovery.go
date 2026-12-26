@@ -278,9 +278,14 @@ func wildcardSettingIsSet(settings map[string]any, key string) bool {
 }
 
 func executeAndParseGoSpiderScan(scanID, domain string) {
-	defer trackDiscoveryRunner(scanID)()
+	ctx, end := BeginScanRun("gospider", scanID)
+	defer end()
 	log.Printf("[INFO] Starting GoSpider scan for domain %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
+
+	if ScanStopped(ctx, "gospider", scanID) {
+		return
+	}
 
 	// Get custom HTTP settings
 	customUserAgent, customHeader := GetCustomHTTPSettings()
@@ -331,8 +336,7 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 		if urlLine == "" {
 			continue
 		}
-		// One run per live host: a cancel must stop the loop, not only the run in flight.
-		if discoveryScanCancelled("gospider", scanID) {
+		if ScanStopped(ctx, "gospider", scanID) {
 			return
 		}
 
@@ -361,8 +365,7 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 			}
 			settingsRecorded = true
 		}
-		argv = tagDiscoveryDockerArgs(argv, scanID)
-		urlCtx, urlCancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		urlCtx, urlCancel := context.WithTimeout(ctx, 10*time.Minute)
 		cmd, stopWatch := NewTaggedDockerCommand(urlCtx, scanID, argv)
 
 		commands = append(commands, cmd.String())
@@ -379,6 +382,9 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 		log.Printf("[DEBUG] GoSpider scan for %s completed in %s", httpxResult.URL, scanDuration)
 
 		if err != nil {
+			if ScanRunCancelled(ctx) {
+				return
+			}
 			log.Printf("[WARN] GoSpider scan failed for %s: %v", httpxResult.URL, err)
 			log.Printf("[WARN] stderr output: %s", stderr.String())
 			continue
@@ -482,6 +488,10 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 		allStderr.Write(stderr.Bytes())
 	}
 
+	if ScanStopped(ctx, "gospider", scanID) {
+		return
+	}
+
 	sort.Strings(allSubdomains)
 	result := strings.Join(allSubdomains, "\n")
 
@@ -511,7 +521,7 @@ func min(a, b int) int {
 
 func updateGoSpiderScanStatus(scanID, status, result, stderr, command, execTime, stdout string) {
 	log.Printf("[INFO] Updating GoSpider scan status for %s to %s", scanID, status)
-	query := `UPDATE gospider_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5, stdout = $6 WHERE scan_id = $7 AND status IS DISTINCT FROM 'cancelled'`
+	query := `UPDATE gospider_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5, stdout = $6 WHERE scan_id = $7` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, stdout, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update GoSpider scan status for %s: %v", scanID, err)
@@ -525,7 +535,7 @@ func GetGoSpiderScanStatus(w http.ResponseWriter, r *http.Request) {
 	scanID := vars["scan_id"]
 
 	var scan GoSpiderScanStatus
-	query := `SELECT * FROM gospider_scans WHERE scan_id = $1`
+	query := `SELECT id, scan_id, domain, status, result, error, stdout, stderr, command, execution_time, created_at, scope_target_id, auto_scan_session_id FROM gospider_scans WHERE scan_id = $1`
 	err := dbPool.QueryRow(context.Background(), query, scanID).Scan(
 		&scan.ID,
 		&scan.ScanID,
@@ -582,7 +592,7 @@ func GetGoSpiderScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `SELECT * FROM gospider_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
+	query := `SELECT id, scan_id, domain, status, result, error, stdout, stderr, command, execution_time, created_at, scope_target_id, auto_scan_session_id FROM gospider_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
 	rows, err := dbPool.Query(context.Background(), query, scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get scans: %v", err)
@@ -857,12 +867,17 @@ func subdomainizerWildcardCollectedFiles(settings map[string]any) []struct{ labe
 }
 
 func executeAndParseSubdomainizerScan(scanID, domain string) {
-	defer trackDiscoveryRunner(scanID)()
+	ctx, end := BeginScanRun("subdomainizer", scanID)
+	defer end()
 	log.Printf("[INFO] Starting Subdomainizer scan for domain %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
 
+	if ScanStopped(ctx, "subdomainizer", scanID) {
+		return
+	}
+
 	var httpxResults string
-	err := dbPool.QueryRow(context.Background(), `
+	err := dbPool.QueryRow(ctx, `
 		SELECT result FROM httpx_scans 
 		WHERE scope_target_id = (
 			SELECT scope_target_id FROM subdomainizer_scans WHERE scan_id = $1
@@ -878,7 +893,7 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 	}
 
 	var subdomainizerScopeTargetID string
-	if err := dbPool.QueryRow(context.Background(),
+	if err := dbPool.QueryRow(ctx,
 		`SELECT scope_target_id FROM subdomainizer_scans WHERE scan_id = $1`, scanID).Scan(&subdomainizerScopeTargetID); err != nil {
 		log.Printf("[WARN] Could not resolve scope target for Subdomainizer scan %s, running on tool defaults: %v", scanID, err)
 	}
@@ -888,21 +903,23 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 			len(subdomainizerSettings), subdomainizerScopeTargetID)
 	}
 
-	mkdirCmd := exec.Command(
+	mkCtx, mkCancel := scanHousekeepingCtx(ctx)
+	mkdirCmd := exec.CommandContext(mkCtx,
 		"docker", "exec",
 		"ars0n-framework-v2-subdomainizer-1",
 		"mkdir", "-p", subdomainizerWildcardMount,
 	)
-	if err := mkdirCmd.Run(); err != nil {
-		log.Printf("[ERROR] Failed to create mount directory in container: %v", err)
-		updateSubdomainizerScanStatus(scanID, "error", "", fmt.Sprintf("Failed to create mount directory: %v", err), "", time.Since(startTime).String(), "")
+	mkErr := mkdirCmd.Run()
+	mkCancel()
+	if mkErr != nil {
+		log.Printf("[ERROR] Failed to create mount directory in container: %v", mkErr)
+		updateSubdomainizerScanStatus(scanID, "error", "", fmt.Sprintf("Failed to create mount directory: %v", mkErr), "", time.Since(startTime).String(), "")
 		return
 	}
-	// Deferred from the moment the directory exists, so EVERY exit cleans it up, including a cancel
-	// mid-loop. subdomainizerWildcardMount is one fixed path shared by every run, so a skipped
-	// cleanup leaves this run's output.txt for the next run to read as its own.
 	defer func() {
-		cleanupCmd := exec.Command(
+		rmCtx, rmCancel := scanHousekeepingCtx(ctx)
+		defer rmCancel()
+		cleanupCmd := exec.CommandContext(rmCtx,
 			"docker", "exec",
 			"ars0n-framework-v2-subdomainizer-1",
 			"rm", "-rf", subdomainizerWildcardMount,
@@ -912,14 +929,17 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 		}
 	}()
 
-	chmodCmd := exec.Command(
+	chCtx, chCancel := scanHousekeepingCtx(ctx)
+	chmodCmd := exec.CommandContext(chCtx,
 		"docker", "exec",
 		"ars0n-framework-v2-subdomainizer-1",
 		"chmod", "777", subdomainizerWildcardMount,
 	)
-	if err := chmodCmd.Run(); err != nil {
-		log.Printf("[ERROR] Failed to set permissions on mount directory: %v", err)
-		updateSubdomainizerScanStatus(scanID, "error", "", fmt.Sprintf("Failed to set permissions: %v", err), "", time.Since(startTime).String(), "")
+	chErr := chmodCmd.Run()
+	chCancel()
+	if chErr != nil {
+		log.Printf("[ERROR] Failed to set permissions on mount directory: %v", chErr)
+		updateSubdomainizerScanStatus(scanID, "error", "", fmt.Sprintf("Failed to set permissions: %v", chErr), "", time.Since(startTime).String(), "")
 		return
 	}
 
@@ -936,8 +956,7 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 		if urlLine == "" {
 			continue
 		}
-		// One run per live host: a cancel must stop the loop, not only the run in flight.
-		if discoveryScanCancelled("subdomainizer", scanID) {
+		if ScanStopped(ctx, "subdomainizer", scanID) {
 			return
 		}
 
@@ -964,8 +983,7 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 			}
 			settingsRecorded = true
 		}
-		argv = tagDiscoveryDockerArgs(argv, scanID)
-		subCtx, subCancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		subCtx, subCancel := context.WithTimeout(ctx, 10*time.Minute)
 		cmd, stopWatch := NewTaggedDockerCommand(subCtx, scanID, argv)
 
 		commands = append(commands, cmd.String())
@@ -979,12 +997,16 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 		stopWatch()
 		subCancel()
 		if err != nil {
+			if ScanRunCancelled(ctx) {
+				return
+			}
 			log.Printf("[WARN] Subdomainizer scan failed for %s: %v", httpxResult.URL, err)
 			log.Printf("[WARN] stderr output: %s", stderr.String())
 			continue
 		}
 
-		catCmd := exec.Command(
+		catCtx, catCancel := scanHousekeepingCtx(ctx)
+		catCmd := exec.CommandContext(catCtx,
 			"docker", "exec",
 			"ars0n-framework-v2-subdomainizer-1",
 			"cat", subdomainizerWildcardOutputPath,
@@ -992,8 +1014,10 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 
 		var outputContent bytes.Buffer
 		catCmd.Stdout = &outputContent
-		if err := catCmd.Run(); err != nil {
-			log.Printf("[WARN] Failed to read output file for %s: %v", httpxResult.URL, err)
+		catErr := catCmd.Run()
+		catCancel()
+		if catErr != nil {
+			log.Printf("[WARN] Failed to read output file for %s: %v", httpxResult.URL, catErr)
 			continue
 		}
 
@@ -1006,8 +1030,6 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 			}
 		}
 
-		// The SAN phase never writes to the -o file, so without this the switch is a control that
-		// provably changes nothing. Only runs when the operator asked for it.
 		if wildcardSettingIsSet(subdomainizerSettings, "sanMode") {
 			sanFound := 0
 			for _, host := range subdomainizerSANHostnames(stdout.String(), domain) {
@@ -1022,14 +1044,14 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 
 		allStdout.WriteString(fmt.Sprintf("\n=== Results for %s ===\n", httpxResult.URL))
 		allStdout.Write(stdout.Bytes())
-		// The collect switches are only meaningful if what they collect is read back before the mount
-		// directory is deleted. A MISSING file is normal, not an error: SubDomainizer writes nothing at
-		// all when a result set is empty, so a failed cat here is treated as "nothing found".
 		for _, extra := range subdomainizerWildcardCollectedFiles(subdomainizerSettings) {
-			readCmd := exec.Command("docker", "exec", "ars0n-framework-v2-subdomainizer-1", "cat", extra.path)
+			extraCtx, extraCancel := scanHousekeepingCtx(ctx)
+			readCmd := exec.CommandContext(extraCtx, "docker", "exec", "ars0n-framework-v2-subdomainizer-1", "cat", extra.path)
 			var content bytes.Buffer
 			readCmd.Stdout = &content
-			if err := readCmd.Run(); err != nil || strings.TrimSpace(content.String()) == "" {
+			rErr := readCmd.Run()
+			extraCancel()
+			if rErr != nil || strings.TrimSpace(content.String()) == "" {
 				continue
 			}
 			allStdout.WriteString(fmt.Sprintf("\n=== %s for %s (%s) ===\n", extra.label, httpxResult.URL, extra.path))
@@ -1037,6 +1059,10 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 		}
 		allStderr.WriteString(fmt.Sprintf("\n=== Errors for %s ===\n", httpxResult.URL))
 		allStderr.Write(stderr.Bytes())
+	}
+
+	if ScanStopped(ctx, "subdomainizer", scanID) {
+		return
 	}
 
 	sort.Strings(allSubdomains)
@@ -1058,7 +1084,7 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 
 func updateSubdomainizerScanStatus(scanID, status, result, stderr, command, execTime, stdout string) {
 	log.Printf("[INFO] Updating Subdomainizer scan status for %s to %s", scanID, status)
-	query := `UPDATE subdomainizer_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5, stdout = $6 WHERE scan_id = $7 AND status IS DISTINCT FROM 'cancelled'`
+	query := `UPDATE subdomainizer_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5, stdout = $6 WHERE scan_id = $7` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, stdout, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Subdomainizer scan status for %s: %v", scanID, err)
@@ -1072,7 +1098,7 @@ func GetSubdomainizerScanStatus(w http.ResponseWriter, r *http.Request) {
 	scanID := vars["scan_id"]
 
 	var scan SubdomainizerScanStatus
-	query := `SELECT * FROM subdomainizer_scans WHERE scan_id = $1`
+	query := `SELECT id, scan_id, domain, status, result, error, stdout, stderr, command, execution_time, created_at, scope_target_id, auto_scan_session_id FROM subdomainizer_scans WHERE scan_id = $1`
 	err := dbPool.QueryRow(context.Background(), query, scanID).Scan(
 		&scan.ID,
 		&scan.ScanID,
@@ -1129,7 +1155,7 @@ func GetSubdomainizerScansForScopeTarget(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	query := `SELECT * FROM subdomainizer_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
+	query := `SELECT id, scan_id, domain, status, result, error, stdout, stderr, command, execution_time, created_at, scope_target_id, auto_scan_session_id FROM subdomainizer_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
 	rows, err := dbPool.Query(context.Background(), query, scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get scans: %v", err)

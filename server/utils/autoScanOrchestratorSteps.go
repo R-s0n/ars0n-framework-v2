@@ -56,6 +56,40 @@ func scanIDFrom(body []byte) string {
 	return ""
 }
 
+// isAutoScanStepFinished reports whether a scan row status means the step has reached a terminal
+// state so Auto scan can advance to the next step. Unknown/interim statuses (such as 'pending',
+// 'running', 'processing') stay non-terminal.
+func isAutoScanStepFinished(status string) bool {
+	switch status {
+	case "success", "completed", "failed", "error", "cancelled", "partial", "aborted", "timeout":
+		return true
+	}
+	return false
+}
+
+func (r *autoScanRun) starterUserID() string {
+	if dbPool == nil || r.sessionID == "" {
+		return ""
+	}
+	var uid string
+	_ = dbPool.QueryRow(context.Background(),
+		`SELECT COALESCE(started_by_user_id::text, '') FROM scan_run_meta WHERE kind = 'auto_scan' AND run_id = $1`,
+		r.sessionID).Scan(&uid)
+	return uid
+}
+
+func (r *autoScanRun) recordStepStart(kind, step, scanID string) {
+	if scanID == "" {
+		return
+	}
+	RecordScanStart(context.Background(), kind, scanID, StartInfo{
+		Via:           "auto_scan",
+		UserID:        r.starterUserID(),
+		ScopeTargetID: r.targetID,
+		Placement:     placementForAutoScanStep(step),
+	})
+}
+
 // waitForScanRow blocks until a scan row reaches a terminal status.
 //
 // Keyed on scan_id, unlike the browser, which took the NEWEST row of that type by created_at
@@ -109,8 +143,7 @@ func (r *autoScanRun) waitForScanRow(table, scanID string) error {
 			continue
 		}
 		seen = true
-		switch status {
-		case "success", "completed", "failed", "error", "cancelled":
+		if isAutoScanStepFinished(status) {
 			return nil
 		}
 	}
@@ -126,7 +159,9 @@ func (r *autoScanRun) runTool(tool, table string) error {
 	if code < 200 || code > 299 {
 		return fmt.Errorf("%s refused to start (%d): %s", tool, code, autoScanTruncate(string(resp)))
 	}
-	return r.waitForScanRow(table, scanIDFrom(resp))
+	scanID := scanIDFrom(resp)
+	r.recordStepStart(tool, tool, scanID)
+	return r.waitForScanRow(table, scanID)
 }
 
 // autoScanToolRequest maps a step to the handler and body the browser sent it.
@@ -215,7 +250,9 @@ func (r *autoScanRun) httpx(stepName string) error {
 	if code < 200 || code > 299 {
 		return fmt.Errorf("httpx refused to start (%d): %s", code, autoScanTruncate(string(resp)))
 	}
-	if err := r.waitForScanRow("httpx_scans", scanIDFrom(resp)); err != nil {
+	httpxScanID := scanIDFrom(resp)
+	r.recordStepStart("httpx", stepName, httpxScanID)
+	if err := r.waitForScanRow("httpx_scans", httpxScanID); err != nil {
 		return err
 	}
 
@@ -258,6 +295,7 @@ func (r *autoScanRun) cewl() error {
 		return fmt.Errorf("cewl refused to start (%d): %s", code, autoScanTruncate(string(resp)))
 	}
 	cewlScanID := scanIDFrom(resp)
+	r.recordStepStart("cewl", "shuffledns_cewl", cewlScanID)
 	if err := r.waitForScanRow("cewl_scans", cewlScanID); err != nil {
 		return err
 	}
@@ -297,8 +335,7 @@ func (r *autoScanRun) cewl() error {
 			continue
 		}
 		seenNew = true
-		switch status {
-		case "success", "completed", "failed", "error", "cancelled":
+		if isAutoScanStepFinished(status) {
 			// 5s trailing buffer, autoScanSteps.js:828.
 			if !r.sleep(5 * time.Second) {
 				return errAutoScanStopped
@@ -317,7 +354,9 @@ func (r *autoScanRun) nucleiScreenshot() error {
 	if code < 200 || code > 299 {
 		return fmt.Errorf("nuclei-screenshot refused to start (%d): %s", code, autoScanTruncate(string(resp)))
 	}
-	return r.waitForScanRow("nuclei_screenshots", scanIDFrom(resp))
+	screenshotScanID := scanIDFrom(resp)
+	r.recordStepStart("nuclei_screenshot", "nuclei-screenshot", screenshotScanID)
+	return r.waitForScanRow("nuclei_screenshots", screenshotScanID)
 }
 
 // AutoScanNucleiStep is set by package main at startup. It prepares the nuclei config exactly as
@@ -350,6 +389,7 @@ func (r *autoScanRun) nuclei() error {
 	if err != nil {
 		return err
 	}
+	r.recordStepStart("nuclei", "nuclei", scanID)
 	return r.waitForScanRow("nuclei_scans", scanID)
 }
 

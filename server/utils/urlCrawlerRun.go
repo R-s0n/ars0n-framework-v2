@@ -110,7 +110,8 @@ func crawlSeedURL(t ScanHostTarget, baseURL string) string {
 // discovered URL's domain against it, so passing the host being crawled would mark every adjacent
 // host's findings as direct.
 func executeCrawlerScan(
-	tool, table, scanID, targetURL, scopeTargetID string,
+	ctx context.Context,
+	kindKey, tool, table, scanID, targetURL, scopeTargetID string,
 	targets []ScanHostTarget,
 	perHostTimeout time.Duration,
 	useSavedSession bool,
@@ -118,6 +119,9 @@ func executeCrawlerScan(
 	build func(seedURL string, t ScanHostTarget, auth crawlAuth) []string,
 	update func(scanID, status, result, errorMsg, command, execTime string),
 ) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	startTime := time.Now()
 
 	targetDomain := extractDomain(targetURL)
@@ -134,9 +138,18 @@ func executeCrawlerScan(
 		allStdout   strings.Builder
 		allStderr   strings.Builder
 		allCommands []string
+		cancelled   bool
 	)
 
+	hostIdx := 0
 	for _, target := range targets {
+		i := hostIdx
+		hostIdx++
+		if ScanStopped(ctx, kindKey, scanID) {
+			cancelled = true
+			break
+		}
+		ReportScanProgress(ctx, kindKey, scanID, i, len(targets), fmt.Sprintf("Host %d of %d", i+1, len(targets)), target.Host)
 		res := HostRunResult{Host: target.Host, IsDirect: target.IsDirect}
 
 		// Admission first, and separately from credentials. "In scope" and "may receive the session"
@@ -146,6 +159,7 @@ func executeCrawlerScan(
 			res.Error = "out of scope for this target, so no request was sent"
 			results = append(results, res)
 			log.Printf("[INFO] %s skipped out-of-scope host %s", tool, target.Host)
+			ReportScanProgress(ctx, kindKey, scanID, i+1, len(targets), fmt.Sprintf("Host %d of %d", i+1, len(targets)), target.Host)
 			continue
 		}
 
@@ -160,14 +174,14 @@ func executeCrawlerScan(
 		res.AuthNote = auth.Withheld
 
 		start := time.Now()
-		ctx, cancel := context.WithTimeout(context.Background(), perHostTimeout)
-		cmd, stopWatch := NewTaggedDockerCommand(ctx, scanID, cmdArgs)
+		hostCtx, cancel := context.WithTimeout(ctx, perHostTimeout)
+		cmd, stopWatch := NewTaggedDockerCommand(hostCtx, scanID, cmdArgs)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
 		log.Printf("[INFO] %s crawling %s: %s", tool, target.Host, res.Command)
 		err := cmd.Run()
-		timedOut := ctx.Err() == context.DeadlineExceeded
+		timedOut := hostCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil
 		stopWatch()
 		cancel()
 
@@ -183,6 +197,18 @@ func executeCrawlerScan(
 		}
 		if run.Stderr != "" {
 			fmt.Fprintf(&allStderr, "# %s\n%s\n", target.Host, run.Stderr)
+		}
+
+		if ScanStopped(ctx, kindKey, scanID) {
+			salvaged := crawlerURLsFromOutput(tool, run.Stdout)
+			if len(salvaged) > 0 {
+				res.URLs = len(salvaged)
+				allURLs = append(allURLs, salvaged...)
+			}
+			res.Status = "cancelled"
+			results = append(results, res)
+			cancelled = true
+			break
 		}
 
 		if run.Err != nil {
@@ -207,6 +233,7 @@ func executeCrawlerScan(
 				}
 			}
 			results = append(results, res)
+			ReportScanProgress(ctx, kindKey, scanID, i+1, len(targets), fmt.Sprintf("Host %d of %d", i+1, len(targets)), target.Host)
 			continue
 		}
 
@@ -225,6 +252,7 @@ func executeCrawlerScan(
 			res.Status = "error"
 			res.Error = reason
 			results = append(results, res)
+			ReportScanProgress(ctx, kindKey, scanID, i+1, len(targets), fmt.Sprintf("Host %d of %d", i+1, len(targets)), target.Host)
 			continue
 		}
 
@@ -232,7 +260,10 @@ func executeCrawlerScan(
 		res.URLs = len(urls)
 		allURLs = append(allURLs, urls...)
 		results = append(results, res)
+		ReportScanProgress(ctx, kindKey, scanID, i+1, len(targets), fmt.Sprintf("Host %d of %d", i+1, len(targets)), target.Host)
 	}
+
+	cancelled = cancelled || ScanStopped(ctx, kindKey, scanID)
 
 	storeDiscoveryScanOutput(table, scanID, allStdout.String(), allStderr.String())
 	storeHostRunResults(table, scanID, results)
@@ -246,19 +277,31 @@ func executeCrawlerScan(
 			succeeded++
 		}
 	}
-	if succeeded == 0 {
+	if !cancelled && succeeded == 0 {
 		update(scanID, "error", "", firstHostError(results), command, execTime)
 		return
 	}
 
-	endpoints, err := processURLsWithParameters(allURLs, targetDomain, scanID, tool, scopeTargetID)
-	if err != nil {
-		update(scanID, "error", "", fmt.Sprintf("Failed to process URLs: %v", err), command, execTime)
-		return
-	}
-	if err := storeDiscoveredEndpoints(endpoints); err != nil {
-		update(scanID, "error", "", fmt.Sprintf("Failed to store endpoints: %v", err), command, execTime)
-		return
+	var endpoints []DiscoveredEndpoint
+	if len(allURLs) > 0 || !cancelled {
+		var err error
+		endpoints, err = processURLsWithParameters(allURLs, targetDomain, scanID, tool, scopeTargetID)
+		if err != nil {
+			if cancelled {
+				update(scanID, "cancelled", summariseHostRun(results, 0, 0), "", command, execTime)
+				return
+			}
+			update(scanID, "error", "", fmt.Sprintf("Failed to process URLs: %v", err), command, execTime)
+			return
+		}
+		if err := storeDiscoveredEndpoints(endpoints); err != nil {
+			if cancelled {
+				update(scanID, "cancelled", summariseHostRun(results, 0, 0), "", command, execTime)
+				return
+			}
+			update(scanID, "error", "", fmt.Sprintf("Failed to store endpoints: %v", err), command, execTime)
+			return
+		}
 	}
 
 	direct, adjacent := 0, 0
@@ -268,6 +311,12 @@ func executeCrawlerScan(
 		} else {
 			adjacent++
 		}
+	}
+
+	if cancelled {
+		log.Printf("[INFO] %s cancelled in %s across %d hosts for %s (%d direct, %d adjacent salvaged)", tool, execTime, len(results), targetURL, direct, adjacent)
+		update(scanID, "cancelled", summariseHostRun(results, direct, adjacent), "", command, execTime)
+		return
 	}
 
 	log.Printf("[INFO] %s completed in %s across %d hosts for %s", tool, execTime, len(results), targetURL)
