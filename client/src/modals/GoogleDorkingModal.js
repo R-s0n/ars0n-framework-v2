@@ -460,7 +460,7 @@ export default function GoogleDorkingModal({
                     minHeight: '20rem',
                     border: '1px solid var(--border-hairline)',
                     borderRadius: 'var(--radius-md)',
-                    backgroundColor: '#ffffff',
+                    backgroundColor: 'var(--af-light-paper)',
                   }}
                   title="Google search results"
                   onError={() => setIframeError(true)}

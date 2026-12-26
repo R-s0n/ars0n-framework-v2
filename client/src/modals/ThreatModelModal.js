@@ -66,11 +66,11 @@ const threatNameOf = (mechanism, targetObject) =>
   `${mechanism || ''}${targetObject ? ` on ${targetObject}` : ''}`;
 
 const MODAL_SEVERITY_COLORS = {
-  critical:      { bg: '#7f1d1d', fg: '#fecaca' },
-  high:          { bg: '#9a3412', fg: '#fed7aa' },
-  moderate:      { bg: '#854d0e', fg: '#fde68a' },
-  low:           { bg: '#1e3a5f', fg: '#bfdbfe' },
-  informational: { bg: '#334155', fg: '#cbd5e1' }
+  critical:      { bg: 'var(--sev-critical-bg)', fg: 'var(--sev-critical-fg)' },
+  high:          { bg: 'var(--sev-high-bg)', fg: 'var(--sev-high-fg)' },
+  moderate:      { bg: 'var(--sev-medium-bg)', fg: 'var(--sev-medium-fg)' },
+  low:           { bg: 'var(--sev-low-bg)', fg: 'var(--sev-low-fg)' },
+  informational: { bg: 'var(--sev-info-bg)', fg: 'var(--sev-info-fg)' }
 };
 
 const SEVERITY_OPTIONS = [

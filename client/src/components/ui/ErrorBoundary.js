@@ -1,5 +1,6 @@
 import React from 'react';
-import { Container, Card, Button, Alert } from 'react-bootstrap';
+import Button from './Button';
+import Callout from './Callout';
 
 class ErrorBoundary extends React.Component {
   constructor(props) {
@@ -27,30 +28,27 @@ class ErrorBoundary extends React.Component {
     }
     const message = this.state.error?.message || 'An unexpected interface error occurred.';
     return (
-      <Container className="py-5" style={{ maxWidth: '640px' }}>
-        <Card className="bg-dark text-white border-danger shadow">
-          <Card.Body className="p-4">
-            <h1 className="h4 text-danger mb-3">
-              <i className="bi bi-exclamation-octagon me-2" aria-hidden="true" />
-              Interface Error Recovered
-            </h1>
-            <p className="text-white-50 mb-3">
-              The UI hit an unexpected error. Your scans and database state are unaffected.
+      <div className="af-auth-page">
+        <div className="af-auth-wrap" style={{ maxWidth: '40rem' }}>
+          <div className="af-auth-card">
+            <h1 className="af-auth-heading">Interface error recovered</h1>
+            <p className="mb-0" style={{ color: 'var(--text-secondary)', fontSize: 'var(--font-size-14)' }}>
+              The interface hit an unexpected error. Your scans and database state are unaffected.
             </p>
-            <Alert variant="danger" className="py-2 small font-monospace mb-4">
-              {message}
-            </Alert>
+            <Callout tone="danger" compact>
+              <span className="af-mono">{message}</span>
+            </Callout>
             <div className="d-flex gap-2">
-              <Button variant="danger" onClick={() => window.location.reload()}>
-                Reload Page
+              <Button tier="primary" size="md" onClick={() => window.location.reload()}>
+                Reload page
               </Button>
-              <Button variant="outline-light" onClick={this.handleReset}>
-                Try to Continue
+              <Button tier="secondary" size="md" onClick={this.handleReset}>
+                Try to continue
               </Button>
             </div>
-          </Card.Body>
-        </Card>
-      </Container>
+          </div>
+        </div>
+      </div>
     );
   }
 }

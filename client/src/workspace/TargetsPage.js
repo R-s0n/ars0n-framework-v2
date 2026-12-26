@@ -858,7 +858,7 @@ export default function TargetsPage({
         tone="danger"
         title={deleteCopy.title}
         body={deleteCopy.body}
-        confirmLabel={deleteCopy.confirmLabel}
+        confirmLabel={`Delete ${String(deleteCopy.confirmLabel || '').replace(/^Delete\s+/i, '')}`}
         pending={Boolean(deletingProgress)}
         pendingLabel={
           deletingProgress

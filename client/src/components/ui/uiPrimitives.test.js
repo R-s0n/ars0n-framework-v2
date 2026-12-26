@@ -101,7 +101,7 @@ describe('Shared UI Primitives (Phase 3B)', () => {
         <BoomComponent />
       </ErrorBoundary>
     );
-    expect(screen.getByText('Interface Error Recovered')).toBeInTheDocument();
+    expect(screen.getByText('Interface error recovered')).toBeInTheDocument();
     expect(screen.getByText('Synthetic render crash')).toBeInTheDocument();
     spy.mockRestore();
   });

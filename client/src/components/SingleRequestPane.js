@@ -250,23 +250,23 @@ function withContentLength(head, length, newline) {
 // happens BEFORE this runs; by the time the colouriser sees the text, what it is given is what it
 // paints. Palette is VS Code Dark+, which is the dark-repeater look these tools share.
 const HL = {
-  method: '#4ec9b0',
-  path: '#d4d4d4',
-  version: '#808080',
-  status2: '#4ec9b0',
-  status3: '#569cd6',
-  status4: '#ce9178',
-  status5: '#f14c4c',
-  reason: '#d4d4d4',
-  headerName: '#9cdcfe',
-  headerValue: '#ce9178',
-  jsonKey: '#9cdcfe',
-  jsonString: '#ce9178',
-  jsonNumber: '#b5cea8',
-  jsonKeyword: '#569cd6',
-  jsonPunct: '#808080',
-  glyph: '#6a6a6a',
-  plain: '#d0d0d0',
+  method: 'var(--syn-method)',
+  path: 'var(--syn-text)',
+  version: 'var(--syn-muted)',
+  status2: 'var(--syn-method)',
+  status3: 'var(--syn-keyword)',
+  status4: 'var(--syn-string)',
+  status5: 'var(--syn-error)',
+  reason: 'var(--syn-text)',
+  headerName: 'var(--syn-key)',
+  headerValue: 'var(--syn-string)',
+  jsonKey: 'var(--syn-key)',
+  jsonString: 'var(--syn-string)',
+  jsonNumber: 'var(--syn-number)',
+  jsonKeyword: 'var(--syn-keyword)',
+  jsonPunct: 'var(--syn-muted)',
+  glyph: 'var(--syn-dim)',
+  plain: 'var(--syn-light)',
 };
 
 function statusClass(code) {
@@ -380,7 +380,7 @@ function httpSegments(text) {
 // The background a highlighted parameter token gets in the request mirror. An rgba fill with alpha,
 // so the syntax colour underneath still reads through. It is a PAINT-only property, exactly like a
 // text colour, so it moves no glyph - see splitHighlightRuns and renderHttpNodes for why that matters.
-const HL_MATCH_BG = 'rgba(255,99,99,0.30)';
+const HL_MATCH_BG = 'var(--syn-highlight-danger)';
 
 // Partitions one already-coloured content chunk into runs, flagging the whole-token occurrences of
 // any highlight term. "Whole token" means bounded by a non-[A-Za-z0-9_] character or a string end,
@@ -2157,20 +2157,20 @@ export const SingleRequestPane = ({
         <Badge
           bg="dark"
           className={`border ${hasAv ? 'border-danger text-danger' : 'border-secondary text-white-50'} me-2`}
-          style={{ fontSize: '0.72rem', minWidth: '42px' }}
+          style={{ fontSize: 'var(--font-size-12)', minWidth: '42px' }}
         >
           {leaf.method}
         </Badge>
         <code
           className={`flex-grow-1 text-truncate ${labelClass}`}
-          style={{ fontSize: '0.72rem' }}
+          style={{ fontSize: 'var(--font-size-12)' }}
         >
           {leaf.label}{leaf.hasQuery ? '?' : ''}
         </code>
         {hasAv && (
           <i
             className="bi bi-bullseye text-danger ms-1"
-            style={{ fontSize: '0.7rem' }}
+            style={{ fontSize: 'var(--font-size-12)' }}
             title={avTitle}
           />
         )}
@@ -2178,7 +2178,7 @@ export const SingleRequestPane = ({
           <Badge
             bg={statusVariant(primaryStatus)}
             className="ms-1"
-            style={{ fontSize: '0.72rem' }}
+            style={{ fontSize: 'var(--font-size-12)' }}
             title={leaf.variantCount > 1 ? 'status of the primary variant' : undefined}
           >
             {primaryStatus || '?'}
@@ -2210,7 +2210,7 @@ export const SingleRequestPane = ({
             className={`bi ${open ? 'bi-chevron-down' : 'bi-chevron-right'} text-white-50 me-1`}
             style={{ fontSize: '0.75rem' }}
           />
-          <i className={`bi ${depth === 0 ? 'bi-hdd-network' : 'bi-folder'} text-danger me-2`} style={{ fontSize: '0.7rem' }} />
+          <i className={`bi ${depth === 0 ? 'bi-hdd-network' : 'bi-folder'} text-danger me-2`} style={{ fontSize: 'var(--font-size-12)' }} />
           <span
             className={`flex-grow-1 text-truncate ${node.attackVectorCount > 0 ? 'text-danger fw-semibold' : 'text-light'}`}
             style={{ fontSize: '0.75rem' }}
@@ -2220,14 +2220,14 @@ export const SingleRequestPane = ({
           >
             {node.name}
           </span>
-          <Badge bg="dark" className="border border-secondary text-white-50" style={{ fontSize: '0.72rem' }}>
+          <Badge bg="dark" className="border border-secondary text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
             {node.count}
           </Badge>
           {node.attackVectorCount > 0 && (
             <Badge
               bg="dark"
               className="border border-danger text-danger ms-1"
-              style={{ fontSize: '0.72rem' }}
+              style={{ fontSize: 'var(--font-size-12)' }}
               title={`${node.attackVectorCount} endpoint${node.attackVectorCount === 1 ? '' : 's'} with a modelled attack vector`}
             >
               <i className="bi bi-bullseye me-1" />{node.attackVectorCount}
@@ -2264,23 +2264,23 @@ export const SingleRequestPane = ({
           title={hop.url}
           style={{
             cursor: 'pointer',
-            borderLeft: `3px solid ${active ? '#0dcaf0' : 'transparent'}`,
-            backgroundColor: active ? '#2b3035' : 'transparent',
+            borderLeft: `3px solid ${active ? 'var(--flow-cyan)' : 'transparent'}`,
+            backgroundColor: active ? 'var(--flow-card-bg-alt)' : 'transparent',
           }}
         >
           <span
             className="text-white-50 me-2"
-            style={{ fontFamily: MONO_STYLE.fontFamily, fontSize: '0.72rem', minWidth: '12px' }}
+            style={{ fontFamily: MONO_STYLE.fontFamily, fontSize: 'var(--font-size-12)', minWidth: '12px' }}
           >
             {index + 1}
           </span>
           <Badge
             bg={status ? statusVariant(status) : 'secondary'}
-            style={{ fontSize: '0.72rem', minWidth: '36px' }}
+            style={{ fontSize: 'var(--font-size-12)', minWidth: '36px' }}
           >
             {status || 'ERR'}
           </Badge>
-          <code className="ms-2 text-white-50" style={{ fontSize: '0.72rem' }}>{hop.method || '?'}</code>
+          <code className="ms-2 text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>{hop.method || '?'}</code>
           <code
             className={`ms-2 flex-grow-1 text-truncate ${active ? 'text-light' : 'text-white-50'}`}
             style={{ fontSize: '0.75rem' }}
@@ -2289,7 +2289,7 @@ export const SingleRequestPane = ({
           </code>
           <span
             className="text-white-50 ms-2"
-            style={{ fontSize: '0.72rem', whiteSpace: 'nowrap' }}
+            style={{ fontSize: 'var(--font-size-12)', whiteSpace: 'nowrap' }}
           >
             {Math.round(Number(hop.time_ms) || 0).toLocaleString()} ms
           </span>
@@ -2301,7 +2301,7 @@ export const SingleRequestPane = ({
         {hop.location && (
           <div
             className="text-truncate"
-            style={{ fontSize: '0.72rem', paddingLeft: '2.1rem', paddingRight: '0.5rem', paddingBottom: '0.2rem' }}
+            style={{ fontSize: 'var(--font-size-12)', paddingLeft: '2.1rem', paddingRight: '0.5rem', paddingBottom: '0.2rem' }}
             title={hop.resolved_url ? `resolved to ${hop.resolved_url}` : hop.location}
           >
             <span className="text-info">Location:</span>{' '}
@@ -2309,12 +2309,12 @@ export const SingleRequestPane = ({
           </div>
         )}
         {hop.note && (
-          <div className="text-warning" style={{ fontSize: '0.72rem', padding: '0 0.5rem 0.25rem 2.1rem' }}>
+          <div className="text-warning" style={{ fontSize: 'var(--font-size-12)', padding: '0 0.5rem 0.25rem 2.1rem' }}>
             {hop.note}
           </div>
         )}
         {hop.error && (
-          <div className="text-danger" style={{ fontSize: '0.72rem', padding: '0 0.5rem 0.25rem 2.1rem' }}>
+          <div className="text-danger" style={{ fontSize: 'var(--font-size-12)', padding: '0 0.5rem 0.25rem 2.1rem' }}>
             {hop.error}
           </div>
         )}
@@ -2342,8 +2342,8 @@ export const SingleRequestPane = ({
         title={`${label}\n${version.summary || ''}\nSaved ${formatVersionTimestamp(version.created_at)}`}
         style={{
           cursor: 'pointer',
-          borderLeft: `3px solid ${active ? '#dc3545' : 'transparent'}`,
-          backgroundColor: active ? '#2b3035' : 'transparent',
+          borderLeft: `3px solid ${active ? 'var(--danger-icon)' : 'transparent'}`,
+          backgroundColor: active ? 'var(--flow-card-bg-alt)' : 'transparent',
         }}
       >
         <div className="d-flex align-items-center mb-1">
@@ -2358,7 +2358,7 @@ export const SingleRequestPane = ({
                 </Tooltip>
               )}
             >
-              <Badge bg="danger" style={{ fontSize: '0.72rem' }}>
+              <Badge bg="danger" style={{ fontSize: 'var(--font-size-12)' }}>
                 <i className="bi bi-lock-fill me-1" />
                 ORIGINAL
               </Badge>
@@ -2366,7 +2366,7 @@ export const SingleRequestPane = ({
           ) : (
             <span
               className="text-white-50"
-              style={{ fontFamily: MONO_STYLE.fontFamily, fontSize: '0.72rem' }}
+              style={{ fontFamily: MONO_STYLE.fontFamily, fontSize: 'var(--font-size-12)' }}
             >
               v{ordinal}
             </span>
@@ -2375,12 +2375,12 @@ export const SingleRequestPane = ({
             <Badge
               bg="dark"
               className="border border-danger text-danger ms-2"
-              style={{ fontSize: '0.72rem' }}
+              style={{ fontSize: 'var(--font-size-12)' }}
             >
               open
             </Badge>
           )}
-          <span className="text-white-50 ms-auto" style={{ fontSize: '0.72rem' }}>
+          <span className="text-white-50 ms-auto" style={{ fontSize: 'var(--font-size-12)' }}>
             {formatVersionTime(version.created_at)}
           </span>
         </div>
@@ -2400,13 +2400,13 @@ export const SingleRequestPane = ({
             }}
             placeholder="Empty restores the automatic label"
             spellCheck={false}
-            style={{ fontSize: '0.72rem' }}
+            style={{ fontSize: 'var(--font-size-12)' }}
             data-bs-theme="dark"
           />
         ) : (
           <div
             className={active ? 'text-light' : 'text-white-50'}
-            style={{ fontSize: '0.72rem', wordBreak: 'break-word' }}
+            style={{ fontSize: 'var(--font-size-12)', wordBreak: 'break-word' }}
           >
             {label || 'no label'}
           </div>
@@ -2420,7 +2420,7 @@ export const SingleRequestPane = ({
         </div>
 
         <div className="d-flex align-items-center mt-1">
-          <span className="text-white-50" style={{ fontSize: '0.72rem' }}>
+          <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
             {Number(version.size_bytes || 0).toLocaleString()} bytes
           </span>
           {/* Nothing to press on the original. The handlers refuse it as well, because a render
@@ -2432,7 +2432,7 @@ export const SingleRequestPane = ({
                 className="btn btn-link p-0 text-white-50"
                 title="Rename this version"
                 onClick={(e) => { e.stopPropagation(); beginRename(version); }}
-                style={{ fontSize: '0.72rem', lineHeight: 1 }}
+                style={{ fontSize: 'var(--font-size-12)', lineHeight: 1 }}
               >
                 <i className="bi bi-pencil" />
               </button>
@@ -2441,7 +2441,7 @@ export const SingleRequestPane = ({
                 className="btn btn-link p-0 text-white-50"
                 title="Delete this version"
                 onClick={(e) => { e.stopPropagation(); deleteVersion(version); }}
-                style={{ fontSize: '0.72rem', lineHeight: 1 }}
+                style={{ fontSize: 'var(--font-size-12)', lineHeight: 1 }}
               >
                 <i className="bi bi-trash" />
               </button>
@@ -2476,8 +2476,8 @@ export const SingleRequestPane = ({
         title={variant.url}
         style={{
           cursor: 'pointer',
-          borderLeft: `3px solid ${active ? '#dc3545' : 'transparent'}`,
-          backgroundColor: active ? '#2b3035' : 'transparent',
+          borderLeft: `3px solid ${active ? 'var(--danger-icon)' : 'transparent'}`,
+          backgroundColor: active ? 'var(--flow-card-bg-alt)' : 'transparent',
           opacity: variant.hidden ? 0.5 : 1,
         }}
       >
@@ -2488,33 +2488,33 @@ export const SingleRequestPane = ({
           {variant.hidden ? (
             <span
               className="me-2 text-white-50"
-              style={{ fontSize: '0.72rem', letterSpacing: '0.03em' }}
+              style={{ fontSize: 'var(--font-size-12)', letterSpacing: '0.03em' }}
               title="Hidden from the list. The recording is still in the corpus for every other tool."
             >
-              <i className="bi bi-eye-slash" style={{ fontSize: '0.72rem' }} />
+              <i className="bi bi-eye-slash" style={{ fontSize: 'var(--font-size-12)' }} />
             </span>
           ) : (
             <button
               type="button"
               className="btn btn-link p-0 me-2"
-              style={{ lineHeight: 1, color: variant.isPrimary ? '#dc3545' : '#6c757d' }}
+              style={{ lineHeight: 1, color: variant.isPrimary ? 'var(--danger-icon)' : 'var(--border-control)' }}
               title={variant.isPrimary
                 ? 'Primary variant. This is the one the sitemap shows and a leaf click opens.'
                 : 'Make this the primary variant (shown in the sitemap).'}
               onClick={(e) => { e.stopPropagation(); setPrimaryVariant(variant); }}
             >
-              <i className={`bi ${variant.isPrimary ? 'bi-star-fill' : 'bi-star'}`} style={{ fontSize: '0.72rem' }} />
+              <i className={`bi ${variant.isPrimary ? 'bi-star-fill' : 'bi-star'}`} style={{ fontSize: 'var(--font-size-12)' }} />
             </button>
           )}
-          <Badge bg={statusVariant(variant.status)} style={{ fontSize: '0.72rem' }}>
+          <Badge bg={statusVariant(variant.status)} style={{ fontSize: 'var(--font-size-12)' }}>
             {variant.status || '?'}
           </Badge>
           {active && (
-            <Badge bg="dark" className="border border-danger text-danger ms-2" style={{ fontSize: '0.72rem' }}>
+            <Badge bg="dark" className="border border-danger text-danger ms-2" style={{ fontSize: 'var(--font-size-12)' }}>
               open
             </Badge>
           )}
-          <span className="text-white-50 ms-auto" style={{ fontSize: '0.72rem' }}>
+          <span className="text-white-50 ms-auto" style={{ fontSize: 'var(--font-size-12)' }}>
             {formatVersionTime(variant.timestamp)}
           </span>
         </div>
@@ -2534,17 +2534,17 @@ export const SingleRequestPane = ({
             }}
             placeholder="Empty restores the source name"
             spellCheck={false}
-            style={{ fontSize: '0.72rem' }}
+            style={{ fontSize: 'var(--font-size-12)' }}
             data-bs-theme="dark"
           />
         ) : (
           <div
             className={active ? 'text-light' : 'text-white'}
-            style={{ fontSize: '0.72rem', wordBreak: 'break-word' }}
+            style={{ fontSize: 'var(--font-size-12)', wordBreak: 'break-word' }}
           >
             {variant.name}
             {!variant.nameCustom && (
-              <span className="text-white-50 fst-italic ms-1" style={{ fontSize: '0.72rem' }}>default</span>
+              <span className="text-white-50 fst-italic ms-1" style={{ fontSize: 'var(--font-size-12)' }}>default</span>
             )}
           </div>
         )}
@@ -2557,7 +2557,7 @@ export const SingleRequestPane = ({
           {detail}
         </div>
         <div className="d-flex align-items-center mt-1">
-          <span className="text-white-50" style={{ fontSize: '0.72rem' }}>
+          <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
             {sizeTxt}
             {variant.mime && variant.query ? ` · ${variant.mime}` : ''}
             {variant.count > 1 ? ` · ×${variant.count} captures` : ''}
@@ -2569,7 +2569,7 @@ export const SingleRequestPane = ({
                 className="btn btn-link p-0 text-white-50"
                 title="Rename this variant"
                 onClick={(e) => { e.stopPropagation(); beginVariantRename(variant); }}
-                style={{ fontSize: '0.72rem', lineHeight: 1 }}
+                style={{ fontSize: 'var(--font-size-12)', lineHeight: 1 }}
               >
                 <i className="bi bi-pencil" />
               </button>
@@ -2579,7 +2579,7 @@ export const SingleRequestPane = ({
                   className="btn btn-link p-0 text-white-50"
                   title="Restore this variant to the list"
                   onClick={(e) => { e.stopPropagation(); unhideVariant(variant); }}
-                  style={{ fontSize: '0.72rem', lineHeight: 1 }}
+                  style={{ fontSize: 'var(--font-size-12)', lineHeight: 1 }}
                 >
                   <i className="bi bi-arrow-counterclockwise" />
                 </button>
@@ -2589,7 +2589,7 @@ export const SingleRequestPane = ({
                   className="btn btn-link p-0 text-white-50"
                   title="Remove this variant from the list. It stays in the scan results and every other tool; use the toggle above to restore it."
                   onClick={(e) => { e.stopPropagation(); hideVariant(variant); }}
-                  style={{ fontSize: '0.72rem', lineHeight: 1 }}
+                  style={{ fontSize: 'var(--font-size-12)', lineHeight: 1 }}
                 >
                   <i className="bi bi-trash" />
                 </button>
@@ -2604,7 +2604,7 @@ export const SingleRequestPane = ({
   const renderVersionsBody = () => {
     if (!versionsAvailable) {
       return (
-        <div className="text-white-50 p-3" style={{ fontSize: '0.72rem' }}>
+        <div className="text-white-50 p-3" style={{ fontSize: 'var(--font-size-12)' }}>
           This framework build does not serve the version endpoints, so edits are not being saved.
           The repeater itself is unaffected: what goes out is still exactly what is in the request
           pane, and switching request still asks before discarding an edit.
@@ -2612,7 +2612,7 @@ export const SingleRequestPane = ({
       );
     }
     if (!targetId) {
-      return <div className="text-white-50 p-3" style={{ fontSize: '0.72rem' }}>No target selected.</div>;
+      return <div className="text-white-50 p-3" style={{ fontSize: 'var(--font-size-12)' }}>No target selected.</div>;
     }
 
     // A selected endpoint: its distinct variants, each nameable and one primary, with the open
@@ -2634,7 +2634,7 @@ export const SingleRequestPane = ({
         <>
           <div
             className="px-2 py-1 border-bottom border-secondary d-flex align-items-center"
-            style={{ fontSize: '0.72rem', letterSpacing: '0.04em' }}
+            style={{ fontSize: 'var(--font-size-12)', letterSpacing: '0.04em' }}
           >
             <span
               className="text-white-50"
@@ -2647,7 +2647,7 @@ export const SingleRequestPane = ({
               <button
                 type="button"
                 className="btn btn-link p-0 ms-auto text-white-50"
-                style={{ fontSize: '0.72rem', lineHeight: 1 }}
+                style={{ fontSize: 'var(--font-size-12)', lineHeight: 1 }}
                 onClick={() => setShowHiddenVariants((s) => !s)}
                 title="Hidden variants are removed from the list but kept in the scan results. Show them to restore."
               >
@@ -2660,7 +2660,7 @@ export const SingleRequestPane = ({
             <>
               <div
                 className="px-2 py-1 border-bottom border-secondary text-white-50"
-                style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}
+                style={{ fontSize: 'var(--font-size-12)', textTransform: 'uppercase', letterSpacing: '0.04em' }}
               >
                 Edits of the open variant
               </div>
@@ -2673,7 +2673,7 @@ export const SingleRequestPane = ({
 
     if (!versionCaptureId) {
       return (
-        <div className="text-white-50 p-3" style={{ fontSize: '0.72rem' }}>
+        <div className="text-white-50 p-3" style={{ fontSize: 'var(--font-size-12)' }}>
           Open a request from the sitemap. The version it was recorded as is kept here, and every
           edit you make becomes a new version next to it rather than replacing anything.
           <div className="text-warning mt-2">
@@ -2691,7 +2691,7 @@ export const SingleRequestPane = ({
     }
     if (versions.length === 0) {
       return (
-        <div className="text-white-50 p-3" style={{ fontSize: '0.72rem' }}>
+        <div className="text-white-50 p-3" style={{ fontSize: 'var(--font-size-12)' }}>
           {versionsLoading ? 'Loading versions.' : 'No versions recorded for this request yet.'}
         </div>
       );
@@ -2737,7 +2737,7 @@ export const SingleRequestPane = ({
               type="switch"
               id="replay-av-only"
               className="text-white-50 mt-2"
-              style={{ fontSize: '0.72rem' }}
+              style={{ fontSize: 'var(--font-size-12)' }}
               checked={!!attackVectorsOnly}
               disabled={avEndpointCount === 0 && !attackVectorsOnly}
               onChange={(e) => setAttackVectorsOnly(e.target.checked)}
@@ -2753,12 +2753,12 @@ export const SingleRequestPane = ({
                 : `Show only the ${avEndpointCount.toLocaleString()} endpoint${avEndpointCount === 1 ? '' : 's'} with a modelled attack vector.`}
             />
             {queryError && (
-              <div className="text-danger mt-1" style={{ fontSize: '0.72rem' }}>
+              <div className="text-danger mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
                 <i className="bi bi-exclamation-triangle me-1" />
                 {queryError}
               </div>
             )}
-            <div className="text-white-50 mt-1" style={{ fontSize: '0.7rem' }}>
+            <div className="text-white-50 mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
               {leafCount.toLocaleString()} {leafCount === 1 ? 'endpoint' : 'endpoints'}
               <span className="ms-1">
                 from {Math.max(total, leafCount).toLocaleString()} {total === 1 ? 'capture' : 'captures'} matched
@@ -2802,7 +2802,7 @@ export const SingleRequestPane = ({
           <div className="d-flex flex-column border border-secondary rounded me-2"
                style={{ width: '50%', minWidth: 0, minHeight: 0 }}>
             <div className="d-flex align-items-center px-2 py-1 border-bottom border-secondary">
-              <span className="text-white-50" style={{ fontSize: '0.72rem' }}>REQUEST</span>
+              <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>REQUEST</span>
               {/* Provenance, next to the bytes. Nothing in the sitemap is highlighted for a handed
                   over request, so without this the pane silently claims a request nobody can trace
                   back to a row. */}
@@ -2818,7 +2818,7 @@ export const SingleRequestPane = ({
                 <Badge
                   bg="danger"
                   className="ms-2 text-truncate d-inline-flex align-items-center"
-                  style={{ fontSize: '0.72rem', fontWeight: 'normal', maxWidth: '320px' }}
+                  style={{ fontSize: 'var(--font-size-12)', fontWeight: 'normal', maxWidth: '320px' }}
                   title={`Highlighted in the request below: ${highlightLegend}`}
                 >
                   <i className="bi bi-bullseye me-1" />
@@ -2833,13 +2833,13 @@ export const SingleRequestPane = ({
                   onChange={(e) => setBaseUrl(e.target.value)}
                   placeholder="https://host"
                   spellCheck={false}
-                  style={{ fontFamily: MONO_STYLE.fontFamily, fontSize: '0.7rem', width: '250px' }}
+                  style={{ fontFamily: MONO_STYLE.fontFamily, fontSize: 'var(--font-size-12)', width: '250px' }}
                   data-bs-theme="dark"
                 />
               </div>
             </div>
 
-            <div className="flex-grow-1" style={{ position: 'relative', minHeight: 0, backgroundColor: '#1e1e1e' }}>
+            <div className="flex-grow-1" style={{ position: 'relative', minHeight: 0, backgroundColor: 'var(--flow-editor-bg)' }}>
               {/* The syntax-coloured rendering, always behind the textarea now. The textarea paints a
                   transparent glyph layer of its own (caret and selection) over this, so the colour and
                   the line-ending glyphs come from here and the editing comes from there. They share
@@ -2885,13 +2885,13 @@ export const SingleRequestPane = ({
                   // The characters come from the coloured mirror behind this element; the textarea
                   // paints only its caret and selection. The value it holds is untouched.
                   color: 'transparent',
-                  caretColor: '#f8f9fa',
+                  caretColor: 'var(--syn-caret)',
                 }}
               />
             </div>
 
             <div className="d-flex align-items-center gap-2 px-2 py-2 border-top border-secondary flex-wrap">
-              <Button variant="danger" size="sm" onClick={replay} disabled={replaying || !rawRequest}>
+              <Button variant="light" className="af-btn-primary" size="sm" onClick={replay} disabled={replaying || !rawRequest}>
                 {replaying ? (
                   <>
                     <Spinner animation="border" size="sm" className="me-2" />
@@ -2980,7 +2980,7 @@ export const SingleRequestPane = ({
                     size="sm"
                     value={maxRedirects}
                     onChange={(e) => setMaxRedirects(Number(e.target.value))}
-                    style={{ width: '105px', fontSize: '0.72rem' }}
+                    style={{ width: '105px', fontSize: 'var(--font-size-12)' }}
                     data-bs-theme="dark"
                   >
                     <option value={1}>1 hop</option>
@@ -3031,7 +3031,7 @@ export const SingleRequestPane = ({
                     size="sm"
                     onClick={formatRequestBody}
                     disabled={!hasRequestBody}
-                    style={{ fontSize: '0.72rem' }}
+                    style={{ fontSize: 'var(--font-size-12)' }}
                   >
                     <i className="bi bi-braces me-1" />
                     Format JSON body
@@ -3053,7 +3053,7 @@ export const SingleRequestPane = ({
                   size="sm"
                   value={eol}
                   onChange={(e) => changeEol(e.target.value)}
-                  style={{ width: '95px', fontSize: '0.72rem' }}
+                  style={{ width: '95px', fontSize: 'var(--font-size-12)' }}
                   data-bs-theme="dark"
                 >
                   <option value="CRLF">CRLF</option>
@@ -3083,9 +3083,9 @@ export const SingleRequestPane = ({
           <div className="d-flex flex-column border border-secondary rounded"
                style={{ width: '50%', minWidth: 0, minHeight: 0 }}>
             <div className="d-flex align-items-center px-2 py-1 border-bottom border-secondary">
-              <span className="text-white-50" style={{ fontSize: '0.72rem' }}>RESPONSE</span>
+              <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>RESPONSE</span>
               {shownStatus != null && (
-                <Badge bg={statusVariant(shownStatus)} className="ms-2" style={{ fontSize: '0.72rem' }}>
+                <Badge bg={statusVariant(shownStatus)} className="ms-2" style={{ fontSize: 'var(--font-size-12)' }}>
                   {shownStatus}
                 </Badge>
               )}
@@ -3154,7 +3154,7 @@ export const SingleRequestPane = ({
             {respNote && (
               <div
                 className="text-warning px-2 py-1 border-bottom border-secondary"
-                style={{ fontSize: '0.7rem', backgroundColor: '#2b2410' }}
+                style={{ fontSize: 'var(--font-size-12)', backgroundColor: 'var(--flow-warn-surface)' }}
               >
                 <i className="bi bi-exclamation-triangle me-1" />
                 {respNote}
@@ -3179,7 +3179,7 @@ export const SingleRequestPane = ({
             {hops.length > 1 && (
               <div
                 className="border-bottom border-secondary"
-                style={{ maxHeight: '34%', overflowY: 'auto', backgroundColor: '#212529' }}
+                style={{ maxHeight: '34%', overflowY: 'auto', backgroundColor: 'var(--flow-card-bg)' }}
               >
                 {hops.map((hop, index) => renderHopRow(hop, index))}
                 {redirectCapped && (
@@ -3192,7 +3192,7 @@ export const SingleRequestPane = ({
               </div>
             )}
 
-            <div className="flex-grow-1" style={{ overflow: 'auto', minHeight: 0, backgroundColor: '#1e1e1e' }}>
+            <div className="flex-grow-1" style={{ overflow: 'auto', minHeight: 0, backgroundColor: 'var(--flow-editor-bg)' }}>
               {replaying ? (
                 <div className="text-center py-5"><Spinner animation="border" variant="danger" /></div>
               ) : responseText ? (
@@ -3215,19 +3215,19 @@ export const SingleRequestPane = ({
               {haveShownResponse ? (
                 <>
                   {hops.length > 1 && (
-                    <span className="text-white-50 me-auto" style={{ fontSize: '0.72rem' }}>
+                    <span className="text-white-50 me-auto" style={{ fontSize: 'var(--font-size-12)' }}>
                       {hops.length} hops, {Math.round(totalMs).toLocaleString()} ms in total
                     </span>
                   )}
-                  <span className="text-light" style={{ fontSize: '0.72rem' }}>
+                  <span className="text-light" style={{ fontSize: 'var(--font-size-12)' }}>
                     {shownBytes == null ? 'size not reported' : `${shownBytes.toLocaleString()} bytes`}
                   </span>
-                  <span className="text-light" style={{ fontSize: '0.72rem' }}>
+                  <span className="text-light" style={{ fontSize: 'var(--font-size-12)' }}>
                     {shownMs == null ? 'time not reported' : `${Math.round(shownMs).toLocaleString()} ms`}
                   </span>
                 </>
               ) : (
-                <span className="text-muted" style={{ fontSize: '0.72rem' }}>
+                <span className="text-muted" style={{ fontSize: 'var(--font-size-12)' }}>
                   {responseSource === 'unrecorded' ? 'no response recorded' : 'no response yet'}
                 </span>
               )}
@@ -3242,7 +3242,7 @@ export const SingleRequestPane = ({
           style={{ width: '19%', minWidth: '215px', minHeight: 0 }}
         >
           <div className="d-flex align-items-center px-2 py-1 border-bottom border-secondary">
-            <span className="text-white-50" style={{ fontSize: '0.72rem' }}>VARIANTS</span>
+            <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>VARIANTS</span>
             {versionsLoading && <Spinner animation="border" size="sm" variant="danger" className="ms-2" />}
             {(endpointVariants.length >= 1
               ? endpointVariants.filter((v) => !v.hidden).length
@@ -3250,7 +3250,7 @@ export const SingleRequestPane = ({
               <Badge
                 bg="dark"
                 className="border border-secondary text-white-50 ms-2"
-                style={{ fontSize: '0.72rem' }}
+                style={{ fontSize: 'var(--font-size-12)' }}
                 title={endpointVariants.length >= 1 ? 'variants of this endpoint' : 'edits of this request'}
               >
                 {endpointVariants.length >= 1
@@ -3300,7 +3300,7 @@ export const SingleRequestPane = ({
           {versionCaptureId && versionsAvailable && (
             <div
               className="px-2 py-1 border-top border-secondary"
-              style={{ fontSize: '0.75rem', backgroundColor: dirty ? '#2b2410' : 'transparent' }}
+              style={{ fontSize: '0.75rem', backgroundColor: dirty ? 'var(--flow-warn-surface)' : 'transparent' }}
             >
               {savingVersion ? (
                 <span className="text-warning">

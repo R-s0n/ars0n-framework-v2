@@ -375,15 +375,25 @@ export default function NotesModal({ show, handleClose, onHide, scopeTargets, ac
                 {error && <Callout tone="danger" compact>{error}</Callout>}
 
                 <InlineConfirm
-                  open={confirmDelete}
+                  open={confirmDelete && isNew}
                   tone="danger"
-                  title={isNew ? 'Discard this unsaved note?' : `Delete "${selectedNote?.title || 'Untitled note'}"?`}
-                  body={
-                    isNew
-                      ? 'Nothing in this draft has been written to the database.'
-                      : "This can't be undone."
-                  }
-                  confirmLabel={isNew ? 'Discard note' : 'Delete note'}
+                  title="Discard this unsaved note?"
+                  body="Nothing in this draft has been written to the database."
+                  confirmLabel="Discard note"
+                  pending={deleting}
+                  pendingLabel="Deleting\u2026"
+                  onCancel={() => {
+                    if (deleting) return;
+                    setConfirmDelete(false);
+                  }}
+                  onConfirm={handleDeleteConfirmed}
+                />
+                <InlineConfirm
+                  open={confirmDelete && !isNew}
+                  tone="danger"
+                  title={`Delete "${selectedNote?.title || 'Untitled note'}"?`}
+                  body="This can't be undone."
+                  confirmLabel="Delete note"
                   pending={deleting}
                   pendingLabel="Deleting\u2026"
                   onCancel={() => {
