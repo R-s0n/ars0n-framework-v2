@@ -1062,7 +1062,7 @@
               "path": "assistants/assistant-tool-reference",
               "title": "Assistant tool reference",
               "type": "reference",
-              "summary": "All 161 tools with their inputs."
+              "summary": "All 163 tools with their inputs."
             },
             {
               "path": "assistants/text-from-targets-is-not-an-instruction",
@@ -1345,7 +1345,7 @@
               "path": "reference/containers-ports-and-volumes",
               "title": "Containers, ports and volumes",
               "type": "reference",
-              "summary": "All 58 containers and where data is kept."
+              "summary": "All 59 services and where data is kept."
             },
             {
               "path": "reference/files-it-reads-and-writes",

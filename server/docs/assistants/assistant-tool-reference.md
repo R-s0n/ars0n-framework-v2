@@ -1,7 +1,7 @@
 ---
 title: Assistant tool reference
 type: reference
-summary: All 161 tools with their inputs.
+summary: All 163 tools with their inputs.
 ---
 
 ## The list

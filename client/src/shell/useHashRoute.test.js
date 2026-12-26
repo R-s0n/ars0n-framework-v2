@@ -9,6 +9,7 @@ import {
 } from './useHashRoute';
 import Pager from './Pager';
 import SectionHeader from './SectionHeader';
+import { HelpPanelProvider } from '../contexts/HelpPanelContext';
 import CopyText from './CopyText';
 import { WORKFLOWS, getSection } from '../workspace/sections';
 import { createScanStore } from '../scan/scanStore';
@@ -120,32 +121,29 @@ describe('Hash routing, SectionHeader, SectionHelp, CopyText, and Pager (BUILD-S
     );
   });
 
-  it('renders SectionHeader count line, Wildcard Auto scan order hint, and lazy SectionHelp panel', async () => {
+  it('renders SectionHeader count line, Wildcard Auto scan order hint, and persistent Help toggle', async () => {
     const store = createScanStore({ persist: false });
     const sec = getSection('wildcard', 'subdomain-scraping');
     render(
-      <ScanStateProvider store={store} targetId="t1">
-        <SectionHeader
-          section={sec}
-          workflow={WORKFLOWS.wildcard}
-          ws={{ activeTarget: { id: 't1', scope_target: '*.example.com' } }}
-        />
-      </ScanStateProvider>
+      <HelpPanelProvider>
+        <ScanStateProvider store={store} targetId="t1">
+          <SectionHeader
+            section={sec}
+            workflow={WORKFLOWS.wildcard}
+            ws={{ activeTarget: { id: 't1', scope_target: '*.example.com' } }}
+          />
+        </ScanStateProvider>
+      </HelpPanelProvider>
     );
 
     expect(screen.getByRole('heading', { level: 1, name: /Subdomain scraping/i })).toBeInTheDocument();
     expect(screen.getByText(/5 tools/i)).toBeInTheDocument();
     expect(screen.getByText('Card order is the Auto scan order.')).toBeInTheDocument();
 
-    const toggle = screen.getByRole('button', { name: /How this step works/i });
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    const toggle = screen.getByRole('button', { name: /^Help$/i });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(window.localStorage.getItem('ars0n.workspace.help.wildcard.subdomain-scraping')).toBe('1');
-
-    // Lazy-loaded Q&A and Inputs/Feeds appear
-    await waitFor(() => {
-      expect(screen.getByText(/Feeds:/i)).toBeInTheDocument();
-    });
+    expect(screen.getByRole('button', { name: /^Hide help$/i })).toHaveAttribute('aria-pressed', 'true');
+    expect(window.localStorage.getItem('ars0n.help.open')).toBe('1');
   });
 });
