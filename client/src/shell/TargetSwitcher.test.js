@@ -83,4 +83,29 @@ describe('TargetSwitcher', () => {
     const groups = groupTargets([{ id: 'x', type: 'Somethingnew', scope_target: 'x' }, ...TARGETS]);
     expect(groups.map((g) => g.type)).toEqual(['Company', 'Wildcard', 'URL', 'Somethingnew']);
   });
+
+  it('indents children under their parent and keeps the parent visible when filtering matches a child', () => {
+    const hierarchical = [
+      { id: 'c1', type: 'Company', scope_target: 'Northwind Group', parent_id: null },
+      { id: 'w1', type: 'Wildcard', scope_target: '*.northwind.example', parent_id: 'c1' },
+      { id: 'u1', type: 'URL', scope_target: 'https://checkout.northwind.example', parent_id: 'w1' },
+      { id: 'w2', type: 'Wildcard', scope_target: '*.contoso.example', parent_id: null },
+    ];
+    const onSelect = vi.fn();
+    render(<TargetSwitcher activeTarget={hierarchical[0]} scopeTargets={hierarchical} onSelect={onSelect} />);
+    fireEvent.click(screen.getByRole('button', { name: /Switch scope target/ }));
+
+    const opts = screen.getAllByRole('option');
+    expect(opts[0]).toHaveAttribute('data-depth', '0');
+    expect(opts[1]).toHaveAttribute('data-depth', '1');
+    expect(opts[2]).toHaveAttribute('data-depth', '2');
+
+    // Filtering for "checkout" keeps both parent wildcard and grandparent company visible
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'checkout' } });
+    const filtered = screen.getAllByRole('option');
+    expect(filtered).toHaveLength(3);
+    expect(filtered[0]).toHaveTextContent('Northwind Group');
+    expect(filtered[1]).toHaveTextContent('*.northwind.example');
+    expect(filtered[2]).toHaveTextContent('https://checkout.northwind.example');
+  });
 });

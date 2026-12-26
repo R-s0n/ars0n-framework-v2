@@ -593,9 +593,12 @@ function App() {
   const [errorMessage, setErrorMessage] = useState('');
   const { route, navigate, replace, lastWorkspaceHash, navReasonRef } = useHashRoute();
   const userTargetSwitchRef = useRef(false);
+  const routeDrivenTargetRef = useRef(null);
   // Section a job link asked for, used once when the target it belongs to becomes active.
   const linkedSectionHashRef = useRef(null);
   const prevActiveTargetIdRef = useRef(null);
+  const [childTargetsBySection, setChildTargetsBySection] = useState({});
+  const [globalScansInitialTargetIds, setGlobalScansInitialTargetIds] = useState(null);
   const [mostRecentAmassScanStatus, setMostRecentAmassScanStatus] = useState(null);
   const [mostRecentAmassScan, setMostRecentAmassScan] = useState(null);
   const [isScanning, setIsScanning] = useState(false);
@@ -4613,18 +4616,27 @@ function App() {
 
   const selectTarget = async (target, sectionHash = null) => {
     if (!target) return;
+    const wf = workflowForTargetType(target.type);
+    const withTarget = (rawHash) => {
+      const parsed = parseHashRoute(rawHash);
+      if (parsed.view === 'workspace' && parsed.workflow) {
+        return serializeHashRoute({ ...parsed, targetId: target.id });
+      }
+      return serializeHashRoute({
+        view: 'workspace',
+        workflow: wf,
+        sectionId: resolveRememberedSection(wf, target.id),
+        targetId: target.id,
+      });
+    };
     if (activeTarget?.id === target.id) {
-      const wf = workflowForTargetType(target.type);
-      navigate(sectionHash || lastWorkspaceHash.current || `#/${wf}/overview`);
+      navigate(sectionHash ? withTarget(sectionHash) : (lastWorkspaceHash.current || withTarget(`#/${wf}/overview`)));
       return;
     }
     userTargetSwitchRef.current = true;
     linkedSectionHashRef.current = sectionHash;
-    // Choosing a target opens its workspace from every page. The route effect does not do that on its
-    // own, because deleting a target on Scope targets changes the active target too.
     if (route.view !== 'workspace') {
-      const wf = workflowForTargetType(target.type);
-      navigate(sectionHash || `#/${wf}/${resolveRememberedSection(wf, target.id)}`);
+      navigate(withTarget(sectionHash || `#/${wf}/${resolveRememberedSection(wf, target.id)}`));
     }
     await handleActiveSelect(target);
   };
@@ -4635,6 +4647,11 @@ function App() {
     document.title = `${PAGE_TITLES[route.view]} \u00b7 Ars0n Framework`;
     if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
   }, [route.view]);
+
+  // Clear cached rail child lists when activeTarget switches.
+  useEffect(() => {
+    setChildTargetsBySection({});
+  }, [activeTarget?.id]);
 
   // Keep hash route aligned with targets/active target, remember section, scroll top, focus h1, set title (1.5.2, 1.5.5).
   useEffect(() => {
@@ -4660,24 +4677,56 @@ function App() {
     const prevId = prevActiveTargetIdRef.current;
     const targetChanged = prevId !== null && prevId !== activeTarget.id;
 
+    // Support browser Back/Forward and direct ?t=<id> links: switch active target to match hash.
+    if (
+      route.view === 'workspace' &&
+      route.targetId &&
+      route.targetId !== activeTarget.id &&
+      !targetChanged &&
+      !userTargetSwitchRef.current
+    ) {
+      const targetFromHash = scopeTargets.find((t) => t.id === route.targetId);
+      if (targetFromHash) {
+        if (routeDrivenTargetRef.current !== targetFromHash.id) {
+          routeDrivenTargetRef.current = targetFromHash.id;
+          handleActiveSelect(targetFromHash);
+        }
+        return;
+      }
+      // Unknown or inaccessible target id in hash: fall back to active target via replace.
+      const fallbackSec = resolveRememberedSection(wf, activeTarget.id);
+      replace(serializeHashRoute({ view: 'workspace', workflow: wf, sectionId: fallbackSec, targetId: activeTarget.id }));
+      return;
+    }
+
     if (prevId === null) {
       prevActiveTargetIdRef.current = activeTarget.id;
     } else if (targetChanged) {
       prevActiveTargetIdRef.current = activeTarget.id;
+      const wasRouteDriven = routeDrivenTargetRef.current === activeTarget.id;
+      routeDrivenTargetRef.current = null;
       const linked = parseHashRoute(linkedSectionHashRef.current);
       linkedSectionHashRef.current = null;
-      const nextSection = linked.workflow === wf && isValidSectionId(wf, linked.sectionId)
-        ? linked.sectionId
-        : resolveRememberedSection(wf, activeTarget.id);
-      const nextHash = `#/${wf}/${nextSection}`;
       const isUserSwitch = userTargetSwitchRef.current;
       userTargetSwitchRef.current = false;
+
+      const nextSection = wasRouteDriven && route.workflow === wf && isValidSectionId(wf, route.sectionId)
+        ? route.sectionId
+        : linked.workflow === wf && isValidSectionId(wf, linked.sectionId)
+          ? linked.sectionId
+          : resolveRememberedSection(wf, activeTarget.id);
+      const nextHash = serializeHashRoute({
+        view: 'workspace',
+        workflow: wf,
+        sectionId: nextSection,
+        targetId: activeTarget.id,
+      });
+
       if (route.view === 'global-scans' || route.view === 'knowledge-base' || route.view === 'tools') {
         lastWorkspaceHash.current = nextHash;
         return;
       }
-      // On the same hash nothing would run this effect again, so go on and set the title now.
-      if (serializeHashRoute(route) !== nextHash) {
+      if (!wasRouteDriven && serializeHashRoute(route) !== nextHash) {
         if (isUserSwitch) {
           navigate(nextHash);
         } else {
@@ -4691,13 +4740,19 @@ function App() {
 
     if (route.workflow !== wf) {
       const remembered = resolveRememberedSection(wf, activeTarget.id);
-      replace(`#/${wf}/${remembered}`);
+      replace(serializeHashRoute({ view: 'workspace', workflow: wf, sectionId: remembered, targetId: activeTarget.id }));
       return;
     }
 
     const secId = route.sectionId || 'overview';
     if (!isValidSectionId(wf, secId)) {
-      replace(`#/${wf}/overview`);
+      replace(serializeHashRoute({ view: 'workspace', workflow: wf, sectionId: 'overview', targetId: activeTarget.id }));
+      return;
+    }
+
+    // Old bookmarks without ?t=<id> keep working and pick up ?t= via replace without adding history.
+    if (!route.targetId) {
+      replace(serializeHashRoute({ view: 'workspace', workflow: wf, sectionId: secId, targetId: activeTarget.id }));
       return;
     }
 
@@ -4725,11 +4780,12 @@ function App() {
   }, [
     targetsLoaded,
     targetsLoadError,
-    scopeTargets.length,
+    scopeTargets,
     activeTarget,
     route.view,
     route.workflow,
     route.sectionId,
+    route.targetId,
     navigate,
     replace,
     lastWorkspaceHash,
@@ -8439,6 +8495,50 @@ function App() {
     refreshSignal: targetDataRefreshSignal,
   });
 
+  const setSectionChildTargets = useCallback((sectionKey, items) => {
+    if (!sectionKey) return;
+    setChildTargetsBySection((prev) => ({
+      ...prev,
+      [sectionKey]: Array.isArray(items) ? items : [],
+    }));
+  }, []);
+
+  const childTargetCounts = useMemo(() => {
+    if (!activeTarget) return null;
+    const wf = workflowForTargetType(activeTarget.type);
+    const linked = (scopeTargets || []).filter((t) => t.parent_id === activeTarget.id);
+    const wildcardLinked = linked.filter((t) => t.type === 'Wildcard').length;
+    const urlLinked = linked.filter((t) => t.type === 'URL').length;
+    const wfItems = childTargetsBySection[`${wf}/wildcard-workflow`];
+    const urlItems = childTargetsBySection[`${wf}/url-workflow`];
+    const wfCount = Array.isArray(wfItems) ? wfItems.length : (wildcardLinked > 0 ? wildcardLinked : null);
+    const urlCount = Array.isArray(urlItems) ? urlItems.length : (urlLinked > 0 ? urlLinked : null);
+    return { wildcard: wfCount, url: urlCount };
+  }, [activeTarget, scopeTargets, childTargetsBySection]);
+
+  const openGlobalScansWithTargets = useCallback((ids) => {
+    setGlobalScansInitialTargetIds(Array.isArray(ids) ? ids : []);
+    navigate('#/global-scans');
+  }, [navigate]);
+
+  const clearGlobalScansInitialTargetIds = useCallback(() => {
+    setGlobalScansInitialTargetIds(null);
+  }, []);
+
+  const hrefForSection = useCallback(
+    (secId) => {
+      if (!activeTarget) return `#/${secId || 'overview'}`;
+      const wf = workflowForTargetType(activeTarget.type);
+      return serializeHashRoute({
+        view: 'workspace',
+        workflow: wf,
+        sectionId: secId || 'overview',
+        targetId: activeTarget.id,
+      });
+    },
+    [activeTarget]
+  );
+
   const ws = {
     WAF_POSTURE,
     activeTarget,
@@ -8460,7 +8560,9 @@ function App() {
     authzCounts,
     autoScan,
     autoScanCurrentStep,
-    childTargetCounts: null,
+    childTargetCounts,
+    childTargetsBySection,
+    clearGlobalScansInitialTargetIds,
     cloudDomains,
     consolidatedCompanyDomains,
     consolidatedCompanyDomainsCount,
@@ -8776,6 +8878,10 @@ function App() {
     sessionTtl,
     freshlyUnlockedIds,
     freshlyUnlockedSections,
+    globalScansInitialTargetIds,
+    hrefForSection,
+    openGlobalScansWithTargets,
+    setSectionChildTargets,
     targetData,
     setAccessModalTarget,
     setCompanyConfigTool,

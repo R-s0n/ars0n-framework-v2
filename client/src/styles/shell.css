@@ -1430,6 +1430,189 @@
   gap: var(--space-2);
 }
 
+/* Nested workflow step table & filter chips (Board 4) */
+.af-nested-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+
+.af-nested-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.af-nested-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.af-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-13);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+}
+
+.af-chip:hover {
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.af-chip.is-active {
+  border-color: var(--border-control);
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.af-chip-count {
+  font-size: var(--font-size-12);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.af-nested-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.af-nested-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-panel);
+}
+
+.af-nested-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-13);
+}
+
+.af-nested-table th,
+.af-nested-table td {
+  padding: var(--space-3) var(--space-4);
+  text-align: left;
+  border-bottom: 1px solid var(--border-hairline);
+  vertical-align: middle;
+}
+
+.af-nested-table thead th {
+  font-size: var(--font-size-12);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.af-nested-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.af-nested-table tbody tr:hover {
+  background: var(--surface-raised);
+}
+
+.af-nested-table th.is-num,
+.af-nested-table td.is-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.af-nested-table th.is-act,
+.af-nested-table td.is-act {
+  text-align: right;
+  width: 1%;
+  white-space: nowrap;
+}
+
+.af-nested-name {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-13);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.af-nested-step {
+  color: var(--text-secondary);
+}
+
+.af-nested-empty {
+  padding: var(--space-5);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-panel);
+  color: var(--text-secondary);
+  font-size: var(--font-size-14);
+}
+
+.af-nested-note {
+  margin: 0;
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+}
+
+/* Tree-indented target switcher dropdown (Board 12) */
+.af-target-menu--tree {
+  width: min(440px, calc(100vw - 24px));
+}
+
+.af-target-option--tree {
+  display: flex;
+  align-items: stretch;
+  min-height: 40px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.af-target-option-stack {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 5px 0;
+  gap: 1px;
+}
+
+.af-target-option--tree .af-gd + .af-target-option-stack {
+  padding-left: 6px;
+}
+
+.af-target-option-sub {
+  font-size: var(--font-size-12);
+  color: var(--text-secondary);
+  line-height: 1.2;
+}
+
+.af-target-option--more {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+}
+
 .af-rail-title {
   min-width: 0;
   display: -webkit-box;

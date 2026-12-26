@@ -10,7 +10,9 @@ import {
   showToast,
   standardRowActions,
 } from './ui';
+import { addChildScopeTarget } from '../utils/addChildTarget';
 import { formatBytes, formatCount } from '../utils/formatters';
+import { useWorkspace } from '../workspace/WorkspaceContext';
 
 const INTERESTING_PATH_PATTERNS = [
   { pattern: /\/admin/i, label: 'admin panel' },
@@ -715,6 +717,9 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
     }
   }, [deletingUrls, safeTargetURLs, setTargetURLs]);
 
+  const ws = useWorkspace();
+  const parentId = ws?.activeTarget?.id || null;
+
   const handleAddAsScopeTarget = useCallback(async (urlObj) => {
     if (!urlObj?.url || addingUrls.has(urlObj.id)) return;
     if (existingUrlSet.has(urlObj.url)) {
@@ -723,20 +728,11 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
     }
     setAddingUrls((prev) => new Set(prev).add(urlObj.id));
     try {
-      const response = await fetch('/api/scopetarget/add', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type: 'URL',
-          mode: 'Passive',
-          scope_target: urlObj.url,
-          active: false,
-        }),
+      await addChildScopeTarget({
+        parentId,
+        type: 'URL',
+        value: urlObj.url,
       });
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`${response.status} - ${errorText}`);
-      }
       await fetchExistingScopeTargets();
       if (fetchScopeTargets) await fetchScopeTargets();
       showToast(`Added ${urlObj.url} as a URL scope target`, 'success');
@@ -749,7 +745,7 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
         return next;
       });
     }
-  }, [addingUrls, existingUrlSet, fetchExistingScopeTargets, fetchScopeTargets]);
+  }, [addingUrls, existingUrlSet, fetchExistingScopeTargets, fetchScopeTargets, parentId]);
 
   const priorityCounts = useMemo(() => {
     const counts = { Critical: 0, High: 0, Medium: 0, Low: 0 };

@@ -78,9 +78,7 @@ export default function TargetBar({
   const isTargetsView = view === 'targets';
 
   let switchDisabledReason = '';
-  if (autoStatus === 'running' || autoStatus === 'pausing' || autoStatus === 'cancelling') {
-    switchDisabledReason = 'Auto scan is running on this target. Pause or cancel it to switch targets.';
-  } else if (isWildfireRunning) {
+  if (isWildfireRunning) {
     switchDisabledReason = 'Wildfire is moving through your targets. Cancel Wildfire to switch targets.';
   }
 

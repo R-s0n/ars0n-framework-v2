@@ -90,7 +90,14 @@ export const COMPANY_SECTIONS = [
       const count = ws.childTargetCounts?.['company/url-workflow'];
       return typeof count === 'number' && count > 0 ? count : null;
     },
-    Body: ({ ws }) => <NestedWorkflowStepBody ws={ws} opens="url" from="onprem-live-web-servers" />,
+    Body: ({ ws, section }) => (
+      <NestedWorkflowStepBody
+        ws={ws}
+        childType="URL"
+        sectionId={section?.id || 'url-workflow'}
+        workflowId={section?.workflowId || null}
+      />
+    ),
   },
   {
     id: 'root-domains-no-key',
@@ -193,7 +200,14 @@ export const COMPANY_SECTIONS = [
       const count = ws.childTargetCounts?.['company/wildcard-workflow'];
       return typeof count === 'number' && count > 0 ? count : null;
     },
-    Body: ({ ws }) => <NestedWorkflowStepBody ws={ws} opens="wildcard" from="root-domains" />,
+    Body: ({ ws, section }) => (
+      <NestedWorkflowStepBody
+        ws={ws}
+        childType="Wildcard"
+        sectionId={section?.id || 'wildcard-workflow'}
+        workflowId={section?.workflowId || null}
+      />
+    ),
   },
   {
     id: 'cloud-assets-dns',

@@ -8,7 +8,9 @@ import {
   standardRowActions,
 } from '../components/ui';
 import { showToast } from '../components/ui/ToastProvider';
+import { addChildScopeTarget } from '../utils/addChildTarget';
 import { formatCount } from '../utils/formatters';
+import { useWorkspace } from '../workspace/WorkspaceContext';
 
 function getSSLStatusValue(sslInfo) {
   if (!sslInfo) return 'no_ssl';
@@ -86,25 +88,20 @@ export default function AddWildcardTargetsModal({
     return set;
   }, [scopeTargets]);
 
+  const ws = useWorkspace();
+  const parentId = ws?.activeTarget?.type === 'Company' ? ws.activeTarget.id : null;
+
   const handleAddDomain = useCallback(
     async (domain) => {
       if (addingDomains.has(domain) || addedDomains.has(domain)) return;
       setAddingDomains((prev) => new Set([...prev, domain]));
       setError('');
       try {
-        const response = await fetch('/api/scopetarget/add', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            type: 'Wildcard',
-            mode: 'Passive',
-            scope_target: `*.${domain}`,
-            active: false,
-          }),
+        await addChildScopeTarget({
+          parentId,
+          type: 'Wildcard',
+          value: `*.${domain}`,
         });
-        if (!response.ok) {
-          throw new Error('Failed to add wildcard target');
-        }
         setAddedDomains((prev) => new Set([...prev, domain]));
         showToast({ variant: 'success', title: `Added *.${domain} as target` });
         try {
@@ -122,7 +119,7 @@ export default function AddWildcardTargetsModal({
         });
       }
     },
-    [addingDomains, addedDomains, fetchScopeTargets]
+    [addingDomains, addedDomains, fetchScopeTargets, parentId]
   );
 
   const normalizedRows = useMemo(() => {
