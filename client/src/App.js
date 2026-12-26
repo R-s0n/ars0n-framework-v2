@@ -26,6 +26,7 @@ import { buildScanSources } from './scan/scanSources.js';
 import { useScanBridge } from './scan/useScanBridge.js';
 import { ToolPreferencesProvider, useToolPreferencesState } from './scan/useToolPreferences.js';
 import { workflowForTargetType } from './data/targetTypes.js';
+import { apiPost } from './utils/apiClient.js';
 import { formatCount } from './utils/formatters';
 import ThreatFlowLinks, { linkWriteAction } from './components/ThreatFlowLinks.js';
 import ThreatNotes from './components/ThreatNotes.js';
@@ -1157,6 +1158,7 @@ function App() {
   const [showManualCrawlResultsModal, setShowManualCrawlResultsModal] = useState(false);
   const [showExtensionInstallModal, setShowExtensionInstallModal] = useState(false);
   const [manualCrawlConnected, setManualCrawlConnected] = useState(false);
+  const [manualCrawlLiveSession, setManualCrawlLiveSession] = useState(null);
   // Split the same way every other URL-workflow tool splits its results: direct is the scope
   // target's own host, adjacent is any other in-scope host (typically a separate API domain).
   // Previous liveness, so the card can refresh its counts the moment a recording stops rather
@@ -5827,18 +5829,6 @@ function App() {
   //
   // Both counters advance a WHOLE GROUP at a time, not per endpoint: arjunUtils.go:265 and
   // x8Utils.go:220 both do `processed += len(g.Targets)` after the group's process exits. So the
-  // number sits at 0 for a long first pass and then jumps. That is why this falls back to words
-  // rather than rendering "0/64", which reads as stuck -- the same reason the Investigate label
-  // below says "Validating..." until it has a real count. The spinner beside it carries liveness;
-  // the number carries progress only once there is progress to report.
-  const paramScanProgressLabel = useCallback((scan) => {
-    const total = scan?.total_endpoints;
-    const done = scan?.processed_endpoints;
-    if (!total) return 'Scanning...';
-    if (!done) return `Scanning 0/${total}`;
-    return `Scanned ${done}/${total}`;
-  }, []);
-
   const endpointScanProgressLabel = useMemo(() => {
     if (!isEndpointScanRunning) return '';
     const phase = endpointScanRun?.phase;
@@ -6032,7 +6022,8 @@ function App() {
         // `is_live` is heartbeat-derived, not just status='active'. A browser extension whose MV3
         // service worker was terminated leaves the row 'active' forever, which used to make this
         // card claim it was recording when nothing was being captured.
-        const hasLive = Array.isArray(sessions) && sessions.some(s => s.is_live);
+        const liveSession = Array.isArray(sessions) ? (sessions.find(s => s.is_live) || null) : null;
+        const hasLive = Boolean(liveSession);
 
         // Recording just ended. Pull the counts immediately, then once more shortly after: the
         // extension flushes its remaining queue around the same moment it stops, so the last batch
@@ -6045,13 +6036,16 @@ function App() {
         manualCrawlWasLiveRef.current = hasLive;
 
         setManualCrawlConnected(hasLive);
+        setManualCrawlLiveSession(liveSession);
       } else {
         manualCrawlWasLiveRef.current = false;
         setManualCrawlConnected(false);
+        setManualCrawlLiveSession(null);
       }
     } catch (err) {
       console.error('Error checking manual crawl connection:', err);
       setManualCrawlConnected(false);
+      setManualCrawlLiveSession(null);
     }
   };
 
@@ -6347,87 +6341,6 @@ function App() {
   const detectRunLive = Boolean(detectRun
     && ['starting', 'running', 'pending', 'cancelling'].includes(detectRun.status));
 
-  // The run panel under the card's buttons. Live runs get a progress bar; finished ones get a one-line
-  // summary the operator can dismiss. Nothing here sends a request - it reads /status.
-  const renderDetectRunStatus = () => {
-    const s = detectRun || {};
-    const planned = Number(s.planned || 0);
-    const sent = Number(s.sent || 0);
-    const pct = planned > 0 ? Math.min(100, Math.round((sent / planned) * 100)) : 0;
-    const dismiss = () => { stopDetectPolling(); setDetectRun(null); };
-
-    // Running or starting: one compact centered line with a slim progress bar, the same shape the
-    // Consolidate Attack Vectors card uses for its probe, and a link-style cancel rather than a button.
-    if (s.status === 'starting' || detectRunLive) {
-      const cancelling = s.status === 'cancelling';
-      return (
-        <div className="small text-center w-100">
-          <div className="text-white-50 mb-1">
-            <Spinner animation="border" size="sm" className="me-2" />
-            {s.status === 'starting'
-              ? 'starting active flow detection'
-              : cancelling
-                ? 'cancelling'
-                : `detecting flows ${sent.toLocaleString()}${planned ? ` of ${planned.toLocaleString()}` : ''}`}
-            {s.status !== 'starting' && !cancelling && s.redirects
-              ? `, ${Number(s.redirects).toLocaleString()} redirects` : ''}
-            {s.status !== 'starting' && !cancelling && (
-              <Button
-                variant="link"
-                className="p-0 ms-2 text-danger small align-baseline"
-                onClick={handleCancelDetectFlows}
-              >
-                cancel
-              </Button>
-            )}
-          </div>
-          <ProgressBar
-            now={planned > 0 ? pct : 100}
-            striped
-            animated
-            variant={cancelling ? 'warning' : 'danger'}
-            style={{ height: '6px' }}
-          />
-        </div>
-      );
-    }
-
-    // Terminal: one coloured line with a dismiss link, not a full alert box.
-    let color = 'rgba(255,255,255,0.55)';
-    let text = '';
-    if (s.status === 'completed') {
-      color = '#20c997';
-      text = `detection complete: ${sent.toLocaleString()} request${sent === 1 ? '' : 's'} sent`
-        + (s.redirects ? `, ${Number(s.redirects).toLocaleString()} redirect${s.redirects === 1 ? '' : 's'}` : '')
-        + (s.errors ? `, ${Number(s.errors).toLocaleString()} error${s.errors === 1 ? '' : 's'}` : '');
-    } else if (s.status === 'aborted') {
-      color = '#fd7e14';
-      text = `detection aborted after ${sent.toLocaleString()} request${sent === 1 ? '' : 's'}`
-        + (s.abort_reason ? `: ${s.abort_reason}` : '');
-    } else if (s.status === 'cancelled') {
-      text = `detection cancelled after ${sent.toLocaleString()} request${sent === 1 ? '' : 's'}`;
-    } else if (s.status === 'error') {
-      color = '#dc3545';
-      text = s.last_error || 'the detection run failed';
-    } else {
-      // idle after a run we were showing - nothing to say.
-      return null;
-    }
-
-    return (
-      <div className="small text-center w-100" style={{ color }}>
-        {text}
-        <Button
-          variant="link"
-          className="p-0 ms-2 text-white-50 small align-baseline"
-          onClick={dismiss}
-        >
-          dismiss
-        </Button>
-      </div>
-    );
-  };
-
   // XSS. One status object per tool, keyed by tool key, holding both the eligibility figures (which
   // exist before any scan has run, so the card can say 27/71 up front) and the latest run.
   const [vectorToolStatus, setVectorToolStatus] = useState({});
@@ -6666,6 +6579,13 @@ function App() {
         + 'nothing has been measured for this run.',
     }
     : triageCardLine(triageRunStatus);
+
+  const handleStartTriageRun = async () => {
+    if (!activeTarget) return null;
+    const data = await apiPost(`/api/triage/${activeTarget.id}/run`, {});
+    await loadTriageRunStatus();
+    return data;
+  };
 
   // Cooperative on the server, same as the reflection cancel: every pair the run has not reached
   // is written as UNTESTED with a reason when the loop unwinds. A killed process would leave those
@@ -8185,6 +8105,7 @@ function App() {
     handleCancelEndpointScan,
     handleCancelReflectionProbe,
     handleCancelTriageRun,
+    handleStartTriageRun,
     handleConsolidate,
     handleConsolidateAttackSurface,
     handleConsolidateAttackVectors,
@@ -8374,6 +8295,7 @@ function App() {
     manualCrawlAdjacentHostCount,
     manualCrawlAuthHostCount,
     manualCrawlConnected,
+    manualCrawlLiveSession,
     manualCrawlDirectCount,
     metabigorNetworkRanges,
     methodChooserIntent,
@@ -8442,9 +8364,7 @@ function App() {
     needsSetupDetails: null,
     needsSetupTools: null,
     openConfigUpload,
-    paramScanProgressLabel,
     paramTargetCounts,
-    renderDetectRunStatus,
     replace,
     reverseWhoisDomains,
     route,

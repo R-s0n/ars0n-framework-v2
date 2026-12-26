@@ -1,20 +1,22 @@
 import { ATTACK_TOOL_SECTIONS } from '../../data/attackTools';
 
 export const THREAT_TEST_STATUS = {
-  untested: { border: '#6c757d', badge: 'secondary', label: 'Untested', className: '' },
-  validated: { border: '#20c997', badge: 'success', label: 'Validated', className: 'threat-validated' },
-  rejected: { border: '#dc3545', badge: 'danger', label: 'Rejected', className: '' },
-  not_enough_info: { border: '#ffc107', badge: 'warning', text: 'dark', label: 'Not Enough Info', className: '' },
+  untested: { key: 'untested', tone: 'off', label: 'Untested', itemClass: '' },
+  validated: { key: 'validated', tone: 'success', label: 'Validated', itemClass: 'is-validated threat-validated' },
+  rejected: { key: 'rejected', tone: 'off', label: 'Rejected', itemClass: 'is-rejected' },
+  not_enough_info: { key: 'not_enough_info', tone: 'warning', label: 'Not enough info', itemClass: 'is-not-enough-info' },
 };
 
 export const threatTestStatus = (status) => THREAT_TEST_STATUS[status] || THREAT_TEST_STATUS.untested;
 
 export const THREAT_SEVERITY = {
-  critical: { label: 'Critical', bg: '#7f1d1d', fg: '#fecaca' },
-  high: { label: 'High', bg: '#9a3412', fg: '#fed7aa' },
-  moderate: { label: 'Moderate', bg: '#854d0e', fg: '#fde68a' },
-  low: { label: 'Low', bg: '#1e3a5f', fg: '#bfdbfe' },
-  informational: { label: 'Informational', bg: '#334155', fg: '#cbd5e1' },
+  critical: { key: 'critical', label: 'Critical' },
+  high: { key: 'high', label: 'High' },
+  moderate: { key: 'medium', label: 'Medium' },
+  medium: { key: 'medium', label: 'Medium' },
+  low: { key: 'low', label: 'Low' },
+  informational: { key: 'info', label: 'Info' },
+  info: { key: 'info', label: 'Info' },
 };
 
 export const threatSeverity = (v) => THREAT_SEVERITY[String(v || '').toLowerCase()] || null;
@@ -22,9 +24,9 @@ export const threatSeverity = (v) => THREAT_SEVERITY[String(v || '').toLowerCase
 export const THREAT_SEVERITY_FILTERS = [
   { key: 'critical', label: 'Critical' },
   { key: 'high', label: 'High' },
-  { key: 'moderate', label: 'Moderate' },
+  { key: 'moderate', label: 'Medium' },
   { key: 'low', label: 'Low' },
-  { key: 'informational', label: 'Informational' },
+  { key: 'informational', label: 'Info' },
   { key: 'unset', label: 'No severity set' },
 ];
 
@@ -37,8 +39,12 @@ export const THREAT_AUTH_FILTERS = [
 export const THREAT_STATUS_FILTERS = ['validated', 'not_enough_info', 'untested', 'rejected']
   .map((key) => ({ key, label: THREAT_TEST_STATUS[key].label }));
 
-export const threatSeverityKey = (t) =>
-  (threatSeverity(t.severity) ? String(t.severity).toLowerCase() : 'unset');
+export const threatSeverityKey = (t) => {
+  const raw = String(t?.severity || '').toLowerCase();
+  if (raw === 'medium') return 'moderate';
+  if (raw === 'info') return 'informational';
+  return threatSeverity(raw) ? raw : 'unset';
+};
 
 export const threatAuthKey = (t) =>
   (typeof t.authenticated === 'boolean' ? (t.authenticated ? 'yes' : 'no') : 'unset');

@@ -541,3 +541,168 @@
 .af-turnoff-scope {
   margin-top: var(--space-3);
 }
+
+/* Threat model results panels (2.16.5) */
+.af-threat-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+.af-threat-panel {
+  padding: var(--space-4);
+  background: var(--surface-panel);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  margin-bottom: var(--space-4);
+}
+.af-threat-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+}
+.af-threat-panel-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+.af-threat-panel-count {
+  margin-left: var(--space-2);
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+.af-threat-panel-desc {
+  margin: 0 0 var(--space-3);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.af-threat-empty {
+  text-align: center;
+  color: var(--text-secondary);
+  padding: var(--space-4) 0;
+  font-size: 13px;
+}
+.af-threat-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.af-threat-item {
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-canvas);
+  overflow: hidden;
+}
+.af-threat-item.is-validated {
+  border-color: var(--success-icon);
+}
+.af-threat-item.is-rejected {
+  border-color: var(--border-subtle);
+}
+.af-threat-item.is-not-enough-info {
+  border-color: var(--warning-icon);
+}
+.af-threat-summary {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-3);
+  background: transparent;
+  border: 0;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+}
+.af-threat-summary:hover {
+  background: var(--surface-raised);
+}
+.af-threat-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+}
+.af-threat-code {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+.af-threat-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+.af-threat-url {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-secondary);
+  word-break: break-all;
+}
+.af-threat-body {
+  padding: var(--space-3);
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  font-size: 13px;
+  color: var(--text);
+}
+.af-threat-field-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: var(--space-1);
+}
+.af-threat-verdict-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-hairline);
+}
+.af-threat-filter-menu {
+  padding: var(--space-2) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.af-threat-filter-opt {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+.af-waf-posture {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.af-waf-posture-lead {
+  color: var(--text);
+  font-weight: 500;
+}
+.af-waf-posture-lead.is-danger {
+  color: var(--danger-text);
+}
+
