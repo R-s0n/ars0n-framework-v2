@@ -1,7 +1,7 @@
 import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import VectorToolResultsModal from './VectorToolResultsModal';
 import VectorToolConfigModal from './VectorToolConfigModal';
-import AttackToolCard from '../components/AttackToolCard';
+import { VectorScanCard } from '../workspace/url/URLAttackSectionBodies';
 import GraphQLEndpointHelper, { appendEndpoints } from './GraphQLEndpointHelper';
 import { ATTACK_TOOL_SECTIONS } from '../data/attackTools';
 import { WIRED_CATEGORIES } from '../data/wiredCategories';
@@ -309,9 +309,9 @@ test('the coverage panel is not drawn twice while the vector tab is open', async
 // The card must never advertise the full table for a tool that cannot scan it, or the operator reads
 // a clean result for vectors that were never sent.
 test('the card shows eligible of total rather than total', () => {
-  render(<AttackToolCard tool={TOOL} status={STATUS} />);
-  expect(screen.getByText('27/71')).toBeInTheDocument();
-  expect(screen.getByText('Eligible Attack Vectors')).toBeInTheDocument();
+  render(<VectorScanCard tool={TOOL} status={STATUS} />);
+  expect(document.querySelector('.af-stat-v').textContent).toMatch(/27\s*\/\s*71/);
+  expect(screen.getByText('Eligible vectors')).toBeInTheDocument();
 });
 
 test('the card shows scan position while a scan is running', () => {
@@ -319,11 +319,12 @@ test('the card shows scan position while a scan is running', () => {
     ...STATUS,
     scan: { ...STATUS.scan, status: 'running', completed_vectors: 14, finding_count: 3 },
   };
-  render(<AttackToolCard tool={TOOL} status={running} />);
-  expect(screen.getByText('14/27')).toBeInTheDocument();
-  expect(screen.getByText('Vectors Scanned')).toBeInTheDocument();
-  // Scan is disabled while one is already running, so a second is not started by accident.
-  expect(screen.getByRole('button', { name: 'Scanning' })).toBeDisabled();
+  render(<VectorScanCard tool={TOOL} status={running} />);
+  expect(screen.getByText('Vector 14 of 27')).toBeInTheDocument();
+  // Busy primary keeps focus via aria-busy/aria-disabled rather than HTML disabled.
+  const busyBtn = screen.getByRole('button', { name: /Scanning\u2026/i });
+  expect(busyBtn).toHaveAttribute('aria-busy', 'true');
+  expect(busyBtn).toHaveAttribute('aria-disabled', 'true');
 });
 
 // A cache scan tests a URL, and vectors sharing one are scanned once between them. The card must
@@ -334,23 +335,19 @@ test('the card counts URLs, not vectors, for a tool that deduplicates', () => {
     eligibility: { eligible: 71, total: 71, scan_count: 34, scan_unit: 'URL', reachable: ['query'] },
     scan: { status: 'completed', finding_count: 2, eligible_vectors: 34, completed_vectors: 34 },
   };
-  render(<AttackToolCard tool={TOOL} status={cache} />);
+  render(<VectorScanCard tool={TOOL} status={cache} />);
   expect(screen.getByText('34')).toBeInTheDocument();
-  expect(screen.getByText('URLs to Scan')).toBeInTheDocument();
-  // The dedupe sublabel was removed from the card: it made the card's height depend on the data,
-  // which shifted the buttons relative to the card beside it. The number it explained is still on
-  // screen, and the explanation lives in the results modal.
+  expect(screen.getByText('URLs to scan')).toBeInTheDocument();
   expect(screen.queryByText(/from 71 attack vectors/)).not.toBeInTheDocument();
 });
 
 test('the card renders without a status, for tools that are not wired up', () => {
-  render(<AttackToolCard tool={{ key: 'x', name: 'X', url: 'https://e.invalid', description: 'd' }} />);
+  render(<VectorScanCard tool={{ key: 'x', name: 'X', url: 'https://e.invalid', description: 'd' }} />);
   expect(screen.getByRole('button', { name: 'Scan' })).toBeInTheDocument();
 });
 
 // The card must render its numbers from the EXACT payload the API returns before any scan has run,
-// which has no `scan` key at all. The mocked status used above always carried one, so a card that
-// only rendered when a scan existed would have passed every test and shown nothing in the app.
+// which has no `scan` key at all.
 test('the card shows numbers before any scan has ever run', () => {
   const beforeAnyScan = {
     eligibility: {
@@ -364,11 +361,9 @@ test('the card shows numbers before any scan has ever run', () => {
     tool: 'nuclei-dast', tool_name: 'Nuclei DAST',
     // No `scan` key: nothing has run yet.
   };
-  render(<AttackToolCard tool={TOOL} status={beforeAnyScan} />);
-  expect(screen.getByText('39/71')).toBeInTheDocument();
-  expect(screen.getByText('Eligible Attack Vectors')).toBeInTheDocument();
-  // The insertion-point sublabel was removed for the same reason. Pinned as ABSENT so it is not
-  // reintroduced by accident.
+  render(<VectorScanCard tool={TOOL} status={beforeAnyScan} />);
+  expect(document.querySelector('.af-stat-v').textContent).toMatch(/39\s*\/\s*71/);
+  expect(screen.getByText('Eligible vectors')).toBeInTheDocument();
   expect(screen.queryByText('query, body only')).not.toBeInTheDocument();
 });
 

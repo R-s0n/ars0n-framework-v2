@@ -1,22 +1,26 @@
-import React, { useState } from 'react';
-import AttackToolCard from '../../components/AttackToolCard';
+import React, { useMemo, useState } from 'react';
 import ThreatFlowLinks from '../../components/ThreatFlowLinks';
 import ThreatNotes from '../../components/ThreatNotes';
 import {
   Button,
   CardGrid,
+  MetricGrid,
   OverflowMenu,
   SegmentedControl,
   SeverityBadge,
   StatusPill,
   ToolCard,
 } from '../../components/ui';
+import { TOOL_NAMES } from '../../data/toolNames';
+import { useScanActions, useScanState } from '../../scan/useScanState';
 import { useToolPreferences } from '../../scan/useToolPreferences';
+import { normalizeScanStatus } from '../../utils/formatters';
 import {
   THREAT_AUTH_FILTERS,
   THREAT_SEVERITY_FILTERS,
   THREAT_STATUS_FILTERS,
   allChecked,
+  insertionPointLabel,
   threatAuthKey,
   threatSeverity,
   threatSeverityKey,
@@ -25,29 +29,242 @@ import {
   threatTitle,
   visibleThreats,
 } from '../shared/threatHelpers';
-import { Col, Row } from 'react-bootstrap';
+
+const SCAN_UNIT_META = {
+  vector: { singular: 'Vector', plural: 'Vectors' },
+  URL: { singular: 'URL', plural: 'URLs' },
+  url: { singular: 'URL', plural: 'URLs' },
+  endpoint: { singular: 'Endpoint', plural: 'Endpoints' },
+  repository: { singular: 'Repository', plural: 'Repositories' },
+  request: { singular: 'Request', plural: 'Requests' },
+  token: { singular: 'Token', plural: 'Tokens' },
+};
+
+function scanUnitMeta(rawUnit) {
+  return SCAN_UNIT_META[rawUnit] || SCAN_UNIT_META.vector;
+}
+
+function buildStandaloneScanState(tool, status) {
+  const s = status?.scan;
+  const unitInfo = scanUnitMeta(status?.eligibility?.scan_unit);
+  if (!s) {
+    return {
+      toolKey: tool.key,
+      name: TOOL_NAMES[tool.key]?.name || tool.name,
+      status: 'not_run',
+      label: 'Not run',
+      tone: 'off',
+      isLive: false,
+      isBusy: false,
+      hasEverRun: false,
+      runCount: 0,
+      canCancel: false,
+    };
+  }
+  const norm = normalizeScanStatus(s.status, { pendingMeans: 'running' });
+  const isLive = norm.key === 'running' || norm.key === 'queued' || norm.key === 'cancelling';
+  const hasEverRun = !isLive && norm.key !== 'not_run';
+  return {
+    toolKey: tool.key,
+    name: TOOL_NAMES[tool.key]?.name || tool.name,
+    status: norm.key,
+    label: norm.label,
+    tone: norm.tone,
+    isLive,
+    isBusy: isLive,
+    hasEverRun: hasEverRun || Boolean(s.finding_count > 0),
+    runCount: hasEverRun ? 1 : 0,
+    canCancel: isLive,
+    progress:
+      isLive && typeof s.eligible_vectors === 'number' && s.eligible_vectors > 0
+        ? { done: s.completed_vectors || 0, total: s.eligible_vectors, noun: unitInfo.singular }
+        : null,
+    currentItem: s.current_host || null,
+    startedAt: s.created_at ? new Date(s.created_at).getTime() : null,
+    finishedAt: s.completed_at ? new Date(s.completed_at).getTime() : null,
+    error: s.error ? { summary: s.error, detail: s.error } : null,
+  };
+}
+
+/**
+ * Single URL Attack tool card built on ToolCard (BUILD-SPEC 2.16.4).
+ * Works inside ScanStateProvider and standalone in unit tests.
+ */
+export function VectorScanCard({
+  tool,
+  sectionKey = null,
+  status = null,
+  disabled = false,
+  onConfig = null,
+  onScan = null,
+  onResults = null,
+}) {
+  const storeScan = useScanState(tool.key);
+  const { isTurnedOff } = useToolPreferences();
+  const { start } = useScanActions(tool.key, { sectionKey, isTurnedOff });
+
+  const standaloneScan = useMemo(() => buildStandaloneScanState(tool, status), [tool, status]);
+  const effectiveScan =
+    storeScan && (storeScan.status !== 'not_run' || storeScan.hasEverRun || storeScan.startError)
+      ? storeScan
+      : standaloneScan;
+
+  const eligibility = status?.eligibility || null;
+  const rawUnit = eligibility?.scan_unit || 'vector';
+  const unitInfo = scanUnitMeta(rawUnit);
+  const scanCount = eligibility?.scan_count;
+  const dedupes =
+    rawUnit !== 'vector' &&
+    scanCount !== undefined &&
+    scanCount !== null &&
+    scanCount !== eligibility?.eligible;
+
+  let eligibilityMetric;
+  if (!eligibility) {
+    eligibilityMetric = {
+      label: 'Eligible vectors',
+      value: null,
+      emptyReason: 'Not read yet',
+    };
+  } else if (rawUnit === 'vector') {
+    eligibilityMetric = {
+      label: 'Eligible vectors',
+      value: eligibility.eligible,
+      of: eligibility.total,
+    };
+  } else if (dedupes) {
+    eligibilityMetric = {
+      label: `${unitInfo.plural} to scan`,
+      value: scanCount,
+    };
+  } else {
+    eligibilityMetric = {
+      label: `Eligible ${unitInfo.plural.toLowerCase()}`,
+      value: eligibility.eligible,
+      of: eligibility.total,
+    };
+  }
+
+  const findingsCount = status?.scan?.finding_count ?? effectiveScan.resultCount ?? 0;
+  const severityCounts = status?.scan?.severity_counts || null;
+  const cardKey = sectionKey ? `${sectionKey}/${tool.key}` : `url/attack-tools/${tool.key}`;
+
+  const handlePrimaryClick = () => {
+    if (!onScan) return;
+    if (storeScan && storeScan.targetId) {
+      start(() => onScan(tool));
+    } else {
+      onScan(tool);
+    }
+  };
+
+  return (
+    <ToolCard
+      cardKey={cardKey}
+      toolKey={TOOL_NAMES[tool.key] ? tool.key : null}
+      title={TOOL_NAMES[tool.key] ? undefined : tool.name}
+      titleHref={TOOL_NAMES[tool.key] ? undefined : (tool.url || null)}
+      description={TOOL_NAMES[tool.key] ? undefined : (tool.oneLine || tool.description)}
+      kind="scan"
+      scan={effectiveScan}
+      metrics={[
+        eligibilityMetric,
+        { label: 'Findings', value: findingsCount },
+      ]}
+      severity={findingsCount > 0 ? severityCounts : null}
+      actions={{
+        primary: {
+          label: 'Scan',
+          disabled,
+          onClick: handlePrimaryClick,
+        },
+        views: [
+          {
+            label: 'Results',
+            disabled: disabled || (!effectiveScan.hasEverRun && Boolean(status && !status.scan)),
+            onClick: () => onResults?.(tool),
+          },
+        ],
+        configure: {
+          disabled,
+          onClick: () => onConfig?.(tool),
+        },
+      }}
+    />
+  );
+}
 
 export function URLAttackToolSectionBody({ ws, section }) {
+  const { isTurnedOff } = useToolPreferences();
   const {
     activeTarget,
     handleAttackToolAction,
-    vectorToolStatus,
+    vectorToolStatus = {},
   } = ws;
+  const sectionKey = `url/${section.key}`;
+
+  const pointTotals = useMemo(() => {
+    const totals = {};
+    for (const tool of section.tools || []) {
+      const byPoint = vectorToolStatus[tool.key]?.eligibility?.by_point;
+      if (!byPoint || typeof byPoint !== 'object') continue;
+      for (const [pt, n] of Object.entries(byPoint)) {
+        if (typeof n === 'number' && n > (totals[pt] || 0)) {
+          totals[pt] = n;
+        }
+      }
+    }
+    return Object.entries(totals);
+  }, [section.tools, vectorToolStatus]);
+
   return (
-    <Row className="mb-4 g-3">
-      {section.tools.map((tool) => (
-        <Col md={section.tools.length >= 3 ? 4 : 6} key={tool.key}>
-          <AttackToolCard
-            tool={tool}
-            status={vectorToolStatus[tool.key]}
-            disabled={!activeTarget}
-            onConfig={(t) => handleAttackToolAction('Config', t)}
-            onScan={(t) => handleAttackToolAction('Scan', t)}
-            onResults={(t) => handleAttackToolAction('Results', t)}
+    <>
+      <CardGrid
+        sectionKey={sectionKey}
+        cards={(section.tools || []).map((tool) => ({
+          cardKey: `${sectionKey}/${tool.key}`,
+          toolKey: tool.key,
+          turnedOff: isTurnedOff(tool.key),
+          element: (
+            <VectorScanCard
+              tool={tool}
+              sectionKey={sectionKey}
+              status={vectorToolStatus[tool.key]}
+              disabled={!activeTarget}
+              onConfig={(t) => handleAttackToolAction('Config', t)}
+              onScan={(t) => handleAttackToolAction('Scan', t)}
+              onResults={(t) => handleAttackToolAction('Results', t)}
+            />
+          ),
+        }))}
+      />
+
+      <section className="af-eligible-panel" aria-label="Eligible vectors for this section">
+        <div className="af-eligible-panel-head">
+          <h2>Eligible vectors for this section</h2>
+          <span className="af-eligible-panel-note">
+            Change the rules in{' '}
+            <a className="af-inline-link" href="#/url/attack-vectors">
+              Consolidate attack vectors
+            </a>
+            , Configure.
+          </span>
+        </div>
+        {pointTotals.length > 0 ? (
+          <MetricGrid
+            metrics={pointTotals.map(([pt, n]) => ({
+              label: insertionPointLabel(pt),
+              value: n,
+            }))}
+            variant="card"
           />
-        </Col>
-      ))}
-    </Row>
+        ) : (
+          <p className="af-eligible-panel-empty">
+            No eligible attack vectors recorded for this section yet.
+          </p>
+        )}
+      </section>
+    </>
   );
 }
 

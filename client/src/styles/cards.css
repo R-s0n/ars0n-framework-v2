@@ -706,3 +706,38 @@
   color: var(--danger-text);
 }
 
+/* Eligible vectors panel under Attack tools grids (2.16.4) */
+.af-eligible-panel {
+  margin-top: var(--space-4);
+  padding: var(--space-4);
+  background: var(--surface-panel);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.af-eligible-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.af-eligible-panel-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+.af-eligible-panel-note {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.af-eligible-panel-empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-tertiary);
+}
+
+
