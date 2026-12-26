@@ -158,7 +158,6 @@ import monitorX8ScanStatus from './utils/monitorX8ScanStatus';
 // measured run is 676 of 800 verdict rows. normalizeTriageStatus and triageCardLine live in the
 // modal because the card line and the modal must say the same thing about the same run, and two
 // spellings of "not knowing is not clean" is two answers to the same question.
-import AttackToolCard from './components/AttackToolCard';
 import { ATTACK_TOOL_SECTIONS } from './data/attackTools';
 import { WIRED_CATEGORIES } from './data/wiredCategories';
 
@@ -6666,33 +6665,27 @@ function App() {
     return () => clearInterval(timer);
   }, [activeTarget, anyVectorToolRunning, loadVectorToolStatus]);
 
-  // The tools that are actually built. Everything else still says so rather than opening an empty
-  // modal, because a Config screen with no settings in it is harder to read than a message.
   const startVectorToolScan = async (tool) => {
     const category = VECTOR_TOOL_CATEGORY.get(tool.key);
-    if (!activeTarget || !category) return;
-    try {
-      const res = await fetch(`/api/${category}/${activeTarget.id}/${tool.key}/scan`, { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) {
-        notify(`${tool.name} scan failed`, data.message || 'The scan could not be started.', 'warning');
-        return;
-      }
-      await loadVectorToolStatus(tool.key);
-    } catch (err) {
-      notify(`${tool.name} scan failed`, err.message, 'warning');
-    }
+    if (!activeTarget || !category) return null;
+    const data = await apiPost(`/api/${category}/${activeTarget.id}/${tool.key}/scan`, {});
+    await loadVectorToolStatus(tool.key);
+    return data;
   };
 
   const handleAttackToolAction = (action, tool) => {
-    if (VECTOR_TOOL_CATEGORY.has(tool.key)) {
-      if (action === 'Config') { setVectorTool(tool); setShowVectorConfigModal(true); return; }
-      if (action === 'Results') { setVectorTool(tool); setShowVectorResultsModal(true); return; }
-      startVectorToolScan(tool);
-      return;
+    if (!VECTOR_TOOL_CATEGORY.has(tool.key)) return null;
+    if (action === 'Config') {
+      setVectorTool(tool);
+      setShowVectorConfigModal(true);
+      return null;
     }
-    notify(`${tool.name}: ${action} not wired up yet`,
-      `The card is in place; ${action.toLowerCase()} for ${tool.name} is not built yet.`, 'warning');
+    if (action === 'Results') {
+      setVectorTool(tool);
+      setShowVectorResultsModal(true);
+      return null;
+    }
+    return startVectorToolScan(tool);
   };
 
   const handleAddAttackVectorManually = () => setShowAddAttackVectorModal(true);
