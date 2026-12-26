@@ -102,7 +102,7 @@ export const COMPANY_SECTIONS = [
       'These tools need an API key or a paid plan. Each finds root domains the company owns that no-key sources miss. Keys live in Settings, API keys; a card without its key says so and links there.',
     helpKey: 'companyRootDomainDiscoveryAPI',
     actions: (ws) => [
-      { label: 'API keys', onClick: () => ws.setShowAPIKeysConfigModal?.(true) },
+      { label: 'API keys', onClick: () => ws.handleOpenSettingsApiKeys?.() },
     ],
     jobs: [
       { key: 'securitytrails-company' },
