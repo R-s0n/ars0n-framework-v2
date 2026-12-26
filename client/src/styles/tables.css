@@ -2737,3 +2737,147 @@
   background-color: var(--red-tint);
   transition: width var(--duration-fast) var(--ease-out);
 }
+
+/* ============================================================================
+ * A9 Settings & Administration left-rail sheets (BUILD-SPEC 3.12, 3.15.1)
+ * ============================================================================ */
+
+.af-a9-layout {
+  display: grid;
+  grid-template-columns: var(--rail-w) minmax(0, 1fr);
+  min-height: 62vh;
+  max-height: calc(100vh - 13rem);
+  overflow: hidden;
+  flex: 1 1 auto;
+}
+
+@media (max-width: 959px) {
+  .af-a9-layout {
+    grid-template-columns: 1fr;
+    max-height: none;
+  }
+}
+
+.af-a9-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-3);
+  border-right: 1px solid var(--border-hairline);
+  background-color: var(--surface-panel);
+  overflow-y: auto;
+}
+
+.af-a9-rail-item {
+  appearance: none;
+  border: 0;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--font-size-13);
+  font-weight: var(--font-weight-medium);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  text-align: left;
+  cursor: pointer;
+  transition: var(--transition-colors);
+}
+
+.af-a9-rail-item:hover {
+  background-color: var(--surface-raised);
+  color: var(--text);
+}
+
+.af-a9-rail-item.is-selected {
+  background-color: var(--surface-raised);
+  color: var(--text);
+  box-shadow: inset 2px 0 0 var(--red-tint);
+}
+
+.af-a9-rail-item:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.af-a9-rail-sep {
+  height: 1px;
+  background-color: var(--border-hairline);
+  margin: var(--space-2) 0;
+}
+
+.af-a9-panel {
+  padding: var(--space-5);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  background-color: var(--surface-canvas);
+}
+
+.af-a9-savebar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-hairline);
+}
+
+.af-a9-rate-row {
+  display: grid;
+  grid-template-columns: 12rem minmax(0, 1fr) 4.5rem;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.af-a9-rate-row:last-child {
+  border-bottom: 0;
+}
+
+.af-a9-key-choice-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-panel);
+}
+
+.af-a9-data-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-panel);
+}
+
+.af-a9-recovery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+  gap: var(--space-2);
+}
+
+.af-a9-recovery-code {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-canvas);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-12);
+  text-align: center;
+}

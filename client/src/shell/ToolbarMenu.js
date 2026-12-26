@@ -8,10 +8,7 @@ import { OverflowMenu } from '../components/ui';
 export default function ToolbarMenu({
   user,
   isAdmin,
-  canAdminOps,
   workspaceHref = '#/',
-  onOpenImport,
-  onOpenExport,
   onOpenAccountSecurity,
   onOpenTeamAdmin,
   onSignOut,
@@ -77,24 +74,6 @@ export default function ToolbarMenu({
       { id: 'nav-tools', label: 'Tools', href: '#/tools' },
       { type: 'separator' }
     );
-  }
-
-  // TODO(shell): switch to Settings, Data once PR 4-A9 ships the Data panel.
-  if (canAdminOps && onOpenImport) {
-    items.push({
-      id: 'import-db',
-      label: 'Import database',
-      icon: 'bi-upload',
-      onClick: onOpenImport,
-    });
-  }
-  if (canAdminOps && onOpenExport) {
-    items.push({
-      id: 'export-data',
-      label: 'Export data',
-      icon: 'bi-download',
-      onClick: onOpenExport,
-    });
   }
 
   if (onOpenAccountSecurity) {

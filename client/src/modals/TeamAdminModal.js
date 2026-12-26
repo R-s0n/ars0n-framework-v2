@@ -1,31 +1,41 @@
-import { useState, useEffect, useCallback } from 'react';
-import { Modal, Tabs, Tab, Button, Form, Alert, Table, Badge, Spinner } from 'react-bootstrap';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Form } from 'react-bootstrap';
+import {
+  AppModal,
+  Button,
+  Callout,
+  DataTable,
+  InlineConfirm,
+  PanelHead,
+} from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
+import { formatCount, formatTimestamp } from '../utils/formatters';
 
-function formatDate(val) {
-  if (!val) return '-';
-  try {
-    return new Date(val).toLocaleString();
-  } catch {
-    return String(val);
-  }
-}
-
-export default function TeamAdminModal({ show, handleClose }) {
+export default function TeamAdminModal({ show, handleClose, onHide }) {
+  const closeFn = onHide || handleClose;
   const { user, isAdmin } = useAuth();
+
   const [activeTab, setActiveTab] = useState('users');
   const [users, setUsers] = useState([]);
   const [invites, setInvites] = useState([]);
   const [auditEvents, setAuditEvents] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
 
-  // Invite creation form
+  // Invite form
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState('member');
   const [inviteHours, setInviteHours] = useState(72);
   const [createdInvite, setCreatedInvite] = useState(null);
+
+  // Confirm state for destructive / privilege actions
+  const [pendingAction, setPendingAction] = useState(null);
+
+  // Audit filters
+  const [actorFilter, setActorFilter] = useState('');
+  const [actionFilter, setActionFilter] = useState('');
 
   const loadAll = useCallback(async () => {
     if (!show || !isAdmin) return;
@@ -50,7 +60,7 @@ export default function TeamAdminModal({ show, handleClose }) {
         setAuditEvents(d.events || []);
       }
     } catch (err) {
-      setError(err.message || 'Failed loading admin data');
+      setError(err.message || 'Could not load team administration data.');
     } finally {
       setLoading(false);
     }
@@ -61,17 +71,17 @@ export default function TeamAdminModal({ show, handleClose }) {
       setError('');
       setInfo('');
       setCreatedInvite(null);
+      setPendingAction(null);
       loadAll();
     }
   }, [show, loadAll]);
 
   const copyText = (text) => {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(() => setInfo('Copied to clipboard.')).catch(() => {});
-    }
+    navigator.clipboard?.writeText?.(text).then(() => setInfo('Copied to clipboard.')).catch(() => {});
   };
 
   const handleUpdateUser = async (targetUser, patch) => {
+    setBusy(true);
     setError('');
     setInfo('');
     try {
@@ -81,16 +91,20 @@ export default function TeamAdminModal({ show, handleClose }) {
         body: JSON.stringify(patch),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || 'Failed updating user');
+      if (!res.ok) throw new Error(data.message || 'Could not update user.');
       setInfo(`Updated ${targetUser.email}.`);
+      setPendingAction(null);
       await loadAll();
     } catch (err) {
       setError(err.message);
+    } finally {
+      setBusy(false);
     }
   };
 
   const handleCreateInvite = async (e) => {
     e.preventDefault();
+    setBusy(true);
     setError('');
     setInfo('');
     try {
@@ -104,27 +118,307 @@ export default function TeamAdminModal({ show, handleClose }) {
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || 'Failed creating invite');
+      if (!res.ok) throw new Error(data.message || 'Could not create invite.');
       setCreatedInvite(data);
       setInviteEmail('');
-      setInfo('Invite link generated. Copy and share it with your collaborator.');
       await loadAll();
     } catch (err) {
       setError(err.message);
+    } finally {
+      setBusy(false);
     }
   };
 
-  const handleDeleteInvite = async (id) => {
+  const handleRevokeInvite = async (invite) => {
+    setBusy(true);
     setError('');
     try {
-      const res = await fetch(`/api/admin/invites/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error('Failed revoking invite');
-      setInvites((prev) => prev.filter((inv) => inv.id !== id));
+      const res = await fetch(`/api/admin/invites/${encodeURIComponent(invite.id)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) throw new Error('Could not revoke invite.');
+      setInvites((prev) => prev.filter((inv) => inv.id !== invite.id));
+      setPendingAction(null);
       setInfo('Invite revoked.');
     } catch (err) {
       setError(err.message);
+    } finally {
+      setBusy(false);
     }
   };
+
+  const handleConfirmPending = () => {
+    if (!pendingAction) return;
+    if (pendingAction.kind === 'role') {
+      handleUpdateUser(pendingAction.target, { role: pendingAction.nextRole });
+    } else if (pendingAction.kind === 'disable') {
+      handleUpdateUser(pendingAction.target, { disabled: true });
+    } else if (pendingAction.kind === 'revoke-invite') {
+      handleRevokeInvite(pendingAction.invite);
+    }
+  };
+
+  const userColumns = useMemo(
+    () => [
+      {
+        key: 'email',
+        label: 'User',
+        accessor: (u) => u.display_name || u.email,
+        render: (u) => (
+          <div>
+            <div>{u.display_name || u.email}</div>
+            {u.display_name && <div className="af-a5-hint">{u.email}</div>}
+          </div>
+        ),
+      },
+      {
+        key: 'role',
+        label: 'Role',
+        render: (u) => (
+          <span className={`af-a5-tag${u.role === 'admin' ? ' is-info' : ''}`}>{u.role}</span>
+        ),
+      },
+      {
+        key: 'totp_enabled',
+        label: 'MFA',
+        accessor: (u) => (u.totp_enabled ? 'TOTP' : 'Off'),
+        render: (u) => (
+          <span className={`af-a5-tag${u.totp_enabled ? ' is-success' : ''}`}>
+            {u.totp_enabled ? 'TOTP' : 'Off'}
+          </span>
+        ),
+      },
+      {
+        key: 'disabled',
+        label: 'Status',
+        accessor: (u) => (u.disabled ? 'Disabled' : 'Active'),
+        render: (u) => (
+          <span className={`af-a5-tag${u.disabled ? ' is-warning' : ' is-success'}`}>
+            {u.disabled ? 'Disabled' : 'Active'}
+          </span>
+        ),
+      },
+      {
+        key: 'created_at',
+        label: 'Created',
+        type: 'timestamp',
+        render: (u) => formatTimestamp(u.created_at),
+      },
+    ],
+    []
+  );
+
+  const userRowActions = useCallback(
+    (u) => {
+      if (user && user.id === u.id) return [];
+      const items = [];
+      if (u.role === 'admin') {
+        items.push({
+          key: 'demote',
+          label: 'Demote to member',
+          tone: 'danger',
+          onSelect: () =>
+            setPendingAction({
+              kind: 'role',
+              target: u,
+              nextRole: 'member',
+              tone: 'danger',
+              title: `Demote ${u.email} to member?`,
+              body: 'They will lose admin access to workspace settings, users, and database import/export.',
+              confirmLabel: 'Demote user',
+            }),
+        });
+      } else {
+        items.push({
+          key: 'make-admin',
+          label: 'Make admin',
+          onSelect: () =>
+            setPendingAction({
+              kind: 'role',
+              target: u,
+              nextRole: 'admin',
+              tone: 'primary',
+              title: `Make ${u.email} an admin?`,
+              body: 'Admins can manage all users, API keys, MCP secrets, and database exports.',
+              confirmLabel: 'Make admin',
+            }),
+        });
+      }
+      if (u.disabled) {
+        items.push({
+          key: 'enable',
+          label: 'Re-enable user',
+          onSelect: () => handleUpdateUser(u, { disabled: false }),
+        });
+      } else {
+        items.push({
+          key: 'disable',
+          label: 'Disable user',
+          tone: 'danger',
+          onSelect: () =>
+            setPendingAction({
+              kind: 'disable',
+              target: u,
+              tone: 'danger',
+              title: `Disable ${u.email}?`,
+              body: 'Their active sessions will stop working until re-enabled.',
+              confirmLabel: 'Disable user',
+            }),
+        });
+      }
+      return items;
+    },
+    [user]
+  );
+
+  const inviteColumns = useMemo(
+    () => [
+      {
+        key: 'email',
+        label: 'Email lock',
+        accessor: (inv) => inv.email || 'Any email',
+        render: (inv) => inv.email || <span className="af-cell-muted">Any email</span>,
+      },
+      {
+        key: 'role',
+        label: 'Role',
+        render: (inv) => <span className="af-a5-tag">{inv.role}</span>,
+      },
+      {
+        key: 'status',
+        label: 'Status',
+        accessor: (inv) => (inv.used_at ? 'Accepted' : inv.expired ? 'Expired' : 'Pending'),
+        render: (inv) => (
+          <span
+            className={`af-a5-tag${inv.used_at ? ' is-success' : inv.expired ? '' : ' is-info'}`}
+          >
+            {inv.used_at ? 'Accepted' : inv.expired ? 'Expired' : 'Pending'}
+          </span>
+        ),
+      },
+      {
+        key: 'expires_at',
+        label: 'Expires',
+        type: 'timestamp',
+        render: (inv) => formatTimestamp(inv.expires_at),
+      },
+    ],
+    []
+  );
+
+  const inviteRowActions = useCallback(
+    (inv) =>
+      inv.used_at
+        ? []
+        : [
+            {
+              key: 'revoke',
+              label: 'Revoke invite',
+              icon: 'bi-trash',
+              tone: 'danger',
+              onSelect: () =>
+                setPendingAction({
+                  kind: 'revoke-invite',
+                  invite: inv,
+                  tone: 'danger',
+                  title: `Revoke invite for ${inv.email || 'any email'}?`,
+                  body: 'The invite link will stop working immediately.',
+                  confirmLabel: 'Revoke invite',
+                }),
+            },
+          ],
+    []
+  );
+
+  const actorOptions = useMemo(() => {
+    const counts = new Map();
+    for (const ev of auditEvents) {
+      const actor = ev.actor_email || ev.actor_user_id || '';
+      if (actor) counts.set(actor, (counts.get(actor) || 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  }, [auditEvents]);
+
+  const actionOptions = useMemo(() => {
+    const counts = new Map();
+    for (const ev of auditEvents) {
+      if (ev.action) counts.set(ev.action, (counts.get(ev.action) || 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  }, [auditEvents]);
+
+  const filteredAuditEvents = useMemo(() => {
+    return auditEvents.filter((ev) => {
+      const actor = ev.actor_email || ev.actor_user_id || '';
+      if (actorFilter && actor !== actorFilter) return false;
+      if (actionFilter && ev.action !== actionFilter) return false;
+      return true;
+    });
+  }, [auditEvents, actorFilter, actionFilter]);
+
+  const auditFacets = useMemo(
+    () => [
+      {
+        key: 'actor',
+        label: 'Actor',
+        kind: 'select',
+        value: actorFilter,
+        onChange: setActorFilter,
+        options: [
+          { value: '', label: 'Any actor' },
+          ...actorOptions.map(([a, n]) => ({ value: a, label: a, count: n })),
+        ],
+      },
+      {
+        key: 'action',
+        label: 'Action',
+        kind: 'select',
+        value: actionFilter,
+        onChange: setActionFilter,
+        options: [
+          { value: '', label: 'Any action' },
+          ...actionOptions.map(([a, n]) => ({ value: a, label: a, count: n })),
+        ],
+      },
+    ],
+    [actorFilter, actorOptions, actionFilter, actionOptions]
+  );
+
+  const auditColumns = useMemo(
+    () => [
+      {
+        key: 'created_at',
+        label: 'Time',
+        type: 'timestamp',
+        render: (ev) => formatTimestamp(ev.created_at),
+      },
+      {
+        key: 'actor',
+        label: 'Actor',
+        accessor: (ev) => ev.actor_email || ev.actor_user_id || '-',
+      },
+      {
+        key: 'action',
+        label: 'Action',
+        type: 'text',
+        mono: true,
+      },
+      {
+        key: 'resource',
+        label: 'Resource',
+        accessor: (ev) =>
+          ev.resource_type
+            ? `${ev.resource_type}${ev.resource_id ? `:${ev.resource_id.slice(0, 8)}` : ''}`
+            : '-',
+      },
+      {
+        key: 'ip_address',
+        label: 'IP',
+        type: 'ip',
+      },
+    ],
+    []
+  );
 
   if (!isAdmin) return null;
 
@@ -132,89 +426,104 @@ export default function TeamAdminModal({ show, handleClose }) {
     ? `${window.location.origin}/invite?token=${encodeURIComponent(createdInvite.invite_token)}`
     : '';
 
+  const railItems = [
+    { id: 'users', label: 'Users', count: users.length },
+    { id: 'invites', label: 'Invites', count: invites.length },
+    { id: 'audit', label: 'Audit log', count: auditEvents.length },
+  ];
+
   return (
-    <Modal data-bs-theme="dark" show={show} onHide={handleClose} size="xl" centered>
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">
-          <i className="bi bi-people-fill me-2"></i>
-          Team &amp; Workspace Administration
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        {error && <Alert variant="danger" className="py-2 small">{error}</Alert>}
-        {info && <Alert variant="info" className="py-2 small">{info}</Alert>}
+    <AppModal
+      show={show}
+      onHide={closeFn}
+      size="xl"
+      bodyFlush
+      title="Team and audit log"
+      lead="Manage workspace members, collaborator invites, and audit history."
+      headerActions={
+        <Button
+          tier="icon"
+          size="sm"
+          icon="bi-arrow-clockwise"
+          aria-label="Refresh admin data"
+          disabled={loading}
+          onClick={loadAll}
+        />
+      }
+      closeInFooter
+      footerMeta="Each panel saves on its own"
+    >
+      <div className="af-a9-layout">
+        <nav className="af-a9-rail" aria-label="Team administration sections">
+          {railItems.map((item) => {
+            const selected = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`af-a9-rail-item${selected ? ' is-selected' : ''}`}
+                aria-current={selected ? 'page' : undefined}
+                onClick={() => {
+                  setActiveTab(item.id);
+                  setPendingAction(null);
+                }}
+              >
+                <span>{item.label}</span>
+                <span className="af-config-rail-count af-tabular">
+                  {formatCount(item.count)}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
 
-        <Tabs activeKey={activeTab} onSelect={(k) => setActiveTab(k || 'users')} className="mb-3">
-          <Tab eventKey="users" title={`Users (${users.length})`}>
-            <Table size="sm" hover responsive className="align-middle mb-0">
-              <thead>
-                <tr>
-                  <th>User</th>
-                  <th>Role</th>
-                  <th>MFA</th>
-                  <th>Status</th>
-                  <th>Created</th>
-                  <th className="text-end">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.map((u) => (
-                  <tr key={u.id}>
-                    <td>
-                      <div className="fw-semibold">{u.display_name || u.email}</div>
-                      <div className="small text-secondary">{u.email}</div>
-                    </td>
-                    <td>
-                      <Badge bg={u.role === 'admin' ? 'danger' : 'secondary'}>{u.role}</Badge>
-                    </td>
-                    <td>
-                      {u.totp_enabled ? (
-                        <Badge bg="success">TOTP</Badge>
-                      ) : (
-                        <Badge bg="secondary">Off</Badge>
-                      )}
-                    </td>
-                    <td>
-                      {u.disabled ? (
-                        <Badge bg="warning" text="dark">Disabled</Badge>
-                      ) : (
-                        <Badge bg="success">Active</Badge>
-                      )}
-                    </td>
-                    <td className="small text-secondary">{formatDate(u.created_at)}</td>
-                    <td className="text-end">
-                      <div className="d-inline-flex gap-2">
-                        <Button
-                          size="sm"
-                          variant="outline-light"
-                          disabled={user && user.id === u.id}
-                          onClick={() => handleUpdateUser(u, { role: u.role === 'admin' ? 'member' : 'admin' })}
-                        >
-                          {u.role === 'admin' ? 'Demote to Member' : 'Make Admin'}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant={u.disabled ? 'outline-success' : 'outline-danger'}
-                          disabled={user && user.id === u.id}
-                          onClick={() => handleUpdateUser(u, { disabled: !u.disabled })}
-                        >
-                          {u.disabled ? 'Re-enable' : 'Disable'}
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
-          </Tab>
+        <section className="af-a9-panel">
+          {error && <Callout tone="danger" compact>{error}</Callout>}
+          {info && <Callout tone="success" compact>{info}</Callout>}
 
-          <Tab eventKey="invites" title={`Invites (${invites.length})`}>
-            <div className="mb-3 p-3 rounded border border-secondary">
-              <h6 className="mb-2">Generate Collaborator Invite</h6>
-              <Form onSubmit={handleCreateInvite}>
-                <div className="row g-2 align-items-end">
-                  <div className="col-md-5">
-                    <Form.Label className="small">Lock to Email (optional)</Form.Label>
+          <InlineConfirm
+            open={Boolean(pendingAction)}
+            tone={pendingAction?.tone || 'danger'}
+            title={pendingAction?.title || ''}
+            body={pendingAction?.body || ''}
+            confirmLabel={pendingAction?.confirmLabel || 'Confirm'}
+            pending={busy}
+            onCancel={() => {
+              if (busy) return;
+              setPendingAction(null);
+            }}
+            onConfirm={handleConfirmPending}
+          />
+
+          {activeTab === 'users' && (
+            <>
+              <PanelHead
+                title="Users"
+                lead="Promote or demote admins and disable accounts."
+              />
+              <DataTable
+                columns={userColumns}
+                rows={users}
+                rowKey={(u) => String(u.id)}
+                filter={false}
+                rowActions={userRowActions}
+                status={loading ? 'loading' : 'ready'}
+                persist={false}
+              />
+            </>
+          )}
+
+          {activeTab === 'invites' && (
+            <>
+              <PanelHead
+                title="Invites"
+                lead="Generate single-use invite links for collaborators."
+              />
+
+              <Form className="af-a5-card" onSubmit={handleCreateInvite}>
+                <div className="af-a5-form-grid">
+                  <div>
+                    <Form.Label className="af-a5-hint mb-1">Lock to email (optional)</Form.Label>
                     <Form.Control
                       size="sm"
                       type="email"
@@ -223,15 +532,19 @@ export default function TeamAdminModal({ show, handleClose }) {
                       onChange={(e) => setInviteEmail(e.target.value)}
                     />
                   </div>
-                  <div className="col-md-3">
-                    <Form.Label className="small">Role</Form.Label>
-                    <Form.Select size="sm" value={inviteRole} onChange={(e) => setInviteRole(e.target.value)}>
+                  <div>
+                    <Form.Label className="af-a5-hint mb-1">Role</Form.Label>
+                    <Form.Select
+                      size="sm"
+                      value={inviteRole}
+                      onChange={(e) => setInviteRole(e.target.value)}
+                    >
                       <option value="member">Member (collaborator)</option>
                       <option value="admin">Admin (full control)</option>
                     </Form.Select>
                   </div>
-                  <div className="col-md-2">
-                    <Form.Label className="small">Expires (hrs)</Form.Label>
+                  <div>
+                    <Form.Label className="af-a5-hint mb-1">Expires (hours)</Form.Label>
                     <Form.Control
                       size="sm"
                       type="number"
@@ -241,119 +554,95 @@ export default function TeamAdminModal({ show, handleClose }) {
                       onChange={(e) => setInviteHours(e.target.value)}
                     />
                   </div>
-                  <div className="col-md-2">
-                    <Button type="submit" size="sm" variant="danger" className="w-100">
-                      Create Invite
-                    </Button>
-                  </div>
                 </div>
+                <div>
+                  <Button type="submit" tier="primary" size="sm" busy={busy} disabled={busy}>
+                    Create invite
+                  </Button>
+                </div>
+
+                {createdInvite && (
+                  <div className="af-a5-stack">
+                    <Callout tone="warning" compact>
+                      Shown once. Share this single-use invite link with your collaborator.
+                    </Callout>
+                    <pre className="af-a5-well">{inviteURL}</pre>
+                    <div>
+                      <Button tier="secondary" size="sm" onClick={() => copyText(inviteURL)}>
+                        Copy link
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </Form>
 
-              {createdInvite && (
-                <div className="mt-3 p-2 rounded" style={{ backgroundColor: '#101014', border: '1px solid #dc3545' }}>
-                  <div className="small text-warning mb-1">Share this single-use invite link (shown once):</div>
-                  <div className="d-flex justify-content-between align-items-center gap-2">
-                    <code className="small text-break text-light">{inviteURL}</code>
-                    <Button size="sm" variant="outline-light" onClick={() => copyText(inviteURL)}>
-                      Copy Link
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </div>
+              <DataTable
+                columns={inviteColumns}
+                rows={invites}
+                rowKey={(inv) => String(inv.id)}
+                filter={false}
+                rowActions={inviteRowActions}
+                status={loading ? 'loading' : 'ready'}
+                persist={false}
+                emptyTitle="No invites yet"
+                emptyDescription="Create an invite link above to onboard teammates."
+              />
+            </>
+          )}
 
-            <Table size="sm" hover responsive className="align-middle mb-0">
-              <thead>
-                <tr>
-                  <th>Email Lock</th>
-                  <th>Role</th>
-                  <th>Status</th>
-                  <th>Expires</th>
-                  <th className="text-end">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {invites.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="text-center text-secondary py-3">No invites yet.</td>
-                  </tr>
-                ) : (
-                  invites.map((inv) => (
-                    <tr key={inv.id}>
-                      <td>{inv.email || <span className="text-secondary">Any email</span>}</td>
-                      <td><Badge bg={inv.role === 'admin' ? 'danger' : 'secondary'}>{inv.role}</Badge></td>
-                      <td>
-                        {inv.used_at ? (
-                          <Badge bg="success">Accepted</Badge>
-                        ) : inv.expired ? (
-                          <Badge bg="secondary">Expired</Badge>
-                        ) : (
-                          <Badge bg="info">Pending</Badge>
-                        )}
-                      </td>
-                      <td className="small text-secondary">{formatDate(inv.expires_at)}</td>
-                      <td className="text-end">
-                        {!inv.used_at && (
-                          <Button size="sm" variant="outline-danger" onClick={() => handleDeleteInvite(inv.id)}>
-                            Revoke
-                          </Button>
-                        )}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </Table>
-          </Tab>
-
-          <Tab eventKey="audit" title={`Audit Log (${auditEvents.length})`}>
-            <div className="d-flex justify-content-end mb-2">
-              <Button size="sm" variant="outline-light" onClick={loadAll} disabled={loading}>
-                {loading ? <Spinner size="sm" animation="border" /> : 'Refresh Log'}
-              </Button>
-            </div>
-            <div style={{ maxHeight: '55vh', overflowY: 'auto' }}>
-              <Table size="sm" hover responsive className="align-middle mb-0">
-                <thead>
-                  <tr>
-                    <th>Time</th>
-                    <th>Actor</th>
-                    <th>Action</th>
-                    <th>Resource</th>
-                    <th>IP</th>
-                    <th>Details</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {auditEvents.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="text-center text-secondary py-3">No audit events recorded yet.</td>
-                    </tr>
-                  ) : (
-                    auditEvents.map((ev) => (
-                      <tr key={ev.id}>
-                        <td className="small text-secondary text-nowrap">{formatDate(ev.created_at)}</td>
-                        <td className="small">{ev.actor_email || ev.actor_user_id || '-'}</td>
-                        <td><code className="small text-warning">{ev.action}</code></td>
-                        <td className="small text-secondary">
-                          {ev.resource_type}{ev.resource_id ? `:${ev.resource_id.slice(0, 8)}` : ''}
-                        </td>
-                        <td className="font-monospace small">{ev.ip_address || '-'}</td>
-                        <td className="small text-secondary text-break" style={{ maxWidth: '240px' }}>
-                          {ev.metadata && Object.keys(ev.metadata).length > 0 ? JSON.stringify(ev.metadata) : '-'}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </Table>
-            </div>
-          </Tab>
-        </Tabs>
-      </Modal.Body>
-      <Modal.Footer>
-        <Button variant="outline-secondary" onClick={handleClose}>Close</Button>
-      </Modal.Footer>
-    </Modal>
+          {activeTab === 'audit' && (
+            <>
+              <PanelHead
+                title="Audit log"
+                lead="Select an event to inspect its full metadata."
+              />
+              <DataTable
+                tableId="team-admin-audit-log"
+                noun={{ one: 'event', many: 'events' }}
+                columns={auditColumns}
+                rows={filteredAuditEvents}
+                rowKey={(ev) => String(ev.id)}
+                filter={{ preset: 'faceted', facets: auditFacets }}
+                searchable
+                searchPlaceholder="Filter audit log\u2026"
+                hasExternalFilters={Boolean(actorFilter || actionFilter)}
+                onClearExternalFilters={() => {
+                  setActorFilter('');
+                  setActionFilter('');
+                }}
+                exportable
+                exportFilename="audit-log"
+                status={loading ? 'loading' : 'ready'}
+                maxHeight="48vh"
+                detail={{
+                  render: (ev) => ({
+                    title: ev.action || 'Audit event',
+                    facts: [
+                      { label: 'Time', value: formatTimestamp(ev.created_at) },
+                      { label: 'Actor', value: ev.actor_email || ev.actor_user_id || '-' },
+                      { label: 'Resource type', value: ev.resource_type || '-' },
+                      { label: 'Resource ID', value: ev.resource_id || '-' },
+                      { label: 'IP address', value: ev.ip_address || '-' },
+                    ],
+                    blocks:
+                      ev.metadata && Object.keys(ev.metadata).length > 0
+                        ? [
+                            {
+                              kind: 'code',
+                              title: 'Metadata',
+                              text: JSON.stringify(ev.metadata, null, 2),
+                            },
+                          ]
+                        : [],
+                  }),
+                }}
+                emptyTitle="No audit events recorded"
+                emptyDescription="Administrative and authentication events appear here."
+              />
+            </>
+          )}
+        </section>
+      </div>
+    </AppModal>
   );
 }

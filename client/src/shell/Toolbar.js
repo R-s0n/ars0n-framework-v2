@@ -16,8 +16,6 @@ export default function Toolbar({
   onOpenSettings,
   onOpenAccountSecurity,
   onOpenTeamAdmin,
-  onOpenImport,
-  onOpenExport,
   activitySlot = null,
 }) {
   const { user, isAdmin, logout } = useAuth();
@@ -91,8 +89,6 @@ export default function Toolbar({
           isAdmin={isAdmin}
           canAdminOps={canAdminOps}
           workspaceHref={workspaceHref}
-          onOpenImport={onOpenImport}
-          onOpenExport={onOpenExport}
           onOpenAccountSecurity={onOpenAccountSecurity}
           onOpenTeamAdmin={onOpenTeamAdmin}
           onSignOut={logout}

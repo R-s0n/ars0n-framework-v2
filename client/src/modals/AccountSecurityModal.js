@@ -1,48 +1,62 @@
-import { useState, useEffect, useCallback } from 'react';
-import { Modal, Tabs, Tab, Button, Form, Alert, Table, Badge, Spinner, InputGroup } from 'react-bootstrap';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Form } from 'react-bootstrap';
+import {
+  AppModal,
+  Button,
+  Callout,
+  DataTable,
+  InlineConfirm,
+  PanelHead,
+  standardRowActions,
+} from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { isWebAuthnSupported, registerPasskey } from '../utils/authClient';
+import { formatCount, formatTimestamp } from '../utils/formatters';
 
-function formatDate(val) {
-  if (!val) return '-';
-  try {
-    return new Date(val).toLocaleString();
-  } catch {
-    return String(val);
-  }
-}
+const CLIENT_TYPE_LABELS = {
+  extension: 'Browser extension',
+  mcp: 'MCP client',
+  api: 'Command line',
+};
 
-export default function AccountSecurityModal({ show, handleClose }) {
+export default function AccountSecurityModal({ show, handleClose, onHide }) {
+  const closeFn = onHide || handleClose;
   const { user, isAdmin, refreshStatus } = useAuth();
+
   const [activeTab, setActiveTab] = useState('mfa');
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
   const [busy, setBusy] = useState(false);
 
-  // MFA & password state
+  // MFA & password
   const [enrollData, setEnrollData] = useState(null);
   const [mfaCode, setMfaCode] = useState('');
   const [recoveryCodes, setRecoveryCodes] = useState([]);
+  const [confirmRegenRecovery, setConfirmRegenRecovery] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
-  // Passkeys state
+  // Passkeys
   const [passkeys, setPasskeys] = useState([]);
   const [passkeyLabel, setPasskeyLabel] = useState('');
+  const [pendingDeletePasskey, setPendingDeletePasskey] = useState(null);
 
-  // Tokens & Extension Pairing state
+  // Tokens & pairing
   const [tokens, setTokens] = useState([]);
+  const [createTokenOpen, setCreateTokenOpen] = useState(false);
   const [tokenName, setTokenName] = useState('');
   const [tokenClientType, setTokenClientType] = useState('mcp');
   const [tokenScopes, setTokenScopes] = useState(['mcp:read', 'mcp:hunt']);
   const [tokenExpiryDays, setTokenExpiryDays] = useState(90);
   const [createdToken, setCreatedToken] = useState(null);
+  const [pendingRevokeToken, setPendingRevokeToken] = useState(null);
   const [pairCodeData, setPairCodeData] = useState(null);
   const [pairDeviceName, setPairDeviceName] = useState('Chrome Extension');
 
-  // Sessions state
+  // Active sessions
   const [sessions, setSessions] = useState([]);
+  const [pendingRevokeSession, setPendingRevokeSession] = useState(null);
 
   const loadSecurityData = useCallback(async () => {
     if (!show) return;
@@ -66,7 +80,7 @@ export default function AccountSecurityModal({ show, handleClose }) {
         setSessions(d.sessions || []);
       }
     } catch (err) {
-      setError(err.message || 'Failed loading security settings');
+      setError(err.message || 'Could not load security settings.');
     }
   }, [show]);
 
@@ -76,14 +90,16 @@ export default function AccountSecurityModal({ show, handleClose }) {
       setInfo('');
       setCreatedToken(null);
       setPairCodeData(null);
+      setConfirmRegenRecovery(false);
+      setPendingDeletePasskey(null);
+      setPendingRevokeToken(null);
+      setPendingRevokeSession(null);
       loadSecurityData();
     }
   }, [show, loadSecurityData]);
 
   const copyText = (text) => {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(() => setInfo('Copied to clipboard.')).catch(() => {});
-    }
+    navigator.clipboard?.writeText?.(text).then(() => setInfo('Copied to clipboard.')).catch(() => {});
   };
 
   const handleStartMFAEnroll = async () => {
@@ -93,7 +109,7 @@ export default function AccountSecurityModal({ show, handleClose }) {
     try {
       const res = await fetch('/api/auth/mfa/enroll', { method: 'POST' });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || 'Failed starting MFA enrollment');
+      if (!res.ok) throw new Error(data.message || 'Could not start MFA enrollment.');
       setEnrollData(data);
     } catch (err) {
       setError(err.message);
@@ -114,11 +130,11 @@ export default function AccountSecurityModal({ show, handleClose }) {
         body: JSON.stringify({ code: mfaCode.trim() }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || 'Invalid authenticator code');
+      if (!res.ok) throw new Error(data.message || 'Invalid authenticator code.');
       setRecoveryCodes(data.recovery_codes || []);
       setEnrollData(null);
       setMfaCode('');
-      setInfo('Two-factor authentication enabled. Other active sessions were terminated for security.');
+      setInfo('Two-factor authentication enabled. Other active sessions were terminated.');
       await refreshStatus();
       await loadSecurityData();
     } catch (err) {
@@ -128,16 +144,17 @@ export default function AccountSecurityModal({ show, handleClose }) {
     }
   };
 
-  const handleRegenerateRecovery = async () => {
+  const handleConfirmRegenRecovery = async () => {
     setError('');
     setInfo('');
     setBusy(true);
     try {
       const res = await fetch('/api/auth/mfa/recovery-codes', { method: 'POST' });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || 'Failed regenerating recovery codes');
+      if (!res.ok) throw new Error(data.message || 'Could not regenerate recovery codes.');
       setRecoveryCodes(data.recovery_codes || []);
-      setInfo('New recovery codes generated. Previous recovery codes are now invalid.');
+      setConfirmRegenRecovery(false);
+      setInfo('New recovery codes generated. Previous codes are now invalid.');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -165,7 +182,7 @@ export default function AccountSecurityModal({ show, handleClose }) {
         body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || 'Password update failed');
+      if (!res.ok) throw new Error(data.message || 'Password update failed.');
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
@@ -186,24 +203,32 @@ export default function AccountSecurityModal({ show, handleClose }) {
     try {
       await registerPasskey(passkeyLabel || 'Hardware or Device Passkey');
       setPasskeyLabel('');
-      setInfo('Passkey registered successfully.');
+      setInfo('Passkey registered.');
       await loadSecurityData();
     } catch (err) {
-      setError(err.message || 'Passkey registration failed');
+      setError(err.message || 'Passkey registration failed.');
     } finally {
       setBusy(false);
     }
   };
 
-  const handleDeletePasskey = async (id) => {
+  const handleConfirmDeletePasskey = async () => {
+    if (!pendingDeletePasskey) return;
+    setBusy(true);
     setError('');
     try {
-      const res = await fetch(`/api/auth/webauthn/credentials/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error('Failed deleting passkey');
-      setPasskeys((prev) => prev.filter((p) => p.id !== id));
+      const res = await fetch(
+        `/api/auth/webauthn/credentials/${encodeURIComponent(pendingDeletePasskey.id)}`,
+        { method: 'DELETE' }
+      );
+      if (!res.ok) throw new Error('Could not remove passkey.');
+      setPasskeys((prev) => prev.filter((p) => p.id !== pendingDeletePasskey.id));
+      setPendingDeletePasskey(null);
       setInfo('Passkey removed.');
     } catch (err) {
       setError(err.message);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -241,10 +266,10 @@ export default function AccountSecurityModal({ show, handleClose }) {
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || 'Failed creating token');
+      if (!res.ok) throw new Error(data.message || 'Could not create token.');
       setCreatedToken(data);
       setTokenName('');
-      setInfo('Scoped token created. Copy it now, as it will not be shown again.');
+      setCreateTokenOpen(false);
       await loadSecurityData();
     } catch (err) {
       setError(err.message);
@@ -253,15 +278,22 @@ export default function AccountSecurityModal({ show, handleClose }) {
     }
   };
 
-  const handleRevokeToken = async (id) => {
+  const handleConfirmRevokeToken = async () => {
+    if (!pendingRevokeToken) return;
+    setBusy(true);
     setError('');
     try {
-      const res = await fetch(`/api/auth/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error('Failed revoking token');
-      setTokens((prev) => prev.filter((t) => t.id !== id));
+      const res = await fetch(`/api/auth/tokens/${encodeURIComponent(pendingRevokeToken.id)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) throw new Error('Could not revoke token.');
+      setTokens((prev) => prev.filter((t) => t.id !== pendingRevokeToken.id));
+      setPendingRevokeToken(null);
       setInfo('Token revoked.');
     } catch (err) {
       setError(err.message);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -276,9 +308,8 @@ export default function AccountSecurityModal({ show, handleClose }) {
         body: JSON.stringify({ name: pairDeviceName.trim() || 'Chrome Extension' }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || 'Failed generating pairing code');
+      if (!res.ok) throw new Error(data.message || 'Could not generate pairing code.');
       setPairCodeData(data);
-      setInfo('Extension pairing code generated (valid for 5 minutes).');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -286,116 +317,273 @@ export default function AccountSecurityModal({ show, handleClose }) {
     }
   };
 
-  const handleRevokeSession = async (id) => {
+  const handleConfirmRevokeSession = async () => {
+    if (!pendingRevokeSession) return;
+    setBusy(true);
     setError('');
     try {
-      const res = await fetch(`/api/auth/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error('Failed revoking session');
-      setSessions((prev) => prev.filter((s) => s.id !== id));
+      const res = await fetch(
+        `/api/auth/sessions/${encodeURIComponent(pendingRevokeSession.id)}`,
+        { method: 'DELETE' }
+      );
+      if (!res.ok) throw new Error('Could not revoke session.');
+      setSessions((prev) => prev.filter((s) => s.id !== pendingRevokeSession.id));
+      setPendingRevokeSession(null);
       setInfo('Session revoked.');
     } catch (err) {
       setError(err.message);
+    } finally {
+      setBusy(false);
     }
   };
 
-  return (
-    <Modal data-bs-theme="dark" show={show} onHide={handleClose} size="lg" centered>
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">
-          <i className="bi bi-shield-lock me-2"></i>
-          Account Security &amp; Pairing
-          {user && (
-            <Badge bg={isAdmin ? 'danger' : 'secondary'} className="ms-2" style={{ fontSize: '0.7rem' }}>
-              {user.role.toUpperCase()}
-            </Badge>
-          )}
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        {user && (
-          <div className="mb-3 small text-secondary">
-            Signed in as <strong className="text-white">{user.display_name || user.email}</strong> ({user.email})
-          </div>
-        )}
-        {error && <Alert variant="danger" className="py-2 small">{error}</Alert>}
-        {info && <Alert variant="info" className="py-2 small">{info}</Alert>}
+  const passkeyColumns = useMemo(
+    () => [
+      { key: 'label', label: 'Label', accessor: (pk) => pk.label || 'Passkey' },
+      { key: 'created_at', label: 'Created', type: 'timestamp', render: (pk) => formatTimestamp(pk.created_at) },
+      { key: 'last_used_at', label: 'Last used', type: 'timestamp', render: (pk) => (pk.last_used_at ? formatTimestamp(pk.last_used_at) : '-') },
+    ],
+    []
+  );
 
-        <Tabs activeKey={activeTab} onSelect={(k) => setActiveTab(k || 'mfa')} className="mb-3">
-          <Tab eventKey="mfa" title="MFA & Password">
-            <div className="mb-4 p-3 rounded border border-secondary">
-              <div className="d-flex justify-content-between align-items-center mb-2">
-                <div>
-                  <h6 className="mb-0">Two-Factor Authentication (TOTP)</h6>
-                  <small className="text-secondary">
-                    Status:{' '}
-                    {user && user.totp_enabled ? (
-                      <Badge bg="success">Enabled</Badge>
-                    ) : (
-                      <Badge bg="warning" text="dark">Not Enabled</Badge>
-                    )}
-                  </small>
-                </div>
-                <div className="d-flex gap-2">
-                  <Button size="sm" variant="outline-danger" disabled={busy} onClick={handleStartMFAEnroll}>
-                    {user && user.totp_enabled ? 'Rotate TOTP Secret' : 'Set Up TOTP'}
-                  </Button>
-                  {user && user.totp_enabled && (
-                    <Button size="sm" variant="outline-light" disabled={busy} onClick={handleRegenerateRecovery}>
-                      Regenerate Recovery Codes
+  const passkeyRowActions = useMemo(
+    () =>
+      standardRowActions({
+        onDelete: (pk) => setPendingDeletePasskey(pk),
+        deleteLabel: 'Remove passkey',
+      }),
+    []
+  );
+
+  const tokenColumns = useMemo(
+    () => [
+      { key: 'name', label: 'Name' },
+      {
+        key: 'client_type',
+        label: 'Client',
+        render: (tok) => CLIENT_TYPE_LABELS[tok.client_type] || tok.client_type,
+      },
+      {
+        key: 'created_at',
+        label: 'Created',
+        type: 'timestamp',
+        render: (tok) => (tok.created_at ? formatTimestamp(tok.created_at) : '-'),
+      },
+      {
+        key: 'last_used_at',
+        label: 'Last used',
+        type: 'timestamp',
+        render: (tok) => (tok.last_used_at ? formatTimestamp(tok.last_used_at) : '-'),
+      },
+    ],
+    []
+  );
+
+  const tokenRowActions = useMemo(
+    () =>
+      standardRowActions({
+        onDelete: (tok) => setPendingRevokeToken(tok),
+        deleteLabel: 'Revoke token',
+      }),
+    []
+  );
+
+  const sessionColumns = useMemo(
+    () => [
+      {
+        key: 'ip_address',
+        label: 'IP address',
+        type: 'ip',
+        render: (s) => (
+          <div className="af-a5-inline">
+            <code className="af-mono">{s.ip_address || '-'}</code>
+            {s.current && <span className="af-a5-tag is-info">Current</span>}
+          </div>
+        ),
+      },
+      {
+        key: 'user_agent',
+        label: 'Browser / Client',
+        render: (s) => s.user_agent || '-',
+      },
+      {
+        key: 'last_seen_at',
+        label: 'Last seen',
+        type: 'timestamp',
+        render: (s) => (s.last_seen_at ? formatTimestamp(s.last_seen_at) : '-'),
+      },
+    ],
+    []
+  );
+
+  const sessionRowActions = useMemo(
+    () => (s) =>
+      s.current
+        ? []
+        : [
+            {
+              key: 'revoke',
+              label: 'Revoke session',
+              icon: 'bi-trash',
+              tone: 'danger',
+              onSelect: () => setPendingRevokeSession(s),
+            },
+          ],
+    []
+  );
+
+  const lead = user
+    ? `Signed in as ${user.display_name || user.email} (${user.email}) \u00b7 ${isAdmin ? 'Admin' : 'Member'}`
+    : 'Manage two-factor authentication, passkeys, tokens, and sessions';
+
+  const railItems = [
+    { id: 'mfa', label: 'Two-factor and password' },
+    { id: 'passkeys', label: 'Passkeys', count: passkeys.length },
+    { id: 'tokens', label: 'Tokens', count: tokens.length },
+    { id: 'sessions', label: 'Active sessions', count: sessions.length },
+  ];
+
+  return (
+    <AppModal
+      show={show}
+      onHide={closeFn}
+      size="xl"
+      bodyFlush
+      title="Account security"
+      lead={lead}
+      closeInFooter
+      footerMeta="Each panel saves on its own"
+    >
+      <div className="af-a9-layout">
+        <nav className="af-a9-rail" aria-label="Account security sections">
+          {railItems.map((item) => {
+            const selected = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`af-a9-rail-item${selected ? ' is-selected' : ''}`}
+                aria-current={selected ? 'page' : undefined}
+                onClick={() => {
+                  setActiveTab(item.id);
+                  setError('');
+                  setInfo('');
+                }}
+              >
+                <span>{item.label}</span>
+                {item.count !== undefined && (
+                  <span className="af-config-rail-count af-tabular">
+                    {formatCount(item.count)}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        <section className="af-a9-panel">
+          {error && <Callout tone="danger" compact>{error}</Callout>}
+          {info && <Callout tone="success" compact>{info}</Callout>}
+
+          {activeTab === 'mfa' && (
+            <>
+              <PanelHead
+                title="Two-factor authentication"
+                meta={user?.totp_enabled ? 'Enabled' : 'Not enabled'}
+                actions={
+                  <>
+                    <Button tier="secondary" size="sm" disabled={busy} onClick={handleStartMFAEnroll}>
+                      {user?.totp_enabled ? 'Rotate TOTP secret' : 'Set up TOTP'}
                     </Button>
-                  )}
-                </div>
-              </div>
+                    {user?.totp_enabled && (
+                      <Button
+                        tier="secondary"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => setConfirmRegenRecovery(true)}
+                      >
+                        Regenerate recovery codes
+                      </Button>
+                    )}
+                  </>
+                }
+              />
+
+              <InlineConfirm
+                open={confirmRegenRecovery}
+                tone="danger"
+                title="Regenerate recovery codes?"
+                body="This invalidates all previously issued recovery codes immediately."
+                confirmLabel="Regenerate recovery codes"
+                pending={busy}
+                pendingLabel="Regenerating\u2026"
+                onCancel={() => {
+                  if (busy) return;
+                  setConfirmRegenRecovery(false);
+                }}
+                onConfirm={handleConfirmRegenRecovery}
+              />
 
               {enrollData && (
-                <div className="mt-3 p-3 rounded" style={{ backgroundColor: '#101014' }}>
-                  <div className="small text-secondary mb-1">Base32 Secret</div>
-                  <div className="d-flex gap-2 align-items-center mb-2">
-                    <code className="text-warning">{enrollData.secret}</code>
-                    <Button size="sm" variant="outline-light" onClick={() => copyText(enrollData.secret)}>Copy</Button>
+                <div className="af-a5-card">
+                  <div className="af-a5-split-head">
+                    <strong className="af-a5-card-title">Authenticator setup</strong>
+                    <Button tier="secondary" size="sm" onClick={() => copyText(enrollData.secret)}>
+                      Copy secret
+                    </Button>
                   </div>
-                  <div className="small text-secondary mb-1">otpauth URI</div>
-                  <code className="small text-break d-block mb-3 text-info">{enrollData.uri}</code>
-                  <Form onSubmit={handleVerifyMFA}>
-                    <InputGroup size="sm">
-                      <Form.Control
-                        type="text"
-                        inputMode="numeric"
-                        autoComplete="one-time-code"
-                        placeholder="Enter 6-digit code to activate"
-                        value={mfaCode}
-                        onChange={(e) => setMfaCode(e.target.value)}
-                      />
-                      <Button type="submit" variant="danger" disabled={busy || !mfaCode.trim()}>
-                        Verify &amp; Enable
-                      </Button>
-                    </InputGroup>
+                  <pre className="af-a5-well">{enrollData.secret}</pre>
+                  <div className="af-a5-hint">otpauth URI</div>
+                  <pre className="af-a5-well">{enrollData.uri}</pre>
+                  <Form className="af-a5-inline" onSubmit={handleVerifyMFA}>
+                    <Form.Control
+                      size="sm"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      style={{ maxWidth: '14rem' }}
+                      placeholder="6-digit code"
+                      value={mfaCode}
+                      onChange={(e) => setMfaCode(e.target.value)}
+                    />
+                    <Button
+                      type="submit"
+                      tier="primary"
+                      size="sm"
+                      busy={busy}
+                      disabled={busy || !mfaCode.trim()}
+                    >
+                      Verify and enable
+                    </Button>
                   </Form>
                 </div>
               )}
 
               {recoveryCodes.length > 0 && (
-                <div className="mt-3 p-3 rounded" style={{ backgroundColor: '#101014' }}>
-                  <div className="d-flex justify-content-between align-items-center mb-2">
-                    <strong className="small text-warning">Save These Single-Use Recovery Codes Now</strong>
-                    <Button size="sm" variant="outline-light" onClick={() => copyText(recoveryCodes.join('\n'))}>
-                      Copy All
-                    </Button>
-                  </div>
-                  <div className="d-flex flex-wrap gap-2">
+                <div className="af-a5-card">
+                  <Callout tone="warning" compact>
+                    Shown once. Save these single-use recovery codes before leaving this panel.
+                  </Callout>
+                  <div className="af-a9-recovery-grid">
                     {recoveryCodes.map((c) => (
-                      <code key={c} className="px-2 py-1 rounded bg-dark">{c}</code>
+                      <code key={c} className="af-a9-recovery-code">{c}</code>
                     ))}
+                  </div>
+                  <div>
+                    <Button tier="secondary" size="sm" onClick={() => copyText(recoveryCodes.join('\n'))}>
+                      Copy all codes
+                    </Button>
                   </div>
                 </div>
               )}
-            </div>
 
-            <div className="p-3 rounded border border-secondary">
-              <h6 className="mb-3">Change Password</h6>
-              <Form onSubmit={handleChangePassword}>
-                <Form.Group className="mb-2" controlId="acctCurPassword">
-                  <Form.Label className="small">Current Password</Form.Label>
+              <PanelHead
+                title="Change password"
+                lead="Updating your password revokes other active sessions."
+              />
+              <Form className="af-a5-stack" onSubmit={handleChangePassword}>
+                <Form.Group controlId="acctCurPassword">
+                  <Form.Label className="af-a5-muted mb-1">Current password</Form.Label>
                   <Form.Control
                     size="sm"
                     type="password"
@@ -405,8 +593,8 @@ export default function AccountSecurityModal({ show, handleClose }) {
                     onChange={(e) => setCurrentPassword(e.target.value)}
                   />
                 </Form.Group>
-                <Form.Group className="mb-2" controlId="acctNewPassword">
-                  <Form.Label className="small">New Password (min 12 characters)</Form.Label>
+                <Form.Group controlId="acctNewPassword">
+                  <Form.Label className="af-a5-muted mb-1">New password (min 12 characters)</Form.Label>
                   <Form.Control
                     size="sm"
                     type="password"
@@ -417,8 +605,8 @@ export default function AccountSecurityModal({ show, handleClose }) {
                     onChange={(e) => setNewPassword(e.target.value)}
                   />
                 </Form.Group>
-                <Form.Group className="mb-3" controlId="acctConfirmPassword">
-                  <Form.Label className="small">Confirm New Password</Form.Label>
+                <Form.Group controlId="acctConfirmPassword">
+                  <Form.Label className="af-a5-muted mb-1">Confirm new password</Form.Label>
                   <Form.Control
                     size="sm"
                     type="password"
@@ -429,255 +617,280 @@ export default function AccountSecurityModal({ show, handleClose }) {
                     onChange={(e) => setConfirmPassword(e.target.value)}
                   />
                 </Form.Group>
-                <Button type="submit" size="sm" variant="danger" disabled={busy}>
-                  Update Password
-                </Button>
+                <div className="af-a9-savebar">
+                  <Button type="submit" tier="primary" size="md" busy={busy} disabled={busy}>
+                    Update password
+                  </Button>
+                </div>
               </Form>
-            </div>
-          </Tab>
+            </>
+          )}
 
-          <Tab eventKey="passkeys" title={`Passkeys (${passkeys.length})`}>
-            <div className="mb-3 p-3 rounded border border-secondary">
-              <h6 className="mb-2">Register a Passkey (YubiKey / Touch ID / Windows Hello)</h6>
+          {activeTab === 'passkeys' && (
+            <>
+              <PanelHead
+                title="Passkeys"
+                lead="Sign in with a hardware security key, Touch ID, or Windows Hello."
+              />
+
               {!isWebAuthnSupported() ? (
-                <Alert variant="warning" className="py-2 small mb-0">
+                <Callout tone="warning" compact>
                   WebAuthn requires HTTPS or localhost in a supported browser.
-                </Alert>
+                </Callout>
               ) : (
-                <Form onSubmit={handleRegisterPasskey}>
-                  <InputGroup size="sm">
+                <Form className="af-a5-add-bar" onSubmit={handleRegisterPasskey}>
+                  <div style={{ flex: '1 1 16rem' }}>
+                    <Form.Label htmlFor="af-pk-label" className="af-a5-muted mb-1">
+                      Passkey label
+                    </Form.Label>
                     <Form.Control
+                      id="af-pk-label"
+                      size="sm"
                       type="text"
-                      placeholder="Label (e.g. MacBook Touch ID, YubiKey 5)"
+                      placeholder="e.g. MacBook Touch ID, YubiKey 5"
                       value={passkeyLabel}
                       onChange={(e) => setPasskeyLabel(e.target.value)}
                     />
-                    <Button type="submit" variant="danger" disabled={busy}>
-                      {busy ? <Spinner size="sm" animation="border" /> : 'Register Passkey'}
-                    </Button>
-                  </InputGroup>
+                  </div>
+                  <Button type="submit" tier="primary" size="sm" busy={busy} disabled={busy}>
+                    Register passkey
+                  </Button>
                 </Form>
               )}
-            </div>
 
-            <Table size="sm" hover responsive className="mb-0 align-middle">
-              <thead>
-                <tr>
-                  <th>Label</th>
-                  <th>Created</th>
-                  <th>Last Used</th>
-                  <th style={{ width: '90px' }}></th>
-                </tr>
-              </thead>
-              <tbody>
-                {passkeys.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="text-center text-secondary py-3">
-                      No passkeys registered yet.
-                    </td>
-                  </tr>
-                ) : (
-                  passkeys.map((pk) => (
-                    <tr key={pk.id}>
-                      <td>{pk.label || 'Passkey'}</td>
-                      <td className="small text-secondary">{formatDate(pk.created_at)}</td>
-                      <td className="small text-secondary">{formatDate(pk.last_used_at)}</td>
-                      <td className="text-end">
-                        <Button size="sm" variant="outline-danger" onClick={() => handleDeletePasskey(pk.id)}>
-                          Remove
-                        </Button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </Table>
-          </Tab>
+              <InlineConfirm
+                open={Boolean(pendingDeletePasskey)}
+                tone="danger"
+                title={
+                  pendingDeletePasskey
+                    ? `Remove passkey "${pendingDeletePasskey.label || 'Passkey'}"?`
+                    : ''
+                }
+                body="This passkey will no longer sign you in."
+                confirmLabel="Remove passkey"
+                pending={busy}
+                pendingLabel="Removing\u2026"
+                onCancel={() => {
+                  if (busy) return;
+                  setPendingDeletePasskey(null);
+                }}
+                onConfirm={handleConfirmDeletePasskey}
+              />
 
-          <Tab eventKey="tokens" title={`Tokens & Extension (${tokens.length})`}>
-            <div className="mb-3 p-3 rounded border border-secondary">
-              <h6 className="text-danger mb-2">
-                <i className="bi bi-puzzle me-2"></i>
-                1-Click Chrome Extension Pairing
-              </h6>
-              <p className="small text-secondary mb-2">
-                Generate a short-lived 5-minute pairing code, then paste it into the Ars0n Chrome Extension under Connection Settings. The extension exchanges it for a least-privilege <code>ars0n_ext_...</code> Bearer token bound to your account.
-              </p>
-              <InputGroup size="sm" className="mb-2">
-                <Form.Control
-                  type="text"
-                  placeholder="Device label (e.g. Work Laptop Chrome)"
-                  value={pairDeviceName}
-                  onChange={(e) => setPairDeviceName(e.target.value)}
-                />
-                <Button variant="danger" disabled={busy} onClick={handleCreateExtensionPairCode}>
-                  Generate Pairing Code
-                </Button>
-              </InputGroup>
+              <DataTable
+                columns={passkeyColumns}
+                rows={passkeys}
+                rowKey={(pk) => String(pk.id)}
+                filter={false}
+                rowActions={passkeyRowActions}
+                persist={false}
+                emptyTitle="No passkeys registered"
+                emptyDescription="Register a hardware key or device biometric above."
+              />
+            </>
+          )}
 
-              {pairCodeData && (
-                <div className="p-2 rounded mt-2" style={{ backgroundColor: '#101014' }}>
-                  <div className="d-flex justify-content-between align-items-center gap-2">
-                    <code className="text-warning text-break">{pairCodeData.pair_code}</code>
-                    <Button size="sm" variant="outline-light" onClick={() => copyText(pairCodeData.pair_code)}>
-                      Copy Code
-                    </Button>
-                  </div>
-                  <div className="small text-secondary mt-1">
-                    Expires: {formatDate(pairCodeData.expires_at)}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="mb-3 p-3 rounded border border-secondary">
-              <h6 className="mb-2">Create Personal Scoped Token (MCP / API)</h6>
-              <Form onSubmit={handleCreateToken}>
-                <div className="row g-2 mb-2">
-                  <div className="col-md-5">
-                    <Form.Control
-                      size="sm"
-                      type="text"
-                      placeholder="Token name (e.g. Claude MCP)"
-                      value={tokenName}
-                      onChange={(e) => setTokenName(e.target.value)}
-                    />
-                  </div>
-                  <div className="col-md-4">
-                    <Form.Select
-                      size="sm"
-                      value={tokenClientType}
-                      onChange={(e) => handleClientTypeChange(e.target.value)}
-                    >
-                      <option value="mcp">MCP Agent (ars0n_mcp_)</option>
-                      <option value="api">API Automation (ars0n_api_)</option>
-                      <option value="extension">Extension (ars0n_ext_)</option>
-                    </Form.Select>
-                  </div>
-                  <div className="col-md-3">
-                    <Form.Control
-                      size="sm"
-                      type="number"
-                      min={1}
-                      max={365}
-                      value={tokenExpiryDays}
-                      onChange={(e) => setTokenExpiryDays(e.target.value)}
-                      title="Expiry in days"
-                    />
-                  </div>
-                </div>
-
-                <div className="d-flex flex-wrap gap-3 mb-2">
-                  {(scopeChoicesByClient[tokenClientType] || []).map((scope) => (
-                    <Form.Check
-                      key={scope}
-                      type="checkbox"
-                      id={`scope-${scope}`}
-                      label={<code className="small">{scope}</code>}
-                      checked={tokenScopes.includes(scope)}
-                      onChange={() => toggleScope(scope)}
-                    />
-                  ))}
-                </div>
-
-                <Button type="submit" size="sm" variant="outline-danger" disabled={busy || tokenScopes.length === 0}>
-                  Mint Scoped Token
-                </Button>
-              </Form>
+          {activeTab === 'tokens' && (
+            <>
+              <PanelHead
+                title="Tokens"
+                lead="For clients that act as you: the browser extension, MCP clients and scripts. A token shows only its name after you create it."
+                actions={
+                  <Button
+                    tier="primary"
+                    size="sm"
+                    icon="bi-plus-lg"
+                    onClick={() => setCreateTokenOpen((v) => !v)}
+                  >
+                    Create a token
+                  </Button>
+                }
+              />
 
               {createdToken && (
-                <div className="p-2 rounded mt-3" style={{ backgroundColor: '#101014', border: '1px solid #dc3545' }}>
-                  <div className="small text-warning mb-1">Copy this token now (shown once):</div>
-                  <div className="d-flex justify-content-between align-items-center gap-2">
-                    <code className="text-break text-light">{createdToken.token}</code>
-                    <Button size="sm" variant="outline-light" onClick={() => copyText(createdToken.token)}>
-                      Copy
+                <div className="af-a5-card">
+                  <Callout tone="warning" compact>
+                    Shown once. Copy this token now; it cannot be displayed again.
+                  </Callout>
+                  <pre className="af-a5-well">{createdToken.token}</pre>
+                  <div>
+                    <Button tier="secondary" size="sm" onClick={() => copyText(createdToken.token)}>
+                      Copy token
                     </Button>
                   </div>
                 </div>
               )}
-            </div>
 
-            <Table size="sm" hover responsive className="mb-0 align-middle">
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Type</th>
-                  <th>Prefix</th>
-                  <th>Scopes</th>
-                  <th>Last Used</th>
-                  <th style={{ width: '90px' }}></th>
-                </tr>
-              </thead>
-              <tbody>
-                {tokens.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="text-center text-secondary py-3">No active tokens.</td>
-                  </tr>
-                ) : (
-                  tokens.map((tok) => (
-                    <tr key={tok.id}>
-                      <td>{tok.name}</td>
-                      <td><Badge bg="secondary">{tok.client_type}</Badge></td>
-                      <td className="font-monospace small">{tok.token_prefix}...</td>
-                      <td className="small">{(tok.scopes || []).join(', ')}</td>
-                      <td className="small text-secondary">{formatDate(tok.last_used_at)}</td>
-                      <td className="text-end">
-                        <Button size="sm" variant="outline-danger" onClick={() => handleRevokeToken(tok.id)}>
-                          Revoke
-                        </Button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </Table>
-          </Tab>
+              {createTokenOpen && (
+                <Form className="af-a5-card" onSubmit={handleCreateToken}>
+                  <strong className="af-a5-card-title">Create scoped token</strong>
+                  <div className="af-a5-form-grid">
+                    <div>
+                      <Form.Label className="af-a5-hint mb-1">Name</Form.Label>
+                      <Form.Control
+                        size="sm"
+                        type="text"
+                        placeholder="e.g. Claude MCP"
+                        value={tokenName}
+                        onChange={(e) => setTokenName(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <Form.Label className="af-a5-hint mb-1">Client</Form.Label>
+                      <Form.Select
+                        size="sm"
+                        value={tokenClientType}
+                        onChange={(e) => handleClientTypeChange(e.target.value)}
+                      >
+                        <option value="mcp">MCP client</option>
+                        <option value="api">Command line</option>
+                        <option value="extension">Browser extension</option>
+                      </Form.Select>
+                    </div>
+                    <div>
+                      <Form.Label className="af-a5-hint mb-1">Expires in (days)</Form.Label>
+                      <Form.Control
+                        size="sm"
+                        type="number"
+                        min={1}
+                        max={365}
+                        value={tokenExpiryDays}
+                        onChange={(e) => setTokenExpiryDays(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <div className="af-a5-inline">
+                    {(scopeChoicesByClient[tokenClientType] || []).map((scope) => (
+                      <Form.Check
+                        key={scope}
+                        type="checkbox"
+                        id={`scope-${scope}`}
+                        className="af-a5-muted"
+                        label={<code>{scope}</code>}
+                        checked={tokenScopes.includes(scope)}
+                        onChange={() => toggleScope(scope)}
+                      />
+                    ))}
+                  </div>
+                  <div className="af-a5-inline">
+                    <Button
+                      type="submit"
+                      tier="primary"
+                      size="sm"
+                      busy={busy}
+                      disabled={busy || tokenScopes.length === 0}
+                    >
+                      Create token
+                    </Button>
+                    <Button tier="link" size="sm" onClick={() => setCreateTokenOpen(false)}>
+                      Cancel
+                    </Button>
+                  </div>
+                </Form>
+              )}
 
-          <Tab eventKey="sessions" title={`Active Sessions (${sessions.length})`}>
-            <Table size="sm" hover responsive className="mb-0 align-middle">
-              <thead>
-                <tr>
-                  <th>IP</th>
-                  <th>User Agent</th>
-                  <th>Last Seen</th>
-                  <th style={{ width: '90px' }}></th>
-                </tr>
-              </thead>
-              <tbody>
-                {sessions.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="text-center text-secondary py-3">No active sessions found.</td>
-                  </tr>
-                ) : (
-                  sessions.map((s) => (
-                    <tr key={s.id}>
-                      <td className="font-monospace small">
-                        {s.ip_address || '-'}
-                        {s.current && <Badge bg="danger" className="ms-2">Current</Badge>}
-                      </td>
-                      <td className="small text-secondary text-truncate" style={{ maxWidth: '240px' }} title={s.user_agent}>
-                        {s.user_agent || '-'}
-                      </td>
-                      <td className="small text-secondary">{formatDate(s.last_seen_at)}</td>
-                      <td className="text-end">
-                        {!s.current && (
-                          <Button size="sm" variant="outline-danger" onClick={() => handleRevokeSession(s.id)}>
-                            Revoke
-                          </Button>
-                        )}
-                      </td>
-                    </tr>
-                  ))
+              <div className="af-a5-card">
+                <strong className="af-a5-card-title">Browser extension pairing code</strong>
+                <div className="af-a5-hint">
+                  Generate a 5-minute pairing code and paste it into the Chrome extension under Connection Settings.
+                </div>
+                <div className="af-a5-inline">
+                  <Form.Control
+                    size="sm"
+                    style={{ flex: '1 1 14rem' }}
+                    placeholder="Device label (e.g. Work Laptop Chrome)"
+                    value={pairDeviceName}
+                    onChange={(e) => setPairDeviceName(e.target.value)}
+                  />
+                  <Button
+                    tier="secondary"
+                    size="sm"
+                    busy={busy}
+                    disabled={busy}
+                    onClick={handleCreateExtensionPairCode}
+                  >
+                    Generate pairing code
+                  </Button>
+                </div>
+                {pairCodeData && (
+                  <div className="af-a5-stack">
+                    <Callout tone="warning" compact>
+                      Shown once. Expires at {formatTimestamp(pairCodeData.expires_at)}.
+                    </Callout>
+                    <pre className="af-a5-well">{pairCodeData.pair_code}</pre>
+                    <div>
+                      <Button tier="secondary" size="sm" onClick={() => copyText(pairCodeData.pair_code)}>
+                        Copy code
+                      </Button>
+                    </div>
+                  </div>
                 )}
-              </tbody>
-            </Table>
-          </Tab>
-        </Tabs>
-      </Modal.Body>
-      <Modal.Footer>
-        <Button variant="outline-secondary" onClick={handleClose}>Close</Button>
-      </Modal.Footer>
-    </Modal>
+              </div>
+
+              <InlineConfirm
+                open={Boolean(pendingRevokeToken)}
+                tone="danger"
+                title={pendingRevokeToken ? `Revoke token "${pendingRevokeToken.name}"?` : ''}
+                body="Clients using this token will lose access immediately."
+                confirmLabel="Revoke token"
+                pending={busy}
+                pendingLabel="Revoking\u2026"
+                onCancel={() => {
+                  if (busy) return;
+                  setPendingRevokeToken(null);
+                }}
+                onConfirm={handleConfirmRevokeToken}
+              />
+
+              <DataTable
+                columns={tokenColumns}
+                rows={tokens}
+                rowKey={(tok) => String(tok.id)}
+                filter={false}
+                rowActions={tokenRowActions}
+                persist={false}
+                emptyTitle="No active tokens"
+                emptyDescription="Create a token above for MCP clients, scripts, or the browser extension."
+              />
+            </>
+          )}
+
+          {activeTab === 'sessions' && (
+            <>
+              <PanelHead
+                title="Active sessions"
+                lead="Browser sessions currently signed in to your account."
+              />
+
+              <InlineConfirm
+                open={Boolean(pendingRevokeSession)}
+                tone="danger"
+                title="Revoke this session?"
+                body="That browser will be signed out immediately."
+                confirmLabel="Revoke session"
+                pending={busy}
+                pendingLabel="Revoking\u2026"
+                onCancel={() => {
+                  if (busy) return;
+                  setPendingRevokeSession(null);
+                }}
+                onConfirm={handleConfirmRevokeSession}
+              />
+
+              <DataTable
+                columns={sessionColumns}
+                rows={sessions}
+                rowKey={(s) => String(s.id)}
+                filter={false}
+                rowActions={sessionRowActions}
+                persist={false}
+                emptyTitle="No active sessions"
+                emptyDescription="Only your current session is active."
+              />
+            </>
+          )}
+        </section>
+      </div>
+    </AppModal>
   );
 }

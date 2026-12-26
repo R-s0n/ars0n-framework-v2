@@ -200,7 +200,6 @@ const NucleiResultsModal = lazyNamed(() => import('./modals/NucleiResultsModal')
 const NucleiHistoryModal = lazyNamed(() => import('./modals/NucleiResultsModal'), 'NucleiHistoryModal');
 const MetabigorCompanyResultsModal = lazyNamed(() => import('./modals/MetabigorCompanyResultsModal'), 'MetabigorCompanyResultsModal');
 const MetabigorCompanyHistoryModal = lazyNamed(() => import('./modals/MetabigorCompanyResultsModal'), 'MetabigorCompanyHistoryModal');
-const APIKeysConfigModal = lazy(() => import('./modals/APIKeysConfigModal.js'));
 const ReverseWhoisModal = lazy(() => import('./modals/ReverseWhoisModal.js'));
 const SecurityTrailsCompanyResultsModal = lazyNamed(() => import('./modals/SecurityTrailsCompanyResultsModal'), 'SecurityTrailsCompanyResultsModal');
 const SecurityTrailsCompanyHistoryModal = lazyNamed(() => import('./modals/SecurityTrailsCompanyResultsModal'), 'SecurityTrailsCompanyHistoryModal');
@@ -821,7 +820,6 @@ function App() {
   const [showGoogleDorkingManualModal, setShowGoogleDorkingManualModal] = useState(false);
   const [googleDorkingDomains, setGoogleDorkingDomains] = useState([]);
   const [googleDorkingError, setGoogleDorkingError] = useState('');
-  const [showAPIKeysConfigModal, setShowAPIKeysConfigModal] = useState(false);
   const [settingsModalInitialTab, setSettingsModalInitialTab] = useState('rate-limits');
   const [showReverseWhoisResultsModal, setShowReverseWhoisResultsModal] = useState(false);
   const [showReverseWhoisManualModal, setShowReverseWhoisManualModal] = useState(false);
@@ -4248,8 +4246,7 @@ function App() {
     await fetchScopeTargets();
   };
 
-  const handleOpenSettingsOnAPIKeysTab = () => {
-    setShowAPIKeysConfigModal(false);
+  const handleOpenSettingsApiKeys = () => {
     setSettingsModalInitialTab('api-keys');
     setShowSettingsModal(true);
   };
@@ -8436,7 +8433,7 @@ function App() {
     setEndpointWorkflowError,
     setMethodChooserIntent,
     setShowAPIIntegrationModal,
-    setShowAPIKeysConfigModal,
+    handleOpenSettingsApiKeys,
     setShowAccountSecurityModal,
     setShowIPPortScanConfigModal,
     setShowNotesModal,
@@ -8604,6 +8601,19 @@ function App() {
         handleClose={handleCloseSettingsModal}
         initialTab={settingsModalInitialTab}
         onApiKeyDeleted={handleApiKeyDeleted}
+        onApiKeySelected={handleApiKeySelected}
+        onOpenImport={() => {
+          handleCloseSettingsModal();
+          handleOpenImportModal();
+        }}
+        onOpenExport={() => {
+          handleCloseSettingsModal();
+          handleOpenExportModal();
+        }}
+        onOpenTools={() => {
+          handleCloseSettingsModal();
+          handleOpenToolsModal();
+        }}
       /></Suspense>)}
 
       {showToolsModal && (<Suspense fallback={null}><ToolsModal
@@ -8949,17 +8959,6 @@ function App() {
         onDomainAdd={handleReverseWhoisDomainAdd}
         error={reverseWhoisError}
         onClearError={() => setReverseWhoisError('')}
-      /></Suspense>)}
-
-      {showAPIKeysConfigModal && (<Suspense fallback={null}><APIKeysConfigModal
-        show={showAPIKeysConfigModal}
-        handleClose={() => setShowAPIKeysConfigModal(false)}
-        onOpenSettings={() => {
-          setShowAPIKeysConfigModal(false);
-          setSettingsModalInitialTab('api-keys');
-          setShowSettingsModal(true);
-        }}
-        onApiKeySelected={handleApiKeySelected}
       /></Suspense>)}
 
       {showSecurityTrailsCompanyResultsModal && (

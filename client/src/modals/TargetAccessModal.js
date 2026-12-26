@@ -248,7 +248,7 @@ export default function TargetAccessModal({ show, handleClose, onHide, target, o
               </div>
 
               <SegmentedControl
-                label="Target visibility"
+                ariaLabel="Target visibility"
                 value={access.visibility}
                 onChange={handleVisibilityChange}
                 disabled={!canManage || saving}

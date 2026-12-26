@@ -234,7 +234,7 @@ describe('Phase 2B AuthGate & RBAC UI', () => {
       />
     );
 
-    const restrictBtn = await screen.findByRole('button', { name: /Restricted/i });
+    const restrictBtn = await screen.findByRole('radio', { name: /Restricted/i });
     fireEvent.click(restrictBtn);
 
     await waitFor(() => {

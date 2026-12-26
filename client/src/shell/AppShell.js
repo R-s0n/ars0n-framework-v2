@@ -36,8 +36,6 @@ export default function AppShell({
     fetchScopeTargets,
     handleOpen,
     handleOpenSettingsModal,
-    handleOpenImportModal,
-    handleOpenExportModal,
     setShowNotesModal,
     setShowAccountSecurityModal,
     setShowTeamAdminModal,
@@ -107,8 +105,6 @@ export default function AppShell({
         onOpenSettings={handleOpenSettingsModal}
         onOpenAccountSecurity={() => setShowAccountSecurityModal(true)}
         onOpenTeamAdmin={() => setShowTeamAdminModal(true)}
-        onOpenImport={handleOpenImportModal}
-        onOpenExport={handleOpenExportModal}
         activitySlot={activitySlot}
       />
 

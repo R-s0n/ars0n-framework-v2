@@ -303,7 +303,7 @@ export function CompanyRootDomainsNoKeyBody({ ws }) {
 
 export function CompanyRootDomainsApiKeyBody({ ws }) {
   const { isTurnedOff } = useToolPreferences();
-  const openApiKeys = () => ws.setShowAPIKeysConfigModal?.(true);
+  const openApiKeys = () => ws.handleOpenSettingsApiKeys?.();
 
   const items = [
     {

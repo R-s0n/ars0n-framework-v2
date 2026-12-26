@@ -1,0 +1,131 @@
+import React from 'react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { AuthProvider } from '../contexts/AuthContext';
+import SettingsModal from './SettingsModal';
+
+function jsonResponse(body, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  };
+}
+
+function buildFetchMock({ role = 'admin', reconKeys = [], aiKeys = [] } = {}) {
+  return vi.fn(async (input) => {
+    const url = String(input);
+    if (url.includes('/api/auth/status')) {
+      return jsonResponse({
+        setup_required: false,
+        authenticated: true,
+        user: { id: 'u1', email: 'owner@test.local', display_name: 'Owner', role, totp_enabled: false },
+      });
+    }
+    if (url.includes('/api/user/settings')) {
+      return jsonResponse({
+        amass_rate_limit: 10,
+        httpx_rate_limit: 150,
+        subfinder_rate_limit: 20,
+        gau_rate_limit: 10,
+        sublist3r_rate_limit: 10,
+        ctl_rate_limit: 10,
+        shuffledns_rate_limit: 10000,
+        cewl_rate_limit: 10,
+        gospider_rate_limit: 5,
+        subdomainizer_rate_limit: 5,
+        nuclei_screenshot_rate_limit: 20,
+        custom_user_agent: '',
+        custom_header: '',
+        burp_proxy_ip: '127.0.0.1',
+        burp_proxy_port: 8080,
+        burp_api_ip: '127.0.0.1',
+        burp_api_port: 1337,
+        burp_api_key: '',
+      });
+    }
+    if (url.includes('/api/api/api-keys')) {
+      return jsonResponse(reconKeys);
+    }
+    if (url.includes('/api/api/ai-api-keys')) {
+      return jsonResponse(aiKeys);
+    }
+    if (url.includes('/api/oob-webhook')) {
+      return jsonResponse({ settings: { provider: '', listening_url: '', results_url: '' } });
+    }
+    if (url.includes('/api/mcp-config')) {
+      return jsonResponse({ enabled: true, max_results: 50 });
+    }
+    return jsonResponse({});
+  });
+}
+
+describe('SettingsModal (4-A9)', () => {
+  const originalFetch = window.fetch;
+
+  afterEach(() => {
+    window.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it('shows unified API keys (recon + AI), Data for admins, and Tools link', async () => {
+    const onOpenImport = vi.fn();
+    const onOpenExport = vi.fn();
+    const onOpenTools = vi.fn();
+
+    window.fetch = buildFetchMock({
+      role: 'admin',
+      reconKeys: [{ id: 1, tool_name: 'Shodan', api_key_name: 'Primary Shodan' }],
+      aiKeys: [{ id: 2, provider: 'anthropic', api_key_name: 'Claude Main' }],
+    });
+
+    render(
+      <AuthProvider>
+        <SettingsModal
+          show={true}
+          handleClose={() => {}}
+          initialTab="api-keys"
+          onOpenImport={onOpenImport}
+          onOpenExport={onOpenExport}
+          onOpenTools={onOpenTools}
+        />
+      </AuthProvider>
+    );
+
+    expect(await screen.findByText('Primary Shodan')).toBeInTheDocument();
+    expect(screen.getByText('Claude Main')).toBeInTheDocument();
+
+    // Admin sees Data section in rail (with Admin badge)
+    const dataBtn = await screen.findByRole('button', { name: /^Data/i });
+    fireEvent.click(dataBtn);
+    fireEvent.click(screen.getByRole('button', { name: 'Import database' }));
+    expect(onOpenImport).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Export data' }));
+    expect(onOpenExport).toHaveBeenCalledTimes(1);
+
+    // Tools link under rail hairline opens Tools sheet
+    const toolsBtn = screen.getByRole('button', { name: /Tools, opens Tools and utilities/i });
+    fireEvent.click(toolsBtn);
+    expect(onOpenTools).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides Data tab from non-admin members and opens AddApiKeyModal', async () => {
+    window.fetch = buildFetchMock({ role: 'member' });
+
+    render(
+      <AuthProvider>
+        <SettingsModal show={true} handleClose={() => {}} initialTab="api-keys" />
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Add API key' })).toBeInTheDocument();
+    });
+
+    expect(screen.queryByRole('button', { name: 'Data' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add API key' }));
+    expect(await screen.findByRole('heading', { name: /Add API key/i })).toBeInTheDocument();
+  });
+});
