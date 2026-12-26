@@ -81,12 +81,20 @@ func TestMetabigorStdinKeepsTheSubjectOutOfArgv(t *testing.T) {
 		"--org",                     // a value that looks like a flag
 		"$(id)", "`id`", "a\nb",     // substitution and a newline
 	} {
-		cmd := metabigorStdinCommandForTest(subject, "metabigor", "net", "--org", "-v")
+		const testScanID = "11111111-2222-3333-4444-555555555555"
+		cmd := metabigorStdinCommandForTest(testScanID, subject, "metabigor", "net", "--org", "-v")
 
+		hasTag := false
 		for _, arg := range cmd.Args {
+			if arg == "ARS0N_SCAN_ID="+testScanID {
+				hasTag = true
+			}
 			if strings.Contains(arg, subject) && subject != "--org" {
 				t.Errorf("subject %q leaked into argv: %v", subject, cmd.Args)
 			}
+		}
+		if !hasTag {
+			t.Errorf("subject %q command is not tagged with ARS0N_SCAN_ID=%s: %v", subject, testScanID, cmd.Args)
 		}
 		if cmd.Stdin == nil {
 			t.Errorf("subject %q was not placed on stdin", subject)

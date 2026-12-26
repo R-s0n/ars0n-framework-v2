@@ -235,8 +235,18 @@ func RunEndpointValidation(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]interface{}{"scan_id": scanID, "total_endpoints": pre.Total})
 }
 
+// validationTimeLimit bounds one validation run. Two hours is the ceiling. A run that needs longer
+// than that is being asked to validate more than an operator can act on, and the dry run says so
+// before any traffic is sent.
+var validationTimeLimit = 2 * time.Hour
+
 func ExecuteEndpointValidation(scanID, scopeTargetID string, probe ProbeContext) {
 	started := time.Now()
+	baseCtx, finishRun := BeginScanRun("endpoint_validation", scanID)
+	defer finishRun()
+	if ScanStopped(baseCtx, "endpoint_validation", scanID) {
+		return
+	}
 	defer func() {
 		if rec := recover(); rec != nil {
 			log.Printf("[VALIDATE] panic in %s: %v", scanID, rec)
@@ -244,9 +254,7 @@ func ExecuteEndpointValidation(scanID, scopeTargetID string, probe ProbeContext)
 		}
 	}()
 
-	// Two hours is the ceiling. A run that needs longer than that is being asked to validate more
-	// than an operator can act on, and the dry run says so before any traffic is sent.
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
+	ctx, cancel := RunWithTimeLimit(baseCtx, validationTimeLimit)
 	defer cancel()
 
 	updateValidationStatus(scanID, "running", 0, 0)
@@ -302,6 +310,15 @@ func ExecuteEndpointValidation(scanID, scopeTargetID string, probe ProbeContext)
 			"authorise sending traffic to a third party.", run.scope.Describe()))
 
 	if !run.calibrate() {
+		if cause, ok := ScanStopCauseOf(ctx); ok && cause.By == "limit" {
+			RecordScanStop(context.Background(), "endpoint_validation", scanID, cause)
+			finishValidation(scanID, "cancelled", "", started, run)
+			return
+		}
+		if ScanStopped(ctx, "endpoint_validation", scanID) {
+			finishValidation(scanID, "cancelled", "", started, run)
+			return
+		}
 		finishValidation(scanID, "error",
 			"The target did not answer the calibration requests, so nothing measured after that "+
 				"would mean anything.", started, run)
@@ -320,12 +337,20 @@ func ExecuteEndpointValidation(scanID, scopeTargetID string, probe ProbeContext)
 	batch := make([]ValidationVerdict, 0, 50)
 
 	for i := range queue {
-		if ctx.Err() != nil {
-			status = "partial"
+		if ScanStopped(ctx, "endpoint_validation", scanID) {
+			if cause, ok := ScanStopCauseOf(ctx); ok && cause.By == "limit" {
+				RecordScanStop(context.Background(), "endpoint_validation", scanID, cause)
+			}
+			status = "cancelled"
 			break
 		}
 		if reason := run.budget.Aborted(); reason != "" {
-			status = "aborted"
+			RecordScanStop(context.Background(), "endpoint_validation", scanID, &StopCause{
+				By:     "limit",
+				Reason: "safety_limit",
+				Detail: reason,
+			})
+			status = "cancelled"
 			break
 		}
 
@@ -383,8 +408,13 @@ func ExecuteEndpointValidation(scanID, scopeTargetID string, probe ProbeContext)
 			maxControlFamilies, run.controlCapHit))
 	}
 
-	if reason := run.budget.Aborted(); reason != "" && status != "partial" {
-		status = "aborted"
+	if reason := run.budget.Aborted(); reason != "" && status != "cancelled" {
+		RecordScanStop(context.Background(), "endpoint_validation", scanID, &StopCause{
+			By:     "limit",
+			Reason: "safety_limit",
+			Detail: reason,
+		})
+		status = "cancelled"
 	}
 	finishValidation(scanID, status, "", started, run)
 }
@@ -402,12 +432,17 @@ func (r *validationRun) calibrate() bool {
 	var baseResp ScanResponse
 
 	for i := 0; i < 3; i++ {
+		if r.ctx.Err() != nil {
+			return false
+		}
 		resp := r.get(r.baseURL+"/", true)
 		if resp.Err == nil && resp.Status > 0 {
 			baseResp = resp
 			latencies = append(latencies, resp.ElapsedMS)
 		}
-		time.Sleep(400 * time.Millisecond)
+		if sleepCtx(r.ctx, 400*time.Millisecond) != nil {
+			return false
+		}
 	}
 	if len(latencies) == 0 {
 		return false
@@ -1321,16 +1356,18 @@ func (r *validationRun) commit(batch []ValidationVerdict) {
 	if len(batch) == 0 {
 		return
 	}
-	tx, err := dbPool.Begin(r.ctx)
+	commitCtx, commitCancel := context.WithTimeout(context.WithoutCancel(r.ctx), 30*time.Second)
+	defer commitCancel()
+	tx, err := dbPool.Begin(commitCtx)
 	if err != nil {
 		log.Printf("[VALIDATE] begin failed: %v", err)
 		return
 	}
-	defer tx.Rollback(r.ctx)
+	defer tx.Rollback(commitCtx)
 
 	for _, v := range batch {
 		evidenceJSON, _ := json.Marshal(v.Evidence)
-		if _, err := tx.Exec(r.ctx, `
+		if _, err := tx.Exec(commitCtx, `
 			INSERT INTO endpoint_validation_results
 			  (scan_id, scope_target_id, endpoint_id, endpoint_key, url, method, status,
 			   reason_code, reason, confidence, testable, rule_fired, falsifier, http_status,
@@ -1350,7 +1387,7 @@ func (r *validationRun) commit(batch []ValidationVerdict) {
 		}
 
 		// Cached onto the endpoint row so the list query does not have to join.
-		if _, err := tx.Exec(r.ctx, `
+		if _, err := tx.Exec(commitCtx, `
 			UPDATE consolidated_url_endpoints
 			SET validation_status = $1, validation_reason_code = $2, validation_reason = $3,
 			    validation_confidence = $4, validation_testable = $5, validation_scan_id = $6,
@@ -1362,7 +1399,7 @@ func (r *validationRun) commit(batch []ValidationVerdict) {
 		}
 	}
 
-	if err := tx.Commit(r.ctx); err != nil {
+	if err := tx.Commit(commitCtx); err != nil {
 		log.Printf("[VALIDATE] commit failed: %v", err)
 	}
 }
@@ -1372,7 +1409,7 @@ func updateValidationStatus(scanID, status string, total, processed int) {
 		UPDATE endpoint_validation_scans
 		SET status = $1, total_endpoints = GREATEST(total_endpoints, $2),
 		    processed_endpoints = $3, updated_at = NOW()
-		WHERE scan_id = $4`, status, total, processed, scanID)
+		WHERE scan_id = $4`+scanStatusGuardParam, status, total, processed, scanID)
 }
 
 func finishValidation(scanID, status, errMsg string, started time.Time, run *validationRun) {
@@ -1431,7 +1468,7 @@ func finishValidation(scanID, status, errMsg string, started time.Time, run *val
 		    counts = $5, assumptions = $6, calibration = $7, abort_reason = $8,
 		    result = $9, processed_endpoints = GREATEST(processed_endpoints, $10),
 		    updated_at = NOW()
-		WHERE scan_id = $11`,
+		WHERE scan_id = $11`+scanStatusGuardParam,
 		status, errMsg, execTime, requests, countsJSON, assumptionsJSON, calibrationJSON,
 		abortReason, string(resultJSON), judged, scanID)
 	if err != nil {

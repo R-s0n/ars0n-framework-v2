@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -121,6 +122,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/scopetarget/add":           {Kind: PolicyAuth},
 	"/scopetarget/read":          {Kind: PolicyAuth, ExtScope: "targets:read"},
 	"/scope-target-metrics":      {Kind: PolicyAuth},
+	"/activity":                  {Kind: PolicyAuth},
 	"/methodology":               {Kind: PolicyAuth},
 	"/methodology/{step}":        {Kind: PolicyAuth},
 	"/attack-vector-model":       {Kind: PolicyAuth},
@@ -233,6 +235,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 
 	// --- Tool-parameterized discovery scan routes ---
 	"/scans/{tool}/{scan_id}/cancel":     {Kind: PolicyToolScan, Write: true},
+	"/scans/{tool}/{scan_id}/state":      {Kind: PolicyToolScan},
 	"/scans/{tool}/{scan_id}":            {Kind: PolicyToolScan, Write: true},
 	"/tool-output/run/{tool}/{scan_id}":  {Kind: PolicyToolScan},
 
@@ -273,7 +276,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/subfinder/{scan_id}":                      {Kind: PolicyChildResource, ParamName: "scan_id", Child: utils.ChildTargetLookup{Table: "subfinder_scans", IDColumn: "scan_id"}},
 	"/shuffledns/{scan_id}":                     {Kind: PolicyChildResource, ParamName: "scan_id", Child: utils.ChildTargetLookup{Table: "shuffledns_scans", IDColumn: "scan_id"}},
 	"/cewl/{scan_id}":                           {Kind: PolicyChildResource, ParamName: "scan_id", Child: utils.ChildTargetLookup{Table: "cewl_scans", IDColumn: "scan_id"}},
-	"/cewl-wordlist/{scan_id}":                  {Kind: PolicyChildResource, ParamName: "scan_id", Child: utils.ChildTargetLookup{Table: "shufflednscustom_scans", IDColumn: "scan_id"}},
+	"/cewl-wordlist/{scan_id}":                  {Kind: PolicyChildResource, ParamName: "scan_id", Child: utils.ChildTargetLookup{Table: "shuffledns_scans", IDColumn: "scan_id"}},
 	"/gospider/{scan_id}":                       {Kind: PolicyChildResource, ParamName: "scan_id", Child: utils.ChildTargetLookup{Table: "gospider_scans", IDColumn: "scan_id"}},
 	"/subdomainizer/{scan_id}":                  {Kind: PolicyChildResource, ParamName: "scan_id", Child: utils.ChildTargetLookup{Table: "subdomainizer_scans", IDColumn: "scan_id"}},
 	"/nuclei-screenshot/{scan_id}":              {Kind: PolicyChildResource, ParamName: "scan_id", Child: utils.ChildTargetLookup{Table: "nuclei_screenshots", IDColumn: "scan_id"}},
@@ -649,8 +652,14 @@ func authAndRBACMiddleware(next http.Handler) http.Handler {
 					if !enforceTargetAccess(ctx, w, r, user, targetID, writeReq) {
 						return
 					}
-				} else if cerr != nil && !errors.Is(cerr, pgx.ErrNoRows) {
+				} else if cerr == nil {
+					if !allowWithoutTarget(w, user) {
+						return
+					}
+				} else if !errors.Is(cerr, pgx.ErrNoRows) {
 					log.Printf("[WARN] RBAC child lookup failed (%s=%s): %v", policy.Child.Table, resID, cerr)
+					utils.WriteError(w, http.StatusForbidden, "target_access_denied", "Cannot verify access to scope target")
+					return
 				}
 			}
 			next.ServeHTTP(w, r)
@@ -658,12 +667,40 @@ func authAndRBACMiddleware(next http.Handler) http.Handler {
 
 		case PolicyToolScan:
 			vars := mux.Vars(r)
+			tool := strings.TrimSpace(vars["tool"])
+			anyKind := strings.EqualFold(tool, "any") && !writeReq // "any" is a read-only wildcard
+			var kind utils.ScanKind
+			if !anyKind {
+				k, ok := utils.ScanKindByKey(tool)
+				if !ok { // checked before the database, so an unknown key never reaches a handler
+					utils.WriteError(w, http.StatusBadRequest, "unknown_tool", unknownScanToolMessage(tool, writeReq))
+					return
+				}
+				kind = k
+			}
 			if dbPool != nil {
-				targetID, cerr := utils.ResolveDiscoveryScanTargetID(ctx, vars["tool"], vars["scan_id"])
-				if cerr == nil && targetID != "" {
+				var targetID string
+				var cerr error
+				if anyKind {
+					targetID, cerr = utils.ResolveAnyScanTargetID(ctx, vars["scan_id"])
+				} else {
+					targetID, cerr = utils.ResolveScanTargetID(ctx, kind, vars["scan_id"])
+				}
+				switch {
+				case cerr == nil && targetID != "":
 					if !enforceTargetAccess(ctx, w, r, user, targetID, writeReq) {
 						return
 					}
+				case cerr == nil:
+					if !allowWithoutTarget(w, user) {
+						return
+					}
+				case errors.Is(cerr, pgx.ErrNoRows):
+					// no such run: the handler answers 404
+				default:
+					log.Printf("[WARN] RBAC tool scan lookup failed (%s=%s): %v", tool, vars["scan_id"], cerr)
+					utils.WriteError(w, http.StatusForbidden, "target_access_denied", "Cannot verify access to scope target")
+					return
 				}
 			}
 			next.ServeHTTP(w, r)
@@ -678,6 +715,14 @@ func authAndRBACMiddleware(next http.Handler) http.Handler {
 						if !enforceTargetAccess(ctx, w, r, user, targetID, writeReq) {
 							return
 						}
+					} else if cerr == nil {
+						if !allowWithoutTarget(w, user) {
+							return
+						}
+					} else if !errors.Is(cerr, pgx.ErrNoRows) {
+						log.Printf("[WARN] RBAC replay flow lookup failed (%s): %v", flowID, cerr)
+						utils.WriteError(w, http.StatusForbidden, "target_access_denied", "Cannot verify access to scope target")
+						return
 					}
 				}
 			}
@@ -687,6 +732,24 @@ func authAndRBACMiddleware(next http.Handler) http.Handler {
 
 		utils.WriteError(w, http.StatusForbidden, "unclassified_route", "Access denied")
 	})
+}
+
+// allowWithoutTarget decides access to a record that exists but has no scope target. Nobody owns it, so
+// only an admin may open or change it.
+func allowWithoutTarget(w http.ResponseWriter, user *utils.AuthUser) bool {
+	if user.IsAdmin() {
+		return true
+	}
+	utils.WriteError(w, http.StatusForbidden, "target_access_denied", "Only an admin can open a run that has no scope target")
+	return false
+}
+
+func unknownScanToolMessage(tool string, writeReq bool) string {
+	msg := fmt.Sprintf("Unknown scan tool %q. Known tools: %s.", tool, strings.Join(utils.ScanKindKeys(), ", "))
+	if !writeReq {
+		msg += ` Use "any" to search every tool's runs.`
+	}
+	return msg
 }
 
 func enforceTargetAccess(ctx context.Context, w http.ResponseWriter, r *http.Request, user *utils.AuthUser, targetID string, requireWrite bool) bool {

@@ -25,14 +25,15 @@ type RequestPayload struct {
 
 // ResponsePayload represents the response for reading scope targets
 type ResponsePayload struct {
-	ID              string `json:"id"`
-	Type            string `json:"type"`
-	ScopeTarget     string `json:"scope_target"`
-	Active          bool   `json:"active"`
-	Visibility      string `json:"visibility,omitempty"`
-	CreatedBy       string `json:"created_by,omitempty"`
-	AccessRole      string `json:"access_role,omitempty"`
-	CanManageAccess bool   `json:"can_manage_access"`
+	ID              string    `json:"id"`
+	Type            string    `json:"type"`
+	ScopeTarget     string    `json:"scope_target"`
+	Active          bool      `json:"active"`
+	Visibility      string    `json:"visibility,omitempty"`
+	CreatedBy       string    `json:"created_by,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+	AccessRole      string    `json:"access_role,omitempty"`
+	CanManageAccess bool      `json:"can_manage_access"`
 }
 
 // ScanSummary represents a summary of a scan
@@ -152,6 +153,7 @@ func ReadScopeTarget(w http.ResponseWriter, r *http.Request) {
 		rows, err = dbPool.Query(ctx, `
 			SELECT st.id::text, st.type, st.scope_target, st.active,
 			       COALESCE(st.visibility, 'workspace'), COALESCE(st.created_by::text, ''),
+			       st.created_at,
 			       COALESCE(m.access_role, '')
 			  FROM scope_targets st
 			  LEFT JOIN scope_target_members m ON m.scope_target_id = st.id AND m.user_id = $1
@@ -168,6 +170,7 @@ func ReadScopeTarget(w http.ResponseWriter, r *http.Request) {
 		rows, err = dbPool.Query(ctx, `
 			SELECT st.id::text, st.type, st.scope_target, st.active,
 			       COALESCE(st.visibility, 'workspace'), COALESCE(st.created_by::text, ''),
+			       st.created_at,
 			       COALESCE(m.access_role, '')
 			  FROM scope_targets st
 			  LEFT JOIN scope_target_members m ON m.scope_target_id = st.id AND m.user_id = $1
@@ -185,7 +188,7 @@ func ReadScopeTarget(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var res ResponsePayload
 		var memberRole string
-		if err := rows.Scan(&res.ID, &res.Type, &res.ScopeTarget, &res.Active, &res.Visibility, &res.CreatedBy, &memberRole); err != nil {
+		if err := rows.Scan(&res.ID, &res.Type, &res.ScopeTarget, &res.Active, &res.Visibility, &res.CreatedBy, &res.CreatedAt, &memberRole); err != nil {
 			log.Printf("Error scanning row: %v", err)
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 			return
@@ -242,23 +245,24 @@ func DeleteScopeTarget(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 1. Cancel any registered in-process scans and kill their tagged container processes.
-	signalled := CancelAllScansForTarget(id)
+	signalled := CancelScanRunsForTarget(id, ErrTargetDeleted)
 
-	// 2. Mark running auto-scans and vector/metadata scans cancelled so background loops stop cleanly
+	// 2. Mark running auto-scans and cooperative scans cancelled so background loops stop cleanly
 	// before CASCADE removes the scope_targets row.
 	_, _ = dbPool.Exec(ctx, `UPDATE auto_scan_state SET is_cancelled = TRUE WHERE scope_target_id = $1`, id)
 	_, _ = dbPool.Exec(ctx, `UPDATE auto_scan_sessions SET status = 'cancelled', ended_at = NOW() WHERE scope_target_id = $1 AND status IN ('pending','running','paused')`, id)
 	_, _ = dbPool.Exec(ctx, `UPDATE metadata_scans SET cancel_requested = TRUE, status = 'cancelled' WHERE scope_target_id = $1 AND status IN ('pending','running')`, id)
 	_, _ = dbPool.Exec(ctx, `UPDATE vector_scans SET cancel_requested = TRUE WHERE scope_target_id = $1 AND status = 'running'`, id)
 
-	// 3. Best-effort kill of any active discovery scan containers tagged for this target.
+	// 3. Best-effort kill of any active CancelFlip scan containers tagged for this target.
 	killCtx, killCancel := context.WithTimeout(context.Background(), 15*time.Second)
-	for _, kind := range discoveryScanKinds {
-		if kind.registryKey == "" {
+	for _, kind := range ScanKinds() {
+		if kind.Cancel != CancelFlip || kind.MemoryOnly || kind.Aggregate || kind.Table == "" {
 			continue
 		}
 		rows, qerr := dbPool.Query(killCtx,
-			fmt.Sprintf(`SELECT scan_id::text FROM %s WHERE scope_target_id = $1 AND status IN ('pending','running','processing')`, kind.table), id)
+			fmt.Sprintf(`SELECT %s::text FROM %s WHERE %s = $1 AND %s IN ('pending','queued','starting','running','processing')`,
+				kind.idCol(), kind.Table, kind.targetCol(), kind.statusCol()), id)
 		if qerr != nil {
 			continue
 		}
@@ -272,8 +276,11 @@ func DeleteScopeTarget(w http.ResponseWriter, r *http.Request) {
 		rows.Close()
 		for _, sid := range activeIDs {
 			_, _ = dbPool.Exec(killCtx,
-				fmt.Sprintf(`UPDATE %s SET status = 'cancelled', error = 'Scope target deleted' WHERE scan_id = $1`, kind.table), sid)
-			_, _ = stopTaggedOnce(killCtx, kind, sid)
+				fmt.Sprintf(`UPDATE %s SET %s = 'cancelled', %s = 'Scope target deleted' WHERE %s = $1::uuid`,
+					kind.Table, kind.statusCol(), kind.errorCol(), kind.idCol()), sid)
+			if len(kind.Containers) > 0 || kind.UsesImage {
+				_, _ = stopKindTaggedOnce(killCtx, kind, sid)
+			}
 			signalled++
 		}
 	}

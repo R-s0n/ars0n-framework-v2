@@ -87,6 +87,11 @@ func RunInvestigateScan(w http.ResponseWriter, r *http.Request) {
 func ExecuteInvestigateScan(scanID, scopeTargetID string) {
 	log.Printf("[INFO] Starting investigate scan for scope target %s (scan ID: %s)", scopeTargetID, scanID)
 	startTime := time.Now()
+	ctx, finishRun := BeginScanRun("investigate", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "investigate", scanID) {
+		return
+	}
 
 	// Get consolidated company domains for this scope target
 	var domains []string
@@ -126,36 +131,59 @@ func ExecuteInvestigateScan(scanID, scopeTargetID string) {
 		companyName = ""
 	}
 
-	var results []InvestigateResult
-	for _, domain := range domains {
+	results := make([]InvestigateResult, 0, len(domains))
+	cancelled := false
+	for i, domain := range domains {
+		if ScanStopped(ctx, "investigate", scanID) {
+			cancelled = true
+			break
+		}
+		ReportScanProgress(ctx, "investigate", scanID, i, len(domains), "Domain", domain)
 		log.Printf("[INFO] Investigating domain: %s", domain)
 		result := InvestigateResult{Domain: domain}
 
 		// Get IP address
-		if ips, err := net.LookupIP(domain); err == nil && len(ips) > 0 {
-			result.IPAddress = ips[0].String()
+		if ips, err := net.DefaultResolver.LookupIPAddr(ctx, domain); err == nil && len(ips) > 0 {
+			result.IPAddress = ips[0].IP.String()
 		} else {
+			if ScanStopped(ctx, "investigate", scanID) {
+				cancelled = true
+				break
+			}
 			log.Printf("[WARN] Failed to resolve IP for %s: %v", domain, err)
 			result.IPAddress = "N/A"
 		}
 
 		// Get SSL info
-		if sslInfo := getSSLInfo(domain); sslInfo != nil {
+		if sslInfo := getSSLInfo(ctx, domain); sslInfo != nil {
 			result.SSL = sslInfo
+		}
+		if ScanStopped(ctx, "investigate", scanID) {
+			cancelled = true
+			break
 		}
 
 		// Get ASN info
-		if asnInfo := getASNInfo(domain); asnInfo != nil {
+		if asnInfo := getASNInfo(ctx, domain); asnInfo != nil {
 			result.ASN = asnInfo
+		}
+		if ScanStopped(ctx, "investigate", scanID) {
+			cancelled = true
+			break
 		}
 
 		// Get HTTP info and check for company match
-		if httpInfo, companyMatch := getHTTPInfo(domain, companyName); httpInfo != nil {
+		if httpInfo, companyMatch := getHTTPInfo(ctx, domain, companyName); httpInfo != nil {
 			result.HTTP = httpInfo
 			result.CompanyMatch = companyMatch
 		}
+		if ScanStopped(ctx, "investigate", scanID) {
+			cancelled = true
+			break
+		}
 
 		results = append(results, result)
+		ReportScanProgress(ctx, "investigate", scanID, i+1, len(domains), "Domain", domain)
 	}
 
 	// Convert results to JSON
@@ -166,20 +194,34 @@ func ExecuteInvestigateScan(scanID, scopeTargetID string) {
 		return
 	}
 
+	if cancelled || ScanStopped(ctx, "investigate", scanID) {
+		UpdateInvestigateScanStatus(scanID, "cancelled", string(resultJSON), "", "", time.Since(startTime).String())
+		log.Printf("[INFO] Investigate scan cancelled for scope target %s (%d partial results saved)", scopeTargetID, len(results))
+		return
+	}
+
 	UpdateInvestigateScanStatus(scanID, "success", string(resultJSON), "", "", time.Since(startTime).String())
 	log.Printf("[INFO] Investigate scan completed for scope target %s", scopeTargetID)
 }
 
-func getSSLInfo(domain string) *SSLInfo {
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	conn, err := tls.DialWithDialer(dialer, "tcp", domain+":443", &tls.Config{
-		InsecureSkipVerify: true,
-	})
+func getSSLInfo(ctx context.Context, domain string) *SSLInfo {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	dialer := &tls.Dialer{
+		NetDialer: &net.Dialer{Timeout: 10 * time.Second},
+		Config:    &tls.Config{InsecureSkipVerify: true},
+	}
+	rawConn, err := dialer.DialContext(ctx, "tcp", domain+":443")
 	if err != nil {
 		log.Printf("[WARN] Failed to connect to %s for SSL info: %v", domain, err)
 		return nil
 	}
-	defer conn.Close()
+	defer rawConn.Close()
+	conn, ok := rawConn.(*tls.Conn)
+	if !ok {
+		return nil
+	}
 
 	certs := conn.ConnectionState().PeerCertificates
 	if len(certs) == 0 {
@@ -207,20 +249,29 @@ func getSSLInfo(domain string) *SSLInfo {
 	return sslInfo
 }
 
-func getASNInfo(domain string) *InvestigateASN {
-	ips, err := net.LookupIP(domain)
+func getASNInfo(ctx context.Context, domain string) *InvestigateASN {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, domain)
 	if err != nil || len(ips) == 0 {
 		log.Printf("[WARN] Failed to resolve IP for %s: %v", domain, err)
 		return nil
 	}
 
-	ip := ips[0].String()
+	ip := ips[0].IP.String()
 
 	// Try multiple APIs for better reliability
 	client := &http.Client{Timeout: 10 * time.Second}
 
 	// Try ipapi.co first
-	resp, err := client.Get(fmt.Sprintf("https://ipapi.co/%s/json/", ip))
+	req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("https://ipapi.co/%s/json/", ip), nil)
+	var resp *http.Response
+	if reqErr == nil {
+		resp, err = client.Do(req)
+	} else {
+		err = reqErr
+	}
 	if err == nil && resp.StatusCode == 200 {
 		defer resp.Body.Close()
 		var result struct {
@@ -237,9 +288,18 @@ func getASNInfo(domain string) *InvestigateASN {
 	if resp != nil {
 		resp.Body.Close()
 	}
+	if ctx.Err() != nil {
+		return nil
+	}
 
 	// Fallback to ip-api.com
-	resp, err = client.Get(fmt.Sprintf("http://ip-api.com/json/%s?fields=as,org", ip))
+	req, reqErr = http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://ip-api.com/json/%s?fields=as,org", ip), nil)
+	resp = nil
+	if reqErr == nil {
+		resp, err = client.Do(req)
+	} else {
+		err = reqErr
+	}
 	if err == nil && resp.StatusCode == 200 {
 		defer resp.Body.Close()
 		var result struct {
@@ -261,7 +321,10 @@ func getASNInfo(domain string) *InvestigateASN {
 	return nil
 }
 
-func getHTTPInfo(domain, companyName string) (*HTTPInfo, bool) {
+func getHTTPInfo(ctx context.Context, domain, companyName string) (*HTTPInfo, bool) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	client := &http.Client{
 		Timeout: 10 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -272,15 +335,25 @@ func getHTTPInfo(domain, companyName string) (*HTTPInfo, bool) {
 		},
 	}
 
-	// GetFollowing, not client.Get: this client follows up to three hops, and net/http throws the
+	// DoFollowing, not client.Get: this client follows up to three hops, and net/http throws the
 	// whole response away when any hop carries a Location it cannot parse. Falling through to the
 	// http:// attempt on that error would report the host as HTTPS-less when it answered fine.
 	url := "https://" + domain
-	resp, err := GetFollowing(client, url)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	var resp *http.Response
+	if err == nil {
+		resp, err = DoFollowing(client, req)
+	}
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, false
+		}
 		// Try HTTP if HTTPS fails
 		url = "http://" + domain
-		resp, err = GetFollowing(client, url)
+		req, err = http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err == nil {
+			resp, err = DoFollowing(client, req)
+		}
 		if err != nil {
 			log.Printf("[WARN] Failed to get HTTP info for %s: %v", domain, err)
 			return nil, false
@@ -321,7 +394,7 @@ func getHTTPInfo(domain, companyName string) (*HTTPInfo, bool) {
 }
 
 func UpdateInvestigateScanStatus(scanID, status, result, stderr, command, execTime string) {
-	query := `UPDATE investigate_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
+	query := `UPDATE investigate_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update investigate scan status: %v", err)
@@ -332,7 +405,7 @@ func GetInvestigateScanStatus(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	scanID := vars["scan_id"]
 
-	query := `SELECT * FROM investigate_scans WHERE scan_id = $1`
+	query := `SELECT id, scan_id, scope_target_id, status, result, error, stdout, stderr, command, execution_time, created_at FROM investigate_scans WHERE scan_id = $1`
 	var scan InvestigateStatus
 	var result, error, stdout, stderr, command, execTime sql.NullString
 
@@ -388,7 +461,7 @@ func GetInvestigateScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `SELECT * FROM investigate_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
+	query := `SELECT id, scan_id, scope_target_id, status, result, error, stdout, stderr, command, execution_time, created_at FROM investigate_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
 	rows, err := dbPool.Query(context.Background(), query, scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get investigate scans for target %s: %v", scopeTargetID, err)

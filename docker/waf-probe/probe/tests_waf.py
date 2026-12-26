@@ -14,7 +14,8 @@ import time
 from urllib.parse import quote, urljoin
 
 from .payloads import assert_inert, build_payloads, build_placebos
-from .util import is_block_class, jitter, median, normalise_body, similarity, token, truncate
+from .util import (is_answer_class, is_block_class, jitter, median, normalise_body, similarity,
+                   token, truncate, was_refused)
 
 BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
@@ -449,7 +450,11 @@ def waf_stickiness(ctx):
         return {"verdict": "not_applicable", "reason": "nothing is blocked, so nothing can stick"}
 
     observations = []
+    stopped = False
     for i in range(trips):
+        if ctx.governor.aborted:
+            stopped = True
+            break
         if not ctx.governor.take_trip():
             break
         p = build_payloads([inspected], 1, ctx.g["probe_token_prefix"])[0]
@@ -459,11 +464,23 @@ def waf_stickiness(ctx):
         # Immediately follow with a benign request: if that is blocked too, the block is now
         # attached to us rather than to the payload.
         benign = ctx.rec.get(ctx.base_url, phase="waf_sticky", label=f"after#{i + 1}")
+        if was_refused(benign):
+            stopped = True
+            break
         observations.append({"trip": i + 1, "benign_after": benign.class_,
                              "benign_status": benign.status})
         time.sleep(jitter(2.0, ctx.g["jitter_pct"]))
 
     sticky = any(is_block_class(o["benign_after"]) for o in observations)
+
+    if not sticky and (stopped or not observations):
+        return {
+            "verdict": "unknown",
+            "trips_spent": len(observations),
+            "observations": observations,
+            "recovery": None,
+            "note": "The probe stopped before it could tell whether a block follows this IP.",
+        }
 
     recovery = None
     if sticky:
@@ -473,7 +490,11 @@ def waf_stickiness(ctx):
             time.sleep(5)
             waited += 5
             r = ctx.rec.get(ctx.base_url, phase="waf_sticky", label="recovery")
-            if not is_block_class(r.class_):
+            if was_refused(r):
+                recovery = {"recovered": None, "after_seconds": waited,
+                            "note": "the probe stopped before the block was seen to clear"}
+                break
+            if is_answer_class(r.class_):
                 recovery = {"recovered": True, "after_seconds": waited}
                 break
         if recovery is None:
