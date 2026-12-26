@@ -101,16 +101,9 @@ function needsManualInput(endpoint, generatedBody) {
   });
 }
 
-export default function ToolsModal({
-  show,
-  handleClose,
-  onHide,
-  initialTab = 'url-populator',
-  initialUrls = '',
-}) {
-  const closeFn = onHide || handleClose;
-
-  const [activeTab, setActiveTab] = useState(initialTab);
+/** Tools page (`#/tools`). `initialUrls` is what a results window sent to the URL populator. */
+export default function ToolsPage({ initialUrls = '', onInitialUrlsUsed }) {
+  const [activeTab, setActiveTab] = useState('url-populator');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
@@ -119,7 +112,7 @@ export default function ToolsModal({
   const [allSettings, setAllSettings] = useState(null);
   const [burpProxyIP, setBurpProxyIP] = useState('127.0.0.1');
   const [burpProxyPort, setBurpProxyPort] = useState(8080);
-  const [rawInput, setRawInput] = useState('');
+  const [rawInput, setRawInput] = useState(initialUrls);
   const [parsedDomains, setParsedDomains] = useState([]);
   const [verifyStatus, setVerifyStatus] = useState(null);
   const [protocol, setProtocol] = useState('https');
@@ -139,12 +132,6 @@ export default function ToolsModal({
   const [manualInputValues, setManualInputValues] = useState({});
 
   useEffect(() => {
-    if (!show) return;
-    setError(null);
-    setSuccessMessage(null);
-    setVerifyStatus(null);
-    setLoading(true);
-    setAllSettings(null);
     fetch('/api/user/settings')
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -156,21 +143,15 @@ export default function ToolsModal({
         if (data.burp_proxy_port) setBurpProxyPort(data.burp_proxy_port);
       })
       .catch(() => {
-        setError('Could not load Burp Suite settings. Close and open this dialog to try again.');
+        setError('Could not load Burp Suite settings. Reload the page to try again.');
       })
       .finally(() => setLoading(false));
-  }, [show]);
+  }, []);
 
+  // Taken once, so opening Tools from the top bar later starts empty.
   useEffect(() => {
-    setActiveTab(initialTab);
-  }, [initialTab]);
-
-  useEffect(() => {
-    if (show && initialUrls) {
-      setRawInput(initialUrls);
-      setActiveTab('url-populator');
-    }
-  }, [show, initialUrls]);
+    if (initialUrls) onInitialUrlsUsed?.();
+  }, [initialUrls, onInitialUrlsUsed]);
 
   const saveProxySettings = async () => {
     setSaving(true);
@@ -376,205 +357,74 @@ export default function ToolsModal({
   const apiPct = apiProgress.total > 0 ? Math.round((apiProgress.current / apiProgress.total) * 100) : 0;
 
   return (
-    <>
-      <AppModal
-        show={show}
-        onHide={closeFn}
-        size="xl"
-        bodyFlush
-        title="Tools and utilities"
-        lead="Proxy population helpers using your Burp Suite integration."
-        closeInFooter
-        footerMeta="Each panel runs on its own"
-      >
-        {loading ? (
-          <div className="af-md-empty-wrap">
-            <LoadingState label="Loading utilities…" />
-          </div>
-        ) : (
-          <div className="af-a9-layout">
-            <nav className="af-a9-rail" aria-label="Utilities">
-              {railItems.map((item) => {
-                const selected = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={`af-a9-rail-item${selected ? ' is-selected' : ''}`}
-                    aria-current={selected ? 'page' : undefined}
-                    onClick={() => {
-                      setActiveTab(item.id);
-                      setError(null);
-                      setSuccessMessage(null);
-                    }}
-                  >
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-            </nav>
+    <div className="af-global-page af-tools-page">
+      <header className="af-global-head">
+        <div>
+          <h1 className="af-global-title">Tools</h1>
+          <p className="af-global-lead">Fill Burp Suite with URLs or API requests through its proxy.</p>
+        </div>
+      </header>
 
-            <section className="af-a9-panel">
-              {error && <Callout tone="danger" compact>{error}</Callout>}
-              {successMessage && <Callout tone="success" compact>{successMessage}</Callout>}
+      {loading ? (
+        <div className="af-md-empty-wrap">
+          <LoadingState label="Loading utilities…" />
+        </div>
+      ) : (
+        <div className="af-a9-layout">
+          <nav className="af-a9-rail" aria-label="Utilities">
+            {railItems.map((item) => {
+              const selected = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`af-a9-rail-item${selected ? ' is-selected' : ''}`}
+                  aria-current={selected ? 'page' : undefined}
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    setError(null);
+                    setSuccessMessage(null);
+                  }}
+                >
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
 
-              {activeTab === 'url-populator' && (
-                <>
-                  <PanelHead
-                    title="URL populator"
-                    lead="Sends a list of URLs through your Burp Suite proxy so it maps every one."
-                    actions={
-                      <Button
-                        tier="primary"
-                        size="sm"
-                        busy={populating}
-                        busyLabel="Populating…"
-                        disabled={populating || parsedDomains.length === 0}
-                        onClick={handlePopulateBurp}
-                      >
-                        Populate Burp
-                      </Button>
-                    }
-                  />
+          <section className="af-a9-panel">
+            {error && <Callout tone="danger" compact>{error}</Callout>}
+            {successMessage && <Callout tone="success" compact>{successMessage}</Callout>}
 
-                  <div className="af-a5-card">
-                    <strong className="af-a5-card-title">Burp Suite proxy settings</strong>
-                    <div className="af-a5-form-grid">
-                      <div>
-                        <Form.Label className="af-a5-hint mb-1">Proxy IP address</Form.Label>
-                        <Form.Control
-                          size="sm"
-                          value={burpProxyIP}
-                          onChange={(e) => setBurpProxyIP(e.target.value)}
-                          placeholder="127.0.0.1"
-                        />
-                      </div>
-                      <div>
-                        <Form.Label className="af-a5-hint mb-1">Proxy port</Form.Label>
-                        <Form.Control
-                          size="sm"
-                          type="number"
-                          value={burpProxyPort}
-                          onChange={(e) => setBurpProxyPort(e.target.value)}
-                          placeholder="8080"
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <Button tier="secondary" size="sm" busy={saving} disabled={saving || !allSettings} onClick={saveProxySettings}>
-                        Save proxy settings
-                      </Button>
-                    </div>
-                  </div>
+            {activeTab === 'url-populator' && (
+              <>
+                <PanelHead
+                  title="URL populator"
+                  lead="Sends a list of URLs through your Burp Suite proxy so it maps every one."
+                  actions={
+                    <Button
+                      tier="primary"
+                      size="sm"
+                      busy={populating}
+                      busyLabel="Populating…"
+                      disabled={populating || parsedDomains.length === 0}
+                      onClick={handlePopulateBurp}
+                    >
+                      Populate Burp
+                    </Button>
+                  }
+                />
 
-                  <div className="af-a5-stack">
-                    <Form.Label htmlFor="af-tools-urls" className="af-a5-muted mb-0">
-                      URL list (newline or comma separated)
-                    </Form.Label>
-                    <Form.Control
-                      id="af-tools-urls"
-                      as="textarea"
-                      rows={8}
-                      className="af-mono"
-                      value={rawInput}
-                      onChange={(e) => {
-                        setRawInput(e.target.value);
-                        setVerifyStatus(null);
-                        setParsedDomains([]);
-                      }}
-                      placeholder={'example.com/path?param=value\nhttps://another-example.com/endpoint'}
-                    />
-                    <div className="af-a5-inline">
-                      <Button tier="secondary" size="sm" onClick={handleVerify}>
-                        Verify list
-                      </Button>
-                      <Button
-                        tier="link"
-                        size="sm"
-                        onClick={() => {
-                          setRawInput('');
-                          setVerifyStatus(null);
-                          setParsedDomains([]);
-                        }}
-                      >
-                        Clear
-                      </Button>
-                    </div>
-                    {verifyStatus && (
-                      <Callout tone={verifyStatus.success ? 'success' : 'warning'} compact>
-                        {verifyStatus.message}
-                      </Callout>
-                    )}
-                  </div>
-
-                  {parsedDomains.length > 0 && (
-                    <div className="af-a5-stack">
-                      <strong className="af-a5-muted">
-                        Parsed URLs ({formatCount(parsedDomains.length)})
-                      </strong>
-                      <pre className="af-a5-well" style={{ maxHeight: '12rem' }}>
-                        {parsedDomains.join('\n')}
-                      </pre>
-                    </div>
-                  )}
-
-                  <SegmentedControl
-                    label="Protocol"
-                    value={protocol}
-                    onChange={setProtocol}
-                    options={[
-                      { value: 'https', label: 'HTTPS' },
-                      { value: 'http', label: 'HTTP' },
-                      { value: 'Both', label: 'Both' },
-                    ]}
-                  />
-
-                  {populating && progress.total > 0 && (
-                    <div className="af-a5-stack">
-                      <div className="af-a5-split-head af-a5-hint">
-                        <span>
-                          Sending {progress.current} of {progress.total} URLs
-                        </span>
-                        <span className="af-tabular">{urlPct}%</span>
-                      </div>
-                      <div className="af-progress-track">
-                        <div className="af-progress-fill" style={{ width: `${urlPct}%` }} />
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
-
-              {activeTab === 'api-populator' && (
-                <>
-                  <PanelHead
-                    title="API populator"
-                    lead="Sends API endpoints from an OpenAPI spec through your proxy."
-                    actions={
-                      <Button
-                        tier="primary"
-                        size="sm"
-                        busy={apiPopulating}
-                        busyLabel="Processing…"
-                        disabled={apiPopulating || !apiSpecFile}
-                        onClick={handleProcessApiSpec}
-                      >
-                        Process
-                      </Button>
-                    }
-                  />
-
-                  <Callout tone="warning" compact>
-                    Experimental utility. Review generated request payloads before running against sensitive environments.
-                  </Callout>
-
+                <div className="af-a5-card">
+                  <strong className="af-a5-card-title">Burp Suite proxy settings</strong>
                   <div className="af-a5-form-grid">
                     <div>
                       <Form.Label className="af-a5-hint mb-1">Proxy IP address</Form.Label>
                       <Form.Control
                         size="sm"
-                        value={apiProxyIP}
-                        onChange={(e) => setApiProxyIP(e.target.value)}
+                        value={burpProxyIP}
+                        onChange={(e) => setBurpProxyIP(e.target.value)}
+                        placeholder="127.0.0.1"
                       />
                     </div>
                     <div>
@@ -582,84 +432,211 @@ export default function ToolsModal({
                       <Form.Control
                         size="sm"
                         type="number"
-                        value={apiProxyPort}
-                        onChange={(e) => setApiProxyPort(e.target.value)}
-                      />
-                    </div>
-                    <div>
-                      <Form.Label className="af-a5-hint mb-1">API key (optional)</Form.Label>
-                      <Form.Control
-                        size="sm"
-                        type="password"
-                        autoComplete="off"
-                        value={apiKey}
-                        onChange={(e) => setApiKey(e.target.value)}
+                        value={burpProxyPort}
+                        onChange={(e) => setBurpProxyPort(e.target.value)}
+                        placeholder="8080"
                       />
                     </div>
                   </div>
-
                   <div>
-                    <Form.Label htmlFor="af-tools-spec" className="af-a5-muted mb-1">
-                      OpenAPI specification (JSON or YAML)
-                    </Form.Label>
-                    <div className="af-a5-inline">
-                      <Form.Control
-                        id="af-tools-spec"
-                        size="sm"
-                        type="file"
-                        accept=".json,.yaml,.yml"
-                        onChange={handleApiSpecUpload}
-                      />
-                      {apiSpecFile && (
-                        <Button
-                          tier="link"
-                          size="sm"
-                          disabled={apiPopulating}
-                          onClick={() => {
-                            setApiSpecFile(null);
-                            setApiSpec(null);
-                            setParsedEndpoints([]);
-                            setApiKey('');
-                          }}
-                        >
-                          Clear
-                        </Button>
-                      )}
+                    <Button tier="secondary" size="sm" busy={saving} disabled={saving || !allSettings} onClick={saveProxySettings}>
+                      Save proxy settings
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="af-a5-stack">
+                  <Form.Label htmlFor="af-tools-urls" className="af-a5-muted mb-0">
+                    URL list (newline or comma separated)
+                  </Form.Label>
+                  <Form.Control
+                    id="af-tools-urls"
+                    as="textarea"
+                    rows={8}
+                    className="af-mono"
+                    value={rawInput}
+                    onChange={(e) => {
+                      setRawInput(e.target.value);
+                      setVerifyStatus(null);
+                      setParsedDomains([]);
+                    }}
+                    placeholder={'example.com/path?param=value\nhttps://another-example.com/endpoint'}
+                  />
+                  <div className="af-a5-inline">
+                    <Button tier="secondary" size="sm" onClick={handleVerify}>
+                      Verify list
+                    </Button>
+                    <Button
+                      tier="link"
+                      size="sm"
+                      onClick={() => {
+                        setRawInput('');
+                        setVerifyStatus(null);
+                        setParsedDomains([]);
+                      }}
+                    >
+                      Clear
+                    </Button>
+                  </div>
+                  {verifyStatus && (
+                    <Callout tone={verifyStatus.success ? 'success' : 'warning'} compact>
+                      {verifyStatus.message}
+                    </Callout>
+                  )}
+                </div>
+
+                {parsedDomains.length > 0 && (
+                  <div className="af-a5-stack">
+                    <strong className="af-a5-muted">
+                      Parsed URLs ({formatCount(parsedDomains.length)})
+                    </strong>
+                    <pre className="af-a5-well" style={{ maxHeight: '12rem' }}>
+                      {parsedDomains.join('\n')}
+                    </pre>
+                  </div>
+                )}
+
+                <SegmentedControl
+                  label="Protocol"
+                  value={protocol}
+                  onChange={setProtocol}
+                  options={[
+                    { value: 'https', label: 'HTTPS' },
+                    { value: 'http', label: 'HTTP' },
+                    { value: 'Both', label: 'Both' },
+                  ]}
+                />
+
+                {populating && progress.total > 0 && (
+                  <div className="af-a5-stack">
+                    <div className="af-a5-split-head af-a5-hint">
+                      <span>
+                        Sending {progress.current} of {progress.total} URLs
+                      </span>
+                      <span className="af-tabular">{urlPct}%</span>
+                    </div>
+                    <div className="af-progress-track">
+                      <div className="af-progress-fill" style={{ width: `${urlPct}%` }} />
                     </div>
                   </div>
+                )}
+              </>
+            )}
 
-                  {parsedEndpoints.length > 0 && (
-                    <div className="af-a5-stack">
-                      <strong className="af-a5-muted">
-                        Parsed endpoints ({formatCount(parsedEndpoints.length)})
-                      </strong>
-                      <pre className="af-a5-well" style={{ maxHeight: '14rem' }}>
-                        {parsedEndpoints
-                          .map((ep) => `${ep.method.toUpperCase()} ${ep.path}${ep.summary ? ` - ${ep.summary}` : ''}`)
-                          .join('\n')}
-                      </pre>
-                    </div>
-                  )}
+            {activeTab === 'api-populator' && (
+              <>
+                <PanelHead
+                  title="API populator"
+                  lead="Sends API endpoints from an OpenAPI spec through your proxy."
+                  actions={
+                    <Button
+                      tier="primary"
+                      size="sm"
+                      busy={apiPopulating}
+                      busyLabel="Processing…"
+                      disabled={apiPopulating || !apiSpecFile}
+                      onClick={handleProcessApiSpec}
+                    >
+                      Process
+                    </Button>
+                  }
+                />
 
-                  {apiPopulating && apiProgress.total > 0 && (
-                    <div className="af-a5-stack">
-                      <div className="af-a5-split-head af-a5-hint">
-                        <span>
-                          Processing {apiProgress.current} of {apiProgress.total} endpoints
-                        </span>
-                        <span className="af-tabular">{apiPct}%</span>
-                      </div>
-                      <div className="af-progress-track">
-                        <div className="af-progress-fill" style={{ width: `${apiPct}%` }} />
-                      </div>
+                <Callout tone="warning" compact>
+                  Experimental utility. Review generated request payloads before running against sensitive environments.
+                </Callout>
+
+                <div className="af-a5-form-grid">
+                  <div>
+                    <Form.Label className="af-a5-hint mb-1">Proxy IP address</Form.Label>
+                    <Form.Control
+                      size="sm"
+                      value={apiProxyIP}
+                      onChange={(e) => setApiProxyIP(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <Form.Label className="af-a5-hint mb-1">Proxy port</Form.Label>
+                    <Form.Control
+                      size="sm"
+                      type="number"
+                      value={apiProxyPort}
+                      onChange={(e) => setApiProxyPort(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <Form.Label className="af-a5-hint mb-1">API key (optional)</Form.Label>
+                    <Form.Control
+                      size="sm"
+                      type="password"
+                      autoComplete="off"
+                      value={apiKey}
+                      onChange={(e) => setApiKey(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <Form.Label htmlFor="af-tools-spec" className="af-a5-muted mb-1">
+                    OpenAPI specification (JSON or YAML)
+                  </Form.Label>
+                  <div className="af-a5-inline">
+                    <Form.Control
+                      id="af-tools-spec"
+                      size="sm"
+                      type="file"
+                      accept=".json,.yaml,.yml"
+                      onChange={handleApiSpecUpload}
+                    />
+                    {apiSpecFile && (
+                      <Button
+                        tier="link"
+                        size="sm"
+                        disabled={apiPopulating}
+                        onClick={() => {
+                          setApiSpecFile(null);
+                          setApiSpec(null);
+                          setParsedEndpoints([]);
+                          setApiKey('');
+                        }}
+                      >
+                        Clear
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {parsedEndpoints.length > 0 && (
+                  <div className="af-a5-stack">
+                    <strong className="af-a5-muted">
+                      Parsed endpoints ({formatCount(parsedEndpoints.length)})
+                    </strong>
+                    <pre className="af-a5-well" style={{ maxHeight: '14rem' }}>
+                      {parsedEndpoints
+                        .map((ep) => `${ep.method.toUpperCase()} ${ep.path}${ep.summary ? ` - ${ep.summary}` : ''}`)
+                        .join('\n')}
+                    </pre>
+                  </div>
+                )}
+
+                {apiPopulating && apiProgress.total > 0 && (
+                  <div className="af-a5-stack">
+                    <div className="af-a5-split-head af-a5-hint">
+                      <span>
+                        Processing {apiProgress.current} of {apiProgress.total} endpoints
+                      </span>
+                      <span className="af-tabular">{apiPct}%</span>
                     </div>
-                  )}
-                </>
-              )}
-            </section>
-          </div>
-        )}
-      </AppModal>
+                    <div className="af-progress-track">
+                      <div className="af-progress-fill" style={{ width: `${apiPct}%` }} />
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+        </div>
+      )}
 
       <AppModal
         show={showManualInputModal}
@@ -764,6 +741,6 @@ export default function ToolsModal({
           ))}
         </div>
       </AppModal>
-    </>
+    </div>
   );
 }
