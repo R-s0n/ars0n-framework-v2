@@ -45,9 +45,10 @@ describe('apiClient (Phase 3D)', () => {
     const spy = vi.spyOn(toastModule, 'showToast').mockImplementation(() => {});
     notifyScanError('Subfinder', new ApiError('Rate limit reached', 429));
     expect(spy).toHaveBeenCalledWith({
-      title: 'Subfinder failed',
+      title: "Subfinder didn't start",
       message: 'Rate limit reached',
       variant: 'danger',
+      duration: 0,
     });
     spy.mockRestore();
   });

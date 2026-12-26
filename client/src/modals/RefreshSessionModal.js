@@ -1,13 +1,15 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Modal, Row, Col, Button, Form, Spinner, Badge, Alert, Table } from 'react-bootstrap';
-
-// The operations half of session tokens. Manage Sessions is where a token is defined, this is where
-// you find out whether it still works and put it back to work when it does not.
-//
-// The one thing this screen has to make impossible to get wrong is the difference between a token
-// that is switched off and a token that has expired. Both produce unauthenticated scans, and they
-// have completely different fixes, so the active switch and the validation verdict sit next to each
-// other on every row instead of in separate columns of a summary table.
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Form } from 'react-bootstrap';
+import {
+  AppModal,
+  Button,
+  Callout,
+  DataTable,
+  EmptyState,
+  FilterBar,
+  LoadingState,
+} from '../components/ui';
+import { formatCount, matchesQuery } from '../utils/formatters';
 
 const TYPE_LABEL = {
   header: 'Header',
@@ -17,54 +19,65 @@ const TYPE_LABEL = {
   query: 'Query parameter',
 };
 
-// The server has not settled on a single word for a token the target rejected, so match the whole
-// family rather than one spelling. Anything unrecognised counts as "not known to be stale", which
-// keeps Refresh all expired from replaying a login flow against a session that was working fine.
-const REJECTED_STATUSES = new Set(['expired', 'not_honoured', 'invalid', 'unauthorized', 'rejected', 'failed', 'revoked']);
+const REJECTED_STATUSES = new Set([
+  'expired',
+  'not_honoured',
+  'invalid',
+  'unauthorized',
+  'rejected',
+  'failed',
+  'revoked',
+]);
 
-function statusVariant(status) {
+function statusTagTone(status) {
   const s = String(status || '').toLowerCase();
-  if (!s) return 'secondary';
-  if (s === 'valid' || s === 'ok' || s === 'active' || s === 'refreshed' || s === 'success') return 'success';
-  // Deliberately not in REJECTED_STATUSES above: a companion is a routing cookie, never graded on
-  // its own, so "Refresh all expired" must not replay a login flow on its account.
-  if (s === 'companion') return 'info';
-  if (REJECTED_STATUSES.has(s)) return 'danger';
-  // A refresh that paused for a code, or one that ran but produced nothing, is a "needs attention"
-  // amber rather than a red failure or a green pass.
-  if (s === 'needs_input' || s === 'no_token_found' || s === 'replay_failed' || s === 'no_flow'
-      || s === 'error' || s === 'unknown' || s === 'inconclusive') return 'warning';
-  return 'secondary';
+  if (!s) return '';
+  if (s === 'valid' || s === 'ok' || s === 'active' || s === 'refreshed' || s === 'success') return 'is-success';
+  if (s === 'companion') return 'is-info';
+  if (REJECTED_STATUSES.has(s)) return 'is-danger';
+  if (
+    s === 'needs_input' ||
+    s === 'no_token_found' ||
+    s === 'replay_failed' ||
+    s === 'no_flow' ||
+    s === 'error' ||
+    s === 'unknown' ||
+    s === 'inconclusive'
+  ) {
+    return 'is-warning';
+  }
+  return '';
 }
 
-// A short placeholder for the value a paused refresh is asking for.
 function refreshInputPlaceholder(inputKind) {
   switch (String(inputKind || '').toLowerCase()) {
     case 'otp':
-    case 'totp': return '6-digit code';
-    case 'password': return 'password';
-    case 'url': return 'the URL you landed on';
-    case 'token': return 'token';
-    default: return 'value';
+    case 'totp':
+      return '6-digit code';
+    case 'password':
+      return 'password';
+    case 'url':
+      return 'the URL you landed on';
+    case 'token':
+      return 'token';
+    default:
+      return 'value';
   }
 }
 
 function isExpired(t) {
   if (t.expires_at) {
     const exp = new Date(t.expires_at).getTime();
-    if (!isNaN(exp) && exp <= Date.now()) return true;
+    if (!Number.isNaN(exp) && exp <= Date.now()) return true;
   }
   return REJECTED_STATUSES.has(String(t.last_validation_status || '').toLowerCase());
 }
 
-// A single line showing where the token goes on the wire. This duplicates the preview logic in
-// ManageSessionsModal on purpose: the two modals are independent, and a row here only needs the
-// one-line form, not the whole request sketch.
-//
-// THE CREDENTIAL IS IN IT, VERBATIM. The line is the exact bytes a scan puts on the wire, which is
-// what makes it worth pasting into a repeater tab and what makes a captured credential provable.
-// The row is truncated by CSS at the width of its column and the whole line is on the title
-// attribute, so nothing is cut out of the value itself.
+function credentialForWire(t) {
+  if (t.token_value) return t.token_value;
+  return t.has_value === true ? '<the stored credential>' : '<no value stored>';
+}
+
 export function wireSummary(t) {
   const shown = credentialForWire(t);
   const prefix = t.value_prefix || '';
@@ -83,40 +96,33 @@ export function wireSummary(t) {
   }
 }
 
-// credentialForWire is the credential, or a word saying there is not one.
-//
-// A row that holds nothing and a row that holds a credential are DIFFERENT STATES and must not
-// render the same: "no value stored" is the reason a scan is going out unauthenticated, and it is
-// an absence rather than something withheld.
-function credentialForWire(t) {
-  if (t.token_value) return t.token_value;
-  return t.has_value === true ? '<the stored credential>' : '<no value stored>';
-}
-
 function whenText(iso) {
   if (!iso) return 'never';
   const d = new Date(iso);
-  return isNaN(d.getTime()) ? 'never' : d.toLocaleString();
+  return Number.isNaN(d.getTime()) ? 'never' : d.toLocaleString();
 }
 
-const RefreshSessionModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl }) => {
+export default function RefreshSessionModal({
+  show,
+  handleClose,
+  onHide,
+  scopeTargetId,
+  scopeTargetUrl,
+}) {
+  const closeFn = onHide || handleClose;
+
   const [tokens, setTokens] = useState([]);
+  const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  // Keyed by token id so a slow validate on one row never blanks the buttons on the others.
   const [rowBusy, setRowBusy] = useState({});
   const [results, setResults] = useState({});
-  // The value being typed to answer a refresh that paused for input, keyed by token id.
   const [refreshInput, setRefreshInput] = useState({});
-  // How each linked flow can be refreshed (replay / interactive / browser_only), keyed by flow id.
   const [flowClass, setFlowClass] = useState({});
-  // The token id whose "paste a fresh value" box is open, and the text in it.
   const [pasteFor, setPasteFor] = useState(null);
   const [pasteText, setPasteText] = useState('');
-  // The token id whose "re-capture from browser" panel is open, and when it was opened (so only a
-  // capture newer than that counts, not a stale one).
   const [recaptureFor, setRecaptureFor] = useState(null);
   const [recaptureSince, setRecaptureSince] = useState(null);
   const [events, setEvents] = useState({});
@@ -128,7 +134,7 @@ const RefreshSessionModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
     if (!scopeTargetUrl) return '';
     try {
       return new URL(scopeTargetUrl.includes('://') ? scopeTargetUrl : `https://${scopeTargetUrl}`).host;
-    } catch (_) {
+    } catch {
       return String(scopeTargetUrl).replace(/^https?:\/\//, '').split('/')[0];
     }
   }, [scopeTargetUrl]);
@@ -141,7 +147,6 @@ const RefreshSessionModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
       const data = res.ok ? await res.json() : [];
       setTokens(Array.isArray(data) ? data : []);
     } catch (e) {
-      console.error('[RefreshSession] fetchTokens failed:', e);
       setError(`Could not load session tokens: ${e.message}`);
       setTokens([]);
     } finally {
@@ -155,6 +160,7 @@ const RefreshSessionModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
       setResults({});
       setEvents({});
       setExpanded({});
+      setSearchQuery('');
       setError('');
       setNotice('');
       setBulk('');
@@ -168,8 +174,6 @@ const RefreshSessionModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
     }
   }, [show, scopeTargetId, fetchTokens]);
 
-  // Classify each linked flow (replay / interactive / browser_only) so a row can say how it refreshes
-  // before the operator clicks. One fetch per distinct flow, only for flows not classified yet.
   useEffect(() => {
     if (!show) return;
     const flowIds = [...new Set(tokens.map((t) => t.auth_flow_id).filter(Boolean))];
@@ -181,20 +185,26 @@ const RefreshSessionModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
           const data = await res.json();
           setFlowClass((prev) => ({ ...prev, [fid]: data }));
         }
-      } catch (e) { /* a missing classification just omits the hint */ }
+      } catch {
+        // Optional classification hint
+      }
     });
   }, [show, tokens]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const markBusy = (id, what) => setRowBusy((prev) => ({ ...prev, [id]: what }));
-  const clearBusy = (id) => setRowBusy((prev) => { const next = { ...prev }; delete next[id]; return next; });
+  const clearBusy = (id) =>
+    setRowBusy((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
 
   const loadEvents = useCallback(async (id) => {
     try {
       const res = await fetch(`/api/session-tokens/${id}/events`);
       const data = res.ok ? await res.json() : [];
       setEvents((prev) => ({ ...prev, [id]: Array.isArray(data) ? data : [] }));
-    } catch (e) {
-      console.error('[RefreshSession] loadEvents failed:', e);
+    } catch {
       setEvents((prev) => ({ ...prev, [id]: [] }));
     }
   }, []);
@@ -202,9 +212,6 @@ const RefreshSessionModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
   const toggleExpanded = (id) => {
     const willOpen = !expanded[id];
     setExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
-    // Only fetch the history when the row is actually opened. Loading it for every token up front
-    // turns a list of twenty into twenty-one requests before the operator has clicked anything.
-    // The fetch is deliberately outside the state updater, which React is free to run twice.
     if (willOpen && !events[id]) loadEvents(id);
   };
 
@@ -227,85 +234,82 @@ const RefreshSessionModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
     }
   };
 
-  // Returns the verdict so the bulk actions can count outcomes without re-reading state that has
-  // not been committed yet.
-  const validateToken = useCallback(async (id) => {
-    markBusy(id, 'validate');
-    try {
-      const res = await fetch(`/api/session-tokens/${id}/validate`, { method: 'POST' });
-      if (!res.ok) throw new Error((await res.text()) || `Validate failed (${res.status})`);
-      const data = await res.json();
-      setResults((prev) => ({ ...prev, [id]: { kind: 'validate', ...data } }));
-      if (events[id]) await loadEvents(id);
-      return data;
-    } catch (e) {
-      setResults((prev) => ({ ...prev, [id]: { kind: 'validate', status: 'error', detail: e.message } }));
-      return { status: 'error', detail: e.message };
-    } finally {
-      clearBusy(id);
-    }
-  }, [events, loadEvents]);
-
-  const refreshToken = useCallback(async (id) => {
-    markBusy(id, 'refresh');
-    try {
-      const res = await fetch(`/api/session-tokens/${id}/refresh`, { method: 'POST' });
-      // A refused refresh (e.g. no_flow) comes back non-200 but with a JSON {status, detail}. Prefer
-      // that friendly detail over dumping the raw body as an error string.
-      if (!res.ok) {
-        const raw = await res.text();
-        let msg = raw || `Refresh failed (${res.status})`;
-        try { const j = JSON.parse(raw); msg = j.detail || j.message || msg; } catch { /* keep raw */ }
-        setResults((prev) => ({ ...prev, [id]: { kind: 'refresh', status: 'error', detail: msg } }));
-        return { status: 'error', detail: msg };
-      }
-      const data = await res.json();
-      setResults((prev) => ({ ...prev, [id]: { kind: 'refresh', ...data } }));
-      if (events[id]) await loadEvents(id);
-      return data;
-    } catch (e) {
-      setResults((prev) => ({ ...prev, [id]: { kind: 'refresh', status: 'error', detail: e.message } }));
-      return { status: 'error', detail: e.message };
-    } finally {
-      clearBusy(id);
-    }
-  }, [events, loadEvents]);
-
-  // Answer a refresh that paused for a value (an MFA/OTP code). Submits the value, which resumes the
-  // run server-side; the run may complete, or pause again for a further value.
-  const provideRefreshInput = useCallback(async (id, runId, value, stepId) => {
-    markBusy(id, 'refresh');
-    try {
-      const res = await fetch(`/api/session-refresh-runs/${runId}/input`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        // step_id echoes the pause we were shown, so a stale/double submit lands on the right step or is
-        // rejected instead of answering a later pause the run may have advanced to.
-        body: JSON.stringify(stepId ? { value, step_id: stepId } : { value }),
-      });
-      const raw = await res.text();
-      let data;
-      try { data = JSON.parse(raw); } catch { data = { status: 'error', detail: raw }; }
-      if (!res.ok) data = { kind: 'refresh', status: 'error', detail: data.error || data.detail || raw };
-      setResults((prev) => ({ ...prev, [id]: { kind: 'refresh', ...data } }));
-      setRefreshInput((prev) => ({ ...prev, [id]: '' }));
-      if (data.status !== 'needs_input') {
+  const validateToken = useCallback(
+    async (id) => {
+      markBusy(id, 'validate');
+      try {
+        const res = await fetch(`/api/session-tokens/${id}/validate`, { method: 'POST' });
+        if (!res.ok) throw new Error((await res.text()) || `Validate failed (${res.status})`);
+        const data = await res.json();
+        setResults((prev) => ({ ...prev, [id]: { kind: 'validate', ...data } }));
         if (events[id]) await loadEvents(id);
-        await fetchTokens();
+        return data;
+      } catch (e) {
+        setResults((prev) => ({ ...prev, [id]: { kind: 'validate', status: 'error', detail: e.message } }));
+        return { status: 'error', detail: e.message };
+      } finally {
+        clearBusy(id);
       }
-      return data;
-    } catch (e) {
-      setResults((prev) => ({ ...prev, [id]: { kind: 'refresh', status: 'error', detail: e.message } }));
-      return { status: 'error', detail: e.message };
-    } finally {
-      clearBusy(id);
-    }
-  }, [events, loadEvents, fetchTokens]);
+    },
+    [events, loadEvents]
+  );
 
-  // Refresh a session by pasting a fresh value. This is the working refresh for a token with no
-  // replayable flow (an OAuth / federated / Cloudflare session): the operator copies a current Cookie
-  // header (or Set-Cookie / Authorization) from their logged-in browser and it upserts every matching
-  // token in place, companions included. Same endpoint Manage Sessions' paste uses.
+  const refreshToken = useCallback(
+    async (id) => {
+      markBusy(id, 'refresh');
+      try {
+        const res = await fetch(`/api/session-tokens/${id}/refresh`, { method: 'POST' });
+        if (!res.ok) {
+          const raw = await res.text();
+          let msg = raw || `Refresh failed (${res.status})`;
+          try { const j = JSON.parse(raw); msg = j.detail || j.message || msg; } catch { /* keep raw */ }
+          setResults((prev) => ({ ...prev, [id]: { kind: 'refresh', status: 'error', detail: msg } }));
+          return { status: 'error', detail: msg };
+        }
+        const data = await res.json();
+        setResults((prev) => ({ ...prev, [id]: { kind: 'refresh', ...data } }));
+        if (events[id]) await loadEvents(id);
+        return data;
+      } catch (e) {
+        setResults((prev) => ({ ...prev, [id]: { kind: 'refresh', status: 'error', detail: e.message } }));
+        return { status: 'error', detail: e.message };
+      } finally {
+        clearBusy(id);
+      }
+    },
+    [events, loadEvents]
+  );
+
+  const provideRefreshInput = useCallback(
+    async (id, runId, value, stepId) => {
+      markBusy(id, 'refresh');
+      try {
+        const res = await fetch(`/api/session-refresh-runs/${runId}/input`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(stepId ? { value, step_id: stepId } : { value }),
+        });
+        const raw = await res.text();
+        let data;
+        try { data = JSON.parse(raw); } catch { data = { status: 'error', detail: raw }; }
+        if (!res.ok) data = { kind: 'refresh', status: 'error', detail: data.error || data.detail || raw };
+        setResults((prev) => ({ ...prev, [id]: { kind: 'refresh', ...data } }));
+        setRefreshInput((prev) => ({ ...prev, [id]: '' }));
+        if (data.status !== 'needs_input') {
+          if (events[id]) await loadEvents(id);
+          await fetchTokens();
+        }
+        return data;
+      } catch (e) {
+        setResults((prev) => ({ ...prev, [id]: { kind: 'refresh', status: 'error', detail: e.message } }));
+        return { status: 'error', detail: e.message };
+      } finally {
+        clearBusy(id);
+      }
+    },
+    [events, loadEvents, fetchTokens]
+  );
+
   const pasteFreshValue = async (tokenId) => {
     const raw = pasteText.trim();
     if (!raw) return;
@@ -329,17 +333,14 @@ const RefreshSessionModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
       setPasteFor(null);
       setPasteText('');
       await fetchTokens();
-      setNotice(`Updated ${count || ''} token value(s) from the paste. The values were replaced in place.`);
+      setNotice(`Updated ${count || ''} token values from the paste.`);
     } catch (e) {
-      setError('Paste failed: ' + e.message);
+      setError(`Paste failed: ${e.message}`);
     } finally {
       clearBusy(tokenId);
     }
   };
 
-  // Refresh from the live browser: read the freshest session the extension captured for this host and
-  // upsert it. `since` is when the operator opened the panel, so only a capture from their new login
-  // counts. This is the working refresh for OAuth / federated / Cloudflare sessions.
   const recaptureSession = async (tokenId, since) => {
     markBusy(tokenId, 'refresh');
     setError('');
@@ -352,7 +353,10 @@ const RefreshSessionModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
       const raw = await res.text();
       let data;
       try { data = JSON.parse(raw); } catch { data = { status: 'error', detail: raw }; }
-      if (!res.ok) { setError(data.error || data.detail || `Re-capture failed (${res.status})`); return; }
+      if (!res.ok) {
+        setError(data.error || data.detail || `Re-capture failed (${res.status})`);
+        return;
+      }
       setResults((prev) => ({ ...prev, [tokenId]: { kind: 'refresh', ...data } }));
       if (data.status === 'recaptured') {
         setRecaptureFor(null);
@@ -361,16 +365,12 @@ const RefreshSessionModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
         await fetchTokens();
       }
     } catch (e) {
-      setError('Re-capture failed: ' + e.message);
+      setError(`Re-capture failed: ${e.message}`);
     } finally {
       clearBusy(tokenId);
     }
   };
 
-  // Opt a token into (or out of) unattended refresh. The server only ever acts on the flag when the
-  // flow is a pure replay and a hand refresh has already worked, so the toggle is a request, not a
-  // guarantee; the row copy says as much. A partial PUT (only auto_refresh) is safe here because the
-  // server merges onto the stored row.
   const toggleAutoRefresh = async (id, next) => {
     markBusy(id, 'autorefresh');
     setError('');
@@ -381,13 +381,12 @@ const RefreshSessionModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
         body: JSON.stringify({ auto_refresh: next }),
       });
       if (!res.ok) {
-        const body = await res.text();
-        setError(body || `Could not change auto-refresh (${res.status})`);
+        setError((await res.text()) || `Could not change auto-refresh (${res.status})`);
         return;
       }
       await fetchTokens();
     } catch (e) {
-      setError('Could not change auto-refresh: ' + e.message);
+      setError(`Could not change auto-refresh: ${e.message}`);
     } finally {
       clearBusy(id);
     }
@@ -405,10 +404,6 @@ const RefreshSessionModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
     await fetchTokens();
   };
 
-  // Both bulk actions run one token at a time on purpose. Validation puts a real request on the
-  // target and refresh replays a whole login flow, so firing them in parallel is a burst of
-  // authentication traffic that trips rate limiting and teaches the target what your tooling looks
-  // like. Sequential is slower and stays boring.
   const validateAll = async () => {
     if (tokens.length === 0) return;
     setBulk('validate');
@@ -418,13 +413,15 @@ const RefreshSessionModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
     let bad = 0;
     for (let i = 0; i < tokens.length; i += 1) {
       setBulkProgress(`Validating ${i + 1} of ${tokens.length}: ${tokens[i].name}`);
+      // eslint-disable-next-line no-await-in-loop
       const out = await validateToken(tokens[i].id);
-      if (statusVariant(out && out.status) === 'success') valid += 1; else bad += 1;
+      if (statusTagTone(out && out.status) === 'is-success') valid += 1;
+      else bad += 1;
     }
     setBulkProgress('');
     setBulk('');
     await fetchTokens();
-    setNotice(`Validated ${tokens.length} token(s): ${valid} still good, ${bad} not.`);
+    setNotice(`Validated ${tokens.length} tokens: ${valid} still good, ${bad} not.`);
   };
 
   const staleTokens = useMemo(() => tokens.filter(isExpired), [tokens]);
@@ -433,9 +430,11 @@ const RefreshSessionModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
     const eligible = staleTokens.filter((t) => t.auth_flow_id);
     const skipped = staleTokens.length - eligible.length;
     if (eligible.length === 0) {
-      setNotice(skipped > 0
-        ? `${skipped} token(s) look expired but have no auth flow linked, so there is nothing to replay. Link a login flow in Manage Sessions, or, for an OAuth/federated session with no replayable flow, paste a fresh value there.`
-        : 'Nothing is expired. Validate first if you want a fresh verdict.');
+      setNotice(
+        skipped > 0
+          ? `${skipped} tokens look expired but have no auth flow linked. Link a login flow in Manage Sessions or paste a fresh value.`
+          : 'Nothing is expired. Validate first if you want a fresh verdict.'
+      );
       return;
     }
     setBulk('refresh');
@@ -445,16 +444,23 @@ const RefreshSessionModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
     let needsInputCount = 0;
     for (let i = 0; i < eligible.length; i += 1) {
       setBulkProgress(`Refreshing ${i + 1} of ${eligible.length}: ${eligible[i].name}`);
+      // eslint-disable-next-line no-await-in-loop
       const out = await refreshToken(eligible[i].id);
       if (out && out.status === 'needs_input') {
-        // A flow that pauses for a code cannot be answered mid-sweep (the sweep holds every control
-        // busy), and leaving it paused would keep a live session hanging. Cancel it and tell the
-        // operator to refresh that one individually, where they can enter the code.
         needsInputCount += 1;
         if (out.run_id) {
-          try { await fetch(`/api/session-refresh-runs/${out.run_id}/cancel`, { method: 'POST' }); } catch (e) { /* ignore */ }
+          try {
+            // eslint-disable-next-line no-await-in-loop
+            await fetch(`/api/session-refresh-runs/${out.run_id}/cancel`, { method: 'POST' });
+          } catch {
+            // Ignore cancel failure
+          }
         }
-        setResults((prev) => { const n = { ...prev }; delete n[eligible[i].id]; return n; });
+        setResults((prev) => {
+          const n = { ...prev };
+          delete n[eligible[i].id];
+          return n;
+        });
       } else if (out && out.new_value_set) {
         ok += 1;
       }
@@ -462,14 +468,13 @@ const RefreshSessionModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
     setBulkProgress('');
     setBulk('');
     await fetchTokens();
-    setNotice(`Replayed ${eligible.length} flow(s), ${ok} produced a new token value.`
-      + (needsInputCount > 0 ? ` ${needsInputCount} need a code - refresh those individually.` : '')
-      + (skipped > 0 ? ` ${skipped} skipped with no flow linked.` : ''));
+    setNotice(
+      `Replayed ${eligible.length} flows, ${ok} produced a new token value.` +
+        (needsInputCount > 0 ? ` ${needsInputCount} need a code - refresh those individually.` : '') +
+        (skipped > 0 ? ` ${skipped} skipped with no flow linked.` : '')
+    );
   };
 
-  // Capture OAuth tokens from the corpus: promote the freshest token endpoint response into a durable
-  // access-token credential + a linked refresh secret. A no-op on a BFF app whose tokens never reach the
-  // browser (the server says so plainly), so it is safe to offer for any target.
   const captureOAuthTokens = async () => {
     setBulk('capture_oauth');
     setError('');
@@ -483,46 +488,99 @@ const RefreshSessionModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
       const raw = await res.text();
       let data;
       try { data = JSON.parse(raw); } catch { data = { detail: raw }; }
-      if (!res.ok) { setError(data.error || data.detail || `Capture failed (${res.status})`); return; }
+      if (!res.ok) {
+        setError(data.error || data.detail || `Capture failed (${res.status})`);
+        return;
+      }
       await fetchTokens();
-      setNotice(data.detail || (data.status === 'captured' ? 'Captured OAuth tokens.' : 'No OAuth tokens found in the corpus.'));
+      setNotice(
+        data.detail ||
+          (data.status === 'captured' ? 'Captured OAuth tokens.' : 'No OAuth tokens found in the corpus.')
+      );
     } catch (e) {
-      setError('Capture failed: ' + e.message);
+      setError(`Capture failed: ${e.message}`);
     } finally {
       setBulk('');
     }
   };
 
+  const filteredTokens = useMemo(() => {
+    const q = searchQuery.trim();
+    if (!q) return tokens;
+    return tokens.filter((t) =>
+      matchesQuery(`${t.name || ''} ${wireSummary(t)} ${t.auth_flow_name || ''} ${t.last_validation_status || ''}`, q)
+    );
+  }, [tokens, searchQuery]);
+
+  const eventColumns = useMemo(
+    () => [
+      {
+        key: 'created_at',
+        label: 'When',
+        sortable: false,
+        render: (ev) => whenText(ev.created_at),
+      },
+      { key: 'kind', label: 'Kind', sortable: false },
+      {
+        key: 'status',
+        label: 'Status',
+        sortable: false,
+        render: (ev) => (
+          <span className={`af-a5-tag ${statusTagTone(ev.status)}`.trim()}>{ev.status}</span>
+        ),
+      },
+      {
+        key: 'detail',
+        label: 'Detail',
+        sortable: false,
+        wrap: true,
+        render: (ev) => (
+          <div className="af-a5-stack">
+            {ev.detail && <div>{ev.detail}</div>}
+            {ev.evidence && (
+              <pre className="af-a5-well">
+                {typeof ev.evidence === 'string' ? ev.evidence : JSON.stringify(ev.evidence, null, 2)}
+              </pre>
+            )}
+          </div>
+        ),
+      },
+    ],
+    []
+  );
+
   const activeCount = tokens.filter((t) => t.is_active !== false).length;
   const anyBusy = bulk !== '' || Object.keys(rowBusy).length > 0;
+  const footerMeta = `${formatCount(tokens.length)} ${tokens.length === 1 ? 'token' : 'tokens'} \u00b7 ${formatCount(activeCount)} active`;
 
   const renderResult = (id) => {
     const r = results[id];
     if (!r) return null;
-    const variant = statusVariant(r.status);
     return (
-      <div className="mt-2 p-2 rounded" style={{ border: '1px solid #444' }}>
-        <div className="d-flex align-items-center gap-2">
-          <Badge bg={variant}>{r.kind === 'refresh' ? 'refresh' : 'validate'}: {r.status || 'no status'}</Badge>
+      <div className="af-a5-card">
+        <div className="af-a5-inline">
+          <span className={`af-a5-tag ${statusTagTone(r.status)}`.trim()}>
+            {r.kind === 'refresh' ? 'refresh' : 'validate'}: {r.status || 'no status'}
+          </span>
           {r.kind === 'refresh' && r.status !== 'needs_input' && (
-            r.new_value_set
-              ? <Badge bg="success">new value stored</Badge>
-              : <Badge bg="dark" className="border border-secondary text-white-50">value unchanged</Badge>
+            <span className={`af-a5-tag${r.new_value_set ? ' is-success' : ''}`}>
+              {r.new_value_set ? 'new value stored' : 'value unchanged'}
+            </span>
           )}
         </div>
-        {r.detail && <div className="text-white small mt-1">{r.detail}</div>}
-        {/* A refresh that paused: for a push "approve" it just needs Continue; otherwise a value. */}
+        {r.detail && <div className="af-a5-muted">{r.detail}</div>}
         {r.status === 'needs_input' && r.input_request && r.run_id && (
-          <div className="mt-2">
-            <div className="d-flex gap-2 align-items-start">
+          <div className="af-a5-stack">
+            <div className="af-a5-inline">
               {r.input_request.no_value ? (
                 <Button
+                  tier="primary"
                   size="sm"
-                  variant="danger"
+                  busy={rowBusy[id] === 'refresh'}
                   disabled={anyBusy}
                   onClick={() => provideRefreshInput(id, r.run_id, '', r.input_request.step_id)}
                 >
-                  {rowBusy[id] === 'refresh' ? <Spinner size="sm" animation="border" /> : 'Continue'}
+                  Continue
                 </Button>
               ) : (
                 <>
@@ -536,54 +594,61 @@ const RefreshSessionModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
                     onChange={(e) => setRefreshInput((prev) => ({ ...prev, [id]: e.target.value }))}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && (refreshInput[id] || '').trim()) {
-                        provideRefreshInput(id, r.run_id, (refreshInput[id] || '').trim(), r.input_request.step_id);
+                        provideRefreshInput(
+                          id,
+                          r.run_id,
+                          (refreshInput[id] || '').trim(),
+                          r.input_request.step_id
+                        );
                       }
                     }}
-                    style={{ maxWidth: r.input_request.input_kind === 'url' ? '420px' : '260px' }}
+                    style={{ maxWidth: r.input_request.input_kind === 'url' ? '26rem' : '16rem' }}
                   />
                   <Button
+                    tier="primary"
                     size="sm"
-                    variant="danger"
                     disabled={anyBusy || !(refreshInput[id] || '').trim()}
-                    onClick={() => provideRefreshInput(id, r.run_id, (refreshInput[id] || '').trim(), r.input_request.step_id)}
+                    onClick={() =>
+                      provideRefreshInput(
+                        id,
+                        r.run_id,
+                        (refreshInput[id] || '').trim(),
+                        r.input_request.step_id
+                      )
+                    }
                   >
                     Submit
                   </Button>
                 </>
               )}
               <Button
+                tier="secondary"
                 size="sm"
-                variant="outline-secondary"
                 disabled={anyBusy}
                 onClick={async () => {
-                  // Clear the prompt regardless: a failed cancel POST must not leave the box stuck. The
-                  // server-side run, if it survives, is cancelled by the next refresh of this token anyway.
                   try {
                     await fetch(`/api/session-refresh-runs/${r.run_id}/cancel`, { method: 'POST' });
-                  } catch (e) {
-                    /* network error: still clear the box below */
+                  } catch {
+                    // Clear box regardless
                   } finally {
-                    setResults((prev) => { const n = { ...prev }; delete n[id]; return n; });
+                    setResults((prev) => {
+                      const n = { ...prev };
+                      delete n[id];
+                      return n;
+                    });
                   }
                 }}
               >
                 Cancel
               </Button>
             </div>
-            <div className="text-white-50 mt-1" style={{ fontSize: '0.68rem' }}>
-              The refresh replayed up to this step and is holding a live session; enter the value and it
-              continues from here.
+            <div className="af-a5-hint">
+              The refresh replayed up to this step and is holding a live session; enter the value to continue.
             </div>
           </div>
         )}
-        {/* Evidence is the response the verdict was read off. A verdict with no evidence behind it
-            is a verdict an operator has to take on faith, which is exactly what gets a scan run
-            unauthenticated for an hour. */}
         {r.evidence && (
-          <pre
-            className="bg-black text-white p-2 rounded mt-2 mb-0"
-            style={{ fontSize: '0.7rem', maxHeight: '180px', overflowY: 'auto', whiteSpace: 'pre-wrap' }}
-          >
+          <pre className="af-a5-well">
             {typeof r.evidence === 'string' ? r.evidence : JSON.stringify(r.evidence, null, 2)}
           </pre>
         )}
@@ -591,313 +656,302 @@ const RefreshSessionModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
     );
   };
 
-  const renderEvents = (id) => {
-    const list = events[id];
-    if (!list) return <div className="text-white-50 small py-2"><Spinner size="sm" animation="border" /> loading history</div>;
-    if (list.length === 0) {
-      return <div className="text-white-50 small fst-italic py-2">No history yet. Test validity or refresh to start one.</div>;
-    }
-    return (
-      <Table size="sm" variant="dark" bordered className="mt-2 mb-0" style={{ fontSize: '0.72rem' }}>
-        <thead>
-          <tr>
-            <th style={{ width: '160px' }}>When</th>
-            <th style={{ width: '90px' }}>Kind</th>
-            <th style={{ width: '110px' }}>Status</th>
-            <th>Detail</th>
-          </tr>
-        </thead>
-        <tbody>
-          {list.map((ev) => (
-            <tr key={ev.id}>
-              <td className="text-white-50">{whenText(ev.created_at)}</td>
-              <td>{ev.kind}</td>
-              <td><Badge bg={statusVariant(ev.status)}>{ev.status}</Badge></td>
-              <td>
-                {ev.detail}
-                {ev.evidence && (
-                  <pre
-                    className="bg-black text-white p-1 rounded mt-1 mb-0"
-                    style={{ fontSize: '0.68rem', maxHeight: '120px', overflowY: 'auto', whiteSpace: 'pre-wrap' }}
-                  >
-                    {typeof ev.evidence === 'string' ? ev.evidence : JSON.stringify(ev.evidence, null, 2)}
-                  </pre>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </Table>
-    );
-  };
-
   return (
-    <Modal data-bs-theme="dark" show={show} onHide={handleClose} size="xl" dialogClassName="modal-90w">
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">
-          Refresh Sessions{targetHost ? ` - ${targetHost}` : ''}
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="text-white" style={{ minHeight: '70vh' }}>
-        {!scopeTargetId ? (
-          <div className="text-center text-white-50 py-5">Select a scope target first.</div>
-        ) : (
-          <>
-            {error && <Alert variant="danger" dismissible onClose={() => setError('')}>{error}</Alert>}
-            {notice && <Alert variant="info" dismissible onClose={() => setNotice('')} className="py-2 small">{notice}</Alert>}
+    <AppModal
+      show={show}
+      onHide={closeFn}
+      size="xl"
+      title="Refresh sessions"
+      lead={targetHost || 'Validate active credentials and renew expired sessions'}
+      headerActions={
+        <Button
+          tier="icon"
+          size="sm"
+          icon="bi-arrow-clockwise"
+          aria-label="Reload tokens"
+          disabled={loading || anyBusy}
+          onClick={fetchTokens}
+        />
+      }
+      closeInFooter
+      footerMeta={footerMeta}
+    >
+      {!scopeTargetId ? (
+        <EmptyState title="No scope target selected" description="Select a scope target first." />
+      ) : (
+        <div className="af-a5-stack">
+          {error && <Callout tone="danger" compact>{error}</Callout>}
+          {notice && <Callout tone="info" compact>{notice}</Callout>}
 
-            <div className="d-flex flex-wrap gap-2 align-items-center mb-2">
-              <Button size="sm" variant="outline-danger" onClick={validateAll} disabled={anyBusy || tokens.length === 0}>
-                {bulk === 'validate' ? <Spinner size="sm" animation="border" /> : 'Validate all'}
-              </Button>
-              <Button size="sm" variant="outline-danger" onClick={refreshAllExpired} disabled={anyBusy || tokens.length === 0}>
-                {bulk === 'refresh' ? <Spinner size="sm" animation="border" /> : `Refresh all expired (${staleTokens.length})`}
-              </Button>
-              <Button size="sm" variant="outline-danger" onClick={captureOAuthTokens} disabled={anyBusy}
-                title="Promote the freshest OAuth token endpoint response in the crawl into a durable access token + linked refresh secret. A no-op on a BFF app whose tokens never reach the browser.">
-                {bulk === 'capture_oauth' ? <Spinner size="sm" animation="border" /> : 'Capture OAuth tokens'}
-              </Button>
-              <Button size="sm" variant="outline-secondary" onClick={fetchTokens} disabled={loading || anyBusy}>
-                {loading ? <Spinner size="sm" animation="border" /> : 'Reload'}
-              </Button>
-              <span className="text-white-50 small ms-auto">
-                {tokens.length} token(s), {activeCount} active
-              </span>
-            </div>
+          <FilterBar
+            preset="simple"
+            noun={{ one: 'token', many: 'tokens' }}
+            query={searchQuery}
+            onQueryChange={setSearchQuery}
+            placeholder="Filter tokens\u2026"
+            total={tokens.length}
+            shown={filteredTokens.length}
+            extraActions={
+              <>
+                <Button
+                  tier="primary"
+                  size="sm"
+                  busy={bulk === 'validate'}
+                  busyLabel="Validating\u2026"
+                  disabled={anyBusy || tokens.length === 0}
+                  onClick={validateAll}
+                >
+                  Validate all
+                </Button>
+                <Button
+                  tier="secondary"
+                  size="sm"
+                  busy={bulk === 'refresh'}
+                  busyLabel="Refreshing\u2026"
+                  disabled={anyBusy || tokens.length === 0}
+                  onClick={refreshAllExpired}
+                >
+                  Refresh all expired ({formatCount(staleTokens.length)})
+                </Button>
+                <Button
+                  tier="secondary"
+                  size="sm"
+                  busy={bulk === 'capture_oauth'}
+                  busyLabel="Capturing\u2026"
+                  disabled={anyBusy}
+                  onClick={captureOAuthTokens}
+                >
+                  Capture OAuth tokens
+                </Button>
+              </>
+            }
+          />
 
-            {bulkProgress && (
-              <div className="text-white-50 small mb-2">
-                <Spinner size="sm" animation="border" className="me-2" />
-                {bulkProgress}. Running one at a time so the target does not see a burst of logins.
-              </div>
-            )}
+          {bulkProgress && (
+            <Callout tone="info" compact>
+              {bulkProgress}. Running one at a time so the target does not see a burst of logins.
+            </Callout>
+          )}
 
-            {/* Said once, at the top, rather than repeated on every row. */}
-            <div className="text-white-50 small mb-3">
-              Active tokens are the ones every other tool attaches to its requests. Switching one off
-              leaves it stored but unused, and the scans that would have used it go out unauthenticated.
-            </div>
+          <div className="af-a5-hint">
+            Active tokens are attached to tool requests. Switching one off leaves it stored but unused.
+          </div>
 
-            {loading && tokens.length === 0 ? (
-              <div className="text-center py-5"><Spinner animation="border" variant="danger" /></div>
-            ) : tokens.length === 0 ? (
-              <Alert variant="warning" className="py-2 small">
-                No session tokens for this target yet. Create one in Manage Sessions, or paste a raw
-                cookie there, then come back to test and refresh it.
-              </Alert>
-            ) : (
-              tokens.map((t) => {
+          {loading && tokens.length === 0 ? (
+            <LoadingState label="Loading session tokens\u2026" />
+          ) : tokens.length === 0 ? (
+            <EmptyState
+              title="No session tokens yet"
+              description="Create a session token or paste a raw cookie in Manage Sessions, then return here to validate and refresh it."
+            />
+          ) : (
+            <div className="af-a5-stack">
+              {filteredTokens.map((t) => {
                 const stale = isExpired(t);
                 const active = t.is_active !== false;
                 const busyWhat = rowBusy[t.id];
+                const wireLine = wireSummary(t);
+                const evList = events[t.id];
+
                 return (
-                  <div key={t.id} className="bg-dark border border-secondary rounded mb-2 p-3">
-                    <Row className="align-items-center g-2">
-                      <Col md={3}>
-                        <div className="d-flex align-items-center gap-2">
-                          <Form.Check
-                            type="switch"
-                            id={`active-${t.id}`}
-                            checked={active}
-                            disabled={anyBusy}
-                            onChange={() => toggleActive(t)}
-                            title={active ? 'Active. Tools are sending this token.' : 'Off. Tools ignore this token.'}
-                          />
-                          <span className="text-truncate">
-                            <span className="d-block text-truncate">{t.name}</span>
-                            <span className="text-white-50" style={{ fontSize: '0.7rem' }}>
-                              {TYPE_LABEL[t.token_type] || t.token_type}
-                            </span>
-                          </span>
+                  <div key={t.id} className="af-a5-card">
+                    <div className="af-a5-split-head">
+                      <div className="af-a5-inline">
+                        <Form.Check
+                          type="switch"
+                          id={`active-${t.id}`}
+                          checked={active}
+                          disabled={anyBusy}
+                          onChange={() => toggleActive(t)}
+                          title={active ? 'Active. Tools are sending this token.' : 'Off. Tools ignore this token.'}
+                        />
+                        <div>
+                          <strong>{t.name}</strong>
+                          <div className="af-a5-hint">
+                            {TYPE_LABEL[t.token_type] || t.token_type}
+                            {' \u00b7 '}
+                            {t.scope_domains?.length > 0
+                              ? t.scope_domains.join(', ')
+                              : `${targetHost || 'target domain'} only`}
+                          </div>
                         </div>
-                      </Col>
+                      </div>
 
-                      <Col md={3}>
-                        <div
-                          className="text-info text-truncate"
-                          style={{ fontFamily: 'monospace', fontSize: '0.7rem' }}
-                          title={wireSummary(t)}
-                        >
-                          {wireSummary(t)}
-                        </div>
-                        <div className="text-white-50 text-truncate" style={{ fontSize: '0.68rem' }}>
-                          {(t.scope_domains && t.scope_domains.length > 0)
-                            ? t.scope_domains.join(', ')
-                            : `${targetHost || 'target domain'} only`}
-                        </div>
-                      </Col>
+                      <div className="af-a5-inline">
+                        <span className={`af-a5-tag ${statusTagTone(t.last_validation_status)}`.trim()}>
+                          {t.last_validation_status || 'never checked'}
+                        </span>
+                        {stale && <span className="af-a5-tag is-danger">expired</span>}
+                      </div>
+                    </div>
 
-                      <Col md={2}>
-                        {/* The flow is what refresh replays, so a token without one has a dead Refresh
-                            button and the row should say why before it is clicked. */}
+                    <div className="af-a5-well" title={wireLine}>
+                      {wireLine}
+                    </div>
+
+                    <div className="af-a5-split-head">
+                      <div className="af-a5-stack">
+                        <div className="af-a5-hint">
+                          Checked {whenText(t.last_validated_at)}
+                          {t.expires_at ? ` \u00b7 Expires ${whenText(t.expires_at)}` : ''}
+                        </div>
                         {t.refresh_flow_id && (
-                          <div
-                            className={t.refresh_transport === 'browser_only' ? 'text-warning' : 'text-info'}
-                            style={{ fontSize: '0.66rem' }}
-                            title="This token has a dedicated headless refresh flow (an OAuth refresh grant); refresh replays it instead of the login flow."
-                          >
-                            refresh via {t.refresh_strategy || 'flow'}
+                          <div className="af-a5-hint">
+                            Refresh via {t.refresh_strategy || 'flow'}
                             {t.refresh_transport ? ` (${t.refresh_transport === 'browser_only' ? 'browser only' : t.refresh_transport})` : ''}
                           </div>
                         )}
                         {t.auth_flow_id ? (
-                          <>
-                            <span className="text-white-50" style={{ fontSize: '0.72rem' }}>
-                              flow: <span className="text-white">{t.auth_flow_name || 'linked'}</span>
+                          <div className="af-a5-inline">
+                            <span className="af-a5-hint">
+                              Flow: {t.auth_flow_name || 'linked'}
                             </span>
                             {flowClass[t.auth_flow_id] && flowClass[t.auth_flow_id].kind !== 'replay' && (
-                              <div
-                                className={flowClass[t.auth_flow_id].kind === 'browser_only' ? 'text-warning' : 'text-info'}
-                                style={{ fontSize: '0.66rem' }}
-                                title={flowClass[t.auth_flow_id].note}
-                              >
+                              <span className="af-a5-tag is-warning" title={flowClass[t.auth_flow_id].note}>
                                 {flowClass[t.auth_flow_id].kind === 'browser_only'
-                                  ? 'browser-only, re-paste or re-capture'
+                                  ? 'browser-only'
                                   : 'needs a code on refresh'}
-                              </div>
+                              </span>
                             )}
-                            {/* Auto-refresh is only offered on a pure replay: the only flow the server
-                                can renew with nobody watching. On anything else the checkbox would be a
-                                promise the server will not keep. */}
                             {flowClass[t.auth_flow_id] && flowClass[t.auth_flow_id].kind === 'replay' && (
                               <Form.Check
                                 type="switch"
                                 id={`auto-refresh-${t.id}`}
-                                className="mt-1"
+                                className="af-a5-hint"
                                 checked={t.auto_refresh === true}
                                 disabled={anyBusy}
                                 onChange={(e) => toggleAutoRefresh(t.id, e.target.checked)}
-                                label={
-                                  <span
-                                    className="text-white-50"
-                                    style={{ fontSize: '0.66rem' }}
-                                    title={t.last_refreshed_at
-                                      ? 'The server renews this token on its own as it nears expiry. Only fires because this flow is a pure replay and a refresh has already worked once.'
-                                      : 'Turns on unattended renewal once a refresh has worked at least once by hand. Until then the server leaves it alone.'}
-                                  >
-                                    auto-refresh
-                                    {t.auto_refresh && !t.last_refreshed_at ? ' (arms after first manual refresh)' : ''}
-                                  </span>
-                                }
+                                label={`auto-refresh${t.auto_refresh && !t.last_refreshed_at ? ' (arms after first manual refresh)' : ''}`}
                               />
                             )}
-                          </>
+                          </div>
                         ) : (
-                          <span className="text-warning" style={{ fontSize: '0.72rem' }}>
-                            no flow linked, refresh by pasting a fresh value
-                          </span>
-                        )}
-                        {t.token_role === 'companion' && (
-                          <div className="text-info" style={{ fontSize: '0.66rem' }}
-                            title="A companion is not a credential (a load-balancer or CSRF cookie). It is refreshed alongside the credential it accompanies, never graded on its own.">
-                            companion, refreshes with the credential
+                          <div className="af-a5-hint">
+                            No flow linked; refresh by pasting a fresh value.
                           </div>
                         )}
-                      </Col>
+                      </div>
 
-                      <Col md={2}>
-                        <div className="d-flex align-items-center gap-1 flex-wrap">
-                          <Badge bg={statusVariant(t.last_validation_status)}>
-                            {t.last_validation_status || 'never checked'}
-                          </Badge>
-                          {stale && <Badge bg="danger">expired</Badge>}
-                        </div>
-                        <div className="text-white-50" style={{ fontSize: '0.66rem' }}>
-                          checked {whenText(t.last_validated_at)}
-                          {t.expires_at ? ` | expires ${whenText(t.expires_at)}` : ''}
-                        </div>
-                      </Col>
-
-                      <Col md={2} className="d-flex justify-content-end gap-1 flex-wrap">
+                      <div className="af-a5-inline">
                         <Button
+                          tier="secondary"
                           size="sm"
-                          variant="outline-danger"
+                          busy={busyWhat === 'validate'}
                           disabled={anyBusy}
                           onClick={() => validateOne(t.id)}
-                          title="Sends one request with this token attached and reads the answer"
                         >
-                          {busyWhat === 'validate' ? <Spinner size="sm" animation="border" /> : 'Test'}
+                          Test
                         </Button>
                         <Button
+                          tier="secondary"
                           size="sm"
-                          variant="outline-danger"
+                          busy={busyWhat === 'refresh'}
                           disabled={anyBusy || !t.auth_flow_id}
                           onClick={() => refreshOne(t.id)}
-                          title={t.auth_flow_id
-                            ? 'Replays the linked auth flow and stores the token it issues'
-                            : 'No replayable flow linked. Link a login flow in Manage Sessions, or, for an OAuth/federated session, paste a fresh value there.'}
                         >
-                          {busyWhat === 'refresh' ? <Spinner size="sm" animation="border" /> : 'Refresh'}
+                          Refresh
                         </Button>
                         <Button
+                          tier="secondary"
                           size="sm"
-                          variant="outline-danger"
                           disabled={anyBusy}
                           onClick={() => {
                             const opening = recaptureFor !== t.id;
                             setRecaptureFor(opening ? t.id : null);
                             setRecaptureSince(opening ? new Date().toISOString() : null);
                           }}
-                          title="Refresh from your live browser: log in there with the extension recording, and the framework pulls the fresh session it captured. The way to refresh an OAuth / federated / Cloudflare session."
                         >
                           Browser
                         </Button>
                         <Button
+                          tier="secondary"
                           size="sm"
-                          variant="outline-danger"
                           disabled={anyBusy}
-                          onClick={() => { setPasteFor(pasteFor === t.id ? null : t.id); setPasteText(''); }}
-                          title="Refresh by pasting a fresh value copied from your logged-in browser. Works for any session, including OAuth/federated ones with no replayable flow."
+                          onClick={() => {
+                            setPasteFor(pasteFor === t.id ? null : t.id);
+                            setPasteText('');
+                          }}
                         >
                           Paste
                         </Button>
-                        <Button size="sm" variant="outline-secondary" disabled={anyBusy} onClick={() => toggleExpanded(t.id)}>
-                          {expanded[t.id] ? 'Hide' : 'History'}
+                        <Button
+                          tier="secondary"
+                          size="sm"
+                          disabled={anyBusy}
+                          onClick={() => toggleExpanded(t.id)}
+                        >
+                          {expanded[t.id] ? 'Hide history' : 'History'}
                         </Button>
-                      </Col>
-                    </Row>
+                      </div>
+                    </div>
 
                     {recaptureFor === t.id && (
-                      <div className="mt-2 border-top border-secondary pt-2">
-                        <div className="text-white-50 small mb-1">
-                          Refresh from your live browser, the way an OAuth / federated / Cloudflare session
-                          has to be renewed:
+                      <div className="af-a5-card">
+                        <div className="af-a5-muted">
+                          Refresh from your live browser (for OAuth, federated, or Cloudflare sessions):
                         </div>
-                        <ol className="text-white-50 small mb-2" style={{ fontSize: '0.72rem', paddingLeft: '1.1rem' }}>
-                          <li>In your browser, with the extension recording (Manual Crawling or Record Auth Flows), log in / reload an authenticated page so a request with the fresh session cookies is captured.</li>
-                          <li>Come back and press <span className="text-white">Pull latest session</span>. Only a capture from after you opened this panel is used.</li>
+                        <ol className="af-drawer-md-list">
+                          <li>In your browser with the extension recording, log in or reload an authenticated page.</li>
+                          <li>Return here and click Pull latest session. Only captures after opening this panel are used.</li>
                         </ol>
-                        <Button size="sm" variant="danger" disabled={anyBusy} onClick={() => recaptureSession(t.id, recaptureSince)}>
-                          {busyWhat === 'refresh' ? <Spinner size="sm" animation="border" /> : 'Pull latest session'}
-                        </Button>
-                        <Button size="sm" variant="outline-secondary" className="ms-2" disabled={anyBusy} onClick={() => { setRecaptureFor(null); setRecaptureSince(null); }}>
-                          Cancel
-                        </Button>
+                        <div className="af-a5-inline">
+                          <Button
+                            tier="primary"
+                            size="sm"
+                            busy={busyWhat === 'refresh'}
+                            disabled={anyBusy}
+                            onClick={() => recaptureSession(t.id, recaptureSince)}
+                          >
+                            Pull latest session
+                          </Button>
+                          <Button
+                            tier="link"
+                            size="sm"
+                            disabled={anyBusy}
+                            onClick={() => {
+                              setRecaptureFor(null);
+                              setRecaptureSince(null);
+                            }}
+                          >
+                            Cancel
+                          </Button>
+                        </div>
                       </div>
                     )}
 
                     {pasteFor === t.id && (
-                      <div className="mt-2 border-top border-secondary pt-2">
-                        <div className="text-white-50 small mb-1">
-                          Paste a fresh <code className="text-white">Cookie</code> header (or a{' '}
-                          <code className="text-white">Set-Cookie</code> / <code className="text-white">Authorization</code>)
-                          from your logged-in browser. Every value in it replaces the matching stored token in place.
+                      <div className="af-a5-card">
+                        <div className="af-a5-muted">
+                          Paste a fresh <code>Cookie</code> header (or <code>Set-Cookie</code> / <code>Authorization</code>) from your logged-in browser.
                         </div>
                         <Form.Control
                           as="textarea"
                           rows={3}
-                          className="bg-black text-white border-secondary"
-                          style={{ fontFamily: 'monospace', fontSize: '0.72rem' }}
-                          placeholder={'Cookie: __Host-app_session=...; other=...'}
+                          className="af-mono"
+                          placeholder="Cookie: __Host-app_session=...; other=..."
                           value={pasteText}
                           disabled={anyBusy}
                           onChange={(e) => setPasteText(e.target.value)}
                         />
-                        <div className="d-flex gap-2 mt-1">
-                          <Button size="sm" variant="danger" disabled={anyBusy || !pasteText.trim()} onClick={() => pasteFreshValue(t.id)}>
-                            {busyWhat === 'refresh' ? <Spinner size="sm" animation="border" /> : 'Update from paste'}
+                        <div className="af-a5-inline">
+                          <Button
+                            tier="primary"
+                            size="sm"
+                            busy={busyWhat === 'refresh'}
+                            disabled={anyBusy || !pasteText.trim()}
+                            onClick={() => pasteFreshValue(t.id)}
+                          >
+                            Update from paste
                           </Button>
-                          <Button size="sm" variant="outline-secondary" disabled={anyBusy} onClick={() => { setPasteFor(null); setPasteText(''); }}>
+                          <Button
+                            tier="link"
+                            size="sm"
+                            disabled={anyBusy}
+                            onClick={() => {
+                              setPasteFor(null);
+                              setPasteText('');
+                            }}
+                          >
                             Cancel
                           </Button>
                         </div>
@@ -905,34 +959,48 @@ const RefreshSessionModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl 
                     )}
 
                     {t.last_validation_detail && !results[t.id] && (
-                      <div className="text-white-50 small mt-2">{t.last_validation_detail}</div>
+                      <div className="af-a5-hint">{t.last_validation_detail}</div>
                     )}
 
                     {renderResult(t.id)}
 
                     {expanded[t.id] && (
-                      <div className="mt-2 border-top border-secondary pt-2">
-                        <div className="d-flex justify-content-between align-items-center">
-                          <span className="text-white-50 small text-uppercase">Event history</span>
-                          <Button size="sm" variant="outline-secondary" disabled={anyBusy} onClick={() => loadEvents(t.id)}>
+                      <div className="af-a5-stack">
+                        <div className="af-a5-split-head">
+                          <strong className="af-a5-muted">Event history</strong>
+                          <Button
+                            tier="secondary"
+                            size="sm"
+                            disabled={anyBusy}
+                            onClick={() => loadEvents(t.id)}
+                          >
                             Reload history
                           </Button>
                         </div>
-                        {renderEvents(t.id)}
+                        {!evList ? (
+                          <LoadingState label="Loading event history\u2026" />
+                        ) : (
+                          <DataTable
+                            columns={eventColumns}
+                            rows={evList}
+                            rowKey={(ev, idx) => String(ev.id || idx)}
+                            filter={false}
+                            maxHeight="16rem"
+                            density="compact"
+                            persist={false}
+                            emptyTitle="No history yet"
+                            emptyDescription="Test validity or refresh to record an event."
+                          />
+                        )}
                       </div>
                     )}
                   </div>
                 );
-              })
-            )}
-          </>
-        )}
-      </Modal.Body>
-      <Modal.Footer>
-        <Button variant="outline-secondary" onClick={handleClose}>Close</Button>
-      </Modal.Footer>
-    </Modal>
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </AppModal>
   );
-};
-
-export default RefreshSessionModal;
+}

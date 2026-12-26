@@ -213,8 +213,7 @@ const ShodanCompanyHistoryModal = lazyNamed(() => import('./modals/ShodanCompany
 const AddWildcardTargetsModal = lazy(() => import('./modals/AddWildcardTargetsModal.js'));
 const ExploreAttackSurfaceModal = lazy(() => import('./modals/ExploreAttackSurfaceModal.js'));
 const GlobalScansModal = lazy(() => import('./modals/GlobalScansModal.js'));
-const TrimRootDomainsModal = lazy(() => import('./modals/TrimRootDomainsModal.js'));
-const TrimNetworkRangesModal = lazy(() => import('./modals/TrimNetworkRangesModal.js'));
+const TrimRecordsModal = lazy(() => import('./modals/TrimRecordsModal.js'));
 const LiveWebServersResultsModal = lazy(() => import('./modals/LiveWebServersResultsModal.js'));
 const AmassEnumConfigModal = lazy(() => import('./modals/AmassEnumConfigModal.js'));
 const ConfigureHttpxModal = lazy(() => import('./modals/ConfigureHttpxModal.js'));
@@ -260,7 +259,6 @@ const WildcardToolConfigModal = lazy(() => import('./modals/WildcardToolConfigMo
 const CompanyToolConfigModal = lazy(() => import('./modals/CompanyToolConfigModal'));
 const IPPortScanConfigModal = lazy(() => import('./modals/IPPortScanConfigModal'));
 const ManualCrawlResultsModal = lazy(() => import('./modals/ManualCrawlResultsModal'));
-const AuthFlowModal = lazy(() => import('./modals/AuthFlowModal'));
 const RecordAuthFlowsModal = lazy(() => import('./modals/RecordAuthFlowsModal'));
 const ManualAuthFlowModal = lazy(() => import('./modals/ManualAuthFlowModal'));
 const ManageSessionsModal = lazy(() => import('./modals/ManageSessionsModal'));
@@ -859,8 +857,7 @@ function App() {
   const [isShodanCompanyScanning, setIsShodanCompanyScanning] = useState(false);
   const [hasShodanApiKey, setHasShodanApiKey] = useState(false);
   const [showAddWildcardTargetsModal, setShowAddWildcardTargetsModal] = useState(false);
-  const [showTrimRootDomainsModal, setShowTrimRootDomainsModal] = useState(false);
-  const [showTrimNetworkRangesModal, setShowTrimNetworkRangesModal] = useState(false);
+  const [trimKind, setTrimKind] = useState(null);
   const [rootDomainsByTool, setRootDomainsByTool] = useState({});
   const [showLiveWebServersResultsModal, setShowLiveWebServersResultsModal] = useState(false);
   const [showAmassEnumConfigModal, setShowAmassEnumConfigModal] = useState(false);
@@ -1277,9 +1274,7 @@ function App() {
   // that are fine.
   const [threatNotesBusyId, setThreatNotesBusyId] = useState('');
   const [threatNotesActionError, setThreatNotesActionError] = useState(null);
-  const [showAuthFlowModal, setShowAuthFlowModal] = useState(false);
-  const [authFlowCategory, setAuthFlowCategory] = useState('login');
-  const [showClientIdentityModal, setShowClientIdentityModal] = useState(false);
+  const [showClientIdentityPatternsModal, setShowClientIdentityPatternsModal] = useState(false);
   const [showPossibleAttacksModal, setShowPossibleAttacksModal] = useState(false);
   const [possibleAttacksCategory, setPossibleAttacksCategory] = useState(null);
   const [headerCookieCounts, setHeaderCookieCounts] = useState({ hidden_headers: 0, hidden_cookies: 0, client_side: 0, server_side: 0 });
@@ -1420,11 +1415,9 @@ function App() {
   const handleCloseAddWildcardTargetsModal = () => setShowAddWildcardTargetsModal(false);
   const handleOpenAddWildcardTargetsModal = () => setShowAddWildcardTargetsModal(true);
 
-  const handleCloseTrimRootDomainsModal = () => setShowTrimRootDomainsModal(false);
-  const handleOpenTrimRootDomainsModal = () => setShowTrimRootDomainsModal(true);
-
-  const handleCloseTrimNetworkRangesModal = () => setShowTrimNetworkRangesModal(false);
-  const handleOpenTrimNetworkRangesModal = () => setShowTrimNetworkRangesModal(true);
+  const handleCloseTrimRecordsModal = () => setTrimKind(null);
+  const handleOpenTrimRootDomainsModal = () => setTrimKind('root_domains');
+  const handleOpenTrimNetworkRangesModal = () => setTrimKind('network_ranges');
 
   const handleCloseLiveWebServersResultsModal = () => setShowLiveWebServersResultsModal(false);
   const handleOpenLiveWebServersResultsModal = () => setShowLiveWebServersResultsModal(true);
@@ -6671,12 +6664,6 @@ function App() {
     setBuilderInitialFlowId(String(flowId));
     setShowRequestFlowBuilderModal(true);
   };
-  const handleOpenAuthFlowModal = (categoryKey) => {
-    setAuthFlowCategory(categoryKey);
-    setShowAuthFlowModal(true);
-  };
-  const handleCloseAuthFlowModal = () => setShowAuthFlowModal(false);
-
   // The four Authentication buttons. Each close refreshes the counts on the card, because every one
   // of these modals can change them and a stale card is how an operator concludes nothing happened.
   const handleOpenRecordAuthFlowsModal = () => setShowRecordAuthFlowsModal(true);
@@ -6702,8 +6689,8 @@ function App() {
   const handleCloseSessionInvestigateModal = () => {
     setShowSessionInvestigateModal(false); fetchSessionTokenCounts();
   };
-  const handleOpenClientIdentityModal = () => setShowClientIdentityModal(true);
-  const handleCloseClientIdentityModal = () => { setShowClientIdentityModal(false); fetchAuthzCounts(); };
+  const handleOpenClientIdentityModal = () => setShowClientIdentityPatternsModal(true);
+  const handleCloseClientIdentityModal = () => { setShowClientIdentityPatternsModal(false); fetchAuthzCounts(); };
   // Possible IDOR Targets = saved client identifiers; Possible ACV Targets is a placeholder until the
   // access-control (Policy/Role/Discretionary) work lands.
   const fetchAuthzCounts = async (targetId) => {
@@ -9031,17 +9018,12 @@ function App() {
         fetchScopeTargets={fetchScopeTargets}
         investigateResults={mostRecentInvestigateScan?.result ? JSON.parse(mostRecentInvestigateScan.result) : []}
       /></Suspense>)}
-      {showTrimRootDomainsModal && (<Suspense fallback={null}><TrimRootDomainsModal
-        show={showTrimRootDomainsModal}
-        handleClose={handleCloseTrimRootDomainsModal}
+      {trimKind && (<Suspense fallback={null}><TrimRecordsModal
+        show={Boolean(trimKind)}
+        onHide={handleCloseTrimRecordsModal}
         activeTarget={activeTarget}
-        onDomainsDeleted={handleDomainsDeleted}
-      /></Suspense>)}
-      {showTrimNetworkRangesModal && (<Suspense fallback={null}><TrimNetworkRangesModal
-        show={showTrimNetworkRangesModal}
-        handleClose={handleCloseTrimNetworkRangesModal}
-        activeTarget={activeTarget}
-        onDomainsDeleted={handleDomainsDeleted}
+        initialKind={trimKind}
+        onRecordsDeleted={handleDomainsDeleted}
       /></Suspense>)}
       {showLiveWebServersResultsModal && (<Suspense fallback={null}><LiveWebServersResultsModal
         show={showLiveWebServersResultsModal}
@@ -9230,14 +9212,6 @@ function App() {
         securityControls={securityControlsForThreatModel}
       /></Suspense>)}
 
-      {showAuthFlowModal && (<Suspense fallback={null}><AuthFlowModal
-        show={showAuthFlowModal}
-        handleClose={handleCloseAuthFlowModal}
-        category={authFlowCategory}
-        activeTarget={activeTarget}
-        onFlowsChange={fetchAuthFlowCounts}
-      /></Suspense>)}
-
       {showRecordAuthFlowsModal && (<Suspense fallback={null}><RecordAuthFlowsModal
         show={showRecordAuthFlowsModal}
         handleClose={handleCloseRecordAuthFlowsModal}
@@ -9273,8 +9247,8 @@ function App() {
         scopeTargetUrl={activeTarget?.scope_target}
       /></Suspense>)}
 
-      {showClientIdentityModal && (<Suspense fallback={null}><ClientIdentityPatternsModal
-        show={showClientIdentityModal}
+      {showClientIdentityPatternsModal && (<Suspense fallback={null}><ClientIdentityPatternsModal
+        show={showClientIdentityPatternsModal}
         handleClose={handleCloseClientIdentityModal}
         scopeTargetId={activeTarget?.id}
         scopeTargetUrl={activeTarget?.scope_target}

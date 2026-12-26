@@ -519,6 +519,7 @@ export default function TargetsPage({
   const columns = [
     {
       key: 'select',
+      sortable: false,
       label: (
         <input
           ref={selectAllRef}
@@ -540,6 +541,7 @@ export default function TargetsPage({
     },
     {
       key: 'scope_target',
+      sortable: false,
       label: sortHeaderButton('scope_target', 'Scope target', 'asc'),
       render: (t) => (
         <span className="af-targets-name-cell">
@@ -551,6 +553,7 @@ export default function TargetsPage({
     },
     {
       key: 'type',
+      sortable: false,
       label: sortHeaderButton('type', 'Type', 'asc'),
       render: (t) => {
         const rec = typeRecMap.get(t.type) || targetTypeById(t.type);
@@ -559,6 +562,7 @@ export default function TargetsPage({
     },
     {
       key: 'assets',
+      sortable: false,
       label: sortHeaderButton('assets', 'Assets', 'desc', assetsHeaderTitle),
       render: (t) => {
         if (metricsLoading) {
@@ -597,6 +601,7 @@ export default function TargetsPage({
     },
     {
       key: 'findings',
+      sortable: false,
       label: sortHeaderButton('findings', 'Findings', 'desc'),
       align: 'right',
       render: (t) => {
@@ -620,6 +625,7 @@ export default function TargetsPage({
     },
     {
       key: 'state',
+      sortable: false,
       label: sortHeaderButton('state', 'Workflow state', 'asc'),
       render: (t) => {
         if (metricsLoading) {
@@ -642,6 +648,7 @@ export default function TargetsPage({
     },
     {
       key: 'created',
+      sortable: false,
       label: sortHeaderButton('created', 'Created', 'desc'),
       render: (t) => {
         const formatted = t.created_at ? formatDate(t.created_at) : '';
@@ -650,6 +657,7 @@ export default function TargetsPage({
     },
     {
       key: 'actions',
+      sortable: false,
       label: <span className="visually-hidden">Actions</span>,
       align: 'right',
       render: (t) => {
@@ -923,6 +931,8 @@ export default function TargetsPage({
         <DataTable
           className={`af-targets-table${switchDisabled ? ' is-switch-disabled' : ''}`}
           columns={columns}
+          columnCap={columns.length}
+          filter={false}
           rows={visibleTargets}
           rowKey={(t) => t.id}
           maxHeight={null}

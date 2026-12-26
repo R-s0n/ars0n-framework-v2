@@ -237,6 +237,7 @@ function DataTable({
   filter = undefined,
   searchable = undefined,
   searchPlaceholder = undefined,
+  onQueryChange = null,
   copyable = undefined,
   copyAccessor = null,
   copyLabel = undefined,
@@ -366,12 +367,16 @@ function DataTable({
   const query = persistedState.query ?? '';
   const setQuery = useCallback(
     (next) => {
-      setPersistedState((prev) => ({
-        ...prev,
-        query: typeof next === 'function' ? next(prev.query ?? '') : next,
-      }));
+      setPersistedState((prev) => {
+        const nextVal = typeof next === 'function' ? next(prev.query ?? '') : next;
+        if (onQueryChange) onQueryChange(nextVal);
+        return {
+          ...prev,
+          query: nextVal,
+        };
+      });
     },
-    [setPersistedState]
+    [setPersistedState, onQueryChange]
   );
 
   const activeSortKeys = useMemo(() => {

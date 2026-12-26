@@ -144,6 +144,8 @@
   --drawer-w: 420px;
   --af-table-head-bg: var(--surface-panel);
   --af-detail-w: 28rem;
+  --af-md-list-w: 22rem;
+  --af-md-third-w: 20rem;
   --modal-sm: 34rem;
   --modal-md: 45rem;
   --modal-lg: 64rem;
