@@ -1,12 +1,13 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Form } from 'react-bootstrap';
 import { AppModal, Button, Callout } from '../components/ui';
-import { TARGET_TYPES, targetTypeById } from '../data/targetTypes';
+import { PLANNED_TARGET_TYPES, TARGET_TYPES, targetTypeById } from '../data/targetTypes';
 
 /**
- * AddScopeTargetModal (BUILD-SPEC 3.15.1 row 3, 3.20.2).
- * A7 Form dialog with TARGET_TYPES radio cards, inline validation, duplicate callout,
- * and Restrict visibility checkbox.
+ * AddScopeTargetModal (BUILD-SPEC 3.15.1 row 3, 3.20.2 + Boards 10 & 11).
+ * 720px dialog with a single scrollable row of 184px target type cards (available + planned),
+ * arrow scroll buttons, single "Unlocks ..." line below the row, inline validation,
+ * duplicate callout, optional custom workflow selector, and Restrict visibility checkbox.
  */
 export default function AddScopeTargetModal({
   show,
@@ -17,11 +18,14 @@ export default function AddScopeTargetModal({
   handleFormSubmit,
   errorMessage = '',
   scopeTargets = [],
+  customWorkflows = [],
 }) {
   const closeFn = onHide || handleClose;
   const radioRefs = useRef([]);
+  const stripRef = useRef(null);
   const [inlineError, setInlineError] = useState('');
   const [duplicateError, setDuplicateError] = useState('');
+  const [plannedNotice, setPlannedNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const selectedTypeId = selections.type || 'Wildcard';
@@ -30,10 +34,19 @@ export default function AddScopeTargetModal({
     [selectedTypeId]
   );
 
-  const availableRecords = useMemo(
-    () => TARGET_TYPES.filter((r) => r.status !== 'coming-soon'),
+  const allCards = useMemo(
+    () => [
+      ...TARGET_TYPES.map((r) => ({ ...r, isPlanned: r.status === 'coming-soon' })),
+      ...PLANNED_TARGET_TYPES.map((r) => ({ ...r, isPlanned: true })),
+    ],
     []
   );
+
+  const matchingCustomWorkflows = useMemo(() => {
+    const wfBase = selectedRec?.workflow || '';
+    if (!wfBase || !Array.isArray(customWorkflows)) return [];
+    return customWorkflows.filter((w) => w && w.base === wfBase);
+  }, [customWorkflows, selectedRec]);
 
   const existingIdentityKeys = useMemo(() => {
     const set = new Set();
@@ -49,19 +62,49 @@ export default function AddScopeTargetModal({
   const handleSelectType = (typeId) => {
     setInlineError('');
     setDuplicateError('');
+    setPlannedNotice('');
     handleSelect?.('type', typeId);
+    handleSelect?.('workflowId', '');
+  };
+
+  const announcePlanned = (rec) => {
+    setPlannedNotice(`${rec.label} is under construction. It cannot be added yet.`);
+  };
+
+  const scrollStrip = (dir) => {
+    const el = stripRef.current;
+    if (!el) return;
+    const step = 384 * dir;
+    if (typeof el.scrollBy === 'function') {
+      el.scrollBy({ left: step, behavior: 'smooth' });
+    } else {
+      el.scrollLeft += step;
+    }
   };
 
   const handleRadioKeyDown = (event, index) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      const current = allCards[index];
+      if (current?.isPlanned) {
+        event.preventDefault();
+        announcePlanned(current);
+      }
+      return;
+    }
     if (!['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft'].includes(event.key)) return;
     event.preventDefault();
     const delta = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : -1;
-    const nextIdx = (index + delta + availableRecords.length) % availableRecords.length;
-    const nextRec = availableRecords[nextIdx];
-    if (nextRec) {
+    const nextIdx = (index + delta + allCards.length) % allCards.length;
+    const nextRec = allCards[nextIdx];
+    if (!nextRec) return;
+    if (nextRec.isPlanned) {
+      announcePlanned(nextRec);
+    } else {
       handleSelectType(nextRec.id);
-      radioRefs.current[nextIdx]?.focus?.();
     }
+    const targetEl = radioRefs.current[nextIdx];
+    targetEl?.focus?.();
+    targetEl?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   };
 
   const handleSubmit = async (e) => {
@@ -103,7 +146,8 @@ export default function AddScopeTargetModal({
     <AppModal
       show={show}
       onHide={closeFn}
-      size="md"
+      size="lg"
+      dialogClassName="af-add-target-modal"
       centered
       title="Add scope target"
       lead="Choose a target type and enter the scope as written in the program."
@@ -113,7 +157,7 @@ export default function AddScopeTargetModal({
             tier="primary"
             size="lg"
             busy={submitting}
-            busyLabel="Adding…"
+            busyLabel="Adding\u2026"
             disabled={submitting || !String(selections.inputText || '').trim()}
             onClick={handleSubmit}
           >
@@ -126,58 +170,72 @@ export default function AddScopeTargetModal({
       }
     >
       <Form className="af-form-stack" onSubmit={handleSubmit}>
-        <div>
-          <div id="af-target-type-label" className="af-a5-muted mb-2">
-            Target type
+        <div className="af-typerow">
+          <div className="af-typerow-head">
+            <div id="af-target-type-label" className="af-a5-muted">
+              Target type
+            </div>
+            <div className="af-typerow-arrows">
+              <Button
+                tier="secondary"
+                size="sm"
+                aria-label="Scroll target types left"
+                onClick={() => scrollStrip(-1)}
+              >
+                <i className="bi bi-chevron-left" aria-hidden="true" />
+              </Button>
+              <Button
+                tier="secondary"
+                size="sm"
+                aria-label="Scroll target types right"
+                onClick={() => scrollStrip(1)}
+              >
+                <i className="bi bi-chevron-right" aria-hidden="true" />
+              </Button>
+            </div>
           </div>
+
           <div
-            className="af-radio-cards"
+            ref={stripRef}
+            className="af-typecards"
             role="radiogroup"
             aria-labelledby="af-target-type-label"
             aria-label="Target type"
           >
-            {TARGET_TYPES.map((rec) => {
-              const isComingSoon = rec.status === 'coming-soon';
-              const isSelected = !isComingSoon && selectedTypeId === rec.id;
-              const availIdx = availableRecords.findIndex((a) => a.id === rec.id);
-
-              if (isComingSoon) {
-                return (
-                  <div key={rec.id} className="af-radio-card is-coming-soon" aria-disabled="true">
-                    <div className="af-radio-card-copy">
-                      <span className="af-radio-card-title">{rec.label}</span>
-                      <span className="af-radio-card-desc">{rec.oneLine}</span>
-                      <span className="af-radio-card-unlocks">Not available yet</span>
-                    </div>
-                  </div>
-                );
-              }
-
+            {allCards.map((rec, idx) => {
+              const isSelected = !rec.isPlanned && selectedTypeId === rec.id;
               return (
                 <button
                   key={rec.id}
                   ref={(el) => {
-                    if (availIdx >= 0) radioRefs.current[availIdx] = el;
+                    radioRefs.current[idx] = el;
                   }}
                   type="button"
                   role="radio"
                   aria-checked={isSelected}
+                  aria-disabled={rec.isPlanned ? 'true' : undefined}
                   tabIndex={isSelected ? 0 : -1}
-                  className="af-radio-card"
-                  onClick={() => handleSelectType(rec.id)}
-                  onKeyDown={(e) => handleRadioKeyDown(e, availIdx)}
+                  className="af-typecard"
+                  onClick={() => (rec.isPlanned ? announcePlanned(rec) : handleSelectType(rec.id))}
+                  onKeyDown={(e) => handleRadioKeyDown(e, idx)}
                 >
-                  <span className="af-radio-dot" aria-hidden="true" />
-                  <span className="af-radio-card-copy">
-                    <span className="af-radio-card-title">{rec.label}</span>
-                    <span className="af-radio-card-desc">{rec.oneLine}</span>
-                    {rec.unlocks && (
-                      <span className="af-radio-card-unlocks">{rec.unlocks}</span>
-                    )}
-                  </span>
+                  <span className="af-typecard-nm">{rec.label}</span>
+                  <span className="af-typecard-ds">{rec.oneLine}</span>
+                  {rec.isPlanned && (
+                    <span className="af-typecard-ft">
+                      <span className="af-typecard-soon">Under construction</span>
+                    </span>
+                  )}
                 </button>
               );
             })}
+          </div>
+
+          {selectedRec?.unlocks && (
+            <p className="af-type-unlocks">{selectedRec.unlocks}</p>
+          )}
+          <div className="af-type-planned-note" role="status" aria-live="polite">
+            {plannedNotice}
           </div>
         </div>
 
@@ -200,6 +258,23 @@ export default function AddScopeTargetModal({
             <div className="af-a5-hint mt-1">{selectedRec.inputHint}</div>
           )}
         </Form.Group>
+
+        {matchingCustomWorkflows.length > 0 && (
+          <Form.Group controlId="scopeTargetWorkflow">
+            <Form.Label className="af-a5-muted mb-1">Workflow</Form.Label>
+            <Form.Select
+              value={selections.workflowId || ''}
+              onChange={(e) => handleSelect?.('workflowId', e.target.value)}
+            >
+              <option value="">{`${selectedRec.label} (default)`}</option>
+              {matchingCustomWorkflows.map((wf) => (
+                <option key={wf.id} value={wf.id}>
+                  {wf.name}
+                </option>
+              ))}
+            </Form.Select>
+          </Form.Group>
+        )}
 
         <Form.Check
           type="checkbox"

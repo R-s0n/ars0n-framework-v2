@@ -283,3 +283,31 @@ func TestRs0nImportParentIDThreeCases(t *testing.T) {
 		t.Fatalf("Case 3 legacy import overwrote parent_id: got %+v, want %s", preservedParent, companyID)
 	}
 }
+
+func TestCreateScopeTargetRejectsUnknownTypeWith400(t *testing.T) {
+	ctx := openToolScanTestDB(t)
+	r := buildRouter()
+
+	userID := uuid.New().String()
+	t.Cleanup(func() {
+		_, _ = dbPool.Exec(ctx, `DELETE FROM users WHERE id = $1`, userID)
+	})
+	if _, err := dbPool.Exec(ctx, `INSERT INTO users (id, email, display_name, role) VALUES ($1, $2, 'Tester', 'member')`, userID, "type400-"+userID[:8]+"@test.local"); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	user := &utils.AuthUser{ID: userID, Email: "tester@test.local", Role: "member", AuthMethod: "session", CSRFToken: "tok"}
+
+	req := httptest.NewRequest(http.MethodPost, "/scopetarget/add", bytes.NewBufferString(`{"type":"API","scope_target":"https://api.example"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", "tok")
+	req = req.WithContext(utils.WithAuthUser(req.Context(), user))
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("POST /scopetarget/add with type=API returned %d, want 400 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if !bytes.Contains(rec.Body.Bytes(), []byte("not supported yet")) {
+		t.Fatalf("expected clear unsupported type message, got %q", rec.Body.String())
+	}
+}

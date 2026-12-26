@@ -1613,6 +1613,124 @@
   min-height: 36px;
 }
 
+/* Add scope target modal: 720px wide, single sideways row of 184px cards (Boards 10 & 11) */
+.af-add-target-modal {
+  max-width: 720px;
+}
+
+.af-typerow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.af-typerow-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.af-typerow-arrows {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.af-typecards {
+  display: flex;
+  gap: var(--space-2);
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-control) transparent;
+  padding: 2px 2px var(--space-3);
+}
+
+.af-typecard {
+  flex: none;
+  width: 184px;
+  min-height: 144px;
+  scroll-snap-align: start;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 14px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-control);
+  background: var(--surface-panel);
+  color: var(--text);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.af-typecard:hover {
+  background: var(--surface-raised);
+}
+
+.af-typecard[aria-checked="true"] {
+  border-color: var(--red-tint);
+  box-shadow: inset 0 0 0 1px var(--red-tint);
+  background: var(--surface-raised);
+}
+
+.af-typecard[aria-disabled="true"] {
+  background: transparent;
+  border: 1px dashed var(--border-control);
+  color: var(--text-secondary);
+  cursor: default;
+}
+
+.af-typecard[aria-disabled="true"]:hover {
+  background: transparent;
+}
+
+.af-typecard-nm {
+  font-size: var(--font-size-14);
+  font-weight: var(--font-weight-semibold);
+  color: inherit;
+}
+
+.af-typecard-ds {
+  font-size: var(--font-size-13);
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.af-typecard-ft {
+  margin-top: auto;
+  padding-top: var(--space-2);
+}
+
+.af-typecard-soon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  font-size: var(--font-size-12);
+  color: var(--text-secondary);
+}
+
+.af-type-unlocks {
+  margin: 0;
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+}
+
+.af-type-planned-note {
+  font-size: var(--font-size-13);
+  color: var(--warning-text);
+  min-height: 0;
+}
+
+.af-type-planned-note:empty {
+  display: none;
+}
+
 .af-rail-title {
   min-width: 0;
   display: -webkit-box;
