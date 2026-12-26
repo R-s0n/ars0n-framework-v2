@@ -6,7 +6,7 @@ const fetchHttpxScans = async (activeTarget, setHttpxScans, setMostRecentHttpxSc
     if (!response.ok) throw new Error('Failed to fetch httpx scans');
 
     const data = await response.json();
-    console.log('HTTPX scans API response:', data);
+    console.log('httpx scans API response:', data);
     const scans = data.scans || [];
     setHttpxScans(scans);
     if (scans.length === 0) {

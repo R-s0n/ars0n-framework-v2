@@ -75,7 +75,7 @@ export const SECTION_HELP = {
           lessonKey: "urlTargetEndpointsMethodology",
           answers: [
             "This is your unified attack-surface inventory for the target application: every endpoint discovered by crawling, archive mining, JavaScript analysis, and brute forcing, deduplicated and gathered in one place. It's the single source of truth you'll work from for the rest of the engagement.",
-            "It matters because scattered results are useless results. Five tools each producing their own output means you lose track of what's been found, what's been tested, and what's important. Consolidating into one reviewable list is what turns raw discovery into an actionable testing plan.",
+            "It matters because scattered results are useless results. Multiple tools each producing their own output means you lose track of what's been found, what's been tested, and what's important. Consolidating into one reviewable list is what turns raw discovery into an actionable testing plan.",
             "Think of it as the bridge between 'finding the app's surface' and 'actually hunting for bugs.' Everything upstream (discovery, brute forcing) feeds into this inventory; everything downstream (parameter enumeration, manual testing, threat modeling) draws targets out of it."
           ]
         },
@@ -151,7 +151,7 @@ export const SECTION_HELP = {
           ]
         },
         {
-          question: "How do I drive FFUF well: calibration, filtering, recursion and pacing?",
+          question: "How do I drive ffuf well: calibration, filtering, recursion and pacing?",
           lessonKey: "urlContentDiscoveryFfuf",
           answers: [
             "Baseline first, filters second, volume last. Before sending thousands of requests, request something that certainly does not exist and read what comes back. If a miss is a 404, matching on status is enough. If a miss is a 200 carrying a themed not-found page, status matching finds everything and tells you nothing, and you filter on size, words or lines instead with -fs, -fw or -fl.",
@@ -178,21 +178,21 @@ export const SECTION_HELP = {
           ]
         },
         {
-          question: "How do WAF Probe and FFUF work together in this step?",
+          question: "How do WAF Probe and ffuf work together in this step?",
           lessonKey: "urlBruteForcingTools",
           answers: [
-            "FFUF (Fuzz Faster U Fool) is the brute-forcer: it takes a wordlist and a target URL with a FUZZ keyword (e.g., https://target/FUZZ), sends a request for every word, and shows you which paths return interesting responses. It's extremely fast and highly configurable - threads, rate limits, matchers, and filters.",
-            "The danger is that fast, aggressive fuzzing against a protected target gets you blocked: a WAF returns 403 to everything, or a rate limiter throttles you, and your results become useless (or your IP gets banned). Tuning FFUF blind is guesswork.",
-            "That's what WAF Probe solves. It probes the target first to detect whether a WAF is present (and which vendor), how the target rate-limits, and what a blocked response looks like - then recommends a safe FFUF configuration (request rate, delay, threads, response filters) and lets you apply it with one click. Run WAF Probe, apply its recommendations, then run FFUF tuned to the target.",
-            "In short: WAF Probe is reconnaissance for your fuzzing, and FFUF is the fuzzing. Using them in that order means you fuzz effectively without tripping defenses - the difference between clean results and a banned IP."
+            "ffuf (Fuzz Faster U Fool) is the brute-forcer: it takes a wordlist and a target URL with a FUZZ keyword (e.g., https://target/FUZZ), sends a request for every word, and shows you which paths return interesting responses. It's extremely fast and highly configurable - threads, rate limits, matchers, and filters.",
+            "The danger is that fast, aggressive fuzzing against a protected target gets you blocked: a WAF returns 403 to everything, or a rate limiter throttles you, and your results become useless (or your IP gets banned). Tuning ffuf blind is guesswork.",
+            "That's what WAF Probe solves. It probes the target first to detect whether a WAF is present (and which vendor), how the target rate-limits, and what a blocked response looks like - then recommends a safe ffuf configuration (request rate, delay, threads, response filters) and lets you apply it with one click. Run WAF Probe, apply its recommendations, then run ffuf tuned to the target.",
+            "In short: WAF Probe is reconnaissance for your fuzzing, and ffuf is the fuzzing. Using them in that order means you fuzz effectively without tripping defenses - the difference between clean results and a banned IP."
           ]
         },
         {
-          question: "How do I choose wordlists, tune FFUF, and interpret results responsibly?",
+          question: "How do I choose wordlists, tune ffuf, and interpret results responsibly?",
           lessonKey: "urlBruteForcingWorkflow",
           answers: [
             "Wordlist choice is everything. Start with a general content-discovery list (like SecLists' common.txt or the raft lists), then get specific: if the app is PHP, add .php extensions; if you found an /api, fuzz it with API-specific wordlists. A targeted wordlist finds more with fewer requests than a giant generic one.",
-            "Tune FFUF to the target: set the request rate and delay based on the WAF Probe's recommendation, pick a sensible thread count, and use matchers/filters so you see signal, not noise. The key skill is filtering out the 'baseline' response - if every missing page returns a 200 with a 1,024-byte 'not found' template, filter that size so real hits stand out.",
+            "Tune ffuf to the target: set the request rate and delay based on the WAF Probe's recommendation, pick a sensible thread count, and use matchers/filters so you see signal, not noise. The key skill is filtering out the 'baseline' response - if every missing page returns a 200 with a 1,024-byte 'not found' template, filter that size so real hits stand out.",
             "Interpret results by looking at status codes and response sizes together. 200 is an obvious hit; 401/403 can mean 'this exists but you're not authorized' (still a lead - maybe it's bypassable); 301/302 redirects reveal structure; and anomalous sizes flag pages that behave differently. Every interesting hit becomes a new endpoint to test manually.",
             "Above all, hunt responsibly: stay in scope, keep request rates reasonable, prefer smaller targeted wordlists over brute-forcing the entire internet's worth of paths, and stop if you're clearly being blocked rather than escalating. Good hunters are welcome back; ones who knock over targets are not."
           ]
@@ -1097,11 +1097,11 @@ export const SECTION_HELP = {
           ]
         },
         {
-          question: "How do Google Dorking, CRT, and Reverse WHOIS discover organizational domains?",
+          question: "How do Google Dorking, CTL, and Reverse WHOIS discover organizational domains?",
           lessonKey: "noApiKeyTools",
           answers: [
             "Google Dorking uses sophisticated search operators to query search engines for domains, subdomains, and organizational mentions in public documents, job postings, news articles, and other indexed content that might reveal additional domains owned by the organization.",
-            "Certificate Transparency (CRT) searches public certificate logs that record all SSL/TLS certificates issued for domains. This reveals domains that have obtained certificates, including internal or non-public domains that organizations might not advertise but still secure with SSL.",
+            "Certificate Transparency (CTL) searches public certificate logs that record all SSL/TLS certificates issued for domains. This reveals domains that have obtained certificates, including internal or non-public domains that organizations might not advertise but still secure with SSL.",
             "Reverse WHOIS performs lookups using organizational information like company names, email addresses, or phone numbers from domain registration records to find other domains registered by the same entity or using the same contact information."
           ]
         },
@@ -1221,7 +1221,7 @@ export const SECTION_HELP = {
           lessonKey: "consolidationMethodologyPosition",
           answers: [
             "We're in the Root Domain Consolidation phase, which sits between domain discovery and systematic subdomain enumeration. This is a critical quality control step that ensures we have a clean, validated list of organizational domains.",
-            "Our goal is to process all discovered root domains from various sources (Google Dorking, CRT, Reverse WHOIS, API tools) into a single, deduplicated, and validated list that represents the organization's actual digital footprint.",
+            "Our goal is to process all discovered root domains from various sources (Google Dorking, CTL, Reverse WHOIS, API tools) into a single, deduplicated, and validated list that represents the organization's actual digital footprint.",
             "This phase prevents wasted effort on invalid domains, reduces false positives in later scanning phases, and ensures that subsequent subdomain enumeration and vulnerability assessment activities are focused on legitimate organizational assets."
           ]
         },
@@ -1320,7 +1320,7 @@ export const SECTION_HELP = {
           lessonKey: "wildcardNucleiScanningMethodology",
           answers: [
             "We're in the Automated Vulnerability Assessment phase for wildcard domains, where we systematically test all discovered live web servers for known vulnerabilities, misconfigurations, and security issues using Nuclei's comprehensive scanning templates.",
-            "After completing subdomain enumeration, consolidation, and HTTPX probing across multiple rounds, we now have a curated list of live web servers. This phase transforms that recon into actionable security findings by scanning each live server for exploitable weaknesses.",
+            "After completing subdomain enumeration, consolidation, and httpx probing across multiple rounds, we now have a curated list of live web servers. This phase transforms that recon into actionable security findings by scanning each live server for exploitable weaknesses.",
             "By focusing exclusively on confirmed live web servers, we maximize scan efficiency and minimize noise. Every target has already been validated as responsive, ensuring our vulnerability scanning efforts are directed at real, accessible attack surface."
           ]
         },

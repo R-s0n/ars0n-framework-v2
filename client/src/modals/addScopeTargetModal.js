@@ -147,7 +147,7 @@ export default function AddScopeTargetModal({
                     <div className="af-radio-card-copy">
                       <span className="af-radio-card-title">{rec.label}</span>
                       <span className="af-radio-card-desc">{rec.oneLine}</span>
-                      <span className="af-radio-card-unlocks">Coming soon</span>
+                      <span className="af-radio-card-unlocks">Not available yet</span>
                     </div>
                   </div>
                 );

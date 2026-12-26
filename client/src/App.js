@@ -3999,7 +3999,7 @@ function App() {
           body: JSON.stringify(config),
         });
       } catch (err) {
-        console.error('Error saving HTTPX config to server:', err);
+        console.error('Error saving httpx config to server:', err);
       }
     }
   };
@@ -4015,7 +4015,7 @@ function App() {
         }
       }
     } catch (err) {
-      console.error('Error loading HTTPX config:', err);
+      console.error('Error loading httpx config:', err);
     }
   };
 

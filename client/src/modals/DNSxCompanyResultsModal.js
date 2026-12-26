@@ -144,7 +144,7 @@ export const DNSxCompanyResultsModal = ({
     <AppModal
       show={show}
       onHide={handleClose}
-      title="DNSx results"
+      title="dnsx results"
       lead={leadParts.join(' \u00b7 ') || null}
       badge={
         mostRecentDNSxCompanyScan ? (
@@ -161,7 +161,7 @@ export const DNSxCompanyResultsModal = ({
           active={activeTab}
           onChange={setActiveTab}
           pinnedLast="raw-results"
-          ariaLabel="DNSx result views"
+          ariaLabel="dnsx result views"
         />
       }
     >
