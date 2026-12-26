@@ -1195,6 +1195,7 @@ func importBundleBatchSchemaAware(ctx context.Context, tx pgx.Tx, schema *bundle
 	groups := make(map[string]*colGroup, 1)
 
 	for _, raw := range batch {
+		raw = quietImportedJSON(table, raw)
 		cols, ok := extractRowPresentColumns(schema, table, raw, excludeCols)
 		if !ok || len(cols) == 0 {
 			failed++
@@ -1624,10 +1625,11 @@ func processBundleImportJSON(ctx context.Context, jsonData []byte) (scopeTargets
 	if err := json.Unmarshal(jsonData, &ed); err != nil {
 		return 0, 0, 0, 0, 0, fmt.Errorf("invalid v1 bundle: %w", err)
 	}
-	if err := importDatabaseData(&ed); err != nil {
+	records, tables, failed, skipped, err = importDatabaseData(&ed)
+	if err != nil {
 		return 0, 0, 0, 0, 0, err
 	}
-	return len(ed.ScopeTargets), len(ed.TableData), ed.ExportMetadata.TotalRecords, 0, 0, nil
+	return len(ed.ScopeTargets), tables, records, failed, skipped, nil
 }
 
 // ---------------------------------------------------------------------------
