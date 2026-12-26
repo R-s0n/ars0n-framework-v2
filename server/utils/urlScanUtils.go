@@ -138,7 +138,7 @@ func normalizePathParameters(urlStr string) string {
 	return parsedURL.String()
 }
 
-func fetchStatusCode(urlStr string) int {
+func fetchStatusCode(ctx context.Context, urlStr string) int {
 	// NoFollowClient, not http.Client: net/http parses the Location header of a 3xx before it
 	// consults CheckRedirect, so ErrUseLastResponse does not stop Client.Do from discarding a
 	// response whose Location will not parse as a URL. The hop is the observation here, and a
@@ -146,7 +146,7 @@ func fetchStatusCode(urlStr string) int {
 	client := NewNoFollowClient(&http.Client{Timeout: 10 * time.Second})
 
 	send := func(method string) (int, error) {
-		req, err := http.NewRequest(method, urlStr, nil)
+		req, err := http.NewRequestWithContext(ctx, method, urlStr, nil)
 		if err != nil {
 			return 0, err
 		}
@@ -576,7 +576,10 @@ func normalizePathWithDetectedParams(urlStr string, paramPositions map[int]bool)
 	return parsedURL.String()
 }
 
-func processURLsWithParameters(urls []string, targetDomain, scanID, scanType, scopeTargetID string) ([]DiscoveredEndpoint, error) {
+// processURLsWithParameters turns the URLs a discovery tool found into endpoints. runCtx is the scan's
+// own context: once the operator cancels, no further status request is sent and the remaining
+// endpoints are returned without a status code.
+func processURLsWithParameters(runCtx context.Context, urls []string, targetDomain, scanID, scanType, scopeTargetID string) ([]DiscoveredEndpoint, error) {
 	log.Printf("[INFO] Processing %d URLs with parameter detection", len(urls))
 
 	directURLs := make([]string, 0)
@@ -595,8 +598,8 @@ func processURLsWithParameters(urls []string, targetDomain, scanID, scanType, sc
 
 	allEndpoints := make([]DiscoveredEndpoint, 0)
 
-	allEndpoints = append(allEndpoints, processURLGroup(directURLs, true, scanID, scanType, scopeTargetID)...)
-	allEndpoints = append(allEndpoints, processURLGroup(adjacentURLs, false, scanID, scanType, scopeTargetID)...)
+	allEndpoints = append(allEndpoints, processURLGroup(runCtx, directURLs, true, scanID, scanType, scopeTargetID)...)
+	allEndpoints = append(allEndpoints, processURLGroup(runCtx, adjacentURLs, false, scanID, scanType, scopeTargetID)...)
 
 	return allEndpoints, nil
 }
@@ -613,7 +616,7 @@ const (
 	statusFetchBudget = 8 * time.Minute
 )
 
-func processURLGroup(urls []string, isDirect bool, scanID, scanType, scopeTargetID string) []DiscoveredEndpoint {
+func processURLGroup(runCtx context.Context, urls []string, isDirect bool, scanID, scanType, scopeTargetID string) []DiscoveredEndpoint {
 	if len(urls) == 0 {
 		return nil
 	}
@@ -656,7 +659,11 @@ func processURLGroup(urls []string, isDirect bool, scanID, scanType, scopeTarget
 	delay := targetSafeDelay(ctx, scopeTargetID)
 	// Bounded by both a count cap and a wall clock. Endpoints past the bound keep StatusCode 0 and are
 	// returned anyway: they still consolidate, and Validate annotates the consolidated set per-endpoint.
-	fetchCtx, cancel := context.WithTimeout(ctx, statusFetchBudget)
+	//
+	// Derived from the scan's own context, so a cancel ends the pass too. These requests come from the
+	// API rather than from the tool's container, so killing the tool does not stop them: a cancelled
+	// crawl used to keep requesting every link it had found, for up to the whole budget.
+	fetchCtx, cancel := context.WithTimeout(runCtx, statusFetchBudget)
 	defer cancel()
 	fetched, skipped := 0, 0
 	for i := range endpoints {
@@ -664,7 +671,7 @@ func processURLGroup(urls []string, isDirect bool, scanID, scanType, scopeTarget
 			skipped = len(endpoints) - i
 			break
 		}
-		endpoints[i].StatusCode = fetchStatusCode(endpoints[i].URL)
+		endpoints[i].StatusCode = fetchStatusCode(fetchCtx, endpoints[i].URL)
 		// A 401 or 403 seen here is the framework being refused, which is exactly what the access
 		// bypass section needs and exactly what used to be discarded as just another status code.
 		RecordDeniedEndpoint(ctx, scopeTargetID, endpoints[i].URL, endpoints[i].StatusCode,
@@ -673,9 +680,14 @@ func processURLGroup(urls []string, isDirect bool, scanID, scanType, scopeTarget
 		if fetched%10 == 0 {
 			log.Printf("[INFO] Status code progress: %d/%d", fetched, len(endpoints))
 		}
-		time.Sleep(delay)
+		select {
+		case <-fetchCtx.Done():
+		case <-time.After(delay):
+		}
 	}
-	if skipped > 0 {
+	if skipped > 0 && runCtx.Err() != nil {
+		log.Printf("[INFO] Scan stopped: fetched %d status code(s), left %d endpoint(s) unannotated", fetched, skipped)
+	} else if skipped > 0 {
 		log.Printf("[WARN] Status-code pass bounded (cap=%d, budget=%s): fetched %d, left %d endpoint(s) unannotated; Validate fills status on the consolidated set.",
 			maxStatusFetch, statusFetchBudget, fetched, skipped)
 	}
@@ -1728,7 +1740,7 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 	var endpoints []DiscoveredEndpoint
 	if len(cleanURLs) > 0 || !cancelled {
 		var err error
-		endpoints, err = processURLsWithParameters(cleanURLs, targetDomain, scanID, "linkfinder", scopeTargetID)
+		endpoints, err = processURLsWithParameters(ctx, cleanURLs, targetDomain, scanID, "linkfinder", scopeTargetID)
 		if err != nil {
 			if cancelled {
 				UpdateLinkFinderURLScanStatus(scanID, "cancelled", "Found 0 direct endpoints and 0 adjacent endpoints with parameters", "", provenance, time.Since(startTime).String())
