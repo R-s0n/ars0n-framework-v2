@@ -145,7 +145,7 @@ describe('App', () => {
     await click(link);
     await waitFor(() => expect(targetBar()).toHaveAccessibleName(/b\.example/));
     await waitFor(() => expect(document.title).toMatch(/^Archive and JavaScript mining .* https:\/\/b\.example /));
-    expect(window.location.hash).toBe('#/url/archive-js-mining');
+    expect(window.location.hash).toBe('#/url/archive-js-mining?t=t-b');
   });
 
   test('a bulk delete that includes the active target ends on a target that still exists', async () => {
@@ -164,7 +164,7 @@ describe('App', () => {
     localStorage.setItem('ars0n.workspace.lastSection.t-b', 'endpoints');
     await renderApp([A, B], '#/targets');
     await click(await screen.findByText('https://b.example'));
-    await waitFor(() => expect(window.location.hash).toBe('#/url/endpoints'));
+    await waitFor(() => expect(window.location.hash).toBe('#/url/endpoints?t=t-b'));
     await waitFor(() => expect(document.title).toContain('https://b.example'));
   });
 
@@ -230,7 +230,7 @@ describe('App', () => {
     await start();
     await screen.findByText(/12 live web servers/);
     await openTarget('Two Corp');
-    await waitFor(() => expect(window.location.hash).toBe('#/company/live-web-servers'));
+    await waitFor(() => expect(window.location.hash).toBe('#/company/live-web-servers?t=c-2'));
     await waitFor(() => expect(screen.getAllByText(/Not run yet/).length).toBeGreaterThan(0));
     expect(screen.queryByText(/12 live web servers/)).toBeNull();
     cleanup();
@@ -255,7 +255,7 @@ describe('App', () => {
     expect(window.location.hash).toBe('#/global-scans');
     await click(screen.getByRole('option', { name: 'https://b.example' }));
     await waitFor(() => expect(targetBar()).toHaveAccessibleName(/b\.example/));
-    await waitFor(() => expect(window.location.hash).toBe('#/url/overview'));
+    await waitFor(() => expect(window.location.hash).toBe('#/url/overview?t=t-b'));
   });
 
   test('an answer for the old target that arrives after a switch is dropped', async () => {
@@ -266,7 +266,7 @@ describe('App', () => {
     });
     localStorage.setItem('ars0n.workspace.lastSection.t-b', 'endpoints');
     await openTarget('https://b.example');
-    await waitFor(() => expect(window.location.hash).toBe('#/url/endpoints'));
+    await waitFor(() => expect(window.location.hash).toBe('#/url/endpoints?t=t-b'));
     await act(async () => {
       late.resolve(Array.from({ length: 4321 }, (_, i) => ({ id: i })));
       await new Promise((r) => setTimeout(r, 20));

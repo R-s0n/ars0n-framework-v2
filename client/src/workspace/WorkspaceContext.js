@@ -10,4 +10,8 @@ export function useWorkspace() {
   return ctx;
 }
 
+export function useOptionalWorkspace() {
+  return useContext(WorkspaceContext);
+}
+
 export default WorkspaceContext;

@@ -12,7 +12,7 @@ import {
 } from './ui';
 import { addChildScopeTarget } from '../utils/addChildTarget';
 import { formatBytes, formatCount } from '../utils/formatters';
-import { useWorkspace } from '../workspace/WorkspaceContext';
+import { useOptionalWorkspace } from '../workspace/WorkspaceContext';
 
 const INTERESTING_PATH_PATTERNS = [
   { pattern: /\/admin/i, label: 'admin panel' },
@@ -717,7 +717,7 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
     }
   }, [deletingUrls, safeTargetURLs, setTargetURLs]);
 
-  const ws = useWorkspace();
+  const ws = useOptionalWorkspace();
   const parentId = ws?.activeTarget?.id || null;
 
   const handleAddAsScopeTarget = useCallback(async (urlObj) => {

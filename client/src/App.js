@@ -5458,6 +5458,30 @@ function App() {
     }
   }, [activeTarget]);
 
+  // Reload Nuclei setup when attack-surface assets or httpx probe results change so a freshly
+  // unlocked Nuclei step immediately has its targets without requiring a target switch.
+  const companyAssetsTotal =
+    (attackSurfaceASNsCount || 0) +
+    (attackSurfaceNetworkRangesCount || 0) +
+    (attackSurfaceIPAddressesCount || 0) +
+    (attackSurfaceLiveWebServersCount || 0) +
+    (attackSurfaceFQDNsCount || 0) +
+    (attackSurfaceCloudAssetsCount || 0);
+
+  useEffect(() => {
+    if (!activeTarget || activeTarget.type !== 'Company') return;
+    if (companyAssetsTotal > 0) {
+      loadNucleiConfig();
+    }
+  }, [activeTarget?.id, companyAssetsTotal]);
+
+  useEffect(() => {
+    if (!activeTarget || activeTarget.type !== 'Wildcard') return;
+    if (mostRecentHttpxScan?.status === 'success' || mostRecentHttpxScan?.status === 'completed') {
+      loadWildcardNucleiConfig();
+    }
+  }, [activeTarget?.id, mostRecentHttpxScan?.scan_id, mostRecentHttpxScan?.status]);
+
   const startNucleiScan = () => {
     return initiateNucleiScan(
       activeTarget,

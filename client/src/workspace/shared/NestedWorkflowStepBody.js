@@ -2,7 +2,45 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, DataTable, ErrorBanner, LoadingState, StatusPill } from '../../components/ui';
 import { showToast } from '../../components/ui/ToastProvider';
 import { formatCount } from '../../utils/formatters';
-import { getSection } from '../sections';
+
+const STEP_TITLES = {
+  // Wildcard workflow
+  'active-enumeration': 'Active enumeration',
+  'subdomain-scraping': 'Subdomain scraping',
+  'consolidate-round-1': 'Consolidate and probe, round 1',
+  'brute-force': 'Brute force',
+  'consolidate-round-2': 'Consolidate and probe, round 2',
+  'javascript-discovery': 'JavaScript discovery',
+  'consolidate-round-3': 'Consolidate and probe, round 3',
+  'decision-point': 'Decision point',
+  'url-workflow': 'URL workflow',
+  nuclei: 'Nuclei',
+  // URL workflow
+  'starting-point': 'Starting point',
+  'request-flows': 'Request flows',
+  authentication: 'Authentication',
+  authorization: 'Authorization',
+  'archive-js-mining': 'Archive and JavaScript mining',
+  'live-crawling': 'Live crawling',
+  endpoints: 'Endpoints',
+  'hidden-vectors-chunking': 'Hidden vectors, parameter enumeration',
+  'hidden-vectors-brute-force': 'Hidden vectors, brute force',
+  'access-bypass': '403 and access bypass',
+  graphql: 'GraphQL',
+  'sensitive-leak': 'Secrets and data leaks',
+  'exposed-git': 'Exposed Git directories',
+  'attack-vectors': 'Attack vectors',
+  xss: 'Cross-site scripting',
+  sqli: 'SQL and NoSQL injection',
+  cmdi: 'Command injection and SSTI',
+  lfi: 'Local file inclusion',
+  'redirect-ssrf': 'Server-side request forgery',
+  cache: 'Web cache poisoning',
+  smuggling: 'Request smuggling',
+  misc: 'Miscellaneous',
+  'threat-modeling': 'Threat modeling',
+  'threat-model-results': 'Threat model results',
+};
 
 function statusMeta(status) {
   switch (status) {
@@ -26,9 +64,7 @@ function stepLabelFor(childType, slug, status) {
     return childType === 'Wildcard' ? 'Active enumeration' : 'Starting point';
   }
   if (!slug) return '-';
-  const wfKey = childType === 'Wildcard' ? 'wildcard' : 'url';
-  const sec = getSection(wfKey, slug);
-  return sec ? sec.title : slug.replace(/-/g, ' ');
+  return STEP_TITLES[slug] || slug.replace(/-/g, ' ');
 }
 
 function filterItems(items, filter) {
