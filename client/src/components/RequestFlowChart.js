@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Button } from './ui';
 
 // RequestFlowChart: a hand-built vertical tree of the requests that make up one flow through the
 // application. No graph library, status-coloured nodes, click to select with a red border.
@@ -27,30 +28,30 @@ const RENDER_CAP = 300;      // display cap only, announced in the UI, never a s
 // Card colours, inline rather than by utility class. See the note at the card itself: every
 // Bootstrap colour utility ships !important and would win against the inline styles that mark the
 // root and the hover row. These are the values those utilities paint.
-const CARD_BG = '#212529';        // .bg-dark
-const HOVER_BG = '#2b3035';
-const BORDER_COLOR = '#495057';   // resting border, dark enough that selection reads clearly
-const SELECTED_COLOR = '#dc3545'; // .border-danger, the house selection colour
-const ROOT_COLOR = '#ffc107';     // .text-warning, the rail on the navigation that rooted the flow
+const CARD_BG = 'var(--flow-card-bg)';
+const HOVER_BG = 'var(--flow-card-bg-alt)';
+const BORDER_COLOR = 'var(--flow-border)';
+const SELECTED_COLOR = 'var(--danger-icon)';
+const ROOT_COLOR = 'var(--warning-icon)';
 
 // Connector styling per edge kind. The redirect colour is deliberately the same cyan the status
 // badge paints a 3xx with, so the "302" on the connector and the "302" on the card that issued it
 // read as one fact.
 const EDGE_KINDS = {
   redirect: {
-    label: 'redirect', color: '#0dcaf0', width: 3, dashed: false, height: 26,
+    label: 'redirect', color: 'var(--flow-cyan)', width: 3, dashed: false, height: 26,
     hint: 'The response redirected here. This is a real, server-driven link between two requests.',
   },
   initiator: {
-    label: 'initiator', color: '#8a94a6', width: 2, dashed: false, height: 20,
+    label: 'initiator', color: 'var(--flow-muted)', width: 2, dashed: false, height: 20,
     hint: 'The parent request issued this one: the HTML parser or a script asked for it.',
   },
   preflight: {
-    label: 'CORS preflight', color: '#b18ae0', width: 2, dashed: false, height: 12,
+    label: 'CORS preflight', color: 'var(--flow-purple)', width: 2, dashed: false, height: 12,
     hint: 'A CORS preflight paired with the request it clears.',
   },
   sequence: {
-    label: 'sequence', color: '#565d66', width: 2, dashed: true, height: 20,
+    label: 'sequence', color: 'var(--flow-slate)', width: 2, dashed: true, height: 20,
     hint: 'A guess from timestamp order only. There was no redirect or initiator to link these.',
   },
 };
@@ -253,7 +254,7 @@ function EdgeSwatch({ kind }) {
           marginRight: 6,
         }}
       />
-      <span style={{ color: spec.color, fontSize: '0.7rem' }}>{spec.label}</span>
+      <span style={{ color: spec.color, fontSize: 'var(--font-size-12)' }}>{spec.label}</span>
     </span>
   );
 }
@@ -277,10 +278,10 @@ function Connector({ kind, indent, label, title }) {
           className="ms-2 d-inline-flex align-items-center"
           title={title || spec.hint}
           style={{
-            fontSize: '0.65rem',
-            color: prominent ? '#04252b' : spec.color,
+            fontSize: 'var(--font-size-12)',
+            color: prominent ? 'var(--flow-cyan-bg)' : spec.color,
             background: prominent ? spec.color : 'transparent',
-            border: prominent ? 'none' : `1px solid ${spec.color}55`,
+            border: prominent ? 'none' : `1px solid ${spec.color}`,
             borderRadius: 3,
             padding: prominent ? '1px 6px' : '0 5px',
             fontWeight: prominent ? 700 : 400,
@@ -294,7 +295,7 @@ function Connector({ kind, indent, label, title }) {
         style={{
           marginLeft: 8,
           color: spec.color,
-          fontSize: prominent ? '0.75rem' : '0.6rem',
+          fontSize: 'var(--font-size-12)',
           lineHeight: '8px',
           height: 10,
         }}
@@ -348,13 +349,13 @@ const RequestFlowChart = ({
   const filterLine = (() => {
     if (showAll) {
       return (
-        <span className="text-white-50" style={{ fontSize: '0.72rem' }}>
+        <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
           Showing every request in this flow, subresources included.
           {onToggleShowAll && (
             <button
               type="button"
               className="btn btn-link btn-sm p-0 ms-2 align-baseline text-info text-decoration-underline"
-              style={{ fontSize: '0.72rem' }}
+              style={{ fontSize: 'var(--font-size-12)' }}
               onClick={onToggleShowAll}
             >
               hide subresources
@@ -365,14 +366,14 @@ const RequestFlowChart = ({
     }
     if (hidden > 0) {
       return (
-        <span className="text-warning" style={{ fontSize: '0.72rem' }}>
+        <span className="text-warning" style={{ fontSize: 'var(--font-size-12)' }}>
           <i className="bi bi-funnel-fill me-1" />
           {hidden.toLocaleString()} subresource{hidden === 1 ? '' : 's'} hidden
           {onToggleShowAll && (
             <button
               type="button"
               className="btn btn-link btn-sm p-0 ms-2 align-baseline text-warning text-decoration-underline"
-              style={{ fontSize: '0.72rem' }}
+              style={{ fontSize: 'var(--font-size-12)' }}
               onClick={onToggleShowAll}
             >
               show all
@@ -382,7 +383,7 @@ const RequestFlowChart = ({
       );
     }
     return (
-      <span className="text-white-50" style={{ fontSize: '0.72rem' }}>
+      <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
         Nothing filtered: this is every request in the flow.
       </span>
     );
@@ -392,7 +393,7 @@ const RequestFlowChart = ({
     <div className="border-bottom border-secondary pb-2 mb-2">
       <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
         {filterLine}
-        <span className="text-white-50" style={{ fontSize: '0.72rem' }}>
+        <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
           <i className="bi bi-mouse2 me-1" />
           Click a request for its details.
           <span className="text-info ms-1">Double-click to open it in Single Request.</span>
@@ -400,12 +401,12 @@ const RequestFlowChart = ({
       </div>
       {kindsPresent.length > 0 && (
         <div className="mt-2 d-flex flex-wrap align-items-center">
-          <span className="text-white-50 me-2" style={{ fontSize: '0.65rem' }}>edges:</span>
+          <span className="text-white-50 me-2" style={{ fontSize: 'var(--font-size-12)' }}>edges:</span>
           {kindsPresent.map((kind) => <EdgeSwatch key={kind} kind={kind} />)}
         </div>
       )}
       {redirectsMissing && (
-        <div className="mt-2 text-warning" style={{ fontSize: '0.7rem' }}>
+        <div className="mt-2 text-warning" style={{ fontSize: 'var(--font-size-12)' }}>
           <i className="bi bi-exclamation-triangle me-1" />
           This flow is marked as having redirects, but none could be drawn. Either the recorder
           stored the hop with the same URL on both ends, or the destination was never captured, so
@@ -414,7 +415,7 @@ const RequestFlowChart = ({
         </div>
       )}
       {duplicates > 0 && (
-        <div className="text-warning mt-1" style={{ fontSize: '0.65rem' }}>
+        <div className="text-warning mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
           <i className="bi bi-exclamation-triangle me-1" />
           {duplicates.toLocaleString()} request{duplicates === 1 ? '' : 's'} shared an id with another
           and {duplicates === 1 ? 'is' : 'are'} drawn once.
@@ -434,13 +435,14 @@ const RequestFlowChart = ({
               {' '}
               {hidden.toLocaleString()} hidden.
               {onToggleShowAll && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline-warning ms-2"
+                <Button
+                  tier="secondary"
+                  size="sm"
+                  className="ms-2"
                   onClick={onToggleShowAll}
                 >
                   Show all resources
-                </button>
+                </Button>
               )}
             </>
           ) : (
@@ -560,14 +562,14 @@ const RequestFlowChart = ({
                   <div className="d-flex align-items-center gap-2">
                     <span
                       className="badge bg-dark border border-secondary text-white-50"
-                      style={{ fontSize: '0.58rem', minWidth: 46 }}
+                      style={{ fontSize: 'var(--font-size-12)', minWidth: 46 }}
                     >
                       {node.method || '?'}
                     </span>
 
                     <code
                       className={`flex-grow-1 text-truncate ${selected ? 'text-light' : 'text-white-50'}`}
-                      style={{ fontSize: '0.75rem', minWidth: 0 }}
+                      style={{ fontSize: 'var(--font-size-12)', minWidth: 0 }}
                     >
                       {shortenPath(path)}
                     </code>
@@ -575,24 +577,24 @@ const RequestFlowChart = ({
                     {node.has_body && (
                       <span
                         className="badge bg-dark border border-info text-info"
-                        style={{ fontSize: '0.55rem' }}
+                        style={{ fontSize: 'var(--font-size-12)' }}
                         title="This request carried a body"
                       >
                         body
                       </span>
                     )}
 
-                    <span className={`badge bg-${statusVariant(node.status_code)}`} style={{ fontSize: '0.58rem' }}>
+                    <span className={`badge bg-${statusVariant(node.status_code)}`} style={{ fontSize: 'var(--font-size-12)' }}>
                       {node.status_code || '?'}
                     </span>
                   </div>
 
                   <div
                     className="d-flex flex-wrap align-items-center gap-2 mt-1 text-white-50"
-                    style={{ fontSize: '0.62rem' }}
+                    style={{ fontSize: 'var(--font-size-12)' }}
                   >
                     {isRoot && (
-                      <span className="badge bg-warning text-dark" style={{ fontSize: '0.55rem' }}>
+                      <span className="badge bg-warning text-dark" style={{ fontSize: 'var(--font-size-12)' }}>
                         <i className="bi bi-signpost-2 me-1" />
                         flow root
                       </span>
@@ -619,22 +621,21 @@ const RequestFlowChart = ({
 
                     <span className="ms-auto d-flex align-items-center gap-2">
                       {hovered && !selected && (
-                        <span className="text-info" style={{ fontSize: '0.6rem' }}>
+                        <span className="text-info" style={{ fontSize: 'var(--font-size-12)' }}>
                           double-click to open
                         </span>
                       )}
                       {selected && onOpenInRepeater && (
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-outline-danger py-0 px-2"
-                          style={{ fontSize: '0.6rem' }}
+                        <Button
+                          tier="secondary"
+                          size="sm"
                           title="Open this request in the Single Request repeater. Double-clicking the row does the same."
                           onClick={(e) => { e.stopPropagation(); onOpenInRepeater(id); }}
                           onDoubleClick={(e) => e.stopPropagation()}
                         >
                           <i className="bi bi-arrow-repeat me-1" />
                           Open in Single Request
-                        </button>
+                        </Button>
                       )}
                     </span>
                   </div>
@@ -647,18 +648,18 @@ const RequestFlowChart = ({
 
       {capped && (
         <div className="text-center py-2 border-top border-secondary mt-2">
-          <span className="text-warning" style={{ fontSize: '0.72rem' }}>
+          <span className="text-warning" style={{ fontSize: 'var(--font-size-12)' }}>
             Drawing the first {RENDER_CAP} of {rows.length.toLocaleString()} requests in this flow.
             Nothing is filtered, this is a display cap.
           </span>
-          <button
-            type="button"
-            className="btn btn-sm btn-outline-warning ms-2 py-0 px-2"
-            style={{ fontSize: '0.7rem' }}
+          <Button
+            tier="secondary"
+            size="sm"
+            className="ms-2"
             onClick={() => setRenderAll(true)}
           >
             Draw all {rows.length.toLocaleString()}
-          </button>
+          </Button>
         </div>
       )}
     </div>

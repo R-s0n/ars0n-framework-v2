@@ -482,11 +482,50 @@ export default function TeamAdminModal({ show, handleClose, onHide }) {
           {info && <Callout tone="success" compact>{info}</Callout>}
 
           <InlineConfirm
-            open={Boolean(pendingAction)}
-            tone={pendingAction?.tone || 'danger'}
+            open={Boolean(pendingAction && pendingAction.tone === 'primary')}
+            tone="primary"
             title={pendingAction?.title || ''}
             body={pendingAction?.body || ''}
-            confirmLabel={pendingAction?.confirmLabel || 'Confirm'}
+            confirmLabel="Make admin"
+            pending={busy}
+            onCancel={() => {
+              if (busy) return;
+              setPendingAction(null);
+            }}
+            onConfirm={handleConfirmPending}
+          />
+          <InlineConfirm
+            open={Boolean(pendingAction && pendingAction.kind === 'role' && pendingAction.tone === 'danger')}
+            tone="danger"
+            title={pendingAction?.title || ''}
+            body={pendingAction?.body || ''}
+            confirmLabel="Demote user"
+            pending={busy}
+            onCancel={() => {
+              if (busy) return;
+              setPendingAction(null);
+            }}
+            onConfirm={handleConfirmPending}
+          />
+          <InlineConfirm
+            open={Boolean(pendingAction && pendingAction.kind === 'disable')}
+            tone="danger"
+            title={pendingAction?.title || ''}
+            body={pendingAction?.body || ''}
+            confirmLabel="Disable user"
+            pending={busy}
+            onCancel={() => {
+              if (busy) return;
+              setPendingAction(null);
+            }}
+            onConfirm={handleConfirmPending}
+          />
+          <InlineConfirm
+            open={Boolean(pendingAction && pendingAction.kind === 'revoke-invite')}
+            tone="danger"
+            title={pendingAction?.title || ''}
+            body={pendingAction?.body || ''}
+            confirmLabel="Revoke invite"
             pending={busy}
             onCancel={() => {
               if (busy) return;

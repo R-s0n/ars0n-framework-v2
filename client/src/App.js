@@ -1,5 +1,4 @@
 import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
-import { MdCopyAll, MdCheckCircle, MdWarning } from './components/ui/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import useTargetURLs, { targetURLsKey } from './hooks/useTargetURLs.js';
 import { cancelAllScanPolls } from './utils/scanPolling.js';
@@ -307,10 +306,10 @@ const ImportModal = lazy(() => import('./modals/ImportModal.js'));
 // bg="warning" keeps white text, which is white on #ffc107 at roughly 1.6:1 - present in the DOM and
 // blank to the eye, which is the same failure as rendering the wrong status.
 const THREAT_TEST_STATUS = {
-  untested: { border: '#6c757d', badge: 'secondary', label: 'Untested', className: '' },
-  validated: { border: '#20c997', badge: 'success', label: 'Validated', className: 'threat-validated' },
-  rejected: { border: '#dc3545', badge: 'danger', label: 'Rejected', className: '' },
-  not_enough_info: { border: '#ffc107', badge: 'warning', text: 'dark', label: 'Not Enough Info', className: '' },
+  untested: { border: 'var(--border-control)', badge: 'secondary', label: 'Untested', className: '' },
+  validated: { border: 'var(--success-icon)', badge: 'success', label: 'Validated', className: 'threat-validated' },
+  rejected: { border: 'var(--danger-icon)', badge: 'danger', label: 'Rejected', className: '' },
+  not_enough_info: { border: 'var(--warning-icon)', badge: 'warning', text: 'dark', label: 'Not Enough Info', className: '' },
 };
 const threatTestStatus = (status) => THREAT_TEST_STATUS[status] || THREAT_TEST_STATUS.untested;
 
@@ -464,11 +463,11 @@ const threatTitle = (threat) => {
 const THREAT_FLOW_LIMIT = 200;
 
 const THREAT_SEVERITY = {
-  critical:      { label: 'Critical',      bg: '#7f1d1d', fg: '#fecaca' },
-  high:          { label: 'High',          bg: '#9a3412', fg: '#fed7aa' },
-  moderate:      { label: 'Moderate',      bg: '#854d0e', fg: '#fde68a' },
-  low:           { label: 'Low',           bg: '#1e3a5f', fg: '#bfdbfe' },
-  informational: { label: 'Informational', bg: '#334155', fg: '#cbd5e1' },
+  critical:      { label: 'Critical',      bg: 'var(--sev-critical-bg)', fg: 'var(--sev-critical-fg)' },
+  high:          { label: 'High',          bg: 'var(--sev-high-bg)', fg: 'var(--sev-high-fg)' },
+  moderate:      { label: 'Moderate',      bg: 'var(--sev-medium-bg)', fg: 'var(--sev-medium-fg)' },
+  low:           { label: 'Low',           bg: 'var(--sev-low-bg)', fg: 'var(--sev-low-fg)' },
+  informational: { label: 'Informational', bg: 'var(--sev-info-bg)', fg: 'var(--sev-info-fg)' },
 };
 const threatSeverity = (v) => THREAT_SEVERITY[String(v || '').toLowerCase()] || null;
 
@@ -3310,7 +3309,7 @@ function App() {
             padding: '4px',
           }}
         >
-          <MdCopyAll size={14} />
+          <i className="bi bi-clipboard" aria-hidden="true" />
         </button>
       </span>
     );

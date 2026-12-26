@@ -604,7 +604,7 @@ export default function PolicyAccessModal({ show, handleClose, onHide, scopeTarg
                   tone="danger"
                   title={deleteConfirmCopy.title}
                   body={deleteConfirmCopy.body}
-                  confirmLabel={deleteConfirmCopy.label}
+                  confirmLabel={`Delete ${String(deleteConfirmCopy.label || '').replace(/^Delete\s+/i, '')}`}
                   pending={busy}
                   pendingLabel="Deleting\u2026"
                   onCancel={() => {

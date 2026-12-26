@@ -10,15 +10,24 @@ import {
 } from '../components/ui';
 import fetchAttackSurfaceAssets from '../utils/fetchAttackSurfaceAssets';
 import { formatCount } from '../utils/formatters';
+import { readToken } from '../utils/cssTokens';
 
-const ASSET_TYPE_COLORS = {
-  asn: '#ff6b6b',
-  network_range: '#4ecdc4',
-  ip_address: '#45b7d1',
-  live_web_server: '#96ceb4',
-  cloud_asset: '#feca57',
-  fqdn: '#ff9ff3',
+const ASSET_TYPE_TOKEN = {
+  asn: '--graph-asn',
+  network_range: '--graph-network',
+  ip_address: '--graph-ip',
+  live_web_server: '--graph-server',
+  cloud_asset: '--graph-cloud',
+  fqdn: '--graph-fqdn',
 };
+
+const ASSET_TYPE_COLORS = Object.fromEntries(
+  Object.entries(ASSET_TYPE_TOKEN).map(([k, tok]) => [k, `var(${tok})`])
+);
+
+function graphColor(tokenName) {
+  return readToken(tokenName) || readToken('--graph-fallback');
+}
 
 const ASSET_TYPE_LABELS = {
   asn: 'ASN',
@@ -38,15 +47,15 @@ const NODE_SIZES = {
   fqdn: 4,
 };
 
-const LINK_COLORS = {
-  contains: '#ff6b6b',
-  hosted_on: '#4ecdc4',
-  resolves_to: '#45b7d1',
-  belongs_to: '#96ceb4',
-  hosts: '#28a745',
-  runs_on: '#fd7e14',
-  cloud_service: '#ffc107',
-  cloud_hosted: '#e83e8c',
+const LINK_COLOR_TOKEN = {
+  contains: '--graph-asn',
+  hosted_on: '--graph-network',
+  resolves_to: '--graph-ip',
+  belongs_to: '--graph-server',
+  hosts: '--graph-link-host',
+  runs_on: '--graph-link-run',
+  cloud_service: '--graph-link-service',
+  cloud_hosted: '--graph-link-cloud',
 };
 
 export default function AttackSurfaceVisualizationModal({
@@ -77,7 +86,7 @@ export default function AttackSurfaceVisualizationModal({
           label: asset.asset_identifier,
           type: asset.asset_type,
           asset,
-          color: ASSET_TYPE_COLORS[asset.asset_type] || '#666',
+          color: graphColor(ASSET_TYPE_TOKEN[asset.asset_type] || '--graph-fallback'),
           size: NODE_SIZES[asset.asset_type] || 4,
         }));
 
@@ -93,7 +102,7 @@ export default function AttackSurfaceVisualizationModal({
                   source: rel.parent_asset_id,
                   target: rel.child_asset_id,
                   type: rel.relationship_type,
-                  color: LINK_COLORS[rel.relationship_type] || '#666',
+                  color: graphColor(LINK_COLOR_TOKEN[rel.relationship_type] || '--graph-fallback'),
                   label: rel.relationship_type,
                 });
                 linkSet.add(linkKey);
@@ -113,7 +122,7 @@ export default function AttackSurfaceVisualizationModal({
                     source: otherAsset.id,
                     target: asset.id,
                     type: 'resolves_to',
-                    color: '#17a2b8',
+                    color: graphColor('--graph-link-resolve'),
                     label: 'resolves to',
                   });
                   linkSet.add(linkKey);
@@ -128,7 +137,7 @@ export default function AttackSurfaceVisualizationModal({
                     source: otherAsset.id,
                     target: asset.id,
                     type: 'hosts',
-                    color: '#28a745',
+                    color: graphColor('--graph-link-host'),
                     label: 'hosts',
                   });
                   linkSet.add(linkKey);
@@ -143,7 +152,7 @@ export default function AttackSurfaceVisualizationModal({
                     source: otherAsset.id,
                     target: asset.id,
                     type: 'runs_on',
-                    color: '#28a745',
+                    color: graphColor('--graph-link-host'),
                     label: 'runs on',
                   });
                   linkSet.add(linkKey);
@@ -158,7 +167,7 @@ export default function AttackSurfaceVisualizationModal({
                     source: otherAsset.id,
                     target: asset.id,
                     type: 'cloud_service',
-                    color: '#ffc107',
+                    color: graphColor('--graph-link-service'),
                     label: 'cloud service',
                   });
                   linkSet.add(linkKey);
@@ -369,7 +378,7 @@ export default function AttackSurfaceVisualizationModal({
                   ctx.font = `${fontSize}px Sans-Serif`;
                   const textWidth = ctx.measureText(label).width;
                   const bckgDimensions = [textWidth, fontSize].map((n) => n + fontSize * 0.2);
-                  ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
+                  ctx.fillStyle = graphColor('--graph-label-bg');
                   ctx.fillRect(
                     node.x - bckgDimensions[0] / 2,
                     node.y - bckgDimensions[1] / 2,

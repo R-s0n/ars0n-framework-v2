@@ -41,9 +41,9 @@ import { useMemo } from 'react';
 // they read now. On a stale flow those differ, and the run's own record is the honest one: it is
 // what actually went out.
 
-const CARD_BG = '#212529';
-const BORDER_COLOR = '#495057';
-const SELECTED_COLOR = '#dc3545';
+const CARD_BG = 'var(--flow-card-bg)';
+const BORDER_COLOR = 'var(--flow-border)';
+const SELECTED_COLOR = 'var(--danger-icon)';
 
 // One entry per action the runner can record (server/utils/flowConditions.go: FlowActionContinue,
 // FlowActionGoto, FlowActionStop, FlowActionFail, FlowActionRetry). An action outside this set is
@@ -51,23 +51,23 @@ const SELECTED_COLOR = '#dc3545';
 // an action this file has not met is how a new branch type reads as a plain continue.
 const ACTIONS = {
   continue: {
-    color: '#8a94a6', icon: 'bi-arrow-down', word: 'continue',
+    color: 'var(--flow-muted)', icon: 'bi-arrow-down', word: 'continue',
     hint: 'The run moved on to the next step in order.',
   },
   goto: {
-    color: '#0dcaf0', icon: 'bi-signpost-split', word: 'goto',
+    color: 'var(--flow-cyan)', icon: 'bi-signpost-split', word: 'goto',
     hint: 'A condition matched and jumped the run to a named step instead of the next one.',
   },
   retry: {
-    color: '#fd7e14', icon: 'bi-arrow-repeat', word: 'retry',
+    color: 'var(--flow-orange)', icon: 'bi-arrow-repeat', word: 'retry',
     hint: 'A condition asked for this same step to be sent again. The next card is the same step, one attempt later.',
   },
   stop: {
-    color: '#adb5bd', icon: 'bi-slash-circle', word: 'stop',
+    color: 'var(--flow-silver)', icon: 'bi-slash-circle', word: 'stop',
     hint: 'A condition ended the run here, deliberately. Everything after this was never reached.',
   },
   fail: {
-    color: '#dc3545', icon: 'bi-x-octagon', word: 'fail',
+    color: 'var(--danger-icon)', icon: 'bi-x-octagon', word: 'fail',
     hint: 'A condition ended the run here and called it a failure. Everything after this was never reached.',
   },
 };
@@ -137,7 +137,7 @@ function ordinal(n) {
 // that decided it.
 function Connector({ entry, backwards }) {
   const spec = actionOf(entry.action);
-  const color = spec ? spec.color : '#6c757d';
+  const color = spec ? spec.color : 'var(--border-control)';
   const word = spec ? spec.word : (String(entry.action || '').trim() || 'no action recorded');
   const matched = String(entry.matched_when || '').trim();
   // matched_condition is -1 when no condition matched at all. That is not a failure - a step with
@@ -155,7 +155,7 @@ function Connector({ entry, backwards }) {
       <div className="d-flex align-items-center flex-wrap py-1" style={{ gap: '0.35rem' }}>
         <span
           className="badge"
-          style={{ backgroundColor: color, color: '#101418', fontSize: '0.6rem' }}
+          style={{ backgroundColor: color, color: 'var(--flow-canvas-deep)', fontSize: 'var(--font-size-12)' }}
           title={spec ? spec.hint : 'The runner recorded an action this view does not know. It is printed as it came.'}
         >
           <i className={`bi ${spec ? spec.icon : 'bi-question-circle'} me-1`} />
@@ -165,7 +165,7 @@ function Connector({ entry, backwards }) {
         {backwards && (
           <span
             className="badge bg-warning text-dark"
-            style={{ fontSize: '0.6rem' }}
+            style={{ fontSize: 'var(--font-size-12)' }}
             title="This jump goes BACKWARDS, to a step at or before the one that decided it. The flow loops here, and only the run caps end it."
           >
             <i className="bi bi-arrow-counterclockwise me-1" />
@@ -173,14 +173,14 @@ function Connector({ entry, backwards }) {
           </span>
         )}
         {matched ? (
-          <code className="text-info" style={{ fontSize: '0.63rem' }} title="The condition that matched this response.">
+          <code className="text-info" style={{ fontSize: 'var(--font-size-12)' }} title="The condition that matched this response.">
             {matched}
           </code>
         ) : (
           fellThrough && (
             <span
               className="text-white-50 fst-italic"
-              style={{ fontSize: '0.63rem' }}
+              style={{ fontSize: 'var(--font-size-12)' }}
               title="No condition on that step matched this response, so the run fell through to the next step in order."
             >
               no condition matched
@@ -206,15 +206,15 @@ function Terminator({ run }) {
         <div style={{ width: '2px', height: '1rem', backgroundColor: BORDER_COLOR }} />
       </div>
       <div className="pb-1">
-        <span className={`badge bg-${variant}`} style={{ fontSize: '0.62rem' }}>
+        <span className={`badge bg-${variant}`} style={{ fontSize: 'var(--font-size-12)' }}>
           <i className="bi bi-flag-fill me-1" />
           run {outcome || 'ended'}
         </span>
         {detail && (
-          <div className="text-white-50 mt-1" style={{ fontSize: '0.66rem' }}>{detail}</div>
+          <div className="text-white-50 mt-1" style={{ fontSize: 'var(--font-size-12)' }}>{detail}</div>
         )}
         {!detail && reason && (
-          <div className="text-white-50 mt-1" style={{ fontSize: '0.66rem' }}>{reason}</div>
+          <div className="text-white-50 mt-1" style={{ fontSize: 'var(--font-size-12)' }}>{reason}</div>
         )}
       </div>
     </div>
@@ -243,7 +243,7 @@ function TraceCard({ entry, selected, onSelect }) {
     <div className="d-flex">
       <div
         className="text-white-50 d-flex justify-content-center pt-1"
-        style={{ width: '2rem', fontSize: '0.62rem', flexShrink: 0 }}
+        style={{ width: '2rem', fontSize: 'var(--font-size-12)', flexShrink: 0 }}
         title="Position in the run. This is execution order, not step order: a step reached twice appears twice."
       >
         {entry.sequence}
@@ -264,32 +264,32 @@ function TraceCard({ entry, selected, onSelect }) {
         }}
       >
         <div className="d-flex align-items-center" style={{ gap: '0.35rem' }}>
-          <span className="text-white-50" style={{ fontSize: '0.62rem' }} title="The step's position in the flow.">
+          <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }} title="The step's position in the flow.">
             step {entry.step_order}
           </span>
-          <span className="text-white text-truncate flex-grow-1" style={{ fontSize: '0.74rem', minWidth: 0 }}>
+          <span className="text-white text-truncate flex-grow-1" style={{ fontSize: 'var(--font-size-12)', minWidth: 0 }}>
             {String(entry.step_name || '').trim() || '(unnamed step)'}
           </span>
           {sent && status > 0 && (
-            <span className={`badge bg-${statusVariant(status)}`} style={{ fontSize: '0.6rem' }}>
+            <span className={`badge bg-${statusVariant(status)}`} style={{ fontSize: 'var(--font-size-12)' }}>
               {status}
             </span>
           )}
           {sent && status === 0 && (
-            <span className="badge bg-dark border border-secondary text-white-50" style={{ fontSize: '0.6rem' }}
+            <span className="badge bg-dark border border-secondary text-white-50" style={{ fontSize: 'var(--font-size-12)' }}
               title="Sent, but no status came back.">
               sent, no status
             </span>
           )}
           {!sent && (
-            <span className="badge bg-warning text-dark" style={{ fontSize: '0.6rem' }}
+            <span className="badge bg-warning text-dark" style={{ fontSize: 'var(--font-size-12)' }}
               title="Nothing left the framework for this step on this run.">
               not sent
             </span>
           )}
         </div>
 
-        <div className="d-flex flex-wrap align-items-center mt-1" style={{ gap: '0.3rem', fontSize: '0.62rem' }}>
+        <div className="d-flex flex-wrap align-items-center mt-1" style={{ gap: '0.3rem', fontSize: 'var(--font-size-12)' }}>
           {attempt > 1 && (
             <span
               className="badge bg-warning text-dark"
@@ -323,22 +323,22 @@ function TraceCard({ entry, selected, onSelect }) {
         </div>
 
         {notSentReason && (
-          <div className="text-warning mt-1" style={{ fontSize: '0.64rem' }}>
+          <div className="text-warning mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
             <i className="bi bi-exclamation-triangle me-1" />
             {notSentReason}
           </div>
         )}
         {entry.message && (
-          <div className="text-white-50 mt-1" style={{ fontSize: '0.64rem' }}>{entry.message}</div>
+          <div className="text-white-50 mt-1" style={{ fontSize: 'var(--font-size-12)' }}>{entry.message}</div>
         )}
         {problems.map((problem) => (
-          <div key={problem} className="text-danger mt-1" style={{ fontSize: '0.63rem' }}>
+          <div key={problem} className="text-danger mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
             <i className="bi bi-exclamation-octagon me-1" />
             {problem}
           </div>
         ))}
         {notes.length > 0 && (
-          <ul className="text-white-50 mt-1 mb-0 ps-3" style={{ fontSize: '0.62rem' }}>
+          <ul className="text-white-50 mt-1 mb-0 ps-3" style={{ fontSize: 'var(--font-size-12)' }}>
             {notes.map((note) => <li key={note}>{note}</li>)}
           </ul>
         )}
@@ -418,7 +418,7 @@ const BuiltFlowRunMap = ({ run, steps, stale, selectedStepId, onSelect }) => {
     // the trace failed to encode when it was stored. Either way there is no map, and saying so is
     // better than an empty frame that reads as a flow with no steps.
     return (
-      <div className="text-white-50 py-4 text-center" style={{ fontSize: '0.72rem' }}>
+      <div className="text-white-50 py-4 text-center" style={{ fontSize: 'var(--font-size-12)' }}>
         <i className="bi bi-slash-circle d-block mb-2" style={{ fontSize: '1.4rem' }} />
         This run recorded no steps{started ? ` (it ran at ${started})` : ''}, so there is nothing to
         draw from it. {String(run.stop_detail || run.stop_reason || '').trim()}
@@ -428,25 +428,25 @@ const BuiltFlowRunMap = ({ run, steps, stale, selectedStepId, onSelect }) => {
 
   return (
     <div>
-      <div className="d-flex flex-wrap align-items-center mb-2" style={{ gap: '0.4rem', fontSize: '0.66rem' }}>
+      <div className="d-flex flex-wrap align-items-center mb-2" style={{ gap: '0.4rem', fontSize: 'var(--font-size-12)' }}>
         <span className="text-white-50" style={{ letterSpacing: '0.04em' }}>THE RUN</span>
         {started && <span className="text-white-50">{started}</span>}
         {Number.isFinite(sentCount) && (
-          <span className="badge bg-dark border border-secondary text-white-50" style={{ fontSize: '0.6rem' }}>
+          <span className="badge bg-dark border border-secondary text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
             {sentCount} request{sentCount === 1 ? '' : 's'} sent
           </span>
         )}
         {Number.isFinite(execCount) && execCount !== trace.length && (
           <span
             className="badge bg-dark border border-secondary text-white-50"
-            style={{ fontSize: '0.6rem' }}
+            style={{ fontSize: 'var(--font-size-12)' }}
             title="The runner's own count of step executions. It differs from the number of cards only if part of the trace was not recorded."
           >
             {execCount} executions
           </span>
         )}
         {run.run_id && (
-          <span className="text-white-50 font-monospace" style={{ fontSize: '0.6rem' }} title="The run this map is drawn from.">
+          <span className="text-white-50 font-monospace" style={{ fontSize: 'var(--font-size-12)' }} title="The run this map is drawn from.">
             {String(run.run_id).slice(0, 8)}
           </span>
         )}
@@ -455,7 +455,7 @@ const BuiltFlowRunMap = ({ run, steps, stale, selectedStepId, onSelect }) => {
       {stale && (
         <div
           className="border border-warning rounded px-2 py-1 mb-2 text-warning"
-          style={{ fontSize: '0.68rem' }}
+          style={{ fontSize: 'var(--font-size-12)' }}
         >
           <i className="bi bi-clock-history me-1" />
           This map is from that run and a step has been edited since. It is a true record of what was
@@ -464,7 +464,7 @@ const BuiltFlowRunMap = ({ run, steps, stale, selectedStepId, onSelect }) => {
       )}
 
       {warnings.map((warning) => (
-        <div key={warning} className="text-warning mb-1" style={{ fontSize: '0.66rem' }}>
+        <div key={warning} className="text-warning mb-1" style={{ fontSize: 'var(--font-size-12)' }}>
           <i className="bi bi-exclamation-triangle me-1" />
           {warning}
         </div>
@@ -494,7 +494,7 @@ const BuiltFlowRunMap = ({ run, steps, stale, selectedStepId, onSelect }) => {
 
       {unreached.length > 0 && (
         <div className="border-top border-secondary mt-3 pt-2">
-          <div className="text-white-50" style={{ fontSize: '0.66rem' }}>
+          <div className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
             <i className="bi bi-dash-circle me-1" />
             {unreached.length} step{unreached.length === 1 ? '' : 's'} in this flow
             {unreached.length === 1 ? ' is' : ' are'} not in this run&apos;s trace. That is not the
@@ -503,10 +503,10 @@ const BuiltFlowRunMap = ({ run, steps, stale, selectedStepId, onSelect }) => {
             {stale ? ', or the step was added after the run' : ''}.
           </div>
           {unreached.map((step) => (
-            <div key={step.id} className="text-white-50 mt-1 ps-3 text-truncate" style={{ fontSize: '0.65rem' }}>
+            <div key={step.id} className="text-white-50 mt-1 ps-3 text-truncate" style={{ fontSize: 'var(--font-size-12)' }}>
               step {step.step_order} &middot; {String(step.name || '').trim() || '(unnamed step)'}
               {step.enabled === false && (
-                <span className="badge bg-secondary ms-1" style={{ fontSize: '0.55rem' }}
+                <span className="badge bg-secondary ms-1" style={{ fontSize: 'var(--font-size-12)' }}
                   title="Turned off, so a run skips it and it can never appear in a trace.">
                   off
                 </span>

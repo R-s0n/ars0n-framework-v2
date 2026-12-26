@@ -624,7 +624,7 @@ export default function ToolCard({
           tone="danger"
           title={scanActions.confirmConfig.title}
           body={scanActions.confirmConfig.body}
-          confirmLabel={scanActions.confirmConfig.confirmLabel}
+          confirmLabel={`Cancel ${String(scanActions.confirmConfig.confirmLabel || 'scan').replace(/^Cancel\s+/i, '')}`}
           cancelLabel={scanActions.confirmConfig.cancelLabel || 'Keep running'}
           pending={scanActions.cancelling}
           error={scanActions.cancelError}

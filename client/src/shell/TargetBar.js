@@ -100,7 +100,7 @@ export default function TargetBar({
     const ok = await confirmDialog({
       title: 'Cancel Auto scan?',
       message: `${stepText} Results found so far are kept.`,
-      confirmText: 'Cancel Auto scan',
+      confirmLabel: 'Cancel Auto scan',
       cancelText: 'Keep running',
       variant: 'danger',
     });

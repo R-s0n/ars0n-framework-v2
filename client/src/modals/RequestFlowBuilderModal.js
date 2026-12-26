@@ -1890,8 +1890,8 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         className="rfb-row px-2 py-2 border-bottom border-secondary"
         style={{
           cursor: 'pointer',
-          borderLeft: `3px solid ${selected ? '#dc3545' : 'transparent'}`,
-          backgroundColor: selected ? '#2b3035' : 'transparent',
+          borderLeft: `3px solid ${selected ? 'var(--danger-icon)' : 'transparent'}`,
+          backgroundColor: selected ? 'var(--flow-card-bg-alt)' : 'transparent',
         }}
         onClick={() => selectFlow(flow.id)}
       >
@@ -1912,7 +1912,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
               <Badge
                 bg="dark"
                 className="border border-secondary text-white-50"
-                style={{ fontSize: '0.72rem' }}
+                style={{ fontSize: 'var(--font-size-12)' }}
                 title={flow.source === 'detected_flow'
                   ? `Copied from the detected flow ${flow.seeded_from_flow_id || ''}`
                   : 'How this flow was made'}
@@ -1921,7 +1921,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                   : flow.source === 'captures' ? 'from captures' : 'built by hand'}
               </Badge>
             </div>
-            <div className="text-white-50 mt-1" style={{ fontSize: '0.72rem' }}>
+            <div className="text-white-50 mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
               {formatTimestamp(flow.updated_at)}
             </div>
           </div>
@@ -1932,7 +1932,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             title="Delete this flow"
             onClick={(e) => { e.stopPropagation(); deleteFlow(flow); }}
           >
-            <i className="bi bi-trash" style={{ fontSize: '0.7rem' }} />
+            <i className="bi bi-trash" style={{ fontSize: 'var(--font-size-12)' }} />
           </Button>
         </div>
       </div>
@@ -1967,7 +1967,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
 
       <div className="p-2 border-bottom border-secondary">
         {!creating ? (
-          <Button size="sm" variant="danger" className="w-100" onClick={() => setCreating(true)}>
+          <Button size="sm" variant="light" className="af-btn-primary w-100" onClick={() => setCreating(true)}>
             <i className="bi bi-plus-lg me-2" />New flow
           </Button>
         ) : (
@@ -1995,7 +1995,8 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                   of the flow they want; this copies it in rather than making them rebuild it. */}
               <Button
                 size="sm"
-                variant="danger"
+                variant="light"
+                className="af-btn-primary"
                 onClick={() => { setSeedName(newFlowName.trim()); setMode('seed'); }}
               >
                 <i className="bi bi-diagram-3 me-2" />Build from a detected flow
@@ -2011,7 +2012,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
           </>
         )}
         {flowsError && (
-          <div className="text-danger mt-2" style={{ fontSize: '0.7rem' }}>
+          <div className="text-danger mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
             <i className="bi bi-exclamation-triangle me-1" />{flowsError}
           </div>
         )}
@@ -2049,8 +2050,8 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         className="rfb-row px-2 py-2 border-bottom border-secondary"
         style={{
           cursor: 'pointer',
-          borderLeft: `3px solid ${selected ? '#dc3545' : 'transparent'}`,
-          backgroundColor: selected ? '#2b3035' : 'transparent',
+          borderLeft: `3px solid ${selected ? 'var(--danger-icon)' : 'transparent'}`,
+          backgroundColor: selected ? 'var(--flow-card-bg-alt)' : 'transparent',
           opacity: step.enabled ? 1 : 0.65,
         }}
         onClick={() => selectStep(step.id)}
@@ -2074,22 +2075,22 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
               onChange={() => toggleStep(step)}
             />
           </span>
-          <span className="fw-bold text-warning me-1" style={{ fontFamily: MONO, fontSize: '0.7rem' }}>
+          <span className="fw-bold text-warning me-1" style={{ fontFamily: MONO, fontSize: 'var(--font-size-12)' }}>
             {method || '?'}
           </span>
           <span
             className="text-info flex-grow-1 text-truncate"
-            style={{ fontFamily: MONO, fontSize: '0.7rem' }}
+            style={{ fontFamily: MONO, fontSize: 'var(--font-size-12)' }}
             title={target}
           >
             {target || '/'}
           </span>
           {step.response_status ? (
-            <Badge bg={statusVariant(step.response_status)} className="ms-1" style={{ fontSize: '0.72rem' }}>
+            <Badge bg={statusVariant(step.response_status)} className="ms-1" style={{ fontSize: 'var(--font-size-12)' }}>
               {step.response_status}
             </Badge>
           ) : (
-            <Badge bg="dark" className="border border-secondary text-white-50 ms-1" style={{ fontSize: '0.72rem' }}>
+            <Badge bg="dark" className="border border-secondary text-white-50 ms-1" style={{ fontSize: 'var(--font-size-12)' }}>
               not run
             </Badge>
           )}
@@ -2103,13 +2104,13 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
 
         <div className="ps-4 mt-1 d-flex flex-wrap gap-1">
           {vars && vars.broken > 0 && (
-            <Badge bg="warning" text="dark" style={{ fontSize: '0.72rem' }}>
+            <Badge bg="warning" text="dark" style={{ fontSize: 'var(--font-size-12)' }}>
               <i className="bi bi-exclamation-triangle me-1" />
               {vars.broken} unresolved
             </Badge>
           )}
           {(step.extractions || []).length > 0 && (
-            <Badge bg="info" style={{ fontSize: '0.72rem' }}>
+            <Badge bg="info" style={{ fontSize: 'var(--font-size-12)' }}>
               <i className="bi bi-download me-1" />
               captures {(step.extractions || []).map((r) => r.name).filter(Boolean).join(', ')}
             </Badge>
@@ -2119,7 +2120,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
               bg={rules.errors > 0 ? 'danger' : rules.warnings > 0 ? 'warning' : 'dark'}
               text={rules.errors === 0 && rules.warnings > 0 ? 'dark' : undefined}
               className={rules.errors === 0 && rules.warnings === 0 ? 'border border-secondary text-white-50' : ''}
-              style={{ fontSize: '0.72rem' }}
+              style={{ fontSize: 'var(--font-size-12)' }}
               title={rules.rules
                 .map((rule, i) => `${i + 1}. ${describeCondition(rule, conditionModel.labelOf)}`)
                 .join('\n')}
@@ -2132,27 +2133,27 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             <Badge
               bg="warning"
               text="dark"
-              style={{ fontSize: '0.72rem' }}
+              style={{ fontSize: 'var(--font-size-12)' }}
               title={(conditionModel.cyclesByStep.get(step.id) || EMPTY_RULES).map((c) => c.text).join('\n')}
             >
               <i className="bi bi-arrow-repeat me-1" />in a loop
             </Badge>
           )}
           {outOfScope && (
-            <Badge bg="danger" style={{ fontSize: '0.72rem' }}>out of scope</Badge>
+            <Badge bg="danger" style={{ fontSize: 'var(--font-size-12)' }}>out of scope</Badge>
           )}
           {step.source_capture_id && (
-            <Badge bg="dark" className="border border-secondary text-white-50" style={{ fontSize: '0.72rem' }}>
+            <Badge bg="dark" className="border border-secondary text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
               recorded
             </Badge>
           )}
           {step.error && (
-            <Badge bg="danger" style={{ fontSize: '0.72rem' }} title={step.error}>
+            <Badge bg="danger" style={{ fontSize: 'var(--font-size-12)' }} title={step.error}>
               <i className="bi bi-x-octagon me-1" />error
             </Badge>
           )}
           {step.skipped && (
-            <Badge bg="secondary" style={{ fontSize: '0.72rem' }}>skipped last run</Badge>
+            <Badge bg="secondary" style={{ fontSize: 'var(--font-size-12)' }}>skipped last run</Badge>
           )}
         </div>
       </div>
@@ -2199,11 +2200,12 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                 onChange={(e) => setBaseUrl(e.target.value)}
                 placeholder="https://host"
                 spellCheck={false}
-                style={{ fontFamily: MONO, fontSize: '0.7rem' }}
+                style={{ fontFamily: MONO, fontSize: 'var(--font-size-12)' }}
                 data-bs-theme="dark"
               />
               <Button
-                variant={baseUrl !== loadedBaseUrl ? 'danger' : 'secondary'}
+                variant={baseUrl !== loadedBaseUrl ? 'light' : 'secondary'}
+                className={baseUrl !== loadedBaseUrl ? 'af-btn-primary' : undefined}
                 disabled={baseUrl === loadedBaseUrl || busy === 'base-url'}
                 onClick={saveBaseUrl}
                 title="Where a step with no Host header is sent. A step's own Host header always wins, so a flow that crosses hosts still works."
@@ -2313,15 +2315,15 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         </div>
 
         <div className="p-2">
-          <div className="text-light fw-bold mb-1" style={{ fontSize: '0.7rem' }}>
+          <div className="text-light fw-bold mb-1" style={{ fontSize: 'var(--font-size-12)' }}>
             This step sends
           </div>
           {!selectedStep ? (
-            <div className="text-white-50 fst-italic mb-2" style={{ fontSize: '0.7rem' }}>
+            <div className="text-white-50 fst-italic mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
               No step selected.
             </div>
           ) : refs.length === 0 ? (
-            <div className="text-white-50 fst-italic mb-2" style={{ fontSize: '0.7rem' }}>
+            <div className="text-white-50 fst-italic mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
               No placeholders in these bytes. This step sends exactly what is in the editor.
             </div>
           ) : (
@@ -2331,9 +2333,9 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                 const soft = ref.state === 'optional';
                 const variant = good ? 'success' : soft ? 'info' : 'warning';
                 return (
-                  <div key={ref.name} className="d-flex mb-1" style={{ fontSize: '0.7rem' }}>
+                  <div key={ref.name} className="d-flex mb-1" style={{ fontSize: 'var(--font-size-12)' }}>
                     <Badge bg={variant} text={variant === 'warning' ? 'dark' : undefined}
-                           className="me-2 flex-shrink-0" style={{ fontSize: '0.72rem' }}>
+                           className="me-2 flex-shrink-0" style={{ fontSize: 'var(--font-size-12)' }}>
                       <i className={`bi ${good ? 'bi-check-lg' : 'bi-exclamation-triangle'} me-1`} />
                       {`{{af:${ref.name}}}`}
                     </Badge>
@@ -2348,11 +2350,11 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             </div>
           )}
 
-          <div className="text-light fw-bold mb-1" style={{ fontSize: '0.7rem' }}>
+          <div className="text-light fw-bold mb-1" style={{ fontSize: 'var(--font-size-12)' }}>
             Available here
           </div>
           {available.length === 0 ? (
-            <div className="text-white-50 fst-italic mb-2" style={{ fontSize: '0.7rem' }}>
+            <div className="text-white-50 fst-italic mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
               No earlier armed step captures anything yet. Add a capture below, on the step whose
               response holds the value.
             </div>
@@ -2362,7 +2364,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                 <code
                   key={entry.name}
                   className="text-info me-2"
-                  style={{ fontSize: '0.7rem', cursor: 'pointer' }}
+                  style={{ fontSize: 'var(--font-size-12)', cursor: 'pointer' }}
                   title={`Captured by step ${entry.order}${entry.optional ? ', by an optional rule' : ''}. Click to insert at the caret.`}
                   onClick={() => insertPlaceholder(entry.name)}
                 >
@@ -2373,7 +2375,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
           )}
 
           <div className="d-flex align-items-center mb-1">
-            <span className="text-light fw-bold" style={{ fontSize: '0.7rem' }}>
+            <span className="text-light fw-bold" style={{ fontSize: 'var(--font-size-12)' }}>
               This step captures
             </span>
             <Button
@@ -2389,7 +2391,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
           </div>
 
           {extractions.length === 0 ? (
-            <div className="text-white-50 fst-italic" style={{ fontSize: '0.7rem' }}>
+            <div className="text-white-50 fst-italic" style={{ fontSize: 'var(--font-size-12)' }}>
               Nothing. Add a rule to take a value out of this step's response and make it available to
               every later step.
             </div>
@@ -2403,7 +2405,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                     onChange={(e) => updateExtraction(index, { name: e.target.value })}
                     placeholder="NAME"
                     spellCheck={false}
-                    style={{ fontFamily: MONO, fontSize: '0.7rem', width: '150px' }}
+                    style={{ fontFamily: MONO, fontSize: 'var(--font-size-12)', width: '150px' }}
                     data-bs-theme="dark"
                     title="What later steps refer to as {{af:NAME}}. Letters, digits and underscore."
                   />
@@ -2411,7 +2413,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                     size="sm"
                     value={rule.source || 'body'}
                     onChange={(e) => updateExtraction(index, { source: e.target.value })}
-                    style={{ fontSize: '0.7rem', width: '95px' }}
+                    style={{ fontSize: 'var(--font-size-12)', width: '95px' }}
                     data-bs-theme="dark"
                   >
                     {EXTRACTION_SOURCES.map((source) => (
@@ -2425,7 +2427,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                       onChange={(e) => updateExtraction(index, { source_key: e.target.value })}
                       placeholder={rule.source === 'cookie' ? 'cookie name' : 'header name'}
                       spellCheck={false}
-                      style={{ fontFamily: MONO, fontSize: '0.7rem' }}
+                      style={{ fontFamily: MONO, fontSize: 'var(--font-size-12)' }}
                       data-bs-theme="dark"
                     />
                   )}
@@ -2433,7 +2435,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                     size="sm"
                     value={rule.decode_as || 'none'}
                     onChange={(e) => updateExtraction(index, { decode_as: e.target.value })}
-                    style={{ fontSize: '0.7rem', width: '85px' }}
+                    style={{ fontSize: 'var(--font-size-12)', width: '85px' }}
                     data-bs-theme="dark"
                     title="Decoding applied to the captured value. none is the default, because html decoding corrupts URL shaped values."
                   >
@@ -2457,7 +2459,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                   onChange={(e) => updateExtraction(index, { pattern: e.target.value })}
                   placeholder={'name="csrf" value="([^"]+)"'}
                   spellCheck={false}
-                  style={{ fontFamily: MONO, fontSize: '0.7rem' }}
+                  style={{ fontFamily: MONO, fontSize: 'var(--font-size-12)' }}
                   data-bs-theme="dark"
                   title="RE2. Capture group 1 is the value. Required for a body capture, optional for a header or cookie."
                 />
@@ -2522,8 +2524,8 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         key={index}
         className="border rounded p-2 mb-2"
         style={{
-          borderColor: hasError ? '#dc3545' : hasWarn ? '#997404' : '#495057',
-          backgroundColor: isCatchAll ? '#1b1e21' : 'transparent',
+          borderColor: hasError ? 'var(--danger-icon)' : hasWarn ? 'var(--flow-warn-border-strong)' : 'var(--flow-border)',
+          backgroundColor: isCatchAll ? 'var(--flow-panel-deep)' : 'transparent',
           opacity: dead ? 0.72 : 1,
         }}
       >
@@ -2531,7 +2533,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
           <Badge
             bg={hasError ? 'danger' : 'dark'}
             className={hasError ? '' : 'border border-secondary text-white-50'}
-            style={{ fontSize: '0.72rem', minWidth: '20px' }}
+            style={{ fontSize: 'var(--font-size-12)', minWidth: '20px' }}
             title="Rules are tried top to bottom and the first one that matches wins."
           >
             {index + 1}
@@ -2541,7 +2543,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             <>
               <span
                 className="text-white-50 fw-bold"
-                style={{ fontSize: '0.7rem', letterSpacing: '0.04em' }}
+                style={{ fontSize: 'var(--font-size-12)', letterSpacing: '0.04em' }}
                 title="Matches when nothing above it did. It can only be the last rule, so nothing can be added below it."
               >
                 OTHERWISE
@@ -2565,7 +2567,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                 size="sm"
                 value={rule.field || 'status'}
                 onChange={(e) => changeConditionField(index, e.target.value)}
-                style={{ fontSize: '0.7rem', width: '128px' }}
+                style={{ fontSize: 'var(--font-size-12)', width: '128px' }}
                 data-bs-theme="dark"
                 title={fieldSpec(rule.field).hint}
               >
@@ -2581,7 +2583,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                   onChange={(e) => updateCondition(index, { key: e.target.value })}
                   placeholder="Location"
                   spellCheck={false}
-                  style={{ fontFamily: MONO, fontSize: '0.7rem', width: '130px' }}
+                  style={{ fontFamily: MONO, fontSize: 'var(--font-size-12)', width: '130px' }}
                   data-bs-theme="dark"
                 />
               )}
@@ -2593,7 +2595,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                   onChange={(e) => updateCondition(index, { expr: e.target.value })}
                   placeholder="step.Login.header.Location ~ /dashboard"
                   spellCheck={false}
-                  style={{ fontFamily: MONO, fontSize: '0.7rem', flex: '1 1 240px', minWidth: '180px' }}
+                  style={{ fontFamily: MONO, fontSize: 'var(--font-size-12)', flex: '1 1 240px', minWidth: '180px' }}
                   data-bs-theme="dark"
                   title={'The escape hatch, for a test the dropdowns cannot say. The server parses this, '
                     + 'so a typo here IS a syntax error and it is reported when the flow is saved.\n\n'
@@ -2611,7 +2613,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                     size="sm"
                     value={rule.op || ''}
                     onChange={(e) => updateCondition(index, { op: e.target.value })}
-                    style={{ fontSize: '0.7rem', width: '140px' }}
+                    style={{ fontSize: 'var(--font-size-12)', width: '140px' }}
                     data-bs-theme="dark"
                     title={rule.field === 'header'
                       ? 'There is no "is absent". A header the target did not send is ABSENT, and '
@@ -2634,7 +2636,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                       spellCheck={false}
                       style={{
                         fontFamily: MONO,
-                        fontSize: '0.7rem',
+                        fontSize: 'var(--font-size-12)',
                         width: rule.field === 'status' || rule.field === 'time_ms' || rule.field === 'size'
                           ? '84px'
                           : '160px',
@@ -2653,7 +2655,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             value={rule.action || 'continue'}
             onChange={(e) => updateCondition(index, { action: e.target.value })}
             className={`border-${action.variant}`}
-            style={{ fontSize: '0.7rem', width: '140px' }}
+            style={{ fontSize: 'var(--font-size-12)', width: '140px' }}
             data-bs-theme="dark"
           >
             {CONDITION_ACTIONS.map((entry) => (
@@ -2668,7 +2670,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
               size="sm"
               value={rule.goto_step_id || ''}
               onChange={(e) => updateCondition(index, { goto_step_id: e.target.value })}
-              style={{ fontSize: '0.7rem', maxWidth: '260px' }}
+              style={{ fontSize: 'var(--font-size-12)', maxWidth: '260px' }}
               data-bs-theme="dark"
             >
               <option value="">pick a step</option>
@@ -2684,7 +2686,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
               value={rule.message || ''}
               onChange={(e) => updateCondition(index, { message: e.target.value })}
               placeholder="why, e.g. login rejected"
-              style={{ fontSize: '0.7rem', flex: '1 1 160px', minWidth: '140px' }}
+              style={{ fontSize: 'var(--font-size-12)', flex: '1 1 160px', minWidth: '140px' }}
               data-bs-theme="dark"
               title="What the run says when it stops here. Without it the trace says the run ended and nothing else."
             />
@@ -2747,7 +2749,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
 
       <div className="p-2">
         {!selectedStep ? (
-          <div className="text-white-50 fst-italic" style={{ fontSize: '0.7rem' }}>
+          <div className="text-white-50 fst-italic" style={{ fontSize: 'var(--font-size-12)' }}>
             No step selected.
           </div>
         ) : (
@@ -2757,7 +2759,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             {stepCycles.length > 0 && (
               <div
                 className="border border-warning rounded p-2 mb-2 text-warning"
-                style={{ fontSize: '0.75rem', backgroundColor: '#2b2410' }}
+                style={{ fontSize: '0.75rem', backgroundColor: 'var(--flow-warn-surface)' }}
               >
                 <div className="fw-bold mb-1">
                   <i className="bi bi-arrow-repeat me-1" />
@@ -2778,7 +2780,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             )}
 
             {conditions.length === 0 ? (
-              <div className="text-white-50 fst-italic mb-2" style={{ fontSize: '0.7rem' }}>
+              <div className="text-white-50 fst-italic mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
                 No rules. This step always continues to the next one. Add a rule to branch on what
                 came back: a 302 to a login page and a 200 with the data on it are different answers
                 and a flow that treats them the same tests nothing.
@@ -2828,9 +2830,9 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         type="button"
         className={`btn btn-sm border-0 rounded-0 px-3 py-1 ${stepPanel === key ? 'text-light' : 'text-white-50'}`}
         style={{
-          fontSize: '0.72rem',
+          fontSize: 'var(--font-size-12)',
           letterSpacing: '0.04em',
-          borderBottom: `2px solid ${stepPanel === key ? '#dc3545' : 'transparent'}`,
+          borderBottom: `2px solid ${stepPanel === key ? 'var(--danger-icon)' : 'transparent'}`,
           backgroundColor: 'transparent',
         }}
         onClick={() => setStepPanel(key)}
@@ -2838,10 +2840,10 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         {label}
         {count > 0 && <span className="text-white-50 ms-1">({count})</span>}
         {errorCount > 0 && (
-          <i className="bi bi-x-octagon-fill text-danger ms-1" style={{ fontSize: '0.72rem' }} />
+          <i className="bi bi-x-octagon-fill text-danger ms-1" style={{ fontSize: 'var(--font-size-12)' }} />
         )}
         {errorCount === 0 && warnCount > 0 && (
-          <i className="bi bi-exclamation-triangle-fill text-warning ms-1" style={{ fontSize: '0.72rem' }} />
+          <i className="bi bi-exclamation-triangle-fill text-warning ms-1" style={{ fontSize: 'var(--font-size-12)' }} />
         )}
       </button>
     );
@@ -2851,7 +2853,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         {/* Both counts live on the tabs, so a problem in the panel that is hidden is still visible. */}
         <div
           className="d-flex align-items-center border-bottom border-secondary position-sticky top-0"
-          style={{ backgroundColor: '#212529', zIndex: 2 }}
+          style={{ backgroundColor: 'var(--flow-card-bg)', zIndex: 2 }}
         >
           {tab('variables', 'VARIABLES', (extractions || []).length, 0, brokenVars)}
           {tab('conditions', 'CONDITIONS', conditions.length, ruleErrors, ruleWarnings)}
@@ -2876,7 +2878,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
           style={{ width: '55%', minWidth: 0, minHeight: 0 }}
         >
           <div className="d-flex align-items-center px-2 py-1 border-bottom border-secondary flex-shrink-0">
-            <span className="text-white-50" style={{ fontSize: '0.72rem' }}>REQUEST</span>
+            <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>REQUEST</span>
             {dirty && <span className="text-warning ms-2" style={{ fontSize: '0.75rem' }}>unsaved</span>}
             <Form.Control
               size="sm"
@@ -2885,7 +2887,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
               placeholder="step name"
               disabled={!selectedStep}
               className="ms-auto"
-              style={{ fontSize: '0.7rem', width: '220px' }}
+              style={{ fontSize: 'var(--font-size-12)', width: '220px' }}
               data-bs-theme="dark"
             />
           </div>
@@ -2893,14 +2895,14 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
           {preview && preview.refusal && (
             <div
               className="text-warning px-2 py-1 border-bottom border-secondary flex-shrink-0"
-              style={{ fontSize: '0.7rem', backgroundColor: '#2b2410' }}
+              style={{ fontSize: 'var(--font-size-12)', backgroundColor: 'var(--flow-warn-surface)' }}
             >
               <i className="bi bi-exclamation-triangle me-1" />
               {preview.refusal}
             </div>
           )}
 
-          <div className="flex-grow-1" style={{ position: 'relative', minHeight: 0, backgroundColor: '#1e1e1e' }}>
+          <div className="flex-grow-1" style={{ position: 'relative', minHeight: 0, backgroundColor: 'var(--flow-editor-bg)' }}>
             <textarea
               ref={editorRef}
               value={buffer}
@@ -2922,8 +2924,8 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                 outline: 'none',
                 overflow: 'auto',
                 backgroundColor: 'transparent',
-                color: '#d0d0d0',
-                caretColor: '#f8f9fa',
+                color: 'var(--syn-light)',
+                caretColor: 'var(--syn-caret)',
               }}
             />
           </div>
@@ -2937,7 +2939,8 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                 arrives after the operator has moved on. */}
             <Button
               size="sm"
-              variant={dirty ? (conditionBlocker ? 'secondary' : 'danger') : 'secondary'}
+              variant={dirty && !conditionBlocker ? 'light' : 'secondary'}
+              className={dirty && !conditionBlocker ? 'af-btn-primary' : undefined}
               disabled={!selectedStep || !dirty || !!conditionBlocker || busy === 'save-step'}
               onClick={saveStep}
               title={conditionBlocker || 'Save this step\'s bytes, captures and conditions.'}
@@ -2975,7 +2978,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                   type="switch"
                   id="rfb-raw-mode"
                   className={rawMode ? 'text-warning' : 'text-white-50'}
-                  style={{ fontSize: '0.72rem' }}
+                  style={{ fontSize: 'var(--font-size-12)' }}
                   label="Raw mode"
                   checked={rawMode}
                   onChange={(e) => setRawMode(e.target.checked)}
@@ -2988,7 +2991,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
               value={eol}
               onChange={(e) => changeEol(e.target.value)}
               disabled={!selectedStep}
-              style={{ width: '90px', fontSize: '0.7rem' }}
+              style={{ width: '90px', fontSize: 'var(--font-size-12)' }}
               data-bs-theme="dark"
               title="The terminator every line in this buffer carries. A browser textarea cannot hold a bare CR, so edits are written back in the style chosen here."
             >
@@ -3025,9 +3028,9 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
           style={{ width: '45%', minWidth: 0, minHeight: 0 }}
         >
           <div className="d-flex align-items-center px-2 py-1 border-bottom border-secondary flex-shrink-0">
-            <span className="text-white-50" style={{ fontSize: '0.72rem' }}>LAST RESPONSE</span>
+            <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>LAST RESPONSE</span>
             {selectedStep && selectedStep.response_status ? (
-              <Badge bg={statusVariant(selectedStep.response_status)} className="ms-2" style={{ fontSize: '0.72rem' }}>
+              <Badge bg={statusVariant(selectedStep.response_status)} className="ms-2" style={{ fontSize: 'var(--font-size-12)' }}>
                 {selectedStep.response_status}
               </Badge>
             ) : null}
@@ -3041,7 +3044,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
           {selectedStep && selectedStep.error && (
             <div
               className="text-danger px-2 py-1 border-bottom border-secondary flex-shrink-0"
-              style={{ fontSize: '0.7rem', backgroundColor: '#2b1215', maxHeight: '20%', overflowY: 'auto' }}
+              style={{ fontSize: 'var(--font-size-12)', backgroundColor: 'var(--flow-danger-surface)', maxHeight: '20%', overflowY: 'auto' }}
             >
               <i className="bi bi-exclamation-octagon me-1" />
               {selectedStep.error}
@@ -3076,9 +3079,9 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             </div>
           )}
 
-          <div className="flex-grow-1" style={{ overflow: 'auto', minHeight: 0, backgroundColor: '#1e1e1e' }}>
+          <div className="flex-grow-1" style={{ overflow: 'auto', minHeight: 0, backgroundColor: 'var(--flow-editor-bg)' }}>
             {responseText ? (
-              <pre style={{ ...MONO_STYLE, color: '#d0d0d0' }}>{responseText}</pre>
+              <pre style={{ ...MONO_STYLE, color: 'var(--syn-light)' }}>{responseText}</pre>
             ) : (
               <div className="text-white-50 p-3" style={{ fontSize: '0.75rem' }}>
                 {selectedStep
@@ -3104,7 +3107,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         </Button>
         <div className="ms-3">
           <div className="text-light" style={{ fontSize: '0.85rem' }}>Build from a detected flow</div>
-          <div className="text-white-50" style={{ fontSize: '0.7rem' }}>
+          <div className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
             The flow's requests are copied in as editable steps, in the order the browser made them.
             Nothing is sent by copying.
           </div>
@@ -3133,7 +3136,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
               />
             </InputGroup>
             {detectedError && (
-              <div className="text-danger mt-1" style={{ fontSize: '0.72rem' }}>
+              <div className="text-danger mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
                 <i className="bi bi-exclamation-triangle me-1" />{detectedError}
               </div>
             )}
@@ -3159,8 +3162,8 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                     className="rfb-row px-2 py-2 border-bottom border-secondary"
                     style={{
                       cursor: 'pointer',
-                      borderLeft: `3px solid ${selected ? '#dc3545' : 'transparent'}`,
-                      backgroundColor: selected ? '#2b3035' : 'transparent',
+                      borderLeft: `3px solid ${selected ? 'var(--danger-icon)' : 'transparent'}`,
+                      backgroundColor: selected ? 'var(--flow-card-bg-alt)' : 'transparent',
                     }}
                     onClick={() => setSeedFlowId(flow.id)}
                   >
@@ -3178,7 +3181,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                           <span
                             key={key}
                             className={`badge bg-${statusClassVariant(key)} me-1`}
-                            style={{ fontSize: '0.72rem' }}
+                            style={{ fontSize: 'var(--font-size-12)' }}
                           >
                             {key} {count}
                           </span>
@@ -3204,7 +3207,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
           className="d-flex flex-column border border-secondary rounded p-2"
           style={{ width: '360px', flexShrink: 0, overflowY: 'auto' }}
         >
-          <div className="text-white-50 mb-2" style={{ fontSize: '0.7rem', letterSpacing: '0.04em' }}>
+          <div className="text-white-50 mb-2" style={{ fontSize: 'var(--font-size-12)', letterSpacing: '0.04em' }}>
             THE NEW FLOW
           </div>
 
@@ -3222,7 +3225,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             type="switch"
             id="rfb-include-all"
             className="text-white-50 mb-2"
-            style={{ fontSize: '0.73rem' }}
+            style={{ fontSize: 'var(--font-size-12)' }}
             label="Include subresources"
             checked={seedIncludeAll}
             onChange={(e) => setSeedIncludeAll(e.target.checked)}
@@ -3233,7 +3236,8 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
           </div>
 
           <Button
-            variant="danger"
+            variant="light"
+            className="af-btn-primary"
             disabled={!seedFlowId || busy === 'seed'}
             onClick={seedFromDetectedFlow}
           >
@@ -3242,7 +3246,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
               : <><i className="bi bi-diagram-3 me-2" />Copy this flow in</>}
           </Button>
           {actionError && (
-            <div className="text-danger mt-2" style={{ fontSize: '0.7rem' }}>
+            <div className="text-danger mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
               <i className="bi bi-exclamation-triangle me-1" />{actionError}
             </div>
           )}
@@ -3263,7 +3267,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         </Button>
         <div className="ms-3">
           <div className="text-light" style={{ fontSize: '0.85rem' }}>Add a step from a recorded request</div>
-          <div className="text-white-50" style={{ fontSize: '0.7rem' }}>
+          <div className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
             The request's bytes are copied to the end of the flow, exactly as they were recorded.
           </div>
         </div>
@@ -3287,19 +3291,19 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             />
           </InputGroup>
           {capturesError && (
-            <div className="text-danger mt-1" style={{ fontSize: '0.72rem' }}>
+            <div className="text-danger mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
               <i className="bi bi-exclamation-triangle me-1" />{capturesError}
             </div>
           )}
           {/* A refused add leaves the operator on THIS screen, because the mode only switches back
               once the step exists. So the reason has to be readable from here. */}
           {actionError && (
-            <div className="text-danger mt-1" style={{ fontSize: '0.72rem' }}>
+            <div className="text-danger mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
               <i className="bi bi-exclamation-octagon me-1" />{actionError}
             </div>
           )}
           {busy === 'add-step' && (
-            <div className="text-white-50 mt-1" style={{ fontSize: '0.72rem' }}>
+            <div className="text-white-50 mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
               <Spinner animation="border" size="sm" variant="danger" className="me-2" />
               Adding the step.
             </div>
@@ -3325,17 +3329,17 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                 <Badge
                   bg="dark"
                   className="border border-secondary text-white-50 me-2"
-                  style={{ fontSize: '0.72rem', minWidth: '46px' }}
+                  style={{ fontSize: 'var(--font-size-12)', minWidth: '46px' }}
                 >
                   {(capture.method || 'GET').toUpperCase()}
                 </Badge>
-                <code className="flex-grow-1 text-truncate text-white-50" style={{ fontSize: '0.72rem' }}>
+                <code className="flex-grow-1 text-truncate text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
                   {capture.url}
                 </code>
                 <Badge
                   bg={statusVariant(capture.status_code != null ? capture.status_code : capture.status)}
                   className="ms-2"
-                  style={{ fontSize: '0.72rem' }}
+                  style={{ fontSize: 'var(--font-size-12)' }}
                 >
                   {capture.status_code != null ? capture.status_code : (capture.status || '?')}
                 </Badge>
@@ -3354,13 +3358,13 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
   const renderBanners = () => (
     <>
       {detailError && (
-        <div className="text-danger px-3 py-1 border-bottom border-secondary" style={{ fontSize: '0.72rem' }}>
+        <div className="text-danger px-3 py-1 border-bottom border-secondary" style={{ fontSize: 'var(--font-size-12)' }}>
           <i className="bi bi-exclamation-triangle me-1" />{detailError}
         </div>
       )}
       {actionError && (
         <div className="d-flex align-items-start text-danger px-3 py-1 border-bottom border-secondary"
-             style={{ fontSize: '0.72rem', backgroundColor: '#2b1215' }}>
+             style={{ fontSize: 'var(--font-size-12)', backgroundColor: 'var(--flow-danger-surface)' }}>
           <i className="bi bi-exclamation-octagon me-2 mt-1" />
           <div className="flex-grow-1">{actionError}</div>
           <Button size="sm" variant="link" className="text-white-50 py-0" onClick={() => setActionError('')}>
@@ -3370,7 +3374,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
       )}
       {notice && (
         <div className="d-flex align-items-start text-warning px-3 py-2 border-bottom border-secondary"
-             style={{ fontSize: '0.73rem', backgroundColor: '#2b2410' }}>
+             style={{ fontSize: 'var(--font-size-12)', backgroundColor: 'var(--flow-warn-surface)' }}>
           <i className="bi bi-info-circle me-2 mt-1" />
           <div className="flex-grow-1">{notice}</div>
           <Button size="sm" variant="link" className="text-white-50 py-0" onClick={() => setNotice('')}>
@@ -3380,7 +3384,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
       )}
       {dryRun && (
         <div className="d-flex align-items-start text-info px-3 py-2 border-bottom border-secondary"
-             style={{ fontSize: '0.73rem', backgroundColor: '#11242b' }}>
+             style={{ fontSize: 'var(--font-size-12)', backgroundColor: 'var(--flow-info-surface)' }}>
           <i className="bi bi-eye me-2 mt-1" />
           <div className="flex-grow-1">
             Dry run: <strong>{dryRun.request_count}</strong> request(s) would be sent
@@ -3422,7 +3426,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         </div>
       )}
       {lastRun && Array.isArray(lastRun.refused_hosts) && lastRun.refused_hosts.length > 0 && (
-        <div className="text-danger px-3 py-1 border-bottom border-secondary" style={{ fontSize: '0.72rem' }}>
+        <div className="text-danger px-3 py-1 border-bottom border-secondary" style={{ fontSize: 'var(--font-size-12)' }}>
           <i className="bi bi-shield-exclamation me-1" />
           Refused, outside this target's scope: {lastRun.refused_hosts.join(', ')}.
           {lastRun.scope_boundary && <span className="text-white-50 ms-1">In scope: {lastRun.scope_boundary}.</span>}
@@ -3448,7 +3452,8 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         </Button>
         <Button
           size="sm"
-          variant="danger"
+          variant="light"
+          className="af-btn-primary"
           disabled={steps.length === 0 || sendSummary.willSend === 0 || busy === 'replay-flow'}
           onClick={replayFlow}
         >
@@ -3458,7 +3463,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         </Button>
 
         {/* What the button will do, spelled out next to it rather than discovered afterwards. */}
-        <span className="text-white-50" style={{ fontSize: '0.72rem' }}>
+        <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
           sends <strong className="text-light">{sendSummary.willSend}</strong> of {steps.length} step(s)
           {sendSummary.skipped > 0 && <span className="ms-1">· {sendSummary.skipped} skipped</span>}
           {sendSummary.hosts.length > 0 && <span className="ms-1">· {sendSummary.hosts.join(', ')}</span>}
@@ -3476,7 +3481,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         )}
 
         {variableModel.brokenSteps > 0 && (
-          <span className="text-warning" style={{ fontSize: '0.72rem' }}>
+          <span className="text-warning" style={{ fontSize: 'var(--font-size-12)' }}>
             <i className="bi bi-exclamation-triangle me-1" />
             {variableModel.brokenSteps} step(s) reference a value nothing earlier captures. Those steps
             are refused rather than sent with the placeholder in them.
@@ -3484,7 +3489,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         )}
 
         {conditionModel.errorSteps > 0 && (
-          <span className="text-danger" style={{ fontSize: '0.72rem' }}>
+          <span className="text-danger" style={{ fontSize: 'var(--font-size-12)' }}>
             <i className="bi bi-x-octagon me-1" />
             {conditionModel.errorSteps} step(s) have a condition that is not finished: a goto with no
             target, or a test with nothing to compare against.
@@ -3494,7 +3499,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         {conditionModel.cycles.length > 0 && (
           <span
             className="text-warning"
-            style={{ fontSize: '0.72rem' }}
+            style={{ fontSize: 'var(--font-size-12)' }}
             title={conditionModel.cycles.map((cycle) => cycle.text).join('\n')}
           >
             <i className="bi bi-arrow-repeat me-1" />
@@ -3582,7 +3587,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
       <div
         key={`${row.seq}-${row.stepId}-${row.attempt}`}
         className="d-flex align-items-baseline gap-2 px-2 py-1 border-bottom border-secondary"
-        style={{ fontSize: '0.7rem', opacity: row.skipped ? 0.7 : 1 }}
+        style={{ fontSize: 'var(--font-size-12)', opacity: row.skipped ? 0.7 : 1 }}
       >
         <span className="text-white-50 flex-shrink-0" style={{ width: '30px' }}>#{row.seq}</span>
         <span className="text-white-50 flex-shrink-0" style={{ width: '52px' }}>step {row.stepOrder}</span>
@@ -3598,24 +3603,24 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         </span>
 
         {row.attempt > 1 ? (
-          <Badge bg="warning" text="dark" className="flex-shrink-0" style={{ fontSize: '0.72rem' }}>
+          <Badge bg="warning" text="dark" className="flex-shrink-0" style={{ fontSize: 'var(--font-size-12)' }}>
             attempt {row.attempt}
           </Badge>
         ) : (
-          <span className="text-white-50 flex-shrink-0" style={{ width: '58px', fontSize: '0.72rem' }}>
+          <span className="text-white-50 flex-shrink-0" style={{ width: '58px', fontSize: 'var(--font-size-12)' }}>
             attempt 1
           </span>
         )}
 
         {row.skipped ? (
-          <Badge bg="secondary" className="flex-shrink-0" style={{ fontSize: '0.72rem' }}>skipped</Badge>
+          <Badge bg="secondary" className="flex-shrink-0" style={{ fontSize: 'var(--font-size-12)' }}>skipped</Badge>
         ) : (
-          <Badge bg={statusVariant(row.status)} className="flex-shrink-0" style={{ fontSize: '0.72rem', minWidth: '34px' }}>
+          <Badge bg={statusVariant(row.status)} className="flex-shrink-0" style={{ fontSize: 'var(--font-size-12)', minWidth: '34px' }}>
             {row.status || '-'}
           </Badge>
         )}
 
-        <span className="text-white-50 flex-shrink-0 text-end" style={{ width: '58px', fontSize: '0.72rem' }}>
+        <span className="text-white-50 flex-shrink-0 text-end" style={{ width: '58px', fontSize: 'var(--font-size-12)' }}>
           {row.timeMs == null ? '' : `${Math.round(row.timeMs).toLocaleString()} ms`}
         </span>
 
@@ -3633,7 +3638,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                 bg={action ? action.variant : 'secondary'}
                 text={action && action.variant === 'warning' ? 'dark' : undefined}
                 className="me-1"
-                style={{ fontSize: '0.72rem' }}
+                style={{ fontSize: 'var(--font-size-12)' }}
               >
                 rule {row.matchedIndex + 1}
               </Badge>
@@ -3682,13 +3687,13 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
     return (
       <div
         className="d-flex flex-column border-bottom border-secondary flex-shrink-0"
-        style={{ maxHeight: '42%', minHeight: 0, backgroundColor: '#1b1e21' }}
+        style={{ maxHeight: '42%', minHeight: 0, backgroundColor: 'var(--flow-panel-deep)' }}
       >
         <div className="d-flex align-items-center px-3 py-1 border-bottom border-secondary flex-shrink-0">
-          <span className="text-white-50" style={{ fontSize: '0.72rem', letterSpacing: '0.04em' }}>
+          <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)', letterSpacing: '0.04em' }}>
             RUN TRACE
           </span>
-          <span className="text-white-50 ms-2" style={{ fontSize: '0.7rem' }}>
+          <span className="text-white-50 ms-2" style={{ fontSize: 'var(--font-size-12)' }}>
             {trace.rows.length} execution{trace.rows.length === 1 ? '' : 's'} across {distinctSteps} step
             {distinctSteps === 1 ? '' : 's'} · {formatTimestamp(trace.at)}
           </span>
@@ -3696,7 +3701,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             <Badge
               bg="dark"
               className="border border-secondary text-white-50 ms-2"
-              style={{ fontSize: '0.72rem' }}
+              style={{ fontSize: 'var(--font-size-12)' }}
               title="The framework returned no trace for this run, so this is what the step results prove: which steps have a response and what it was. It is not a record of the order things happened in, and it cannot show which condition matched."
             >
               reconstructed, not recorded
@@ -3724,7 +3729,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
 
         <div className="flex-grow-1" style={{ overflowY: 'auto', overflowX: 'hidden', minHeight: 0 }}>
           {trace.rows.length === 0 ? (
-            <div className="text-white-50 p-3" style={{ fontSize: '0.72rem' }}>
+            <div className="text-white-50 p-3" style={{ fontSize: 'var(--font-size-12)' }}>
               The run sent nothing. Every step was turned off, or refused before it was sent.
             </div>
           ) : (
@@ -3738,7 +3743,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         {trace.capLabel ? (
           <div
             className="px-3 py-2 border-top border-secondary text-danger flex-shrink-0"
-            style={{ fontSize: '0.73rem', backgroundColor: '#2b1215' }}
+            style={{ fontSize: 'var(--font-size-12)', backgroundColor: 'var(--flow-danger-surface)' }}
           >
             <i className="bi bi-stop-circle me-2" />
             <strong>STOPPED: this run hit the {trace.capLabel}.</strong>{' '}
@@ -3764,7 +3769,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         ) : (trace.stopReason || trace.stopNote) ? (
           <div
             className="px-3 py-2 border-top border-secondary text-warning flex-shrink-0"
-            style={{ fontSize: '0.73rem', backgroundColor: '#2b2410' }}
+            style={{ fontSize: 'var(--font-size-12)', backgroundColor: 'var(--flow-warn-surface)' }}
           >
             <i className="bi bi-info-circle me-2" />
             {trace.stopNote && <span className="me-1">{trace.stopNote}</span>}

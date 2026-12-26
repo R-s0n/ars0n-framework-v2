@@ -29,25 +29,25 @@ const VALUE_META = {
   can_do: {
     label: 'Can Do',
     short: 'CAN',
-    bg: '#146c43',
-    color: '#ffffff',
+    bg: 'var(--rbac-can-bg)',
+    color: 'var(--red-fg)',
     border: 'transparent',
     weight: 500,
   },
   cannot_do: {
     label: 'Can Not Do',
     short: 'CANNOT',
-    bg: '#343a40',
-    color: '#adb5bd',
-    border: '#495057',
+    bg: 'var(--surface-raised)',
+    color: 'var(--text-secondary)',
+    border: 'var(--border-subtle)',
     weight: 400,
   },
   forbidden_to_do: {
     label: 'Forbidden To Do',
     short: 'FORBIDDEN',
-    bg: '#dc3545',
-    color: '#ffffff',
-    border: '#ff8a8a',
+    bg: 'var(--red)',
+    color: 'var(--red-fg)',
+    border: 'var(--rbac-forbidden-border)',
     weight: 700,
   },
 };
@@ -59,8 +59,8 @@ const UNSET_META = {
   label: 'Not recorded',
   short: '-',
   bg: 'transparent',
-  color: '#6c757d',
-  border: '#343a40',
+  color: 'var(--text-tertiary)',
+  border: 'var(--surface-raised)',
   weight: 400,
 };
 
@@ -622,7 +622,7 @@ const RoleAccessModal = ({ show, handleClose, scopeTargetId }) => {
                   ? `Every cell in its ${pendingDeleteItem.kind === 'role' ? 'row' : 'column'} goes with it. This action cannot be undone.`
                   : ''
               }
-              confirmLabel={pendingDeleteItem ? `Delete ${pendingDeleteItem.kind}` : 'Delete'}
+              confirmLabel={`Delete ${pendingDeleteItem?.kind || 'item'}`}
               pending={busy}
               pendingLabel="Deleting..."
               onCancel={() => setPendingDeleteItem(null)}
