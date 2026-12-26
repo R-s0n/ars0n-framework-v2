@@ -1,3 +1,6 @@
+import { WILDCARD_SECTIONS } from '../workspace/sections/wildcardSections';
+import { computeDisplayIndexMap } from '../workspace/sections/derive';
+
 // The auto-scan step vocabulary, shared by the UI and written into auto_scan_state by the Go
 // orchestrator (server/utils/autoScanOrchestrator.go). These strings ARE the wire format: the
 // server writes current_step using exactly these values, so changing one here without changing the
@@ -155,16 +158,15 @@ export const AUTO_SCAN_TOOLKEY_BY_STEP = {
   nuclei: 'nuclei',
 };
 
-export const AUTO_SCAN_SECTIONS = [
-  { id: 'active-enumeration', index: '01', title: 'Active enumeration' },
-  { id: 'subdomain-scraping', index: '02', title: 'Subdomain scraping' },
-  { id: 'consolidate-round-1', index: '03', title: 'Consolidate and probe, round 1' },
-  { id: 'brute-force', index: '04', title: 'Brute force' },
-  { id: 'consolidate-round-2', index: '05', title: 'Consolidate and probe, round 2' },
-  { id: 'javascript-discovery', index: '06', title: 'JavaScript and link discovery' },
-  { id: 'consolidate-round-3', index: '07', title: 'Consolidate and probe, round 3' },
-  { id: 'decision-point', index: '08', title: 'Decision point' },
-  { id: 'nuclei', index: '09', title: 'Nuclei scanning' },
-];
+const AUTO_SCAN_SECTION_ID_SET = new Set(Object.values(AUTO_SCAN_STEP_SECTION));
+const WILDCARD_INDEX_MAP = computeDisplayIndexMap(WILDCARD_SECTIONS);
+
+export const AUTO_SCAN_SECTIONS = WILDCARD_SECTIONS
+  .filter((sec) => AUTO_SCAN_SECTION_ID_SET.has(sec.id))
+  .map((sec) => ({
+    id: sec.id,
+    index: WILDCARD_INDEX_MAP.get(sec.id) || '',
+    title: sec.title,
+  }));
 
 export default AUTO_SCAN_STEPS;

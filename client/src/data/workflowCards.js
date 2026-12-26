@@ -855,6 +855,13 @@ const URL_RECON_CARDS = [
   },
 ];
 
+const ENDPOINT_FED_ATTACK_SECTIONS = new Set([
+  'access-bypass',
+  'graphql',
+  'sensitive-leak',
+  'exposed-git',
+]);
+
 const URL_ATTACK_CARDS = ATTACK_TOOL_SECTIONS.flatMap((section) =>
   section.tools.map((tool, index) => ({
     id: `url/${section.key}/${tool.key}`,
@@ -863,7 +870,7 @@ const URL_ATTACK_CARDS = ATTACK_TOOL_SECTIONS.flatMap((section) =>
     section: section.key,
     after: index === 0 ? null : section.tools[index - 1].key,
     kind: 'scan',
-    consumes: 'attack-vectors',
+    consumes: ENDPOINT_FED_ATTACK_SECTIONS.has(section.key) ? 'endpoints' : 'attack-vectors',
     produces: { kind: 'findings', noun: 'findings' },
     metrics: [{ label: 'Eligible vectors', kind: 'eligible-vectors' }],
     autoScan: null,

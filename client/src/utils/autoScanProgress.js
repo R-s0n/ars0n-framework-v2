@@ -8,10 +8,6 @@ import {
   AUTO_SCAN_TOOLKEY_BY_STEP,
 } from './autoScanConstants';
 
-function pad2(n) {
-  return String(n).padStart(2, '0');
-}
-
 function normalizeSet(input) {
   if (!input) return new Set();
   if (input instanceof Set) return input;
@@ -105,7 +101,7 @@ export function computeAutoScanProgress({
   const stepTool = AUTO_SCAN_STEP_TOOL[currentStep] || null;
   const label =
     currentSectionObj && stepTool
-      ? `Section ${currentSectionObj.index} of ${pad2(sectionCount)}: ${currentSectionObj.title} (${stepTool})`
+      ? `Section ${currentSectionObj.index} of ${sectionCount}: ${currentSectionObj.title} (${stepTool})`
       : null;
 
   const sections = AUTO_SCAN_SECTIONS.map((sec) => {

@@ -30,8 +30,8 @@ afterEach(() => {
   cleanup();
 });
 
-describe('WorkflowRail (BUILD-SPEC 1.17 A8)', () => {
-  it('marks routed item aria-current="page", renders spinner + danger-text fail icon + count with exact accessible name, and distinguishes chosen vs unchosen needs-setup', () => {
+describe('WorkflowRail (BUILD-SPEC 1.17 A8 + Nested Workflows)', () => {
+  it('marks routed item aria-current="page", renders spinner + danger-text fail icon + count with dotted numbers, and distinguishes chosen vs unchosen needs-setup', () => {
     const store = createScanStore({ persist: false });
     store.publish('subfinder', {
       toolKey: 'subfinder',
@@ -81,21 +81,17 @@ describe('WorkflowRail (BUILD-SPEC 1.17 A8)', () => {
     );
 
     const subLink = screen.getByRole('link', {
-      name: /02 Subdomain scraping Running\. 1 tool failed\. 1,292/i,
+      name: /2 Subdomain scraping Running\. 1 tool failed\. 1,292/i,
     });
     expect(subLink).toHaveAttribute('aria-current', 'page');
-    // Unchosen tool 'gau' must NOT add the needs-setup dot
     expect(subLink.querySelector('.af-rail-spin')).toBeTruthy();
     expect(subLink.querySelector('.af-rail-fail')).toBeTruthy();
     expect(subLink.querySelector('.af-rail-dot')).toBeNull();
     expect(subLink.textContent).toContain('1,292');
-    // Null headline on active-enumeration shows '-'
-    const activeLink = screen.getByRole('link', { name: /01 Active enumeration/i });
+    const activeLink = screen.getByRole('link', { name: /1 Active enumeration/i });
     expect(activeLink.textContent).toContain('-');
-    // Current item scrolled into view
     expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
 
-    // Chosen tool 'assetfinder' (hasEverRun: true) adds the warning dot before the count
     rerender(
       <ScanStateProvider store={store} targetId="t1">
         <WorkflowRail
@@ -107,13 +103,13 @@ describe('WorkflowRail (BUILD-SPEC 1.17 A8)', () => {
       </ScanStateProvider>
     );
     const updatedLink = screen.getByRole('link', {
-      name: /02 Subdomain scraping Running\. 1 tool failed\. 1 tool needs setup\. 1,292/i,
+      name: /2 Subdomain scraping Running\. 1 tool failed\. 1 tool needs setup\. 1,292/i,
     });
     expect(updatedLink.querySelector('.af-rail-dot')).toBeTruthy();
     expect(updatedLink.textContent).toContain('1,292');
   });
 
-  it('lights Wildcard round 2 spinner when Auto scan is on httpx_round2', () => {
+  it('lights Wildcard round 2 spinner at 3.1.1 when Auto scan is on httpx_round2', () => {
     const store = createScanStore({ persist: false });
     const ws = {
       autoScan: { status: 'running', currentStep: 'httpx_round2' },
@@ -129,15 +125,14 @@ describe('WorkflowRail (BUILD-SPEC 1.17 A8)', () => {
       </ScanStateProvider>
     );
 
-    const round2 = screen.getByRole('link', { name: /05 Consolidate and probe, round 2 Running\./i });
+    const round2 = screen.getByRole('link', { name: /3\.1\.1 Consolidate and probe, round 2 Running\./i });
     expect(round2.querySelector('.af-rail-spin')).toBeTruthy();
-    const round1 = screen.getByRole('link', { name: /03 Consolidate and probe, round 1/i });
+    const round1 = screen.getByRole('link', { name: /3 Consolidate and probe, round 1/i });
     expect(round1.querySelector('.af-rail-spin')).toBeNull();
-    // "Find a section" is hidden for Wildcard (<= 15 sections)
     expect(screen.queryByRole('searchbox', { name: 'Find a section' })).toBeNull();
   });
 
-  it('handles URL groups, rollups, persistence, auto-expand on navigation, and Find a section', () => {
+  it('folds URL step 6 attack children, keeps step 5 open, auto-expands on navigation, and filters with Find a section', () => {
     const store = createScanStore({ persist: false });
     store.publish('dalfox', {
       toolKey: 'dalfox',
@@ -154,43 +149,55 @@ describe('WorkflowRail (BUILD-SPEC 1.17 A8)', () => {
       </ScanStateProvider>
     );
 
-    const reconBtn = screen.getByRole('button', { name: /Recon/i });
-    const attackBtn = screen.getByRole('button', { name: /Attack tools/i });
-    const threatBtn = screen.getByRole('button', { name: /Threat modeling/i });
+    // Step 5 children stay open (keepChildrenOpen = true)
+    expect(screen.getByRole('link', { name: /5\.3 403 and access bypass/i })).toBeInTheDocument();
+    // Step 6 children fold into a single button
+    const foldBtn = screen.getByRole('button', { name: /8 attack steps/i });
+    expect(foldBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(foldBtn.querySelector('.af-rail-spin')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /6\.1 Cross-site scripting/i })).toBeNull();
 
-    expect(reconBtn).toHaveAttribute('aria-expanded', 'true');
-    expect(attackBtn).toHaveAttribute('aria-expanded', 'false');
-    expect(threatBtn).toHaveAttribute('aria-expanded', 'true');
-    // Collapsed Attack tools shows rollup with "12 sections" and running spinner
-    expect(attackBtn.textContent).toContain('12 sections');
-    expect(attackBtn.querySelector('.af-rail-spin')).toBeTruthy();
-
-    // Toggling Recon persists in ars0n.workspace.railGroups.url
-    fireEvent.click(reconBtn);
-    expect(reconBtn).toHaveAttribute('aria-expanded', 'false');
-    expect(JSON.parse(window.localStorage.getItem('ars0n.workspace.railGroups.url'))).toEqual({
-      recon: false,
-    });
-
-    // Navigating to #/url/xss opens Attack tools
+    // Navigating to #/url/xss auto-opens step 6 children
     rerender(
       <ScanStateProvider store={store} targetId="t1">
         <WorkflowRail workflow={WORKFLOWS.url} sectionId="xss" ws={{}} />
       </ScanStateProvider>
     );
-    expect(screen.getByRole('button', { name: /Attack tools/i })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('link', { name: /6\.1 Cross-site scripting/i })).toBeInTheDocument();
 
-    // "Find a section" filters by word start preserving group display numbers
+    // "Find a section" filters by word start preserving dotted tree numbers
     const search = screen.getByRole('searchbox', { name: 'Find a section' });
     fireEvent.change(search, { target: { value: 'inj' } });
-    expect(screen.getByRole('link', { name: /02 SQL and NoSQL injection/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /03 Command injection and SSTI/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /6\.2 SQL and NoSQL injection/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /6\.3 Command injection and SSTI/i })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Overview/i })).toBeNull();
 
     // Escape clears filter
     fireEvent.keyDown(search, { key: 'Escape' });
     expect(search).toHaveValue('');
     expect(screen.getByRole('link', { name: /Overview/i })).toBeInTheDocument();
+  });
+
+  it('renders locked steps as links with lock reason and screen-reader text', () => {
+    const store = createScanStore({ persist: false });
+    render(
+      <ScanStateProvider store={store} targetId="c1">
+        <WorkflowRail
+          workflow={WORKFLOWS.company}
+          sectionId="network-ranges"
+          ws={{}}
+          lockedSections={{
+            'live-web-servers': { locked: true, needsKey: 'network_ranges', railHint: 'Needs network ranges' },
+          }}
+        />
+      </ScanStateProvider>
+    );
+
+    const lockedLink = screen.getByRole('link', {
+      name: /1\.1 Live web servers \(on-prem\) locked, needs network ranges/i,
+    });
+    expect(lockedLink).toHaveClass('af-rail-item--lock');
+    expect(lockedLink).toHaveAttribute('href', '#/company/live-web-servers');
   });
 
   it('switches rail modes across expanded (>=1280), collapsed (960-1279), and strip (<960)', () => {
@@ -204,7 +211,7 @@ describe('WorkflowRail (BUILD-SPEC 1.17 A8)', () => {
     );
     expect(screen.getByRole('navigation', { name: 'Workflow sections' })).toHaveAttribute('data-mode', 'collapsed');
     expect(screen.queryByRole('searchbox', { name: 'Find a section' })).toBeNull();
-    expect(screen.getByRole('link', { name: /Attack tools 01 Cross-site scripting/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /6\.1 Cross-site scripting/i })).toBeInTheDocument();
     unmount();
 
     mockMatchMediaWidth(800);

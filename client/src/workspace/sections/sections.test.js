@@ -9,7 +9,6 @@ import {
   ATTACK_SECTION_TITLES,
   ATTACK_SECTION_LEADS,
 } from './index';
-import { ATTACK_TOOL_SECTIONS } from '../../data/attackTools';
 import { TOOL_NAMES } from '../../data/toolNames';
 import { WORKFLOW_CARDS } from '../../data/workflowCards';
 import { cloudEnumAssetCount, gauSubdomainCount } from './metricHelpers';
@@ -19,13 +18,19 @@ import { AUTO_SCAN_SECTIONS, AUTO_SCAN_STEP_SECTION } from '../../utils/autoScan
 const EXPECTED_COMPANY_IDS = [
   'network-ranges',
   'live-web-servers',
+  'url-workflow',
   'root-domains-no-key',
   'root-domains-api-key',
   'consolidate-root-domains',
+  'wildcard-workflow',
   'cloud-assets-dns',
   'cloud-assets-brute-force',
   'attack-surface',
   'nuclei',
+];
+
+const EXPECTED_COMPANY_NUMS = [
+  '1', '1.1', '1.1.1', '2', '3', '4', '4.1', '4.2', '5', '6', '6.1',
 ];
 
 const EXPECTED_WILDCARD_IDS = [
@@ -37,10 +42,15 @@ const EXPECTED_WILDCARD_IDS = [
   'javascript-discovery',
   'consolidate-round-3',
   'decision-point',
+  'url-workflow',
   'nuclei',
 ];
 
-const EXPECTED_URL_RECON_IDS = [
+const EXPECTED_WILDCARD_NUMS = [
+  '1', '2', '3', '3.1', '3.1.1', '3.2', '3.2.1', '4', '4.1', '5',
+];
+
+const EXPECTED_URL_IDS = [
   'starting-point',
   'request-flows',
   'authentication',
@@ -50,15 +60,31 @@ const EXPECTED_URL_RECON_IDS = [
   'endpoints',
   'hidden-vectors-chunking',
   'hidden-vectors-brute-force',
+  'access-bypass',
+  'graphql',
+  'sensitive-leak',
+  'exposed-git',
   'attack-vectors',
-];
-
-const EXPECTED_URL_THREAT_IDS = [
+  'xss',
+  'sqli',
+  'cmdi',
+  'lfi',
+  'redirect-ssrf',
+  'cache',
+  'smuggling',
+  'misc',
   'threat-modeling',
   'threat-model-results',
 ];
 
-describe('Workflow section configs (BUILD-SPEC 1.17 A1)', () => {
+const EXPECTED_URL_NUMS = [
+  '1', '1.1', '2', '2.1', '3', '4',
+  '5', '5.1', '5.2', '5.3', '5.4', '5.5', '5.6',
+  '6', '6.1', '6.2', '6.3', '6.4', '6.5', '6.6', '6.7', '6.8',
+  '7', '7.1',
+];
+
+describe('Workflow section configs (BUILD-SPEC 1.17 A1 + Nested Workflows)', () => {
   test('validateSections passes for all three workflows', () => {
     expect(validateSections(WORKFLOWS.company)).toBe(true);
     expect(validateSections(WORKFLOWS.wildcard)).toBe(true);
@@ -70,41 +96,79 @@ describe('Workflow section configs (BUILD-SPEC 1.17 A1)', () => {
     ).toBe(true);
   });
 
-  test('Company (9), Wildcard (9), and URL (24) have exact expected ids, rail order, groups, and display numbers', () => {
+  test('Company (11), Wildcard (10), and URL (24) have exact expected ids, tree order, and dotted display numbers', () => {
     const companyOrdered = orderSections(WORKFLOWS.company.sections);
     expect(companyOrdered.map((s) => s.id)).toEqual(EXPECTED_COMPANY_IDS);
-    expect(companyOrdered.map((s) => displayIndex(s, WORKFLOWS.company))).toEqual([
-      '01', '02', '03', '04', '05', '06', '07', '08', '09',
-    ]);
+    expect(companyOrdered.map((s) => displayIndex(s, WORKFLOWS.company))).toEqual(EXPECTED_COMPANY_NUMS);
 
     const wildcardOrdered = orderSections(WORKFLOWS.wildcard.sections);
     expect(wildcardOrdered.map((s) => s.id)).toEqual(EXPECTED_WILDCARD_IDS);
-    expect(wildcardOrdered.map((s) => displayIndex(s, WORKFLOWS.wildcard))).toEqual([
-      '01', '02', '03', '04', '05', '06', '07', '08', '09',
-    ]);
+    expect(wildcardOrdered.map((s) => displayIndex(s, WORKFLOWS.wildcard))).toEqual(EXPECTED_WILDCARD_NUMS);
 
     const urlOrdered = orderSections(WORKFLOWS.url.sections);
-    const attackKeys = ATTACK_TOOL_SECTIONS.map((s) => s.key);
-    expect(urlOrdered.map((s) => s.id)).toEqual([
-      ...EXPECTED_URL_RECON_IDS,
-      ...attackKeys,
-      ...EXPECTED_URL_THREAT_IDS,
-    ]);
+    expect(urlOrdered.map((s) => s.id)).toEqual(EXPECTED_URL_IDS);
+    expect(urlOrdered.map((s) => displayIndex(s, WORKFLOWS.url))).toEqual(EXPECTED_URL_NUMS);
     expect(urlOrdered).toHaveLength(24);
+  });
 
-    const reconNums = urlOrdered
-      .filter((s) => s.group === 'recon')
-      .map((s) => displayIndex(s, WORKFLOWS.url));
-    const attackNums = urlOrdered
-      .filter((s) => s.group === 'attack-tools')
-      .map((s) => displayIndex(s, WORKFLOWS.url));
-    const threatNums = urlOrdered
-      .filter((s) => s.group === 'threat-modeling')
-      .map((s) => displayIndex(s, WORKFLOWS.url));
+  test('validateSections rejects invalid parent order, depth > 3, unknown needs key, and unprovided needs key', () => {
+    const baseSec = (overrides) => ({
+      id: 'a',
+      workflow: 'company',
+      title: 'Step A',
+      parent: null,
+      needs: null,
+      gives: [],
+      kind: 'tools',
+      summary: 'Summary.',
+      headlineMetric: { kind: 'x', rule: 'sum', unit: 'items' },
+      Body: () => null,
+      ...overrides,
+    });
 
-    expect(reconNums).toEqual(['01', '02', '03', '04', '05', '06', '07', '08', '09', '10']);
-    expect(attackNums).toEqual(['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12']);
-    expect(threatNums).toEqual(['01', '02']);
+    // Parent declared later in array
+    expect(() =>
+      validateSections({
+        workflow: 'company',
+        kpis: [],
+        sections: [
+          baseSec({ id: 'child', parent: 'late-parent', title: 'Child' }),
+          baseSec({ id: 'late-parent', parent: null, title: 'Late parent' }),
+        ],
+      })
+    ).toThrow(/earlier in the array/i);
+
+    // Depth 4 (> 3 levels)
+    expect(() =>
+      validateSections({
+        workflow: 'company',
+        kpis: [],
+        sections: [
+          baseSec({ id: 'l1', parent: null, title: 'Level 1' }),
+          baseSec({ id: 'l2', parent: 'l1', title: 'Level 2' }),
+          baseSec({ id: 'l3', parent: 'l2', title: 'Level 3' }),
+          baseSec({ id: 'l4', parent: 'l3', title: 'Level 4' }),
+        ],
+      })
+    ).toThrow(/max of 3 levels/i);
+
+    // Unknown needs key
+    expect(() =>
+      validateSections({
+        workflow: 'company',
+        kpis: [],
+        sections: [baseSec({ id: 'a', needs: 'unknown_data_key' })],
+      })
+    ).toThrow(/unknown needs key/i);
+
+    // Known needs key with no provider in workflow
+    expect(() =>
+      validateSections({
+        workflow: 'company',
+        kpis: [],
+        sections: [baseSec({ id: 'a', needs: 'attack_vectors' })],
+      })
+    ).toThrow(/no step in company gives it/i);
   });
 
   test('no section id starts with a digit, every title <= 36 chars, and every helpKey exists in SECTION_HELP', () => {
@@ -121,8 +185,9 @@ describe('Workflow section configs (BUILD-SPEC 1.17 A1)', () => {
     }
   });
 
-  test('Wildcard sections agree with AUTO_SCAN_SECTIONS and AUTO_SCAN_STEP_SECTION', () => {
-    const ordered = orderSections(WORKFLOWS.wildcard.sections);
+  test('Wildcard Auto scan sections agree with tree displayIndex and AUTO_SCAN_STEP_SECTION', () => {
+    const autoScanIds = new Set(Object.values(AUTO_SCAN_STEP_SECTION));
+    const ordered = orderSections(WORKFLOWS.wildcard.sections).filter((s) => autoScanIds.has(s.id));
     const derived = ordered.map((s) => ({
       id: s.id,
       index: displayIndex(s, WORKFLOWS.wildcard),
@@ -157,17 +222,16 @@ describe('Workflow section configs (BUILD-SPEC 1.17 A1)', () => {
     }
   });
 
-  test('inserting a test section after attack-vectors shifts only Attack tools display numbers', () => {
+  test('inserting a child under attack-vectors shifts only children of step 6', () => {
     const clonedSections = WORKFLOWS.url.sections.map((s) => ({ ...s }));
-    const xss = clonedSections.find((s) => s.id === 'xss');
-    xss.after = 'ssrf-extra';
-    clonedSections.push({
+    const avIdx = clonedSections.findIndex((s) => s.id === 'attack-vectors');
+    clonedSections.splice(avIdx + 1, 0, {
       id: 'ssrf-extra',
       workflow: 'url',
       title: 'Extra attack class',
-      after: 'attack-vectors',
-      group: 'attack-tools',
-      kind: 'tools',
+      parent: 'attack-vectors',
+      needs: 'attack_vectors',
+      kind: 'attack',
       summary: 'Test an additional attack class.',
       headlineMetric: { kind: 'findings', rule: 'sum', unit: 'findings' },
       inputs: ['attack-vectors'],
@@ -176,11 +240,11 @@ describe('Workflow section configs (BUILD-SPEC 1.17 A1)', () => {
     const clonedWf = { ...WORKFLOWS.url, sections: clonedSections };
     const ordered = orderSections(clonedWf.sections);
 
-    expect(displayIndex(ordered.find((s) => s.id === 'attack-vectors'), clonedWf)).toBe('10');
-    expect(displayIndex(ordered.find((s) => s.id === 'ssrf-extra'), clonedWf)).toBe('01');
-    expect(displayIndex(ordered.find((s) => s.id === 'xss'), clonedWf)).toBe('02');
-    expect(displayIndex(ordered.find((s) => s.id === 'threat-modeling'), clonedWf)).toBe('01');
-    expect(displayIndex(ordered.find((s) => s.id === 'threat-model-results'), clonedWf)).toBe('02');
+    expect(displayIndex(ordered.find((s) => s.id === 'attack-vectors'), clonedWf)).toBe('6');
+    expect(displayIndex(ordered.find((s) => s.id === 'ssrf-extra'), clonedWf)).toBe('6.1');
+    expect(displayIndex(ordered.find((s) => s.id === 'xss'), clonedWf)).toBe('6.2');
+    expect(displayIndex(ordered.find((s) => s.id === 'threat-modeling'), clonedWf)).toBe('7');
+    expect(displayIndex(ordered.find((s) => s.id === 'threat-model-results'), clonedWf)).toBe('7.1');
   });
 
   test('WORKFLOW_CARDS has PlacementRecord fields, 3 Wildcard round consolidate + httpx placements, and <7 cards per section', () => {
@@ -207,7 +271,7 @@ describe('Workflow section configs (BUILD-SPEC 1.17 A1)', () => {
     }
   });
 
-  test('headlines read the totals of the crawlers and count GAU hosts, not GAU lines', () => {
+  test('headlines read the totals of the crawlers, count GAU hosts, and gate Round 2/3 by httpx freshness', () => {
     const headline = (wf, id, ws) => WORKFLOWS[wf].sections.find((s) => s.id === id).headlineValue(ws);
     const toolEndpointCounts = {
       waybackurls: { total: 5, direct: 3, adjacent: 2 },
@@ -222,5 +286,14 @@ describe('Workflow section configs (BUILD-SPEC 1.17 A1)', () => {
     expect(gauSubdomainCount(gau)).toBe(2);
     expect(headline('wildcard', 'subdomain-scraping', { mostRecentGauScan: gau })).toBe(2);
     expect(cloudEnumAssetCount({ result: JSON.stringify([{ platform: 'aws', target: 'x' }, { note: 'y' }]) })).toBe(1);
+
+    // Round 2/3 freshness: hide httpx count until httpx ran at or after source scan
+    const httpxPayload = { String: '{"url":"https://a.example"}\n{"url":"https://b.example"}', Valid: true };
+    const olderHttpx = { status: 'success', created_at: '2026-12-26T10:00:00Z', result: httpxPayload };
+    const newerHttpx = { status: 'success', created_at: '2026-12-26T12:00:00Z', result: httpxPayload };
+    const bruteRun = { status: 'success', created_at: '2026-12-26T11:00:00Z', result: 'c.example' };
+    expect(headline('wildcard', 'consolidate-round-2', { mostRecentHttpxScan: olderHttpx, mostRecentShuffleDNSScan: bruteRun })).toBeNull();
+    expect(headline('wildcard', 'consolidate-round-2', { mostRecentHttpxScan: newerHttpx, mostRecentShuffleDNSScan: bruteRun })).toBe(2);
+    expect(headline('wildcard', 'consolidate-round-2', { mostRecentHttpxScan: newerHttpx })).toBeNull();
   });
 });

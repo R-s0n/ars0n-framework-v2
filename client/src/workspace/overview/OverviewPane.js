@@ -385,7 +385,6 @@ export default function OverviewPane({
   if (!workflow) return null;
 
   const sectionById = new Map(orderedSections.map((s) => [s.id, s]));
-  const groupById = new Map((workflow.groups || []).map((g) => [g.id, g]));
 
   const resolveFromIds = (tile) => {
     const raw = typeof tile.from === 'function' ? tile.from(ws) : tile.from;
@@ -443,10 +442,8 @@ export default function OverviewPane({
       sortable: false,
       render: (sec) => {
         const idx = displayIndex(sec, workflow);
-        const grp = sec.group ? groupById.get(sec.group) : null;
         return (
           <a className="af-overview-sec-link" href={`#/${wfKey}/${sec.id}`}>
-            {grp && <span className="visually-hidden">{grp.label} </span>}
             <span className="af-rail-idx">{idx}</span>
             <span className="af-overview-sec-title">{sec.title}</span>
           </a>

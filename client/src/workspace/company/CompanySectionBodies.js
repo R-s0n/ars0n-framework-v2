@@ -52,6 +52,33 @@ export function CompanyNetworkRangesBody({ ws }) {
   const { isTurnedOff } = useToolPreferences();
   const amassCount = ws.mostRecentAmassIntelScan ? (ws.amassIntelNetworkRanges?.length ?? 0) : 0;
   const metabigorCount = ws.mostRecentMetabigorCompanyScan ? (ws.metabigorNetworkRanges?.length ?? 0) : 0;
+  const rangesCount = ws.consolidatedNetworkRangesCount || 0;
+  const hasRawRanges = amassCount > 0 || metabigorCount > 0 || rangesCount > 0;
+
+  const consolidateSteps = [
+    {
+      key: 'trim-network-ranges',
+      name: 'Trim network ranges',
+      optional: true,
+      meta: 'Remove out-of-scope or oversized CIDRs before scanning.',
+      action: {
+        label: 'Open',
+        onClick: ws.handleTrimNetworkRanges,
+      },
+    },
+    {
+      key: 'consolidate-network-ranges',
+      name: 'Consolidate',
+      state: ws.isConsolidatingNetworkRanges ? 'current' : rangesCount > 0 ? 'done' : 'idle',
+      meta: hasRawRanges ? `${formatCount(rangesCount)} unique ranges` : 'Run Amass Intel or Metabigor first.',
+      action: {
+        label: 'Consolidate',
+        tier: 'primary',
+        busy: Boolean(ws.isConsolidatingNetworkRanges),
+        onClick: ws.handleConsolidateNetworkRanges,
+      },
+    },
+  ];
 
   return (
     <CardGrid
@@ -99,6 +126,28 @@ export function CompanyNetworkRangesBody({ ws }) {
             />
           ),
         },
+        {
+          cardKey: 'company/network-ranges/consolidate',
+          element: (
+            <ToolCard
+              cardKey="company/network-ranges/consolidate"
+              kind="pipeline"
+              title="Consolidate network ranges"
+              description="Merge both lists and remove duplicates."
+              metrics={[{ label: 'Unique ranges', value: rangesCount }]}
+              steps={consolidateSteps}
+              actions={{
+                views: [
+                  {
+                    label: 'Results',
+                    onClick: ws.handleTrimNetworkRanges,
+                    disabled: rangesCount === 0,
+                  },
+                ],
+              }}
+            />
+          ),
+        },
       ]}
     />
   );
@@ -116,27 +165,6 @@ export function CompanyLiveWebServersBody({ ws }) {
 
   const steps = [
     {
-      key: 'trim-network-ranges',
-      name: 'Trim network ranges',
-      optional: true,
-      meta: 'Remove out-of-scope or oversized CIDRs before scanning.',
-      action: {
-        label: 'Open',
-        onClick: ws.handleTrimNetworkRanges,
-      },
-    },
-    {
-      key: 'consolidate-network-ranges',
-      name: 'Consolidate',
-      state: ws.isConsolidatingNetworkRanges ? 'current' : rangesCount > 0 ? 'done' : 'idle',
-      meta: `${formatCount(rangesCount)} network ranges`,
-      action: {
-        label: 'Consolidate',
-        busy: Boolean(ws.isConsolidatingNetworkRanges),
-        onClick: ws.handleConsolidateNetworkRanges,
-      },
-    },
-    {
       key: 'ip-port',
       name: TOOL_NAMES['ip-port'].name,
       toolKey: 'ip-port',
@@ -144,7 +172,7 @@ export function CompanyLiveWebServersBody({ ws }) {
       meta: liveCount > 0 ? `${formatCount(liveCount)} live web servers` : 'Not run yet',
       disabledReason:
         rangesCount === 0
-          ? 'Run Consolidate first: there are no network ranges to scan yet.'
+          ? 'Consolidate network ranges in step 1 first: there are no ranges to scan yet.'
           : undefined,
       action: {
         label: 'Scan',
@@ -184,7 +212,7 @@ export function CompanyLiveWebServersBody({ ws }) {
               cardKey="company/live-web-servers/pipeline"
               kind="pipeline"
               title="Discover live web servers"
-              description="Consolidate discovered network ranges, probe live hosts and capture metadata."
+              description="Scan the consolidated network ranges for live hosts and capture metadata."
               metrics={[
                 { label: 'Network ranges', value: rangesCount },
                 { label: 'Est. scan time', value: formatEstimate(estSeconds) },

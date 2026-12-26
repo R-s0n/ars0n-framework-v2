@@ -1,10 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button } from '../components/ui';
 import { useScanStoreContext } from '../scan/ScanStateProvider';
 import { AUTO_SCAN_STEP_SECTION } from '../utils/autoScanConstants';
 import { formatCount } from '../utils/formatters';
+import { dataKeyMeta } from '../workspace/sections/dataKeys';
 import {
-  displayIndex,
+  computeDisplayIndexMap,
+  computeTreeGuides,
+  descendantIdsOf,
+  directChildrenOf,
   headlineOf,
   isChosen,
   orderSections,
@@ -12,6 +16,7 @@ import {
 } from '../workspace/sections/derive';
 
 const noopSubscribe = () => () => {};
+const FOLD_THRESHOLD = 4;
 
 function useStoreVersion(store) {
   return useSyncExternalStore(
@@ -61,14 +66,14 @@ function useRailMode() {
   return mode;
 }
 
-function storageKeyForGroups(workflowKey) {
-  return `ars0n.workspace.railGroups.${workflowKey}`;
+function storageKeyForFolds(workflowKey) {
+  return `ars0n.workspace.railFolds.${workflowKey}`;
 }
 
-function readStoredGroups(workflowKey) {
+function readStoredFolds(workflowKey) {
   if (!workflowKey) return {};
   try {
-    const raw = window.localStorage.getItem(storageKeyForGroups(workflowKey));
+    const raw = window.localStorage.getItem(storageKeyForFolds(workflowKey));
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     return parsed && typeof parsed === 'object' ? parsed : {};
@@ -77,10 +82,10 @@ function readStoredGroups(workflowKey) {
   }
 }
 
-function writeStoredGroups(workflowKey, map) {
+function writeStoredFolds(workflowKey, map) {
   if (!workflowKey) return;
   try {
-    window.localStorage.setItem(storageKeyForGroups(workflowKey), JSON.stringify(map));
+    window.localStorage.setItem(storageKeyForFolds(workflowKey), JSON.stringify(map));
   } catch {
     // ignore storage errors
   }
@@ -109,7 +114,6 @@ function computeSectionMarkers(section, workflow, ws, store, { needsSetupTools =
   let running = false;
   let failed = 0;
 
-  // Gather jobs that route to this section (including jobs declared on another section with sectionFor)
   const routedJobs = [];
   for (const s of workflow.sections || []) {
     for (const job of s.jobs || []) {
@@ -129,7 +133,6 @@ function computeSectionMarkers(section, workflow, ws, store, { needsSetupTools =
     if (store) {
       const snap = store.get(job.key);
       if (snap) {
-        // Respect sectionKey on shared tools (like Wildcard httpx) if set
         const snapSec = snap.sectionKey;
         const matchesRound = !snapSec || snapSec === sectionKey || !job.sectionFor;
         if (matchesRound) {
@@ -140,7 +143,6 @@ function computeSectionMarkers(section, workflow, ws, store, { needsSetupTools =
     }
   }
 
-  // Wildcard Auto scan live step lights its section's spinner (1.8.2)
   if (wfKey === 'wildcard' && ws?.autoScan && isAutoScanLive(ws.autoScan)) {
     const activeStepSection = AUTO_SCAN_STEP_SECTION[ws.autoScan.currentStep];
     if (activeStepSection === section.id) {
@@ -148,7 +150,6 @@ function computeSectionMarkers(section, workflow, ws, store, { needsSetupTools =
     }
   }
 
-  // Chosen placements needing setup (R10, 1.8.2)
   let needsSetupChosen = 0;
   const setupSet = needsSetupTools || ws?.needsSetupTools || null;
   if (setupSet && setupSet.size > 0) {
@@ -166,9 +167,27 @@ function computeSectionMarkers(section, workflow, ws, store, { needsSetupTools =
   return { running, failed, needsSetupChosen };
 }
 
+function renderGuides(guides = []) {
+  if (!guides || guides.length === 0) return null;
+  return guides.map((g, i) => (
+    <span key={i} className={`af-gd af-gd--${g}`} aria-hidden="true" />
+  ));
+}
+
+function WorkflowBranchIcon() {
+  return (
+    <svg className="af-rail-wf-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="4" cy="3.5" r="1.75" />
+      <circle cx="4" cy="12.5" r="1.75" />
+      <circle cx="12" cy="8" r="1.75" />
+      <path d="M4 5.25v5.5M5.75 3.5h2.5a2 2 0 0 1 2 2v.75" />
+    </svg>
+  );
+}
+
 /**
- * Sticky, independently scrolling section rail with collapsible groups,
- * rollups, "Find a section", and 3 responsive modes (BUILD-SPEC 1.8).
+ * Sticky, independently scrolling tree section rail with guide lines, locks,
+ * long-branch folding, "Find a section", and 3 responsive modes.
  */
 export default function WorkflowRail({
   workflow,
@@ -177,12 +196,18 @@ export default function WorkflowRail({
   onNavigate = null,
   needsSetupTools = null,
   isTurnedOff = null,
+  lockedSections = null,
+  freshlyUnlocked = null,
+  railPath = null,
+  childTargetsBySection = null,
+  onSelectChildTarget = null,
+  hrefForSection = null,
 }) {
   const store = useScanStoreContext();
   const storeVersion = useStoreVersion(store);
   const mode = useRailMode();
   const [query, setQuery] = useState('');
-  const [storedGroups, setStoredGroups] = useState(() => readStoredGroups(workflow?.workflow));
+  const [storedFolds, setStoredFolds] = useState(() => readStoredFolds(workflow?.workflow));
   const currentItemRef = useRef(null);
   const findInputRef = useRef(null);
   const lastWorkflowRef = useRef(workflow?.workflow);
@@ -192,37 +217,48 @@ export default function WorkflowRail({
     () => (workflow ? orderSections(workflow.sections || []) : []),
     [workflow]
   );
-  const groups = workflow?.groups || [];
-  const hasGroups = groups.length > 0;
+  const indexMap = useMemo(() => computeDisplayIndexMap(orderedSections), [orderedSections]);
   const showFind = mode === 'expanded' && orderedSections.length > 15;
   const trimmedQuery = query.trim();
   const isFiltering = showFind && trimmedQuery.length > 0;
 
-  // Reload group collapse preferences when switching workflow type
   useEffect(() => {
     if (lastWorkflowRef.current !== wfKey) {
       lastWorkflowRef.current = wfKey;
-      setStoredGroups(readStoredGroups(wfKey));
+      setStoredFolds(readStoredFolds(wfKey));
       setQuery('');
     }
   }, [wfKey]);
 
-  // Navigating to a section always opens its group (1.8.3)
-  useEffect(() => {
-    if (!hasGroups || !sectionId || sectionId === 'overview') return;
-    const sec = orderedSections.find((s) => s.id === sectionId);
-    if (!sec?.group) return;
-    setStoredGroups((prev) => {
-      if (prev[sec.group] === false) {
-        const next = { ...prev, [sec.group]: true };
-        writeStoredGroups(wfKey, next);
-        return next;
+  // Identify foldable parent sections (> 4 direct children unless keepChildrenOpen)
+  const foldableParents = useMemo(() => {
+    const map = new Map();
+    for (const sec of orderedSections) {
+      if (sec.keepChildrenOpen) continue;
+      const kids = directChildrenOf(sec.id, orderedSections);
+      if (kids.length > FOLD_THRESHOLD) {
+        map.set(sec.id, kids);
       }
-      return prev;
-    });
-  }, [hasGroups, sectionId, orderedSections, wfKey]);
+    }
+    return map;
+  }, [orderedSections]);
 
-  // Scroll the current item into view inside .af-rail-list on mount and route change (1.8.1)
+  // Auto-open a folded branch when navigating into any of its descendants
+  useEffect(() => {
+    if (!sectionId || sectionId === 'overview' || foldableParents.size === 0) return;
+    for (const parentId of foldableParents.keys()) {
+      const desc = descendantIdsOf(parentId, orderedSections);
+      if (desc.has(sectionId)) {
+        setStoredFolds((prev) => {
+          if (prev[parentId] === true) return prev;
+          const next = { ...prev, [parentId]: true };
+          writeStoredFolds(wfKey, next);
+          return next;
+        });
+      }
+    }
+  }, [sectionId, foldableParents, orderedSections, wfKey]);
+
   useEffect(() => {
     const el = currentItemRef.current;
     if (el && typeof el.scrollIntoView === 'function') {
@@ -231,6 +267,22 @@ export default function WorkflowRail({
   }, [sectionId, wfKey, mode]);
 
   const effectiveIsTurnedOff = isTurnedOff || ws?.isTurnedOff || null;
+  const effectiveLocks = lockedSections || ws?.sectionLocks || null;
+  const effectiveUnlocked = freshlyUnlocked || ws?.freshlyUnlockedSections || null;
+  const effectiveChildren = childTargetsBySection || ws?.childTargetsBySection || null;
+
+  const isSectionLocked = (sec) => {
+    if (!sec?.needs || !effectiveLocks) return false;
+    if (effectiveLocks instanceof Map) return Boolean(effectiveLocks.get(sec.id));
+    if (effectiveLocks instanceof Set) return effectiveLocks.has(sec.id);
+    return Boolean(effectiveLocks[sec.id]);
+  };
+
+  const isSectionFreshlyUnlocked = (sec) => {
+    if (!effectiveUnlocked) return false;
+    if (effectiveUnlocked instanceof Set) return effectiveUnlocked.has(sec.id);
+    return Boolean(effectiveUnlocked[sec.id]);
+  };
 
   const sectionStats = useMemo(() => {
     void storeVersion;
@@ -258,31 +310,107 @@ export default function WorkflowRail({
     return false;
   }, [workflow, wfKey, ws, store, storeVersion]);
 
-  const isGroupOpen = useCallback(
-    (groupId, groupSections) => {
-      if (mode !== 'expanded') return true;
-      if (isFiltering) return true;
-      if (Object.prototype.hasOwnProperty.call(storedGroups, groupId)) {
-        return Boolean(storedGroups[groupId]);
-      }
-      if (groupSections.some((s) => s.id === sectionId)) return true;
-      return groupSections.length <= 6;
-    },
-    [mode, isFiltering, storedGroups, sectionId]
-  );
+  const isBranchOpen = (parentId) => {
+    if (mode !== 'expanded') return true;
+    if (isFiltering) return true;
+    if (Object.prototype.hasOwnProperty.call(storedFolds, parentId)) {
+      return Boolean(storedFolds[parentId]);
+    }
+    const desc = descendantIdsOf(parentId, orderedSections);
+    return desc.has(sectionId);
+  };
 
-  const toggleGroup = (groupId, currentOpen) => {
-    setStoredGroups((prev) => {
-      const next = { ...prev, [groupId]: !currentOpen };
-      writeStoredGroups(wfKey, next);
+  const toggleBranch = (parentId) => {
+    const currentlyOpen = isBranchOpen(parentId);
+    setStoredFolds((prev) => {
+      const next = { ...prev, [parentId]: !currentlyOpen };
+      writeStoredFolds(wfKey, next);
       return next;
     });
   };
 
-  const filteredSections = useMemo(() => {
-    if (!isFiltering) return orderedSections;
-    return orderedSections.filter((s) => matchesWordStart(s.title, trimmedQuery));
-  }, [isFiltering, orderedSections, trimmedQuery]);
+  const hrefFor = (secId) => {
+    if (typeof hrefForSection === 'function') return hrefForSection(secId);
+    return `#/${wfKey}/${secId}`;
+  };
+
+  // Build visible flat list of rows (sections, fold placeholders, and child target previews)
+  const { visibleRows, guideMap } = useMemo(() => {
+    if (isFiltering) {
+      const matched = orderedSections.filter((s) => matchesWordStart(s.title, trimmedQuery));
+      const rows = matched.map((sec) => ({ kind: 'section', id: sec.id, parent: null, sec }));
+      return { visibleRows: rows, guideMap: new Map() };
+    }
+
+    const hiddenByFold = new Set();
+    for (const [parentId] of foldableParents.entries()) {
+      if (!isBranchOpen(parentId)) {
+        for (const d of descendantIdsOf(parentId, orderedSections)) {
+          hiddenByFold.add(d);
+        }
+      }
+    }
+
+    const rows = [];
+    for (const sec of orderedSections) {
+      if (hiddenByFold.has(sec.id)) continue;
+      rows.push({ kind: 'section', id: sec.id, parent: sec.parent || null, sec });
+
+      // Folded long branch placeholder sits directly under its parent
+      if (mode === 'expanded' && foldableParents.has(sec.id) && !isBranchOpen(sec.id)) {
+        const kids = foldableParents.get(sec.id);
+        rows.push({
+          kind: 'fold',
+          id: `__fold__:${sec.id}`,
+          parent: sec.id,
+          parentSec: sec,
+          kids,
+        });
+      }
+
+      // Expanded child target rows under an active workflow step (up to 4 + "N more")
+      if (mode === 'expanded' && sec.kind === 'workflow' && sectionId === sec.id && effectiveChildren) {
+        const key = `${wfKey}/${sec.id}`;
+        const children = Array.isArray(effectiveChildren[key])
+          ? effectiveChildren[key].filter((c) => c.target_id || c.id)
+          : [];
+        if (children.length > 0) {
+          const shown = children.slice(0, 4);
+          for (const ch of shown) {
+            rows.push({
+              kind: 'child-target',
+              id: `__child__:${sec.id}:${ch.target_id || ch.id}`,
+              parent: sec.id,
+              parentSec: sec,
+              child: ch,
+            });
+          }
+          if (children.length > 4) {
+            rows.push({
+              kind: 'child-more',
+              id: `__child_more__:${sec.id}`,
+              parent: sec.id,
+              parentSec: sec,
+              remaining: children.length - 4,
+            });
+          }
+        }
+      }
+    }
+
+    const gMap = computeTreeGuides(rows);
+    return { visibleRows: rows, guideMap: gMap };
+  }, [
+    isFiltering,
+    orderedSections,
+    trimmedQuery,
+    foldableParents,
+    storedFolds,
+    sectionId,
+    mode,
+    effectiveChildren,
+    wfKey,
+  ]);
 
   const handleFindKeyDown = (e) => {
     if (e.key === 'Escape') {
@@ -292,9 +420,9 @@ export default function WorkflowRail({
       } else {
         currentItemRef.current?.focus();
       }
-    } else if (e.key === 'Enter' && isFiltering && filteredSections.length > 0) {
+    } else if (e.key === 'Enter' && isFiltering && visibleRows.length > 0) {
       e.preventDefault();
-      const firstHash = `#/${wfKey}/${filteredSections[0].id}`;
+      const firstHash = hrefFor(visibleRows[0].sec.id);
       if (typeof onNavigate === 'function') {
         onNavigate(firstHash);
       } else if (typeof ws?.navigate === 'function') {
@@ -307,17 +435,22 @@ export default function WorkflowRail({
 
   if (!workflow) return null;
 
-  const renderSectionLink = (sec, groupLabel = '') => {
-    const idx = displayIndex(sec, workflow);
+  const renderSectionRow = (row) => {
+    const sec = row.sec;
+    const idx = indexMap.get(sec.id) || '';
     const isCurrent = sectionId === sec.id;
     const stats = sectionStats.get(sec.id) || { running: false, failed: 0, needsSetupChosen: 0 };
     const hl = headlineOf(sec, ws);
     const hasHeadline = Boolean(sec.headlineMetric);
     const countText = hl.value !== null && hl.value !== undefined ? formatCount(hl.value) : '-';
+    const locked = isSectionLocked(sec);
+    const freshly = isSectionFreshlyUnlocked(sec);
+    const needsMeta = sec.needs ? dataKeyMeta(sec.needs) : null;
+    const whyText = locked && needsMeta ? needsMeta.railHint : null;
+    const guides = mode === 'expanded' && !isFiltering ? (guideMap.get(row.id)?.guides || []) : [];
 
-    const collapsedAccessibleParts = [];
-    if (groupLabel) collapsedAccessibleParts.push(groupLabel);
-    collapsedAccessibleParts.push(idx, sec.title);
+    const collapsedAccessibleParts = [idx, sec.title];
+    if (locked && needsMeta) collapsedAccessibleParts.push(`locked, ${needsMeta.railHint.toLowerCase()}.`);
     if (stats.running) collapsedAccessibleParts.push('Running.');
     if (stats.failed > 0) {
       collapsedAccessibleParts.push(stats.failed === 1 ? '1 tool failed.' : `${stats.failed} tools failed.`);
@@ -327,26 +460,46 @@ export default function WorkflowRail({
         stats.needsSetupChosen === 1 ? '1 tool needs setup.' : `${stats.needsSetupChosen} tools need setup.`
       );
     }
-    if (hasHeadline) {
+    if (!locked && hasHeadline) {
       collapsedAccessibleParts.push(hl.value !== null && hl.value !== undefined ? countText : 'Nothing recorded yet.');
     }
     const collapsedLabel = collapsedAccessibleParts.join(' ');
 
+    const itemClasses = [
+      'af-rail-item',
+      guides.length > 0 ? 'af-rail-item--tree' : '',
+      locked ? 'af-rail-item--lock' : '',
+      freshly ? 'af-rail-item--new' : '',
+    ].filter(Boolean).join(' ');
+
     return (
       <a
-        key={sec.id}
+        key={row.id}
         ref={isCurrent ? currentItemRef : null}
-        className="af-rail-item"
-        href={`#/${wfKey}/${sec.id}`}
+        className={itemClasses}
+        href={hrefFor(sec.id)}
         aria-current={isCurrent ? 'page' : undefined}
         title={mode === 'collapsed' ? sec.title : undefined}
         aria-label={mode === 'collapsed' ? collapsedLabel : undefined}
       >
+        {renderGuides(guides)}
         <span className="af-rail-idx">{idx}</span>
         {' '}
         {mode !== 'collapsed' && (
           <>
-            <span className="af-rail-title">{sec.title}</span>
+            <span className="af-rail-tx">
+              <span className="af-rail-title">{sec.title}</span>
+              {whyText && (
+                <>
+                  {' '}
+                  <span className="af-rail-why">
+                    <span className="visually-hidden">locked, </span>
+                    {' '}
+                    {whyText}
+                  </span>
+                </>
+              )}
+            </span>
             {' '}
           </>
         )}
@@ -376,16 +529,111 @@ export default function WorkflowRail({
               {' '}
             </>
           )}
-          {hasHeadline && (
-            hl.value !== null && hl.value !== undefined ? (
-              <span className="af-rail-count">{countText}</span>
-            ) : (
-              <span className="af-rail-count">
-                <span aria-hidden="true">-</span>
-                <span className="visually-hidden">Nothing recorded yet.</span>
-              </span>
-            )
+          {locked ? (
+            <i className="bi bi-lock af-rail-lock-ico" aria-hidden="true" />
+          ) : (
+            <>
+              {sec.kind === 'workflow' && <WorkflowBranchIcon />}
+              {hasHeadline && (
+                hl.value !== null && hl.value !== undefined ? (
+                  <span className="af-rail-count">{countText}</span>
+                ) : (
+                  <span className="af-rail-count">
+                    <span aria-hidden="true">-</span>
+                    <span className="visually-hidden">Nothing recorded yet.</span>
+                  </span>
+                )
+              )}
+            </>
           )}
+        </span>
+      </a>
+    );
+  };
+
+  const renderFoldRow = (row) => {
+    const { parentSec, kids } = row;
+    const guides = guideMap.get(row.id)?.guides || [];
+    const labelNoun = parentSec.foldLabel || 'steps';
+    const lockedCount = kids.filter((k) => isSectionLocked(k)).length;
+    const needCount = kids.filter((k) => Boolean(k.needs)).length;
+    const firstNeedsKey = kids.find((k) => k.needs)?.needs;
+    const needsMeta = firstNeedsKey ? dataKeyMeta(firstNeedsKey) : null;
+
+    let subText = null;
+    if (lockedCount > 0 && needsMeta) {
+      subText = `${lockedCount} ${lockedCount === 1 ? 'needs' : 'need'} ${needsMeta.label}`;
+    } else if (!effectiveLocks && needCount > 0 && needsMeta) {
+      subText = `${needCount} ${needCount === 1 ? 'needs' : 'need'} ${needsMeta.label}`;
+    }
+
+    let anyRunning = false;
+    let anyFailed = false;
+    for (const k of kids) {
+      const st = sectionStats.get(k.id);
+      if (st?.running) anyRunning = true;
+      if (st?.failed > 0) anyFailed = true;
+    }
+
+    return (
+      <button
+        key={row.id}
+        type="button"
+        className="af-rail-item af-rail-item--tree af-rail-fold"
+        aria-expanded="false"
+        onClick={() => toggleBranch(parentSec.id)}
+      >
+        {renderGuides(guides)}
+        <span className="af-rail-tx">
+          <span className="af-rail-title">{`${kids.length} ${labelNoun}`}</span>
+          {subText && <span className="af-rail-why">{subText}</span>}
+        </span>
+        <span className="af-rail-end">
+          {anyRunning && <span className="af-rail-spin" aria-hidden="true" />}
+          {anyFailed && <i className="bi bi-exclamation-circle af-rail-fail" aria-hidden="true" />}
+          <span>Show</span>
+        </span>
+      </button>
+    );
+  };
+
+  const renderChildTargetRow = (row) => {
+    const { child } = row;
+    const guides = guideMap.get(row.id)?.guides || [];
+    const countVal = child.primary_count ?? child.subdomains ?? child.endpoints ?? null;
+    const isRunning = child.status === 'running';
+    return (
+      <button
+        key={row.id}
+        type="button"
+        className="af-rail-item af-rail-item--tree af-rail-child"
+        onClick={() => onSelectChildTarget?.(child)}
+      >
+        {renderGuides(guides)}
+        <span className="af-rail-tx">
+          <span className="af-rail-title af-rail-mono">{child.name || child.scope_target}</span>
+        </span>
+        <span className="af-rail-end">
+          {isRunning && <span className="af-rail-spin" aria-hidden="true" />}
+          {typeof countVal === 'number' && countVal > 0 ? (
+            <span className="af-rail-count">{formatCount(countVal)}</span>
+          ) : null}
+        </span>
+      </button>
+    );
+  };
+
+  const renderChildMoreRow = (row) => {
+    const guides = guideMap.get(row.id)?.guides || [];
+    return (
+      <a
+        key={row.id}
+        className="af-rail-item af-rail-item--tree af-rail-child-more"
+        href={hrefFor(row.parentSec.id)}
+      >
+        {renderGuides(guides)}
+        <span className="af-rail-tx">
+          <span className="af-rail-title">{`${row.remaining} more`}</span>
         </span>
       </a>
     );
@@ -397,13 +645,11 @@ export default function WorkflowRail({
       <a
         ref={isCurrent ? currentItemRef : null}
         className="af-rail-item af-rail-overview"
-        href={`#/${wfKey}/overview`}
+        href={hrefFor('overview')}
         aria-current={isCurrent ? 'page' : undefined}
         title={mode === 'collapsed' ? 'Overview' : undefined}
         aria-label={mode === 'collapsed' ? (overviewRunning ? 'Overview Running.' : 'Overview') : undefined}
       >
-        <span className="af-rail-idx af-rail-idx--spacer" aria-hidden="true">00</span>
-        {' '}
         {mode !== 'collapsed' && <span className="af-rail-title">Overview</span>}
         {mode === 'collapsed' && <span className="af-rail-idx" aria-hidden="true">OV</span>}
         {overviewRunning && (
@@ -413,6 +659,48 @@ export default function WorkflowRail({
           </span>
         )}
       </a>
+    );
+  };
+
+  const renderRailPath = () => {
+    if (mode !== 'expanded' || !Array.isArray(railPath) || railPath.length === 0) return null;
+    const guides = computeTreeGuides(railPath.map((n, i) => ({
+      id: n.id || `p-${i}`,
+      parent: i > 0 ? (railPath[i - 1].id || `p-${i - 1}`) : null,
+    })));
+    return (
+      <div className="af-rail-path" aria-label="Target hierarchy">
+        {railPath.map((node, i) => {
+          const nodeId = node.id || `p-${i}`;
+          const g = guides.get(nodeId)?.guides || [];
+          const isLast = i === railPath.length - 1;
+          if (isLast) {
+            return (
+              <div key={nodeId} className="af-rail-path-node af-rail-path-node--here">
+                {renderGuides(g)}
+                <span className="af-rail-tx">
+                  <span className="af-rail-title af-rail-mono">{node.name}</span>
+                  {node.sublabel && <span className="af-rail-why">{node.sublabel}</span>}
+                </span>
+              </div>
+            );
+          }
+          return (
+            <button
+              key={nodeId}
+              type="button"
+              className="af-rail-item af-rail-item--tree af-rail-path-btn"
+              onClick={node.onClick}
+            >
+              {renderGuides(g)}
+              <span className="af-rail-tx">
+                <span className="af-rail-title">{node.name}</span>
+                {node.sublabel && <span className="af-rail-why">{node.sublabel}</span>}
+              </span>
+            </button>
+          );
+        })}
+      </div>
     );
   };
 
@@ -441,119 +729,23 @@ export default function WorkflowRail({
       )}
 
       <div className="af-rail-list">
+        {renderRailPath()}
         {!isFiltering && renderOverviewLink()}
 
-        {!hasGroups && orderedSections.map((sec) => renderSectionLink(sec))}
-
-        {hasGroups && (
-          <>
-            {isFiltering && filteredSections.length === 0 ? (
-              <div className="af-rail-empty">
-                <p>{`No section matches "${trimmedQuery}".`}</p>
-                <Button tier="link" size="sm" onClick={() => setQuery('')}>
-                  Clear
-                </Button>
-              </div>
-            ) : (
-              groups.map((grp) => {
-                const allInGroup = orderedSections.filter((s) => s.group === grp.id);
-                const visibleInGroup = isFiltering
-                  ? allInGroup.filter((s) => matchesWordStart(s.title, trimmedQuery))
-                  : allInGroup;
-
-                if (isFiltering && visibleInGroup.length === 0) return null;
-
-                const open = isGroupOpen(grp.id, allInGroup);
-                let grpRunning = false;
-                let grpFailed = false;
-                let grpNeedsSetup = false;
-                for (const s of allInGroup) {
-                  const st = sectionStats.get(s.id);
-                  if (st?.running) grpRunning = true;
-                  if (st?.failed > 0) grpFailed = true;
-                  if (st?.needsSetupChosen > 0) grpNeedsSetup = true;
-                }
-
-                if (mode === 'collapsed') {
-                  return (
-                    <div key={grp.id} className="af-rail-grp-block">
-                      <div className="af-rail-grp-sep" role="separator" />
-                      <div role="group" aria-label={grp.label}>
-                        {visibleInGroup.map((sec) => renderSectionLink(sec, grp.label))}
-                      </div>
-                    </div>
-                  );
-                }
-
-                if (mode === 'strip') {
-                  return (
-                    <React.Fragment key={grp.id}>
-                      <span className="af-rail-strip-sep" aria-hidden="true" />
-                      <span className="af-rail-strip-cap">{grp.label}</span>
-                      {visibleInGroup.map((sec) => renderSectionLink(sec, grp.label))}
-                    </React.Fragment>
-                  );
-                }
-
-                return (
-                  <div key={grp.id} className="af-rail-grp-block">
-                    <button
-                      type="button"
-                      className="af-rail-grp"
-                      aria-expanded={open}
-                      aria-controls={`af-rail-grp-${grp.id}`}
-                      onClick={() => toggleGroup(grp.id, open)}
-                    >
-                      <i
-                        className={`bi ${open ? 'bi-chevron-down' : 'bi-chevron-right'} af-rail-grp-chev`}
-                        aria-hidden="true"
-                      />
-                      <span>{grp.label}</span>
-                      {!open && (
-                        <span className="af-rail-end">
-                          {grpRunning && (
-                            <>
-                              <span className="af-rail-spin" aria-hidden="true" />
-                              <span className="visually-hidden">Running.</span>
-                              {' '}
-                            </>
-                          )}
-                          {grpFailed && (
-                            <>
-                              <i className="bi bi-exclamation-circle af-rail-fail" aria-hidden="true" />
-                              <span className="visually-hidden">A tool failed.</span>
-                              {' '}
-                            </>
-                          )}
-                          {grpNeedsSetup && (
-                            <>
-                              <span className="af-rail-dot" aria-hidden="true" />
-                              <span className="visually-hidden">A tool needs setup.</span>
-                              {' '}
-                            </>
-                          )}
-                          <span>
-                            {allInGroup.length} {allInGroup.length === 1 ? 'section' : 'sections'}
-                          </span>
-                        </span>
-                      )}
-                    </button>
-
-                    {open && (
-                      <div
-                        id={`af-rail-grp-${grp.id}`}
-                        className="af-rail-grp-items"
-                        role="group"
-                        aria-label={grp.label}
-                      >
-                        {visibleInGroup.map((sec) => renderSectionLink(sec, grp.label))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </>
+        {isFiltering && visibleRows.length === 0 ? (
+          <div className="af-rail-empty">
+            <p>{`No section matches "${trimmedQuery}".`}</p>
+            <Button tier="link" size="sm" onClick={() => setQuery('')}>
+              Clear
+            </Button>
+          </div>
+        ) : (
+          visibleRows.map((row) => {
+            if (row.kind === 'fold') return renderFoldRow(row);
+            if (row.kind === 'child-target') return renderChildTargetRow(row);
+            if (row.kind === 'child-more') return renderChildMoreRow(row);
+            return renderSectionRow(row);
+          })
         )}
       </div>
     </nav>

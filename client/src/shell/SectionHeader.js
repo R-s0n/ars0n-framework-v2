@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Button } from '../components/ui';
 import { useSectionScanSummary } from '../scan/useScanState';
 import { formatCount } from '../utils/formatters';
-import { displayIndex, inputsFeedsLine, sectionSummaryParts } from '../workspace/sections/derive';
+import { displayIndex, inputsFeedsLine, parentSection, sectionSummaryParts } from '../workspace/sections/derive';
 import CopyText from './CopyText';
 import SectionHelp from './SectionHelp';
 
@@ -82,6 +82,7 @@ export default function SectionHeader({
   });
 
   const idx = !isOverview && section && workflow ? displayIndex(section, workflow) : '';
+  const parent = !isOverview && section && workflow ? parentSection(section, workflow) : null;
   const headingText = isOverview ? (title || 'Overview') : (section?.title || title);
   const summaryText = isOverview ? lead : (section?.summary || lead);
   const summaryCountText = !isOverview && typeof section?.summaryCount === 'function'
@@ -129,6 +130,14 @@ export default function SectionHeader({
     <div className="af-sec-head-wrap">
       <header className="af-sec-head">
         <div className="af-sec-title">
+          {parent && (
+            <div className="af-sec-parent-crumb">
+              <span>Part of </span>
+              <a className="af-inline-link" href={`#/${wfKey}/${parent.id}`}>
+                {parent.title}
+              </a>
+            </div>
+          )}
           <h1 id="af-section-title" tabIndex={-1}>
             {idx && (
               <span className="af-rail-idx af-sec-idx" aria-hidden="true">
@@ -154,7 +163,7 @@ export default function SectionHeader({
             <p className="af-sec-counts">
               <span>
                 {countParts.join(' \u00b7 ')}
-                {section.group === 'attack-tools' && typeof eligibleVectors === 'number' && (
+                {section.kind === 'attack' && typeof eligibleVectors === 'number' && (
                   <>
                     {' \u00b7 '}
                     {formatCount(eligibleVectors)} eligible attack vectors from{' '}

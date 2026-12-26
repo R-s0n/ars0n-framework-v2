@@ -110,8 +110,8 @@ export default function TargetBar({
     if (live?.over) {
       parts.push(`live web servers ${formatCount(live.value)} / ${formatCount(live.max)}`);
     }
-    const secIdx = autoScan?.sectionIndex || '01';
-    const secTotal = String(autoScan?.sectionCount || 9).padStart(2, '0');
+    const secIdx = autoScan?.sectionIndex || '1';
+    const secTotal = String(autoScan?.sectionCount || 9);
     return `Limit reached: ${parts.join(', ')} · after section ${secIdx} of ${secTotal}`;
   };
 

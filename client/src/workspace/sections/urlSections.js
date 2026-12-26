@@ -23,12 +23,6 @@ import {
   threatFlowMappedSummary,
 } from './metricHelpers';
 
-export const URL_RAIL_GROUPS = [
-  { id: 'recon', label: 'Recon', order: 1 },
-  { id: 'attack-tools', label: 'Attack tools', order: 2 },
-  { id: 'threat-modeling', label: 'Threat modeling', order: 3 },
-];
-
 export const ATTACK_SECTION_TITLES = {
   xss: 'Cross-site scripting',
   sqli: 'SQL and NoSQL injection',
@@ -59,13 +53,76 @@ export const ATTACK_SECTION_LEADS = {
   misc: 'Test file uploads, JSON web tokens and prototype pollution.',
 };
 
-const RECON_SECTIONS = [
+// Four attack sections operate on endpoint/URL lists directly and never read
+// attack vectors: they sit under `endpoints`, stay open, and omit the vector
+// configure sentence.
+const ENDPOINT_ATTACK_ORDER = ['access-bypass', 'graphql', 'sensitive-leak', 'exposed-git'];
+const VECTOR_ATTACK_ORDER = ['xss', 'sqli', 'cmdi', 'lfi', 'redirect-ssrf', 'cache', 'smuggling', 'misc'];
+const ENDPOINT_ATTACK_SET = new Set(ENDPOINT_ATTACK_ORDER);
+
+const ATTACK_MAP = new Map(
+  ATTACK_TOOL_SECTIONS.map((sec) => {
+    const isEndpointFed = ENDPOINT_ATTACK_SET.has(sec.key);
+    const isMisc = sec.key === 'misc';
+    const lead = ATTACK_SECTION_LEADS[sec.key] || '';
+    return [
+      sec.key,
+      {
+        id: sec.key,
+        workflow: 'url',
+        title: ATTACK_SECTION_TITLES[sec.key] || sec.title,
+        parent: isEndpointFed ? 'endpoints' : 'attack-vectors',
+        needs: isEndpointFed || isMisc ? null : 'attack_vectors',
+        gives: null,
+        kind: 'attack',
+        summary: isEndpointFed
+          ? lead
+          : `${lead} Each tool's Configure picks which vectors it runs on.`,
+        headlineMetric: { kind: 'findings', rule: 'sum', unit: 'findings' },
+        inputs: isEndpointFed ? ['endpoints'] : ['attack-vectors'],
+        kbArticle: null,
+        helpKey: `attackTools:${sec.key}`,
+        actions: isEndpointFed
+          ? undefined
+          : (ws) => [
+              { label: 'Attack vectors', onClick: () => ws.handleOpenUniqueAttackVectorsModal?.() },
+            ],
+        jobs: sec.tools.map((t) => ({ key: t.key })),
+        headlineValue: (ws) => attackSectionFindings(ws, sec.tools),
+        eligibleVectorsCount: isEndpointFed
+          ? undefined
+          : (ws) => {
+              const first = sec.tools[0];
+              const elig = first ? ws.vectorToolStatus?.[first.key]?.eligibility : null;
+              return typeof elig?.eligible === 'number' ? elig.eligible : null;
+            },
+        Body: ({ ws }) => <URLAttackToolSectionBody ws={ws} section={sec} />,
+      },
+    ];
+  })
+);
+
+const ENDPOINT_ATTACK_SECTIONS = ENDPOINT_ATTACK_ORDER
+  .map((k) => ATTACK_MAP.get(k))
+  .filter(Boolean);
+
+const VECTOR_ATTACK_SECTIONS = [
+  ...VECTOR_ATTACK_ORDER.map((k) => ATTACK_MAP.get(k)).filter(Boolean),
+  ...[...ATTACK_MAP.values()].filter(
+    (s) => !ENDPOINT_ATTACK_SET.has(s.id) && !VECTOR_ATTACK_ORDER.includes(s.id)
+  ),
+];
+
+const ALL_ATTACK_SECTIONS = [...ENDPOINT_ATTACK_SECTIONS, ...VECTOR_ATTACK_SECTIONS];
+
+export const URL_SECTIONS = [
   {
     id: 'starting-point',
     workflow: 'url',
     title: 'Starting point',
-    after: null,
-    group: 'recon',
+    parent: null,
+    needs: null,
+    gives: null,
     kind: 'tools',
     summary: 'Crawl the app by hand with the extension recording, then probe its routing and WAF.',
     headlineMetric: { kind: 'direct-endpoints', rule: 'single', unit: 'direct endpoints' },
@@ -83,8 +140,9 @@ const RECON_SECTIONS = [
     id: 'request-flows',
     workflow: 'url',
     title: 'HTTP request flows',
-    after: 'starting-point',
-    group: 'recon',
+    parent: 'starting-point',
+    needs: null,
+    gives: null,
     kind: 'analysis',
     summary: 'Turn the recorded requests into flows you can replay, edit and build on.',
     headlineMetric: { kind: 'flows', rule: 'single', unit: 'flows' },
@@ -100,8 +158,9 @@ const RECON_SECTIONS = [
     id: 'authentication',
     workflow: 'url',
     title: 'Authentication',
-    after: 'request-flows',
-    group: 'recon',
+    parent: null,
+    needs: null,
+    gives: null,
     kind: 'form',
     summary: 'Record how the app signs users in and keep its sessions alive.',
     headlineMetric: { kind: 'auth-flows', rule: 'single', unit: 'auth flows' },
@@ -119,8 +178,9 @@ const RECON_SECTIONS = [
     id: 'authorization',
     workflow: 'url',
     title: 'Authorization',
-    after: 'authentication',
-    group: 'recon',
+    parent: 'authentication',
+    needs: null,
+    gives: null,
     kind: 'form',
     summary: 'Model who can do what: identities, roles and access rules.',
     headlineMetric: { kind: 'access-rules', rule: 'single', unit: 'access rules' },
@@ -138,8 +198,9 @@ const RECON_SECTIONS = [
     id: 'archive-js-mining',
     workflow: 'url',
     title: 'Archive and JavaScript mining',
-    after: 'authorization',
-    group: 'recon',
+    parent: null,
+    needs: null,
+    gives: null,
     kind: 'tools',
     summary: 'Pull past URLs from web archives and endpoints from JavaScript files.',
     headlineMetric: { kind: 'endpoints', rule: 'sum', unit: 'endpoints found' },
@@ -165,8 +226,9 @@ const RECON_SECTIONS = [
     id: 'live-crawling',
     workflow: 'url',
     title: 'Live target crawling',
-    after: 'archive-js-mining',
-    group: 'recon',
+    parent: null,
+    needs: null,
+    gives: null,
     kind: 'tools',
     summary: 'Crawl the live app for endpoints.',
     headlineMetric: { kind: 'endpoints', rule: 'sum', unit: 'endpoints found' },
@@ -190,8 +252,10 @@ const RECON_SECTIONS = [
     id: 'endpoints',
     workflow: 'url',
     title: 'Target URL endpoints',
-    after: 'live-crawling',
-    group: 'recon',
+    parent: null,
+    needs: null,
+    gives: 'valid_endpoints',
+    keepChildrenOpen: true,
     kind: 'pipeline',
     summary: 'Merge every endpoint found so far and check which ones are real.',
     headlineMetric: { kind: 'endpoints', rule: 'unique', unit: 'endpoints' },
@@ -212,8 +276,9 @@ const RECON_SECTIONS = [
     id: 'hidden-vectors-chunking',
     workflow: 'url',
     title: 'Hidden vectors: chunking',
-    after: 'endpoints',
-    group: 'recon',
+    parent: 'endpoints',
+    needs: 'valid_endpoints',
+    gives: null,
     kind: 'tools',
     summary: 'Find hidden parameters by sending candidate names in chunks.',
     headlineMetric: { kind: 'parameters', rule: 'sum', unit: 'parameters found' },
@@ -234,8 +299,9 @@ const RECON_SECTIONS = [
     id: 'hidden-vectors-brute-force',
     workflow: 'url',
     title: 'Hidden vectors: brute force',
-    after: 'hidden-vectors-chunking',
-    group: 'recon',
+    parent: 'endpoints',
+    needs: null,
+    gives: null,
     kind: 'tools',
     summary: 'Brute-force hidden content and parameters with wordlists.',
     headlineMetric: { kind: 'findings', rule: 'single', unit: 'findings' },
@@ -249,19 +315,22 @@ const RECON_SECTIONS = [
         : null,
     Body: URLHiddenVectorsBruteForceBody,
   },
+  ...ENDPOINT_ATTACK_SECTIONS,
   {
     id: 'attack-vectors',
     workflow: 'url',
     title: 'Consolidate attack vectors',
-    after: 'hidden-vectors-brute-force',
-    group: 'recon',
+    parent: null,
+    needs: null,
+    gives: 'attack_vectors',
+    foldLabel: 'attack steps',
     kind: 'pipeline',
     summary: 'Turn endpoints into a ranked list of inputs to attack.',
     headlineMetric: { kind: 'attack-vectors', rule: 'unique', unit: 'attack vectors' },
     inputs: ['endpoints', 'hidden-vectors-chunking', 'hidden-vectors-brute-force'],
     kbArticle: null,
     howItWorks:
-      'Consolidate gathers every input point from {{section:endpoints}}, {{section:hidden-vectors-chunking}} and {{section:hidden-vectors-brute-force}}. Investigate sends a harmless marker to each and records where it reflects. Triage ranks the vectors so every section in Attack tools starts with the most promising ones.',
+      'Consolidate gathers every input point from {{section:endpoints}}, {{section:hidden-vectors-chunking}} and {{section:hidden-vectors-brute-force}}. Investigate sends a harmless marker to each and records where it reflects. Triage ranks the vectors so every attack step starts with the most promising ones.',
     helpKey: 'urlConsolidateAttackVectors',
     jobs: [
       { key: 'consolidate-attack-vectors', busy: (ws) => Boolean(ws.isConsolidatingAttackVectors) },
@@ -274,42 +343,14 @@ const RECON_SECTIONS = [
         : null,
     Body: URLAttackVectorsBody,
   },
-];
-
-const ATTACK_SECTIONS = ATTACK_TOOL_SECTIONS.map((sec, idx) => ({
-  id: sec.key,
-  workflow: 'url',
-  title: ATTACK_SECTION_TITLES[sec.key] || sec.title,
-  after: idx === 0 ? 'attack-vectors' : ATTACK_TOOL_SECTIONS[idx - 1].key,
-  group: 'attack-tools',
-  kind: 'tools',
-  summary: `${ATTACK_SECTION_LEADS[sec.key] || ''} Each tool's Configure picks which vectors it runs on.`,
-  headlineMetric: { kind: 'findings', rule: 'sum', unit: 'findings' },
-  inputs: ['attack-vectors'],
-  kbArticle: null,
-  helpKey: `attackTools:${sec.key}`,
-  actions: (ws) => [
-    { label: 'Attack vectors', onClick: () => ws.handleOpenUniqueAttackVectorsModal?.() },
-  ],
-  jobs: sec.tools.map((t) => ({ key: t.key })),
-  headlineValue: (ws) => attackSectionFindings(ws, sec.tools),
-  eligibleVectorsCount: (ws) => {
-    const first = sec.tools[0];
-    const elig = first ? ws.vectorToolStatus?.[first.key]?.eligibility : null;
-    return typeof elig?.eligible === 'number' ? elig.eligible : null;
-  },
-  Body: ({ ws }) => <URLAttackToolSectionBody ws={ws} section={sec} />,
-}));
-
-const LAST_ATTACK_KEY = ATTACK_TOOL_SECTIONS[ATTACK_TOOL_SECTIONS.length - 1].key;
-
-const THREAT_SECTIONS = [
+  ...VECTOR_ATTACK_SECTIONS,
   {
     id: 'threat-modeling',
     workflow: 'url',
     title: 'Threat modeling',
-    after: LAST_ATTACK_KEY,
-    group: 'threat-modeling',
+    parent: null,
+    needs: null,
+    gives: null,
     kind: 'form',
     summary: 'Model threats with STRIDE: questions, mechanisms, objects and controls.',
     headlineMetric: { kind: 'model-details', rule: 'sum', unit: 'model details' },
@@ -329,8 +370,9 @@ const THREAT_SECTIONS = [
     id: 'threat-model-results',
     workflow: 'url',
     title: 'Threat model results',
-    after: 'threat-modeling',
-    group: 'threat-modeling',
+    parent: 'threat-modeling',
+    needs: null,
+    gives: null,
     kind: 'analysis',
     summary: 'Every documented threat by STRIDE category, with its status and evidence.',
     headlineMetric: { kind: 'threats', rule: 'single', unit: 'threats' },
@@ -347,58 +389,55 @@ const THREAT_SECTIONS = [
   },
 ];
 
-export const URL_SECTIONS = [
-  ...RECON_SECTIONS,
-  ...ATTACK_SECTIONS,
-  ...THREAT_SECTIONS,
-];
+const URL_BY_ID = new Map(URL_SECTIONS.map((s) => [s.id, s]));
+const urlHeadline = (id, ws) => URL_BY_ID.get(id)?.headlineValue?.(ws) ?? null;
 
 export const URL_WORKFLOW = {
   workflow: 'url',
   type: 'URL',
-  groups: URL_RAIL_GROUPS,
+  groups: [],
   sections: URL_SECTIONS,
   kpis: [
     {
       kind: 'endpoints',
       label: 'Endpoints',
-      value: (ws) => RECON_SECTIONS[6].headlineValue(ws),
+      value: (ws) => urlHeadline('endpoints', ws),
       from: ['endpoints'],
     },
     {
       kind: 'parameters',
       label: 'Parameters found',
-      value: (ws) => RECON_SECTIONS[7].headlineValue(ws),
+      value: (ws) => urlHeadline('hidden-vectors-chunking', ws),
       from: ['hidden-vectors-chunking'],
     },
     {
       kind: 'fuzz-findings',
       label: 'Fuzz findings',
-      value: (ws) => RECON_SECTIONS[8].headlineValue(ws),
+      value: (ws) => urlHeadline('hidden-vectors-brute-force', ws),
       from: ['hidden-vectors-brute-force'],
     },
     {
       kind: 'attack-vectors',
       label: 'Attack vectors',
-      value: (ws) => RECON_SECTIONS[9].headlineValue(ws),
+      value: (ws) => urlHeadline('attack-vectors', ws),
       from: ['attack-vectors'],
     },
     {
       kind: 'tool-findings',
       label: 'Tool findings',
-      value: (ws) => sumOrNull(ATTACK_SECTIONS.map((s) => s.headlineValue(ws))),
+      value: (ws) => sumOrNull(ALL_ATTACK_SECTIONS.map((s) => s.headlineValue(ws))),
       from: ['xss'],
       footer: (ws) => {
         const scannedTools = Object.values(ws.vectorToolStatus || {}).filter((st) => Boolean(st?.scan)).length;
         return scannedTools > 0
           ? `from ${scannedTools} ${scannedTools === 1 ? 'tool' : 'tools'}`
-          : 'from Attack tools';
+          : 'from Attack steps';
       },
     },
     {
       kind: 'threats',
       label: 'Threats',
-      value: (ws) => THREAT_SECTIONS[1].headlineValue(ws),
+      value: (ws) => urlHeadline('threat-model-results', ws),
       from: ['threat-model-results'],
     },
   ],

@@ -1,3 +1,4 @@
+import React from 'react';
 import {
   CompanyNetworkRangesBody,
   CompanyLiveWebServersBody,
@@ -9,6 +10,7 @@ import {
   CompanyAttackSurfaceBody,
   CompanyNucleiBody,
 } from '../company/CompanySectionBodies';
+import NestedWorkflowStepBody from '../shared/NestedWorkflowStepBody';
 import {
   domainsFromScan,
   cloudEnumAssetCount,
@@ -21,10 +23,11 @@ export const COMPANY_SECTIONS = [
     id: 'network-ranges',
     workflow: 'company',
     title: 'ASN and network ranges',
-    after: null,
-    group: null,
+    parent: null,
+    needs: null,
+    gives: 'network_ranges',
     kind: 'tools',
-    summary: 'Find the ASNs and network ranges the company owns.',
+    summary: 'Find the ASNs and network ranges the company owns, then consolidate them.',
     headlineMetric: { kind: 'network-ranges', rule: 'sum', unit: 'network ranges found' },
     inputs: [],
     kbArticle: null,
@@ -32,27 +35,33 @@ export const COMPANY_SECTIONS = [
     jobs: [
       { key: 'amass-intel' },
       { key: 'metabigor-company' },
+      { key: 'consolidate-network-ranges', busy: (ws) => Boolean(ws.isConsolidatingNetworkRanges) },
     ],
-    headlineValue: (ws) => sumOrNull([
-      ws.mostRecentAmassIntelScan ? (ws.amassIntelNetworkRanges?.length ?? 0) : null,
-      ws.mostRecentMetabigorCompanyScan ? (ws.metabigorNetworkRanges?.length ?? 0) : null,
-    ]),
+    headlineValue: (ws) => {
+      if (typeof ws.consolidatedNetworkRangesCount === 'number' && ws.consolidatedNetworkRangesCount > 0) {
+        return ws.consolidatedNetworkRangesCount;
+      }
+      return sumOrNull([
+        ws.mostRecentAmassIntelScan ? (ws.amassIntelNetworkRanges?.length ?? 0) : null,
+        ws.mostRecentMetabigorCompanyScan ? (ws.metabigorNetworkRanges?.length ?? 0) : null,
+      ]);
+    },
     Body: CompanyNetworkRangesBody,
   },
   {
     id: 'live-web-servers',
     workflow: 'company',
     title: 'Live web servers (on-prem)',
-    after: 'network-ranges',
-    group: null,
+    parent: 'network-ranges',
+    needs: 'network_ranges',
+    gives: 'onprem_live_web_servers',
     kind: 'pipeline',
-    summary: 'Consolidate the network ranges, scan them for live IPs and find the web servers on them.',
+    summary: 'Scan the consolidated network ranges for live IPs and find the web servers on them.',
     headlineMetric: { kind: 'live-web-servers', rule: 'single', unit: 'live web servers' },
     inputs: ['network-ranges'],
     kbArticle: null,
     helpKey: 'companyLiveWebServers',
     jobs: [
-      { key: 'consolidate-network-ranges', busy: (ws) => Boolean(ws.isConsolidatingNetworkRanges) },
       { key: 'ip-port' },
       { key: 'company-metadata' },
     ],
@@ -63,11 +72,33 @@ export const COMPANY_SECTIONS = [
     Body: CompanyLiveWebServersBody,
   },
   {
+    id: 'url-workflow',
+    workflow: 'company',
+    title: 'URL workflow',
+    parent: 'live-web-servers',
+    needs: 'onprem_live_web_servers',
+    gives: null,
+    kind: 'workflow',
+    opens: 'url',
+    summary: 'Work each on-prem live web server in its own URL workflow.',
+    headlineMetric: { kind: 'url-targets', rule: 'single', unit: 'URL targets' },
+    inputs: ['live-web-servers'],
+    kbArticle: null,
+    helpKey: null,
+    jobs: [],
+    headlineValue: (ws) => {
+      const count = ws.childTargetCounts?.['company/url-workflow'];
+      return typeof count === 'number' && count > 0 ? count : null;
+    },
+    Body: ({ ws }) => <NestedWorkflowStepBody ws={ws} opens="url" from="onprem-live-web-servers" />,
+  },
+  {
     id: 'root-domains-no-key',
     workflow: 'company',
     title: 'Root domains (no API key)',
-    after: 'live-web-servers',
-    group: null,
+    parent: null,
+    needs: null,
+    gives: 'root_domains',
     kind: 'tools',
     summary: 'Find root domains with sources that need no API key.',
     headlineMetric: { kind: 'domains', rule: 'sum', unit: 'domains found' },
@@ -91,8 +122,9 @@ export const COMPANY_SECTIONS = [
     id: 'root-domains-api-key',
     workflow: 'company',
     title: 'Root domains (API key)',
-    after: 'root-domains-no-key',
-    group: null,
+    parent: null,
+    needs: null,
+    gives: 'root_domains',
     kind: 'tools',
     summary: 'Find root domains the company owns using paid and keyed data sources.',
     headlineMetric: { kind: 'domains', rule: 'sum', unit: 'domains found' },
@@ -122,8 +154,9 @@ export const COMPANY_SECTIONS = [
     id: 'consolidate-root-domains',
     workflow: 'company',
     title: 'Consolidate root domains',
-    after: 'root-domains-api-key',
-    group: null,
+    parent: null,
+    needs: 'root_domains',
+    gives: 'consolidated_root_domains',
     kind: 'pipeline',
     summary:
       'Merge every root domain from {{section:root-domains-no-key}} and {{section:root-domains-api-key}}, investigate them and create wildcard targets.',
@@ -142,11 +175,33 @@ export const COMPANY_SECTIONS = [
     Body: CompanyConsolidateRootDomainsBody,
   },
   {
+    id: 'wildcard-workflow',
+    workflow: 'company',
+    title: 'Wildcard workflow',
+    parent: 'consolidate-root-domains',
+    needs: 'consolidated_root_domains',
+    gives: null,
+    kind: 'workflow',
+    opens: 'wildcard',
+    summary: 'Work each root domain in its own Wildcard workflow. Every one is a wildcard target linked to {{target}}.',
+    headlineMetric: { kind: 'wildcard-targets', rule: 'single', unit: 'wildcard targets' },
+    inputs: ['consolidate-root-domains'],
+    kbArticle: null,
+    helpKey: null,
+    jobs: [],
+    headlineValue: (ws) => {
+      const count = ws.childTargetCounts?.['company/wildcard-workflow'];
+      return typeof count === 'number' && count > 0 ? count : null;
+    },
+    Body: ({ ws }) => <NestedWorkflowStepBody ws={ws} opens="wildcard" from="root-domains" />,
+  },
+  {
     id: 'cloud-assets-dns',
     workflow: 'company',
     title: 'Cloud assets (DNS)',
-    after: 'consolidate-root-domains',
-    group: null,
+    parent: 'consolidate-root-domains',
+    needs: 'consolidated_root_domains',
+    gives: null,
     kind: 'tools',
     summary: 'Enumerate DNS for the root domains to find cloud-hosted assets.',
     headlineMetric: { kind: 'cloud-assets', rule: 'single', unit: 'cloud assets' },
@@ -167,8 +222,9 @@ export const COMPANY_SECTIONS = [
     id: 'cloud-assets-brute-force',
     workflow: 'company',
     title: 'Cloud assets (brute force and crawl)',
-    after: 'cloud-assets-dns',
-    group: null,
+    parent: null,
+    needs: null,
+    gives: null,
     kind: 'tools',
     summary: 'Guess cloud storage names and crawl for more cloud assets.',
     headlineMetric: { kind: 'cloud-assets', rule: 'sum', unit: 'cloud assets found' },
@@ -191,8 +247,9 @@ export const COMPANY_SECTIONS = [
     id: 'attack-surface',
     workflow: 'company',
     title: 'Full attack surface',
-    after: 'cloud-assets-brute-force',
-    group: null,
+    parent: null,
+    needs: null,
+    gives: 'attack_surface_assets',
     kind: 'pipeline',
     summary: "{{target}}'s consolidated attack surface: explore it, manage it and map it.",
     headlineMetric: { kind: 'assets', rule: 'sum', unit: 'assets' },
@@ -216,8 +273,9 @@ export const COMPANY_SECTIONS = [
     id: 'nuclei',
     workflow: 'company',
     title: 'Nuclei scanning',
-    after: 'attack-surface',
-    group: null,
+    parent: 'attack-surface',
+    needs: 'attack_surface_assets',
+    gives: null,
     kind: 'tools',
     summary: 'Scan the attack surface for known vulnerabilities with templates.',
     headlineMetric: { kind: 'findings', rule: 'single', unit: 'findings' },
@@ -235,6 +293,9 @@ export const COMPANY_SECTIONS = [
   },
 ];
 
+const COMPANY_BY_ID = new Map(COMPANY_SECTIONS.map((s) => [s.id, s]));
+const companyHeadline = (id, ws) => COMPANY_BY_ID.get(id)?.headlineValue?.(ws) ?? null;
+
 export const COMPANY_WORKFLOW = {
   workflow: 'company',
   type: 'Company',
@@ -244,7 +305,7 @@ export const COMPANY_WORKFLOW = {
     {
       kind: 'network-ranges',
       label: 'Network ranges',
-      value: (ws) => COMPANY_SECTIONS[0].headlineValue(ws),
+      value: (ws) => companyHeadline('network-ranges', ws),
       from: ['network-ranges'],
     },
     {
@@ -257,25 +318,25 @@ export const COMPANY_WORKFLOW = {
     {
       kind: 'root-domains',
       label: 'Root domains',
-      value: (ws) => COMPANY_SECTIONS[4].headlineValue(ws),
+      value: (ws) => companyHeadline('consolidate-root-domains', ws),
       from: ['consolidate-root-domains'],
     },
     {
       kind: 'cloud-assets',
       label: 'Cloud assets',
-      value: (ws) => COMPANY_SECTIONS[5].headlineValue(ws),
+      value: (ws) => companyHeadline('cloud-assets-dns', ws),
       from: ['cloud-assets-dns'],
     },
     {
       kind: 'live-web-servers',
       label: 'Live web servers',
-      value: (ws) => COMPANY_SECTIONS[1].headlineValue(ws),
+      value: (ws) => companyHeadline('live-web-servers', ws),
       from: ['live-web-servers'],
     },
     {
       kind: 'findings',
       label: 'Findings',
-      value: (ws) => COMPANY_SECTIONS[8].headlineValue(ws),
+      value: (ws) => companyHeadline('nuclei', ws),
       from: ['nuclei'],
     },
   ],
