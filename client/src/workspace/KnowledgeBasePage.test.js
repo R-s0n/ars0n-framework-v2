@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
-import KnowledgeBaseModal from './KnowledgeBaseModal';
+import { useState } from 'react';
+import KnowledgeBasePage from './KnowledgeBasePage';
 
 beforeAll(() => { global.IS_REACT_ACT_ENVIRONMENT = true; });
 
@@ -164,15 +165,22 @@ function installFetch() {
   });
 }
 
-async function mountModal() {
+// Stands in for the hash route: opening an article changes the address, and the address the page.
+let address;
+function Routed({ initial }) {
+  const [path, setPath] = useState(initial);
+  address = { path, go: setPath };
+  return <KnowledgeBasePage articlePath={path} onOpenArticle={setPath} />;
+}
+
+async function mountPage(initial = null) {
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root = createRoot(container);
   await act(async () => {
-    root.render(<KnowledgeBaseModal show onHide={() => {}} />);
+    root.render(<Routed initial={initial} />);
   });
-  // The fullscreen Modal renders through a portal onto body, not into the container.
-  return { container, root, doc: document.body };
+  return { container, root, doc: container };
 }
 
 function click(node) {
@@ -205,7 +213,7 @@ test('a tree that fails to load says so instead of showing an empty corpus', asy
     requested.push(url);
     return Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({}) });
   });
-  const { doc } = await mountModal();
+  const { doc } = await mountPage();
 
   expect(doc.textContent).toMatch(/Could not load the knowledge base/);
   expect(doc.querySelectorAll('.kb-file')).toHaveLength(0);
@@ -214,7 +222,7 @@ test('a tree that fails to load says so instead of showing an empty corpus', asy
 
 test('opening the reader fetches the tree and groups it by category', async () => {
   installFetch();
-  const { doc } = await mountModal();
+  const { doc } = await mountPage();
 
   const labels = [...doc.querySelectorAll('.kb-group-label')].map((n) => n.textContent).join(' | ');
   expect(labels).toMatch(/Methodology/);
@@ -240,7 +248,7 @@ test('opening the reader fetches the tree and groups it by category', async () =
 
 test('selecting a file fetches it whole and renders it, escaping before it marks up', async () => {
   installFetch();
-  const { doc } = await mountModal();
+  const { doc } = await mountPage();
 
   // The tree is cached from the test above, so reopening the reader costs nothing.
   expect(requested).toEqual([]);
@@ -286,7 +294,7 @@ test('selecting a file fetches it whole and renders it, escaping before it marks
 
 test('a search runs against the API and a hit opens that file at that line', async () => {
   installFetch();
-  const { doc } = await mountModal();
+  const { doc } = await mountPage();
   await typeSearch(doc, 'IDOR');
 
   const searchCall = requested.find((u) => u.startsWith('/api/knowledge-base/search'));
@@ -321,7 +329,7 @@ test('a search runs against the API and a hit opens that file at that line', asy
 
 test('a file already read is served from the cache rather than downloaded again', async () => {
   installFetch();
-  const { doc } = await mountModal();
+  const { doc } = await mountPage();
 
   // Read in the test above. 607 KB must not cross the wire a second time because the operator
   // clicked away and back.
@@ -330,4 +338,24 @@ test('a file already read is served from the cache rather than downloaded again'
 
   expect(requested.filter((u) => u.startsWith('/api/knowledge-base/file'))).toHaveLength(0);
   expect(doc.querySelector('.kb-markdown').textContent).toContain('Full Response SSRF via Google Drive');
+});
+
+test('the page is not a dialog, and the address decides which article is open', async () => {
+  installFetch();
+  const { doc } = await mountPage('methodology/web-app-methodology.md');
+
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(doc.querySelector('h1').textContent).toBe('Knowledge base');
+  expect(doc.querySelector('.kb-doc-title').textContent).toBe('Web Application Bug Bounty Methodology');
+  expect(doc.querySelector('.kb-file-active').textContent).toContain('Web Application Bug Bounty Methodology');
+
+  const corpusRow = [...doc.querySelectorAll('.kb-file')].find((b) => b.textContent.includes('Top HackerOne'));
+  await click(corpusRow);
+  expect(address.path).toBe('reports/accepted/hackerone-top-reports.md');
+  expect(doc.querySelector('.kb-doc-title').textContent).toContain('Top HackerOne');
+
+  // Back button to the plain page.
+  await act(async () => { address.go(null); });
+  expect(doc.querySelector('.kb-markdown')).toBeNull();
+  expect(doc.textContent).toContain('Pick a file or search the corpus');
 });

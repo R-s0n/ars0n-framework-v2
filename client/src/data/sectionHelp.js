@@ -802,7 +802,7 @@ export const SECTION_HELP = {
           lessonKey: "subdomainScrapingTools",
           answers: [
             "Gau (GetAllUrls) discovers URLs and endpoints from web archives, providing historical subdomain information and revealing URL patterns that might indicate additional subdomains or services not currently active but historically significant.",
-            "Passive OSINT aggregates multiple free, key-less public sources (RapidDNS, URLScan.io, AlienVault OTX, HackerTarget) to discover subdomains that other observers have already recorded, without scraping search engines or sending any traffic to the target.",
+            "Passive OSINT aggregates multiple free, key-less public sources (RapidDNS, URLScan.io, HackerTarget) to discover subdomains that other observers have already recorded, without scraping search engines or sending any traffic to the target.",
             "Assetfinder specializes in fast DNS-based subdomain enumeration using multiple resolvers and data sources, providing rapid discovery of DNS-resolvable subdomains with minimal infrastructure impact.",
             "Certificate Transparency Log (CTL) searches reveal subdomains that have been issued SSL certificates, including internal or non-public subdomains that organizations secure with certificates but don't publicly advertise."
           ]

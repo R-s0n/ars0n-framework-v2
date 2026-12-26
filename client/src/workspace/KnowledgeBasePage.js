@@ -1,13 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Form } from 'react-bootstrap';
 import {
-  AppModal,
   Button,
   Callout,
   EmptyState,
   LoadingState,
   showToast,
-} from './ui';
+} from '../components/ui';
 import useDebounce from '../hooks/useDebounce';
 import { copyToClipboard } from '../utils/miscUtils';
 
@@ -259,8 +258,11 @@ function loadKnowledgeTree() {
   return treeInFlight;
 }
 
-export default function KnowledgeBaseModal({ show, onHide, handleClose }) {
-  const closeFn = onHide || handleClose;
+/**
+ * Knowledge base at #/knowledge-base, a page in the main container like Global scans. The open
+ * article is part of the address (#/knowledge-base/<path>), so reload, back and forward keep it.
+ */
+export default function KnowledgeBasePage({ articlePath = null, onOpenArticle = null }) {
   const [tree, setTree] = useState(treeCache || []);
   const [treeError, setTreeError] = useState('');
   const [treeLoading, setTreeLoading] = useState(false);
@@ -277,10 +279,10 @@ export default function KnowledgeBaseModal({ show, onHide, handleClose }) {
   const [searchError, setSearchError] = useState('');
 
   const pendingLine = useRef(null);
+  const wantedPath = useRef(null);
   const docRef = useRef(null);
 
   useEffect(() => {
-    if (!show) return undefined;
     let cancelled = false;
     setTreeLoading(true);
     setTreeError('');
@@ -297,16 +299,16 @@ export default function KnowledgeBaseModal({ show, onHide, handleClose }) {
     return () => {
       cancelled = true;
     };
-  }, [show]);
+  }, []);
 
-  const openFile = useCallback((path, line) => {
-    if (!path) return;
+  const showFile = useCallback((path) => {
+    wantedPath.current = path;
     setSelected(path);
-    pendingLine.current = line || null;
     setDocError('');
 
     const cached = docCache.get(path);
     if (cached) {
+      setDocLoading(false);
       setDoc({ ...cached });
       return;
     }
@@ -329,14 +331,37 @@ export default function KnowledgeBaseModal({ show, onHide, handleClose }) {
           html: renderMarkdown(content),
         };
         docCache.set(path, entry);
-        setDoc(entry);
+        if (wantedPath.current === path) setDoc(entry);
       })
-      .catch((e) => setDocError('Could not load ' + path + ': ' + e.message))
-      .finally(() => setDocLoading(false));
+      .catch((e) => {
+        if (wantedPath.current === path) setDocError('Could not load ' + path + ': ' + e.message);
+      })
+      .finally(() => {
+        if (wantedPath.current === path) setDocLoading(false);
+      });
   }, []);
 
+  // The address decides which article is open. Without one, the page shows the start state.
   useEffect(() => {
-    if (!show) return undefined;
+    if (articlePath) {
+      showFile(articlePath);
+      return;
+    }
+    wantedPath.current = null;
+    setSelected(null);
+    setDoc(null);
+    setDocError('');
+    setDocLoading(false);
+  }, [articlePath, showFile]);
+
+  const openFile = (path, line) => {
+    if (!path) return;
+    pendingLine.current = line || null;
+    if (path !== articlePath && onOpenArticle) onOpenArticle(path);
+    else showFile(path);
+  };
+
+  useEffect(() => {
     const q = debouncedQuery.trim();
     if (q.length < 2) {
       setHits(null);
@@ -368,14 +393,17 @@ export default function KnowledgeBaseModal({ show, onHide, handleClose }) {
     return () => {
       cancelled = true;
     };
-  }, [debouncedQuery, show]);
+  }, [debouncedQuery]);
 
   useEffect(() => {
-    if (!doc || pendingLine.current === null) return undefined;
+    const root = docRef.current;
+    if (!doc || !root) return undefined;
+    if (pendingLine.current === null) {
+      root.scrollTop = 0;
+      return undefined;
+    }
     const want = pendingLine.current;
     pendingLine.current = null;
-    const root = docRef.current;
-    if (!root) return undefined;
 
     const nodes = root.querySelectorAll('[data-kb-line]');
     let target = null;
@@ -433,18 +461,20 @@ export default function KnowledgeBaseModal({ show, onHide, handleClose }) {
   };
 
   return (
-    <AppModal
-      show={show}
-      onHide={closeFn}
-      size="full"
-      surface="workspace"
-      bodyFlush
-      title="Knowledge base"
-      lead={`${tree.length} ${tree.length === 1 ? 'file' : 'files'} embedded in the API binary`}
-    >
-      <div className="kb-layout" style={{ height: '100%', minHeight: 0 }}>
-        <aside className="kb-sidebar" style={{ width: '22rem', flex: '0 0 22rem' }}>
-          <div style={{ padding: 'var(--space-3)' }}>
+    <div className="af-global-page af-kb-page">
+      <header className="af-global-head">
+        <div>
+          <h1 className="af-global-title">Knowledge base</h1>
+          <p className="af-global-lead">
+            Methodology, checklists and disclosed reports.
+            {tree.length > 0 && ` ${tree.length} ${tree.length === 1 ? 'file' : 'files'}, all stored on this install.`}
+          </p>
+        </div>
+      </header>
+
+      <div className="kb-layout">
+        <aside className="kb-sidebar" aria-label="Knowledge base files">
+          <div className="kb-search">
             <Form.Control
               size="sm"
               type="search"
@@ -462,7 +492,7 @@ export default function KnowledgeBaseModal({ show, onHide, handleClose }) {
             </div>
           </div>
 
-          <div className="kb-sidebar-scroll" style={{ padding: '0 var(--space-3) var(--space-3)' }}>
+          <div className="kb-sidebar-scroll">
             {treeError && <Callout tone="danger" compact className="mb-2">{treeError}</Callout>}
             {searchError && <Callout tone="danger" compact className="mb-2">{searchError}</Callout>}
 
@@ -492,6 +522,7 @@ export default function KnowledgeBaseModal({ show, onHide, handleClose }) {
                         key={f.path}
                         type="button"
                         className={'kb-file' + (selected === f.path ? ' kb-file-active' : '')}
+                        aria-current={selected === f.path ? 'true' : undefined}
                         onClick={() => openFile(f.path)}
                         title={
                           f.path +
@@ -511,31 +542,23 @@ export default function KnowledgeBaseModal({ show, onHide, handleClose }) {
         </aside>
 
         <div className="kb-doc" ref={docRef}>
-          {docError && (
-            <div style={{ padding: 'var(--space-3)' }}>
-              <Callout tone="danger" compact>{docError}</Callout>
-            </div>
-          )}
-
-          {docLoading ? (
-            <div className="af-a6-scroll">
-              <LoadingState label="Loading document..." />
-            </div>
+          {docError ? (
+            <Callout tone="danger" compact className="mt-3">{docError}</Callout>
+          ) : docLoading ? (
+            <LoadingState label="Loading document..." />
           ) : !doc ? (
-            <div className="af-a6-scroll">
               <EmptyState
                 icon="bi-book"
                 title="Pick a file or search the corpus"
                 body="Methodology and checklists are instructional prose. Report files are a searchable corpus of disclosed findings."
               />
-            </div>
           ) : (
-            <div className="af-a6-scroll">
-              <div className="kb-doc-head af-kb-prose">
+            <>
+              <div className="kb-doc-head">
                 <div className="af-a5-split-head">
-                  <h3 style={{ margin: 0, fontSize: 'var(--font-size-20)', color: 'var(--text)' }}>
+                  <h2 className="kb-doc-title">
                     {doc.title || titleOf(selectedMeta) || doc.path}
-                  </h3>
+                  </h2>
                   <Button tier="secondary" size="sm" icon="bi-clipboard" onClick={() => handleCopyPath(doc.path)}>
                     Copy path
                   </Button>
@@ -555,10 +578,10 @@ export default function KnowledgeBaseModal({ show, onHide, handleClose }) {
                 className="kb-markdown af-kb-prose"
                 dangerouslySetInnerHTML={{ __html: doc.html }}
               />
-            </div>
+            </>
           )}
         </div>
       </div>
-    </AppModal>
+    </div>
   );
 }
