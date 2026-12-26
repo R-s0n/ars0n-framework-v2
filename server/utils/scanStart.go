@@ -11,7 +11,10 @@ import (
 	"github.com/gorilla/mux"
 )
 
-const scanStartResponseCap = 4096
+const (
+	scanStartResponseCap   = 4096
+	scanStartPlacementPeek = 1 << 20
+)
 
 type scanStartResponseRecorder struct {
 	http.ResponseWriter
@@ -79,13 +82,15 @@ func extractStartPlacement(r *http.Request) string {
 	if r == nil || r.Body == nil {
 		return ""
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-	if err != nil {
-		return ""
-	}
-	// Always restore the request body so the downstream handler reads it unchanged.
-	r.Body = io.NopCloser(bytes.NewReader(raw))
-	if len(bytes.TrimSpace(raw)) == 0 {
+	body := r.Body
+	raw, err := io.ReadAll(io.LimitReader(body, scanStartPlacementPeek))
+	// Put back what was read in front of what was not, so the handler gets the whole body even when it
+	// is larger than the peek (a CeWL wordlist or uploaded Nuclei templates).
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(raw), body), body}
+	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
 		return ""
 	}
 	var obj struct {

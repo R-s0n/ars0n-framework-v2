@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -140,5 +141,27 @@ func TestAutoScanWaiterEndsOnPartialAndAborted(t *testing.T) {
 	text := string(src)
 	if count := strings.Count(text, "isAutoScanStepFinished("); count < 3 {
 		t.Errorf("expected isAutoScanStepFinished to be defined and called by both waitForScanRow and cewl (found %d occurrences)", count)
+	}
+}
+
+// A start body larger than the placement peek must reach the handler whole: /cewl-wordlist/run carries
+// its wordlist in the body.
+func TestScanStartMiddlewareKeepsLargeBody(t *testing.T) {
+	orig := recordScanStartFn
+	defer func() { recordScanStartFn = orig }()
+	recordScanStartFn = func(context.Context, string, string, StartInfo) {}
+
+	payload := `{"wordlist":"` + strings.Repeat("a", 3<<20) + `"}`
+	got := 0
+	r := mux.NewRouter()
+	r.Use(ScanStartMiddleware)
+	r.HandleFunc("/httpx/run", func(w http.ResponseWriter, req *http.Request) {
+		b, _ := io.ReadAll(req.Body)
+		got = len(b)
+		w.WriteHeader(http.StatusAccepted)
+	}).Methods("POST")
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/httpx/run", strings.NewReader(payload)))
+	if got != len(payload) {
+		t.Fatalf("handler read %d of %d bytes", got, len(payload))
 	}
 }

@@ -49,8 +49,9 @@ func resolveInterruptedScansOnStartup(ctx context.Context) {
 		if kind.MemoryOnly || kind.Aggregate || kind.Table == "" || specializedTables[kind.Table] {
 			continue
 		}
+		// The last two words are from builds that stored the phase of an IP/Port scan as its status.
 		q := fmt.Sprintf(
-			`UPDATE %s SET %s = 'error', %s = $1 WHERE %s IN ('pending', 'queued', 'starting', 'running', 'processing')`,
+			`UPDATE %s SET %s = 'error', %s = $1 WHERE %s IN ('pending', 'queued', 'starting', 'running', 'processing', 'discovering_ips', 'port_scanning')`,
 			kind.Table, kind.StatusColName(), kind.ErrorColName(), kind.StatusColName(),
 		)
 		if tag, err := dbPool.Exec(ctx, q, interruptedMsg); err != nil {

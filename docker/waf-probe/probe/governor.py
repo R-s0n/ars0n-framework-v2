@@ -291,7 +291,7 @@ class Canary:
 
         healthy = 0
         latencies = []
-        while time.time() < deadline and healthy < probes:
+        while time.time() < deadline and healthy < probes and not self.governor.aborted:
             resp = self.check(reason="recovery")
             latencies.append(resp.ms)
             if resp.class_ in ("ok", "redirect", "not_found"):

@@ -395,7 +395,11 @@ var (
 			Stops:           StopsNow,
 			OnCancel:        "discard",
 			Deletable:       true,
-			StartRoutes:     []StartRoute{{Template: "/shuffledns/run", Method: "POST", Handler: RunShuffleDNSScan}},
+			StartRoutes: []StartRoute{
+				{Template: "/shuffledns/run", Method: "POST", Handler: RunShuffleDNSScan},
+				// Stores its row in shuffledns_scans, not in shufflednscustom_scans.
+				{Template: "/cewl-wordlist/run", Method: "POST", Handler: RunShuffleDNSWithWordlist},
+			},
 			Runners: []RunnerRef{
 				{File: "bruteForceUtils.go", Func: "ExecuteAndParseShuffleDNSScan"},
 				{File: "bruteForceUtils.go", Func: "ExecuteAndParseShuffleDNSWithWordlist"},
@@ -442,7 +446,6 @@ var (
 			Stops:           StopsNow,
 			OnCancel:        "discard",
 			Deletable:       true,
-			StartRoutes:     []StartRoute{{Template: "/cewl-wordlist/run", Method: "POST", Handler: RunShuffleDNSWithWordlist}},
 			Runners:         []RunnerRef{{File: "bruteForceUtils.go", Func: "ExecuteAndParseCeWLScan", IDVar: "shuffleDNSScanID"}},
 		},
 		{

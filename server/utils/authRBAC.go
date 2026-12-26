@@ -309,12 +309,12 @@ func ResolveChildScopeTargetID(ctx context.Context, spec ChildTargetLookup, reso
 			parentIDCol = "id"
 		}
 		q = fmt.Sprintf(
-			`SELECT p.%s::text FROM %s c JOIN %s p ON p.%s = c.%s WHERE c.%s::text = $1 LIMIT 1`,
+			`SELECT COALESCE(p.%s::text, '') FROM %s c JOIN %s p ON p.%s = c.%s WHERE c.%s::text = $1 LIMIT 1`,
 			targetCol, spec.Table, spec.ParentTable, parentIDCol, spec.ParentFKCol, spec.IDColumn,
 		)
 	} else {
 		q = fmt.Sprintf(
-			`SELECT %s::text FROM %s WHERE %s::text = $1 LIMIT 1`,
+			`SELECT COALESCE(%s::text, '') FROM %s WHERE %s::text = $1 LIMIT 1`,
 			targetCol, spec.Table, spec.IDColumn,
 		)
 	}

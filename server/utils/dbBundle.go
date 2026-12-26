@@ -1049,8 +1049,8 @@ func buildBundleInsertSQLForColumns(schema *bundleSchema, table string, cols []s
 	}
 	selected := make([]string, 0, len(cols))
 	for _, c := range schema.columns[table] {
-		if table == "scope_targets" && c == "created_by" {
-			// User UUIDs are install-local; never write a foreign install's created_by on import.
+		if (table == "scope_targets" && c == "created_by") || (table == "tool_preferences" && c == "updated_by") {
+			// User UUIDs are install-local; never write a foreign install's user id on import.
 			continue
 		}
 		if wanted[c] {

@@ -4298,6 +4298,30 @@ func saveKatanaCompanyConfig(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"status": "success"})
 }
 
+// visibleTargetSQL limits scope_targets st to those the caller may open. $2 is configReader(r).
+const visibleTargetSQL = `($2::uuid IS NULL
+						OR COALESCE(st.visibility, 'workspace') = 'workspace'
+						OR st.created_by = $2::uuid
+						OR EXISTS (SELECT 1 FROM scope_target_members m WHERE m.scope_target_id = st.id AND m.user_id = $2::uuid))`
+
+// configReader returns the user id visibleTargetSQL filters by, or nil for an admin, who sees all.
+func configReader(r *http.Request) interface{} {
+	if u := utils.AuthUserFromContext(r.Context()); u != nil && !u.IsAdmin() {
+		return u.ID
+	}
+	return nil
+}
+
+// canWriteConfig reports whether the caller may write a config to targetID.
+func canWriteConfig(r *http.Request, targetID string) bool {
+	u := utils.AuthUserFromContext(r.Context())
+	if u == nil {
+		return true
+	}
+	allowed, _, _, err := utils.CanAccessScopeTarget(r.Context(), u, targetID, true)
+	return err == nil && allowed
+}
+
 func getHttpxConfig(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	vars := mux.Vars(r)
@@ -4323,10 +4347,16 @@ func getHttpxConfig(w http.ResponseWriter, r *http.Request) {
 					`SELECT hc.config FROM httpx_configs hc
 					JOIN scope_targets st ON hc.scope_target_id = st.id
 					WHERE st.type = 'Wildcard' AND hc.scope_target_id != $1::uuid
-					ORDER BY hc.created_at DESC LIMIT 1`, scopeTargetID).Scan(&configJSON)
+						AND `+visibleTargetSQL+`
+					ORDER BY hc.created_at DESC LIMIT 1`, scopeTargetID, configReader(r)).Scan(&configJSON)
 
-				if fallbackErr == nil {
-					w.Write(configJSON)
+				var config map[string]interface{}
+				if fallbackErr == nil && json.Unmarshal(configJSON, &config) == nil {
+					// Headers and proxy can carry the other target's session.
+					for _, k := range []string{"customHeaders", "httpProxy", "proxy"} {
+						delete(config, k)
+					}
+					json.NewEncoder(w).Encode(config)
 					return
 				}
 			}
@@ -4391,7 +4421,7 @@ func saveHttpxConfig(w http.ResponseWriter, r *http.Request) {
 				defer rows.Close()
 				for rows.Next() {
 					var otherID string
-					if rows.Scan(&otherID) == nil {
+					if rows.Scan(&otherID) == nil && canWriteConfig(r, otherID) {
 						_, _ = dbPool.Exec(r.Context(), `
 							INSERT INTO httpx_configs (scope_target_id, config, created_at)
 							VALUES ($1::uuid, $2, NOW())
@@ -4451,7 +4481,8 @@ func getNucleiConfig(w http.ResponseWriter, r *http.Request) {
 					FROM nuclei_configs nc
 					JOIN scope_targets st ON nc.scope_target_id = st.id
 					WHERE st.type = 'Wildcard' AND nc.scope_target_id != $1::uuid
-					ORDER BY nc.created_at DESC LIMIT 1`, scopeTargetID).Scan(
+						AND `+visibleTargetSQL+`
+					ORDER BY nc.created_at DESC LIMIT 1`, scopeTargetID, configReader(r)).Scan(
 					&targets, &templates, &severities, &uploadedTemplates, &createdAt,
 					&targetMode, &templateIDs, &excludeIDs, &excludeTags, &advancedConfigJSON)
 
@@ -4464,6 +4495,10 @@ func getNucleiConfig(w http.ResponseWriter, r *http.Request) {
 					var advConfig map[string]interface{}
 					if len(advancedConfigJSON) > 0 {
 						json.Unmarshal(advancedConfigJSON, &advConfig)
+					}
+					// These can carry the other target's session or send this target's traffic elsewhere.
+					for _, k := range []string{"custom_headers", "proxy", "interactsh_server", "interactsh_token"} {
+						delete(advConfig, k)
 					}
 					json.NewEncoder(w).Encode(map[string]interface{}{
 						"targets":            []string{},
@@ -4614,7 +4649,7 @@ func saveNucleiConfig(w http.ResponseWriter, r *http.Request) {
 				defer rows.Close()
 				for rows.Next() {
 					var otherID string
-					if rows.Scan(&otherID) == nil {
+					if rows.Scan(&otherID) == nil && canWriteConfig(r, otherID) {
 						_, _ = dbPool.Exec(r.Context(), `
 							INSERT INTO nuclei_configs (scope_target_id, targets, templates, severities, uploaded_templates,
 								target_mode, template_ids, exclude_ids, exclude_tags, advanced_config, created_at)
