@@ -98,6 +98,7 @@ export function VectorScanCard({
   onConfig = null,
   onScan = null,
   onResults = null,
+  onHistory = null,
 }) {
   const storeScan = useScanState(tool.key);
   const { isTurnedOff } = useToolPreferences();
@@ -185,6 +186,7 @@ export function VectorScanCard({
             onClick: () => onResults?.(tool),
           },
         ],
+        ...(onHistory ? { history: { onClick: () => onHistory(tool) } } : {}),
         configure: {
           disabled,
           onClick: () => onConfig?.(tool),
@@ -234,6 +236,11 @@ export function URLAttackToolSectionBody({ ws, section }) {
               onConfig={(t) => handleAttackToolAction('Config', t)}
               onScan={(t) => handleAttackToolAction('Scan', t)}
               onResults={(t) => handleAttackToolAction('Results', t)}
+              onHistory={
+                ws.openRunHistory
+                  ? (t) => ws.openRunHistory(t.key, { category: section.key, sectionTitle: section.title })
+                  : null
+              }
             />
           ),
         }))}

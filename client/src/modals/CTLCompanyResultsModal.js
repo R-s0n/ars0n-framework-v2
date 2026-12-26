@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { AppModal, DataTable, StatusPill, EmptyState, ErrorBanner } from '../components/ui';
+import { AppModal, DataTable, RunHistorySheet, StatusPill, EmptyState, ErrorBanner } from '../components/ui';
 import { formatCount, formatDuration, formatEmpty } from '../utils/formatters';
 
 export const CTLCompanyResultsModal = ({
@@ -92,72 +92,21 @@ export const CTLCompanyHistoryModal = ({
   showCTLCompanyHistoryModal,
   handleCloseCTLCompanyHistoryModal,
   ctlCompanyScans = [],
+  scopeTarget = '',
 }) => {
-  const rows = useMemo(() => {
-    const list = Array.isArray(ctlCompanyScans) ? ctlCompanyScans : [];
-    return list.map((scan, idx) => ({
-      ...scan,
-      id: scan.scan_id ?? idx,
-      domainCount: scan.result ? scan.result.split('\n').filter((l) => l.trim()).length : 0,
-    }));
-  }, [ctlCompanyScans]);
-
-  const columns = useMemo(() => [
-    { key: 'company_name', label: 'Company Name', sortable: true, accessor: (r) => formatEmpty(r.company_name) },
-    {
-      key: 'status',
-      label: 'Status',
-      sortable: true,
-      width: '140px',
-      render: (r) => <StatusPill status={r.status} />,
-    },
-    {
-      key: 'domainCount',
-      label: 'Domains',
-      sortable: true,
-      width: '110px',
-      cellClassName: 'af-mono',
-      render: (r) => formatCount(r.domainCount),
-    },
-    {
-      key: 'execution_time',
-      label: 'Execution Time',
-      sortable: true,
-      width: '140px',
-      accessor: (r) => formatDuration(r.execution_time),
-      cellClassName: 'af-mono text-secondary',
-    },
-    {
-      key: 'created_at',
-      label: 'Created At',
-      sortable: true,
-      sortValue: (r) => (r.created_at ? new Date(r.created_at).getTime() : 0),
-      render: (r) => (r.created_at ? new Date(r.created_at).toLocaleString() : '-'),
-      cellClassName: 'af-mono text-secondary',
-    },
-    { key: 'scan_id', label: 'Scan ID', sortable: true, accessor: (r) => formatEmpty(r.scan_id), cellClassName: 'af-mono small text-secondary' },
-  ], []);
-
+  const targetPrefix = scopeTarget ? `${scopeTarget} \u00b7 ` : '';
   return (
-    <AppModal
+    <RunHistorySheet
       show={showCTLCompanyHistoryModal}
       onHide={handleCloseCTLCompanyHistoryModal}
-      title="CTL Company Scan History"
-      badge={<span className="af-tag af-num">{formatCount(rows.length)}</span>}
-      size="xl"
-      showDefaultClose
-    >
-      <DataTable
-        columns={columns}
-        rows={rows}
-        searchable
-        searchPlaceholder="Filter CTL scan history..."
-        exportable
-        exportFilename="ctl-company-history.csv"
-        initialSort={{ key: 'created_at', dir: 'desc' }}
-        emptyTitle="No CTL Company scan history"
-        emptyDescription="Run a CTL Company scan to see scan history here."
-      />
-    </AppModal>
+      title="CTL history"
+      lead={`${targetPrefix}Root domains (open sources) \u00b7 select a run to see it`}
+      runs={ctlCompanyScans}
+      foundLabel="Domains"
+      foundValue={(scan) => (scan?.result ? String(scan.result).split('\n').filter((l) => l.trim()).length : 0)}
+      tableId="ctl-company-history"
+      emptyTitle="No CTL runs yet"
+      emptyDescription="Run a CTL scan to see run history here."
+    />
   );
 };

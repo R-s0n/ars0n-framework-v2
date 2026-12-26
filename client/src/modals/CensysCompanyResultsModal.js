@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { AppModal, DataTable, StatusPill, EmptyState, ErrorBanner } from '../components/ui';
+import { AppModal, DataTable, RunHistorySheet, StatusPill, EmptyState, ErrorBanner } from '../components/ui';
 import { formatCount, formatDuration, formatEmpty } from '../utils/formatters';
 
 export const CensysCompanyResultsModal = ({
@@ -92,83 +92,28 @@ export const CensysCompanyHistoryModal = ({
   show,
   handleClose,
   scans = [],
+  scopeTarget = '',
 }) => {
-  const rows = useMemo(() => {
-    const list = Array.isArray(scans) ? scans : [];
-    return list.map((scan, idx) => {
-      let count = 0;
-      if (scan?.result) {
-        try {
-          count = JSON.parse(scan.result)?.domains?.length || 0;
-        } catch {
-          count = 0;
-        }
-      }
-      return { ...scan, id: scan.scan_id ?? idx, domainCount: count };
-    });
-  }, [scans]);
-
-  const columns = useMemo(() => [
-    { key: 'company_name', label: 'Company Name', sortable: true, accessor: (r) => formatEmpty(r.company_name) },
-    {
-      key: 'status',
-      label: 'Status',
-      sortable: true,
-      width: '150px',
-      render: (r) => (
-        <StatusPill
-          status={r.status}
-          label={r.status === 'error' && (r.error?.includes('401') || r.error?.includes('Unauthorized')) ? 'Auth Error' : undefined}
-        />
-      ),
-    },
-    {
-      key: 'domainCount',
-      label: 'Domains',
-      sortable: true,
-      width: '110px',
-      cellClassName: 'af-mono',
-      render: (r) => formatCount(r.domainCount),
-    },
-    {
-      key: 'execution_time',
-      label: 'Execution Time',
-      sortable: true,
-      width: '140px',
-      accessor: (r) => formatDuration(r.execution_time),
-      cellClassName: 'af-mono text-secondary',
-    },
-    {
-      key: 'created_at',
-      label: 'Created At',
-      sortable: true,
-      sortValue: (r) => (r.created_at ? new Date(r.created_at).getTime() : 0),
-      render: (r) => (r.created_at ? new Date(r.created_at).toLocaleString() : '-'),
-      cellClassName: 'af-mono text-secondary',
-    },
-    { key: 'scan_id', label: 'Scan ID', sortable: true, accessor: (r) => formatEmpty(r.scan_id), cellClassName: 'af-mono small text-secondary' },
-  ], []);
-
+  const targetPrefix = scopeTarget ? `${scopeTarget} \u00b7 ` : '';
   return (
-    <AppModal
+    <RunHistorySheet
       show={show}
       onHide={handleClose}
-      title="Censys Company Scan History"
-      badge={<span className="af-tag af-num">{formatCount(rows.length)}</span>}
-      size="xl"
-      showDefaultClose
-    >
-      <DataTable
-        columns={columns}
-        rows={rows}
-        searchable
-        searchPlaceholder="Filter Censys scan history..."
-        exportable
-        exportFilename="censys-company-history.csv"
-        initialSort={{ key: 'created_at', dir: 'desc' }}
-        emptyTitle="No scan history available"
-        emptyDescription="Run a Censys Company scan to see scan history here."
-      />
-    </AppModal>
+      title="Censys history"
+      lead={`${targetPrefix}Root domains (API sources) \u00b7 select a run to see it`}
+      runs={scans}
+      foundLabel="Domains"
+      foundValue={(scan) => {
+        if (!scan?.result) return 0;
+        try {
+          return JSON.parse(scan.result)?.domains?.length || 0;
+        } catch {
+          return 0;
+        }
+      }}
+      tableId="censys-company-history"
+      emptyTitle="No Censys runs yet"
+      emptyDescription="Run a Censys scan to see run history here."
+    />
   );
 };

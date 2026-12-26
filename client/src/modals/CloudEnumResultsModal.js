@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AppModal, DataTable, StatusPill, EmptyState, ErrorBanner } from '../components/ui';
+import { AppModal, DataTable, RunHistorySheet, StatusPill, EmptyState, ErrorBanner } from '../components/ui';
 import { formatCount, formatDuration, formatEmpty } from '../utils/formatters';
 
 function parseCloudEnumAssets(result) {
@@ -202,72 +202,21 @@ export const CloudEnumHistoryModal = ({
   showCloudEnumHistoryModal,
   handleCloseCloudEnumHistoryModal,
   cloudEnumScans = [],
+  scopeTarget = '',
 }) => {
-  const rows = useMemo(() => {
-    const list = Array.isArray(cloudEnumScans) ? cloudEnumScans : [];
-    return list.map((scan, idx) => ({
-      ...scan,
-      id: scan.scan_id ?? idx,
-      assetCount: parseCloudEnumAssets(scan.result).length,
-    }));
-  }, [cloudEnumScans]);
-
-  const columns = useMemo(() => [
-    { key: 'company_name', label: 'Company Name', sortable: true, accessor: (r) => formatEmpty(r.company_name) },
-    {
-      key: 'status',
-      label: 'Status',
-      sortable: true,
-      width: '140px',
-      render: (r) => <StatusPill status={r.status} />,
-    },
-    {
-      key: 'assetCount',
-      label: 'Assets Found',
-      sortable: true,
-      width: '130px',
-      cellClassName: 'af-mono',
-      render: (r) => formatCount(r.assetCount),
-    },
-    {
-      key: 'execution_time',
-      label: 'Execution Time',
-      sortable: true,
-      width: '140px',
-      accessor: (r) => formatDuration(r.execution_time),
-      cellClassName: 'af-mono text-secondary',
-    },
-    {
-      key: 'created_at',
-      label: 'Created At',
-      sortable: true,
-      sortValue: (r) => (r.created_at ? new Date(r.created_at).getTime() : 0),
-      render: (r) => (r.created_at ? new Date(r.created_at).toLocaleString() : '-'),
-      cellClassName: 'af-mono text-secondary',
-    },
-    { key: 'scan_id', label: 'Scan ID', sortable: true, accessor: (r) => formatEmpty(r.scan_id), cellClassName: 'af-mono small text-secondary' },
-  ], []);
-
+  const targetPrefix = scopeTarget ? `${scopeTarget} \u00b7 ` : '';
   return (
-    <AppModal
+    <RunHistorySheet
       show={showCloudEnumHistoryModal}
       onHide={handleCloseCloudEnumHistoryModal}
-      title="Cloud Enum Scan History"
-      badge={<span className="af-tag af-num">{formatCount(rows.length)}</span>}
-      size="xl"
-      showDefaultClose
-    >
-      <DataTable
-        columns={columns}
-        rows={rows}
-        searchable
-        searchPlaceholder="Filter Cloud Enum scan history..."
-        exportable
-        exportFilename="cloud-enum-history.csv"
-        initialSort={{ key: 'created_at', dir: 'desc' }}
-        emptyTitle="No scan history available"
-        emptyDescription="Cloud Enum scans will appear here once completed."
-      />
-    </AppModal>
+      title="Cloud Enum history"
+      lead={`${targetPrefix}Cloud assets (enumeration) \u00b7 select a run to see it`}
+      runs={cloudEnumScans}
+      foundLabel="Cloud assets"
+      foundValue={(scan) => parseCloudEnumAssets(scan?.result).length}
+      tableId="cloud-enum-history"
+      emptyTitle="No Cloud Enum runs yet"
+      emptyDescription="Run a Cloud Enum scan to see run history here."
+    />
   );
 };

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Nav, Button, Alert } from 'react-bootstrap';
-import { AppModal, DataTable, StatusPill, LoadingState, EmptyState, ErrorBanner } from '../components/ui';
+import { AppModal, DataTable, RunHistorySheet, StatusPill, LoadingState, EmptyState, ErrorBanner } from '../components/ui';
 import { formatCount, formatDuration, formatEmpty } from '../utils/formatters';
 
 export const MetabigorCompanyResultsModal = ({
@@ -264,61 +264,21 @@ export const MetabigorCompanyHistoryModal = ({
   showMetabigorCompanyHistoryModal,
   handleCloseMetabigorCompanyHistoryModal,
   metabigorCompanyScans = [],
+  scopeTarget = '',
 }) => {
-  const rows = useMemo(
-    () => (Array.isArray(metabigorCompanyScans) ? metabigorCompanyScans : []),
-    [metabigorCompanyScans]
-  );
-
-  const columns = useMemo(() => [
-    { key: 'company_name', label: 'Company Name', sortable: true, accessor: (r) => formatEmpty(r.company_name) },
-    {
-      key: 'status',
-      label: 'Status',
-      sortable: true,
-      width: '140px',
-      render: (r) => <StatusPill status={r.status} />,
-    },
-    {
-      key: 'execution_time',
-      label: 'Execution Time',
-      sortable: true,
-      width: '150px',
-      accessor: (r) => formatDuration(r.execution_time),
-      cellClassName: 'af-mono text-secondary',
-    },
-    {
-      key: 'created_at',
-      label: 'Created At',
-      sortable: true,
-      sortValue: (r) => (r.created_at ? new Date(r.created_at).getTime() : 0),
-      render: (r) => (r.created_at ? new Date(r.created_at).toLocaleString() : '-'),
-      cellClassName: 'af-mono text-secondary',
-    },
-  ], []);
-
+  const targetPrefix = scopeTarget ? `${scopeTarget} \u00b7 ` : '';
   return (
-    <AppModal
+    <RunHistorySheet
       show={showMetabigorCompanyHistoryModal}
       onHide={handleCloseMetabigorCompanyHistoryModal}
-      title="Metabigor Scan History"
-      subtitle="Network & ASN discovery runs"
-      badge={<span className="af-tag af-num">{formatCount(rows.length)}</span>}
-      size="xl"
-      showDefaultClose
-    >
-      <DataTable
-        columns={columns}
-        rows={rows}
-        rowKey={(r, i) => r.scan_id ?? r.id ?? i}
-        searchable
-        searchPlaceholder="Filter scan history..."
-        exportable
-        exportFilename="metabigor-history.csv"
-        initialSort={{ key: 'created_at', dir: 'desc' }}
-        emptyTitle="No Metabigor scans found"
-        emptyDescription="Run a Metabigor scan to see scan history here."
-      />
-    </AppModal>
+      title="Metabigor history"
+      lead={`${targetPrefix}ASN and network ranges \u00b7 select a run to see it`}
+      runs={metabigorCompanyScans}
+      foundLabel="Network ranges"
+      foundValue={(scan) => Number(scan?.network_ranges_count ?? scan?.ranges_count ?? 0)}
+      tableId="metabigor-company-history"
+      emptyTitle="No Metabigor runs yet"
+      emptyDescription="Run a Metabigor scan to see run history here."
+    />
   );
 };

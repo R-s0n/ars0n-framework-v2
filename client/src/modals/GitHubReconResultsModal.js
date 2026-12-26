@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { AppModal, DataTable, StatusPill, EmptyState, ErrorBanner } from '../components/ui';
+import { AppModal, DataTable, RunHistorySheet, StatusPill, EmptyState, ErrorBanner } from '../components/ui';
 import { formatCount, formatDuration, formatEmpty } from '../utils/formatters';
 
 function parseGitHubDomains(result) {
@@ -115,72 +115,21 @@ export const GitHubReconHistoryModal = ({
   show,
   handleClose,
   scans = [],
+  scopeTarget = '',
 }) => {
-  const rows = useMemo(() => {
-    const list = Array.isArray(scans) ? scans : [];
-    return list.map((scan, idx) => ({
-      ...scan,
-      id: scan.scan_id ?? idx,
-      domainCount: parseGitHubDomains(scan.result).length,
-    }));
-  }, [scans]);
-
-  const columns = useMemo(() => [
-    { key: 'company_name', label: 'Company Name', sortable: true, accessor: (r) => formatEmpty(r.company_name) },
-    {
-      key: 'status',
-      label: 'Status',
-      sortable: true,
-      width: '140px',
-      render: (r) => <StatusPill status={r.status} />,
-    },
-    {
-      key: 'domainCount',
-      label: 'Domains',
-      sortable: true,
-      width: '110px',
-      cellClassName: 'af-mono',
-      render: (r) => formatCount(r.domainCount),
-    },
-    {
-      key: 'execution_time',
-      label: 'Execution Time',
-      sortable: true,
-      width: '140px',
-      accessor: (r) => formatDuration(r.execution_time),
-      cellClassName: 'af-mono text-secondary',
-    },
-    {
-      key: 'created_at',
-      label: 'Created At',
-      sortable: true,
-      sortValue: (r) => (r.created_at ? new Date(r.created_at).getTime() : 0),
-      render: (r) => (r.created_at ? new Date(r.created_at).toLocaleString() : '-'),
-      cellClassName: 'af-mono text-secondary',
-    },
-    { key: 'scan_id', label: 'Scan ID', sortable: true, accessor: (r) => formatEmpty(r.scan_id), cellClassName: 'af-mono small text-secondary' },
-  ], []);
-
+  const targetPrefix = scopeTarget ? `${scopeTarget} \u00b7 ` : '';
   return (
-    <AppModal
+    <RunHistorySheet
       show={show}
       onHide={handleClose}
-      title="GitHub Recon Scan History"
-      badge={<span className="af-tag af-num">{formatCount(rows.length)}</span>}
-      size="xl"
-      showDefaultClose
-    >
-      <DataTable
-        columns={columns}
-        rows={rows}
-        searchable
-        searchPlaceholder="Filter GitHub Recon history..."
-        exportable
-        exportFilename="github-recon-history.csv"
-        initialSort={{ key: 'created_at', dir: 'desc' }}
-        emptyTitle="No scan history available"
-        emptyDescription="Run a GitHub Recon scan to see scan history here."
-      />
-    </AppModal>
+      title="GitHub Recon Tools history"
+      lead={`${targetPrefix}Root domains (API sources) \u00b7 select a run to see it`}
+      runs={scans}
+      foundLabel="Domains"
+      foundValue={(scan) => parseGitHubDomains(scan?.result).length}
+      tableId="github-recon-history"
+      emptyTitle="No GitHub Recon Tools runs yet"
+      emptyDescription="Run a GitHub Recon Tools scan to see run history here."
+    />
   );
 };
