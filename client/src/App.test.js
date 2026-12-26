@@ -238,13 +238,24 @@ describe('App', () => {
     await start();
     await screen.findByText(/12 live web servers/);
     await click(targetBar());
+    await click(screen.getByRole('link', { name: /Manage scope targets/ }));
     await click(await screen.findByRole('checkbox', { name: 'Select One Corp' }));
     await click(screen.getByRole('button', { name: 'Delete 1 target' }));
     await click(screen.getAllByRole('button', { name: /^Delete / }).pop());
     await waitFor(() => expect(targetBar()).toHaveAccessibleName(/Two Corp/));
-    await click(targetBar());
+    await click(screen.getByRole('link', { name: 'Workspace' }));
     await waitFor(() => expect(screen.getAllByText(/Not run yet/).length).toBeGreaterThan(0));
     expect(screen.queryByText(/12 live web servers/)).toBeNull();
+  });
+
+  test('the switcher opens in place, and choosing a target from another page opens its workspace', async () => {
+    await renderApp([A, B], '#/global-scans');
+    expect(document.title).toBe('Global scans \u00b7 Ars0n Framework');
+    await click(targetBar());
+    expect(window.location.hash).toBe('#/global-scans');
+    await click(screen.getByRole('option', { name: 'https://b.example' }));
+    await waitFor(() => expect(targetBar()).toHaveAccessibleName(/b\.example/));
+    await waitFor(() => expect(window.location.hash).toBe('#/url/overview'));
   });
 
   test('an answer for the old target that arrives after a switch is dropped', async () => {

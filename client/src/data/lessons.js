@@ -3892,13 +3892,13 @@ export const lessons = {
         icon: "fa-search",
         content: [
           "Passive OSINT aggregates subdomains from multiple free, public reconnaissance sources in a single pass, unioning their results so a subdomain indexed by any one source is captured. It fills the role the classic Sublist3r tool once played, but without the fragile search-engine scraping that modern bot-detection and CAPTCHAs have rendered unreliable.",
-          "The tool queries free, key-less data sources that each observe the internet differently: RapidDNS and HackerTarget expose large passive-DNS datasets of previously observed hostname-to-IP mappings, URLScan.io indexes hostnames seen while scanning submitted URLs, and AlienVault OTX contributes passive-DNS records from its threat-intelligence community.",
+          "The tool queries free, key-less data sources that each observe the internet differently: RapidDNS and HackerTarget expose large passive-DNS datasets of previously observed hostname-to-IP mappings, and URLScan.io indexes hostnames seen while scanning submitted URLs.",
           "Because each source is queried independently and best-effort, a single source being rate-limited or temporarily unavailable does not fail the scan - the remaining sources still contribute, and the union is deduplicated and validated so every result is a genuine subdomain of the target.",
           "This passive approach never sends traffic to the target's own infrastructure; it only reads what third parties have already recorded, making it a quiet, low-risk first step that surfaces forgotten development, staging, and legacy hosts other observers have catalogued over time."
         ],
         keyPoints: [
           "Unions several free, no-API-key passive sources in one pass",
-          "Passive DNS (RapidDNS, HackerTarget, OTX) plus URL indexing (URLScan.io)",
+          "Passive DNS (RapidDNS, HackerTarget) plus URL indexing (URLScan.io)",
           "Best-effort per source: one failing source doesn't fail the scan",
           "Sends no traffic to the target - reads only third-party records"
         ],
@@ -3930,7 +3930,7 @@ export const lessons = {
     ],
     practicalTips: [
       "Leverage Gau's historical intelligence to discover legacy infrastructure and development environments that might still be accessible but no longer actively maintained",
-      "Use Passive OSINT to union several free public sources at once (RapidDNS, URLScan.io, OTX, HackerTarget), surfacing hosts other observers have catalogued without touching the target's own infrastructure",
+      "Use Passive OSINT to union several free public sources at once (RapidDNS, URLScan.io, HackerTarget), surfacing hosts other observers have catalogued without touching the target's own infrastructure",
       "Employ Assetfinder for rapid DNS-based discovery when speed and efficiency are priorities while maintaining comprehensive coverage of DNS-resolvable organizational assets",
       "Utilize CTL analysis to discover subdomains with issued certificates, including internal environments that organizations secure but don't publicly advertise",
       "Execute tools in parallel to maximize efficiency while ensuring comprehensive coverage across different discovery vectors and data source categories",
@@ -3946,7 +3946,7 @@ export const lessons = {
       {
         title: "Passive Subdomain Sources Guide",
         url: "https://sidxparab.gitbook.io/subdomain-enumeration-guide/passive-enumeration/passive-sources",
-        description: "Overview of the free, no-API-key passive sources this scan aggregates (RapidDNS, URLScan.io, OTX, HackerTarget, and more)"
+        description: "Overview of the free, no-API-key passive sources this scan aggregates (RapidDNS, URLScan.io, HackerTarget), and others like them"
       },
       {
         title: "Certificate Transparency Research",

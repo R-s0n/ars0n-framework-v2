@@ -50,6 +50,15 @@ describe('Hash routing, SectionHeader, SectionHelp, CopyText, and Pager (BUILD-S
       sectionId: null,
     });
 
+    const article = parseHashRoute('#/knowledge-base/reports/accepted/top%20reports.md');
+    expect(article).toEqual({
+      view: 'knowledge-base',
+      workflow: null,
+      sectionId: 'reports/accepted/top reports.md',
+    });
+    expect(serializeHashRoute(article)).toBe('#/knowledge-base/reports/accepted/top%20reports.md');
+    expect(parseHashRoute('#/knowledge-base/%E0%A4%A')).toMatchObject({ sectionId: '%E0%A4%A' });
+
     expect(isValidSectionId('url', 'xss')).toBe(true);
     expect(isValidSectionId('url', 'overview')).toBe(true);
     expect(isValidSectionId('url', 'no-such-section')).toBe(false);

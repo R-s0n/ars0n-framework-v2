@@ -22,8 +22,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - **Quiet `.rs0n` imports:** Importing a file never starts traffic. Auto scans that were still running when the file was exported arrive as interrupted, and imported session keepers and self-refreshing tokens arrive switched off. Older files with two unfinished auto scans on one target no longer lose rows, and imports of `1.0` files report the rows that really loaded.
+- **Passive OSINT:** A target nobody has catalogued yet is a completed scan with 0 subdomains, not a failed one. The scan fails only when no source answers. AlienVault OTX was removed because its API now needs an account.
 
 ### Changed
+- **Scope target switcher and Knowledge base:** The switcher is a dropdown with a filter and a link to the Scope targets page. The Knowledge base is a full page with a link for every article.
 - **Frontend Performance & Design System (Phase 3):** Set global `data-bs-theme="dark"` and `color-scheme: dark`, unified semantic `--af-*` tokens in `client/src/styles/tokens.css`, removed 21 unscoped `<style>` blocks, built shared UI primitives (`ErrorBoundary`, `ToastProvider`, `ConfirmModal`, `AppModal`, `StateBlocks`, `ToolCard`, `DataTable`), replaced all native `window.confirm()`/`window.alert()` popups, lazy-loaded all 115 modals and the attack catalog (cutting initial JS by 81% from 3.29 MB to 628 KB), converted LaunchPad PNGs to AVIF (-93%), unified icons onto `bootstrap-icons`, and wired error toasts onto scan launchers.
 
 ## [beta-0.1.2] - 2026-08-01

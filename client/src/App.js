@@ -560,11 +560,12 @@ const ConfigureMetaDataModal = lazy(() => import('./modals/ConfigureMetaDataModa
 const ROIReport = lazy(() => import('./components/ROIReport'));
 // Lazy because it ships its own markdown renderer and nobody opens the reader on page load. Nothing
 // of it, code or content, is paid for until the book icon is clicked.
-const KnowledgeBaseModal = lazy(() => import('./components/KnowledgeBaseModal.js'));
 
 // URLToolCard and FlowCardMetric moved to client/src/workspace/shared/ in Area 1c.
 
 const URL_CRAWLER_KEYS = new Set(['waybackurls', 'gau-url', 'linkfinder-url', 'katana-url', 'gospider-url']);
+
+const PAGE_TITLES = { 'global-scans': 'Global scans', 'knowledge-base': 'Knowledge base' };
 
 function App() {
   const [showScanHistoryModal, setShowScanHistoryModal] = useState(false);
@@ -763,11 +764,6 @@ function App() {
   const [autoScanSessions, setAutoScanSessions] = useState([]);
 
   const [showNotesModal, setShowNotesModal] = useState(false);
-  const showKnowledgeBaseModal = route.view === 'knowledge-base';
-  const setShowKnowledgeBaseModal = useCallback((open) => {
-    if (open) navigate('#/knowledge-base');
-    else replace(lastWorkspaceHash.current || '#/');
-  }, [navigate, replace, lastWorkspaceHash]);
   const [isWildfireRunning, setIsWildfireRunning] = useState(false);
   const [, setWildfireCancelled] = useState(false);
   const [wildfireProgress, setWildfireProgress] = useState(null);
@@ -4633,13 +4629,21 @@ function App() {
     }
     userTargetSwitchRef.current = true;
     linkedSectionHashRef.current = sectionHash;
-    // The route effect stays on Scope targets, because a delete there changes the target too.
-    if (route.view === 'targets') {
+    // Choosing a target opens its workspace from every page. The route effect does not do that on its
+    // own, because deleting a target on Scope targets changes the active target too.
+    if (route.view !== 'workspace') {
       const wf = workflowForTargetType(target.type);
       navigate(sectionHash || `#/${wf}/${resolveRememberedSection(wf, target.id)}`);
     }
     await handleActiveSelect(target);
   };
+
+  // Pages that do not depend on a target: title and scroll position once per visit.
+  useEffect(() => {
+    if (!PAGE_TITLES[route.view]) return;
+    document.title = `${PAGE_TITLES[route.view]} \u00b7 Ars0n Framework`;
+    if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
+  }, [route.view]);
 
   // Keep hash route aligned with targets/active target, remember section, scroll top, focus h1, set title (1.5.2, 1.5.5).
   useEffect(() => {
@@ -4653,7 +4657,7 @@ function App() {
     }
     if (scopeTargets.length === 0) {
       prevActiveTargetIdRef.current = null;
-      document.title = 'Ars0n Framework';
+      if (!PAGE_TITLES[route.view]) document.title = 'Ars0n Framework';
       if (route.view === 'workspace' && window.location.hash && window.location.hash !== '#/') {
         replace('#/');
       }
@@ -9824,18 +9828,6 @@ function App() {
         activeTarget={activeTarget}
       /></Suspense>)}
 
-      {/* Target independent: the knowledge base is the same corpus whatever is selected, which is why
-          it hangs off the header rather than a workflow card. */}
-      {/* Mounted only once opened. Rendering a lazy component with show={false}, which is what the
-          other modals here do, still pulls its chunk on page load and so buys nothing. */}
-      {showKnowledgeBaseModal && (
-        <Suspense fallback={<div />}>
-          <KnowledgeBaseModal
-            show={showKnowledgeBaseModal}
-            onHide={() => setShowKnowledgeBaseModal(false)}
-          />
-        </Suspense>
-      )}
     </WorkspaceContext.Provider>
       </ActivityProvider>
       </ToolPreferencesProvider>

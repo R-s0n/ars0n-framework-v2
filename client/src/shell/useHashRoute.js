@@ -35,6 +35,14 @@ export function resolveRememberedSection(workflowKey, scopeTargetId) {
   return 'overview';
 }
 
+function decodePath(path) {
+  try {
+    return decodeURI(path);
+  } catch {
+    return path;
+  }
+}
+
 export function parseHashRoute(rawHash) {
   const cleaned = String(rawHash || '').replace(/^#\/?/, '').replace(/\/+$/, '');
   if (!cleaned) {
@@ -50,7 +58,8 @@ export function parseHashRoute(rawHash) {
     return { view: 'global-scans', workflow: null, sectionId: null };
   }
   if (head === 'knowledge-base') {
-    return { view: 'knowledge-base', workflow: null, sectionId: parts[1] || null };
+    // Article paths have folders: #/knowledge-base/methodology/web-app-methodology.md
+    return { view: 'knowledge-base', workflow: null, sectionId: decodePath(parts.slice(1).join('/')) || null };
   }
   if (head === 'tools') {
     return { view: 'tools', workflow: null, sectionId: null };
@@ -70,7 +79,7 @@ export function serializeHashRoute(route) {
   if (route.view === 'targets') return '#/targets';
   if (route.view === 'global-scans') return '#/global-scans';
   if (route.view === 'knowledge-base') {
-    return route.sectionId ? `#/knowledge-base/${route.sectionId}` : '#/knowledge-base';
+    return route.sectionId ? `#/knowledge-base/${encodeURI(route.sectionId)}` : '#/knowledge-base';
   }
   if (route.view === 'tools') return '#/tools';
   if (route.view === 'workspace' && route.workflow) {

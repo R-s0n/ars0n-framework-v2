@@ -11,7 +11,9 @@ import Toolbar from './Toolbar';
 import TargetBar from './TargetBar';
 import WorkflowRail from './WorkflowRail';
 import ActivityDrawer from './ActivityDrawer';
+import { serializeHashRoute } from './useHashRoute';
 
+const KnowledgeBasePage = lazy(() => import('../workspace/KnowledgeBasePage'));
 const AutoScanConfigModal = lazy(() => import('../modals/autoScanConfigModal'));
 
 /**
@@ -36,6 +38,7 @@ export default function AppShell({
     isWildfireRunning,
     fetchScopeTargets,
     handleOpen,
+    selectTarget,
     handleOpenSettingsModal,
     setShowNotesModal,
     setShowAccountSecurityModal,
@@ -54,10 +57,11 @@ export default function AppShell({
   const isError = targetsLoaded && targetsLoadError;
   const isLoading = !targetsLoaded;
   const isGlobalScans = route?.view === 'global-scans';
-  const showRail = !isLoading && !isError && !isEmpty && !isGlobalScans && route?.view !== 'targets' && Boolean(activeWorkflowDef);
+  const isKnowledgeBase = route?.view === 'knowledge-base';
+  const showRail = !isLoading && !isError && !isEmpty && !isGlobalScans && !isKnowledgeBase && route?.view !== 'targets' && Boolean(activeWorkflowDef);
 
-  const workDataView = isGlobalScans
-    ? 'global-scans'
+  const workDataView = isGlobalScans || isKnowledgeBase
+    ? route.view
     : isEmpty || isLoading || isError
       ? 'empty'
       : route?.view === 'targets'
@@ -65,7 +69,17 @@ export default function AppShell({
         : 'workspace';
 
   let paneContent = null;
-  if (isLoading) {
+  if (isKnowledgeBase) {
+    // The same files whatever is selected, so it does not wait for the target list.
+    paneContent = (
+      <Suspense fallback={<LoadingState message="Loading knowledge base…" />}>
+        <KnowledgeBasePage
+          articlePath={route.sectionId}
+          onOpenArticle={(path) => navigate?.(serializeHashRoute({ view: 'knowledge-base', sectionId: path }))}
+        />
+      </Suspense>
+    );
+  } else if (isLoading) {
     paneContent = <LoadingState message="Loading scope targets…" />;
   } else if (isError) {
     paneContent = (
@@ -89,14 +103,6 @@ export default function AppShell({
     paneContent = children;
   }
 
-  const handleToggleTargetsView = () => {
-    if (route?.view === 'targets') {
-      navigate?.(lastWorkspaceHash?.current || brandHref);
-    } else {
-      navigate?.('#/targets');
-    }
-  };
-
   return (
     <div className="af-shell" data-bs-theme="dark">
       <a className="af-skip-link" href="#af-main">
@@ -118,10 +124,11 @@ export default function AppShell({
         targetsLoaded={targetsLoaded}
         activeTarget={activeTarget}
         hasTargets={hasTargets}
+        scopeTargets={scopeTargets}
         view={route?.view || 'workspace'}
         autoScan={autoScan}
         isWildfireRunning={isWildfireRunning}
-        onSwitchTarget={handleToggleTargetsView}
+        onSelectTarget={selectTarget}
         onAddTarget={handleOpen}
         showAutoScanHistoryAndConfigure={false}
       />

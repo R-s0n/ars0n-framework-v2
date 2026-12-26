@@ -147,7 +147,7 @@ describe('Area 1a: TargetBar Auto scan states and progress', () => {
           },
           actions: { start: vi.fn(), pause: vi.fn(), resume, cancel, openHistory: vi.fn(), openConfigure },
         }}
-        onSwitchTarget={vi.fn()}
+        onSelectTarget={vi.fn()}
         onAddTarget={vi.fn()}
       />
     );
