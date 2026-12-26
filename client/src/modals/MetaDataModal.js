@@ -13,7 +13,7 @@ import {
 import { calculateROIScore } from '../components/ROIReport';
 import { addChildScopeTarget } from '../utils/addChildTarget';
 import { formatBytes, formatCount, formatRelativeTime } from '../utils/formatters';
-import { useWorkspace } from '../workspace/WorkspaceContext';
+import { useOptionalWorkspace } from '../workspace/WorkspaceContext';
 
 function getScreenshotSrc(item) {
   if (item?.screenshot) return `data:image/png;base64,${item.screenshot}`;
@@ -309,7 +309,7 @@ const MetaDataModal = memo(({
     }
   };
 
-  const ws = useWorkspace();
+  const ws = useOptionalWorkspace();
 
   const handleAddAsScopeTarget = async (row) => {
     if (!row?.url || addingUrls.has(row.id)) return;

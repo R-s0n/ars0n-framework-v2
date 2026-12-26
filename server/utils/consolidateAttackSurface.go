@@ -392,10 +392,10 @@ func GetAttackSurfaceAssetCounts(w http.ResponseWriter, r *http.Request) {
 
 func clearExistingAttackSurfaceData(ctx context.Context, tx pgx.Tx, scopeTargetID string) error {
 	queries := []string{
-		"DELETE FROM consolidated_attack_surface_metadata WHERE asset_id IN (SELECT id FROM consolidated_attack_surface_assets WHERE scope_target_id = $1::uuid)",
-		"DELETE FROM consolidated_attack_surface_dns_records WHERE asset_id IN (SELECT id FROM consolidated_attack_surface_assets WHERE scope_target_id = $1::uuid)",
-		"DELETE FROM consolidated_attack_surface_relationships WHERE parent_asset_id IN (SELECT id FROM consolidated_attack_surface_assets WHERE scope_target_id = $1::uuid) OR child_asset_id IN (SELECT id FROM consolidated_attack_surface_assets WHERE scope_target_id = $1::uuid)",
-		"DELETE FROM consolidated_attack_surface_assets WHERE scope_target_id = $1::uuid",
+		"DELETE FROM consolidated_attack_surface_metadata WHERE asset_id IN (SELECT id FROM consolidated_attack_surface_assets WHERE scope_target_id = $1::uuid AND COALESCE(source, 'consolidate') <> 'manual')",
+		"DELETE FROM consolidated_attack_surface_dns_records WHERE asset_id IN (SELECT id FROM consolidated_attack_surface_assets WHERE scope_target_id = $1::uuid AND COALESCE(source, 'consolidate') <> 'manual')",
+		"DELETE FROM consolidated_attack_surface_relationships WHERE parent_asset_id IN (SELECT id FROM consolidated_attack_surface_assets WHERE scope_target_id = $1::uuid AND COALESCE(source, 'consolidate') <> 'manual') OR child_asset_id IN (SELECT id FROM consolidated_attack_surface_assets WHERE scope_target_id = $1::uuid AND COALESCE(source, 'consolidate') <> 'manual')",
+		"DELETE FROM consolidated_attack_surface_assets WHERE scope_target_id = $1::uuid AND COALESCE(source, 'consolidate') <> 'manual'",
 	}
 
 	for _, query := range queries {
@@ -462,8 +462,8 @@ func consolidateASNs(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int,
 			FROM amass_scans am
 			JOIN scope_targets st ON am.scope_target_id = st.id
 			WHERE st.type = 'Wildcard'
-				AND st.scope_target IN (
-					SELECT DISTINCT domain
+				AND LOWER(CASE WHEN st.scope_target LIKE '*.%' THEN SUBSTRING(st.scope_target FROM 3) ELSE st.scope_target END) IN (
+					SELECT DISTINCT LOWER(domain)
 					FROM consolidated_company_domains
 					WHERE scope_target_id = $1::uuid
 				)
@@ -610,8 +610,8 @@ func consolidateASNs(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int,
 			FROM amass_scans am
 			JOIN scope_targets st ON am.scope_target_id = st.id
 			WHERE st.type = 'Wildcard' 
-				AND st.scope_target IN (
-					SELECT DISTINCT domain 
+				AND LOWER(CASE WHEN st.scope_target LIKE '*.%' THEN SUBSTRING(st.scope_target FROM 3) ELSE st.scope_target END) IN (
+					SELECT DISTINCT LOWER(domain)
 					FROM consolidated_company_domains 
 					WHERE scope_target_id = $1::uuid
 				)
@@ -699,7 +699,7 @@ func consolidateNetworkRanges(ctx context.Context, tx pgx.Tx, scopeTargetID stri
 			
 			-- 4. Amass Enum company scan raw results (extract CIDR blocks)
 			SELECT 
-				unnest(regexp_matches(result, '\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}\b', 'g')) as cidr_block,
+				unnest(regexp_matches(result, '\y(?:[0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}\y', 'g')) as cidr_block,
 				NULL as asn_number,
 				'Unknown' as asn_organization,
 				'Discovered by Amass Enum' as asn_description,
@@ -712,7 +712,7 @@ func consolidateNetworkRanges(ctx context.Context, tx pgx.Tx, scopeTargetID stri
 			
 			-- 5. Wildcard Amass scans for company root domains
 			SELECT 
-				unnest(regexp_matches(result, '\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}\b', 'g')) as cidr_block,
+				unnest(regexp_matches(result, '\y(?:[0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}\y', 'g')) as cidr_block,
 				NULL as asn_number,
 				'Unknown' as asn_organization,
 				'Discovered by Wildcard Amass' as asn_description,
@@ -721,8 +721,8 @@ func consolidateNetworkRanges(ctx context.Context, tx pgx.Tx, scopeTargetID stri
 			FROM amass_scans am
 			JOIN scope_targets st ON am.scope_target_id = st.id
 			WHERE st.type = 'Wildcard'
-				AND st.scope_target IN (
-					SELECT DISTINCT domain 
+				AND LOWER(CASE WHEN st.scope_target LIKE '*.%' THEN SUBSTRING(st.scope_target FROM 3) ELSE st.scope_target END) IN (
+					SELECT DISTINCT LOWER(domain)
 					FROM consolidated_company_domains 
 					WHERE scope_target_id = $1::uuid
 				)

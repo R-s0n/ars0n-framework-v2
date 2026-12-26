@@ -137,10 +137,10 @@ func addASN(ctx context.Context, assetID, scopeTargetID, identifier string) erro
 	_, err := dbPool.Exec(ctx, `
 		INSERT INTO consolidated_attack_surface_assets (
 			id, scope_target_id, asset_type, asset_identifier, 
-			asn_number, last_updated
-		) VALUES ($1, $2, 'asn', $3, $4, $5)
+			asn_number, source, last_updated
+		) VALUES ($1, $2, 'asn', $3, $4, 'manual', $5)
 		ON CONFLICT (scope_target_id, asset_type, asset_identifier) 
-		DO UPDATE SET last_updated = $5
+		DO UPDATE SET source = 'manual', last_updated = $5
 	`, assetID, scopeTargetID, identifier, asnNumber, time.Now())
 
 	return err
@@ -155,10 +155,10 @@ func addNetworkRange(ctx context.Context, assetID, scopeTargetID, identifier str
 	_, err = dbPool.Exec(ctx, `
 		INSERT INTO consolidated_attack_surface_assets (
 			id, scope_target_id, asset_type, asset_identifier, 
-			cidr_block, last_updated
-		) VALUES ($1, $2, 'network_range', $3, $4, $5)
+			cidr_block, source, last_updated
+		) VALUES ($1, $2, 'network_range', $3, $4, 'manual', $5)
 		ON CONFLICT (scope_target_id, asset_type, asset_identifier) 
-		DO UPDATE SET last_updated = $5
+		DO UPDATE SET source = 'manual', last_updated = $5
 	`, assetID, scopeTargetID, identifier, identifier, time.Now())
 
 	return err
@@ -173,10 +173,10 @@ func addIPAddress(ctx context.Context, assetID, scopeTargetID, identifier string
 	_, err := dbPool.Exec(ctx, `
 		INSERT INTO consolidated_attack_surface_assets (
 			id, scope_target_id, asset_type, asset_identifier, 
-			ip_address, last_updated
-		) VALUES ($1, $2, 'ip_address', $3, $4, $5)
+			ip_address, source, last_updated
+		) VALUES ($1, $2, 'ip_address', $3, $4, 'manual', $5)
 		ON CONFLICT (scope_target_id, asset_type, asset_identifier) 
-		DO UPDATE SET last_updated = $5
+		DO UPDATE SET source = 'manual', last_updated = $5
 	`, assetID, scopeTargetID, identifier, identifier, time.Now())
 
 	return err
@@ -188,10 +188,10 @@ func addFQDN(ctx context.Context, assetID, scopeTargetID, identifier string) err
 	_, err := dbPool.Exec(ctx, `
 		INSERT INTO consolidated_attack_surface_assets (
 			id, scope_target_id, asset_type, asset_identifier, 
-			fqdn, last_updated
-		) VALUES ($1, $2, 'fqdn', $3, $4, $5)
+			fqdn, source, last_updated
+		) VALUES ($1, $2, 'fqdn', $3, $4, 'manual', $5)
 		ON CONFLICT (scope_target_id, asset_type, asset_identifier) 
-		DO UPDATE SET last_updated = $5
+		DO UPDATE SET source = 'manual', last_updated = $5
 	`, assetID, scopeTargetID, identifier, fqdn, time.Now())
 
 	return err
@@ -212,10 +212,10 @@ func addCloudAsset(ctx context.Context, assetID, scopeTargetID, identifier strin
 	_, err := dbPool.Exec(ctx, `
 		INSERT INTO consolidated_attack_surface_assets (
 			id, scope_target_id, asset_type, asset_identifier, 
-			domain, cloud_provider, last_updated
-		) VALUES ($1, $2, 'cloud_asset', $3, $4, $5, $6)
+			domain, cloud_provider, source, last_updated
+		) VALUES ($1, $2, 'cloud_asset', $3, $4, $5, 'manual', $6)
 		ON CONFLICT (scope_target_id, asset_type, asset_identifier) 
-		DO UPDATE SET last_updated = $6
+		DO UPDATE SET source = 'manual', last_updated = $6
 	`, assetID, scopeTargetID, identifier, domain, cloudProvider, time.Now())
 
 	return err
@@ -231,10 +231,10 @@ func addLiveWebServer(ctx context.Context, assetID, scopeTargetID, identifier st
 	_, err := dbPool.Exec(ctx, `
 		INSERT INTO consolidated_attack_surface_assets (
 			id, scope_target_id, asset_type, asset_identifier, 
-			url, last_updated
-		) VALUES ($1, $2, 'live_web_server', $3, $4, $5)
+			url, source, last_updated
+		) VALUES ($1, $2, 'live_web_server', $3, $4, 'manual', $5)
 		ON CONFLICT (scope_target_id, asset_type, asset_identifier) 
-		DO UPDATE SET last_updated = $5
+		DO UPDATE SET source = 'manual', last_updated = $5
 	`, assetID, scopeTargetID, identifier, url, time.Now())
 
 	return err

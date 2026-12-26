@@ -311,3 +311,73 @@ func TestCreateScopeTargetRejectsUnknownTypeWith400(t *testing.T) {
 		t.Fatalf("expected clear unsupported type message, got %q", rec.Body.String())
 	}
 }
+
+func TestConsolidateAttackSurfacePreservesManualAssetsAndMatchesWildcardDomains(t *testing.T) {
+	ctx := openToolScanTestDB(t)
+	r := buildRouter()
+
+	userID := uuid.New().String()
+	companyID := uuid.New().String()
+	wildcardID := uuid.New().String()
+
+	t.Cleanup(func() {
+		_, _ = dbPool.Exec(ctx, `DELETE FROM scope_targets WHERE id = ANY($1::uuid[])`, []string{companyID, wildcardID})
+		_, _ = dbPool.Exec(ctx, `DELETE FROM users WHERE id = $1`, userID)
+	})
+
+	if _, err := dbPool.Exec(ctx, `INSERT INTO users (id, email, display_name, role) VALUES ($1, $2, 'Consolidator', 'member')`, userID, "cons-"+userID[:8]+"@test.local"); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	if _, err := dbPool.Exec(ctx, `INSERT INTO scope_targets (id, type, mode, scope_target, active, visibility, created_by) VALUES
+		($1, 'Company', 'Passive', 'Surface Co', false, 'workspace', $3),
+		($2, 'Wildcard', 'Passive', '*.surface-co.example', false, 'workspace', $3)`, companyID, wildcardID, userID); err != nil {
+		t.Fatalf("insert targets: %v", err)
+	}
+	if _, err := dbPool.Exec(ctx, `INSERT INTO consolidated_company_domains (scope_target_id, domain, source) VALUES ($1, 'surface-co.example', 'google_dorking')`, companyID); err != nil {
+		t.Fatalf("insert consolidated_company_domains: %v", err)
+	}
+	// Wildcard Amass scan carrying an ASN and CIDR block; stored on *.surface-co.example.
+	if _, err := dbPool.Exec(ctx, `INSERT INTO amass_scans (scan_id, domain, status, result, scope_target_id) VALUES ($1, 'surface-co.example', 'success', 'AS64512 198.51.100.0/24 app.surface-co.example', $2)`, uuid.New().String(), wildcardID); err != nil {
+		t.Fatalf("insert amass_scans: %v", err)
+	}
+
+	user := &utils.AuthUser{ID: userID, Email: "cons@test.local", Role: "member", AuthMethod: "session", CSRFToken: "tok"}
+
+	// Add a manual attack surface asset via the API.
+	addReq := httptest.NewRequest(http.MethodPost, "/attack-surface-assets/add", bytes.NewBufferString(`{"scope_target_id":"`+companyID+`","asset_type":"fqdn","asset_identifier":"manual.surface-co.example"}`))
+	addReq.Header.Set("Content-Type", "application/json")
+	addReq.Header.Set("X-CSRF-Token", "tok")
+	addReq = addReq.WithContext(utils.WithAuthUser(addReq.Context(), user))
+	addRec := httptest.NewRecorder()
+	r.ServeHTTP(addRec, addReq)
+	if addRec.Code != http.StatusOK && addRec.Code != http.StatusCreated {
+		t.Fatalf("POST /attack-surface-assets/add returned %d: %s", addRec.Code, addRec.Body.String())
+	}
+
+	// Run ConsolidateAttackSurface on the Company target.
+	consReq := httptest.NewRequest(http.MethodPost, "/consolidate-attack-surface/"+companyID, nil)
+	consReq.Header.Set("X-CSRF-Token", "tok")
+	consReq = consReq.WithContext(utils.WithAuthUser(consReq.Context(), user))
+	consRec := httptest.NewRecorder()
+	r.ServeHTTP(consRec, consReq)
+	if consRec.Code != http.StatusOK {
+		t.Fatalf("POST /consolidate-attack-surface returned %d: %s", consRec.Code, consRec.Body.String())
+	}
+
+	// 1. Manually added asset must survive consolidation.
+	var manualSource string
+	if err := dbPool.QueryRow(ctx, `SELECT source FROM consolidated_attack_surface_assets WHERE scope_target_id = $1 AND asset_type = 'fqdn' AND asset_identifier = 'manual.surface-co.example'`, companyID).Scan(&manualSource); err != nil {
+		t.Fatalf("manual asset was deleted by ConsolidateAttackSurface: %v", err)
+	}
+	if manualSource != "manual" {
+		t.Fatalf("manual asset source = %q, want manual", manualSource)
+	}
+
+	// 2. Wildcard Amass ASN and CIDR block from *.surface-co.example must have flowed into the Company attack surface!
+	var hasASN, hasCIDR bool
+	_ = dbPool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM consolidated_attack_surface_assets WHERE scope_target_id = $1 AND asset_type = 'asn' AND asn_number = '64512')`, companyID).Scan(&hasASN)
+	_ = dbPool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM consolidated_attack_surface_assets WHERE scope_target_id = $1 AND asset_type = 'network_range' AND cidr_block = '198.51.100.0/24')`, companyID).Scan(&hasCIDR)
+	if !hasASN || !hasCIDR {
+		t.Fatalf("wildcard Amass results failed to flow into Company Full attack surface: hasASN=%v hasCIDR=%v", hasASN, hasCIDR)
+	}
+}

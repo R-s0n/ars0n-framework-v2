@@ -10,7 +10,7 @@ import {
 import { showToast } from '../components/ui/ToastProvider';
 import { addChildScopeTarget } from '../utils/addChildTarget';
 import { formatCount } from '../utils/formatters';
-import { useWorkspace } from '../workspace/WorkspaceContext';
+import { useOptionalWorkspace } from '../workspace/WorkspaceContext';
 
 function getSSLStatusValue(sslInfo) {
   if (!sslInfo) return 'no_ssl';
@@ -88,7 +88,7 @@ export default function AddWildcardTargetsModal({
     return set;
   }, [scopeTargets]);
 
-  const ws = useWorkspace();
+  const ws = useOptionalWorkspace();
   const parentId = ws?.activeTarget?.type === 'Company' ? ws.activeTarget.id : null;
 
   const handleAddDomain = useCallback(

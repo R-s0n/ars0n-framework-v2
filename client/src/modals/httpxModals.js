@@ -10,7 +10,7 @@ import {
 } from '../components/ui';
 import { addChildScopeTarget } from '../utils/addChildTarget';
 import { formatCount, formatDuration, formatRelativeTime } from '../utils/formatters';
-import { useWorkspace } from '../workspace/WorkspaceContext';
+import { useOptionalWorkspace } from '../workspace/WorkspaceContext';
 
 function parseHttpxResults(results) {
   if (!results) return [];
@@ -96,7 +96,7 @@ export const HttpxResultsModal = ({
     return s;
   }, [existingScopeTargets]);
 
-  const ws = useWorkspace();
+  const ws = useOptionalWorkspace();
 
   const handleAddAsScopeTarget = async (row) => {
     if (!row?.url || addingUrls.has(row.url) || existingUrlSet.has(row.url)) return;
