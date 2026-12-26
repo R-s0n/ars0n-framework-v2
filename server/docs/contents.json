@@ -1,0 +1,1556 @@
+{
+  "sections": [
+    {
+      "id": "start-here",
+      "title": "Start here",
+      "groups": [
+        {
+          "title": "",
+          "pages": [
+            {
+              "path": "start/what-ars0n-framework-does",
+              "title": "What Ars0n Framework does",
+              "type": "concept",
+              "summary": "The three workflows, what the app runs for you and what stays on your computer."
+            },
+            {
+              "path": "start/test-only-what-you-may",
+              "title": "Test only what you may",
+              "type": "concept",
+              "summary": "Permission, scope, and the settings that keep you inside it."
+            },
+            {
+              "path": "start/what-you-need",
+              "title": "What you need",
+              "type": "reference",
+              "summary": "Computer, memory, disk space, Docker and browser."
+            },
+            {
+              "path": "start/install",
+              "title": "Install",
+              "type": "how-to",
+              "summary": "Windows, macOS and Linux, with ready-made images or from source."
+            },
+            {
+              "path": "start/create-your-account",
+              "title": "Create your account",
+              "type": "how-to",
+              "summary": "The one-time setup token, the first sign-in and a second factor."
+            },
+            {
+              "path": "start/your-first-target",
+              "title": "Your first target",
+              "type": "tutorial",
+              "summary": "Add a target, run one scan, read the results. Everything on one page."
+            },
+            {
+              "path": "start/a-tour-of-the-app",
+              "title": "A tour of the app",
+              "type": "concept",
+              "summary": "The top bar, the step tree, results windows, Activity and Notes."
+            },
+            {
+              "path": "start/which-workflow-do-i-need",
+              "title": "Which workflow do I need?",
+              "type": "concept",
+              "summary": "Company, Wildcard or URL, and when to go from one to the next."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tutorials",
+      "title": "Tutorials",
+      "groups": [
+        {
+          "title": "",
+          "pages": [
+            {
+              "path": "tutorials/from-a-company-name-to-its-attack-surface",
+              "title": "From a company name to its attack surface",
+              "type": "tutorial",
+              "summary": "The whole Company workflow with a practice company."
+            },
+            {
+              "path": "tutorials/from-one-wildcard-to-live-web-servers",
+              "title": "From one wildcard to live web servers",
+              "type": "tutorial",
+              "summary": "Collect, merge, probe, and pick the servers worth your time."
+            },
+            {
+              "path": "tutorials/from-a-login-page-to-a-ranked-list-of-inputs",
+              "title": "From a login page to a ranked list of inputs",
+              "type": "tutorial",
+              "summary": "The URL workflow up to the point where you start attacking."
+            },
+            {
+              "path": "tutorials/find-an-access-control-bug-with-two-accounts",
+              "title": "Find an access control bug with two accounts",
+              "type": "tutorial",
+              "summary": "Record two logins and replay the requests of one as the other."
+            },
+            {
+              "path": "tutorials/start-from-a-hackerone-program",
+              "title": "Start from a HackerOne program",
+              "type": "tutorial",
+              "summary": "Import the scope and choose the first target."
+            },
+            {
+              "path": "tutorials/let-an-ai-assistant-do-your-recon",
+              "title": "Let an AI assistant do your recon",
+              "type": "tutorial",
+              "summary": "Connect it, give it a goal, and check its work."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workflows",
+      "title": "Workflows",
+      "groups": [
+        {
+          "title": "",
+          "pages": [
+            {
+              "path": "workflows/how-workflows-work",
+              "title": "How workflows work",
+              "type": "concept",
+              "summary": "Steps, steps inside steps, and what unlocks the next one."
+            },
+            {
+              "path": "workflows/a-workflow-inside-a-workflow",
+              "title": "A workflow inside a workflow",
+              "type": "concept",
+              "summary": "How a Wildcard or URL workflow opens from a parent target."
+            },
+            {
+              "path": "workflows/build-your-own-workflow",
+              "title": "Build your own workflow",
+              "type": "how-to",
+              "summary": "Combine steps you use into a workflow of your own."
+            }
+          ]
+        },
+        {
+          "title": "Company",
+          "pages": [
+            {
+              "path": "workflows/company/network-ranges",
+              "title": "ASN and network ranges",
+              "type": "step",
+              "summary": "Find the ASNs and network ranges the company owns."
+            },
+            {
+              "path": "workflows/company/live-web-servers",
+              "title": "Live web servers (on-prem)",
+              "type": "step",
+              "summary": "Scan the ranges for live IPs and web servers."
+            },
+            {
+              "path": "workflows/company/url-workflow",
+              "title": "URL workflow",
+              "type": "step",
+              "summary": "Work the servers you picked, each in its own URL workflow."
+            },
+            {
+              "path": "workflows/company/root-domains-no-key",
+              "title": "Root domains (no API key)",
+              "type": "step",
+              "summary": "Sources that need no key."
+            },
+            {
+              "path": "workflows/company/root-domains-api-key",
+              "title": "Root domains (API key)",
+              "type": "step",
+              "summary": "Paid and keyed data sources."
+            },
+            {
+              "path": "workflows/company/consolidate-root-domains",
+              "title": "Consolidate root domains",
+              "type": "step",
+              "summary": "Merge every domain and keep the ones that belong to the company."
+            },
+            {
+              "path": "workflows/company/wildcard-workflow",
+              "title": "Wildcard workflow",
+              "type": "step",
+              "summary": "Work each root domain in its own Wildcard workflow."
+            },
+            {
+              "path": "workflows/company/cloud-assets-dns",
+              "title": "Cloud assets (DNS)",
+              "type": "step",
+              "summary": "Find cloud-hosted assets through DNS."
+            },
+            {
+              "path": "workflows/company/cloud-assets-brute-force",
+              "title": "Cloud assets (brute force and crawl)",
+              "type": "step",
+              "summary": "Guess storage names and crawl for cloud assets."
+            },
+            {
+              "path": "workflows/company/attack-surface",
+              "title": "Full attack surface",
+              "type": "step",
+              "summary": "Everything found for the company in one place."
+            },
+            {
+              "path": "workflows/company/nuclei",
+              "title": "Nuclei scanning",
+              "type": "step",
+              "summary": "Scan the attack surface for known vulnerabilities."
+            }
+          ]
+        },
+        {
+          "title": "Wildcard",
+          "pages": [
+            {
+              "path": "workflows/wildcard/active-enumeration",
+              "title": "Active enumeration",
+              "type": "step",
+              "summary": "Subdomains and DNS records with active enumeration."
+            },
+            {
+              "path": "workflows/wildcard/subdomain-scraping",
+              "title": "Subdomain scraping",
+              "type": "step",
+              "summary": "Collect subdomains from public sources without touching the target."
+            },
+            {
+              "path": "workflows/wildcard/consolidate-round-1",
+              "title": "Consolidate and probe, round 1",
+              "type": "step",
+              "summary": "Merge every subdomain and find the live web servers."
+            },
+            {
+              "path": "workflows/wildcard/brute-force",
+              "title": "Brute force",
+              "type": "step",
+              "summary": "Guess more subdomains with wordlists."
+            },
+            {
+              "path": "workflows/wildcard/consolidate-round-2",
+              "title": "Consolidate and probe, round 2",
+              "type": "step",
+              "summary": "Merge again and probe only what is new."
+            },
+            {
+              "path": "workflows/wildcard/javascript-discovery",
+              "title": "JavaScript and link discovery",
+              "type": "step",
+              "summary": "Crawl live servers for names in links and scripts."
+            },
+            {
+              "path": "workflows/wildcard/consolidate-round-3",
+              "title": "Consolidate and probe, round 3",
+              "type": "step",
+              "summary": "The last merge before you choose targets."
+            },
+            {
+              "path": "workflows/wildcard/decision-point",
+              "title": "Decision point",
+              "type": "step",
+              "summary": "Capture metadata and pick the targets worth your time."
+            },
+            {
+              "path": "workflows/wildcard/url-workflow",
+              "title": "URL workflow",
+              "type": "step",
+              "summary": "Work each server you picked in its own URL workflow."
+            },
+            {
+              "path": "workflows/wildcard/nuclei",
+              "title": "Nuclei scanning",
+              "type": "step",
+              "summary": "Scan the live web servers with templates."
+            }
+          ]
+        },
+        {
+          "title": "URL",
+          "pages": [
+            {
+              "path": "workflows/url/starting-point",
+              "title": "Starting point",
+              "type": "step",
+              "summary": "Crawl by hand, then probe routing and WAF."
+            },
+            {
+              "path": "workflows/url/request-flows",
+              "title": "HTTP request flows",
+              "type": "step",
+              "summary": "Group, replay and edit the recorded requests."
+            },
+            {
+              "path": "workflows/url/authentication",
+              "title": "Authentication",
+              "type": "step",
+              "summary": "Record how the app signs users in."
+            },
+            {
+              "path": "workflows/url/authorization",
+              "title": "Authorization",
+              "type": "step",
+              "summary": "Identities, roles and access rules."
+            },
+            {
+              "path": "workflows/url/archive-js-mining",
+              "title": "Archive and JavaScript mining",
+              "type": "step",
+              "summary": "Past URLs and endpoints from scripts."
+            },
+            {
+              "path": "workflows/url/live-crawling",
+              "title": "Live target crawling",
+              "type": "step",
+              "summary": "Crawl the live app for endpoints."
+            },
+            {
+              "path": "workflows/url/endpoints",
+              "title": "Target URL endpoints",
+              "type": "step",
+              "summary": "Merge every endpoint and check which are real."
+            },
+            {
+              "path": "workflows/url/hidden-vectors-chunking",
+              "title": "Hidden vectors: chunking",
+              "type": "step",
+              "summary": "Find hidden parameters in chunks."
+            },
+            {
+              "path": "workflows/url/hidden-vectors-brute-force",
+              "title": "Hidden vectors: brute force",
+              "type": "step",
+              "summary": "Hidden content and parameters with wordlists."
+            },
+            {
+              "path": "workflows/url/access-bypass",
+              "title": "403 and access bypass",
+              "type": "step",
+              "summary": "Reach pages that answer 401 or 403."
+            },
+            {
+              "path": "workflows/url/graphql",
+              "title": "GraphQL",
+              "type": "step",
+              "summary": "Find and test GraphQL endpoints."
+            },
+            {
+              "path": "workflows/url/sensitive-leak",
+              "title": "Secrets and data leaks",
+              "type": "step",
+              "summary": "Exposed files, keys and tokens."
+            },
+            {
+              "path": "workflows/url/exposed-git",
+              "title": "Exposed Git directories",
+              "type": "step",
+              "summary": "Rebuild source code from an exposed .git folder."
+            },
+            {
+              "path": "workflows/url/attack-vectors",
+              "title": "Consolidate attack vectors",
+              "type": "step",
+              "summary": "A ranked list of inputs to attack."
+            },
+            {
+              "path": "workflows/url/xss",
+              "title": "Cross-site scripting",
+              "type": "step",
+              "summary": "Inputs that run your script in the browser."
+            },
+            {
+              "path": "workflows/url/sqli",
+              "title": "SQL and NoSQL injection",
+              "type": "step",
+              "summary": "Inputs that reach a database query."
+            },
+            {
+              "path": "workflows/url/cmdi",
+              "title": "Command injection and SSTI",
+              "type": "step",
+              "summary": "Inputs that reach a shell or a template."
+            },
+            {
+              "path": "workflows/url/lfi",
+              "title": "Local file inclusion",
+              "type": "step",
+              "summary": "Inputs that read files on the server."
+            },
+            {
+              "path": "workflows/url/redirect-ssrf",
+              "title": "Server-side request forgery",
+              "type": "step",
+              "summary": "Inputs that make the server send requests."
+            },
+            {
+              "path": "workflows/url/cache",
+              "title": "Web cache poisoning",
+              "type": "step",
+              "summary": "Pages whose cached copy you can change."
+            },
+            {
+              "path": "workflows/url/smuggling",
+              "title": "Request smuggling",
+              "type": "step",
+              "summary": "Front and back ends that disagree on a request."
+            },
+            {
+              "path": "workflows/url/misc",
+              "title": "Miscellaneous",
+              "type": "step",
+              "summary": "Uploads, tokens and prototype pollution."
+            },
+            {
+              "path": "workflows/url/threat-modeling",
+              "title": "Threat modeling",
+              "type": "step",
+              "summary": "Model threats with STRIDE."
+            },
+            {
+              "path": "workflows/url/threat-model-results",
+              "title": "Threat model results",
+              "type": "step",
+              "summary": "Every threat with its status and evidence."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "guides",
+      "title": "Guides",
+      "groups": [
+        {
+          "title": "Targets and scope",
+          "pages": [
+            {
+              "path": "guides/add-a-scope-target",
+              "title": "Add a scope target",
+              "type": "how-to",
+              "summary": "A company, a wildcard or a single URL."
+            },
+            {
+              "path": "guides/import-a-scope-from-hackerone-or-a-csv-file",
+              "title": "Import a scope from HackerOne or a CSV file",
+              "type": "how-to",
+              "summary": "Bring a whole program in at once."
+            },
+            {
+              "path": "guides/set-scope-rules",
+              "title": "Set scope rules",
+              "type": "how-to",
+              "summary": "Keep every tool away from what is out of scope."
+            },
+            {
+              "path": "guides/delete-a-target-and-its-data",
+              "title": "Delete a target and its data",
+              "type": "how-to",
+              "summary": "What is removed and what stays."
+            }
+          ]
+        },
+        {
+          "title": "Logins and sessions",
+          "pages": [
+            {
+              "path": "guides/install-and-pair-the-browser-extension",
+              "title": "Install and pair the browser extension",
+              "type": "how-to",
+              "summary": "One pairing code, no password in the extension."
+            },
+            {
+              "path": "guides/record-a-manual-crawl",
+              "title": "Record a manual crawl",
+              "type": "how-to",
+              "summary": "Use the app yourself while the requests are saved."
+            },
+            {
+              "path": "guides/record-a-login",
+              "title": "Record a login",
+              "type": "how-to",
+              "summary": "Turn a real sign-in into steps that can be replayed."
+            },
+            {
+              "path": "guides/keep-a-session-alive",
+              "title": "Keep a session alive",
+              "type": "how-to",
+              "summary": "Renew short-lived tokens while a scan runs."
+            },
+            {
+              "path": "guides/test-with-more-than-one-account",
+              "title": "Test with more than one account",
+              "type": "how-to",
+              "summary": "Identities, roles, and who may do what."
+            }
+          ]
+        },
+        {
+          "title": "Scans",
+          "pages": [
+            {
+              "path": "guides/run-stop-and-check-a-scan",
+              "title": "Run, stop and check a scan",
+              "type": "how-to",
+              "summary": "What the states mean and what happens when you stop."
+            },
+            {
+              "path": "guides/scan-a-wildcard-automatically",
+              "title": "Scan a wildcard automatically",
+              "type": "how-to",
+              "summary": "Auto scan, Wildfire and Slowburn, with your limits."
+            },
+            {
+              "path": "guides/slow-down-or-speed-up",
+              "title": "Slow down or speed up",
+              "type": "how-to",
+              "summary": "Rate limits for one tool or for all of them."
+            },
+            {
+              "path": "guides/send-your-own-headers",
+              "title": "Send your own headers",
+              "type": "how-to",
+              "summary": "User agent, program headers and proxies."
+            },
+            {
+              "path": "guides/use-your-own-wordlists",
+              "title": "Use your own wordlists",
+              "type": "how-to",
+              "summary": "Add, choose and reuse lists."
+            },
+            {
+              "path": "guides/catch-out-of-band-callbacks",
+              "title": "Catch out-of-band callbacks",
+              "type": "how-to",
+              "summary": "Webhooks and collectors for blind bugs."
+            },
+            {
+              "path": "guides/scan-many-targets-at-once",
+              "title": "Scan many targets at once",
+              "type": "how-to",
+              "summary": "Global scans across every target you own."
+            }
+          ]
+        },
+        {
+          "title": "Results and reports",
+          "pages": [
+            {
+              "path": "guides/read-filter-and-export-results",
+              "title": "Read, filter and export results",
+              "type": "how-to",
+              "summary": "Tables, filters, copies and files."
+            },
+            {
+              "path": "guides/replay-and-change-a-request",
+              "title": "Replay and change a request",
+              "type": "how-to",
+              "summary": "Edit a recorded request and send it again."
+            },
+            {
+              "path": "guides/sort-findings",
+              "title": "Sort findings",
+              "type": "how-to",
+              "summary": "What to look at first, and how to close the rest."
+            },
+            {
+              "path": "guides/take-notes",
+              "title": "Take notes",
+              "type": "how-to",
+              "summary": "Notes for a target and for a threat."
+            },
+            {
+              "path": "guides/send-urls-or-an-api-file-to-burp",
+              "title": "Send URLs or an API file to Burp",
+              "type": "how-to",
+              "summary": "The Tools page, step by step."
+            }
+          ]
+        },
+        {
+          "title": "Your data",
+          "pages": [
+            {
+              "path": "guides/export-your-data",
+              "title": "Export your data",
+              "type": "how-to",
+              "summary": "What a .rs0n file holds, and what it leaves out."
+            },
+            {
+              "path": "guides/import-a-rs0n-file",
+              "title": "Import a .rs0n file",
+              "type": "how-to",
+              "summary": "Old and new files, and what happens to duplicates."
+            },
+            {
+              "path": "guides/move-to-another-computer",
+              "title": "Move to another computer",
+              "type": "how-to",
+              "summary": "Data, encryption key and wordlists."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools",
+      "title": "Tools",
+      "groups": [
+        {
+          "title": "Companies and domains",
+          "pages": [
+            {
+              "path": "tools/amass-intel",
+              "title": "Amass Intel",
+              "type": "tool",
+              "summary": "ASNs and network ranges the company owns."
+            },
+            {
+              "path": "tools/metabigor",
+              "title": "Metabigor",
+              "type": "tool",
+              "summary": "ASN and IP range intelligence from open sources."
+            },
+            {
+              "path": "tools/ip-and-port-scan",
+              "title": "IP and port scan",
+              "type": "tool",
+              "summary": "Live hosts and open web ports in the network ranges."
+            },
+            {
+              "path": "tools/google-dorking",
+              "title": "Google dorking",
+              "type": "tool",
+              "summary": "Company domains found with search operators, by hand."
+            },
+            {
+              "path": "tools/reverse-whois",
+              "title": "Reverse Whois",
+              "type": "tool",
+              "summary": "Domains registered by the same owner, looked up by hand."
+            },
+            {
+              "path": "tools/securitytrails",
+              "title": "SecurityTrails",
+              "type": "tool",
+              "summary": "Historical domains and DNS for the company's names."
+            },
+            {
+              "path": "tools/github-recon-tools",
+              "title": "GitHub Recon Tools",
+              "type": "tool",
+              "summary": "Domains mentioned in the organization's public repositories."
+            },
+            {
+              "path": "tools/shodan-cli-api",
+              "title": "Shodan CLI / API",
+              "type": "tool",
+              "summary": "Domains from Shodan host and certificate data."
+            },
+            {
+              "path": "tools/censys",
+              "title": "Censys",
+              "type": "tool",
+              "summary": "Domains and hosts from Censys search."
+            },
+            {
+              "path": "tools/cloud-enum",
+              "title": "Cloud Enum",
+              "type": "tool",
+              "summary": "Public buckets and apps on AWS, Azure and Google Cloud."
+            },
+            {
+              "path": "tools/amass-enum",
+              "title": "Amass Enum",
+              "type": "tool",
+              "summary": "Subdomains, DNS records and cloud domains from DNS enumeration."
+            },
+            {
+              "path": "tools/dnsx",
+              "title": "DNSx",
+              "type": "tool",
+              "summary": "DNS records for every root domain, to spot cloud hosting."
+            }
+          ]
+        },
+        {
+          "title": "Subdomains",
+          "pages": [
+            {
+              "path": "tools/subfinder",
+              "title": "Subfinder",
+              "type": "tool",
+              "summary": "Passive subdomain enumeration from 40+ sources."
+            },
+            {
+              "path": "tools/assetfinder",
+              "title": "Assetfinder",
+              "type": "tool",
+              "summary": "Subdomains from certificate and passive DNS sources."
+            },
+            {
+              "path": "tools/ctl",
+              "title": "CTL",
+              "type": "tool",
+              "summary": "Domains and subdomains from certificate transparency logs (crt.sh)."
+            },
+            {
+              "path": "tools/passive-osint",
+              "title": "Passive OSINT",
+              "type": "tool",
+              "summary": "Subdomains from search engines and public datasets."
+            },
+            {
+              "path": "tools/shuffledns",
+              "title": "ShuffleDNS",
+              "type": "tool",
+              "summary": "Brute-force subdomains with a wordlist and fast resolvers."
+            },
+            {
+              "path": "tools/cewl",
+              "title": "CeWL",
+              "type": "tool",
+              "summary": "Subdomains guessed from words on the target's own pages."
+            },
+            {
+              "path": "tools/subdomainizer",
+              "title": "Subdomainizer",
+              "type": "tool",
+              "summary": "Subdomains and secrets found in JavaScript files."
+            }
+          ]
+        },
+        {
+          "title": "Crawling and archives",
+          "pages": [
+            {
+              "path": "tools/katana",
+              "title": "Katana",
+              "type": "tool",
+              "summary": "URLs, endpoints and linked assets crawled from the target's sites."
+            },
+            {
+              "path": "tools/gospider",
+              "title": "GoSpider",
+              "type": "tool",
+              "summary": "URLs and subdomains crawled from pages and JavaScript."
+            },
+            {
+              "path": "tools/gau",
+              "title": "GAU",
+              "type": "tool",
+              "summary": "URLs and subdomains from four public web archives."
+            },
+            {
+              "path": "tools/waybackurls",
+              "title": "waybackurls",
+              "type": "tool",
+              "summary": "Every URL the Wayback Machine knows for the scoped hosts."
+            },
+            {
+              "path": "tools/linkfinder",
+              "title": "LinkFinder",
+              "type": "tool",
+              "summary": "Endpoints read from crawled JavaScript files."
+            }
+          ]
+        },
+        {
+          "title": "Probing",
+          "pages": [
+            {
+              "path": "tools/httpx",
+              "title": "httpx",
+              "type": "tool",
+              "summary": "Finds live web servers, with status and title."
+            },
+            {
+              "path": "tools/nuclei",
+              "title": "Nuclei",
+              "type": "tool",
+              "summary": "Template-based vulnerability scanning on live web servers."
+            },
+            {
+              "path": "tools/screenshots",
+              "title": "Screenshots",
+              "type": "tool",
+              "summary": "Screenshots of every live web server."
+            },
+            {
+              "path": "tools/routing-and-waf-probe",
+              "title": "Routing and WAF probe",
+              "type": "tool",
+              "summary": "Measures blocking and safe request rates before any tool runs."
+            },
+            {
+              "path": "tools/endpoint-investigation",
+              "title": "Endpoint investigation",
+              "type": "tool",
+              "summary": "Validates endpoints, then investigates the ones that exist."
+            },
+            {
+              "path": "tools/reflection-probe",
+              "title": "Reflection probe",
+              "type": "tool",
+              "summary": "Which attack vectors reflect a harmless marker."
+            }
+          ]
+        },
+        {
+          "title": "Hidden parameters and content",
+          "pages": [
+            {
+              "path": "tools/arjun",
+              "title": "Arjun",
+              "type": "tool",
+              "summary": "Hidden parameter discovery in chunks."
+            },
+            {
+              "path": "tools/x8",
+              "title": "x8",
+              "type": "tool",
+              "summary": "Hidden parameter discovery with multiple passes."
+            },
+            {
+              "path": "tools/ffuf",
+              "title": "FFUF",
+              "type": "tool",
+              "summary": "Hidden paths and parameters, brute-forced in a paced scan flow."
+            }
+          ]
+        },
+        {
+          "title": "Attack tools",
+          "pages": [
+            {
+              "path": "tools/dalfox",
+              "title": "Dalfox",
+              "type": "tool",
+              "summary": "Parameter analysis and XSS scanning."
+            },
+            {
+              "path": "tools/domdig",
+              "title": "domdig",
+              "type": "tool",
+              "summary": "DOM XSS in a headless Chromium."
+            },
+            {
+              "path": "tools/xssfuzz",
+              "title": "xssFuzz",
+              "type": "tool",
+              "summary": "Context-aware XSS payload fuzzing."
+            },
+            {
+              "path": "tools/sqlmap",
+              "title": "sqlmap",
+              "type": "tool",
+              "summary": "SQL injection detection and database takeover."
+            },
+            {
+              "path": "tools/ghauri",
+              "title": "Ghauri",
+              "type": "tool",
+              "summary": "SQL injection detection with fewer requests."
+            },
+            {
+              "path": "tools/sqlidetector",
+              "title": "SQLiDetector",
+              "type": "tool",
+              "summary": "Error-based SQL injection, flagged from database errors."
+            },
+            {
+              "path": "tools/commix",
+              "title": "Commix",
+              "type": "tool",
+              "summary": "OS command injection detection and exploitation."
+            },
+            {
+              "path": "tools/sstimap",
+              "title": "SSTImap",
+              "type": "tool",
+              "summary": "Server-side template injection across 30+ engines."
+            },
+            {
+              "path": "tools/tinja",
+              "title": "TInjA",
+              "type": "tool",
+              "summary": "Template injection on the server and in the browser."
+            },
+            {
+              "path": "tools/lfimap",
+              "title": "LFImap",
+              "type": "tool",
+              "summary": "File inclusion discovery and exploitation."
+            },
+            {
+              "path": "tools/lfihunt",
+              "title": "LFIHunt",
+              "type": "tool",
+              "summary": "Five file inclusion checks over a URL list."
+            },
+            {
+              "path": "tools/recollapse",
+              "title": "REcollapse",
+              "type": "tool",
+              "summary": "SSRF from webhook URL payloads on every parameter."
+            },
+            {
+              "path": "tools/nuclei-dast",
+              "title": "Nuclei DAST",
+              "type": "tool",
+              "summary": "SSRF, open redirect, RFI and XXE with fuzzing templates."
+            },
+            {
+              "path": "tools/ssrfmap",
+              "title": "SSRFmap",
+              "type": "tool",
+              "summary": "Port scans and file reads through a confirmed SSRF."
+            },
+            {
+              "path": "tools/wcvs",
+              "title": "WCVS",
+              "type": "tool",
+              "summary": "Web cache poisoning through unkeyed headers and parameters."
+            },
+            {
+              "path": "tools/cacheboom",
+              "title": "CacheBoom",
+              "type": "tool",
+              "summary": "Web cache deception and cache poisoning."
+            },
+            {
+              "path": "tools/smugglex",
+              "title": "smugglex",
+              "type": "tool",
+              "summary": "HTTP request smuggling: CL.TE, TE.CL and CL.0."
+            },
+            {
+              "path": "tools/http2smugl",
+              "title": "http2smugl",
+              "type": "tool",
+              "summary": "HTTP/2 to HTTP/1.1 downgrade smuggling."
+            },
+            {
+              "path": "tools/nomore403",
+              "title": "nomore403",
+              "type": "tool",
+              "summary": "401 and 403 bypasses through headers, verbs and paths."
+            },
+            {
+              "path": "tools/forbidden",
+              "title": "Forbidden",
+              "type": "tool",
+              "summary": "4xx bypasses through protocols, methods and malformed requests."
+            },
+            {
+              "path": "tools/graphql-cop",
+              "title": "graphql-cop",
+              "type": "tool",
+              "summary": "GraphQL misconfigurations such as introspection and batching."
+            },
+            {
+              "path": "tools/clairvoyance",
+              "title": "clairvoyance",
+              "type": "tool",
+              "summary": "GraphQL schema, even when introspection is off."
+            },
+            {
+              "path": "tools/graphw00f",
+              "title": "graphw00f",
+              "type": "tool",
+              "summary": "Which GraphQL engine runs behind an endpoint."
+            },
+            {
+              "path": "tools/snallygaster",
+              "title": "snallygaster",
+              "type": "tool",
+              "summary": "Leftover files such as .git, .env and backups."
+            },
+            {
+              "path": "tools/mantra",
+              "title": "Mantra",
+              "type": "tool",
+              "summary": "API keys and credentials hardcoded in JavaScript and HTML."
+            },
+            {
+              "path": "tools/trufflehog",
+              "title": "TruffleHog",
+              "type": "tool",
+              "summary": "Leaked credentials, verified as live."
+            },
+            {
+              "path": "tools/git-dumper",
+              "title": "git-dumper",
+              "type": "tool",
+              "summary": "A git repository rebuilt from an exposed .git."
+            },
+            {
+              "path": "tools/gittools",
+              "title": "GitTools",
+              "type": "tool",
+              "summary": "Every commit of an exposed .git, rebuilt for searching."
+            },
+            {
+              "path": "tools/upload-bypass",
+              "title": "Upload_Bypass",
+              "type": "tool",
+              "summary": "File upload restriction bypasses from a saved request."
+            },
+            {
+              "path": "tools/jwt-tool",
+              "title": "jwt_tool",
+              "type": "tool",
+              "summary": "JWT attacks: alg none, key confusion and secret cracking."
+            },
+            {
+              "path": "tools/pphack",
+              "title": "pphack",
+              "type": "tool",
+              "summary": "Client-side prototype pollution."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ai-assistants",
+      "title": "AI assistants",
+      "groups": [
+        {
+          "title": "",
+          "pages": [
+            {
+              "path": "assistants/what-an-assistant-can-do",
+              "title": "What an assistant can do",
+              "type": "concept",
+              "summary": "Read results, start scans, and where it has to stop."
+            },
+            {
+              "path": "assistants/connect-claude-code",
+              "title": "Connect Claude Code",
+              "type": "how-to",
+              "summary": "Connect it with one command and one token."
+            },
+            {
+              "path": "assistants/connect-another-assistant",
+              "title": "Connect another assistant",
+              "type": "how-to",
+              "summary": "Antigravity, Cursor, Claude Desktop and older clients."
+            },
+            {
+              "path": "assistants/choose-what-it-may-do",
+              "title": "Choose what it may do",
+              "type": "how-to",
+              "summary": "Read, hunt and secrets, per token and per target."
+            },
+            {
+              "path": "assistants/goals-and-the-goal-gate",
+              "title": "Goals and the goal gate",
+              "type": "concept",
+              "summary": "Why active tools wait for a goal."
+            },
+            {
+              "path": "assistants/agent-roles",
+              "title": "Agent roles",
+              "type": "reference",
+              "summary": "The 20 roles, their limits and their hand-offs."
+            },
+            {
+              "path": "assistants/assistant-tool-reference",
+              "title": "Assistant tool reference",
+              "type": "reference",
+              "summary": "All 161 tools with their inputs."
+            },
+            {
+              "path": "assistants/text-from-targets-is-not-an-instruction",
+              "title": "Text from targets is not an instruction",
+              "type": "concept",
+              "summary": "How answers from a target are marked and kept apart."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "api",
+      "title": "API",
+      "groups": [
+        {
+          "title": "",
+          "pages": [
+            {
+              "path": "api/get-a-token-and-make-a-call",
+              "title": "Get a token and make a call",
+              "type": "how-to",
+              "summary": "Create a token, choose read or write, send one request."
+            },
+            {
+              "path": "api/answers-and-errors",
+              "title": "Answers and errors",
+              "type": "reference",
+              "summary": "Status codes, error texts and limits."
+            }
+          ]
+        },
+        {
+          "title": "Reference",
+          "pages": [
+            {
+              "path": "api/targets",
+              "title": "Targets",
+              "type": "api",
+              "summary": "Add, list, activate, share and delete scope targets."
+            },
+            {
+              "path": "api/scans",
+              "title": "Scans",
+              "type": "api",
+              "summary": "Start, watch and stop scans."
+            },
+            {
+              "path": "api/company-tools",
+              "title": "Company tools",
+              "type": "api",
+              "summary": "Network ranges, root domains and cloud assets."
+            },
+            {
+              "path": "api/wildcard-tools",
+              "title": "Wildcard tools",
+              "type": "api",
+              "summary": "Subdomains, merging and probing."
+            },
+            {
+              "path": "api/endpoints",
+              "title": "Endpoints",
+              "type": "api",
+              "summary": "Consolidate, investigate and edit endpoints."
+            },
+            {
+              "path": "api/attack-vectors",
+              "title": "Attack vectors",
+              "type": "api",
+              "summary": "Consolidate, rank and attack inputs."
+            },
+            {
+              "path": "api/logins-and-sessions",
+              "title": "Logins and sessions",
+              "type": "api",
+              "summary": "Auth flows, tokens and session keepers."
+            },
+            {
+              "path": "api/request-flows-and-replay",
+              "title": "Request flows and replay",
+              "type": "api",
+              "summary": "Read, change and send requests again."
+            },
+            {
+              "path": "api/fuzzing",
+              "title": "Fuzzing",
+              "type": "api",
+              "summary": "Wordlists, runs and results."
+            },
+            {
+              "path": "api/access-rules",
+              "title": "Access rules",
+              "type": "api",
+              "summary": "Identities, roles and policies."
+            },
+            {
+              "path": "api/threat-model",
+              "title": "Threat model",
+              "type": "api",
+              "summary": "Questions, mechanisms, objects and threats."
+            },
+            {
+              "path": "api/notes-and-goals",
+              "title": "Notes and goals",
+              "type": "api",
+              "summary": "Notes, goals and findings."
+            },
+            {
+              "path": "api/settings-and-keys",
+              "title": "Settings and keys",
+              "type": "api",
+              "summary": "Rate limits, headers, keys and webhooks."
+            },
+            {
+              "path": "api/users-and-sign-in",
+              "title": "Users and sign-in",
+              "type": "api",
+              "summary": "Accounts, invites and tokens."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "run-and-manage",
+      "title": "Run and manage",
+      "groups": [
+        {
+          "title": "",
+          "pages": [
+            {
+              "path": "run/how-it-is-built",
+              "title": "How it is built",
+              "type": "concept",
+              "summary": "The parts, the networks, and what talks to what."
+            },
+            {
+              "path": "run/run-it-on-a-server",
+              "title": "Run it on a server",
+              "type": "how-to",
+              "summary": "Your own domain, HTTPS and secrets."
+            },
+            {
+              "path": "run/use-less-memory",
+              "title": "Use less memory",
+              "type": "how-to",
+              "summary": "Start only the parts you need."
+            },
+            {
+              "path": "run/add-people-and-set-roles",
+              "title": "Add people and set roles",
+              "type": "how-to",
+              "summary": "Invite links, admins and members."
+            },
+            {
+              "path": "run/share-a-target",
+              "title": "Share a target",
+              "type": "how-to",
+              "summary": "Who can see it and who can change it."
+            },
+            {
+              "path": "run/second-factor-and-passkeys",
+              "title": "Second factor and passkeys",
+              "type": "how-to",
+              "summary": "Turn it on, recovery codes, a lost phone."
+            },
+            {
+              "path": "run/back-up",
+              "title": "Back up",
+              "type": "how-to",
+              "summary": "The database and the encryption key."
+            },
+            {
+              "path": "run/restore-a-backup",
+              "title": "Restore a backup",
+              "type": "how-to",
+              "summary": "Bring everything back, step by step."
+            },
+            {
+              "path": "run/update-the-framework",
+              "title": "Update the framework",
+              "type": "how-to",
+              "summary": "Get the newest version and keep your data."
+            },
+            {
+              "path": "run/go-back-to-an-older-version",
+              "title": "Go back to an older version",
+              "type": "how-to",
+              "summary": "When an update does not work out."
+            },
+            {
+              "path": "run/upgrade-from-the-beta",
+              "title": "Upgrade from the beta",
+              "type": "how-to",
+              "summary": "What changes between Beta 0.1 and 2.0."
+            },
+            {
+              "path": "run/check-health-and-logs",
+              "title": "Check health and logs",
+              "type": "how-to",
+              "summary": "The doctor script, container state and logs."
+            },
+            {
+              "path": "run/network-and-firewall",
+              "title": "Network and firewall",
+              "type": "how-to",
+              "summary": "Ports, outgoing traffic and private addresses."
+            },
+            {
+              "path": "run/uninstall",
+              "title": "Uninstall",
+              "type": "how-to",
+              "summary": "Remove the app, with or without your data."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reference",
+      "title": "Reference",
+      "groups": [
+        {
+          "title": "Settings",
+          "pages": [
+            {
+              "path": "reference/rate-limits",
+              "title": "Rate limits",
+              "type": "reference",
+              "summary": "Every tool, its range and its default."
+            },
+            {
+              "path": "reference/custom-http",
+              "title": "Custom HTTP",
+              "type": "reference",
+              "summary": "User agent and headers sent with every scan."
+            },
+            {
+              "path": "reference/api-keys",
+              "title": "API keys",
+              "type": "reference",
+              "summary": "Every provider, what it unlocks and which tools use it."
+            },
+            {
+              "path": "reference/integrations",
+              "title": "Integrations",
+              "type": "reference",
+              "summary": "Burp Suite and HackerOne."
+            },
+            {
+              "path": "reference/oob-and-webhooks",
+              "title": "OOB and webhooks",
+              "type": "reference",
+              "summary": "Collectors for blind bugs."
+            },
+            {
+              "path": "reference/mcp-server",
+              "title": "MCP server",
+              "type": "reference",
+              "summary": "Address, tokens and limits."
+            },
+            {
+              "path": "reference/data",
+              "title": "Data",
+              "type": "reference",
+              "summary": "Export, import and storage."
+            }
+          ]
+        },
+        {
+          "title": "Lists",
+          "pages": [
+            {
+              "path": "reference/environment-variables",
+              "title": "Environment variables",
+              "type": "reference",
+              "summary": "Name, default and what it changes."
+            },
+            {
+              "path": "reference/containers-ports-and-volumes",
+              "title": "Containers, ports and volumes",
+              "type": "reference",
+              "summary": "All 58 containers and where data is kept."
+            },
+            {
+              "path": "reference/files-it-reads-and-writes",
+              "title": "Files it reads and writes",
+              "type": "reference",
+              "summary": ".rs0n, CSV, HackerOne, Burp and OpenAPI."
+            },
+            {
+              "path": "reference/roles-and-permissions",
+              "title": "Roles and permissions",
+              "type": "reference",
+              "summary": "Admin, member, owner, editor and viewer."
+            },
+            {
+              "path": "reference/keyboard-shortcuts",
+              "title": "Keyboard shortcuts",
+              "type": "reference",
+              "summary": "All of them on one page."
+            },
+            {
+              "path": "reference/glossary",
+              "title": "Glossary",
+              "type": "reference",
+              "summary": "ASN, scope, vector, sink and other words we use."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "security-and-privacy",
+      "title": "Security and privacy",
+      "groups": [
+        {
+          "title": "",
+          "pages": [
+            {
+              "path": "security/what-leaves-your-computer",
+              "title": "What leaves your computer",
+              "type": "concept",
+              "summary": "Every outside service the app talks to, and when."
+            },
+            {
+              "path": "security/how-secrets-are-stored",
+              "title": "How secrets are stored",
+              "type": "concept",
+              "summary": "Keys, tokens and passwords, and what encrypts them."
+            },
+            {
+              "path": "security/how-scanners-are-kept-apart",
+              "title": "How scanners are kept apart",
+              "type": "concept",
+              "summary": "Networks, the Docker broker and its limits."
+            },
+            {
+              "path": "security/harden-a-server",
+              "title": "Harden a server",
+              "type": "how-to",
+              "summary": "A checklist for an install on the internet."
+            },
+            {
+              "path": "security/check-what-you-downloaded",
+              "title": "Check what you downloaded",
+              "type": "how-to",
+              "summary": "Signed images, parts list and origin."
+            },
+            {
+              "path": "security/what-the-extension-can-see",
+              "title": "What the extension can see",
+              "type": "reference",
+              "summary": "Every browser permission and why it is there."
+            },
+            {
+              "path": "security/report-a-security-problem",
+              "title": "Report a security problem",
+              "type": "how-to",
+              "summary": "A private way to reach us."
+            },
+            {
+              "path": "security/licenses",
+              "title": "Licenses",
+              "type": "reference",
+              "summary": "GPL-3.0 and the licenses of the tools inside."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fix-a-problem",
+      "title": "Fix a problem",
+      "groups": [
+        {
+          "title": "",
+          "pages": [
+            {
+              "path": "fix/find-your-error-message",
+              "title": "Find your error message",
+              "type": "troubleshooting",
+              "summary": "Paste the text and get the fix."
+            },
+            {
+              "path": "fix/run-the-doctor",
+              "title": "Run the doctor",
+              "type": "troubleshooting",
+              "summary": "One command checks your computer and your install."
+            },
+            {
+              "path": "fix/install-and-build",
+              "title": "Install and build",
+              "type": "troubleshooting",
+              "summary": "Docker, disk space, memory and ports."
+            },
+            {
+              "path": "fix/sign-in",
+              "title": "Sign-in",
+              "type": "troubleshooting",
+              "summary": "A lost setup token, password or second factor."
+            },
+            {
+              "path": "fix/a-scan-fails-or-finds-nothing",
+              "title": "A scan fails or finds nothing",
+              "type": "troubleshooting",
+              "summary": "Read the run details, then check keys, limits and scope."
+            },
+            {
+              "path": "fix/sessions-and-the-extension",
+              "title": "Sessions and the extension",
+              "type": "troubleshooting",
+              "summary": "Pairing, expired logins and recapture."
+            },
+            {
+              "path": "fix/an-assistant-cannot-connect",
+              "title": "An assistant cannot connect",
+              "type": "troubleshooting",
+              "summary": "Address, token, permissions and network."
+            },
+            {
+              "path": "fix/updates-and-the-database",
+              "title": "Updates and the database",
+              "type": "troubleshooting",
+              "summary": "Versions, migrations and restores."
+            },
+            {
+              "path": "fix/frequently-asked-questions",
+              "title": "Frequently asked questions",
+              "type": "troubleshooting",
+              "summary": "Short answers."
+            },
+            {
+              "path": "fix/report-a-bug",
+              "title": "Report a bug",
+              "type": "how-to",
+              "summary": "What to send so it can be fixed."
+            },
+            {
+              "path": "fix/get-help",
+              "title": "Get help",
+              "type": "reference",
+              "summary": "GitHub Discussions and the rs0n.win forum."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "what-s-new",
+      "title": "What's new",
+      "groups": [
+        {
+          "title": "",
+          "pages": [
+            {
+              "path": "whats-new/release-notes",
+              "title": "Release notes",
+              "type": "reference",
+              "summary": "Every version, newest first."
+            },
+            {
+              "path": "whats-new/known-issues",
+              "title": "Known issues",
+              "type": "reference",
+              "summary": "What we know about, and how to work around it."
+            },
+            {
+              "path": "whats-new/roadmap",
+              "title": "Roadmap",
+              "type": "reference",
+              "summary": "What comes next."
+            },
+            {
+              "path": "whats-new/contribute",
+              "title": "Contribute",
+              "type": "how-to",
+              "summary": "Ideas, bugs and tool updates."
+            },
+            {
+              "path": "whats-new/work-on-the-code",
+              "title": "Work on the code",
+              "type": "how-to",
+              "summary": "Set up, test and add a scanner."
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

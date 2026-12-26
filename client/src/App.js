@@ -566,7 +566,7 @@ const ROIReport = lazy(() => import('./components/ROIReport'));
 
 const URL_CRAWLER_KEYS = new Set(['waybackurls', 'gau-url', 'linkfinder-url', 'katana-url', 'gospider-url']);
 
-const PAGE_TITLES = { 'global-scans': 'Global scans', 'knowledge-base': 'Knowledge base', workflows: 'Workflows', tools: 'Tools' };
+const PAGE_TITLES = { 'global-scans': 'Global scans', 'knowledge-base': 'Knowledge base', docs: 'Docs', workflows: 'Workflows', tools: 'Tools' };
 
 function App() {
   const [showScanHistoryModal, setShowScanHistoryModal] = useState(false);
@@ -4749,7 +4749,7 @@ function App() {
         targetId: activeTarget.id,
       });
 
-      if (route.view === 'global-scans' || route.view === 'knowledge-base' || route.view === 'tools' || route.view === 'workflows') {
+      if (route.view === 'global-scans' || route.view === 'knowledge-base' || route.view === 'docs' || route.view === 'tools' || route.view === 'workflows') {
         lastWorkspaceHash.current = nextHash;
         return;
       }

@@ -3,6 +3,7 @@ import { ErrorBanner, LoadingState } from '../components/ui';
 import { workflowForTargetType } from '../data/targetTypes';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 import { getWorkflow } from '../workspace/sections';
+import { displayIndex } from '../workspace/sections/derive';
 import EmptyWorkspace from '../workspace/EmptyWorkspace';
 import TargetsPage from '../workspace/TargetsPage';
 import GlobalScansPage from '../workspace/GlobalScansPage';
@@ -14,6 +15,7 @@ import ActivityDrawer from './ActivityDrawer';
 import { serializeHashRoute } from './useHashRoute';
 
 const KnowledgeBasePage = lazy(() => import('../workspace/KnowledgeBasePage'));
+const DocsPage = lazy(() => import('../workspace/DocsPage'));
 const ToolsPage = lazy(() => import('../workspace/ToolsPage'));
 const WorkflowsPage = lazy(() => import('../workspace/WorkflowsPage'));
 const WorkflowEditorPage = lazy(() => import('../workspace/WorkflowEditorPage'));
@@ -79,14 +81,10 @@ export default function AppShell({
     const nodes = chain.map(({ parent, child }) => {
       const parentWf = workflowForTargetType(parent.type);
       const stepId = child.type === 'Wildcard' ? 'wildcard-workflow' : 'url-workflow';
-      const stepLabel =
-        parent.type === 'Company' && child.type === 'Wildcard'
-          ? 'Company, step 4.1'
-          : parent.type === 'Company' && child.type === 'URL'
-            ? 'Company, step 1.1.1'
-            : parent.type === 'Wildcard' && child.type === 'URL'
-              ? 'Wildcard, step 4.1'
-              : parent.type;
+      const parentDef = parentWf ? getWorkflow(parentWf) : null;
+      const stepSec = parentDef?.sections?.find((s) => s.id === stepId);
+      const stepIdx = stepSec && parentDef ? displayIndex(stepSec, parentDef) : '';
+      const stepLabel = stepIdx ? `${parent.type}, step ${stepIdx}` : parent.type;
       return {
         id: parent.id,
         name: parent.scope_target,
@@ -119,11 +117,12 @@ export default function AppShell({
   const isLoading = !targetsLoaded;
   const isGlobalScans = route?.view === 'global-scans';
   const isKnowledgeBase = route?.view === 'knowledge-base';
+  const isDocs = route?.view === 'docs';
   const isTools = route?.view === 'tools';
   const isWorkflows = route?.view === 'workflows';
-  const showRail = !isLoading && !isError && !isEmpty && !isGlobalScans && !isKnowledgeBase && !isTools && !isWorkflows && route?.view !== 'targets' && Boolean(activeWorkflowDef);
+  const showRail = !isLoading && !isError && !isEmpty && !isGlobalScans && !isKnowledgeBase && !isDocs && !isTools && !isWorkflows && route?.view !== 'targets' && Boolean(activeWorkflowDef);
 
-  const workDataView = isGlobalScans || isKnowledgeBase || isTools || isWorkflows
+  const workDataView = isGlobalScans || isKnowledgeBase || isDocs || isTools || isWorkflows
     ? route.view
     : isEmpty || isLoading || isError
       ? 'empty'
@@ -155,6 +154,26 @@ export default function AppShell({
         <KnowledgeBasePage
           articlePath={route.sectionId}
           onOpenArticle={(path) => navigate?.(serializeHashRoute({ view: 'knowledge-base', sectionId: path }))}
+        />
+      </Suspense>
+    );
+  } else if (isDocs) {
+    paneContent = (
+      <Suspense fallback={<LoadingState message="Loading documentation…" />}>
+        <DocsPage
+          docPath={route.sectionId}
+          headingId={route.headingId || null}
+          errorId={route.errorId || null}
+          onNavigateDoc={(p, opts = {}) =>
+            navigate?.(
+              serializeHashRoute({
+                view: 'docs',
+                sectionId: p || null,
+                headingId: opts.heading || null,
+                errorId: opts.errorId || null,
+              })
+            )
+          }
         />
       </Suspense>
     );

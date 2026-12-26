@@ -49,11 +49,17 @@ export function parseHashRoute(rawHash) {
   const pathPart = (qIdx >= 0 ? str.slice(0, qIdx) : str).replace(/\/+$/, '');
   const queryPart = qIdx >= 0 ? str.slice(qIdx + 1) : '';
   let targetId = null;
+  let headingId = null;
+  let errorId = null;
   if (queryPart) {
     try {
       const params = new URLSearchParams(queryPart);
       const t = params.get('t');
       if (t && t.trim()) targetId = t.trim();
+      const h = params.get('h');
+      if (h && h.trim()) headingId = h.trim();
+      const err = params.get('err');
+      if (err && err.trim()) errorId = err.trim();
     } catch {
       // ignore malformed query string
     }
@@ -77,6 +83,12 @@ export function parseHashRoute(rawHash) {
   if (head === 'knowledge-base') {
     // Article paths have folders: #/knowledge-base/methodology/web-app-methodology.md
     return { view: 'knowledge-base', workflow: null, sectionId: decodePath(parts.slice(1).join('/')) || null };
+  }
+  if (head === 'docs') {
+    const out = { view: 'docs', workflow: null, sectionId: decodePath(parts.slice(1).join('/')) || null };
+    if (headingId) out.headingId = headingId;
+    if (errorId) out.errorId = errorId;
+    return out;
   }
   if (head === 'tools') {
     return { view: 'tools', workflow: null, sectionId: null };
@@ -102,6 +114,13 @@ export function serializeHashRoute(route) {
   if (route.view === 'global-scans') return '#/global-scans';
   if (route.view === 'knowledge-base') {
     return route.sectionId ? `#/knowledge-base/${encodeURI(route.sectionId)}` : '#/knowledge-base';
+  }
+  if (route.view === 'docs') {
+    const base = route.sectionId ? `#/docs/${encodeURI(route.sectionId)}` : '#/docs';
+    const q = [];
+    if (route.headingId) q.push(`h=${encodeURIComponent(route.headingId)}`);
+    if (route.errorId) q.push(`err=${encodeURIComponent(route.errorId)}`);
+    return q.length ? `${base}?${q.join('&')}` : base;
   }
   if (route.view === 'tools') return '#/tools';
   if (route.view === 'workspace' && route.workflow) {

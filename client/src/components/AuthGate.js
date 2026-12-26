@@ -655,6 +655,17 @@ export default function AuthGate({ children }) {
               </Form>
             </div>
           )}
+
+          <div className="text-center mt-3">
+            <a
+              className="af-inline-link"
+              href="https://github.com/R-s0n/ars0n-framework-v2/blob/main/server/docs/fix/sign-in.md"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Can&apos;t sign in?
+            </a>
+          </div>
         </main>
       </div>
     </div>
