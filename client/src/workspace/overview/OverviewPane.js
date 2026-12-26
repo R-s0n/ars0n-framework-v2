@@ -533,6 +533,10 @@ export default function OverviewPane({
   const visibleProblems = showAllProblems ? problems : problems.slice(0, 3);
   const hiddenProblemsCount = Math.max(0, problems.length - visibleProblems.length);
 
+  const matchingCustomWorkflows = Array.isArray(ws.customWorkflows)
+    ? ws.customWorkflows.filter((w) => w && w.base === wfKey)
+    : [];
+
   return (
     <div className="af-section-pane af-overview-pane" data-section="overview">
       <SectionHeader
@@ -542,6 +546,30 @@ export default function OverviewPane({
         workflow={workflow}
         ws={ws}
       />
+
+      {matchingCustomWorkflows.length > 0 && ws.activeTarget && typeof ws.assignTargetWorkflow === 'function' && (
+        <div className="af-overview-wf-bar">
+          <label htmlFor="af-overview-wf-select" className="af-overview-wf-label">
+            Workflow
+          </label>
+          <select
+            id="af-overview-wf-select"
+            className="af-input af-overview-wf-select"
+            value={ws.activeTarget.workflow_id || ''}
+            onChange={(e) => {
+              ws.assignTargetWorkflow(ws.activeTarget.id, e.target.value || null).catch(() => {});
+            }}
+          >
+            <option value="">{`${ws.activeTarget.type} (default)`}</option>
+            {matchingCustomWorkflows.map((cw) => (
+              <option key={cw.id} value={cw.id}>
+                {cw.name}
+              </option>
+            ))}
+          </select>
+          <span className="af-overview-wf-hint">Switching workflows keeps all saved results.</span>
+        </div>
+      )}
 
       <div className="af-kpis" role="region" aria-label="Key metrics">
         {(workflow.kpis || []).map((tile) => {

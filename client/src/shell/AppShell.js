@@ -15,6 +15,8 @@ import { serializeHashRoute } from './useHashRoute';
 
 const KnowledgeBasePage = lazy(() => import('../workspace/KnowledgeBasePage'));
 const ToolsPage = lazy(() => import('../workspace/ToolsPage'));
+const WorkflowsPage = lazy(() => import('../workspace/WorkflowsPage'));
+const WorkflowEditorPage = lazy(() => import('../workspace/WorkflowEditorPage'));
 const AutoScanConfigModal = lazy(() => import('../modals/autoScanConfigModal'));
 
 /**
@@ -52,7 +54,7 @@ export default function AppShell({
 
   const hasTargets = Array.isArray(scopeTargets) && scopeTargets.length > 0;
   const activeWorkflowKey = activeTarget ? workflowForTargetType(activeTarget.type) : null;
-  const activeWorkflowDef = activeWorkflowKey ? getWorkflow(activeWorkflowKey) : null;
+  const activeWorkflowDef = ws.activeWorkflowDef || (activeWorkflowKey ? getWorkflow(activeWorkflowKey) : null);
   const brandHref = activeWorkflowKey
     ? serializeHashRoute({ view: 'workspace', workflow: activeWorkflowKey, sectionId: 'overview', targetId: activeTarget?.id })
     : '#/';
@@ -118,9 +120,10 @@ export default function AppShell({
   const isGlobalScans = route?.view === 'global-scans';
   const isKnowledgeBase = route?.view === 'knowledge-base';
   const isTools = route?.view === 'tools';
-  const showRail = !isLoading && !isError && !isEmpty && !isGlobalScans && !isKnowledgeBase && !isTools && route?.view !== 'targets' && Boolean(activeWorkflowDef);
+  const isWorkflows = route?.view === 'workflows';
+  const showRail = !isLoading && !isError && !isEmpty && !isGlobalScans && !isKnowledgeBase && !isTools && !isWorkflows && route?.view !== 'targets' && Boolean(activeWorkflowDef);
 
-  const workDataView = isGlobalScans || isKnowledgeBase || isTools
+  const workDataView = isGlobalScans || isKnowledgeBase || isTools || isWorkflows
     ? route.view
     : isEmpty || isLoading || isError
       ? 'empty'
@@ -129,7 +132,23 @@ export default function AppShell({
         : 'workspace';
 
   let paneContent = null;
-  if (isKnowledgeBase) {
+  if (isWorkflows) {
+    paneContent = route?.sectionId ? (
+      <Suspense fallback={<LoadingState message="Loading workflow editor…" />}>
+        <WorkflowEditorPage
+          workflowId={route.sectionId}
+          onBack={() => navigate?.('#/workflows')}
+          onOpenEditor={(id) => navigate?.(serializeHashRoute({ view: 'workflows', sectionId: id }))}
+        />
+      </Suspense>
+    ) : (
+      <Suspense fallback={<LoadingState message="Loading workflows…" />}>
+        <WorkflowsPage
+          onOpenEditor={(id) => navigate?.(serializeHashRoute({ view: 'workflows', sectionId: id }))}
+        />
+      </Suspense>
+    );
+  } else if (isKnowledgeBase) {
     // The same files whatever is selected, so it does not wait for the target list.
     paneContent = (
       <Suspense fallback={<LoadingState message="Loading knowledge base…" />}>

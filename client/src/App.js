@@ -24,6 +24,7 @@ import WildcardWorkflow from './workspace/WildcardWorkflow.js';
 import URLWorkflow from './workspace/URLWorkflow.js';
 import { getSection, getWorkflow, sectionLabelFor } from './workspace/sections/index.js';
 import { computeSectionLocks, useTargetDataLocks } from './workspace/sections/locks.js';
+import { resolveEffectiveWorkflow } from './workspace/sections/customWorkflow.js';
 import { createScanStore } from './scan/scanStore.js';
 import ScanStateProvider from './scan/ScanStateProvider.js';
 import { buildScanSources } from './scan/scanSources.js';
@@ -565,7 +566,7 @@ const ROIReport = lazy(() => import('./components/ROIReport'));
 
 const URL_CRAWLER_KEYS = new Set(['waybackurls', 'gau-url', 'linkfinder-url', 'katana-url', 'gospider-url']);
 
-const PAGE_TITLES = { 'global-scans': 'Global scans', 'knowledge-base': 'Knowledge base' };
+const PAGE_TITLES = { 'global-scans': 'Global scans', 'knowledge-base': 'Knowledge base', workflows: 'Workflows', tools: 'Tools' };
 
 function App() {
   const [showScanHistoryModal, setShowScanHistoryModal] = useState(false);
@@ -599,6 +600,31 @@ function App() {
   const prevActiveTargetIdRef = useRef(null);
   const [childTargetsBySection, setChildTargetsBySection] = useState({});
   const [globalScansInitialTargetIds, setGlobalScansInitialTargetIds] = useState(null);
+  const [customWorkflows, setCustomWorkflows] = useState([]);
+
+  const fetchCustomWorkflows = useCallback(async () => {
+    try {
+      const res = await fetch('/api/workflows');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data)) setCustomWorkflows(data);
+    } catch {
+      // non-fatal
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchCustomWorkflows();
+  }, [fetchCustomWorkflows]);
+
+  const activeWorkflowDef = useMemo(() => {
+    if (!activeTarget) return null;
+    const key = workflowForTargetType(activeTarget.type);
+    const matched = activeTarget.workflow_id
+      ? customWorkflows.find((w) => w.id === activeTarget.workflow_id && w.base === key) || null
+      : null;
+    return resolveEffectiveWorkflow(key, matched);
+  }, [activeTarget, customWorkflows]);
   const [mostRecentAmassScanStatus, setMostRecentAmassScanStatus] = useState(null);
   const [mostRecentAmassScan, setMostRecentAmassScan] = useState(null);
   const [isScanning, setIsScanning] = useState(false);
@@ -2168,6 +2194,7 @@ function App() {
             scope_target: selections.inputText,
             active: false,
             visibility: selections.visibility || 'workspace',
+            workflow_id: selections.workflowId || undefined,
           }),
         });
 
@@ -4722,7 +4749,7 @@ function App() {
         targetId: activeTarget.id,
       });
 
-      if (route.view === 'global-scans' || route.view === 'knowledge-base' || route.view === 'tools') {
+      if (route.view === 'global-scans' || route.view === 'knowledge-base' || route.view === 'tools' || route.view === 'workflows') {
         lastWorkspaceHash.current = nextHash;
         return;
       }
@@ -4745,7 +4772,12 @@ function App() {
     }
 
     const secId = route.sectionId || 'overview';
-    if (!isValidSectionId(wf, secId)) {
+    const isOffInCustomWf =
+      secId !== 'overview' &&
+      activeWorkflowDef &&
+      activeWorkflowDef.workflow === wf &&
+      !activeWorkflowDef.sections.some((s) => s.id === secId);
+    if (!isValidSectionId(wf, secId) || isOffInCustomWf) {
       replace(serializeHashRoute({ view: 'workspace', workflow: wf, sectionId: 'overview', targetId: activeTarget.id }));
       return;
     }
@@ -4782,6 +4814,7 @@ function App() {
     targetsLoadError,
     scopeTargets,
     activeTarget,
+    activeWorkflowDef,
     route.view,
     route.workflow,
     route.sectionId,
@@ -8438,11 +8471,23 @@ function App() {
     [autoScan?.isRunning, autoScan?.isPaused, autoScan?.currentStep, autoScan?.steps]
   );
 
-  const activeWorkflowDef = useMemo(() => {
-    if (!activeTarget) return null;
-    const key = workflowForTargetType(activeTarget.type);
-    return key ? getWorkflow(key) : null;
-  }, [activeTarget]);
+  const assignTargetWorkflow = useCallback(
+    async (targetId, workflowId) => {
+      if (!targetId) return false;
+      const res = await fetch(`/api/scopetarget/${targetId}/workflow`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ workflow_id: workflowId || null }),
+      });
+      if (!res.ok) {
+        const msg = await res.text().catch(() => '');
+        throw new Error(msg || `Failed to switch workflow (${res.status})`);
+      }
+      await Promise.all([fetchScopeTargets({ keepOpen: true }), fetchCustomWorkflows()]);
+      return true;
+    },
+    [fetchCustomWorkflows]
+  );
 
   const targetDataRefreshSignal = [
     consolidatedNetworkRangesCount,
@@ -8542,10 +8587,12 @@ function App() {
   const ws = {
     WAF_POSTURE,
     activeTarget,
+    activeWorkflowDef,
     amassEnumCompanyCloudDomains,
     amassEnumScannedDomainsCount,
     amassIntelNetworkRanges,
     archiveHostCounts,
+    assignTargetWorkflow,
     attackSurfaceASNsCount,
     attackSurfaceCloudAssetsCount,
     attackSurfaceFQDNsCount,
@@ -8572,11 +8619,13 @@ function App() {
     consolidatedNetworkRangesCount,
     consolidatedSubdomains,
     createThreatNote,
+    customWorkflows,
     deleteThreatNote,
     detectRun,
     detectRunLive,
     dismissUnlockedSection,
     dnsRecords,
+    fetchCustomWorkflows,
     dnsxCompanyDnsRecords,
     dnsxScannedDomainsCount,
     endpointScanProgress,
@@ -9022,6 +9071,7 @@ function App() {
         handleFormSubmit={handleSubmit}
         errorMessage={errorMessage}
         scopeTargets={scopeTargets}
+        customWorkflows={customWorkflows}
       /></Suspense>)}
 
       {showAccountSecurityModal && (<Suspense fallback={null}><AccountSecurityModal

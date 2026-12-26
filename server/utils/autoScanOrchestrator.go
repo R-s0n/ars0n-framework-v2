@@ -39,6 +39,7 @@ type autoScanStep struct {
 	Name      string
 	ConfigKey string
 	ToolKey   string
+	Section   string
 	Run       func(*autoScanRun) error
 }
 
@@ -141,31 +142,31 @@ var (
 // autoScanSteps is the nineteen steps, in the order autoScanSteps.js runs them.
 func autoScanSequence() []autoScanStep {
 	return []autoScanStep{
-		{"amass", "amass", "amass", func(r *autoScanRun) error { return r.runTool("amass", "amass_scans") }},
-		{"sublist3r", "sublist3r", "sublist3r", func(r *autoScanRun) error { return r.runTool("sublist3r", "sublist3r_scans") }},
-		{"assetfinder", "assetfinder", "assetfinder", func(r *autoScanRun) error { return r.runTool("assetfinder", "assetfinder_scans") }},
-		{"gau", "gau", "gau", func(r *autoScanRun) error { return r.runTool("gau", "gau_scans") }},
-		{"ctl", "ctl", "ctl", func(r *autoScanRun) error { return r.runTool("ctl", "ctl_scans") }},
-		{"subfinder", "subfinder", "subfinder", func(r *autoScanRun) error { return r.runTool("subfinder", "subfinder_scans") }},
+		{"amass", "amass", "amass", "active-enumeration", func(r *autoScanRun) error { return r.runTool("amass", "amass_scans") }},
+		{"sublist3r", "sublist3r", "sublist3r", "subdomain-scraping", func(r *autoScanRun) error { return r.runTool("sublist3r", "sublist3r_scans") }},
+		{"assetfinder", "assetfinder", "assetfinder", "subdomain-scraping", func(r *autoScanRun) error { return r.runTool("assetfinder", "assetfinder_scans") }},
+		{"gau", "gau", "gau", "subdomain-scraping", func(r *autoScanRun) error { return r.runTool("gau", "gau_scans") }},
+		{"ctl", "ctl", "ctl", "subdomain-scraping", func(r *autoScanRun) error { return r.runTool("ctl", "ctl_scans") }},
+		{"subfinder", "subfinder", "subfinder", "subdomain-scraping", func(r *autoScanRun) error { return r.runTool("subfinder", "subfinder_scans") }},
 
-		{"consolidate", "consolidate_httpx_round1", "", func(r *autoScanRun) error { return r.consolidate("consolidate") }},
-		{"httpx", "consolidate_httpx_round1", "", func(r *autoScanRun) error { return r.httpx("httpx") }},
+		{"consolidate", "consolidate_httpx_round1", "", "consolidate-round-1", func(r *autoScanRun) error { return r.consolidate("consolidate") }},
+		{"httpx", "consolidate_httpx_round1", "", "consolidate-round-1", func(r *autoScanRun) error { return r.httpx("httpx") }},
 
-		{"shuffledns", "shuffledns", "shuffledns", func(r *autoScanRun) error { return r.runTool("shuffledns", "shuffledns_scans") }},
-		{"shuffledns_cewl", "cewl", "cewl", func(r *autoScanRun) error { return r.cewl() }},
+		{"shuffledns", "shuffledns", "shuffledns", "brute-force", func(r *autoScanRun) error { return r.runTool("shuffledns", "shuffledns_scans") }},
+		{"shuffledns_cewl", "cewl", "cewl", "brute-force", func(r *autoScanRun) error { return r.cewl() }},
 
-		{"consolidate_round2", "consolidate_httpx_round2", "", func(r *autoScanRun) error { return r.consolidate("consolidate_round2") }},
-		{"httpx_round2", "consolidate_httpx_round2", "", func(r *autoScanRun) error { return r.httpx("httpx_round2") }},
+		{"consolidate_round2", "consolidate_httpx_round2", "", "consolidate-round-2", func(r *autoScanRun) error { return r.consolidate("consolidate_round2") }},
+		{"httpx_round2", "consolidate_httpx_round2", "", "consolidate-round-2", func(r *autoScanRun) error { return r.httpx("httpx_round2") }},
 
-		{"gospider", "gospider", "gospider", func(r *autoScanRun) error { return r.runTool("gospider", "gospider_scans") }},
-		{"subdomainizer", "subdomainizer", "subdomainizer", func(r *autoScanRun) error { return r.runTool("subdomainizer", "subdomainizer_scans") }},
+		{"gospider", "gospider", "gospider", "javascript-discovery", func(r *autoScanRun) error { return r.runTool("gospider", "gospider_scans") }},
+		{"subdomainizer", "subdomainizer", "subdomainizer", "javascript-discovery", func(r *autoScanRun) error { return r.runTool("subdomainizer", "subdomainizer_scans") }},
 
-		{"consolidate_round3", "consolidate_httpx_round3", "", func(r *autoScanRun) error { return r.consolidate("consolidate_round3") }},
-		{"httpx_round3", "consolidate_httpx_round3", "", func(r *autoScanRun) error { return r.httpx("httpx_round3") }},
+		{"consolidate_round3", "consolidate_httpx_round3", "", "consolidate-round-3", func(r *autoScanRun) error { return r.consolidate("consolidate_round3") }},
+		{"httpx_round3", "consolidate_httpx_round3", "", "consolidate-round-3", func(r *autoScanRun) error { return r.httpx("httpx_round3") }},
 
-		{"nuclei-screenshot", "nuclei_screenshot", "", func(r *autoScanRun) error { return r.nucleiScreenshot() }},
-		{"metadata", "metadata", "metadata", func(r *autoScanRun) error { return r.runTool("metadata", "metadata_scans") }},
-		{"nuclei", "nuclei", "nuclei", func(r *autoScanRun) error { return r.nuclei() }},
+		{"nuclei-screenshot", "nuclei_screenshot", "", "decision-point", func(r *autoScanRun) error { return r.nucleiScreenshot() }},
+		{"metadata", "metadata", "metadata", "decision-point", func(r *autoScanRun) error { return r.runTool("metadata", "metadata_scans") }},
+		{"nuclei", "nuclei", "nuclei", "nuclei", func(r *autoScanRun) error { return r.nuclei() }},
 	}
 }
 
@@ -293,6 +294,20 @@ func runAutoScan(ctx context.Context, sessionID, targetID string, completed []st
 			continue
 		}
 		if done[step.Name] {
+			continue
+		}
+		wfFilter, wfErr := LoadTargetWorkflowFilter(ctx, targetID)
+		if wfErr != nil {
+			log.Printf("[AUTO-SCAN] %s could not load custom workflow for target %s: %v", sessionID, targetID, wfErr)
+		}
+		if wfFilter != nil && wfFilter.ShouldSkip(step.Section, step.ToolKey) {
+			log.Printf("[AUTO-SCAN] %s skipping %s (section=%s tool=%s): not_in_workflow", sessionID, step.Name, step.Section, step.ToolKey)
+			run.skippedSteps = append(run.skippedSteps, AutoScanSkippedStep{
+				Step:    step.Name,
+				ToolKey: step.ToolKey,
+				Reason:  "not_in_workflow",
+			})
+			recordAutoScanSkippedSteps(sessionID, run.skippedSteps)
 			continue
 		}
 		if step.ToolKey != "" {

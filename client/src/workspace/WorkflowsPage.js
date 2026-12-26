@@ -1,0 +1,351 @@
+import React, { useMemo, useRef, useState } from 'react';
+import { Button, Callout, confirmDialog } from '../components/ui';
+import { showToast } from '../components/ui/ToastProvider';
+import { PLANNED_TARGET_TYPES, TARGET_TYPES } from '../data/targetTypes';
+import { formatCount } from '../utils/formatters';
+import { WORKFLOWS } from './sections';
+import {
+  buildDefaultStepsFromBase,
+  buildWorkflowExportPayload,
+  parseImportedWorkflowJson,
+} from './sections/customWorkflow';
+import { useWorkspace } from './WorkspaceContext';
+
+const BASE_PREVIEWS = {
+  company: {
+    footer: '11 steps · opens the Wildcard and URL workflows',
+    preview: [
+      { label: 'ASN and network ranges', child: 'Live web servers (on-prem)' },
+      { label: 'Consolidate root domains', child: 'Wildcard workflow', isWorkflow: true },
+      { label: 'Full attack surface', child: null },
+    ],
+  },
+  wildcard: {
+    footer: '10 steps · opens the URL workflow',
+    preview: [
+      { label: 'Subdomain scraping', child: null },
+      { label: 'Consolidate and probe, round 1', child: 'Brute force' },
+      { label: 'Decision point', child: 'URL workflow', isWorkflow: true },
+    ],
+  },
+  url: {
+    footer: '24 steps · ends with a threat model',
+    preview: [
+      { label: 'Starting point', child: null },
+      { label: 'Target URL endpoints', child: 'Hidden vectors: chunking' },
+      { label: 'Consolidate attack vectors', child: 'Cross-site scripting' },
+    ],
+  },
+};
+
+function downloadWorkflowJson(wf) {
+  const payload = buildWorkflowExportPayload(wf);
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const slug = String(wf.name || 'workflow')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'workflow';
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${slug}.workflow.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * Board 7: Workflows catalog page (#/workflows).
+ * Lists Ready to use base methodologies, Yours (saved custom workflows),
+ * Under construction planned types, and JSON workflow import/export.
+ */
+export default function WorkflowsPage({ onOpenEditor }) {
+  const ws = useWorkspace();
+  const customWorkflows = useMemo(
+    () => (Array.isArray(ws.customWorkflows) ? ws.customWorkflows : []),
+    [ws.customWorkflows]
+  );
+
+  const fileInputRef = useRef(null);
+  const [cloningBase, setCloningBase] = useState(null);
+  const [importing, setImporting] = useState(false);
+  const [importNotice, setImportNotice] = useState('');
+  const [importError, setImportError] = useState('');
+
+  const handleClone = async (baseKey, baseLabel) => {
+    if (cloningBase) return;
+    setCloningBase(baseKey);
+    setImportError('');
+    try {
+      const steps = buildDefaultStepsFromBase(baseKey).map((s) => ({
+        id: s.id,
+        parent: s.parent,
+      }));
+      const res = await fetch('/api/workflows', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: `${baseLabel} copy`,
+          base: baseKey,
+          steps,
+        }),
+      });
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        throw new Error(text || `Clone failed (${res.status})`);
+      }
+      const created = await res.json();
+      await ws.fetchCustomWorkflows?.();
+      showToast({ variant: 'success', title: `Cloned ${baseLabel} workflow` });
+      onOpenEditor?.(created.id);
+    } catch (err) {
+      setImportError(err?.message || 'Could not clone workflow.');
+    } finally {
+      setCloningBase(null);
+    }
+  };
+
+  const handleDelete = async (wf) => {
+    const ok = await confirmDialog({
+      title: `Delete "${wf.name}"?`,
+      message:
+        wf.usage_count > 0
+          ? `${formatCount(wf.usage_count)} ${wf.usage_count === 1 ? 'target uses' : 'targets use'} this workflow. Deleting it switches them back to the default workflow. No scan results are deleted.`
+          : 'This removes the custom workflow. No scan results are deleted.',
+      confirmLabel: 'Delete workflow',
+      cancelText: 'Cancel',
+      variant: 'danger',
+    });
+    if (!ok) return;
+    try {
+      const res = await fetch(`/api/workflows/${wf.id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const txt = await res.text().catch(() => '');
+        throw new Error(txt || `Delete failed (${res.status})`);
+      }
+      await Promise.all([ws.fetchCustomWorkflows?.(), ws.fetchScopeTargets?.()]);
+      showToast({ variant: 'success', title: `Deleted "${wf.name}"` });
+    } catch (err) {
+      showToast({ variant: 'danger', title: err?.message || 'Could not delete workflow' });
+    }
+  };
+
+  const handleImportFile = async (e) => {
+    const file = e.target.files?.[0];
+    if (e.target) e.target.value = '';
+    if (!file) return;
+
+    setImporting(true);
+    setImportError('');
+    setImportNotice('');
+    try {
+      const text = await file.text();
+      const parsed = parseImportedWorkflowJson(text);
+      if (!parsed.ok) {
+        setImportError(parsed.error);
+        return;
+      }
+
+      const res = await fetch('/api/workflows', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(parsed.draft),
+      });
+      if (!res.ok) {
+        const msg = await res.text().catch(() => '');
+        throw new Error(msg || `Import failed (${res.status})`);
+      }
+      const created = await res.json();
+      await ws.fetchCustomWorkflows?.();
+
+      if (parsed.droppedIds.length > 0) {
+        const droppedText = `Imported "${created.name}". Dropped unknown step IDs: ${parsed.droppedIds.join(', ')}.`;
+        setImportNotice(droppedText);
+        showToast({ variant: 'warning', title: droppedText });
+      } else {
+        showToast({ variant: 'success', title: `Imported "${created.name}"` });
+      }
+      onOpenEditor?.(created.id);
+    } catch (err) {
+      setImportError(err?.message || 'Could not import workflow.');
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const baseLabelOf = (baseKey) => {
+    const rec = TARGET_TYPES.find((t) => t.workflow === baseKey);
+    return rec ? rec.label : baseKey;
+  };
+
+  return (
+    <div className="af-wf-page">
+      <header className="af-wf-head">
+        <div>
+          <h1 id="af-section-title" tabIndex={-1}>
+            Workflows
+          </h1>
+          <p className="af-wf-lead">
+            Each workflow is one bug bounty methodology. Use it as it is, clone it and make it yours, or place it inside another one.
+          </p>
+        </div>
+        <div>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,application/json"
+            className="visually-hidden"
+            aria-label="Choose workflow JSON file to import"
+            onChange={handleImportFile}
+          />
+          <Button
+            tier="secondary"
+            size="lg"
+            busy={importing}
+            busyLabel="Importing\u2026"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            Import a workflow
+          </Button>
+        </div>
+      </header>
+
+      {importError && (
+        <Callout tone="danger" compact>
+          {importError}
+        </Callout>
+      )}
+      {importNotice && (
+        <Callout tone="warning" compact>
+          {importNotice}
+        </Callout>
+      )}
+
+      <section className="af-wf-section" aria-label="Ready to use">
+        <h2>Ready to use</h2>
+        <div className="af-wf-grid">
+          {TARGET_TYPES.map((rec) => {
+            const wfKey = rec.workflow;
+            const meta = BASE_PREVIEWS[wfKey];
+            return (
+              <article key={rec.id} className="af-wfcard">
+                <div className="af-wfcard-head">
+                  <h3>{rec.label}</h3>
+                  <p className="af-wfcard-desc">{rec.oneLine}</p>
+                </div>
+
+                {meta && (
+                  <div className="af-wfcard-tree" aria-hidden="true">
+                    {meta.preview.map((row) => (
+                      <div key={row.label} className="af-wfcard-tree-group">
+                        <div className="af-wfcard-tree-parent">{row.label}</div>
+                        {row.child && (
+                          <div className="af-wfcard-tree-child">
+                            <span className="af-gd af-gd--e af-gd--sm" />
+                            <span>{row.child}</span>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="af-wfcard-meta">{meta?.footer || ''}</div>
+
+                <div className="af-wfcard-actions">
+                  <Button
+                    tier="secondary"
+                    size="sm"
+                    onClick={() => onOpenEditor?.(`base-${wfKey}`)}
+                  >
+                    View steps
+                  </Button>
+                  <Button
+                    tier="secondary"
+                    size="sm"
+                    busy={cloningBase === wfKey}
+                    busyLabel="Cloning\u2026"
+                    onClick={() => handleClone(wfKey, rec.label)}
+                  >
+                    Clone
+                  </Button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="af-wf-section" aria-label="Yours">
+        <h2>Yours</h2>
+        {customWorkflows.length === 0 ? (
+          <div className="af-wf-empty">
+            No custom workflows yet. Clone one above or import a workflow JSON file.
+          </div>
+        ) : (
+          <div className="af-wf-yours">
+            {customWorkflows.map((wf) => {
+              const totalBaseSteps = WORKFLOWS[wf.base]?.sections?.length || 0;
+              const onCount = Array.isArray(wf.steps) ? wf.steps.length : 0;
+              const usedText =
+                wf.usage_count === 1
+                  ? 'used by 1 target'
+                  : `used by ${formatCount(wf.usage_count || 0)} targets`;
+              return (
+                <div key={wf.id} className="af-wf-row">
+                  <div className="af-wf-row-main">
+                    <div className="af-wf-row-name">{wf.name}</div>
+                    <div className="af-wf-row-sub">
+                      {`Cloned from ${baseLabelOf(wf.base)} · ${onCount} of ${totalBaseSteps} steps · ${usedText}`}
+                    </div>
+                  </div>
+                  <div className="af-wf-row-actions">
+                    <Button
+                      tier="secondary"
+                      size="sm"
+                      onClick={() => onOpenEditor?.(wf.id)}
+                    >
+                      {wf.can_edit !== false ? 'Edit' : 'View'}
+                    </Button>
+                    <Button
+                      tier="secondary"
+                      size="sm"
+                      onClick={() => downloadWorkflowJson(wf)}
+                    >
+                      Export
+                    </Button>
+                    {wf.can_edit !== false && (
+                      <Button
+                        tier="link"
+                        size="sm"
+                        onClick={() => handleDelete(wf)}
+                      >
+                        Delete
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <section className="af-wf-section" aria-label="Under construction">
+        <h2>Under construction</h2>
+        <div className="af-wf-soon-grid">
+          {PLANNED_TARGET_TYPES.map((rec) => (
+            <article key={rec.id} className="af-wfcard af-wfcard--soon">
+              <h3>{rec.label}</h3>
+              <p className="af-wfcard-desc">{rec.oneLine}</p>
+              <div className="af-wfcard-soon-foot">
+                <span className="af-typecard-soon">Under construction</span>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
