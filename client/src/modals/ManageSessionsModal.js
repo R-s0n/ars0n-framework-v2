@@ -954,7 +954,7 @@ export default function ManageSessionsModal({
                     body="This stops the headless keeper and removes its configuration."
                     confirmLabel="Delete keeper"
                     pending={busy}
-                    pendingLabel="Deleting\u2026"
+                    pendingLabel="Deleting…"
                     onCancel={() => {
                       if (busy) return;
                       setPendingDeleteKeeper(null);
@@ -1077,7 +1077,7 @@ export default function ManageSessionsModal({
                           tier="primary"
                           size="sm"
                           busy={busy}
-                          busyLabel="Saving\u2026"
+                          busyLabel="Saving…"
                           disabled={busy || !canSaveLogin}
                           onClick={saveLoginConfig}
                         >
@@ -1164,7 +1164,7 @@ export default function ManageSessionsModal({
                       tier="primary"
                       size="sm"
                       busy={busy}
-                      busyLabel="Parsing\u2026"
+                      busyLabel="Parsing…"
                       disabled={busy || !pasteRaw.trim()}
                       onClick={parseRaw}
                     >
@@ -1190,7 +1190,7 @@ export default function ManageSessionsModal({
 
           {loading && tokens.length === 0 ? (
             <div className="af-md-empty-wrap">
-              <LoadingState label="Loading session tokens\u2026" />
+              <LoadingState label="Loading session tokens…" />
             </div>
           ) : (
             <MasterDetail
@@ -1269,7 +1269,7 @@ export default function ManageSessionsModal({
                           tier="primary"
                           size="sm"
                           busy={busy}
-                          busyLabel="Saving\u2026"
+                          busyLabel="Saving…"
                           disabled={busy || !canSave}
                           onClick={saveToken}
                         >
@@ -1301,7 +1301,7 @@ export default function ManageSessionsModal({
                     body="Tools using this token will fall back to unauthenticated requests."
                     confirmLabel="Delete token"
                     pending={busy}
-                    pendingLabel="Deleting\u2026"
+                    pendingLabel="Deleting…"
                     onCancel={() => {
                       if (busy) return;
                       setPendingDeleteToken(null);

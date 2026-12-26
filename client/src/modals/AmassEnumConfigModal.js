@@ -29,6 +29,7 @@ const AmassEnumConfigModal = ({
   const [baselineDomains, setBaselineDomains] = useState(() => new Set());
   const [savingSelection, setSavingSelection] = useState(false);
   const [selectionError, setSelectionError] = useState('');
+  const [savedLoadFailed, setSavedLoadFailed] = useState(false);
   const [localDomains, setLocalDomains] = useState([]);
   const [loadingDomains, setLoadingDomains] = useState(false);
   const [wildcardDomains, setWildcardDomains] = useState([]);
@@ -80,14 +81,14 @@ const AmassEnumConfigModal = ({
     if (!activeTarget?.id) return;
     try {
       const response = await fetch(`/api/amass-enum-config/${activeTarget.id}`);
-      if (response.ok) {
-        const config = await response.json();
-        const saved = new Set(Array.isArray(config.domains) ? config.domains : []);
-        setSelectedDomains(saved);
-        setBaselineDomains(new Set(saved));
-      }
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const config = await response.json();
+      const saved = new Set(Array.isArray(config.domains) ? config.domains : []);
+      setSelectedDomains(saved);
+      setBaselineDomains(new Set(saved));
+      setSavedLoadFailed(false);
     } catch {
-      // Non-fatal on first open
+      setSavedLoadFailed(true);
     }
   }, [activeTarget?.id]);
 
@@ -222,13 +223,16 @@ const AmassEnumConfigModal = ({
     () =>
       draftFromToolSettings(toolSettings, {
         selectionDirty,
+        selectionBlockedReason: savedLoadFailed
+          ? 'Could not load the saved domains. Close this dialog and open it again.'
+          : null,
         savingSelection,
         selectionError,
         saveSelection,
         discardSelection: () => setSelectedDomains(new Set(baselineDomains)),
         resetSelection: () => setSelectedDomains(new Set()),
       }),
-    [toolSettings, selectionDirty, savingSelection, selectionError, saveSelection, baselineDomains]
+    [toolSettings, selectionDirty, savedLoadFailed, savingSelection, selectionError, saveSelection, baselineDomains]
   );
 
   const columns = useMemo(

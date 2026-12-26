@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useScanStoreContext } from './ScanStateProvider';
 import { useNow } from './useNow';
 import { CANCEL_ROUTES, shouldConfirmCancel, buildCancelConfirm } from './cancelRoutes';
@@ -200,6 +200,18 @@ export function useScanActions(toolKey, options = {}) {
   const [acknowledgePrompt, setAcknowledgePrompt] = useState(null);
   const pendingAckRef = useRef(null);
 
+  // The same card stays on screen for the next run and the next target, so a question does not.
+  const { targetId, isLive } = scan;
+  useEffect(() => {
+    setConfirmOpen(false);
+    setConfirmConfig(null);
+    setCancelError(null);
+  }, [targetId, isLive]);
+  useEffect(() => {
+    setAcknowledgePrompt(null);
+    pendingAckRef.current = null;
+  }, [targetId]);
+
   const start = useCallback(
     async (handler, ...args) => {
       if (typeof handler !== 'function') return { ok: false };
@@ -222,6 +234,11 @@ export function useScanActions(toolKey, options = {}) {
 
       try {
         const result = callOpts ? await handler(...args, callOpts) : await handler(...args);
+        if (result === false) {
+          // The handler sent nothing (it asked for configuration first): the card must not say Running.
+          if (store && toolKey) store.clearOverride(toolKey);
+          return { ok: false, skipped: 'not_started' };
+        }
         return { ok: true, result };
       } catch (err) {
         const status = err?.status;
@@ -297,7 +314,15 @@ export function useScanActions(toolKey, options = {}) {
 
     const current = store.get(toolKey);
     const spec = routeFn(current, { targetId: current.targetId });
-    if (!spec) return false;
+    if (!spec) {
+      setConfirmOpen(false);
+      showToast({
+        variant: 'danger',
+        title: `Couldn't cancel ${current.name}`,
+        message: 'The scan is still starting. Try again in a few seconds.',
+      });
+      return false;
+    }
 
     setCancelError(null);
     setCancelling(true);

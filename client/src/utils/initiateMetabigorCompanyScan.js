@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 import { notifyScanError } from './apiClient';
 export const initiateMetabigorCompanyScan = async (
   activeTarget,
@@ -21,7 +22,7 @@ export const initiateMetabigorCompanyScan = async (
     const body = { company_name: companyName };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
 
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/metabigor-company/run`,
       {
         method: 'POST',
@@ -53,6 +54,7 @@ export const initiateMetabigorCompanyScan = async (
     notifyScanError('Metabigor Company scan', error);
     console.error('Error initiating Metabigor Company scan:', error);
     setIsScanning(false);
+    return false;
   }
 };
 

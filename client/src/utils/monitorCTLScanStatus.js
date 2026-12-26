@@ -1,4 +1,4 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
 import { isLiveStatus } from './formatters';
 const monitorCTLScanStatus = async (
   activeTarget,
@@ -10,7 +10,7 @@ const monitorCTLScanStatus = async (
   if (!activeTarget) return;
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/ctl`
     );
 

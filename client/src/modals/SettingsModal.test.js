@@ -128,4 +128,51 @@ describe('SettingsModal (4-A9)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add API key' }));
     expect(await screen.findByRole('heading', { name: /Add API key/i })).toBeInTheDocument();
   });
+
+  const failOn = (paths) => {
+    const base = buildFetchMock();
+    window.fetch = vi.fn(async (input, init) =>
+      paths.some((p) => String(input).endsWith(p)) ? jsonResponse({}, 502) : base(input, init)
+    );
+  };
+
+  it('keeps the stored key choice and says so when the keys do not load', async () => {
+    localStorage.setItem('selectedApiKey_GitHub', 'two');
+    const onApiKeySelected = vi.fn();
+    failOn(['/api/api/api-keys']);
+    render(
+      <AuthProvider>
+        <SettingsModal show handleClose={() => {}} initialTab="api-keys" onApiKeySelected={onApiKeySelected} />
+      </AuthProvider>
+    );
+
+    expect(await screen.findByText('Could not load API keys: HTTP 502')).toBeInTheDocument();
+    expect(localStorage.getItem('selectedApiKey_GitHub')).toBe('two');
+    expect(onApiKeySelected).not.toHaveBeenCalled();
+    localStorage.removeItem('selectedApiKey_GitHub');
+  });
+
+  it.each([
+    ['rate-limits', '/api/user/settings', 'Save rate limits'],
+    ['custom-http', '/api/user/settings', 'Save custom HTTP'],
+    ['oob-webhook', '/api/oob-webhook', 'Save OOB settings'],
+    ['mcp-server', '/api/mcp-config', 'Save MCP settings'],
+  ])('does not let %s be saved after the settings failed to load', async (tab, path, saveLabel) => {
+    failOn([path]);
+    render(
+      <AuthProvider>
+        <SettingsModal show handleClose={() => {}} initialTab={tab} />
+      </AuthProvider>
+    );
+
+    expect(await screen.findByText(/^Could not load .*HTTP 502$/)).toBeInTheDocument();
+    const save = screen.getByRole('button', { name: saveLabel });
+    expect(save).toBeDisabled();
+    fireEvent.click(save);
+    expect(window.fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toEqual([]);
+
+    window.fetch = buildFetchMock();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: saveLabel })).toBeEnabled());
+  });
 });

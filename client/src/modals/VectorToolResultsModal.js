@@ -9,6 +9,7 @@ import {
   StatusPill,
   Tabs,
   showToast,
+  standardRowActions,
 } from '../components/ui';
 import { formatCount } from '../utils/formatters';
 
@@ -317,7 +318,10 @@ function VectorToolResultsModal({
         label: 'Exchange',
         type: 'text',
         sortable: false,
-        accessor: (f) => (f.raw_request ? 'captured' : 'none'),
+        accessor: (f) => {
+          if (!f.raw_request) return 'none';
+          return f.raw_request_origin === 'reconstructed' ? 'composed' : 'captured';
+        },
         render: (f) => {
           const hasBytes = stripReconstructedBanner(f.raw_request).trim() !== '';
           if (!f.raw_request && !f.raw_response) {
@@ -347,6 +351,8 @@ function VectorToolResultsModal({
       render: (f) => {
         const p = kindPresentation(f.kind);
         const triage = f.triage || 'new';
+        const reproduction = f.reproduction || {};
+        const reproSteps = Array.isArray(reproduction.steps) ? reproduction.steps : [];
         const facts = [
           { label: 'Confidence class', value: `${p.label}${p.code ? ` (${p.code})` : ''}` },
           ...(f.severity
@@ -381,34 +387,53 @@ function VectorToolResultsModal({
               content: explainEntries,
             });
           }
-        }
-        if (f.reproduction && (f.reproduction.curl || f.reproduction.raw_request || f.reproduction.url)) {
-          if (f.reproduction.curl) {
-            sections.push({ key: 'repro-curl', type: 'code', title: 'Reproduce (curl)', content: f.reproduction.curl });
+          // Only for a tool without concrete steps. Both lists together say the same thing twice.
+          if (reproSteps.length === 0 && f.explain.validation_steps?.length > 0) {
+            sections.push({
+              key: 'validation-steps',
+              type: 'markdown',
+              title: 'How to validate this kind of finding',
+              content: f.explain.validation_steps.map((s) => `- ${s}`).join('\n'),
+            });
           }
-          if (Array.isArray(f.reproduction.steps) && f.reproduction.steps.length > 0) {
+          if (f.explain.references?.length > 0) {
+            sections.push({ key: 'references', type: 'url-list', title: 'References', content: f.explain.references });
+          }
+        }
+        if (reproduction.curl || reproduction.raw_request || reproduction.url) {
+          if (reproduction.caveat) {
+            sections.push({ key: 'repro-caveat', type: 'markdown', title: 'Caveat', content: reproduction.caveat });
+          }
+          if (reproduction.url) {
+            sections.push({ key: 'repro-url', type: 'code', title: 'Reproduce (URL)', content: reproduction.url });
+          }
+          if (reproduction.curl) {
+            sections.push({ key: 'repro-curl', type: 'code', title: 'Reproduce (curl)', content: reproduction.curl });
+          }
+          if (reproSteps.length > 0) {
             sections.push({
               key: 'repro-steps',
               type: 'markdown',
               title: 'Step by step',
-              content: f.reproduction.steps.map((s) => `- ${s}`).join('\n'),
+              content: reproSteps.map((s) => `- ${s}`).join('\n'),
             });
           }
         }
-        if (f.raw_request) {
-          const stripped = stripReconstructedBanner(f.raw_request);
+        const request = f.raw_request || reproduction.raw_request;
+        if (request) {
+          const stripped = stripReconstructedBanner(request);
           sections.push({
             key: 'request',
             type: 'http-request',
-            title: 'Request',
-            content: String(f.raw_request),
-            curl: f.reproduction?.curl || undefined,
+            title: f.raw_request ? 'Request' : 'Request (composed, not captured)',
+            content: String(request),
+            curl: reproduction.curl || undefined,
             onSendToReplay:
               sendToRepeater && stripped.trim()
                 ? () =>
                     sendToRepeater({
                       raw_request: stripped,
-                      base_url: originOf(f.url),
+                      base_url: originOf(f.url || reproduction.url),
                       label: `${f.tool || 'a tool'} finding`,
                     })
                 : undefined,
@@ -442,6 +467,16 @@ function VectorToolResultsModal({
 
         return {
           title: f.kind_label || p.label,
+          actions: /^https?:\/\//i.test(reproduction.url || '') ? (
+            <a
+              href={reproduction.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="af-ui-btn af-ui-btn--ghost af-ui-btn--sm"
+            >
+              Open in browser
+            </a>
+          ) : null,
           facts,
           sections,
           allFields,
@@ -608,6 +643,10 @@ function VectorToolResultsModal({
               setTriageFilter('');
             }}
             detail={findingDetail}
+            rowActions={standardRowActions({
+              copy: (f) => f.url || f.reproduction?.url,
+              url: (f) => f.reproduction?.url,
+            })}
             copyAccessor={(f) => f.url || `${f.domain || ''}${f.vector_path || ''}`}
             exportFilename={`${toolKey || 'tool'}-findings`}
             onFooterMetaChange={setFooterMeta}

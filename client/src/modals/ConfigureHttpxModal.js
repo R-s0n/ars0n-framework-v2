@@ -99,6 +99,18 @@ const MISC_FIELDS = [
   { key: 'noFallbackScheme', label: 'No fallback scheme (-nfs)', desc: 'Probe with input scheme only' },
 ];
 
+const EXTRA_MATCH_FILTER_FIELDS = [
+  { section: 'matchers', key: 'matchLineCount', label: 'Match line count (-mlc)', placeholder: 'e.g. 423,532' },
+  { section: 'filters', key: 'filterLineCount', label: 'Filter line count (-flc)', placeholder: 'e.g. 423,532' },
+  { section: 'matchers', key: 'matchWordCount', label: 'Match word count (-mwc)', placeholder: 'e.g. 43,55' },
+  { section: 'filters', key: 'filterWordCount', label: 'Filter word count (-fwc)', placeholder: 'e.g. 43,55' },
+  { section: 'matchers', key: 'matchCdn', label: 'Match CDN (-mcdn)', placeholder: 'e.g. cloudfront, fastly' },
+  { section: 'filters', key: 'filterCdn', label: 'Filter CDN (-fcdn)', placeholder: 'e.g. cloudfront, fastly' },
+  { section: 'matchers', key: 'matchResponseTime', label: 'Match response time (-mrt)', placeholder: 'e.g. < 1' },
+  { section: 'filters', key: 'filterResponseTime', label: 'Filter response time (-frt)', placeholder: 'e.g. > 1' },
+  { section: 'matchers', key: 'matchFavicon', label: 'Match favicon hash (-mfc)', placeholder: 'e.g. 1494302000' },
+];
+
 const getDefaultConfig = () => ({
   ports: [...DEFAULT_PORTS],
   threads: 50,
@@ -180,10 +192,9 @@ const getDefaultConfig = () => ({
   body: '',
 });
 
-const ConfigureHttpxModal = ({
+const HttpxConfigSheet = ({
   show,
   handleClose,
-  httpxConfig,
   onSaveConfig,
   activeTarget,
 }) => {
@@ -193,25 +204,27 @@ const ConfigureHttpxModal = ({
   const draft = useConfigDraft({
     show,
     load: async () => {
+      const response = await fetch(`/api/httpx-config/${activeTarget?.id}`);
+      if (!response.ok) throw new Error('Could not load the httpx settings for this target.');
+      // An empty object means nothing is stored yet.
+      const stored = (await response.json()) || {};
       const defaults = getDefaultConfig();
-      const merged = httpxConfig
-        ? {
-            ...defaults,
-            ...httpxConfig,
-            ports: Array.isArray(httpxConfig.ports) ? [...httpxConfig.ports] : defaults.ports,
-            probes: { ...defaults.probes, ...(httpxConfig.probes || {}) },
-            filters: { ...defaults.filters, ...(httpxConfig.filters || {}) },
-            matchers: { ...defaults.matchers, ...(httpxConfig.matchers || {}) },
-            misc: { ...defaults.misc, ...(httpxConfig.misc || {}) },
-            headless: { ...defaults.headless, ...(httpxConfig.headless || {}) },
-            extractors: { ...defaults.extractors, ...(httpxConfig.extractors || {}) },
-          }
-        : defaults;
+      const merged = {
+        ...defaults,
+        ...stored,
+        ports: Array.isArray(stored.ports) ? [...stored.ports] : defaults.ports,
+        probes: { ...defaults.probes, ...(stored.probes || {}) },
+        filters: { ...defaults.filters, ...(stored.filters || {}) },
+        matchers: { ...defaults.matchers, ...(stored.matchers || {}) },
+        misc: { ...defaults.misc, ...(stored.misc || {}) },
+        headless: { ...defaults.headless, ...(stored.headless || {}) },
+        extractors: { ...defaults.extractors, ...(stored.extractors || {}) },
+      };
       return { values: merged, defaults };
     },
     save: async ({ values }) => {
-      await onSaveConfig?.(values);
-      return { ok: true };
+      const ok = await onSaveConfig?.(values);
+      return ok === false ? { ok: false, error: 'Could not save the httpx settings.' } : { ok: true };
     },
   });
 
@@ -544,6 +557,17 @@ const ConfigureHttpxModal = ({
               onChange={(e) => updateNested('filters', 'filterRegex', e.target.value)}
             />
           </FormField>
+          {EXTRA_MATCH_FILTER_FIELDS.map(({ section, key, label, placeholder }) => (
+            <FormField key={key} label={label} htmlFor={`httpx-${key}`}>
+              <Form.Control
+                id={`httpx-${key}`}
+                type="text"
+                placeholder={placeholder}
+                value={config[section]?.[key] || ''}
+                onChange={(e) => updateNested(section, key, e.target.value)}
+              />
+            </FormField>
+          ))}
           <FormField label="Custom headers (-H)" htmlFor="httpx-headers" hint="One per line: Header-Name: Header-Value">
             <Form.Control
               id="httpx-headers"
@@ -724,5 +748,8 @@ const ConfigureHttpxModal = ({
     />
   );
 };
+
+// A new target gets a new sheet, so a draft can never be saved to another target.
+const ConfigureHttpxModal = (props) => <HttpxConfigSheet key={props.activeTarget?.id} {...props} />;
 
 export default ConfigureHttpxModal;

@@ -1,5 +1,6 @@
 import { ATTACK_TOOL_SECTIONS } from '../data/attackTools';
-import { getHttpxResultsCount } from '../utils/scanMetrics';
+import { countURLToolEndpoints, getHttpxResultsCount } from '../utils/scanMetrics';
+import { cloudEnumAssetCount, gauSubdomainCount } from '../workspace/sections/metricHelpers';
 import {
   countLines,
   lastGood,
@@ -17,6 +18,11 @@ import {
   fromWildfire,
   fromSlowburn,
 } from './adapters';
+
+// What the run itself found. The totals per tool cover all runs and arrive later.
+function crawlerResultCount(row, rows) {
+  return countURLToolEndpoints(row) ?? countURLToolEndpoints(lastGood(rows));
+}
 
 function resolveHttpxSectionKey(autoScanStep) {
   if (autoScanStep === 'consolidate_round2' || autoScanStep === 'httpx_round2') {
@@ -216,7 +222,7 @@ export function buildScanSources(app = {}) {
       rows: app.cloudEnumScans,
       statusOverride: app.mostRecentCloudEnumScanStatus,
       isScanning: Boolean(app.isCloudEnumScanning),
-      resultCount: countLines(lastGood(app.cloudEnumScans)?.result),
+      resultCount: cloudEnumAssetCount(lastGood(app.cloudEnumScans)),
       resultNoun: 'cloud assets',
       openResults: app.handleOpenCloudEnumResultsModal,
     });
@@ -299,7 +305,7 @@ export function buildScanSources(app = {}) {
       rows: app.gauScans,
       statusOverride: app.mostRecentGauScanStatus,
       isScanning: Boolean(app.isGauScanning),
-      resultCount: countLines(lastGood(app.gauScans)?.result),
+      resultCount: gauSubdomainCount(lastGood(app.gauScans)),
       resultNoun: 'subdomains',
       openResults: app.handleOpenGauResultsModal,
     });
@@ -440,7 +446,6 @@ export function buildScanSources(app = {}) {
 
   // URL workflow tools
   if (!targetType || targetType === 'URL') {
-    const endpointCounts = app.toolEndpointCounts || {};
     sources['waf-probe'] = fromWafScan({
       targetId,
       sectionKey: 'url/starting-point',
@@ -465,7 +470,7 @@ export function buildScanSources(app = {}) {
       rows: app.waybackURLsScans,
       statusOverride: app.mostRecentWaybackURLsScanStatus,
       isScanning: Boolean(app.isWaybackURLsScanning),
-      resultCount: typeof endpointCounts.waybackurls === 'number' ? endpointCounts.waybackurls : null,
+      resultCount: crawlerResultCount(app.mostRecentWaybackURLsScan, app.waybackURLsScans),
       resultNoun: 'endpoints',
       openResults: app.handleOpenWaybackURLsResultsModal,
     });
@@ -477,7 +482,7 @@ export function buildScanSources(app = {}) {
       rows: app.linkFinderURLScans,
       statusOverride: app.mostRecentLinkFinderURLScanStatus,
       isScanning: Boolean(app.isLinkFinderURLScanning),
-      resultCount: typeof endpointCounts.linkfinder === 'number' ? endpointCounts.linkfinder : null,
+      resultCount: crawlerResultCount(app.mostRecentLinkFinderURLScan, app.linkFinderURLScans),
       resultNoun: 'endpoints',
       openResults: app.handleOpenLinkFinderURLResultsModal,
     });
@@ -489,7 +494,7 @@ export function buildScanSources(app = {}) {
       rows: app.gauURLScans,
       statusOverride: app.mostRecentGAUURLScanStatus,
       isScanning: Boolean(app.isGAUURLScanning),
-      resultCount: typeof endpointCounts.gau === 'number' ? endpointCounts.gau : null,
+      resultCount: crawlerResultCount(app.mostRecentGAUURLScan, app.gauURLScans),
       resultNoun: 'endpoints',
       openResults: app.handleOpenGAUURLResultsModal,
     });
@@ -501,7 +506,7 @@ export function buildScanSources(app = {}) {
       rows: app.katanaURLScans,
       statusOverride: app.mostRecentKatanaURLScanStatus,
       isScanning: Boolean(app.isKatanaURLScanning),
-      resultCount: typeof endpointCounts.katana === 'number' ? endpointCounts.katana : null,
+      resultCount: crawlerResultCount(app.mostRecentKatanaURLScan, app.katanaURLScans),
       resultNoun: 'endpoints',
       openResults: app.handleOpenKatanaURLResultsModal,
     });
@@ -513,7 +518,7 @@ export function buildScanSources(app = {}) {
       rows: app.goSpiderURLScans,
       statusOverride: app.mostRecentGoSpiderURLScanStatus,
       isScanning: Boolean(app.isGoSpiderURLScanning),
-      resultCount: typeof endpointCounts.gospider === 'number' ? endpointCounts.gospider : null,
+      resultCount: crawlerResultCount(app.mostRecentGoSpiderURLScan, app.goSpiderURLScans),
       resultNoun: 'endpoints',
       openResults: app.handleOpenGoSpiderURLResultsModal,
     });

@@ -1,4 +1,4 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
 const monitorGitHubReconScanStatus = async (
   activeTarget,
   setGitHubReconScans,
@@ -11,7 +11,7 @@ const monitorGitHubReconScanStatus = async (
   try {
     console.log('[GITHUB-RECON] Monitoring scan status for target:', activeTarget.id);
     
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/github-recon`
     );
 

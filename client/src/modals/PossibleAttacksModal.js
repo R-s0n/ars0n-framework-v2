@@ -57,11 +57,11 @@ export default function PossibleAttacksModal({ show, handleClose, onHide, catego
           items={filteredList}
           itemKey={(a) => a.id}
           selectedKey={attack?.id || null}
-          onSelect={(a) => setSelectedId(a.id)}
-          listHead={{ title: `Attacks (${formatCount(filteredList.length)})` }}
+          onSelect={(_, a) => setSelectedId(a.id)}
+          listHead={{ title: 'Attacks', emptyText: 'No attacks match this search.' }}
           filter={{
-            value: search,
-            onChange: setSearch,
+            query: search,
+            onQueryChange: setSearch,
             placeholder: 'Search attacks...',
           }}
           renderItem={(a) => (

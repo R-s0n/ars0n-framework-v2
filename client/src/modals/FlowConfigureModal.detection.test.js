@@ -145,6 +145,20 @@ describe('the Configure modal detection section', () => {
     expect(putCalls()[0].body.methods).toEqual(['DELETE']);
   });
 
+  test('settings that failed to load cannot replace the stored ones', async () => {
+    const answer = global.fetch;
+    global.fetch = vi.fn((url, init) => (
+      String(url).endsWith('/detection') && !init?.method ? respond({ error: 'database is down' }, 500) : answer(url, init)
+    ));
+    await openDetection();
+    expect(document.body.textContent).toContain('database is down');
+    expect(verbButton('DELETE').disabled).toBe(true);
+    await act(async () => { verbButton('DELETE').click(); });
+    await act(async () => { saveButton().click(); });
+    await settle();
+    expect(putCalls()).toEqual([]);
+  });
+
   test('a verb outside the seven is added and saved; a non-token is refused for its shape', async () => {
     await openDetection();
 

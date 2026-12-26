@@ -504,8 +504,11 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
         );
         return;
       }
+      // Not loaded means not saved, or the values on screen would replace the stored ones.
+      setDetectionAvailable(false);
       setDetectionError(errorMessage(data, body, status));
     } catch (err) {
+      setDetectionAvailable(false);
       setDetectionError(`Could not reach the framework: ${err.message}`);
     }
   }, [targetId]);

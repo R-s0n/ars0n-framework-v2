@@ -1,5 +1,5 @@
-import { describe, it, expect, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { act, render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import OverviewPane from './OverviewPane';
 import AutoScanPanel from './AutoScanPanel';
 import { WORKFLOWS, validateSections, toolsCellText } from '../sections';
@@ -203,5 +203,37 @@ describe('OverviewPane and AutoScanPanel (BUILD-SPEC 1.17 A15)', () => {
     fireEvent.click(within(attn).getByRole('button', { name: '1 more' }));
     expect(within(attn).getByText(/CTL needs setup: CTL needs a setting\./i)).toBeInTheDocument();
     expect(within(attn).queryByText(/Subfinder unchosen/i)).toBeNull();
+  });
+
+  it('Cancel under Running now asks first for an older run, then cancels it', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ cancelled: true }),
+    });
+    const store = createScanStore({ persist: false });
+    store.publish('subfinder', {
+      toolKey: 'subfinder',
+      targetId: 'w1',
+      status: 'running',
+      runId: 'sf-1',
+      startedAt: Date.now() - 5 * 60 * 1000,
+    });
+    const ws = { activeTarget: { id: 'w1', type: 'Wildcard', scope_target: '*.x.example' }, autoScan: { status: 'idle', config: {} } };
+    render(
+      <ScanStateProvider store={store} targetId="w1">
+        <WorkspaceContext.Provider value={ws}>
+          <OverviewPane workflow={WORKFLOWS.wildcard} ws={ws} />
+        </WorkspaceContext.Provider>
+      </ScanStateProvider>
+    );
+
+    const running = screen.getByRole('region', { name: 'Running now' });
+    fireEvent.click(within(running).getByRole('button', { name: 'Cancel' }));
+    expect(fetchMock).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(within(running).getByRole('button', { name: /^Cancel \w/ }));
+    });
+    expect(fetchMock).toHaveBeenCalledWith('/api/scans/subfinder/sf-1/cancel', expect.objectContaining({ method: 'POST' }));
+    vi.restoreAllMocks();
   });
 });

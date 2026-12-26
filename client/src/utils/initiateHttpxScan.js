@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateHttpxScan = async (
   activeTarget,
@@ -20,7 +21,7 @@ const initiateHttpxScan = async (
     const body = { fqdn };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
     if (httpxConfig) body.config = httpxConfig;
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/httpx/run`,
       {
         method: 'POST',
@@ -54,6 +55,7 @@ const initiateHttpxScan = async (
     notifyScanError('Httpx scan', error);
     console.error('Error initiating httpx scan:', error);
     setIsHttpxScanning(false);
+    return false;
   }
 }
 

@@ -260,7 +260,7 @@ describe('ActivityButton and ActivityDrawer (BUILD-SPEC 1.14)', () => {
     expect(within(drawer).getByText('Cancelled by you after 1m 40s \u00b7 22 endpoints kept')).toBeInTheDocument();
 
     fireEvent.click(within(drawer).getByRole('button', { name: 'Switch to target' }));
-    expect(onSelectTarget).toHaveBeenCalledWith({ id: 't-2' });
+    expect(onSelectTarget).toHaveBeenCalledWith({ id: 't-2' }, null);
   });
 
   test('5d fetches GET /api/scans/{kind}/{runId}/state on terminal transition and enriches stop metadata', async () => {

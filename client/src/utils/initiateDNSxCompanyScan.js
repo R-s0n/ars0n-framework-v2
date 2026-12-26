@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 import { notifyScanError } from './apiClient';
 import { monitorDNSxCompanyScanStatus } from './monitorDNSxCompanyScanStatus';
 
@@ -5,7 +6,7 @@ export const initiateDNSxCompanyScan = async (activeTarget, domains, setIsScanni
   setIsScanning(true);
   
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/dnsx-company/run/${activeTarget.id}`,
       {
         method: 'POST',
@@ -38,6 +39,6 @@ export const initiateDNSxCompanyScan = async (activeTarget, domains, setIsScanni
     notifyScanError('DNSx Company scan', error);
     console.error('Error initiating DNSx Company scan:', error);
     setIsScanning(false);
-    // You might want to show an error notification here
+    return false;
   }
 }; 

@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateMetaDataScan = async (
   activeTarget,
@@ -20,7 +21,7 @@ const initiateMetaDataScan = async (
         steps: config.steps
       };
     }
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/metadata/run`,
       {
         method: 'POST',
@@ -52,6 +53,7 @@ const initiateMetaDataScan = async (
     notifyScanError('Meta Data scan', error);
     console.error('Error initiating Nuclei SSL scan:', error);
     setIsMetaDataScanning(false);
+    return false;
   }
 };
 
@@ -72,7 +74,7 @@ const initiateCompanyMetaDataScan = async (
       ip_port_scan_id: ipPortScanId
     };
     
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/metadata/run-company`,
       {
         method: 'POST',
@@ -102,8 +104,10 @@ const initiateCompanyMetaDataScan = async (
     
     return { success: true };
   } catch (error) {
+    notifyScanError('company-metadata', error);
     console.error('Error initiating Company metadata scan:', error);
     setIsCompanyMetaDataScanning(false);
+    return false;
   }
 };
 
@@ -119,7 +123,7 @@ const cancelMetaDataScan = async (scanId) => {
     const url = `/api/metadata/${scanId}/cancel`;
     console.log('[DEBUG cancelMetaDataScan] Making POST request to:', url);
     
-    const response = await fetch(url, {
+    const response = await targetFetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

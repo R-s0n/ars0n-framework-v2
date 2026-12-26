@@ -117,7 +117,8 @@ export const X8ConfigModal = ({ show, handleClose, activeTarget }) => {
         fetch(`/api/x8-config/${targetId}`).catch(() => null),
         fetchPreview().catch(() => null),
       ]);
-      const savedCfg = cfgRes?.ok ? await cfgRes.json() : {};
+      if (!cfgRes?.ok) throw new Error('Could not load the x8 settings for this target.');
+      const savedCfg = await cfgRes.json();
       const mergedCfg = { ...DEFAULT_CONFIG, ...(savedCfg && typeof savedCfg === 'object' ? savedCfg : {}) };
 
       const enabledIds = new Set();
@@ -206,7 +207,6 @@ export const X8ConfigModal = ({ show, handleClose, activeTarget }) => {
       if (!cfgRes.ok) {
         return { ok: false, selectionSaved: true, error: 'Targets saved. Settings could not be saved.' };
       }
-      await fetchPreview().catch(() => null);
       return { ok: true };
     },
   });
@@ -575,6 +575,46 @@ export const X8ConfigModal = ({ show, handleClose, activeTarget }) => {
                         </FormField>
                       );
                     })}
+                    {overridePlace === 'body' && (
+                      <>
+                        <FormField label="Body encoding (-t)" htmlFor="x8-ovr-body-bodyType">
+                          <div className="d-flex align-items-center gap-2">
+                            <Form.Select
+                              id="x8-ovr-body-bodyType"
+                              size="sm"
+                              value={curOverride.bodyType ?? ''}
+                              onChange={(e) => setPlaceFieldOverride('body', 'bodyType', e.target.value || undefined)}
+                            >
+                              <option value="">Inherited ({config.bodyType || 'json'})</option>
+                              <option value="json">json</option>
+                              <option value="urlencoded">urlencoded</option>
+                            </Form.Select>
+                            {curOverride.bodyType !== undefined && (
+                              <Button tier="link" size="sm" onClick={() => setPlaceFieldOverride('body', 'bodyType', undefined)}>
+                                Reset
+                              </Button>
+                            )}
+                          </div>
+                        </FormField>
+                        <FormField label="Body template (-b)" htmlFor="x8-ovr-body-bodyTemplate" hint="Must contain {%s}. Ignored without it.">
+                          <div className="d-flex align-items-center gap-2">
+                            <Form.Control
+                              id="x8-ovr-body-bodyTemplate"
+                              size="sm"
+                              className="af-mono"
+                              placeholder={`Inherited (${config.bodyTemplate || 'default'})`}
+                              value={curOverride.bodyTemplate ?? ''}
+                              onChange={(e) => setPlaceFieldOverride('body', 'bodyTemplate', e.target.value || undefined)}
+                            />
+                            {curOverride.bodyTemplate !== undefined && (
+                              <Button tier="link" size="sm" onClick={() => setPlaceFieldOverride('body', 'bodyTemplate', undefined)}>
+                                Reset
+                              </Button>
+                            )}
+                          </div>
+                        </FormField>
+                      </>
+                    )}
                   </div>
                 </div>
               ),
@@ -595,7 +635,15 @@ export const X8ConfigModal = ({ show, handleClose, activeTarget }) => {
       title="Configure x8"
       lead={leadParts.join(' \u00b7 ')}
       tabs={tabs}
-      draft={draft}
+      // The save can switch on script endpoints, so rows and ticks are read again together.
+      draft={{
+        ...draft,
+        save: async () => {
+          const ok = await draft.save();
+          if (ok) draft.reload();
+          return ok;
+        },
+      }}
       saveLabel={`Save (${formatCount(draft.selection.size)} ${draft.selection.size === 1 ? 'endpoint' : 'endpoints'})`}
       metaText={`${formatCount(draft.selection.size)} endpoints selected`}
     />

@@ -10,6 +10,7 @@ import {
   showToast,
   standardRowActions,
 } from '../components/ui';
+import { buildMetadataSections } from './MetaDataModal';
 import { formatBytes, formatCount, formatRelativeTime } from '../utils/formatters';
 
 function statusBucket(code) {
@@ -42,20 +43,6 @@ function parseArrayField(raw) {
   return [];
 }
 
-function parseObjectField(raw) {
-  if (!raw) return null;
-  if (typeof raw === 'object' && !Array.isArray(raw)) return raw;
-  if (typeof raw === 'string') {
-    try {
-      const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' ? parsed : null;
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-
 const LiveWebServersResultsModal = ({
   show,
   onHide,
@@ -72,6 +59,7 @@ const LiveWebServersResultsModal = ({
   const [scanData, setScanData] = useState(null);
   const [metadataResults, setMetadataResults] = useState([]);
   const [metadataLoading, setMetadataLoading] = useState(false);
+  const [metadataError, setMetadataError] = useState('');
   const [existingScopeTargets, setExistingScopeTargets] = useState([]);
   const [addingUrls, setAddingUrls] = useState(() => new Set());
   const [footerMeta, setFooterMeta] = useState('');
@@ -125,14 +113,14 @@ const LiveWebServersResultsModal = ({
   const fetchMetadataData = useCallback(async () => {
     if (!scanId) return;
     setMetadataLoading(true);
+    setMetadataError('');
     try {
       const res = await fetch(`/api/ip-port-scan/${scanId}/metadata-results`);
-      if (res.ok) {
-        const data = await res.json();
-        setMetadataResults(Array.isArray(data) ? data : []);
-      }
-    } catch {
-      // Metadata is optional
+      if (!res.ok) throw new Error('Could not load the metadata results.');
+      const data = await res.json();
+      setMetadataResults(Array.isArray(data) ? data : []);
+    } catch (err) {
+      setMetadataError(err.message || 'Could not load the metadata results.');
     } finally {
       setMetadataLoading(false);
     }
@@ -356,6 +344,7 @@ const LiveWebServersResultsModal = ({
         type: 'tags',
         accessor: (r) => (r.source ? String(r.source).split(',').map((s) => s.trim()).filter(Boolean) : []),
       },
+      { key: 'scan_type', label: 'Scan type', type: 'text', accessor: (r) => r.scan_type || '' },
       { key: 'description', label: 'Description', type: 'text', defaultHidden: true, accessor: (r) => r.description || '' },
     ],
     []
@@ -393,41 +382,17 @@ const LiveWebServersResultsModal = ({
     () => ({
       ariaLabel: 'Metadata details',
       render: (item) => {
-        const headersObj = parseObjectField(item.http_response_headers);
-        const techList = parseArrayField(item.technologies);
         const facts = [
           { label: 'URL', value: item.url || '-', mono: true },
           { label: 'Status', value: <HttpStatusCode code={item.status_code} /> },
           { label: 'Title', value: getSafeString(item.title) || '-' },
           { label: 'Server', value: getSafeString(item.webserver || item.web_server) || '-' },
-          { label: 'IP address', value: item.ip_address || item.host || '-', mono: true },
           { label: 'Content length', value: item.content_length ? formatBytes(item.content_length) : '-' },
         ];
-        const sections = [];
-        if (headersObj && Object.keys(headersObj).length > 0) {
-          sections.push({
-            key: 'headers',
-            type: 'key-value',
-            title: 'Response headers',
-            content: Object.entries(headersObj).map(([label, value]) => ({
-              label,
-              value: Array.isArray(value) ? value.join(', ') : String(value ?? ''),
-              mono: true,
-            })),
-          });
-        }
-        if (techList.length > 0) {
-          sections.push({
-            key: 'tech',
-            type: 'key-value',
-            title: 'Technologies',
-            content: techList.map((t, i) => ({ label: `Technology ${i + 1}`, value: String(t) })),
-          });
-        }
         return {
           title: item.url || 'Server metadata',
           facts,
-          sections,
+          sections: buildMetadataSections(item),
           allFields: Object.entries(item)
             .filter(([k]) => !k.startsWith('__') && k !== 'http_response_headers' && k !== 'screenshot')
             .map(([label, value]) => ({ label, value })),
@@ -482,7 +447,8 @@ const LiveWebServersResultsModal = ({
           noun={{ one: 'network range', many: 'network ranges' }}
           rows={consolidatedNetworkRanges}
           columns={rangeColumns}
-          columnCap={5}
+          columnCap={6}
+          filter={{ preset: 'simple', placeholder: 'Filter network ranges\u2026 (-term to exclude)' }}
           rowKey={(r, i) => r.id || `${r.cidr_block || r.cidr}-${i}`}
           rowActions={standardRowActions({ copy: (r) => r.cidr_block || r.cidr })}
           copyAccessor={(r) => r.cidr_block || r.cidr}
@@ -502,6 +468,7 @@ const LiveWebServersResultsModal = ({
           rows={discoveredIPs}
           columns={ipColumns}
           columnCap={5}
+          filter={{ preset: 'simple', placeholder: 'Filter IP addresses\u2026 (-term to exclude)' }}
           status={loading ? 'loading' : (error ? 'error' : 'ready')}
           error={error}
           onRetry={fetchIPPortScanData}
@@ -590,19 +557,21 @@ const LiveWebServersResultsModal = ({
           copyAccessor={(r) => r.url}
           exportFilename="live-web-servers"
           extraActions={
-            onPopulateBurp && filteredServers.length > 0 ? (
-              <Button
-                tier="secondary"
-                size="sm"
-                icon="bi-send"
-                onClick={() => {
-                  const urls = filteredServers.map((r) => r.url).filter(Boolean);
-                  if (urls.length > 0) onPopulateBurp(urls);
-                }}
-              >
-                Send to URL populator
-              </Button>
-            ) : null
+            onPopulateBurp
+              ? (shownRows) => shownRows.length > 0 && (
+                  <Button
+                    tier="secondary"
+                    size="sm"
+                    icon="bi-send"
+                    onClick={() => {
+                      const urls = shownRows.map((r) => r.url).filter(Boolean);
+                      if (urls.length > 0) onPopulateBurp(urls);
+                    }}
+                  >
+                    Send to URL populator
+                  </Button>
+                )
+              : null
           }
           onFooterMetaChange={setFooterMeta}
           empty={{
@@ -620,7 +589,10 @@ const LiveWebServersResultsModal = ({
           columns={metadataColumns}
           columnCap={6}
           density="user"
-          status={metadataLoading ? 'loading' : 'ready'}
+          filter={{ preset: 'simple', placeholder: 'Filter URLs, titles, servers or technologies\u2026 (-term to exclude)' }}
+          status={metadataLoading ? 'loading' : (metadataError ? 'error' : 'ready')}
+          error={metadataError}
+          onRetry={fetchMetadataData}
           rowKey={(r, i) => r.id || `${r.url}-${i}`}
           detail={metadataDetail}
           rowActions={standardRowActions({ copy: (r) => r.url, url: (r) => r.url })}

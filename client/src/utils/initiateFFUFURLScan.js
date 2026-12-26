@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 import { notifyScanError } from './apiClient';
 import { monitorActiveScan } from './monitorFFUFURLScanStatus.js';
 
@@ -16,7 +17,7 @@ export const initiateFFUFURLScan = async (
   setIsFFUFURLScanning(true);
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/ffuf-url/run`, 
       {
         method: 'POST',
@@ -50,6 +51,7 @@ export const initiateFFUFURLScan = async (
     notifyScanError('ffuf URL scan', error);
     console.error('[ffuf-url] Error initiating ffuf URL scan:', error);
     setIsFFUFURLScanning(false);
+    return false;
   }
 };
 

@@ -65,6 +65,8 @@ const DEFAULT_OBJECTS = [
   'DNS Record Object'
 ];
 
+const LOAD_ERROR = 'Failed to load objects';
+
 export const NotableObjectsModal = ({ 
   show, 
   handleClose, 
@@ -123,14 +125,14 @@ export const NotableObjectsModal = ({
       setObjects(objectsMap);
     } catch (error) {
       console.error('Error fetching objects:', error);
-      setError('Failed to load objects');
+      setError(LOAD_ERROR);
     } finally {
       setLoading(false);
     }
   };
 
   const handleSaveObject = async () => {
-    if (!selectedObject || !activeTarget) return;
+    if (!selectedObject || !activeTarget) return false;
 
     let jsonToSave = editedJson.trim();
     
@@ -139,7 +141,7 @@ export const NotableObjectsModal = ({
         JSON.parse(jsonToSave);
       } catch (e) {
         setError('Invalid JSON format. Please check your syntax.');
-        return;
+        return false;
       }
     }
 
@@ -173,9 +175,11 @@ export const NotableObjectsModal = ({
       }));
 
       setIsEditing(false);
+      return true;
     } catch (error) {
       console.error('Error saving object:', error);
       setError('Failed to save object');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -262,6 +266,7 @@ export const NotableObjectsModal = ({
 
       if (selectedObject === objectToDelete) {
         setSelectedObject(null);
+        setIsEditing(false);
       }
     } catch (error) {
       console.error('Error deleting object:', error);
@@ -283,8 +288,21 @@ export const NotableObjectsModal = ({
   };
 
   const handleCancelEdit = () => {
+    clearActionError();
     setIsEditing(false);
     setEditedJson(objects[selectedObject]?.object_json || '');
+  };
+
+  const dirty = isEditing && editedJson !== (objects[selectedObject]?.object_json || '');
+
+  const clearActionError = () => setError((prev) => (prev === LOAD_ERROR ? prev : null));
+
+  const openObject = (name) => {
+    handleCancelDelete();
+    clearActionError();
+    setIsEditing(false);
+    setEditedJson(objects[name]?.object_json || '');
+    setSelectedObject(name);
   };
 
   const allObjectNames = [...new Set([...DEFAULT_OBJECTS, ...Object.keys(objects)])].sort();
@@ -312,23 +330,31 @@ export const NotableObjectsModal = ({
         bodyFlush
         title="Notable objects"
         lead={activeTarget?.scope_target || 'Capture real JSON object shapes for threat modeling'}
+        dirty={dirty}
+        onSaveFromGuard={handleSaveObject}
+        onDiscardFromGuard={handleCancelEdit}
       >
         <MasterDetail
           items={filteredObjectNames.map((name) => ({ name }))}
           itemKey={(item) => item.name}
           selectedKey={selectedObject}
-          onSelect={(item) => setSelectedObject(item.name)}
+          onSelect={(_, item) => openObject(item.name)}
+          dirty={dirty}
+          onSaveBeforeSwitch={handleSaveObject}
+          onDiscardBeforeSwitch={handleCancelEdit}
           listHead={{
             title: 'Object types',
-            action: (
-              <Button tier="primary" size="sm" onClick={() => setShowAddObject(true)}>
-                New object type
-              </Button>
-            ),
+            createLabel: 'New object type',
+            onCreate: () => {
+              handleCancelDelete();
+              clearActionError();
+              setShowAddObject(true);
+            },
+            emptyText: 'No object types match this search.',
           }}
           filter={{
-            value: searchTerm,
-            onChange: setSearchTerm,
+            query: searchTerm,
+            onQueryChange: setSearchTerm,
             placeholder: 'Search objects...',
           }}
           renderItem={(item) => {
@@ -493,6 +519,7 @@ export const NotableObjectsModal = ({
           </>
         }
       >
+        {error && <Callout tone="danger" compact className="mb-3">{error}</Callout>}
         <Form.Group>
           <Form.Label htmlFor="af-new-object-name">Object name</Form.Label>
           <Form.Control

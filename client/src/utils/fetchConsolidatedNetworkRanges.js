@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 const fetchConsolidatedNetworkRanges = async (activeTarget, setConsolidatedNetworkRanges, setConsolidatedNetworkRangesCount) => {
     if (!activeTarget || !activeTarget.id) {
         console.log('No active target available for fetching consolidated network ranges');
@@ -7,7 +8,7 @@ const fetchConsolidatedNetworkRanges = async (activeTarget, setConsolidatedNetwo
     }
 
     try {
-        const response = await fetch(
+        const response = await targetFetch(
             `/api/consolidated-network-ranges/${activeTarget.id}`
         );
 

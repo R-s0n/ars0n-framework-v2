@@ -1,4 +1,4 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
 const monitorShodanCompanyScanStatus = async (
   activeTarget,
   setShodanCompanyScans,
@@ -11,7 +11,7 @@ const monitorShodanCompanyScanStatus = async (
   try {
     console.log('[SHODAN-COMPANY] Monitoring scan status for target:', activeTarget.id);
     
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/shodan-company`
     );
 

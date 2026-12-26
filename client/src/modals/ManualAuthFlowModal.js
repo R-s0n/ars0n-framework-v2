@@ -635,7 +635,7 @@ export default function ManualAuthFlowModal({ show, handleClose, onHide, scopeTa
         </div>
       ) : loadingFlows && flows.length === 0 ? (
         <div className="af-md-empty-wrap">
-          <LoadingState label="Loading auth flows\u2026" />
+          <LoadingState label="Loading auth flows…" />
         </div>
       ) : (
         <MasterDetail
@@ -691,7 +691,7 @@ export default function ManualAuthFlowModal({ show, handleClose, onHide, scopeTa
                       tier="primary"
                       size="sm"
                       busy={saving}
-                      busyLabel="Saving\u2026"
+                      busyLabel="Saving…"
                       disabled={saving || !scopeTargetId}
                       onClick={save}
                     >
@@ -721,7 +721,7 @@ export default function ManualAuthFlowModal({ show, handleClose, onHide, scopeTa
                 body="This can't be undone. Every step in this auth flow is deleted too."
                 confirmLabel="Delete flow"
                 pending={deleting}
-                pendingLabel="Deleting\u2026"
+                pendingLabel="Deleting…"
                 onCancel={() => {
                   if (deleting) return;
                   setPendingDeleteFlow(null);

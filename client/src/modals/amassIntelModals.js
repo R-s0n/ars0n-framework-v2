@@ -245,8 +245,6 @@ export const AmassIntelHistoryModal = ({
       title="Amass Intel history"
       lead={`${targetPrefix}ASN and network ranges \u00b7 select a run to see it`}
       runs={amassIntelScans}
-      foundLabel="Network ranges"
-      foundValue={(scan) => Number(scan?.network_ranges_count ?? scan?.ranges_count ?? 0)}
       tableId="amass-intel-history"
       emptyTitle="No Amass Intel runs yet"
       emptyDescription="Run an Amass Intel scan to see run history here."

@@ -1,7 +1,8 @@
+import { targetFetch } from './scanPolling';
 const fetchAmassScans = async (activeTarget, setAmassScans, setMostRecentAmassScan, setMostRecentAmassScanStatus, setDnsRecords, setSubdomains, setCloudDomains) => {
   
     try {
-      const response = await fetch(
+      const response = await targetFetch(
         `/api/scopetarget/${activeTarget.id}/scans/amass`
       );
       if (!response.ok) throw new Error('Failed to fetch Amass scans');
@@ -16,7 +17,7 @@ const fetchAmassScans = async (activeTarget, setAmassScans, setMostRecentAmassSc
         return scanDate > new Date(latest.created_at) ? scan : latest;
       }, data[0]);
   
-      const scanDetailsResponse = await fetch(
+      const scanDetailsResponse = await targetFetch(
         `/api/amass/${mostRecentScan.scan_id}`
       );
       if (!scanDetailsResponse.ok) throw new Error('Failed to fetch Amass scan details');
@@ -26,7 +27,7 @@ const fetchAmassScans = async (activeTarget, setAmassScans, setMostRecentAmassSc
       setMostRecentAmassScanStatus(scanDetails.status);
       const fetchDNSRecords = async () => {
         try {
-          const dnsResponse = await fetch(`/api/amass/${scanDetails.scan_id}/dns`);
+          const dnsResponse = await targetFetch(`/api/amass/${scanDetails.scan_id}/dns`);
           if (dnsResponse.ok) {
             const dnsData = await dnsResponse.json();
             if (dnsData !== null) {
@@ -45,7 +46,7 @@ const fetchAmassScans = async (activeTarget, setAmassScans, setMostRecentAmassSc
 
       const fetchSubdomains = async () => {
         try {
-          const subdomainResponse = await fetch(`/api/amass/${scanDetails.scan_id}/subdomain`);
+          const subdomainResponse = await targetFetch(`/api/amass/${scanDetails.scan_id}/subdomain`);
           if (subdomainResponse.ok) {
             const subdomainsData = await subdomainResponse.json();
             setSubdomains(subdomainsData);
@@ -60,7 +61,7 @@ const fetchAmassScans = async (activeTarget, setAmassScans, setMostRecentAmassSc
 
       const fetchCloudDomains = async () => {
         try {
-          const cloudResponse = await fetch(`/api/amass/${scanDetails.scan_id}/cloud`);
+          const cloudResponse = await targetFetch(`/api/amass/${scanDetails.scan_id}/cloud`);
           if (cloudResponse.ok) {
             const cloudData = await cloudResponse.json();
             const formattedCloudDomains = [];

@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useSyncExternalStore } from 'react';
-import { Button, Callout, DataTable, StatusPill } from '../../components/ui';
+import { Button, Callout, DataTable, InlineConfirm, StatusPill } from '../../components/ui';
 import CopyText from '../../shell/CopyText';
 import Pager from '../../shell/Pager';
 import SectionHeader from '../../shell/SectionHeader';
@@ -176,7 +176,15 @@ function evaluateSectionRow(section, workflow, ws, store, { needsSetupTools, isT
 }
 
 function RunningJobStrip({ job, nowMs }) {
-  const { cancel, cancelling } = useScanActions(job.toolKey);
+  const {
+    cancel,
+    cancelling,
+    cancelError,
+    confirmCancelOpen,
+    confirmConfig,
+    confirmCancel,
+    dismissConfirm,
+  } = useScanActions(job.toolKey);
   const elapsed = job.startedAt ? formatElapsedClock(Math.max(0, nowMs - job.startedAt)) : null;
   const pct =
     job.progress && job.progress.total > 0
@@ -227,6 +235,20 @@ function RunningJobStrip({ job, nowMs }) {
       >
         <span style={{ width: `${pct !== null ? pct : 30}%` }} />
       </div>
+      {job.canCancel && confirmCancelOpen && confirmConfig && (
+        <InlineConfirm
+          open
+          tone="danger"
+          title={confirmConfig.title}
+          body={confirmConfig.body}
+          confirmLabel={`Cancel ${String(confirmConfig.confirmLabel || 'scan').replace(/^Cancel\s+/i, '')}`}
+          cancelLabel={confirmConfig.cancelLabel || 'Keep running'}
+          pending={cancelling}
+          error={cancelError}
+          onConfirm={confirmCancel}
+          onCancel={dismissConfirm}
+        />
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
 import { isLiveStatus } from './formatters';
 const monitorScanStatus = async (
   activeTarget,
@@ -22,7 +22,7 @@ const monitorScanStatus = async (
   }
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/amass`
     );
 
@@ -65,9 +65,9 @@ const monitorScanStatus = async (
         if (mostRecentScan.status === 'success') {
           try {
             const [dnsResponse, subdomainsResponse, cloudResponse] = await Promise.all([
-              fetch(`/api/amass/${mostRecentScan.scan_id}/dns`),
-              fetch(`/api/amass/${mostRecentScan.scan_id}/subdomain`),
-              fetch(`/api/amass/${mostRecentScan.scan_id}/cloud`)
+              targetFetch(`/api/amass/${mostRecentScan.scan_id}/dns`),
+              targetFetch(`/api/amass/${mostRecentScan.scan_id}/subdomain`),
+              targetFetch(`/api/amass/${mostRecentScan.scan_id}/cloud`)
             ]);
 
             if (!dnsResponse.ok || !subdomainsResponse.ok || !cloudResponse.ok) {

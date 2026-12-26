@@ -1,4 +1,4 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
 const monitorAmassIntelScanStatus = async (
   activeTarget,
   setAmassIntelScans,
@@ -16,7 +16,7 @@ const monitorAmassIntelScanStatus = async (
   }
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/amass-intel`
     );
     if (!response.ok) {
@@ -35,7 +35,7 @@ const monitorAmassIntelScanStatus = async (
 
       if (mostRecentScan.scan_id && setAmassIntelNetworkRanges) {
         try {
-          const networkRangesResponse = await fetch(
+          const networkRangesResponse = await targetFetch(
             `/api/amass-intel/${mostRecentScan.scan_id}/networks`
           );
           if (networkRangesResponse.ok) {

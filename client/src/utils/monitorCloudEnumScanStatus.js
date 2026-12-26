@@ -1,4 +1,4 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
 import { isLiveStatus } from './formatters';
 const monitorCloudEnumScanStatus = async (
   activeTarget,
@@ -12,7 +12,7 @@ const monitorCloudEnumScanStatus = async (
   try {
     console.log('[CLOUD-ENUM] Monitoring scan status for target:', activeTarget.id);
     
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/cloud-enum`
     );
 

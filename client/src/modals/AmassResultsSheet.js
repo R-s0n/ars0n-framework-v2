@@ -623,7 +623,7 @@ export function AmassResultsSheet({
               <VirtualizedList
                 items={filteredRawLines}
                 estimatedItemSize={22}
-                maxHeight="52vh"
+                height="52vh"
                 renderItem={(line, idx) => (
                   <div key={idx} className="af-raw-line">
                     {line}

@@ -142,6 +142,34 @@ function extractHostFromUrl(url) {
   }
 }
 
+const SEVERITY_TONE = { p0: 'danger', p1: 'warning' };
+
+const SignalCard = ({ signal }) => (
+  <div className="af-a2-card">
+    <div className="d-flex align-items-center gap-2 flex-wrap">
+      {signal.severity && (
+        <span className={`af-a2-badge is-${SEVERITY_TONE[signal.severity] || 'info'}`}>
+          {signal.severity}
+        </span>
+      )}
+      <strong style={{ fontSize: 'var(--font-size-13)' }}>{signal.title || signal.kind || 'Signal'}</strong>
+    </div>
+    {signal.detail && (
+      <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
+        {signal.detail}
+      </div>
+    )}
+    {signal.evidence && (
+      <div
+        className="af-mono"
+        style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-tertiary)', overflowWrap: 'anywhere' }}
+      >
+        {signal.evidence}
+      </div>
+    )}
+  </div>
+);
+
 const EndpointScanResultsModal = ({ show, handleClose, scopeTargetId }) => {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -177,6 +205,8 @@ const EndpointScanResultsModal = ({ show, handleClose, scopeTargetId }) => {
     __host: extractHostFromUrl(r.url),
   })), [data]);
   const investigation = data?.investigation || null;
+  const targetFindings = investigation?.target_findings || [];
+  const probeNotes = investigation?.tier1_notes || [];
   const counts = useMemo(() => validation?.counts || {}, [validation]);
 
   const investigatedRows = useMemo(() => (investigation?.endpoints || []).map((e, i) => ({
@@ -184,6 +214,8 @@ const EndpointScanResultsModal = ({ show, handleClose, scopeTargetId }) => {
     __key: e.id || `${e.method || 'GET'}|${e.url || ''}|${i}`,
     __host: extractHostFromUrl(e.url),
     __signals: Array.isArray(e.signals) ? e.signals : [],
+    __technologies: Array.isArray(e.technologies) ? e.technologies : [],
+    __missingHeaders: e.security_headers?.missing || [],
   })), [investigation]);
 
   const reasonOptions = useMemo(() => {
@@ -208,6 +240,7 @@ const EndpointScanResultsModal = ({ show, handleClose, scopeTargetId }) => {
     });
   }, [rows, statusFilter, reasonFilter]);
 
+  const assumptions = validation?.assumptions || [];
   const calibrationClaims = useMemo(
     () => describeCalibration(validation?.calibration),
     [validation]
@@ -290,10 +323,10 @@ const EndpointScanResultsModal = ({ show, handleClose, scopeTargetId }) => {
         searchValue: (r) => `${r.url || ''} ${r.title || ''} ${r.__signals.map((s) => s.title || '').join(' ')}`,
       },
       {
-        key: 'http_status',
+        key: 'status_code',
         label: 'Status',
         type: 'status-code',
-        accessor: (r) => (r.http_status > 0 ? Number(r.http_status) : null),
+        accessor: (r) => (r.status_code > 0 ? Number(r.status_code) : null),
       },
       { key: 'title', label: 'Title', type: 'text', accessor: (r) => r.title || '' },
       {
@@ -374,6 +407,9 @@ const EndpointScanResultsModal = ({ show, handleClose, scopeTargetId }) => {
       closeInFooter
       footerMeta={footerMeta}
     >
+      {data?.error && <Callout tone="danger" compact className="mb-3">{data.error}</Callout>}
+      {data?.note && <Callout tone="warning" compact className="mb-3">{data.note}</Callout>}
+
       {activeTab === 'validate' && (
         <div className="d-flex flex-column gap-3">
           {calibrationClaims.length > 0 && (
@@ -393,6 +429,14 @@ const EndpointScanResultsModal = ({ show, handleClose, scopeTargetId }) => {
                 ))}
               </div>
             </div>
+          )}
+
+          {assumptions.length > 0 && (
+            <Callout tone="warning" compact title="Assumptions this run had to make">
+              {assumptions.map((text, idx) => (
+                <div key={idx}>{text}</div>
+              ))}
+            </Callout>
           )}
 
           <DataTable
@@ -453,6 +497,20 @@ const EndpointScanResultsModal = ({ show, handleClose, scopeTargetId }) => {
                       <dd className="af-mono">{row.reason_code || '-'}</dd>
                       <dt>Confidence</dt>
                       <dd>{`${row.confidence || 'assumed'} - ${conf.help}`}</dd>
+                      <dt>Would disprove it</dt>
+                      <dd>{row.falsifier || '-'}</dd>
+                      {row.control_url && (
+                        <>
+                          <dt>Compared against</dt>
+                          <dd className="af-mono">{row.control_url}</dd>
+                        </>
+                      )}
+                      {row.location && (
+                        <>
+                          <dt>Redirects to</dt>
+                          <dd className="af-mono">{row.location}</dd>
+                        </>
+                      )}
                       {row.response_size > 0 && (
                         <>
                           <dt>Response</dt>
@@ -485,67 +543,95 @@ const EndpointScanResultsModal = ({ show, handleClose, scopeTargetId }) => {
       )}
 
       {activeTab === 'investigate' && (
-        <DataTable
-          tableId="endpoint-scan-investigate"
-          noun={{ one: 'enriched endpoint', many: 'enriched endpoints' }}
-          rows={investigatedRows}
-          columns={investigatedColumns}
-          columnCap={6}
-          density="user"
-          status={loading ? 'loading' : (error ? 'error' : 'ready')}
-          error={error}
-          onRetry={load}
-          rowKey={(r) => r.__key}
-          groupBy={{
-            key: (r) => r.__host,
-            label: (host, grpRows) => `${host} (${formatCount(grpRows.length)})`,
-          }}
-          expandable={{
-            isExpandable: (r) => r.__signals.length > 0 || Boolean(r.content_type || r.title),
-            render: (row) => (
-              <div className="d-flex flex-column gap-2">
-                <dl className="af-facts">
-                  <dt>Status</dt>
-                  <dd><HttpStatusCode code={row.http_status} /></dd>
-                  <dt>Content type</dt>
-                  <dd className="af-mono">{row.content_type || '-'}</dd>
-                  <dt>Title</dt>
-                  <dd>{row.title || '-'}</dd>
-                </dl>
-                {row.__signals.length > 0 && (
-                  <div className="d-flex flex-column gap-2">
-                    <div className="af-a2-strip-label">Signals ({row.__signals.length})</div>
-                    {row.__signals.map((sig, idx) => (
-                      <div key={idx} className="af-a2-card">
-                        <div className="d-flex align-items-center gap-2 flex-wrap">
-                          {sig.severity && (
-                            <span className={`af-a2-badge is-${sig.severity === 'p0' ? 'danger' : (sig.severity === 'p1' ? 'warning' : 'info')}`}>
-                              {sig.severity}
-                            </span>
-                          )}
-                          <strong style={{ fontSize: 'var(--font-size-13)' }}>{sig.title || sig.kind || 'Signal'}</strong>
-                        </div>
-                        {sig.detail && (
-                          <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-                            {sig.detail}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
+        <div className="d-flex flex-column gap-3">
+          {targetFindings.length > 0 && (
+            <div className="d-flex flex-column gap-2">
+              <div className="af-a2-strip-label">
+                Target-level findings ({targetFindings.length}). Reported once here, not on each endpoint.
               </div>
-            ),
-          }}
-          rowActions={standardRowActions({ copy: (r) => r.url, url: (r) => r.url })}
-          copyAccessor={(r) => r.url}
-          exportFilename="endpoint-investigation"
-          onFooterMetaChange={setFooterMeta}
-          empty={{
-            title: 'No investigation results yet',
-            description: 'Investigate enriches validated endpoints after Phase 1 completes.',
-          }}
-        />
+              {targetFindings.map((finding, idx) => (
+                <SignalCard key={idx} signal={finding} />
+              ))}
+            </div>
+          )}
+          {probeNotes.length > 0 && (
+            <div className="af-a2-card">
+              <div className="af-a2-strip-label">Probe notes</div>
+              {probeNotes.map((note, idx) => (
+                <div key={idx} style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
+                  {note}
+                </div>
+              ))}
+            </div>
+          )}
+          <DataTable
+            tableId="endpoint-scan-investigate"
+            noun={{ one: 'enriched endpoint', many: 'enriched endpoints' }}
+            rows={investigatedRows}
+            columns={investigatedColumns}
+            columnCap={6}
+            density="user"
+            status={loading ? 'loading' : (error ? 'error' : 'ready')}
+            error={error}
+            onRetry={load}
+            rowKey={(r) => r.__key}
+            groupBy={{
+              key: (r) => r.__host,
+              label: (host, grpRows) => `${host} (${formatCount(grpRows.length)})`,
+            }}
+            expandable={{
+              isExpandable: (r) =>
+                r.__signals.length > 0 || r.__technologies.length > 0 || r.__missingHeaders.length > 0
+                || Boolean(r.content_type || r.title || r.verb_not_replayed),
+              render: (row) => (
+                <div className="d-flex flex-column gap-2">
+                  <dl className="af-facts">
+                    {row.verb_not_replayed && (
+                      <>
+                        <dt>Method</dt>
+                        <dd>{`${row.verb_not_replayed} not sent, checked with GET`}</dd>
+                      </>
+                    )}
+                    <dt>Status</dt>
+                    <dd><HttpStatusCode code={row.status_code} /></dd>
+                    <dt>Content type</dt>
+                    <dd className="af-mono">{row.content_type || '-'}</dd>
+                    <dt>Title</dt>
+                    <dd>{row.title || '-'}</dd>
+                    {row.__technologies.length > 0 && (
+                      <>
+                        <dt>Technologies</dt>
+                        <dd>{row.__technologies.join(', ')}</dd>
+                      </>
+                    )}
+                    {row.__missingHeaders.length > 0 && (
+                      <>
+                        <dt>Missing headers</dt>
+                        <dd>{row.__missingHeaders.join(', ')}</dd>
+                      </>
+                    )}
+                  </dl>
+                  {row.__signals.length > 0 && (
+                    <div className="d-flex flex-column gap-2">
+                      <div className="af-a2-strip-label">Signals ({row.__signals.length})</div>
+                      {row.__signals.map((sig, idx) => (
+                        <SignalCard key={idx} signal={sig} />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ),
+            }}
+            rowActions={standardRowActions({ copy: (r) => r.url, url: (r) => r.url })}
+            copyAccessor={(r) => r.url}
+            exportFilename="endpoint-investigation"
+            onFooterMetaChange={setFooterMeta}
+            empty={{
+              title: 'No investigation results yet',
+              description: 'Investigate enriches validated endpoints after Phase 1 completes.',
+            }}
+          />
+        </div>
       )}
 
       {activeTab === 'run' && (

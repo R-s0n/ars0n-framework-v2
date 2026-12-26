@@ -274,6 +274,7 @@ function DataTable({
   status = 'ready',
   error = null,
   onRetry = null,
+  loadingLabel = null,
   partial = null,
   runStrip = null,
   newRowKeys = null,
@@ -578,6 +579,12 @@ function DataTable({
     return { sortedRows: flat, groups: entries };
   }, [filteredRows, groupBy, sortRowList, collapsedGroupSet]);
 
+  // Every filtered row in display order. sortedRows leaves out the rows of collapsed groups.
+  const outputRows = useMemo(
+    () => (groups ? groups.flatMap((g) => g.rows) : sortedRows),
+    [groups, sortedRows]
+  );
+
   const rowKeyToRow = useMemo(() => {
     const map = new Map();
     allRows.forEach((r, i) => map.set(getKey(r, i), r));
@@ -746,13 +753,13 @@ function DataTable({
     }
   };
 
-  const effectiveCopyable = copyable !== undefined ? Boolean(copyable) : false;
-  const effectiveExportable = exportable !== undefined ? Boolean(exportable) : false;
+  const effectiveCopyable = copyable !== undefined ? Boolean(copyable) : Boolean(copyAccessor);
+  const effectiveExportable = exportable !== undefined ? Boolean(exportable) : Boolean(exportFilename);
 
   const handleCopyFiltered = async () => {
-    if (sortedRows.length === 0) return;
+    if (outputRows.length === 0) return;
     const firstCol = visibleColumns.find((c) => c.copyable !== false) || visibleColumns[0];
-    const lines = sortedRows
+    const lines = outputRows
       .map((row) => {
         if (copyAccessor) return String(copyAccessor(row) ?? '');
         if (!firstCol) return '';
@@ -771,14 +778,18 @@ function DataTable({
   };
 
   const handleExport = (format = 'csv') => {
-    if (sortedRows.length === 0) return;
-    const exportCols = visibleColumns.filter((c) => c.exportable !== false);
+    if (outputRows.length === 0) return;
+    // The group is only shown in the header rows, so an export needs it as a column.
+    const exportCols = [
+      ...(groupBy?.exportColumn ? [groupBy.exportColumn] : []),
+      ...visibleColumns.filter((c) => c.exportable !== false),
+    ];
     const base = stripExportExt(exportFilename || tableId || safeNoun.many);
     const stamped = `${base}-${todayIsoDate()}`;
     if (format === 'json') {
-      downloadJson(exportCols, sortedRows, `${stamped}.json`);
+      downloadJson(exportCols, outputRows, `${stamped}.json`);
     } else {
-      downloadCsv(exportCols, sortedRows, `${stamped}.csv`);
+      downloadCsv(exportCols, outputRows, `${stamped}.csv`);
     }
   };
 
@@ -792,7 +803,8 @@ function DataTable({
     const filteredCount = filteredRows.length;
     const totalCount = allRows.length;
     if (hasActiveFilters) {
-      return `Exports the ${formatCount(filteredCount)} filtered ${filteredCount === 1 ? 'row' : 'rows'} with the visible columns`;
+      const filtered = `${formatCount(filteredCount)} filtered ${filteredCount === 1 ? 'row' : 'rows'}`;
+      return effectiveExportable ? `Exports the ${filtered} with the visible columns` : filtered;
     }
     const nounLabel = totalCount === 1 ? safeNoun.one : safeNoun.many;
     const totalCols = normalizedColumns.length;
@@ -801,7 +813,7 @@ function DataTable({
       return `${formatCount(totalCount)} ${nounLabel} \u00b7 ${shownCols} of ${totalCols} columns shown`;
     }
     return `${formatCount(totalCount)} ${nounLabel}`;
-  }, [hasActiveFilters, filteredRows.length, allRows.length, safeNoun.one, safeNoun.many, normalizedColumns.length, visibleColumns.length]);
+  }, [hasActiveFilters, effectiveExportable, filteredRows.length, allRows.length, safeNoun.one, safeNoun.many, normalizedColumns.length, visibleColumns.length]);
 
   useEffect(() => {
     if (typeof onFooterMetaChange === 'function') {
@@ -1119,18 +1131,20 @@ function DataTable({
 
   const resolvedEmpty = {
     title: empty?.title ?? emptyTitle ?? `No ${safeNoun.many} yet`,
-    description: empty?.description ?? emptyDescription ?? '',
+    description: empty?.description ?? empty?.body ?? emptyDescription ?? '',
     action: empty?.action ?? null,
   };
 
   const resolvedFilteredDescription =
     filteredEmptyDescription ??
-    (query.trim()
+    (query.trim() && allRows.length > 0
       ? `${formatCount(allRows.length)} ${safeNoun.many} are hidden by "${query.trim()}".`
       : 'Try adjusting or clearing your filter criteria.');
 
-  const isFilteredEmpty = status === 'ready' && allRows.length > 0 && sortedRows.length === 0;
-  const isEmpty = status === 'ready' && allRows.length === 0;
+  // Filters that live in the dialog leave no rows at all here; that is not an empty result either.
+  const isFilteredEmpty = status === 'ready' && filteredRows.length === 0
+    && (allRows.length > 0 || hasExternalFilters || Boolean(filterConfig?.hasActiveFilters));
+  const isEmpty = status === 'ready' && allRows.length === 0 && !isFilteredEmpty;
   const isInteractiveRow = Boolean(detail || onRowClick || selectable || expandable);
 
   const effectivePlaceholder =
@@ -1141,7 +1155,7 @@ function DataTable({
   const copyBtnLabel =
     copyLabel !== undefined
       ? copyLabel
-      : `Copy ${formatCount(sortedRows.length)}`;
+      : `Copy ${formatCount(outputRows.length)}`;
 
   const renderDataRowNative = (row, idx) => {
     const rKey = getKey(row, idx);
@@ -1631,7 +1645,7 @@ function DataTable({
         </div>
         {status === 'loading' && (
           <div className="af-table-loading-status" role="status" aria-live="polite">
-            Loading {safeNoun.many}{'\u2026'}
+            {loadingLabel || `Loading ${safeNoun.many}\u2026`}
           </div>
         )}
       </>
@@ -1701,7 +1715,7 @@ function DataTable({
           }
           placeholder={effectivePlaceholder}
           total={allRows.length}
-          shown={sortedRows.length}
+          shown={outputRows.length}
           facets={filterConfig?.facets ?? facets}
           chips={filterConfig?.chips ?? chips}
           severity={filterConfig?.severity}
@@ -1715,12 +1729,12 @@ function DataTable({
           onClearFilters={handleClearFilters}
           onCopy={effectiveCopyable ? handleCopyFiltered : null}
           copyLabel={copyBtnLabel}
-          copyCount={sortedRows.length}
+          copyCount={outputRows.length}
           copied={copied}
           exportFormats={effectiveExportable ? exportFormats : null}
           onExport={effectiveExportable ? handleExport : null}
           columns={columnsMenuModel}
-          extraActions={extraActions}
+          extraActions={typeof extraActions === 'function' ? extraActions(outputRows) : extraActions}
           selection={
             effectiveSelectedCount > 0
               ? {

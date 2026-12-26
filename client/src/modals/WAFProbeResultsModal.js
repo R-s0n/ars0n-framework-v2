@@ -62,8 +62,8 @@ function rowRate(row) {
   }
   const v = parsed?.verdict || {};
   if (!v.safe_rps) return '';
-  const assumed = v.safe_rps_confidence && v.safe_rps_confidence !== 'measured';
-  return `${v.safe_rps} req/s${assumed ? ' (assumed)' : ''}`;
+  const confidence = v.safe_rps_confidence;
+  return `${v.safe_rps} req/s${confidence && confidence !== 'measured' ? ` (${confidence})` : ''}`;
 }
 
 function formatAbortReason(reason) {
@@ -359,7 +359,7 @@ export const WAFProbeResultsModal = ({
                 metrics={[
                   {
                     label: 'Safe rate',
-                    value: verdict.safe_rps ? `${verdict.safe_rps} req/s` : 'Not established',
+                    value: rowRate(scan) || 'Not established',
                   },
                   {
                     label: 'Safe concurrency',
@@ -373,6 +373,12 @@ export const WAFProbeResultsModal = ({
                     label: 'Findings',
                     value: `${verdict.counts?.p0 || 0} critical / ${verdict.counts?.total || 0} total`,
                   },
+                  ...(verdict.edge
+                    ? [{
+                        label: 'Edge',
+                        value: `${verdict.edge.bot_manager || (verdict.edge.vendors || []).join(', ') || 'Identified'}${verdict.edge.is_challenge_wall ? ' (challenge page)' : ''}`,
+                      }]
+                    : []),
                 ]}
               />
             </div>

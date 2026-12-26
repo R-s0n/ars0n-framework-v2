@@ -1,4 +1,4 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
 const monitorFFUFURLScanStatus = async (
   activeTarget,
   setFFUFURLScans,
@@ -11,7 +11,7 @@ const monitorFFUFURLScanStatus = async (
   try {
     console.log('[FFUF-URL] Monitoring scan status for target:', activeTarget.id);
     
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/ffuf-url`
     );
 
@@ -43,6 +43,14 @@ const monitorFFUFURLScanStatus = async (
       if (mostRecentScan.status === 'pending' || mostRecentScan.status === 'running') {
         console.log('[FFUF-URL] Active scan detected, setting scanning state to true');
         setIsFFUFURLScanning(true);
+        monitorActiveScan(
+          mostRecentScan.scan_id,
+          setIsFFUFURLScanning,
+          setFFUFURLScans,
+          setMostRecentFFUFURLScan,
+          setMostRecentFFUFURLScanStatus,
+          activeTarget
+        );
       } else {
         setIsFFUFURLScanning(false);
       }
@@ -67,7 +75,7 @@ export const monitorActiveScan = async (
 ) => {
   const poll = async () => {
     try {
-      const response = await fetch(
+      const response = await targetFetch(
         `/api/ffuf-url/status/${scanId}`
       );
       
@@ -98,7 +106,7 @@ export const monitorActiveScan = async (
         
         if (activeTarget && setFFUFURLScans) {
           try {
-            const refreshResponse = await fetch(
+            const refreshResponse = await targetFetch(
               `/api/scopetarget/${activeTarget.id}/scans/ffuf-url`
             );
             if (refreshResponse.ok) {
@@ -118,12 +126,12 @@ export const monitorActiveScan = async (
         }
         
         return scanStatus;
-      } else if (scanStatus.status === 'failed' || scanStatus.status === 'error') {
-        setIsFFUFURLScanning(false);
-        console.error('FFUF URL scan failed:', scanStatus.error);
-        return scanStatus;
       } else if (scanStatus.status === 'pending' || scanStatus.status === 'running') {
         pollTimeout(poll, 1000);
+      } else {
+        setIsFFUFURLScanning(false);
+        console.error('FFUF URL scan ended:', scanStatus.status, scanStatus.error);
+        return scanStatus;
       }
     } catch (error) {
       console.error('Error monitoring FFUF URL scan:', error);

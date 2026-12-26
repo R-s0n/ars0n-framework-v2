@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
 import TargetsPage from './TargetsPage';
+import * as auth from '../contexts/AuthContext';
 import { TARGET_TYPES } from '../data/targetTypes';
 
 const TARGETS = [
@@ -246,6 +247,19 @@ describe('TargetsPage (BUILD-SPEC 1.12, 1.17 A9)', () => {
     });
     expect(screen.getByRole('checkbox', { name: 'Select *.contoso.example' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Select Northwind Group' })).not.toBeChecked();
+  });
+
+  it('offers the bulk export only to an administrator', async () => {
+    const as = (user, isAdmin) => vi.spyOn(auth, 'useAuth').mockReturnValue({ user, isAdmin });
+    for (const [user, isAdmin, count] of [[{ id: 'u' }, false, 0], [{ id: 'a' }, true, 1], [null, false, 1]]) {
+      as(user, isAdmin);
+      render(<TargetsPage scopeTargets={TARGETS} activeTarget={null} onExport={vi.fn()} />);
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'Select *.contoso.example' }));
+      expect(screen.getByRole('button', { name: 'Delete 1 target' })).toBeInTheDocument();
+      expect(screen.queryAllByRole('button', { name: 'Export' })).toHaveLength(count);
+      cleanup();
+    }
+    vi.restoreAllMocks();
   });
 
   it('renders empty state when a type has no targets and renders list even if metrics fail', async () => {

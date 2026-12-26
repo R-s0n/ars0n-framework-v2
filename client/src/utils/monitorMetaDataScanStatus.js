@@ -1,4 +1,4 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
 const monitorMetaDataScanStatus = async (
   activeTarget,
   setMetaDataScans,
@@ -9,7 +9,7 @@ const monitorMetaDataScanStatus = async (
   if (!activeTarget) return;
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/metadata`
     );
 
@@ -64,7 +64,7 @@ const monitorMetaDataScanStatus = async (
         // Fetch updated target URLs when scan completes. This feeds the Metadata modal, which
         // never reads the raw HTTP body and lazy-loads screenshots, so drop both blobs (G1.4).
         try {
-          const urlsResponse = await fetch(
+          const urlsResponse = await targetFetch(
             `/api/api/scope-targets/${activeTarget.id}/target-urls?screenshot=false&response=false`
           );
           if (!urlsResponse.ok) {
@@ -94,7 +94,7 @@ const monitorCompanyMetaDataScanStatus = async (
   if (!activeTarget || !ipPortScanId) return;
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/ip-port-scan/${ipPortScanId}/metadata-scans`
     );
 
@@ -128,7 +128,7 @@ const monitorCompanyMetaDataScanStatus = async (
         setIsCompanyMetaDataScanning(false);
         // Fetch updated metadata results when scan completes
         try {
-          const metadataResponse = await fetch(
+          const metadataResponse = await targetFetch(
             `/api/ip-port-scan/${ipPortScanId}/metadata-results`
           );
           if (!metadataResponse.ok) {

@@ -223,3 +223,19 @@ test('selection saves before settings in two-step saves and preserves baseline o
   expect(screen.getByRole('tab', { name: /Targets/ }).textContent).not.toMatch(/has unsaved changes/);
   expect(screen.getByRole('tab', { name: /Options/ }).textContent).toMatch(/has unsaved changes/);
 });
+
+test('nothing can be saved or reset after the load failed, until a retry succeeds', async () => {
+  const saveFn = vi.fn(async () => ({ ok: true }));
+  const loadFn = vi.fn(async () => ({ values: { rate: 10 }, defaults: { rate: 10 } }))
+    .mockRejectedValueOnce(new Error('Failed to load configuration.'));
+  render(<Harness saveFn={saveFn} loadFn={loadFn} />);
+
+  await waitFor(() => expect(screen.getByText('Failed to load configuration.')).toBeInTheDocument());
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Reset to defaults' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(saveFn).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
+});

@@ -50,16 +50,14 @@ function parseJsonSafe(raw) {
 }
 
 function extractTechnologies(url) {
-  if (Array.isArray(url?.technologies) && url.technologies.length > 0) {
-    return url.technologies.map(String);
-  }
+  const names = Array.isArray(url?.technologies) ? url.technologies.map(String) : [];
   const findings = Array.isArray(url?.findings_json)
     ? url.findings_json
     : (parseJsonSafe(url?.findings_json) || []);
-  if (!Array.isArray(findings)) return [];
-  const names = [];
+  if (!Array.isArray(findings)) return names;
   for (const f of findings) {
-    const name = f?.info?.name || f?.['template-id'] || (typeof f === 'string' ? f : '');
+    const template = f?.info?.name || f?.['template-id'] || (typeof f === 'string' ? f : '');
+    const name = [template, f?.['matcher-name']].filter(Boolean).join(': ');
     if (name && !names.includes(name)) names.push(name);
   }
   return names;
@@ -74,7 +72,16 @@ function extractKatanaUrls(url) {
 function extractFfufEndpoints(url) {
   const parsed = parseJsonSafe(url?.ffuf_results);
   if (parsed && Array.isArray(parsed.endpoints)) {
-    return parsed.endpoints.map((e) => (typeof e === 'string' ? e : e?.url || e?.path || '')).filter(Boolean);
+    return parsed.endpoints
+      .map((e) => {
+        if (typeof e === 'string') return e;
+        const path = e?.url || (e?.path ? `/${String(e.path).replace(/^\/+/, '')}` : '');
+        const facts = [e?.status, e?.size !== undefined && e?.size !== null ? formatBytes(e.size) : null]
+          .filter(Boolean)
+          .join(', ');
+        return path && facts ? `${path} (${facts})` : path;
+      })
+      .filter(Boolean);
   }
   return [];
 }
@@ -110,6 +117,87 @@ function statusBucket(code) {
   return 'no_response';
 }
 
+// Drawer sections for one captured URL, shared with the live web servers dialog.
+export function buildMetadataSections(item) {
+  const screenshotSrc = getScreenshotSrc(item);
+  const headersObj = parseJsonSafe(item.http_response_headers);
+  const dnsEntries = extractDnsEntries(item);
+  const sslIssues = getSSLIssues(item);
+  const techs = extractTechnologies(item);
+  const katanaUrls = extractKatanaUrls(item);
+  const ffufEndpoints = extractFfufEndpoints(item);
+
+  const sections = [];
+  if (screenshotSrc) {
+    sections.push({
+      key: 'screenshot',
+      type: 'image',
+      title: 'Screenshot',
+      content: { src: screenshotSrc, alt: `Screenshot of ${item.url}` },
+    });
+  }
+
+  const serverAndHeaders = [];
+  if (sslIssues.length > 0) {
+    serverAndHeaders.push({ label: 'SSL/TLS issues', value: sslIssues.join(', ') });
+  }
+  if (headersObj && typeof headersObj === 'object') {
+    for (const [k, v] of Object.entries(headersObj)) {
+      serverAndHeaders.push({
+        label: k,
+        value: Array.isArray(v) ? v.join(', ') : String(v ?? ''),
+        mono: true,
+      });
+    }
+  }
+  if (serverAndHeaders.length > 0) {
+    sections.push({
+      key: 'server-headers',
+      type: 'key-value',
+      title: 'Server information and response headers',
+      content: serverAndHeaders,
+    });
+  }
+
+  if (dnsEntries.length > 0) {
+    sections.push({
+      key: 'dns',
+      type: 'key-value',
+      title: 'DNS records',
+      content: dnsEntries,
+    });
+  }
+
+  if (techs.length > 0) {
+    sections.push({
+      key: 'tech-stack',
+      type: 'key-value',
+      title: 'Technology stack',
+      content: techs.map((t, i) => ({ label: `Item ${i + 1}`, value: t })),
+    });
+  }
+
+  if (katanaUrls.length > 0) {
+    sections.push({
+      key: 'crawled-urls',
+      type: 'url-list',
+      title: 'Crawled URLs',
+      content: katanaUrls,
+    });
+  }
+
+  if (ffufEndpoints.length > 0) {
+    sections.push({
+      key: 'discovered-endpoints',
+      type: 'url-list',
+      title: 'Discovered endpoints (status, size)',
+      content: ffufEndpoints,
+    });
+  }
+
+  return sections;
+}
+
 const MetaDataModal = memo(({
   showMetaDataModal,
   handleCloseMetaDataModal,
@@ -118,6 +206,8 @@ const MetaDataModal = memo(({
   setTargetURLs,
   fetchScopeTargets,
   onPopulateBurp,
+  loading = false,
+  error = null,
 }) => {
   const [statusFilter, setStatusFilter] = useState('');
   const [serverFilter, setServerFilter] = useState('');
@@ -382,10 +472,6 @@ const MetaDataModal = memo(({
     () => ({
       ariaLabel: 'URL metadata details',
       render: (item) => {
-        const screenshotSrc = getScreenshotSrc(item);
-        const headersObj = parseJsonSafe(item.http_response_headers);
-        const dnsEntries = extractDnsEntries(item);
-
         const facts = [
           { label: 'URL', value: item.url || '-', mono: true },
           { label: 'Status', value: <HttpStatusCode code={item.__status} /> },
@@ -394,66 +480,6 @@ const MetaDataModal = memo(({
           { label: 'IP address', value: item.ip_address || '-', mono: true },
           { label: 'Content length', value: item.__length !== null ? formatBytes(item.__length) : '-' },
         ];
-
-        const sections = [];
-        if (screenshotSrc) {
-          sections.push({
-            key: 'screenshot',
-            type: 'image',
-            title: 'Screenshot',
-            content: { src: screenshotSrc, alt: `Screenshot of ${item.url}` },
-          });
-        }
-
-        const serverAndHeaders = [];
-        if (item.__sslIssues.length > 0) {
-          serverAndHeaders.push({ label: 'SSL/TLS issues', value: item.__sslIssues.join(', ') });
-        }
-        if (headersObj && typeof headersObj === 'object') {
-          for (const [k, v] of Object.entries(headersObj)) {
-            serverAndHeaders.push({
-              label: k,
-              value: Array.isArray(v) ? v.join(', ') : String(v ?? ''),
-              mono: true,
-            });
-          }
-        }
-        if (serverAndHeaders.length > 0) {
-          sections.push({
-            key: 'server-headers',
-            type: 'key-value',
-            title: 'Server information and response headers',
-            content: serverAndHeaders,
-          });
-        }
-
-        if (dnsEntries.length > 0) {
-          sections.push({
-            key: 'dns',
-            type: 'key-value',
-            title: 'DNS records',
-            content: dnsEntries,
-          });
-        }
-
-        if (item.__techs.length > 0) {
-          sections.push({
-            key: 'tech-stack',
-            type: 'key-value',
-            title: 'Technology stack',
-            content: item.__techs.map((t, i) => ({ label: `Item ${i + 1}`, value: t })),
-          });
-        }
-
-        const discoveredUrls = [...item.__katana, ...item.__ffuf];
-        if (discoveredUrls.length > 0) {
-          sections.push({
-            key: 'discovered-urls',
-            type: 'url-list',
-            title: 'Crawled URLs and discovered endpoints',
-            content: discoveredUrls,
-          });
-        }
 
         const allFields = [
           { label: 'ROI score', value: item.__roi },
@@ -472,7 +498,7 @@ const MetaDataModal = memo(({
         return {
           title: item.url || 'Target URL',
           facts,
-          sections,
+          sections: buildMetadataSections(item),
           allFields,
           footer: showConfirm ? (
             <InlineConfirm
@@ -480,7 +506,7 @@ const MetaDataModal = memo(({
               title="Delete this URL?"
               body="This removes the captured metadata record from this target. This cannot be undone."
               confirmLabel="Delete URL"
-              pendingLabel="Deleting\u2026"
+              pendingLabel="Deleting…"
               pending={isDeleting}
               onConfirm={() => handleDeleteUrl(item.id)}
               onCancel={() => setDrawerDeleteId(null)}
@@ -531,7 +557,7 @@ const MetaDataModal = memo(({
   const sslCount = normalizedRows.filter((r) => r.__sslIssues.length > 0).length;
   const leadParts = [];
   if (metaDataResults?.created_at) leadParts.push(`ran ${formatRelativeTime(metaDataResults.created_at)}`);
-  leadParts.push(`${formatCount(normalizedRows.length)} URLs captured`);
+  if (!loading && !error) leadParts.push(`${formatCount(normalizedRows.length)} URLs captured`);
 
   return (
     <AppModal
@@ -562,6 +588,8 @@ const MetaDataModal = memo(({
         columnCap={6}
         density="user"
         selectable
+        status={loading ? 'loading' : (error ? 'error' : 'ready')}
+        error={error?.message}
         rowKey={(r) => r.__key}
         initialSort={[{ key: 'roi', dir: 'desc' }]}
         filter={{
@@ -622,19 +650,21 @@ const MetaDataModal = memo(({
         copyAccessor={(r) => r.url}
         exportFilename="metadata-results"
         extraActions={
-          onPopulateBurp && filteredRows.length > 0 ? (
-            <Button
-              tier="secondary"
-              size="sm"
-              icon="bi-send"
-              onClick={() => {
-                const urls = filteredRows.map((r) => r.url).filter(Boolean);
-                if (urls.length > 0) onPopulateBurp(urls);
-              }}
-            >
-              Send to URL populator
-            </Button>
-          ) : null
+          onPopulateBurp
+            ? (shownRows) => shownRows.length > 0 && (
+                <Button
+                  tier="secondary"
+                  size="sm"
+                  icon="bi-send"
+                  onClick={() => {
+                    const urls = shownRows.map((r) => r.url).filter(Boolean);
+                    if (urls.length > 0) onPopulateBurp(urls);
+                  }}
+                >
+                  Send to URL populator
+                </Button>
+              )
+            : null
         }
         onFooterMetaChange={setFooterMeta}
         empty={{

@@ -19,6 +19,14 @@ function buildUnifiedCancelRoutes() {
       };
     };
   }
+  const cancelProbe = routes['waf-probe'];
+  routes['waf-probe'] = (snapshot) =>
+    snapshot?.batchRunId
+      ? {
+          url: `/api/scans/waf_probe_run/${encodeURIComponent(snapshot.batchRunId)}/cancel`,
+          method: 'POST',
+        }
+      : cancelProbe(snapshot);
   routes.wildfire = () => ({ custom: 'wildfire' });
   routes.slowburn = () => ({ custom: 'slowburn' });
   return Object.freeze(routes);
@@ -85,11 +93,11 @@ export function buildCancelConfirm(scan, ctx = {}) {
     const done = scan?.progress?.done || 1;
     const total = scan?.progress?.total || done;
     const remainingText = total > done
-      ? ` and targets ${done + 1} to ${total} are not scanned.`
+      ? `, and targets ${done + 1} to ${total} are not scanned.`
       : '.';
     return {
       title: 'Cancel Wildfire?',
-      body: `Wildfire stops. The Auto scan on ${currentTarget} stops after its current step,${remainingText} Results found so far are kept.`,
+      body: `Wildfire stops. The Auto scan on ${currentTarget} stops after its current step${remainingText} Results found so far are kept.`,
       confirmLabel: 'Cancel Wildfire',
       cancelLabel: 'Keep running',
       tone: 'danger',

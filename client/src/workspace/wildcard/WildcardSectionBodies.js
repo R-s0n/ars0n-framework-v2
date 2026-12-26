@@ -206,7 +206,7 @@ function WildcardConsolidateRoundCard({ round, ws }) {
         disabled: !hasSubdomains,
         onClick: () => httpxActions.start(ws.startHttpxScan),
       },
-      onCancel: () => httpxActions.cancel(),
+      cancelActions: httpxActions,
       view: {
         label: 'Live web servers',
         onClick: ws.handleOpenHttpxResultsModal,

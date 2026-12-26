@@ -306,6 +306,8 @@ const SECURITY_CONTROLS = [
   }
 ];
 
+const LOAD_ERROR = 'Failed to load notes';
+
 export const SecurityControlsModal = ({ 
   show, 
   handleClose, 
@@ -330,12 +332,6 @@ export const SecurityControlsModal = ({
       fetchNotes();
     }
   }, [show, activeTarget]);
-
-  useEffect(() => {
-    if (selectedControl && notes[selectedControl]) {
-      setNewNoteText('');
-    }
-  }, [selectedControl, notes]);
 
   const fetchNotes = async () => {
     if (!activeTarget) return;
@@ -367,14 +363,14 @@ export const SecurityControlsModal = ({
       setNotes(notesMap);
     } catch (error) {
       console.error('Error fetching notes:', error);
-      setError('Failed to load notes');
+      setError(LOAD_ERROR);
     } finally {
       setLoading(false);
     }
   };
 
   const handleSaveNote = async () => {
-    if (!selectedControl || !newNoteText.trim() || !activeTarget) return;
+    if (!selectedControl || !newNoteText.trim() || !activeTarget) return false;
 
     setSaving(true);
     setError(null);
@@ -408,16 +404,18 @@ export const SecurityControlsModal = ({
       });
 
       setNewNoteText('');
+      return true;
     } catch (error) {
       console.error('Error saving note:', error);
       setError('Failed to save note');
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
   const handleUpdateNote = async (noteId) => {
-    if (!editNoteText.trim()) return;
+    if (!editNoteText.trim()) return false;
 
     setSaving(true);
     setError(null);
@@ -452,9 +450,11 @@ export const SecurityControlsModal = ({
 
       setEditingNoteId(null);
       setEditNoteText('');
+      return true;
     } catch (error) {
       console.error('Error updating note:', error);
       setError('Failed to update note');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -515,9 +515,30 @@ export const SecurityControlsModal = ({
     setEditNoteText('');
   };
 
+  const editingNote = (notes[selectedControl] || []).find((n) => n.id === editingNoteId);
+  const editDirty = Boolean(editingNote) && editNoteText !== editingNote.note;
+  const newDirty = Boolean(newNoteText.trim());
+  const blockedReason = editDirty && !editNoteText.trim() ? 'A note cannot be empty.' : null;
+
+  const discardDrafts = () => {
+    handleCancelEdit();
+    setNewNoteText('');
+  };
+
+  const saveDrafts = async () =>
+    (!newDirty || (await handleSaveNote())) &&
+    (!editDirty || (await handleUpdateNote(editingNoteId)));
+
+  const openControl = (control) => {
+    handleCancelDelete();
+    discardDrafts();
+    setError((prev) => (prev === LOAD_ERROR ? prev : null));
+    setSelectedControl(control);
+  };
+
   const handleAddCustomControl = () => {
     if (!newControlName.trim()) return;
-    setSelectedControl(newControlName.trim());
+    openControl(newControlName.trim());
     setShowAddControl(false);
     setNewControlName('');
   };
@@ -537,7 +558,7 @@ export const SecurityControlsModal = ({
       const items = category.controls
         .filter((c) => !q || c.toLowerCase().includes(q))
         .map((c) => ({ name: c, category: category.category }));
-      return { id: String(catIndex), label: category.category, items };
+      return { key: String(catIndex), label: category.category, items };
     }).filter((g) => g.items.length > 0);
 
     const allBuiltIn = new Set(SECURITY_CONTROLS.flatMap((cat) => cat.controls));
@@ -547,7 +568,7 @@ export const SecurityControlsModal = ({
       .filter((c) => !q || c.toLowerCase().includes(q));
     if (customNames.length > 0) {
       builtIn.push({
-        id: 'custom',
+        key: 'custom',
         label: 'Custom controls',
         items: customNames.map((c) => ({ name: c, category: 'Custom controls' })),
       });
@@ -565,23 +586,29 @@ export const SecurityControlsModal = ({
         bodyFlush
         title="Security controls"
         lead={activeTarget?.scope_target || 'Assess defensive controls, gaps, and bypasses'}
+        dirty={editDirty || newDirty}
+        onSaveFromGuard={saveDrafts}
+        onDiscardFromGuard={discardDrafts}
+        guardBlockedReason={blockedReason}
       >
         <MasterDetail
           groups={controlGroups}
           itemKey={(item) => item.name}
           selectedKey={selectedControl}
-          onSelect={(item) => setSelectedControl(item.name)}
+          onSelect={(_, item) => openControl(item.name)}
+          dirty={editDirty || newDirty}
+          onSaveBeforeSwitch={saveDrafts}
+          onDiscardBeforeSwitch={discardDrafts}
+          guardBlockedReason={blockedReason}
           listHead={{
             title: 'Controls by category',
-            action: (
-              <Button tier="primary" size="sm" onClick={() => setShowAddControl(true)}>
-                New control
-              </Button>
-            ),
+            createLabel: 'New control',
+            onCreate: () => setShowAddControl(true),
+            emptyText: 'No controls match this search.',
           }}
           filter={{
-            value: searchTerm,
-            onChange: setSearchTerm,
+            query: searchTerm,
+            onQueryChange: setSearchTerm,
             placeholder: 'Search controls...',
           }}
           renderItem={(item) => {

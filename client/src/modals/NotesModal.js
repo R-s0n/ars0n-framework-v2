@@ -5,6 +5,7 @@ import {
   Button,
   Callout,
   EmptyState,
+  ErrorBanner,
   InlineConfirm,
   LoadingState,
   MasterDetail,
@@ -32,6 +33,7 @@ export default function NotesModal({ show, handleClose, onHide, scopeTargets, ac
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const targets = useMemo(() => (Array.isArray(scopeTargets) ? scopeTargets : []), [scopeTargets]);
@@ -63,6 +65,7 @@ export default function NotesModal({ show, handleClose, onHide, scopeTargets, ac
   }, [show, activeTarget]);
 
   const fetchNotes = useCallback(async (id) => {
+    setLoadError('');
     if (!id) {
       setNotes([]);
       return;
@@ -74,7 +77,7 @@ export default function NotesModal({ show, handleClose, onHide, scopeTargets, ac
       const data = await res.json();
       setNotes(sortByUpdated(Array.isArray(data?.notes) ? data.notes : []));
     } catch (e) {
-      setError(e.message);
+      setLoadError(e.message);
       setNotes([]);
     } finally {
       setLoading(false);
@@ -263,7 +266,7 @@ export default function NotesModal({ show, handleClose, onHide, scopeTargets, ac
             value={targetId}
             onChange={(e) => handleTargetChange(e.target.value)}
           >
-            <option value="">Select a scope target\u2026</option>
+            <option value="">Select a scope target…</option>
             {targets.map((t) => (
               <option key={t.id} value={t.id}>
                 [{t.type}] {t.scope_target}
@@ -274,6 +277,11 @@ export default function NotesModal({ show, handleClose, onHide, scopeTargets, ac
       }
     >
       {targetSwitchGuard.node && <div className="af-md-guard-wrap">{targetSwitchGuard.node}</div>}
+      {loadError && !loading && (
+        <div className="af-md-guard-wrap">
+          <ErrorBanner error={loadError} onRetry={() => fetchNotes(targetId)} compact className="mb-0" />
+        </div>
+      )}
 
       {!targetId ? (
         <div className="af-md-empty-wrap">
@@ -284,7 +292,7 @@ export default function NotesModal({ show, handleClose, onHide, scopeTargets, ac
         </div>
       ) : loading ? (
         <div className="af-md-empty-wrap">
-          <LoadingState label="Loading notes\u2026" />
+          <LoadingState label="Loading notes…" />
         </div>
       ) : (
         <MasterDetail
@@ -304,7 +312,9 @@ export default function NotesModal({ show, handleClose, onHide, scopeTargets, ac
             onCreate: handleCreateNew,
             emptyText: searchQuery.trim()
               ? 'No notes match this filter.'
-              : 'No notes for this target yet.',
+              : loadError
+                ? 'Notes did not load.'
+                : 'No notes for this target yet.',
           }}
           filter={{
             query: searchQuery,
@@ -327,9 +337,10 @@ export default function NotesModal({ show, handleClose, onHide, scopeTargets, ac
             </>
           )}
           empty={{
-            title: notes.length === 0 ? 'No notes yet' : 'Select a note',
-            description:
-              notes.length === 0
+            title: loadError ? 'Notes did not load' : notes.length === 0 ? 'No notes yet' : 'Select a note',
+            description: loadError
+              ? 'Your saved notes are not shown here. Try again to load them.'
+              : notes.length === 0
                 ? 'Start a note to record observations, credentials, or leads for this target.'
                 : 'Select a note from the list or start a new one.',
             action: (
@@ -354,7 +365,7 @@ export default function NotesModal({ show, handleClose, onHide, scopeTargets, ac
                         tier="primary"
                         size="sm"
                         busy={saving}
-                        busyLabel="Saving\u2026"
+                        busyLabel="Saving…"
                         disabled={saving || !isDirty}
                         onClick={handleSave}
                       >
@@ -381,7 +392,7 @@ export default function NotesModal({ show, handleClose, onHide, scopeTargets, ac
                   body="Nothing in this draft has been written to the database."
                   confirmLabel="Discard note"
                   pending={deleting}
-                  pendingLabel="Deleting\u2026"
+                  pendingLabel="Deleting…"
                   onCancel={() => {
                     if (deleting) return;
                     setConfirmDelete(false);
@@ -395,7 +406,7 @@ export default function NotesModal({ show, handleClose, onHide, scopeTargets, ac
                   body="This can't be undone."
                   confirmLabel="Delete note"
                   pending={deleting}
-                  pendingLabel="Deleting\u2026"
+                  pendingLabel="Deleting…"
                   onCancel={() => {
                     if (deleting) return;
                     setConfirmDelete(false);
@@ -423,7 +434,7 @@ export default function NotesModal({ show, handleClose, onHide, scopeTargets, ac
                       id="af-note-content"
                       as="textarea"
                       rows={16}
-                      placeholder="Write your note here\u2026"
+                      placeholder="Write your note here…"
                       value={content}
                       onChange={(e) => setContent(e.target.value)}
                     />

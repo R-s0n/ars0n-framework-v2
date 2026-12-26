@@ -144,15 +144,19 @@ export default function ToolsModal({
     setSuccessMessage(null);
     setVerifyStatus(null);
     setLoading(true);
+    setAllSettings(null);
     fetch('/api/user/settings')
-      .then((res) => (res.ok ? res.json() : {}))
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
       .then((data) => {
         setAllSettings(data);
         if (data.burp_proxy_ip) setBurpProxyIP(data.burp_proxy_ip);
         if (data.burp_proxy_port) setBurpProxyPort(data.burp_proxy_port);
       })
       .catch(() => {
-        setError('Could not load Burp Suite settings. Using defaults.');
+        setError('Could not load Burp Suite settings. Close and open this dialog to try again.');
       })
       .finally(() => setLoading(false));
   }, [show]);
@@ -385,7 +389,7 @@ export default function ToolsModal({
       >
         {loading ? (
           <div className="af-md-empty-wrap">
-            <LoadingState label="Loading utilities\u2026" />
+            <LoadingState label="Loading utilities…" />
           </div>
         ) : (
           <div className="af-a9-layout">
@@ -424,7 +428,7 @@ export default function ToolsModal({
                         tier="primary"
                         size="sm"
                         busy={populating}
-                        busyLabel="Populating\u2026"
+                        busyLabel="Populating…"
                         disabled={populating || parsedDomains.length === 0}
                         onClick={handlePopulateBurp}
                       >
@@ -457,7 +461,7 @@ export default function ToolsModal({
                       </div>
                     </div>
                     <div>
-                      <Button tier="secondary" size="sm" busy={saving} disabled={saving} onClick={saveProxySettings}>
+                      <Button tier="secondary" size="sm" busy={saving} disabled={saving || !allSettings} onClick={saveProxySettings}>
                         Save proxy settings
                       </Button>
                     </div>
@@ -551,7 +555,7 @@ export default function ToolsModal({
                         tier="primary"
                         size="sm"
                         busy={apiPopulating}
-                        busyLabel="Processing\u2026"
+                        busyLabel="Processing…"
                         disabled={apiPopulating || !apiSpecFile}
                         onClick={handleProcessApiSpec}
                       >

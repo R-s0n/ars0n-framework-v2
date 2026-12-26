@@ -1,4 +1,4 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
 import { isLiveStatus } from './formatters';
 const monitorSubdomainizerScanStatus = async (
   activeTarget,
@@ -15,7 +15,7 @@ const monitorSubdomainizerScanStatus = async (
   }
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/subdomainizer`
     );
 

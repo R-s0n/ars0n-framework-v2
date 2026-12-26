@@ -1,3 +1,4 @@
+import { targetFetch } from './scanPolling';
 const consolidateAttackSurface = async (activeTarget) => {
     if (!activeTarget || !activeTarget.id) {
         console.error('No active target available');
@@ -5,7 +6,7 @@ const consolidateAttackSurface = async (activeTarget) => {
     }
 
     try {
-        const response = await fetch(
+        const response = await targetFetch(
             `/api/consolidate-attack-surface/${activeTarget.id}`,
             {
                 method: 'POST',

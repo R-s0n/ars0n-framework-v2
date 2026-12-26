@@ -1,10 +1,10 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
 const monitorIPPortScanStatus = async (scanId, onStatusUpdate, onComplete, onError) => {
   const API_BASE_URL = '/api';
 
   const checkStatus = async () => {
     try {
-      const response = await fetch(`${API_BASE_URL}/ip-port-scan/status/${scanId}`);
+      const response = await targetFetch(`${API_BASE_URL}/ip-port-scan/status/${scanId}`);
       
       if (!response.ok) {
         throw new Error(`HTTP error! status: ${response.status}`);
@@ -17,31 +17,27 @@ const monitorIPPortScanStatus = async (scanId, onStatusUpdate, onComplete, onErr
       }
 
       switch (data.status) {
-        case 'success':
-          if (onComplete) {
-            onComplete(data);
-          }
-          return; // Stop monitoring
         case 'error':
           if (onError) {
             onError(data.error_message || 'Unknown error');
           }
           return; // Stop monitoring
         case 'pending':
+        case 'running':
         case 'discovering_ips':
         case 'port_scanning':
           // Continue monitoring
           pollTimeout(checkStatus, 3000);
           break;
         default:
-          console.warn('Unknown scan status:', data.status);
-          pollTimeout(checkStatus, 3000);
+          // success, cancelled, interrupted: the run is over
+          if (onComplete) {
+            onComplete(data);
+          }
       }
     } catch (error) {
       console.error('Error checking IP/Port scan status:', error);
-      if (onError) {
-        onError(error.message);
-      }
+      pollTimeout(checkStatus, 5000);
     }
   };
 

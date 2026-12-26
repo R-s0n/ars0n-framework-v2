@@ -160,18 +160,22 @@ function PickerTable({
   };
 
   const selectMenuItems = useMemo(() => {
+    // Selected keys with no row on screen: a filter hides them, or their row is gone.
+    const shownKeys = new Set(filteredRows.map(keyOf));
+    const notShown = [...selectedSet].filter((k) => !shownKeys.has(k));
+
     const items = [
       {
         id: 'select-all',
         label: `Select all ${formatCount(allRows.length)}`,
         disabled: allRows.length === 0,
-        onClick: () => onSelectionChange?.(new Set(selectableKeys(allRows))),
+        onClick: () => onSelectionChange?.(new Set([...selectedSet, ...selectableKeys(allRows)])),
       },
       {
         id: 'select-none',
         label: 'Select none',
-        disabled: selectedSet.size === 0,
-        onClick: () => onSelectionChange?.(new Set()),
+        disabled: selectedSet.size === notShown.length,
+        onClick: () => onSelectionChange?.(new Set(notShown)),
       },
     ];
 
@@ -180,7 +184,7 @@ function PickerTable({
         id: 'select-filtered',
         label: `Select the ${formatCount(filteredRows.length)} filtered`,
         disabled: filteredRows.length === 0,
-        onClick: () => onSelectionChange?.(new Set(selectableKeys(filteredRows))),
+        onClick: () => onSelectionChange?.(new Set([...selectedSet, ...selectableKeys(filteredRows)])),
       });
     }
 
@@ -191,13 +195,21 @@ function PickerTable({
         disabled: notScannedCount === 0,
         onClick: () => {
           const unscanned = allRows.filter((r) => !isScanned(r));
-          onSelectionChange?.(new Set(selectableKeys(unscanned)));
+          onSelectionChange?.(new Set([...notShown, ...selectableKeys(unscanned)]));
         },
       });
     }
 
+    if (notShown.length > 0) {
+      items.push({
+        id: 'deselect-not-shown',
+        label: `Deselect the ${formatCount(notShown.length)} not shown`,
+        onClick: () => onSelectionChange?.(new Set([...selectedSet].filter((k) => shownKeys.has(k)))),
+      });
+    }
+
     return items;
-  }, [allRows, filteredRows, selectedSet.size, scannedKey, lastScanValue, notScannedCount, onSelectionChange]);
+  }, [allRows, filteredRows, selectedSet, scannedKey, lastScanValue, notScannedCount, onSelectionChange]);
 
   const hasFilters = Boolean(query.trim() || notScannedOnly);
 

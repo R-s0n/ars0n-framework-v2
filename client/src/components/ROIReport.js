@@ -613,7 +613,7 @@ const PRIORITY_SEVERITY = {
   Low: 'low',
 };
 
-const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchScopeTargets }) => {
+const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchScopeTargets, loading = false, error = null }) => {
   const safeTargetURLs = Array.isArray(targetURLs) ? targetURLs : [];
   const [sortedTargets, setSortedTargets] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -957,7 +957,7 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
               title="Delete this URL?"
               body="This removes the target URL and its captured metadata. This cannot be undone."
               confirmLabel="Delete URL"
-              pendingLabel="Deleting\u2026"
+              pendingLabel="Deleting…"
               pending={isDeleting}
               onConfirm={() => handleDeleteUrl(t.id)}
               onCancel={() => setDrawerDeleteId(null)}
@@ -1001,6 +1001,9 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
     [handleAddAsScopeTarget, handleDeleteUrl]
   );
 
+  // The targets have arrived but the first scoring pass is not done yet.
+  const isScoring = safeTargetURLs.length > 0 && sortedTargets.length === 0;
+
   const priorityChips = ['Critical', 'High', 'Medium', 'Low'].map((p) => ({
     key: p,
     label: p,
@@ -1036,7 +1039,8 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
         columns={columns}
         columnCap={4}
         density="user"
-        status={isLoading ? 'loading' : 'ready'}
+        status={loading || isLoading || isScoring ? 'loading' : (error ? 'error' : 'ready')}
+        error={error?.message}
         rowKey={(t, i) => t.id || `${t.url}-${i}`}
         initialSort={[{ key: 'score', dir: 'desc' }]}
         filter={{

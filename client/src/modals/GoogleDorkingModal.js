@@ -14,7 +14,6 @@ export default function GoogleDorkingModal({
   const closeFn = onHide || handleClose;
   const [newDomain, setNewDomain] = useState('');
   const [selectedPatternKey, setSelectedPatternKey] = useState(null);
-  const [currentSearchUrl, setCurrentSearchUrl] = useState('');
   const [iframeError, setIframeError] = useState(false);
   const [patternFilter, setPatternFilter] = useState('');
 
@@ -325,23 +324,24 @@ export default function GoogleDorkingModal({
               item.category.toLowerCase().includes(q)
             );
           });
-        return { id: String(ci), label: cat.category, items };
+        return { key: String(ci), label: cat.category, items };
       })
       .filter((g) => g.items.length > 0);
   }, [dorkPatterns, patternFilter]);
 
+  // Looked up in the full list, so filtering the patterns does not close the open one.
   const selectedPattern = useMemo(() => {
-    for (const g of groups) {
-      const hit = g.items.find((i) => i.key === selectedPatternKey);
-      if (hit) return hit;
-    }
-    return null;
-  }, [groups, selectedPatternKey]);
+    if (!selectedPatternKey) return null;
+    const [ci, pi] = selectedPatternKey.split(':').map(Number);
+    return dorkPatterns[ci]?.patterns[pi] || null;
+  }, [dorkPatterns, selectedPatternKey]);
+  const currentSearchUrl = selectedPattern
+    ? `https://www.google.com/search?q=${encodeURIComponent(selectedPattern.query)}&igu=1`
+    : '';
 
   const loadSearchInIframe = (pattern) => {
     setSelectedPatternKey(pattern.key);
     setIframeError(false);
-    setCurrentSearchUrl(`https://www.google.com/search?q=${encodeURIComponent(pattern.query)}&igu=1`);
   };
 
   const openGoogleSearchInNewTab = (query) => {
@@ -389,11 +389,11 @@ export default function GoogleDorkingModal({
         groups={groups}
         itemKey={(item) => item.key}
         selectedKey={selectedPatternKey}
-        onSelect={loadSearchInIframe}
-        listHead={{ title: 'Dork patterns' }}
+        onSelect={(_, pattern) => loadSearchInIframe(pattern)}
+        listHead={{ title: 'Dork patterns', emptyText: 'No patterns match this filter.' }}
         filter={{
-          value: patternFilter,
-          onChange: setPatternFilter,
+          query: patternFilter,
+          onQueryChange: setPatternFilter,
           placeholder: 'Filter patterns...',
         }}
         renderItem={(item) => (

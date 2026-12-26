@@ -483,7 +483,7 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
             {activeRecording ? (
               <div className="af-a5-split-head" style={{ width: '100%' }}>
                 <div className="af-a5-inline">
-                  <StatusPill state="running" label="Recording" />
+                  <StatusPill status="running" label="Recording" />
                   <strong>{activeRecording.name}</strong>
                   <span className="af-a5-hint">
                     {CATEGORY_LABELS[activeRecording.category] || activeRecording.category}
@@ -552,19 +552,22 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
             items={combinedListItems}
             itemKey={(item) => item.key}
             selectedKey={selection ? `${selection.kind}:${selection.id}` : null}
-            onSelect={(item) => {
+            onSelect={(_, item) => {
               setPendingDelete(null);
               select(item.kind, item.id);
             }}
             listHead={{
               title: `${tabLabel} flows and recordings`,
-              action: (
+              emptyText: listFilter.trim()
+                ? 'No flows or recordings match this filter.'
+                : `Nothing captured for ${tabLabel.toLowerCase()} yet. Record one above, or write the requests by hand in Manual auth flows.`,
+              extraActions: (
                 <Button tier="ghost" size="sm" icon="bi-arrow-clockwise" onClick={fetchLists} disabled={loadingList} aria-label="Refresh list" />
               ),
             }}
             filter={{
-              value: listFilter,
-              onChange: setListFilter,
+              query: listFilter,
+              onQueryChange: setListFilter,
               placeholder: 'Filter flows and recordings...',
             }}
             renderItem={(item) => {

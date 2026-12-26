@@ -8,7 +8,7 @@ import {
   showToast,
   standardRowActions,
 } from '../components/ui';
-import { formatCount, formatRelativeTime } from '../utils/formatters';
+import { formatCount, formatDuration, formatRelativeTime } from '../utils/formatters';
 
 function parseHttpxResults(results) {
   if (!results) return [];
@@ -309,7 +309,9 @@ export const HttpxResultsModal = ({
 
   const leadParts = [];
   if (httpxResults?.created_at) leadParts.push(`ran ${formatRelativeTime(httpxResults.created_at)}`);
-  if (httpxResults?.execution_time) leadParts.push(httpxResults.execution_time);
+  const rawDuration = httpxResults?.execution_time;
+  const httpxDuration = typeof rawDuration === 'object' ? rawDuration?.String : rawDuration;
+  if (httpxDuration) leadParts.push(formatDuration(httpxDuration));
 
   return (
     <AppModal
@@ -388,19 +390,21 @@ export const HttpxResultsModal = ({
         copyAccessor={(r) => r.url}
         exportFilename="httpx-results"
         extraActions={
-          onPopulateBurp && filteredRows.length > 0 ? (
-            <Button
-              tier="secondary"
-              size="sm"
-              icon="bi-send"
-              onClick={() => {
-                const urls = filteredRows.map((r) => r.url).filter(Boolean);
-                if (urls.length > 0) onPopulateBurp(urls);
-              }}
-            >
-              Send to URL populator
-            </Button>
-          ) : null
+          onPopulateBurp
+            ? (shownRows) => shownRows.length > 0 && (
+                <Button
+                  tier="secondary"
+                  size="sm"
+                  icon="bi-send"
+                  onClick={() => {
+                    const urls = shownRows.map((r) => r.url).filter(Boolean);
+                    if (urls.length > 0) onPopulateBurp(urls);
+                  }}
+                >
+                  Send to URL populator
+                </Button>
+              )
+            : null
         }
         onFooterMetaChange={setFooterMeta}
         empty={{

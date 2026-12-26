@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Form } from 'react-bootstrap';
 import { AppModal, Button, Callout, SegmentedControl } from '../components/ui';
+import { getCSRFToken } from '../utils/authClient';
 import { formatBytes } from '../utils/formatters';
 
 function isValidUrl(str) {
@@ -27,6 +28,9 @@ function uploadFileWithProgress(url, formData, onProgress) {
 
     const xhr = new XMLHttpRequest();
     xhr.open('POST', url);
+    // The auth interceptor only patches window.fetch, so an XHR carries the token itself.
+    const csrfToken = getCSRFToken();
+    if (csrfToken) xhr.setRequestHeader('X-CSRF-Token', csrfToken);
     if (xhr.upload && typeof onProgress === 'function') {
       xhr.upload.onprogress = (evt) => {
         if (evt.lengthComputable && evt.total > 0) {
@@ -170,7 +174,7 @@ export default function ImportModal({
             tier="primary"
             size="lg"
             busy={isImporting}
-            busyLabel="Importing\u2026"
+            busyLabel="Importing…"
             disabled={!canImport}
             onClick={handleImport}
           >

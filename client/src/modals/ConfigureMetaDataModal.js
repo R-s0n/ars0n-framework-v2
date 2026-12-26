@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { Form } from 'react-bootstrap';
 import {
   Callout,
@@ -55,6 +55,8 @@ const ConfigureMetaDataModal = ({
   onSaveConfig,
   currentConfig,
   activeTarget,
+  loading = false,
+  error = null,
 }) => {
   const allIds = useMemo(() => targetURLs.map((u) => String(u.id)), [targetURLs]);
 
@@ -86,6 +88,14 @@ const ConfigureMetaDataModal = ({
       return { ok: true };
     },
   });
+
+  // The list can arrive after the dialog opened. With nothing stored, every URL is selected.
+  const idsKey = allIds.join();
+  useEffect(() => {
+    if (!show || currentConfig?.urls) return;
+    if (!draft.dirty) draft.reload();
+    else if (!draft.dirtyTabs.has('targets')) draft.setSelection(allIds);
+  }, [show, idsKey, currentConfig]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const steps = draft.values?.steps || DEFAULT_STEPS;
   const enabledStepCount = Object.values(steps).filter(Boolean).length;
@@ -123,6 +133,8 @@ const ConfigureMetaDataModal = ({
           rowKey={(u) => u.id}
           selection={draft.selection}
           onSelectionChange={draft.setSelection}
+          status={loading ? 'loading' : error ? 'error' : 'ready'}
+          error={error}
           empty={{
             title: 'No target URLs yet',
             description: 'Run httpx first to discover live web servers before configuring metadata.',

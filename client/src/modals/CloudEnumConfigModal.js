@@ -99,31 +99,25 @@ const CloudEnumConfigModal = ({ show, handleClose, activeTarget, onSaveConfig })
     fieldTab: { keywords: 'keywords' },
     load: async () => {
       if (!activeTarget?.id) return { values: defaultValues, defaults: defaultValues };
-      try {
-        const res = await fetch(`/api/cloud-enum-config/${activeTarget.id}`);
-        if (res.ok) {
-          const cfg = await res.json();
-          return {
-            defaults: defaultValues,
-            values: {
-              keywords: Array.isArray(cfg.keywords) && cfg.keywords.length > 0
-                ? cfg.keywords
-                : [activeTarget.scope_target || ''],
-              threads: cfg.threads || 5,
-              enabled_platforms: cfg.enabled_platforms || defaultValues.enabled_platforms,
-              custom_dns_server: cfg.custom_dns_server || '',
-              dns_resolver_mode: cfg.dns_resolver_mode || 'single',
-              resolver_config: cfg.resolver_config || 'default',
-              additional_resolvers: cfg.additional_resolvers || '',
-              selected_services: cfg.selected_services || defaultValues.selected_services,
-              selected_regions: cfg.selected_regions || defaultValues.selected_regions,
-            },
-          };
-        }
-      } catch {
-        // Fall through to defaults
-      }
-      return { values: defaultValues, defaults: defaultValues };
+      const res = await fetch(`/api/cloud-enum-config/${activeTarget.id}`);
+      if (!res.ok) throw new Error('Could not load the cloud_enum settings for this target.');
+      const cfg = await res.json();
+      return {
+        defaults: defaultValues,
+        values: {
+          keywords: Array.isArray(cfg.keywords) && cfg.keywords.length > 0
+            ? cfg.keywords
+            : [activeTarget.scope_target || ''],
+          threads: cfg.threads || 5,
+          enabled_platforms: cfg.enabled_platforms || defaultValues.enabled_platforms,
+          custom_dns_server: cfg.custom_dns_server || '',
+          dns_resolver_mode: cfg.dns_resolver_mode || 'single',
+          resolver_config: cfg.resolver_config || 'default',
+          additional_resolvers: cfg.additional_resolvers || '',
+          selected_services: cfg.selected_services || defaultValues.selected_services,
+          selected_regions: cfg.selected_regions || defaultValues.selected_regions,
+        },
+      };
     },
     validate: ({ values }) => {
       const validKeywords = (values.keywords || []).filter((k) => String(k || '').trim().length > 0);

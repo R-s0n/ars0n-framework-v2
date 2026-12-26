@@ -363,7 +363,7 @@ export default function DiscretionaryAccessModal({ show, handleClose, onHide, sc
         </div>
       ) : loading && objects.length === 0 ? (
         <div className="af-md-empty-wrap">
-          <LoadingState label="Loading discretionary access objects\u2026" />
+          <LoadingState label="Loading discretionary access objects…" />
         </div>
       ) : (
         <MasterDetail
@@ -483,7 +483,7 @@ export default function DiscretionaryAccessModal({ show, handleClose, onHide, sc
                   body="This can't be undone. Every level recorded under it goes with it."
                   confirmLabel="Delete object"
                   pending={busy}
-                  pendingLabel="Deleting\u2026"
+                  pendingLabel="Deleting…"
                   onCancel={() => {
                     if (busy) return;
                     setPendingDeleteObject(null);
@@ -498,7 +498,7 @@ export default function DiscretionaryAccessModal({ show, handleClose, onHide, sc
                   body="This can't be undone."
                   confirmLabel="Delete level"
                   pending={busy}
-                  pendingLabel="Deleting\u2026"
+                  pendingLabel="Deleting…"
                   onCancel={() => {
                     if (busy) return;
                     setPendingDeleteLevel(null);
@@ -730,7 +730,7 @@ export default function DiscretionaryAccessModal({ show, handleClose, onHide, sc
                       tier="primary"
                       size="sm"
                       busy={busy}
-                      busyLabel="Adding\u2026"
+                      busyLabel="Adding…"
                       disabled={busy || !newLevel.name.trim()}
                       onClick={createLevel}
                     >

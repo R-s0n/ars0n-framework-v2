@@ -326,7 +326,7 @@ export default function AddWildcardTargetsModal({
               tier="secondary"
               size="sm"
               busy={r.isAdding}
-              busyLabel="Adding\u2026"
+              busyLabel="Adding…"
               disabled={r.isAdding}
               onClick={() => handleAddDomain(r.domain)}
             >
@@ -388,7 +388,7 @@ export default function AddWildcardTargetsModal({
             facets,
           }}
           searchable
-          searchPlaceholder="Filter domains or ASN provider\u2026 (-term to exclude)"
+          searchPlaceholder="Filter domains or ASN provider… (-term to exclude)"
           hasExternalFilters={hasExternalFilters}
           onClearExternalFilters={clearExternalFilters}
           copyable

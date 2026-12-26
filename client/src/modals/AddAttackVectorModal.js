@@ -89,7 +89,7 @@ export default function AddAttackVectorModal({ show, handleClose, onHide, active
             tier="primary"
             size="lg"
             busy={busy}
-            busyLabel="Adding\u2026"
+            busyLabel="Adding…"
             disabled={busy || !canSubmit}
             onClick={submit}
           >

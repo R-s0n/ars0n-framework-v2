@@ -516,7 +516,7 @@ export default function AccountSecurityModal({ show, handleClose, onHide }) {
                 body="This invalidates all previously issued recovery codes immediately."
                 confirmLabel="Regenerate recovery codes"
                 pending={busy}
-                pendingLabel="Regenerating\u2026"
+                pendingLabel="Regenerating…"
                 onCancel={() => {
                   if (busy) return;
                   setConfirmRegenRecovery(false);
@@ -669,7 +669,7 @@ export default function AccountSecurityModal({ show, handleClose, onHide }) {
                 body="This passkey will no longer sign you in."
                 confirmLabel="Remove passkey"
                 pending={busy}
-                pendingLabel="Removing\u2026"
+                pendingLabel="Removing…"
                 onCancel={() => {
                   if (busy) return;
                   setPendingDeletePasskey(null);
@@ -834,7 +834,7 @@ export default function AccountSecurityModal({ show, handleClose, onHide }) {
                 body="Clients using this token will lose access immediately."
                 confirmLabel="Revoke token"
                 pending={busy}
-                pendingLabel="Revoking\u2026"
+                pendingLabel="Revoking…"
                 onCancel={() => {
                   if (busy) return;
                   setPendingRevokeToken(null);
@@ -869,7 +869,7 @@ export default function AccountSecurityModal({ show, handleClose, onHide }) {
                 body="That browser will be signed out immediately."
                 confirmLabel="Revoke session"
                 pending={busy}
-                pendingLabel="Revoking\u2026"
+                pendingLabel="Revoking…"
                 onCancel={() => {
                   if (busy) return;
                   setPendingRevokeSession(null);

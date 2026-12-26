@@ -144,7 +144,7 @@ export default function AddApiKeyModal({
             tier="primary"
             size="lg"
             busy={saving}
-            busyLabel="Saving\u2026"
+            busyLabel="Saving…"
             disabled={missingRequired || saving}
             onClick={handleSubmit}
           >
@@ -170,7 +170,7 @@ export default function AddApiKeyModal({
               id="af-addkey-search"
               type="search"
               size="sm"
-              placeholder="Search providers\u2026"
+              placeholder="Search providers…"
               value={providerSearch}
               onChange={(e) => setProviderSearch(e.target.value)}
             />

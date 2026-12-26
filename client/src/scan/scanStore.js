@@ -7,7 +7,11 @@ import {
 } from '../utils/formatters';
 import { TOOL_NAMES, toolName, jobLabel, defaultSectionLabelFor } from '../data/toolNames';
 import { sectionKeyForTool } from '../data/workflowCards';
-import { AUTO_SCAN_STEP_ORDER, AUTO_SCAN_TOOLKEY_BY_STEP } from '../utils/autoScanConstants';
+import {
+  AUTO_SCAN_STEP_LABELS,
+  AUTO_SCAN_STEP_ORDER,
+  AUTO_SCAN_TOOLKEY_BY_STEP,
+} from '../utils/autoScanConstants';
 import { hasCancelRoute } from './cancelRoutes';
 
 export const RECENT_STORAGE_KEY = 'ars0n.activity.recent';
@@ -90,6 +94,7 @@ export function createScanStore() {
   const runMeta = new Map();
   const visible = new Set();
   const emittedTransitions = new Set();
+  const finishedRuns = new Set();
   const listeners = new Set();
   const transitionListeners = new Set();
 
@@ -149,7 +154,9 @@ export function createScanStore() {
           const toolIdx = AUTO_SCAN_STEP_ORDER.indexOf(stepForTool);
           const enabled = !autoScanMeta.enabledSteps || autoScanMeta.enabledSteps.has(stepForTool);
           if (toolIdx > currentIdx && enabled && !isLive) {
-            queuedBehind = currentToolKey ? toolName(currentToolKey) : autoScanMeta.currentStep;
+            queuedBehind = currentToolKey
+              ? toolName(currentToolKey)
+              : (AUTO_SCAN_STEP_LABELS[autoScanMeta.currentStep] || autoScanMeta.currentStep);
           }
         }
       }
@@ -297,9 +304,11 @@ export function createScanStore() {
 
     setAutoScanMeta(meta) {
       const next = meta || { active: false, currentStep: null, enabledSteps: null };
+      const stepsOf = (m) => (m.enabledSteps ? [...m.enabledSteps].join() : null);
       if (
         autoScanMeta.active !== next.active ||
-        autoScanMeta.currentStep !== next.currentStep
+        autoScanMeta.currentStep !== next.currentStep ||
+        stepsOf(autoScanMeta) !== stepsOf(next)
       ) {
         autoScanMeta = next;
         notify();
@@ -344,7 +353,13 @@ export function createScanStore() {
       const nextIsTerminal = TERMINAL_STATUS_KEYS.has(decorated.status);
       const sameRun = !prev?.runId || !nextSnapshot.runId || prev.runId === nextSnapshot.runId;
 
-      if (prev && prevWasLive && nextIsTerminal && sameRun) {
+      // A refused start shows the last finished run as running for a moment: that run is not news.
+      const hasRunId = nextSnapshot.runId && nextSnapshot.runId !== 'current';
+      const runKey = hasRunId ? `${toolKey}:${nextSnapshot.runId}` : null;
+      const finishedBefore = finishedRuns.has(runKey);
+      if (runKey && nextIsTerminal) finishedRuns.add(runKey);
+
+      if (prev && prevWasLive && nextIsTerminal && sameRun && !finishedBefore) {
         const dedupeKey = `${toolKey}:${nextSnapshot.runId || prev.runId || 'current'}:${decorated.status}`;
         if (!emittedTransitions.has(dedupeKey)) {
           emittedTransitions.add(dedupeKey);

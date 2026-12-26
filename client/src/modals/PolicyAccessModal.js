@@ -473,7 +473,7 @@ export default function PolicyAccessModal({ show, handleClose, onHide, scopeTarg
         </div>
       ) : loading && entities.length === 0 ? (
         <div className="af-md-empty-wrap">
-          <LoadingState label="Loading policy entities\u2026" />
+          <LoadingState label="Loading policy entities…" />
         </div>
       ) : (
         <MasterDetail
@@ -606,7 +606,7 @@ export default function PolicyAccessModal({ show, handleClose, onHide, scopeTarg
                   body={deleteConfirmCopy.body}
                   confirmLabel={`Delete ${String(deleteConfirmCopy.label || '').replace(/^Delete\s+/i, '')}`}
                   pending={busy}
-                  pendingLabel="Deleting\u2026"
+                  pendingLabel="Deleting…"
                   onCancel={() => {
                     if (busy) return;
                     setPendingDelete(null);
@@ -880,7 +880,7 @@ export default function PolicyAccessModal({ show, handleClose, onHide, scopeTarg
                             tier="primary"
                             size="sm"
                             busy={busy}
-                            busyLabel="Saving\u2026"
+                            busyLabel="Saving…"
                             disabled={busy || !dirty}
                             onClick={saveSettings}
                           >
