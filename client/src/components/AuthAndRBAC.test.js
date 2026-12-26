@@ -111,14 +111,15 @@ describe('Phase 2B AuthGate & RBAC UI', () => {
       </AuthProvider>
     );
 
-    await screen.findByText(/First-Run Admin Setup/i);
-    fireEvent.change(screen.getByLabelText(/One-Time Bootstrap Token/i), { target: { value: 'tok-123' } });
-    fireEvent.change(screen.getByLabelText(/Admin Email/i), { target: { value: 'admin@test.local' } });
+    await screen.findByText(/Create the admin account/i);
+    expect(screen.getByText(/Step 1 of 3: admin account/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Setup token/i), { target: { value: 'tok-123' } });
+    fireEvent.change(screen.getByLabelText(/^Email$/i), { target: { value: 'admin@test.local' } });
     fireEvent.change(screen.getByLabelText(/^Password/i), { target: { value: 'SuperSecretPass123!' } });
-    fireEvent.change(screen.getByLabelText(/Confirm Password/i), { target: { value: 'SuperSecretPass123!' } });
-    fireEvent.click(screen.getByRole('button', { name: /Create Initial Admin Account/i }));
+    fireEvent.change(screen.getByLabelText(/Confirm password/i), { target: { value: 'SuperSecretPass123!' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create admin account/i }));
 
-    await screen.findByText(/Initial Admin Created/i);
+    await screen.findByText(/Save your authenticator key and recovery codes/i);
     expect(screen.getByText('JBSWY3DPEHPK3PXP')).toBeInTheDocument();
     expect(screen.getByText('AAAA-BBBB')).toBeInTheDocument();
   });
@@ -152,14 +153,14 @@ describe('Phase 2B AuthGate & RBAC UI', () => {
       </AuthProvider>
     );
 
-    await screen.findByRole('heading', { name: /Sign In/i });
+    await screen.findByRole('heading', { name: /Sign in/i });
     fireEvent.change(screen.getByLabelText(/Email/i), { target: { value: 'rs0n@test.local' } });
     fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: 'Correct-Horse-2026!' } });
-    fireEvent.click(screen.getByRole('button', { name: /^Sign In$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Sign in$/i }));
 
-    const totpInput = await screen.findByLabelText(/6-Digit Authenticator Code/i);
+    const totpInput = await screen.findByLabelText(/6-digit authenticator code/i);
     fireEvent.change(totpInput, { target: { value: '654321' } });
-    fireEvent.click(screen.getByRole('button', { name: /Verify & Sign In/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Verify and sign in/i }));
 
     await screen.findByText('WORKSPACE_UNLOCKED');
   });

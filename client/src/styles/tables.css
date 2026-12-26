@@ -3096,3 +3096,89 @@
   background-color: var(--surface-canvas);
   color: var(--text-secondary);
 }
+
+/* ============================================================================
+ * AuthGate (SignIn board, 6a)
+ * ============================================================================ */
+.af-auth-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-5);
+  background-color: var(--surface-canvas);
+  color: var(--text);
+}
+
+.af-auth-wrap {
+  width: 100%;
+  max-width: 29rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.af-auth-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  text-align: center;
+}
+
+.af-auth-logo {
+  height: 4rem;
+  width: auto;
+}
+
+.af-auth-brand-title {
+  margin: 0;
+  font-size: var(--font-size-20);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text);
+}
+
+.af-auth-card {
+  padding: var(--space-5);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  background-color: var(--surface-panel);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.af-auth-stepper {
+  font-size: var(--font-size-12);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-secondary);
+}
+
+.af-auth-heading {
+  margin: 0;
+  font-size: var(--font-size-16);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text);
+}
+
+.af-auth-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--font-size-12);
+  color: var(--text-tertiary);
+}
+
+.af-auth-divider::before,
+.af-auth-divider::after {
+  content: '';
+  flex: 1 1 auto;
+  height: 1px;
+  background-color: var(--border-hairline);
+}
+
+.af-auth-full {
+  width: 100%;
+  justify-content: center;
+}
