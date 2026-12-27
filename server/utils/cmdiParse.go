@@ -3,6 +3,7 @@ package utils
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -64,6 +65,39 @@ func parseCommixOutput(stdout, report string, row vectorRow) []VectorFinding {
 	}
 	return findings
 }
+
+// commixIncomplete spots a run that reached no verdict. Commix exits 0 whatever happens: also when the
+// target does not answer or answers with an error page, when a tamper script does not exist, and when it
+// crashes.
+func commixIncomplete(stdout, report string) string {
+	text := stripANSI(stdout)
+	if _, trace, crashed := strings.Cut(text, "Unhandled exception occurred"); crashed {
+		reason := ""
+		for _, line := range strings.Split(trace, "\n") {
+			if commixException.MatchString(line) {
+				reason = " " + strings.TrimSpace(line)
+			}
+		}
+		return "Commix crashed." + reason
+	}
+	if strings.Contains(text, "do not appear to be injectable") || strings.Contains(text, "appears to be injectable") ||
+		strings.Contains(text, "are not present within the given request data") {
+		return ""
+	}
+	if _, code, stopped := strings.Cut(text, "Do you want to ignore HTTP response code '"); stopped {
+		code, _, _ = strings.Cut(code, "'")
+		return "The target answered with HTTP " + code + ", and Commix stops there. If this page always does " +
+			"that, enter " + code + " in \"Ignore these status codes\", then run it again."
+	}
+	for _, line := range slices.Backward(strings.Split(text, "\n")) {
+		if _, why, found := strings.Cut(line, "[critical] "); found {
+			return "It stopped before it tested anything. " + strings.TrimSpace(why)
+		}
+	}
+	return "It ended without a result. " + tailOf(text)
+}
+
+var commixException = regexp.MustCompile(`^[A-Za-z_.]+(Error|Exception|Exit)\b`)
 
 var commixTested = regexp.MustCompile(`Setting (.*?) ?parameter '([^']+)' for tests`)
 

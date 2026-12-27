@@ -793,3 +793,43 @@ func TestTInjAFindingsDoNotCarryTheBaselineProbeAsEvidence(t *testing.T) {
 		}
 	}
 }
+
+// Commix exits 0 whatever happens, so only its own last word says whether it tested anything. Real output.
+func TestCommixRunsWithoutAVerdictAreNotClean(t *testing.T) {
+	for _, tc := range []struct{ name, stdout, want string }{
+		{"crash", "[info] Skipping GET parameter 'cmd'.\n[critical] Unhandled exception occurred in '4.2.dev76'.\n" +
+			"Traceback (most recent call last):\n  File \"controller.py\", line 457, in injection_proccess\n" +
+			"UnboundLocalError: cannot access local variable 'end_detection'\n" +
+			"[info] Sanitized GitHub issue has been generated.\n", "crashed. UnboundLocalError"},
+		{"error page", "[info] Setting GET parameter 'id' for tests.\nDo you want to ignore HTTP response code '500' " +
+			"and proceed with testing? [y/N] > N\n[info] Skipping further testing on the target URL.\n", "HTTP 500"},
+		{"no such script", "[critical] The 'nosuch' tamper script does not exist.\n", "'nosuch' tamper script"},
+		{"no answer", "[critical] Unable to connect to the target URL (Reason: Connection refused).\n", "Connection refused"},
+		{"killed", "[info] Testing connection to the target URL.\n", "without a result"},
+		{"clean", "[critical] All tested parameters do not appear to be injectable. Try to increase value\n", ""},
+		{"found", "[info] GET parameter 'cmd' appears to be injectable via (results-based) classic technique.\n", ""},
+	} {
+		if why := commixIncomplete(tc.stdout, ""); (why == "") != (tc.want == "") || !strings.Contains(why, tc.want) {
+			t.Errorf("%s: %q", tc.name, why)
+		}
+	}
+	if tool, _ := VectorToolByKey("commix"); tool.Incomplete == nil {
+		t.Error("nothing checks how a Commix run ended")
+	}
+}
+
+// A header vector is about one header. A server that answers 400 to a control character in it used to end
+// the run at once.
+func TestCommixTestsOnlyTheHeaderOfTheVector(t *testing.T) {
+	v := VectorInput{Method: "GET", Scheme: "http", Domain: "shop.lab.test", Path: "/", InsertionPoint: "header",
+		Parameters: []string{"Referer"}}
+	args, _ := ComposeCommix(v, nil, "")
+	if line := strings.Join(args, " "); !strings.Contains(line, "-p referer") ||
+		strings.Count(line, "--ignore-code 400") != 1 {
+		t.Errorf("%q", args)
+	}
+	args, _ = ComposeCommix(v, map[string]any{"ignoreCode": "401"}, "")
+	if line := strings.Join(args, " "); strings.Contains(line, "400") || !strings.Contains(line, "401") {
+		t.Errorf("the person's own choice is lost: %q", args)
+	}
+}
