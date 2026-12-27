@@ -6194,9 +6194,13 @@ function App() {
   const startVectorToolScan = async (tool) => {
     const category = VECTOR_TOOL_CATEGORY.get(tool.key);
     if (!activeTarget || !category) return null;
-    const data = await apiPost(`/api/${category}/${activeTarget.id}/${tool.key}/scan`, {});
-    if (activeTargetRef.current?.id === activeTarget.id) await loadVectorToolStatus(tool.key);
-    return data;
+    // Also after a refusal: "already running" means another window or an assistant started it, and the
+    // card has to show that run.
+    try {
+      return await apiPost(`/api/${category}/${activeTarget.id}/${tool.key}/scan`, {});
+    } finally {
+      if (activeTargetRef.current?.id === activeTarget.id) await loadVectorToolStatus(tool.key);
+    }
   };
 
   const handleAttackToolAction = (action, tool) => {

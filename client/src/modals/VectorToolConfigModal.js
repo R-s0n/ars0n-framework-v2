@@ -20,6 +20,7 @@ import {
   matchesReflectionFilter,
   GRADE_WHY,
 } from '../data/reflectionGrades';
+import { formatCount } from '../utils/formatters';
 
 const POINT_LABEL = {
   query: 'query',
@@ -312,9 +313,15 @@ export const VectorSelector = ({
   if (!data || !data.total) {
     const emptyName = toolName || tool;
     const scansVectors = !scanUnit || scanUnit === 'vector';
+    const onTarget = data?.target_vectors || 0;
     return (
       <Callout tone="info">
-        {scansVectors ? (
+        {data?.needs && onTarget > 0 ? (
+          <>
+            {onTarget === 1 ? 'The attack vector' : `None of the ${formatCount(onTarget)} attack vectors`} on
+            this target {onTarget === 1 ? 'does not fit' : 'fits'} {emptyName}. It needs {data.needs}.
+          </>
+        ) : scansVectors ? (
           <>
             No attack vectors yet for this target. Consolidate endpoints and build the attack vector
             table first, and every vector it produces will be selected for {emptyName} by default.
