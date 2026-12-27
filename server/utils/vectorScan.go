@@ -936,6 +936,9 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 	if tool.Key == "ssrfmap" {
 		input.SSRFFetchConfirmed = loadSSRFFetchConfirmed(ctx, scopeTargetID, vector.ID, findingCategoryFor(tool))
 	}
+	if tool.Key == "jwt-tool" {
+		vector.SentTo = strings.TrimSpace(stringifySetting(settings["targetURL"]))
+	}
 	reportPath := fmt.Sprintf("/tmp/vector-%s-%s.out", scanID[:8], vector.ID[:8])
 	defer func() {
 		// Clean up container-local tmpfs artifacts (reports, dumped git repos, curl bodies, etc.)
@@ -1027,8 +1030,8 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 
 	// SSRFmap reads a saved request from -r and refuses to start without it.
 	if tool.Key == "ssrfmap" {
-		if err := writeContainerFile(ctx, tool.Container, reportPath+".req",
-			SSRFmapRawRequest(input)); err != nil {
+		request, _, _ := ssrfmapRequest(input)
+		if err := writeContainerFile(ctx, tool.Container, reportPath+".req", request); err != nil {
 			return nil, warnings, fmt.Errorf("writing the request file: %w", err)
 		}
 	}
@@ -1066,6 +1069,7 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 	}
 
 	var all []VectorFinding
+	refused := 0
 	for _, run := range runs {
 		input.Run = run
 		path := reportPath
@@ -1076,7 +1080,11 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 		args, runWarnings := tool.Compose(input, settings, path)
 		warnings = append(warnings, runWarnings...)
 		if args == nil {
-			// The composer refused this run. It has already said why, in warnings.
+			// The composer refused this run and said why in warnings. When it refuses all of them
+			// nothing was sent, and that is not a clean result.
+			if refused++; refused == len(runs) {
+				return all, nil, fmt.Errorf("UNTESTED: %s", strings.Join(warnings, " "))
+			}
 			continue
 		}
 

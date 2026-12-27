@@ -63,6 +63,8 @@ type FoundJWT struct {
 	Source string `json:"source"`
 	Alg    string `json:"alg"`
 	Issuer string `json:"issuer"`
+	// Place is what stood in front of it, see vectorRow.TokenPlace. Empty when it was not in a header.
+	Place string `json:"-"`
 }
 
 // findJWTs scans the capture tables for tokens.
@@ -71,7 +73,7 @@ type FoundJWT struct {
 // and attacking it forty times would be forty rounds of signature cracking for one answer.
 func findJWTs(ctx context.Context, scopeTargetID string) ([]FoundJWT, error) {
 	var found []FoundJWT
-	seen := map[string]bool{}
+	seen := map[string]int{}
 
 	for _, source := range jwtSourceTables {
 		for _, column := range source.Columns {
@@ -92,13 +94,15 @@ func findJWTs(ctx context.Context, scopeTargetID string) ([]FoundJWT, error) {
 					continue
 				}
 				for _, token := range jwtInTextPattern.FindAllString(blob, -1) {
-					if seen[token] {
+					place := jwtPlaceIn(blob, token)
+					if at, ok := seen[token]; ok {
+						found[at].Place = firstNonEmpty(found[at].Place, place)
 						continue
 					}
-					seen[token] = true
+					seen[token] = len(found)
 					alg, issuer := describeJWT(token)
 					found = append(found, FoundJWT{
-						Token: token, URL: url, Source: source.Name, Alg: alg, Issuer: issuer,
+						Token: token, URL: url, Source: source.Name, Alg: alg, Issuer: issuer, Place: place,
 					})
 				}
 			}
@@ -108,6 +112,32 @@ func findJWTs(ctx context.Context, scopeTargetID string) ([]FoundJWT, error) {
 
 	sort.Slice(found, func(i, j int) bool { return found[i].URL < found[j].URL })
 	return found, nil
+}
+
+// jwtPlaceIn finds the header or cookie that carries a token, in a JSON object of headers or in a raw
+// request. It returns the text in front of the token, or "" when no header has it.
+func jwtPlaceIn(blob, token string) string {
+	headers := map[string]any{}
+	if json.Unmarshal([]byte(blob), &headers) != nil {
+		for name, value := range observedRequestValues(blob, "header") {
+			headers[name] = value
+		}
+	}
+	for name, value := range headers {
+		text := stringifySetting(value)
+		before, _, found := strings.Cut(text, token)
+		if !found {
+			continue
+		}
+		if !strings.EqualFold(name, "cookie") && !strings.EqualFold(name, "set-cookie") {
+			return name + ": " + before
+		}
+		if at := strings.LastIndexAny(before, "; "); at >= 0 {
+			before = before[at+1:]
+		}
+		return "Cookie: " + before
+	}
+	return ""
 }
 
 // describeJWT reads the algorithm and issuer without verifying anything, so the operator can see at a
@@ -148,6 +178,7 @@ func jwtRowSource(ctx context.Context, scopeTargetID string) ([]vectorRow, error
 			InsertionPoint:  "header",
 			EvidenceURL:     jwt.URL,
 			RawRequest:      jwt.Token,
+			TokenPlace:      jwt.Place,
 			IsGraphQLTarget: true,
 		}
 		row.Scheme, row.Domain, row.Port, row.Path = splitURLParts(jwt.URL)
@@ -321,11 +352,12 @@ type UploadCandidate struct {
 // uploadCandidates reads every stored request that could plausibly be an upload.
 func uploadCandidates(ctx context.Context, scopeTargetID string) ([]UploadCandidate, error) {
 	rows, err := dbPool.Query(ctx, `
-		SELECT id::text, COALESCE(method,'POST'), COALESCE(evidence_url,''), COALESCE(raw_request,''), 'attack-vector'
+		SELECT id::text, COALESCE(method,'POST'), COALESCE(evidence_url,''), COALESCE(raw_request,''), 'attack-vector',
+		       COALESCE(scheme,'')
 		  FROM attack_vectors
 		 WHERE scope_target_id = $1 AND deleted_at IS NULL AND COALESCE(raw_request,'') <> ''
 		UNION ALL
-		SELECT s.id::text, 'POST', COALESCE(f.base_url,''), COALESCE(s.raw_request,''), 'auth-flow'
+		SELECT s.id::text, 'POST', COALESCE(f.base_url,''), COALESCE(s.raw_request,''), 'auth-flow', ''
 		  FROM auth_flow_steps s
 		  JOIN auth_flows f ON f.id = s.auth_flow_id
 		 WHERE f.scope_target_id = $1 AND COALESCE(s.raw_request,'') <> ''`, scopeTargetID)
@@ -339,7 +371,8 @@ func uploadCandidates(ctx context.Context, scopeTargetID string) ([]UploadCandid
 	out := []UploadCandidate{}
 	for rows.Next() {
 		var c UploadCandidate
-		if err := rows.Scan(&c.ID, &c.Method, &c.URL, &c.RawRequest, &c.Source); err != nil {
+		var scheme string
+		if err := rows.Scan(&c.ID, &c.Method, &c.URL, &c.RawRequest, &c.Source, &scheme); err != nil {
 			continue
 		}
 		// The stored method is only a hint for the rows that have one; the request line is the truth,
@@ -352,6 +385,10 @@ func uploadCandidates(ctx context.Context, scopeTargetID string) ([]UploadCandid
 		// row they cannot safely mark.
 		if strings.TrimSpace(c.URL) == "" {
 			c.URL = urlFromRawRequest(c.RawRequest)
+			// A request does not say whether it went over http. The vector does.
+			if rest, ok := strings.CutPrefix(c.URL, "https://"); ok && scheme == "http" {
+				c.URL = "http://" + rest
+			}
 		}
 		lower := strings.ToLower(c.RawRequest)
 		_, body := rawRequestBody(c.RawRequest)

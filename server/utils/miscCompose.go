@@ -281,6 +281,25 @@ func ComposeJWTTool(v VectorInput, settings map[string]any, reportPath string) (
 		args = append(args, "-M", mode)
 	}
 
+	// jwt_tool puts its forgery where it finds a token in the request it is about to send, and stops
+	// without sending anything when there is none. The place the token was found in is used unless the
+	// operator's own values already hold one.
+	skip := map[string]bool{}
+	if targetURL != "" && !jwtSettingsHoldToken(settings) {
+		cookie, isCookie := strings.CutPrefix(v.TokenPlace, "Cookie: ")
+		switch name, before, ok := strings.Cut(cookie, "="); {
+		case isCookie && ok:
+			args = append(args, "-rc", joinCookies(stringifySetting(settings["cookies"]), name, before+token))
+			skip["cookies"] = true
+		case !isCookie && v.TokenPlace != "":
+			args = append(args, "-rh", v.TokenPlace+token)
+		default:
+			return nil, []string{"jwt_tool has to know which cookie or header carries the token, and this " +
+				"one was not seen in either. Put it in this tool's Cookies setting (name=token) or its " +
+				"Header setting (Authorization: Bearer token), then run it again."}
+		}
+	}
+
 	var exploitLabels []string
 	for _, exploit := range jwtExploits {
 		if truthySetting(settings[exploit.Setting]) {
@@ -311,6 +330,8 @@ func ComposeJWTTool(v VectorInput, settings map[string]any, reportPath string) (
 			" forgeries are built but never sent. This run can show you what the token contains and "+
 			"which attacks are theoretically available; it cannot tell you whether the server accepts "+
 			"any of them, and nothing here should be reported as a vulnerability on its own.")
+	case targetURL == "" && truthySetting(settings["crack"]):
+		// Cracking happens offline, so there is nothing to add.
 	case targetURL == "":
 		warnings = append(warnings, "No mode, exploit or crack was selected, so this run only decodes "+
 			"the token and reports what it says about itself.")
@@ -332,7 +353,6 @@ func ComposeJWTTool(v VectorInput, settings map[string]any, reportPath string) (
 			"seen, so the attack cannot succeed.")
 	}
 
-	skip := map[string]bool{}
 	for _, mode := range jwtScanModes {
 		skip[mode.Setting] = true
 	}
@@ -343,6 +363,19 @@ func ComposeJWTTool(v VectorInput, settings map[string]any, reportPath string) (
 
 	_ = reportPath
 	return args, warnings
+}
+
+// jwtSettingsHoldToken reports whether the operator already said where the token goes. jwt_tool refuses
+// a request with a token in more than one place.
+func jwtSettingsHoldToken(settings map[string]any) bool {
+	for _, key := range []string{"cookies", "headers", "postData"} {
+		for _, value := range settingValues(settings[key]) {
+			if jwtInTextPattern.MatchString(value) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ComposePphack builds the command for one GET vector.
