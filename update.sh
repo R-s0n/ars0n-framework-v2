@@ -105,7 +105,8 @@ use_same_compose_files() {
             fi
             found="${found:+$found,}$file"
         done < <(printf '%s\n' "$recorded" | tr ',' '\n')
-        if [ -n "$found" ]; then
+        # docker-compose.yml alone is what Compose reads by itself, together with your own override file.
+        if [ -n "$found" ] && [ "${found##*[\\/]}" != docker-compose.yml ]; then
             export COMPOSE_FILE="$found" COMPOSE_PATH_SEPARATOR=","
         fi
     fi

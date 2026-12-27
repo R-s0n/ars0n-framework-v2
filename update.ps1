@@ -115,7 +115,8 @@ function Set-ComposeFiles {
             }
             $found += $file
         }
-        if ($found) {
+        # docker-compose.yml alone is what Compose reads by itself, together with your own override file.
+        if ($found -and ($found -join ",") -notmatch '^([^,]*[\\/])?docker-compose\.yml$') {
             $env:COMPOSE_FILE = $found -join ","
             $env:COMPOSE_PATH_SEPARATOR = ","
         }

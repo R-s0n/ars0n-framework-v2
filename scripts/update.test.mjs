@@ -78,6 +78,7 @@ else if (line.startsWith('inspect')) say('ars0n-framework-v2_postgres_data');
 else if (line.includes('SHOW server_version_num')) say(e.FAKE_PG || '180006');
 else if (args[0] === 'ps') say(line.includes('volume=') ? '' : 'ars0n-framework-v2-db-1');
 else if (args[0] === 'cp') { if (!args[2].includes('-db-1:')) fs.writeFileSync(args[2], 'dump'); }
+else if (line === 'compose config --quiet') fs.appendFileSync(process.env.FAKE_LOG, \`COMPOSE_FILE=\${e.COMPOSE_FILE || ''}\\n\`);
 else if (line === 'compose config --services') say(e.FAKE_SERVICES || 'api\\ndb');
 else if (line === 'compose config --images') say(e.FAKE_IMAGES || 'ars0n-framework-v2-api');
 `;
@@ -96,13 +97,12 @@ function update(shell, { from, breakTarget = false, env = {}, dotenv = '' }) {
     for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(cwd, name), text);
   };
   git(remote, 'init', '--quiet');
-  put(remote, { 'docker-compose.yml': 'services: {}\n# beta\n' });
+  put(remote, { 'docker-compose.yml': 'services: {}\n# old\n', 'docker-compose.ghcr.yml': 'services: {}\n' });
   git(remote, 'add', '.');
   git(remote, 'commit', '--quiet', '-m', 'beta');
   git(remote, 'tag', 'beta-0.1.2');
   put(remote, {
     'docker-compose.yml': 'services:\n  db:\n    image: postgres:18.6-trixie\n',
-    'docker-compose.ghcr.yml': 'services: {}\n',
     'build.sh': 'echo BUILD >> "$FAKE_LOG"\n',
     'build.ps1': 'Add-Content $env:FAKE_LOG BUILD\n$global:LASTEXITCODE = 0\n',
     ...(breakTarget ? {} : { VERSION: '2.0.0-beta.1\n' }),
@@ -191,6 +191,17 @@ for (const shell of ['bash', 'powershell']) {
     });
     assert.equal(r.code, 0, r.out);
     assert.deepEqual(touched(r), ['compose --profile * down', 'compose --profile * pull', 'compose up -d']);
+  });
+
+  test(`${shell}: the compose files the app was started with are used again`, options, () => {
+    for (const [files, want] of [
+      ['/old/place/docker-compose.yml', ''],
+      ['/old/place/docker-compose.yml,/old/place/docker-compose.ghcr.yml', 'docker-compose.yml,docker-compose.ghcr.yml'],
+    ]) {
+      const r = update(shell, { from: 'beta-0.1.2', env: { FAKE_FILES: files } });
+      assert.equal(r.code, 0, r.out);
+      assert.ok(r.calls.includes(`COMPOSE_FILE=${want}`), r.calls.join('\n'));
+    }
   });
 
   test(`${shell}: a server is not updated with the local compose file`, options, () => {
