@@ -541,8 +541,8 @@ func CancelVectorScan(w http.ResponseWriter, r *http.Request) {
 		"scan_id":          scanID,
 		"status":           "cancelling",
 		"killed_processes": res.KilledProcesses,
-		"note": "Cancel flag set and any active container process tagged with this scan was signalled. " +
-			"Findings already stored are preserved and remaining vectors are marked untested.",
+		"note": "The scan is being canceled. Findings so far are kept, and the remaining vectors count " +
+			"as not tested.",
 	})
 }
 
@@ -613,25 +613,19 @@ func vectorScanVerdict(status, scanError string, untestedCount int) string {
 func findingEvidenceNote(tool, requestOrigin, responseOrigin string) string {
 	switch {
 	case requestOrigin == RequestCaptured && responseOrigin == RequestCaptured:
-		return "Both halves of the exchange came from " + tool + " itself. This is the strongest " +
-			"evidence available here: read the response body before believing the finding, because " +
-			"a payload that comes back percent-encoded is inert and only the bytes show it."
+		return tool + " recorded the request and the response. Read the response before you trust the " +
+			"finding: a payload that comes back encoded is harmless."
 	case requestOrigin == RequestCaptured:
-		return tool + " reported the request it sent but no response. Send it again and read the " +
-			"answer: the finding stands or falls on what comes back, not on the payload."
+		return tool + " recorded the request but not the response. Send it again and read the answer."
 	case requestOrigin == RequestReconstructed && responseOrigin == RequestCaptured:
-		return tool + " reported a response but not the request that produced it, so the request " +
-			"stored here was composed by the framework from the vector and the payload. Treat the " +
-			"response as evidence and the request as a starting point."
+		return tool + " recorded the response but not the request. This request was built from the " +
+			"vector and the payload."
 	case requestOrigin == RequestReconstructed:
-		return tool + " recorded neither the request nor the response, so the request stored here " +
-			"was COMPOSED by the framework from the attack vector and this finding's own payload. " +
-			"Nothing here is measured: send it, read the response, and check the stored run output " +
-			"for what the tool actually printed."
+		return tool + " recorded neither the request nor the response. This request was built from the " +
+			"vector and the payload. Send it and read the answer."
 	default:
-		return tool + " recorded no request and no response, and there was not enough on the vector " +
-			"to compose one. This finding cannot be triaged from the record alone: re-run it, or " +
-			"read the stored run output to see what the tool printed."
+		return tool + " recorded neither the request nor the response. Run the scan again, or read the " +
+			"output of the scan."
 	}
 }
 
@@ -699,21 +693,16 @@ func canaryOutcome(tool string, hits []map[string]any, scanError string, reused 
 	// the one warning that matters. It is still distinguished from a fresh pass: an operator
 	// reading a clean result deserves to know whether the proof was taken now or carried over.
 	case reused:
-		out["meaning"] = "The positive control passed recently for " + tool + " with these exact " +
-			"settings, containers and oracle, and that pass was REUSED rather than re-run. The tool " +
-			"works, so a zero against the target is a real negative. Any change to the settings, " +
-			"either container, or the oracle forces a fresh control."
+		out["meaning"] = "The self test of " + tool + " passed recently with the same settings, so it was not " +
+			"run again. A result without findings can be trusted."
 	case len(hits) > 0:
-		out["meaning"] = "The positive control fired: " + tool + " found the vulnerability the " +
-			"framework planted in its own oracle. The tool works, so a zero against the target is a " +
-			"real negative for whatever it actually sent. These hits are NOT findings on your target."
+		out["meaning"] = "The self test of " + tool + " passed: it found the known problem on the test page. " +
+			"A result without findings can be trusted. The hits below are from the test page, not from your target."
 	case strings.Contains(strings.ToUpper(scanError), "UNVERIFIED"):
-		out["meaning"] = "The positive control did NOT fire and the run is marked unverified. " +
-			"Nothing this run reported about the target can be trusted."
+		out["meaning"] = "The self test did not find the known problem, so the results of this scan cannot be " +
+			"trusted."
 	default:
-		out["meaning"] = "No control hit was recorded for this run. Either this tool has no canary, " +
-			"or the control did not fire. A zero against the target is unproven either way, so check " +
-			"the traces for an oracle run before treating it as clean."
+		out["meaning"] = "This scan has no self test result, so a result without findings is not confirmed."
 	}
 	return out
 }
