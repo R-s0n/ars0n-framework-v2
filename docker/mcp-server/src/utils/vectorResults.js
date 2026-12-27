@@ -140,6 +140,9 @@ function shapeResults(data, params, tool) {
 
 function noteFor(data, skipped, tool) {
   if (!data.scan) return `${tool} has not run on this target yet, so this is not a clean result.`;
+  if (data.scan.verdict === 'nothing_tested') {
+    return `This ${tool} run tested nothing, so zero findings is not a clean result. ${data.scan.verdict_reason || ''}`.trim();
+  }
   if (skipped.length > 0) {
     return `${skipped.length} attack vectors were never sent to ${tool}. They are unknown, not clean. `
       + 'skipped says why.';

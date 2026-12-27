@@ -21,11 +21,24 @@ func vectorScopeRefusal(scope *ScanScope, vector vectorRow) string {
 	if vector.Domain != "" {
 		target = vector.toInput().origin()
 	}
+	// A token need not come from a page, and jwt_tool sends its forgeries to an address of its own.
+	if !vector.IsToken || target != "" {
+		if why := scopeRefusalFor(scope, target, vector.Domain); why != "" {
+			return why
+		}
+	}
+	if vector.SentTo == "" {
+		return ""
+	}
+	return scopeRefusalFor(scope, vector.SentTo, "")
+}
+
+func scopeRefusalFor(scope *ScanScope, target, domain string) string {
 	// The whole authority and not only the host, because a rule can name a port.
 	subject, ok := NormalizeAuthority(target, "")
 	host := subject.Host
 	if !ok {
-		host = vector.Domain
+		host = domain
 	}
 
 	why := "it is outside the scope boundary: " + scope.Describe()

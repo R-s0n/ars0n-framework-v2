@@ -94,6 +94,14 @@ func GetVectorSelection(w http.ResponseWriter, r *http.Request) {
 	for _, v := range vectors {
 		byID[v.ID] = v
 	}
+	// Some tools read their own list rather than the attack vectors, so an empty list here does not mean
+	// the target has none.
+	var onTarget int
+	if err := dbPool.QueryRow(ctx, `SELECT count(*) FROM attack_vectors
+		WHERE scope_target_id = $1 AND deleted_at IS NULL`, scopeTargetID).Scan(&onTarget); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 
 	type item struct {
 		VectorID       string `json:"vector_id"`
@@ -175,6 +183,9 @@ func GetVectorSelection(w http.ResponseWriter, r *http.Request) {
 		"tool_name":                tool.Name,
 		"category":                 tool.Category,
 		"total":                    len(items),
+		"target_vectors":           onTarget,
+		"needs":                    tool.Needs,
+		"nothing_to_test":          report.NothingToTest,
 		"selected":                 selected,
 		"eligible":                 eligible,
 		"selected_but_unreachable": offByTool,
