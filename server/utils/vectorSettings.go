@@ -44,7 +44,7 @@ func GetVectorSettings(w http.ResponseWriter, r *http.Request) {
 
 	tool, ok := VectorToolByKey(toolKey)
 	if !ok {
-		writeJSONError(w, http.StatusNotFound, "unknown_tool", "No XSS tool called "+toolKey+".")
+		writeJSONError(w, http.StatusNotFound, "unknown_tool", "No attack tool is named "+toolKey+".")
 		return
 	}
 	ctx := context.Background()
@@ -71,9 +71,7 @@ func GetVectorSettings(w http.ResponseWriter, r *http.Request) {
 		"groups":      tool.Groups,
 		"owned_flags": tool.OwnedFlags,
 		"eligibility": report,
-		"note": "These are the same settings manage_xss reads and writes, in the same store, so a " +
-			"change here is visible there and the other way round. An empty field means the tool's " +
-			"own default, which the placeholder describes.",
+		"note":        "The assistant tools use the same settings. An empty field means the default of the tool.",
 	}
 	if len(sectionKeysFor(tool)) > 0 {
 		out["global_webhook"] = loadGlobalOOBWebhookPublicSummary(ctx)
@@ -97,7 +95,7 @@ func SaveVectorSettings(w http.ResponseWriter, r *http.Request) {
 
 	tool, ok := VectorToolByKey(toolKey)
 	if !ok {
-		writeJSONError(w, http.StatusNotFound, "unknown_tool", "No XSS tool called "+toolKey+".")
+		writeJSONError(w, http.StatusNotFound, "unknown_tool", "No attack tool is named "+toolKey+".")
 		return
 	}
 
@@ -171,8 +169,7 @@ func SaveVectorSettings(w http.ResponseWriter, r *http.Request) {
 	// reads changes nothing and silence would imply otherwise.
 	if unknown := UnrecognisedVectorOptions(tool, merged); len(unknown) > 0 {
 		out["unrecognised"] = unknown
-		out["warning"] = "Stored, but nothing reads " + strings.Join(unknown, ", ") +
-			". Check the key against the option reference; a misspelled option changes nothing."
+		out["warning"] = "These settings do not exist and have no effect: " + strings.Join(unknown, ", ") + "."
 	}
 
 	// The consequential warning. These settings do not fail, they narrow the scan to nothing and
@@ -182,13 +179,12 @@ func SaveVectorSettings(w http.ResponseWriter, r *http.Request) {
 		var notes []string
 		for point, keys := range blinded {
 			if point == "all" {
-				notes = append(notes, joinAnd(keys)+" stops this tool reporting anything at all")
+				notes = append(notes, joinAnd(vectorOptionLabels(tool, keys))+" stops this tool from testing anything")
 				continue
 			}
-			notes = append(notes, joinAnd(keys)+" makes every "+point+" vector untestable")
+			notes = append(notes, joinAnd(vectorOptionLabels(tool, keys))+" leaves out "+vectorPointWords(point))
 		}
-		out["blinded_warning"] = "Saved. Note that " + joinAnd(notes) +
-			". Those vectors will be reported as skipped rather than clean."
+		out["blinded_warning"] = "Saved. " + strings.Join(notes, ". ") + "."
 	}
 
 	json.NewEncoder(w).Encode(out)
@@ -203,7 +199,7 @@ func refusedVectorFlags(tool VectorTool, settings map[string]any) []string {
 			continue
 		}
 		if why, owned := tool.OwnedFlags[meta.Flag]; owned {
-			refused = append(refused, meta.Flag+" is set by the framework: "+why)
+			refused = append(refused, meta.Label+" cannot be changed here. "+why)
 		}
 	}
 	return refused
