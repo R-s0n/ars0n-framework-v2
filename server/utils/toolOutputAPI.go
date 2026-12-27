@@ -26,7 +26,7 @@ import (
 // elimination over config changes, to recover a string that was already in the database.
 //
 // So this file is one uniform read over every discovery scan table: the same response shape whatever
-// the tool, the exact command, and stdout and stderr verbatim. It mirrors GetVectorTrace in
+// the tool, the command with its credentials masked, and stdout and stderr verbatim. It mirrors GetVectorTrace in
 // vectorAPI.go deliberately, including the reason that handler exists: this is what you read when a
 // scan reported something you do not believe, and it is worth exactly as much as it is verbatim.
 //
@@ -159,6 +159,7 @@ func discoveryRunsSelect(key string, src discoveryToolOutputSource) string {
 		length(COALESCE(stdout, '')) AS stdout_chars,
 		length(COALESCE(stderr, '')) AS stderr_chars,
 		length(COALESCE(result, '')) AS result_chars,
+		right(COALESCE(stderr, ''), 500) AS stderr_tail,
 		COALESCE(error, '') AS error,
 		COALESCE(execution_time, '') AS execution_time, created_at
 		FROM %s WHERE scope_target_id = $1`, key, src.Table, toolOutputSubjectExpr(src), src.Table)
@@ -260,6 +261,15 @@ func discoveryDiagnosisFrom(status, errText, searchable string, anyOutput bool) 
 		}
 	}
 
+	// Many runners store a failure as a status and some stderr and leave the error column empty, so
+	// the status decides before the presence of output does.
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "error", "failed", "failure", "timeout", "timed_out", "interrupted":
+		return "failed"
+	case "cancelled", "canceled":
+		return "cancelled"
+	}
+
 	// A non-empty error column on a run the tool itself called successful is a MISFILED RESULT, not
 	// a failure. arjunUtils.go wrote its whole JSON summary into `error` and left `result` empty, so
 	// a 2m43s run that found 46 parameters was diagnosed "failed" here. That writer is fixed, and
@@ -288,8 +298,8 @@ func discoveryDiagnosisFrom(status, errText, searchable string, anyOutput bool) 
 // discoveryOutputDiagnosis answers the question the status column cannot: does this run's zero mean
 // anything?
 //
-// Same intent as vectorScanVerdict in vectorAPI.go, and for the same measured reason. A LinkFinder
-// run that printed a usage message and a LinkFinder run that crawled the target and genuinely found
+// Same intent as the attack tools' verdict in vectorVerdict.go, and for the same measured reason. A
+// LinkFinder run that printed a usage message and one that crawled the target and genuinely found
 // nothing both show up as one row with no endpoints. Only one of those is a result. "usage_error" is
 // called out separately from "failed" because it changes WHAT you fix: the flags, not the target, not
 // the network, not the wordlist.
@@ -297,6 +307,14 @@ func discoveryOutputDiagnosis(status, errText, stdout, stderr, result string) st
 	anyOutput := strings.TrimSpace(result) != "" ||
 		strings.TrimSpace(stdout) != "" || strings.TrimSpace(stderr) != ""
 	return discoveryDiagnosisFrom(status, errText, stdout+"\n"+stderr, anyOutput)
+}
+
+// failedRunReason is the stored error, or what the tool last said when nobody stored one.
+func failedRunReason(errText, stderr string) string {
+	if reason := shortReason(firstNonEmpty(strings.TrimSpace(errText), stderr)); reason != "" {
+		return reason
+	}
+	return "The run stored no error and no stderr."
 }
 
 // discoveryOutputHint spells out what to do about a diagnosis, because the whole cost of the
@@ -313,7 +331,10 @@ func discoveryOutputHint(diagnosis string) string {
 			"if they did, the target was down and the arguments are fine. Confirm the target is up " +
 			"and re-run before touching any config."
 	case "failed":
-		return "The run stored an error. command is the exact argv that produced it."
+		return "The run failed. reason says why: it is the stored error, or the last line of stderr " +
+			"when there is none. command is the exact argv that produced it."
+	case "cancelled":
+		return "The run was cancelled, so what it stored is only a part. Start it again for a full result."
 	case "no_output":
 		return "The run finished and stored no result, no stdout and no stderr. Check command " +
 			"actually points at the intended input set before believing the zero."
@@ -428,7 +449,7 @@ func ListDiscoveryToolRuns(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var (
 			tool, table, scanID, status, subject, preview string
-			errText, execTime                             string
+			stderrTail, errText, execTime                 string
 			commandChars, stdoutChars, stderrChars        int
 			resultChars                                   int
 			// A pointer, not a time.Time: created_at is nullable on every one of these tables, and a
@@ -436,7 +457,7 @@ func ListDiscoveryToolRuns(w http.ResponseWriter, r *http.Request) {
 			createdAt *time.Time
 		)
 		if err := rows.Scan(&tool, &table, &scanID, &status, &subject, &preview, &commandChars,
-			&stdoutChars, &stderrChars, &resultChars, &errText, &execTime, &createdAt); err != nil {
+			&stdoutChars, &stderrChars, &resultChars, &stderrTail, &errText, &execTime, &createdAt); err != nil {
 			writeJSONError(w, http.StatusInternalServerError, "scan_failed", err.Error())
 			return
 		}
@@ -445,17 +466,20 @@ func ListDiscoveryToolRuns(w http.ResponseWriter, r *http.Request) {
 		// "no_output" here and is named exactly by the single-run read.
 		diagnosis := discoveryDiagnosisFrom(status, errText, preview,
 			resultChars > 0 || stdoutChars > 0 || stderrChars > 0)
-		if diagnosis == "usage_error" || diagnosis == "failed" || diagnosis == "no_output" ||
-			diagnosis == "unreachable_or_usage" {
+		if diagnosis != "ok" && diagnosis != "running" {
 			problems++
 		}
-		runs = append(runs, map[string]any{
+		run := map[string]any{
 			"tool": tool, "source_table": table, "scan_id": scanID, "status": status,
 			"subject": subject, "command_preview": preview, "command_chars": commandChars,
 			"stdout_chars": stdoutChars, "stderr_chars": stderrChars, "result_chars": resultChars,
 			"error": errText, "execution_time": execTime, "created_at": createdAt,
 			"diagnosis": diagnosis,
-		})
+		}
+		if diagnosis == "failed" {
+			run["reason"] = failedRunReason(errText, stderrTail)
+		}
+		runs = append(runs, run)
 	}
 	if err := rows.Err(); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "query_failed", err.Error())
@@ -555,6 +579,11 @@ func GetDiscoveryToolOutput(w http.ResponseWriter, r *http.Request) {
 
 	diagnosis := discoveryOutputDiagnosis(status, errText, stdout, stderr, result)
 
+	reason := ""
+	if diagnosis == "failed" {
+		reason = failedRunReason(errText, stderr)
+	}
+
 	json.NewEncoder(w).Encode(map[string]any{
 		"tool": tool, "source_table": table, "scan_id": id, "scope_target_id": scopeTargetID,
 		"subject": subject, "status": status, "created_at": createdAt, "execution_time": execTime,
@@ -565,7 +594,7 @@ func GetDiscoveryToolOutput(w http.ResponseWriter, r *http.Request) {
 		"stderr": clippedStderr, "stderr_chars": len(stderr), "stderr_clipped": stderrClipped,
 		"error":  errText,
 		"result": clippedResult, "result_chars": len(result), "result_clipped": resultClipped,
-		"diagnosis": diagnosis,
-		"hint":      discoveryOutputHint(diagnosis),
+		"diagnosis": diagnosis, "reason": reason,
+		"hint": discoveryOutputHint(diagnosis),
 	})
 }

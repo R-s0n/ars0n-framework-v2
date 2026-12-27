@@ -123,6 +123,12 @@ test('a row that holds no credential says so rather than looking like one that d
   expect(html()).toContain('no value stored');
 });
 
+test('the row says why auto-refresh switched itself off', async () => {
+  const reason = 'Auto-refresh stopped after 2 failed refreshes in a row.';
+  await openModal([{ ...ROWS[0], auto_refresh: false, auto_refresh_stopped: reason }, ROWS[1]]);
+  expect([...document.querySelectorAll('[role="status"]')].filter((el) => el.textContent.includes(reason))).toHaveLength(1);
+});
+
 // wireSummary is exported so the line can be asserted directly rather than only through the DOM.
 // It is the request line an operator pastes into a repeater tab, so it is complete.
 test('wireSummary draws the request line the scan actually sends', () => {

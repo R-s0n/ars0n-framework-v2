@@ -17,6 +17,6 @@ test('a target that is already in the list is not reported as a failed import', 
   fireEvent.click(screen.getByRole('button', { name: 'Parse and review' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Import 2 targets' }));
 
-  await waitFor(() => expect(document.body.textContent).toContain('Imported 1 of 2 targets. Already added: 1.'));
-  expect(screen.queryByText(/is already in your target list/)).toBeNull();
+  await waitFor(() => expect(document.body.textContent).toContain('Imported 1 of 2 targets. 1 was already in your target list.'));
+  expect(document.body.textContent).not.toContain('*.known.example is already');
 });

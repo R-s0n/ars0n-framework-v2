@@ -27,8 +27,7 @@ func ComposeUploadBypass(v VectorInput, settings map[string]any, reportPath stri
 	}
 
 	if strings.TrimSpace(stringifySetting(settings["extension"])) == "" {
-		return nil, []string{"Upload_Bypass needs the forbidden extension you are trying to smuggle " +
-			"past the filter (its -E), for example php. Without it there is nothing to test for."}
+		return nil, []string{"Set \"Extension to get past the filter\" first, for example php."}
 	}
 
 	// It accepts exactly one of these three and cannot judge an upload without one.
@@ -43,12 +42,11 @@ func ComposeUploadBypass(v VectorInput, settings map[string]any, reportPath stri
 	}
 	switch {
 	case chosen == 0:
-		return nil, []string{"Upload_Bypass cannot tell an accepted upload from a rejected one " +
-			"without being told how success looks. Set the success message, the failure message or " +
-			"the status code that means success."}
+		return nil, []string{"Upload_Bypass cannot see if an upload was accepted. Set the text " +
+			"after an accepted upload, the text after a refused upload, or the status code."}
 	case chosen > 1:
-		warnings = append(warnings, "More than one success indicator was set and Upload_Bypass takes "+
-			"only one; the run may not use the one you expect.")
+		warnings = append(warnings, "Only one way to see an accepted upload is used. Clear the "+
+			"others to be sure which one.")
 	}
 
 	skip := map[string]bool{graphqlEndpointsSetting: true, "detect": true, "exploit": true,
@@ -69,17 +67,13 @@ func ComposeUploadBypass(v VectorInput, settings map[string]any, reportPath stri
 	switch {
 	case truthySetting(settings["exploit"]):
 		args = append(args, "-e")
-		warnings = append(warnings, "Web shell mode is on. A successful bypass here leaves EXECUTABLE "+
-			"CODE on the target, which is a change to somebody else's system rather than a test of it. "+
-			"Make sure that is within what you are authorised to do, and clean up after yourself.")
+		warnings = append(warnings, "Web shells are uploaded. They stay on the target until "+
+			"someone removes them, so clean up afterwards.")
 	case truthySetting(settings["antiMalware"]):
 		args = append(args, "-a")
-		warnings = append(warnings, "The EICAR test file is being uploaded, which is designed to trip "+
-			"anti-malware. Expect it to be noticed.")
+		warnings = append(warnings, "The EICAR test file is uploaded. The target may notice it.")
 	default:
 		args = append(args, "-d")
-		warnings = append(warnings, "Harmless sample files are being uploaded, which is the mode meant "+
-			"for a real engagement. Turning on web shells uploads executable code instead.")
 	}
 
 	args = append(args, composeVectorSettings(tool, settings, "", skip, &warnings)...)
@@ -128,14 +122,13 @@ func UploadRequestFile(v VectorInput) string {
 // worse than no run, because it produces confident findings that are all false.
 func MarkUploadRequest(raw string) (string, error) {
 	if strings.TrimSpace(raw) == "" {
-		return "", errors.New("no request was recorded for it, and Upload_Bypass mutates a saved " +
-			"request rather than building one")
+		return "", errors.New("no request is recorded for it. Record the upload with the browser extension")
 	}
 	request := normaliseRawRequest(raw)
 
 	split := strings.Index(request, "\r\n\r\n")
 	if split < 0 {
-		return "", errors.New("the recorded request has no body, so there is no file to mutate")
+		return "", errors.New("the recorded request has no body, so it does not upload a file")
 	}
 	head, body := request[:split], request[split+4:]
 
@@ -147,10 +140,9 @@ func MarkUploadRequest(raw string) (string, error) {
 
 	boundary := uploadBoundaryPattern.FindStringSubmatch(head)
 	if boundary == nil {
-		return "", errors.New("it is not a multipart upload, so the file part cannot be found " +
-			"automatically. Edit the request and mark the filename with " + uploadFilenameMarker +
-			", the file content with " + uploadDataMarker + " and the file's Content-Type with " +
-			uploadMimetypeMarker)
+		return "", errors.New("the file was not found in it. Edit the request: put " + uploadFilenameMarker +
+			" in place of the file name, " + uploadDataMarker + " in place of the file content and " +
+			uploadMimetypeMarker + " in place of its content type")
 	}
 
 	delimiter := "--" + boundary[1]
@@ -182,8 +174,7 @@ func MarkUploadRequest(raw string) (string, error) {
 		break
 	}
 	if !marked {
-		return "", errors.New("no file part was found in the multipart body, so there is nothing to " +
-			"mutate. Pick a request that actually uploads a file")
+		return "", errors.New("it does not contain a file. Choose a request that uploads one")
 	}
 
 	return withContentLength(head, strings.Join(segments, delimiter)), nil
@@ -218,10 +209,10 @@ var jwtScanModes = []struct {
 	Mode    string
 	Label   string
 }{
-	{"playbook", "pb", "playbook audit"},
-	{"errorFuzz", "er", "claim error fuzzing"},
-	{"commonClaims", "cc", "common claim fuzzing"},
-	{"allTests", "at", "all tests"},
+	{"playbook", "pb", "Standard checks"},
+	{"errorFuzz", "er", "Look for errors"},
+	{"commonClaims", "cc", "Try common claims"},
+	{"allTests", "at", "All checks"},
 }
 
 // jwtExploits map a switch to jwt_tool's -X letter.
@@ -230,13 +221,13 @@ var jwtExploits = []struct {
 	Letter  string
 	Label   string
 }{
-	{"algNone", "a", "alg:none"},
-	{"nullSignature", "n", "null signature"},
-	{"blankPassword", "b", "blank password"},
-	{"psychic", "p", "psychic signature"},
-	{"spoofJWKS", "s", "JWKS spoofing"},
+	{"algNone", "a", "no signature"},
+	{"nullSignature", "n", "empty signature"},
+	{"blankPassword", "b", "empty password"},
+	{"psychic", "p", "zero signature"},
+	{"spoofJWKS", "s", "own key from a URL"},
 	{"keyConfusion", "k", "key confusion"},
-	{"injectJWKS", "i", "inline JWKS injection"},
+	{"injectJWKS", "i", "own key inside the token"},
 }
 
 // ComposeJWTTool builds the command for one token.
@@ -246,7 +237,7 @@ func ComposeJWTTool(v VectorInput, settings map[string]any, reportPath string) (
 
 	token := strings.TrimSpace(v.RawRequestOverride)
 	if token == "" {
-		return nil, []string{"This target carries no token, so there is nothing to test."}
+		return nil, []string{"This request has no token to test."}
 	}
 
 	// -np on every run, always.
@@ -272,10 +263,8 @@ func ComposeJWTTool(v VectorInput, settings map[string]any, reportPath string) (
 	// offline." and stops. Running anyway would burn a scan slot to produce a decode the operator
 	// could have had for free, so it refuses and says what is missing.
 	if len(modes) > 0 && targetURL == "" {
-		return nil, []string{"The " + strings.Join(modeLabels, ", ") + " mode needs somewhere to send " +
-			"the tokens it builds, and no target URL is set. jwt_tool refuses to scan offline. Set a " +
-			"target URL that accepts this token, and a canary value that appears only in an " +
-			"authenticated response."}
+		return nil, []string{strings.Join(modeLabels, ", ") + " needs a URL that accepts the token. " +
+			"Set it first, and a text that only a logged-in user sees."}
 	}
 	for _, mode := range modes {
 		args = append(args, "-M", mode)
@@ -318,39 +307,31 @@ func ComposeJWTTool(v VectorInput, settings map[string]any, reportPath string) (
 			}
 		}
 		if !hasKeySource {
-			return nil, []string{"Cracking needs something to try: a wordlist, a single password or a " +
-				"key file. jwt_tool exits with a usage error when -C is given none of them."}
+			return nil, []string{"Set a word list, a password or a key file to guess the secret."}
 		}
 	}
 
 	// What separates a finding from a description.
 	switch {
 	case targetURL == "" && len(exploitLabels) > 0:
-		warnings = append(warnings, "No target URL is set, so the "+strings.Join(exploitLabels, ", ")+
-			" forgeries are built but never sent. This run can show you what the token contains and "+
-			"which attacks are theoretically available; it cannot tell you whether the server accepts "+
-			"any of them, and nothing here should be reported as a vulnerability on its own.")
+		warnings = append(warnings, "No URL is set, so the changed tokens ("+
+			strings.Join(exploitLabels, ", ")+") are created but not sent. This scan cannot show "+
+			"whether the target accepts them.")
 	case targetURL == "" && truthySetting(settings["crack"]):
 		// Cracking happens offline, so there is nothing to add.
 	case targetURL == "":
-		warnings = append(warnings, "No mode, exploit or crack was selected, so this run only decodes "+
-			"the token and reports what it says about itself.")
+		warnings = append(warnings, "No check is selected, so this scan only shows what the token contains.")
 	case strings.TrimSpace(stringifySetting(settings["canaryValue"])) == "":
-		warnings = append(warnings, "A target URL is set but no canary value. Measured: without one "+
-			"jwt_tool prints the same status-code line whether a forgery was accepted or rejected, so "+
-			"findings from this run are downgraded to 'a forged token got a 2xx' rather than "+
-			"'the forgery was accepted'. Give it a string that appears only in an authenticated "+
-			"response to get a confirmed answer.")
+		warnings = append(warnings, "\"Text that shows the token was accepted\" is empty, so a "+
+			"result only means that the page answered. Set a text that only a logged-in user sees.")
 	}
 
 	if truthySetting(settings["spoofJWKS"]) && strings.TrimSpace(stringifySetting(settings["jwksURL"])) == "" {
-		warnings = append(warnings, "The JWKS spoofing attack needs a JWKS URL you control, and none "+
-			"was set, so that exploit has nowhere to point.")
+		warnings = append(warnings, "\"Own key from a URL\" needs \"URL of your key set\", which is empty.")
 	}
 	if truthySetting(settings["keyConfusion"]) && strings.TrimSpace(stringifySetting(settings["publicKey"])) == "" {
-		warnings = append(warnings, "Key confusion needs the server's public key, and none was set. "+
-			"jwt_tool will fall back to the key it generated for itself, which the server has never "+
-			"seen, so the attack cannot succeed.")
+		warnings = append(warnings, "\"Key confusion\" needs the public key of the server, which "+
+			"is not set, so this attack cannot work.")
 	}
 
 	for _, mode := range jwtScanModes {
@@ -387,8 +368,7 @@ func ComposePphack(v VectorInput, settings map[string]any, reportPath string) ([
 	args := []string{"-u", v.TargetURL(), "-j"}
 
 	if truthySetting(settings["exploit"]) {
-		warnings = append(warnings, "Automatic exploitation is on, so pphack does not stop at proving "+
-			"the pollution: it runs the follow-on payload in the page.")
+		warnings = append(warnings, "This scan also runs a script on the page to use each finding.")
 	}
 
 	args = append(args, composeVectorSettings(tool, settings, "", nil, &warnings)...)
@@ -400,7 +380,7 @@ func ComposePphack(v VectorInput, settings map[string]any, reportPath string) ([
 // uploads to the same endpoint can tell them apart.
 func describeUploadRequest(raw string) string {
 	if _, err := MarkUploadRequest(raw); err != nil {
-		return "cannot be marked automatically: " + err.Error()
+		return "cannot be used: " + err.Error()
 	}
 	if match := uploadFilenamePattern.FindStringSubmatch(normaliseRawRequest(raw)); match != nil {
 		name := strings.Trim(match[2], `"`)

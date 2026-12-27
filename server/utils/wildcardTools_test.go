@@ -178,11 +178,11 @@ func TestWildcardMeasuredToolsHaveVocabulary(t *testing.T) {
 			t.Fatalf("%s declares no owned flags", key)
 		}
 		for optKey, meta := range tool.Options {
-			if strings.TrimSpace(meta.Placeholder) == "" {
+			if !meta.Hidden && strings.TrimSpace(meta.Placeholder) == "" {
 				t.Errorf("%s.%s: no placeholder. An empty field has to read as a decision rather than a gap.",
 					key, optKey)
 			}
-			if strings.TrimSpace(meta.Why) == "" {
+			if !meta.Hidden && strings.TrimSpace(meta.Why) == "" {
 				t.Errorf("%s.%s: no why_it_matters. An option nobody can justify is one nobody should be "+
 					"offered.", key, optKey)
 			}
@@ -339,7 +339,7 @@ func TestWildcardValueValidation(t *testing.T) {
 		{"amass timeout 0 is refused", amass, map[string]any{"timeoutMinutes": float64(0)}, true, "at least 1"},
 		{"amass timeout 60 is fine", amass, map[string]any{"timeoutMinutes": float64(60)}, false, ""},
 		{"amass timeout must be a number", amass, map[string]any{"timeoutMinutes": "an hour"}, true, "number"},
-		{"amass activeMode must be a bool", amass, map[string]any{"activeMode": "yes"}, true, "switch"},
+		{"amass activeMode must be a bool", amass, map[string]any{"activeMode": "yes"}, true, "true or false"},
 		{"amass activeMode true is fine", amass, map[string]any{"activeMode": true}, false, ""},
 		// Measured: subfinder drops an unrecognised source name silently when it is not the only one.
 		{"subfinder source typo is refused", subfinder,
@@ -498,8 +498,8 @@ func TestWildcardNucleiHasNoTemplateOrTargetSelection(t *testing.T) {
 				"already persists and the runner already reads.", key)
 			continue
 		}
-		if !strings.HasPrefix(meta.ShadowedBy, "nuclei_configs.advanced_config.") {
-			t.Errorf("nuclei.%s must declare the advanced_config key it competes with, got %q.",
+		if !strings.Contains(meta.ShadowedBy, "The scan settings have this option too") {
+			t.Errorf("nuclei.%s must say that the scan settings have this option too, got %q.",
 				key, meta.ShadowedBy)
 		}
 	}

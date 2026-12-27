@@ -138,8 +138,8 @@ func RunTier1(ctx context.Context, budget *HostBudget, auth *ScopedAuthContext,
 		targets = kept
 		if refused > 0 {
 			run.note(fmt.Sprintf(
-				"%d endpoint(s) on %d host(s) outside %s were not probed.",
-				refused, len(scope.Refused()), scope.Describe()))
+				"Not probed, because they are outside %s: %s on %s.",
+				scope.Describe(), plural(refused, "endpoint"), plural(len(scope.Refused()), "host")))
 		}
 	}
 	if len(targets) == 0 {
@@ -158,7 +158,7 @@ func RunTier1(ctx context.Context, budget *HostBudget, auth *ScopedAuthContext,
 
 	for _, t := range targets {
 		if run.exhausted() {
-			run.note(fmt.Sprintf("Tier 1 stopped after %d requests; %d endpoint(s) were not probed.",
+			run.note(fmt.Sprintf("Tier 1 stopped after %d requests. Endpoints not probed: %d.",
 				run.spent, len(targets)-len(out)))
 			break
 		}
@@ -582,7 +582,7 @@ func (r *tier1Run) hostProbes(host string, t Tier1Target) []Signal {
 			if disallowed := robotsDisallowed(resp.Body); len(disallowed) > 0 {
 				sig.Severity = "p2"
 				sig.Evidence = host + ": " + strings.Join(disallowed, ", ")
-				sig.Detail += fmt.Sprintf(" %d Disallow entry(s) found.", len(disallowed))
+				sig.Detail += fmt.Sprintf(" %s found.", plural(len(disallowed), "Disallow entry"))
 			}
 		}
 		out = append(out, sig)

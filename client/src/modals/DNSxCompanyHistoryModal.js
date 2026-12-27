@@ -2,15 +2,19 @@ import React from 'react';
 import { RunHistorySheet } from '../components/ui';
 import { formatCount } from '../utils/formatters';
 
-function getDNSRecordCount(scan) {
-  if (!scan?.result || scan.result === 'null' || scan.result === '') return 0;
+// A stored result is {"dns_records": [...]}; older runs stored the bare list.
+function getDNSRecords(scan) {
+  if (!scan?.result) return [];
   try {
     const parsed = JSON.parse(scan.result);
-    return Array.isArray(parsed) ? parsed.length : 0;
+    const records = Array.isArray(parsed) ? parsed : parsed?.dns_records;
+    return Array.isArray(records) ? records : [];
   } catch {
-    return 0;
+    return [];
   }
 }
+
+const getDNSRecordCount = (scan) => getDNSRecords(scan).length;
 
 function getScannedDomains(scan) {
   if (!scan?.domains) return [];
@@ -24,19 +28,12 @@ function getScannedDomains(scan) {
 }
 
 function getRecordTypeBreakdown(scan) {
-  if (!scan?.result || scan.result === 'null' || scan.result === '') return [];
-  try {
-    const parsed = JSON.parse(scan.result);
-    if (!Array.isArray(parsed)) return [];
-    const counts = {};
-    for (const rec of parsed) {
-      const type = rec?.record_type || 'Unknown';
-      counts[type] = (counts[type] || 0) + 1;
-    }
-    return Object.entries(counts).sort(([a], [b]) => a.localeCompare(b));
-  } catch {
-    return [];
+  const counts = {};
+  for (const rec of getDNSRecords(scan)) {
+    const type = rec?.type || rec?.record_type || 'Unknown';
+    counts[type] = (counts[type] || 0) + 1;
   }
+  return Object.entries(counts).sort(([a], [b]) => a.localeCompare(b));
 }
 
 export const DNSxCompanyHistoryModal = ({

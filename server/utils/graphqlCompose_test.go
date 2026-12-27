@@ -113,7 +113,7 @@ func TestGraphqlCopExcludesLoadGeneratingChecksByDefault(t *testing.T) {
 	}
 	var announced bool
 	for _, w := range onWarnings {
-		if strings.Contains(w, "101 aliases") {
+		if strings.Contains(w, "put load on the server are on") {
 			announced = true
 		}
 	}
@@ -309,7 +309,7 @@ func TestClairvoyanceAlwaysHasAWordlist(t *testing.T) {
 	}
 	var explained bool
 	for _, w := range warnings {
-		if strings.Contains(w, "wordlist problem") {
+		if strings.Contains(w, "try a longer word list") {
 			explained = true
 		}
 	}

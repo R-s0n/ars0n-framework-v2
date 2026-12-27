@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Callout, LoadingState } from '../components/ui';
 import { useOptionalHelpPanel } from '../contexts/HelpPanelContext';
 import ResizeHandle from './ResizeHandle';
@@ -79,6 +79,8 @@ export default function HelpPanel({
     if (!help?.open) return null;
     if (help.overrideDocPath) return help.overrideDocPath;
     if (isStepView && help.tab === 'tools' && help.selectedToolKey) {
+      // Consolidate runs in three rounds, and each round's step page is its help.
+      if (help.selectedToolKey === 'consolidate') return defaultDocPath;
       return docPathForTool(help.selectedToolKey);
     }
     if (isStepView && help.tab === 'problems') {
@@ -87,11 +89,14 @@ export default function HelpPanel({
     return defaultDocPath;
   }, [help?.open, help?.overrideDocPath, help?.tab, help?.selectedToolKey, isStepView, defaultDocPath]);
 
-  // Reset tool/error overrides when the operator moves to a different step.
+  // Help follows the open step. Compared with the last step so that the first render keeps its state.
+  const stepKey = `${route?.view || ''}/${route?.workflow || ''}/${route?.sectionId || ''}`;
+  const lastStepKey = useRef(stepKey);
   useEffect(() => {
-    if (!help) return;
-    help.clearOverrideDoc();
-  }, [route?.view, route?.workflow, route?.sectionId]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!help || lastStepKey.current === stepKey) return;
+    lastStepKey.current = stepKey;
+    help.resetToStep();
+  }, [stepKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Load docs index whenever panel opens.
   useEffect(() => {

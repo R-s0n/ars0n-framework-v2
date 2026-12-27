@@ -71,6 +71,7 @@ docker compose up -d
 
 On Windows PowerShell, write the two lines with `Add-Content .env "..."` instead of `echo`. See [Install](server/docs/start/install.md).
 
+- **Want to stay on one version?** These images come from the tag `latest`, which is always the newest version, betas included. Run `git checkout <version>` and put `ARS0N_IMAGE_TAG=<version>` in `.env`, for example `v2.0.0-beta.1`.
 - **Port 80 is in use?** Put `ARS0N_HTTP_PORT=8080` in `.env`, run `docker compose up -d` and open `http://localhost:8080`.
 - **8 GB of RAM or less?** Let scanners start only when you need them. See [Use less memory](server/docs/run/use-less-memory.md).
 

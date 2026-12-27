@@ -2,7 +2,6 @@ package utils
 
 import (
 	"context"
-	"crypto/tls"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -208,20 +207,12 @@ func getSSLInfo(ctx context.Context, domain string) *SSLInfo {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	dialer := &tls.Dialer{
-		NetDialer: &net.Dialer{Timeout: 10 * time.Second},
-		Config:    &tls.Config{InsecureSkipVerify: true},
-	}
-	rawConn, err := dialer.DialContext(ctx, "tcp", domain+":443")
+	conn, err := dialTargetTLS(ctx, domain+":443", 10*time.Second)
 	if err != nil {
 		log.Printf("[WARN] Failed to connect to %s for SSL info: %v", domain, err)
 		return nil
 	}
-	defer rawConn.Close()
-	conn, ok := rawConn.(*tls.Conn)
-	if !ok {
-		return nil
-	}
+	defer conn.Close()
 
 	certs := conn.ConnectionState().PeerCertificates
 	if len(certs) == 0 {
@@ -326,7 +317,8 @@ func getHTTPInfo(ctx context.Context, domain, companyName string) (*HTTPInfo, bo
 		ctx = context.Background()
 	}
 	client := paceRedirects(ctx, &http.Client{
-		Timeout: 10 * time.Second,
+		Timeout:   10 * time.Second,
+		Transport: WrapTransportWithEgressGuard(nil),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 3 {
 				return http.ErrUseLastResponse

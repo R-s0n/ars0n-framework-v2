@@ -3,7 +3,7 @@ import { CardGrid, ToolCard } from '../../components/ui';
 import { TOOL_NAMES } from '../../data/toolNames';
 import { useScanActions, useScanState } from '../../scan/useScanState';
 import { useToolPreferences } from '../../scan/useToolPreferences';
-import { formatCount, formatEstimate } from '../../utils/formatters';
+import { countOf, formatCount, formatEstimate } from '../../utils/formatters';
 import { countNucleiSeverities, getHttpxResultsCount } from '../../utils/scanMetrics';
 import { countLines, gauSubdomainCount } from '../sections/metricHelpers';
 
@@ -94,6 +94,9 @@ export function WildcardActiveEnumerationBody({ ws }) {
   );
 }
 
+// These two tools have no settings, so their cards show no Configure button.
+const WITHOUT_SETTINGS = new Set(['sublist3r', 'assetfinder']);
+
 export function WildcardSubdomainScrapingBody({ ws }) {
   const { isTurnedOff } = useToolPreferences();
 
@@ -151,11 +154,14 @@ export function WildcardSubdomainScrapingBody({ ws }) {
             onStart={item.onStart}
             onResults={item.onResults}
             onHistory={ws.openRunHistory ? () => ws.openRunHistory(item.toolKey) : null}
-            onConfigure={() =>
-              ws.setWildcardConfigTool({
-                key: TOOL_NAMES[item.toolKey]?.configKey || item.toolKey,
-                name: TOOL_NAMES[item.toolKey]?.name || item.toolKey,
-              })
+            onConfigure={
+              WITHOUT_SETTINGS.has(item.toolKey)
+                ? null
+                : () =>
+                    ws.setWildcardConfigTool({
+                      key: TOOL_NAMES[item.toolKey]?.configKey || item.toolKey,
+                      name: TOOL_NAMES[item.toolKey]?.name || item.toolKey,
+                    })
             }
           />
         ),
@@ -179,7 +185,7 @@ function WildcardConsolidateRoundCard({ round, ws }) {
       key: 'consolidate',
       name: 'Consolidate',
       state: ws.isConsolidating ? 'current' : consolidatedCount > 0 ? 'done' : 'idle',
-      meta: `${formatCount(consolidatedCount)} unique subdomains`,
+      meta: countOf(consolidatedCount, 'unique subdomains'),
       action: {
         label: 'Consolidate',
         busy: Boolean(ws.isConsolidating),

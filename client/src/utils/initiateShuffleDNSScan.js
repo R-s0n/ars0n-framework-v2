@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateShuffleDNSScan = async (
   activeTarget,
@@ -34,10 +34,7 @@ const initiateShuffleDNSScan = async (
       }
     );
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Failed to initiate ShuffleDNS scan: ${errorText}`);
-    }
+    await throwIfRefused(response);
 
     const data = await response.json();
     setIsShuffleDNSScanning(true);
@@ -57,8 +54,6 @@ const initiateShuffleDNSScan = async (
     notifyScanError('Shuffle DNS scan', error);
     console.error('Error initiating ShuffleDNS scan:', error);
     setIsShuffleDNSScanning(false);
-    setMostRecentShuffleDNSScan(null);
-    setMostRecentShuffleDNSScanStatus(null);
     return false;
   }
 };

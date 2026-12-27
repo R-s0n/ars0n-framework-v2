@@ -3,6 +3,7 @@ package utils
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -20,6 +21,16 @@ func RunVectorScan(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	vars := mux.Vars(r)
 	scanID, err := StartVectorScan(context.Background(), vars["scope_target_id"], vars["tool"])
+	var refusal *VectorScanRefusal
+	if errors.As(err, &refusal) {
+		body := map[string]string{"error": refusal.Code, "message": refusal.Message}
+		if refusal.ScanID != "" {
+			body["scan_id"] = refusal.ScanID
+		}
+		w.WriteHeader(refusal.Status)
+		json.NewEncoder(w).Encode(body)
+		return
+	}
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "scan_failed", err.Error())
 		return
@@ -41,7 +52,7 @@ func GetVectorScanStatus(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "unknown_tool", "No XSS tool called "+toolKey+".")
 		return
 	}
-	ctx := context.Background()
+	ctx := r.Context()
 
 	out := map[string]interface{}{"tool": tool.Key, "tool_name": tool.Name}
 
@@ -66,21 +77,25 @@ func GetVectorScanStatus(w http.ResponseWriter, r *http.Request) {
 		Error          *string        `json:"error"`
 		CreatedAt      string         `json:"created_at"`
 		CompletedAt    *string        `json:"completed_at,omitempty"`
+		Verdict        string         `json:"verdict"`
+		VerdictReason  string         `json:"verdict_reason,omitempty"`
 		SeverityCounts map[string]int `json:"severity_counts,omitempty"`
 	}
 	err := dbPool.QueryRow(ctx, `
 		SELECT id::text, status, total_vectors, eligible_vectors, completed_vectors,
-		       finding_count, current_host, error, created_at::text, completed_at::text
-		FROM vector_scans WHERE scope_target_id = $1 AND tool = $2
+		       finding_count, current_host, error, created_at::text, completed_at::text,
+		       `+vectorVerdictSQL("s")+`, `+vectorVerdictReasonSQL("s")+`
+		FROM vector_scans s WHERE scope_target_id = $1 AND tool = $2
 		ORDER BY created_at DESC LIMIT 1`, scopeTargetID, toolKey).
 		Scan(&scan.ID, &scan.Status, &scan.Total, &scan.Eligible, &scan.Completed,
-			&scan.Findings, &scan.Host, &scan.Error, &scan.CreatedAt, &scan.CompletedAt)
+			&scan.Findings, &scan.Host, &scan.Error, &scan.CreatedAt, &scan.CompletedAt,
+			&scan.Verdict, &scan.VerdictReason)
 	if err == nil {
 		sevCounts := map[string]int{}
 		if sRows, serr := dbPool.Query(ctx, `
 			SELECT LOWER(COALESCE(NULLIF(BTRIM(severity), ''), 'info')), count(*)::int
 			FROM vector_findings
-			WHERE scan_id = $1
+			WHERE scan_id = $1 AND NOT (`+controlURLSQL("url")+`)
 			GROUP BY 1`, scan.ID); serr == nil {
 			for sRows.Next() {
 				var sev string
@@ -126,12 +141,15 @@ func GetVectorScanRuns(category string) http.HandlerFunc {
 			CompletedVectors int     `json:"completed_vectors"`
 			FindingCount     int     `json:"finding_count"`
 			Error            string  `json:"error,omitempty"`
+			Verdict          string  `json:"verdict"`
+			VerdictReason    string  `json:"verdict_reason,omitempty"`
 		}
 		runs := []vectorRunRow{}
 		rows, err := dbPool.Query(r.Context(), `
 			SELECT id::text, status, created_at::text, completed_at::text,
-			       eligible_vectors, completed_vectors, finding_count, COALESCE(error, '')
-			FROM vector_scans
+			       eligible_vectors, completed_vectors, finding_count, COALESCE(error, ''),
+			       `+vectorVerdictSQL("s")+`, `+vectorVerdictReasonSQL("s")+`
+			FROM vector_scans s
 			WHERE scope_target_id = $1 AND tool = $2
 			ORDER BY created_at DESC
 			LIMIT 200`, scopeTargetID, toolKey)
@@ -143,7 +161,8 @@ func GetVectorScanRuns(category string) http.HandlerFunc {
 		for rows.Next() {
 			var row vectorRunRow
 			if rows.Scan(&row.ID, &row.Status, &row.CreatedAt, &row.CompletedAt,
-				&row.EligibleVectors, &row.CompletedVectors, &row.FindingCount, &row.Error) == nil {
+				&row.EligibleVectors, &row.CompletedVectors, &row.FindingCount, &row.Error,
+				&row.Verdict, &row.VerdictReason) == nil {
 				runs = append(runs, row)
 			}
 		}
@@ -181,8 +200,8 @@ func GetVectorResults(category string) http.HandlerFunc {
 			return
 		} else if category != "" && tool.Category != category {
 			writeJSONError(w, http.StatusNotFound, "wrong_category",
-				toolKey+" is a "+tool.Category+" tool, not a "+category+" one. Ask for it under /"+
-					tool.Category+"/ or the results you get back will not be the section you think.")
+				toolKey+" is a "+tool.Category+" tool, not a "+category+" one. Ask for its results under /"+
+					tool.Category+"/.")
 			return
 		}
 
@@ -332,7 +351,7 @@ func GetVectorResults(category string) http.HandlerFunc {
 		       COALESCE(v.method,''), COALESCE(v.domain,''), COALESCE(v.path,'')
 		FROM vector_scan_vectors sv
 		LEFT JOIN attack_vectors v ON v.id = sv.vector_id
-		WHERE sv.scan_id = $1 AND sv.status = 'skipped'
+		WHERE sv.scan_id = $1 AND sv.status = 'skipped' AND NOT (`+controlURLSQL("sv.target_url")+`)
 		ORDER BY v.insertion_point, v.domain, v.path`, scanID)
 		if err == nil {
 			defer skipRows.Close()
@@ -362,7 +381,7 @@ func GetVectorResults(category string) http.HandlerFunc {
 		       COALESCE(sv.target_url,'')
 		FROM vector_scan_vectors sv
 		LEFT JOIN attack_vectors v ON v.id = sv.vector_id
-		WHERE sv.scan_id = $1 AND sv.status = 'error'
+		WHERE sv.scan_id = $1 AND sv.status = 'error' AND NOT (`+controlURLSQL("sv.target_url")+`)
 		ORDER BY v.insertion_point, v.domain, v.path`, scanID)
 		if err == nil {
 			defer untestedRows.Close()
@@ -471,15 +490,18 @@ func GetVectorResults(category string) http.HandlerFunc {
 			}
 		}
 
+		verdict, verdictReason, err := readVectorVerdict(ctx, scanID)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "db_error", "The result of this scan could not be read. Try again.")
+			return
+		}
 		scanOut := map[string]any{
 			"id": scan.ID, "status": scan.Status, "error": scan.ScanError,
 			"total_vectors": scan.Total, "eligible_vectors": scan.Eligible,
 			"completed_vectors": scan.Done, "finding_count": scan.Findings,
 			"created_at": scan.CreatedAt, "untested_count": len(untested),
-			// A run that produced no findings is only a clean result if it actually finished the work it
-			// said it would. This is the one field a caller can check to tell those two apart, and it is
-			// computed here rather than in each client so they cannot disagree about it.
-			"verdict": vectorScanVerdict(scan.Status, scan.ScanError, len(untested)),
+			// What the run proves, and why it is not clean when it is not. See vectorVerdict.go.
+			"verdict": verdict, "verdict_reason": verdictReason,
 		}
 		if scan.CompletedAt != nil {
 			scanOut["completed_at"] = *scan.CompletedAt
@@ -500,7 +522,7 @@ func GetVectorResults(category string) http.HandlerFunc {
 			"rate_observations": rateObservations,
 			// Separate key, never merged into findings. The control belongs in the operator's view as
 			// evidence that the tool works, and nowhere near the list of things wrong with their target.
-			"canary": canaryOutcome(toolKey, canaryFindings, scan.ScanError, canaryWasReused),
+			"canary": canaryOutcome(toolKey, canaryFindings, scan.ScanError, canaryWasReused, verdict),
 		})
 	}
 }
@@ -541,8 +563,8 @@ func CancelVectorScan(w http.ResponseWriter, r *http.Request) {
 		"scan_id":          scanID,
 		"status":           "cancelling",
 		"killed_processes": res.KilledProcesses,
-		"note": "Cancel flag set and any active container process tagged with this scan was signalled. " +
-			"Findings already stored are preserved and remaining vectors are marked untested.",
+		"note": "The scan is being canceled. Findings so far are kept, and the remaining vectors count " +
+			"as not tested.",
 	})
 }
 
@@ -582,26 +604,6 @@ func GetVectorTrace(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// vectorScanVerdict answers the only question that matters about a run with no findings: does that
-// zero mean anything?
-//
-// "clean" is reserved for a run that finished and left nothing untested. Everything else is
-// "unverified", which is not a failure state so much as a refusal to make a claim. The distinction
-// exists because a scan that stopped after 8 of 53 vectors and a scan that tested all 53 and found
-// nothing are both rendered as "0 findings", and an operator acts on the second.
-func vectorScanVerdict(status, scanError string, untestedCount int) string {
-	switch {
-	case status == "running":
-		return "running"
-	case strings.TrimSpace(scanError) != "":
-		return "unverified"
-	case untestedCount > 0:
-		return "unverified"
-	default:
-		return "clean"
-	}
-}
-
 // findingEvidenceNote says, in one sentence, what an operator can actually do with this finding's
 // stored bytes.
 //
@@ -613,25 +615,19 @@ func vectorScanVerdict(status, scanError string, untestedCount int) string {
 func findingEvidenceNote(tool, requestOrigin, responseOrigin string) string {
 	switch {
 	case requestOrigin == RequestCaptured && responseOrigin == RequestCaptured:
-		return "Both halves of the exchange came from " + tool + " itself. This is the strongest " +
-			"evidence available here: read the response body before believing the finding, because " +
-			"a payload that comes back percent-encoded is inert and only the bytes show it."
+		return tool + " recorded the request and the response. Read the response before you trust the " +
+			"finding: a payload that comes back encoded is harmless."
 	case requestOrigin == RequestCaptured:
-		return tool + " reported the request it sent but no response. Send it again and read the " +
-			"answer: the finding stands or falls on what comes back, not on the payload."
+		return tool + " recorded the request but not the response. Send it again and read the answer."
 	case requestOrigin == RequestReconstructed && responseOrigin == RequestCaptured:
-		return tool + " reported a response but not the request that produced it, so the request " +
-			"stored here was composed by the framework from the vector and the payload. Treat the " +
-			"response as evidence and the request as a starting point."
+		return tool + " recorded the response but not the request. This request was built from the " +
+			"vector and the payload."
 	case requestOrigin == RequestReconstructed:
-		return tool + " recorded neither the request nor the response, so the request stored here " +
-			"was COMPOSED by the framework from the attack vector and this finding's own payload. " +
-			"Nothing here is measured: send it, read the response, and check the stored run output " +
-			"for what the tool actually printed."
+		return tool + " recorded neither the request nor the response. This request was built from the " +
+			"vector and the payload. Send it and read the answer."
 	default:
-		return tool + " recorded no request and no response, and there was not enough on the vector " +
-			"to compose one. This finding cannot be triaged from the record alone: re-run it, or " +
-			"read the stored run output to see what the tool printed."
+		return tool + " recorded neither the request nor the response. Run the scan again, or read the " +
+			"output of the scan."
 	}
 }
 
@@ -682,7 +678,7 @@ func hostWithoutPort(hostPort string) string {
 // Reported even when it passed. A control that is only mentioned when it fails trains people to
 // assume silence means success, which is the same reasoning error as reading "0 findings" as "0
 // vulnerabilities".
-func canaryOutcome(tool string, hits []map[string]any, scanError string, reused bool) map[string]any {
+func canaryOutcome(tool string, hits []map[string]any, scanError string, reused bool, verdict string) map[string]any {
 	out := map[string]any{
 		"tool":       tool,
 		"host":       canaryHost(),
@@ -693,27 +689,25 @@ func canaryOutcome(tool string, hits []map[string]any, scanError string, reused 
 		"is_control": true,
 	}
 	switch {
+	case verdict == verdictNothingTested && (reused || len(hits) > 0):
+		out["meaning"] = "The self test passed, so " + tool + " works, but this scan tested nothing on the " +
+			"target. A result without findings says nothing about the target."
 	// A REUSED PASS STORES NO FINDINGS, because it ran no tool. Without this branch the panel
 	// derives everything from len(hits) and shows the "no control hit ... unproven either way"
 	// warning for a control that PASSED, which is the fastest way to teach an operator to ignore
 	// the one warning that matters. It is still distinguished from a fresh pass: an operator
 	// reading a clean result deserves to know whether the proof was taken now or carried over.
 	case reused:
-		out["meaning"] = "The positive control passed recently for " + tool + " with these exact " +
-			"settings, containers and oracle, and that pass was REUSED rather than re-run. The tool " +
-			"works, so a zero against the target is a real negative. Any change to the settings, " +
-			"either container, or the oracle forces a fresh control."
+		out["meaning"] = "The self test of " + tool + " passed recently with the same settings, so it was not " +
+			"run again. A result without findings can be trusted."
 	case len(hits) > 0:
-		out["meaning"] = "The positive control fired: " + tool + " found the vulnerability the " +
-			"framework planted in its own oracle. The tool works, so a zero against the target is a " +
-			"real negative for whatever it actually sent. These hits are NOT findings on your target."
+		out["meaning"] = "The self test of " + tool + " passed: it found the known problem on the test page. " +
+			"A result without findings can be trusted. The hits below are from the test page, not from your target."
 	case strings.Contains(strings.ToUpper(scanError), "UNVERIFIED"):
-		out["meaning"] = "The positive control did NOT fire and the run is marked unverified. " +
-			"Nothing this run reported about the target can be trusted."
+		out["meaning"] = "The self test did not find the known problem, so the results of this scan cannot be " +
+			"trusted."
 	default:
-		out["meaning"] = "No control hit was recorded for this run. Either this tool has no canary, " +
-			"or the control did not fire. A zero against the target is unproven either way, so check " +
-			"the traces for an oracle run before treating it as clean."
+		out["meaning"] = "This scan has no self test result, so a result without findings is not confirmed."
 	}
 	return out
 }

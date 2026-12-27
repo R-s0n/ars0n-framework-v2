@@ -112,7 +112,7 @@ func (o wildcardOverlay) apply(base []string) ([]string, []string) {
 			if !placed[token] {
 				if !sameWildcardArgs(seq, base[i:i+width]) {
 					notes = append(notes, fmt.Sprintf(
-						"%s was already on the command line as %q; the stored setting replaced it in place with %q.",
+						"%s: %q was replaced by your setting %q.",
 						token, strings.Join(base[i:i+width], " "), strings.Join(seq, " ")))
 				}
 				out = append(out, seq...)
@@ -123,8 +123,7 @@ func (o wildcardOverlay) apply(base []string) ([]string, []string) {
 				// the store the runner's copies came from, and one flag with two sources is exactly the
 				// disagreement this registry exists to prevent.
 				notes = append(notes, fmt.Sprintf(
-					"A further runner-supplied %s %q was dropped: the stored setting replaces every occurrence of "+
-						"that flag, not just the first.", token, strings.Join(base[i+1:i+width], " ")))
+					"%s %q was left out, because your setting replaces it.", token, strings.Join(base[i+1:i+width], " ")))
 			}
 			i += width
 			continue
@@ -169,8 +168,7 @@ func (o wildcardOverlay) dropOwnedFlags(composed []string) ([]string, []string) 
 		}
 		if why, owned := o.tool.OwnedFlags[token]; owned {
 			notes = append(notes, fmt.Sprintf(
-				"%s was dropped before it reached the command line: it is set by the framework (%s). "+
-					"A setting naming it is refused on save, so this row predates that rule.", token, why))
+				"%s was left out, because the framework sets it. %s", token, why))
 			i += width
 			continue
 		}
@@ -219,16 +217,14 @@ func (o wildcardOverlay) applyNegations(args []string, arity map[string]int) ([]
 		case at >= 0 && negated != "":
 			args[at] = negated
 			notes = append(notes, fmt.Sprintf(
-				"%s is on by default inside the tool, so turning %s off had to be sent as %s rather than by "+
-					"leaving the flag out.", meta.Flag, key, negated))
+				"%s is on by default in the tool, so %s was turned off with %s.", meta.Flag, key, negated))
 		case at >= 0:
 			args = append(args[:at], args[at+1:]...)
-			notes = append(notes, fmt.Sprintf("%s was removed because %s is off.", meta.Flag, key))
+			notes = append(notes, fmt.Sprintf("%s was left out, because %s is off.", meta.Flag, key))
 		case negated != "":
 			args = append(args, negated)
 			notes = append(notes, fmt.Sprintf(
-				"%s is on by default inside the tool even though the runner does not pass it, so turning %s "+
-					"off had to be sent as %s.", meta.Flag, key, negated))
+				"%s is on by default in the tool, so %s was turned off with %s.", meta.Flag, key, negated))
 		}
 	}
 	return args, notes
@@ -350,10 +346,9 @@ func wildcardSettingsPreamble(tool WildcardTool, scopeTargetID string, settings 
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "=== Wildcard settings applied to %s ===\n", tool.Name)
-	fmt.Fprintf(&b, "Source: wildcard_tool_settings for scope target %s, the same store the Settings screen and the "+
-		"MCP wildcard tool both write. With nothing stored this command line is unchanged.\n", scopeTargetID)
+	fmt.Fprintf(&b, "Settings of scope target %s, from the settings window or the AI assistant.\n", scopeTargetID)
 	for _, key := range keys {
-		fmt.Fprintf(&b, "  %s = %v\n", key, settings[key])
+		fmt.Fprintf(&b, "  %s = %s\n", key, maskedSetting(key, settings[key]))
 	}
 	if inert := WildcardInertOptions(tool, settings); len(inert) > 0 {
 		inertKeys := make([]string, 0, len(inert))
@@ -361,7 +356,7 @@ func wildcardSettingsPreamble(tool WildcardTool, scopeTargetID string, settings 
 			inertKeys = append(inertKeys, key)
 		}
 		sort.Strings(inertKeys)
-		b.WriteString("Stored but unable to take effect:\n")
+		b.WriteString("Settings without an effect in this scan:\n")
 		for _, key := range inertKeys {
 			fmt.Fprintf(&b, "  - %s\n", inert[key])
 		}

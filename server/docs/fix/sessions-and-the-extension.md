@@ -20,7 +20,7 @@ Plain `http://` is only allowed for `localhost` and `127.0.0.1`. When pairing wi
 
 ### Pairing code fails
 
-Pairing codes are short-lived and single-use. Sign in to Ars0n Framework, open **Account & Security > Extension Pairing**, generate a fresh code, and paste it into the extension popup immediately.
+Pairing codes are short-lived and single-use. Sign in to Ars0n Framework, open **Account security > Tokens**, generate a fresh code, and paste it into the extension popup immediately.
 
 ### Manual crawl records zero requests
 
@@ -40,7 +40,7 @@ Standard capture records URLs, methods, status codes, and headers via `webReques
 
 ### Session keeper or API blocks a local or staging lab target
 
-By default, `api` and `session-keeper` block loopback, RFC1918 private networks, and cloud metadata (`169.254.169.254`). For authorized internal labs, set `ARS0N_ALLOW_PRIVATE_TARGETS=true` on both `api` and `session-keeper` in a local Compose override file.
+`session-keeper` refuses private addresses, and on a server `api` does too. For an internal lab that you are allowed to test, put `ARS0N_ALLOW_PRIVATE_TARGETS=true` in `.env` and run `docker compose up -d`. Cloud metadata (`169.254.169.254`) stays refused.
 
 ## Still stuck
 

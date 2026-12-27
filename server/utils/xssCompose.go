@@ -67,14 +67,8 @@ func dalfoxLocationFor(insertionPoint, contentType string) (string, bool) {
 // back in the response. That last clause is why this warning exists: a route that answers a token of
 // the wrong shape with a 404, and any application that serves one page for every path, reflects
 // nothing, so dalfox sends ZERO payloads into the path and still exits reporting clean.
-const dalfoxPathIsUnaimable = "dalfox cannot be aimed at a path segment: -p name:path is accepted " +
-	"and ignored, byte for byte like an invalid location token, and --inject-marker inside a path " +
-	"segment reduces the whole scan to three requests reporting clean. The only mechanism that " +
-	"reaches a path is dalfox's own path-reflection discovery, which replaces each segment with a " +
-	"random token and injects only where that token comes back in the response. A clean result here " +
-	"therefore means the segment did not echo a random token, NOT that payloads were sent into it " +
-	"and repelled. Findings dalfox reports against a parameter it appended itself are discarded for " +
-	"this vector: they are not path coverage."
+const dalfoxPathIsUnaimable = "Dalfox tests the path only if a part of it shows up on the " +
+	"page. A result without findings can therefore mean that nothing was sent."
 
 // dalfoxMiningKeys are the settings that drive PARAMETER MINING, which is guessing query parameter
 // names from a wordlist. Suppressed for a path vector, where mining is not merely wasteful.
@@ -165,8 +159,8 @@ func ComposeDalfox(v VectorInput, settings map[string]any, reportPath string) ([
 		// No -p at all. There is no path token, and an unrecognised one is silently ignored rather
 		// than rejected, so naming one here would produce a clean scan of nothing.
 		if blinded := VectorBlindedPoints("dalfox", settings); len(blinded["path"]) > 0 {
-			warnings = append(warnings, "Path vectors need dalfox's own path segment discovery, which "+
-				strings.Join(blinded["path"], " and ")+" turns off. This vector was not scanned.")
+			warnings = append(warnings, "This path vector was not scanned, because "+
+				joinAnd(vectorOptionLabels(tool, blinded["path"]))+" turns off the only way to test it.")
 			return nil, warnings
 		}
 		warnings = append(warnings, dalfoxPathIsUnaimable)
@@ -184,10 +178,8 @@ func ComposeDalfox(v VectorInput, settings map[string]any, reportPath string) ([
 		}
 		sort.Strings(overridden)
 		if len(overridden) > 0 {
-			warnings = append(warnings, "Your "+joinAnd(overridden)+" setting was not applied to this "+
-				"path vector. Mining guesses QUERY parameter names, and a path vector carries no -p, so "+
-				"every name it guesses becomes an input dalfox scans and reports under this vector's "+
-				"insertion point. Mining is on for your query, body, header and cookie vectors.")
+			warnings = append(warnings, joinAnd(vectorOptionLabels(tool, overridden))+" was not "+
+				"used for this path vector, because it finds parameters and not paths.")
 		}
 	}
 
@@ -312,10 +304,8 @@ func ComposeDomdig(v VectorInput, settings map[string]any, reportPath string) ([
 	// Default is all modes, so an unset `modes` fuzzes and this never fires.
 	if modes, ok := settings["modes"]; ok {
 		if csv := strings.TrimSpace(stringifySetting(modes)); csv != "" && !csvContains(csv, "fuzz") {
-			warnings = append(warnings, "domdig's scan modes are set to \""+csv+"\", which leaves out "+
-				"`fuzz`. Only fuzz mode injects into the query string and the URL hash, so a "+
-				v.InsertionPoint+" vector has nothing done to it. This vector was NOT scanned. Add "+
-				"`fuzz` to the modes setting, or clear it to use domdig's default of all modes.")
+			warnings = append(warnings, "DomDig did not run, because its scan modes ("+csv+") do not "+
+				"include fuzz. Add fuzz, or clear the setting to use all modes.")
 			return nil, warnings
 		}
 	}

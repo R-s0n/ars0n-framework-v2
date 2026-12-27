@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateShodanCompanyScan = async (
   activeTarget,
@@ -30,9 +30,7 @@ const initiateShodanCompanyScan = async (
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate Shodan Company scan');
-    }
+    await throwIfRefused(response);
 
     const data = await response.json();
     console.log('[SHODAN-COMPANY] Scan initiated with ID:', data.scan_id);

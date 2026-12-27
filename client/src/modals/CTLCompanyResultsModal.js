@@ -5,6 +5,7 @@ import {
   EmptyState,
   ErrorBanner,
   RunHistorySheet,
+  OlderRunNote,
   StatusPill,
   standardRowActions,
 } from '../components/ui';
@@ -35,7 +36,7 @@ export const CTLCompanyResultsModal = ({
   if (ctlCompanyResults?.company_name) leadParts.push(ctlCompanyResults.company_name);
   leadParts.push('Root domains (open sources)');
   if (ctlCompanyResults?.created_at) {
-    leadParts.push(`completed ${formatTimestamp(ctlCompanyResults.created_at)}`);
+    leadParts.push(`started ${formatTimestamp(ctlCompanyResults.created_at)}`);
   }
 
   return (
@@ -50,6 +51,7 @@ export const CTLCompanyResultsModal = ({
       showDefaultClose
       footerMeta={ctlCompanyResults ? footerMeta : null}
     >
+      <OlderRunNote run={ctlCompanyResults} />
       {ctlCompanyResults ? (
         <>
           <div className="af-metric-grid mb-3">

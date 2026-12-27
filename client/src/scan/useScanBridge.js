@@ -21,6 +21,7 @@ function snapshotSignature(snap) {
     snap.hasEverRun ? '1' : '0',
     snap.error ? `${snap.error.summary}|${snap.error.detail}` : '',
     snap.partialReason || '',
+    snap.statusLabel || '',
     snap.unrecognized || '',
   ].join('|');
 }

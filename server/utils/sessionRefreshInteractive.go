@@ -926,7 +926,7 @@ func executeSessionRefreshRun(run *SessionRefreshRun, token SessionToken) {
 
 	companions := ""
 	if names := refreshCompanionCookies(token.ScopeTargetID, run.TokenID, setCookies); len(names) > 0 {
-		companions = fmt.Sprintf("Also refreshed the companion value(s) %s from the same response.",
+		companions = fmt.Sprintf("Also refreshed from the same response: %s.",
 			strings.Join(names, ", "))
 	}
 	finishRefreshRunOutcome(run, token, "refreshed", true, joinSentences(
@@ -1076,6 +1076,64 @@ const autoRefreshLead = 5 * time.Minute
 // it and the token gets one more attempt, which is harmless.
 const autoRefreshCooldown = 15 * time.Minute
 
+// autoRefreshMaxFailures is how many logins in a row may fail before auto-refresh stops. Some apps lock an
+// account after three wrong logins. The session keeper stops after the same number.
+const autoRefreshMaxFailures = 2
+
+// failedLoginsInARow counts the refreshes that failed since the last one that worked, or since
+// auto-refresh was switched on. The ones an operator started count too, because the app locks the account
+// on those as well. reason is what the newest one said.
+func failedLoginsInARow(ctx context.Context, tokenID string) (failures int, reason string) {
+	rows, err := dbPool.Query(ctx, `
+		SELECT kind, status, COALESCE(detail,'') FROM session_token_events
+		WHERE session_token_id = $1 AND (kind = 'refresh' OR (kind = 'auto_refresh' AND status = 'on'))
+		ORDER BY created_at DESC LIMIT 50`, tokenID)
+	if err != nil {
+		return 0, ""
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var kind, status, detail string
+		if rows.Scan(&kind, &status, &detail) != nil {
+			continue
+		}
+		if kind == "auto_refresh" {
+			break
+		}
+		switch status {
+		case "login_failed", "no_token_found", "failed":
+			failures++
+			if reason == "" {
+				reason = detail
+			}
+		case "refreshed", "success", "recaptured":
+			return failures, reason
+		}
+		// Anything else sent no login: a target that was down, a run that waits for a code.
+	}
+	return failures, reason
+}
+
+// stopAutoRefresh switches auto-refresh off for a token whose logins keep failing, and says why. Nothing
+// but the operator switches it on again. Returns false while there are tries left.
+func stopAutoRefresh(ctx context.Context, tok SessionToken) bool {
+	failures, reason := failedLoginsInARow(ctx, tok.ID)
+	if failures < autoRefreshMaxFailures {
+		return false
+	}
+	detail := joinSentences(
+		fmt.Sprintf("Auto-refresh stopped after %d failed refreshes in a row, so that the account does not get locked.", failures),
+		reason, "Fix the login flow, refresh once by hand, then switch auto-refresh on again.")
+	if _, err := dbPool.Exec(ctx, `
+		UPDATE session_tokens SET auto_refresh = FALSE, auto_refresh_stopped = $1, updated_at = NOW()
+		WHERE id = $2`, detail, tok.ID); err != nil {
+		log.Printf("[SESSION-AUTOREFRESH] Could not stop auto-refresh of token %s: %v", tok.ID, err)
+		return true
+	}
+	recordSessionTokenEvent(tok.ID, "auto_refresh", "stopped", detail, nil)
+	return true
+}
+
 // autoRefreshDue is the pure gate: given a token, its flow's refreshability kind, and the clock, does
 // this token want an unattended refresh right now, and why. Kept side-effect free so it is unit
 // testable without a database or a live target.
@@ -1207,10 +1265,14 @@ func runDueAutoRefreshes() {
 		if !due {
 			continue
 		}
+		if stopAutoRefresh(context.Background(), tok) {
+			continue
+		}
 		markAutoRefreshAttempt(tok.ID, now)
 		log.Printf("[SESSION-AUTOREFRESH] Token %s (%s) is due: %s; starting refresh", tok.ID, tok.Name, reason)
 		if _, err := startSessionRefreshRun(tok); err != nil {
 			log.Printf("[SESSION-AUTOREFRESH] Refresh of token %s failed to start: %v", tok.ID, err)
 		}
+		stopAutoRefresh(context.Background(), tok)
 	}
 }

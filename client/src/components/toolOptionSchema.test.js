@@ -5,6 +5,7 @@ import {
   hazardOf,
   invalidFields,
   validateOptionValue,
+  withLabels,
 } from './toolOptionSchema';
 
 // These are the rules the two settings screens are built on, tested on their own because getting one
@@ -21,7 +22,7 @@ describe('validateOptionValue mirrors what the server would refuse', () => {
   test('a number is checked against the schema min, max and wholeness', () => {
     const meta = { kind: 'int', min: 1, max: 10, unit: 'minutes' };
     expect(validateOptionValue(meta, '5')).toBe('');
-    expect(validateOptionValue(meta, '0')).toMatch(/at least 1 minutes/);
+    expect(validateOptionValue(meta, '0')).toMatch(/at least 1 minute\./);
     expect(validateOptionValue(meta, '11')).toMatch(/at most 10 minutes/);
     expect(validateOptionValue(meta, '1.5')).toMatch(/whole number/);
     expect(validateOptionValue(meta, 'abc')).toMatch(/number/);
@@ -46,7 +47,7 @@ describe('validateOptionValue mirrors what the server would refuse', () => {
   test('a name a tool does not know is refused, not passed through', () => {
     const meta = { kind: 'list', choices: ['crtsh', 'hackertarget'] };
     expect(validateOptionValue(meta, ['crtsh'])).toBe('');
-    expect(validateOptionValue(meta, ['crtsh', 'notasource'])).toMatch(/notasource is not a name/);
+    expect(validateOptionValue(meta, ['crtsh', 'notasource'])).toMatch(/notasource is not known to this tool/);
   });
 
   test('min_items counts entries, and is only checked once the list has something in it', () => {
@@ -95,15 +96,15 @@ describe('attributeServerMessage puts the refusal on the field it names', () => 
 
   test('one refusal goes to one field', () => {
     const { fields, rest } = attributeServerMessage('timeoutMinutes must be at least 1 minutes.', options);
-    expect(fields.timeoutMinutes).toBe('timeoutMinutes must be at least 1 minutes.');
+    expect(fields.timeoutMinutes).toBe('This must be at least 1 minutes.');
     expect(rest).toBe('');
   });
 
   test('several refusals are split across their fields', () => {
     const msg = 'hostDiscoveryPorts needs at least 1 entry. timeoutMinutes must be at least 1 minutes.';
     const { fields } = attributeServerMessage(msg, options);
-    expect(fields.hostDiscoveryPorts).toBe('hostDiscoveryPorts needs at least 1 entry.');
-    expect(fields.timeoutMinutes).toBe('timeoutMinutes must be at least 1 minutes.');
+    expect(fields.hostDiscoveryPorts).toBe('This needs at least 1 entry.');
+    expect(fields.timeoutMinutes).toBe('This must be at least 1 minutes.');
   });
 
   // The server appends the option's own caveat to its refusal, and those caveats name OTHER options.
@@ -172,6 +173,14 @@ describe('hazardOf shows only what the SERVER declares', () => {
     expect(hazardOf({ danger: 'x', hazard: false })).toBeNull();
     expect(hazardOf(null)).toBeNull();
   });
+});
+
+test('withLabels replaces a key only where it is the subject of a sentence', () => {
+  const options = { delay: { label: 'Pause between requests' }, rateLimit: { label: 'Rate limit' } };
+  expect(withLabels('Saved, but rateLimit does nothing while delay is on.', options))
+    .toBe('Saved, but "Rate limit" does nothing while "Pause between requests" is on.');
+  expect(withLabels('A longer delay makes the scan slower.', options)).toBe('A longer delay makes the scan slower.');
+  expect(withLabels(undefined, undefined)).toBe('');
 });
 
 test('constraintSummary states the limits before a value is typed, not after one is refused', () => {

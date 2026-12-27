@@ -125,20 +125,16 @@ func ssrfProbeParams(v VectorInput) ([]string, string) {
 
 	switch {
 	case len(credential) > 0 && len(edge) > 0:
-		return nil, "Every parameter on this vector is either a credential (" +
-			strings.Join(credential, ", ") + ") or an edge value (" + strings.Join(edge, ", ") +
-			"). Overwriting a credential with a URL would end the scan rather than test it, and an " +
-			"edge value is read by the load balancer and never by the application."
+		return nil, "Not tested, to keep the session alive: every parameter is part of the login (" +
+			strings.Join(credential, ", ") + ") or belongs to the load balancer (" + strings.Join(edge, ", ") + ")."
 	case len(credential) > 0:
-		return nil, "Every parameter on this vector is a credential (" + strings.Join(credential, ", ") +
-			"). Overwriting one with a URL logs the scan out, and every request after it measures the " +
-			"login wall instead of the application."
+		return nil, "Not tested, to keep the session alive: every parameter is part of the login (" +
+			strings.Join(credential, ", ") + ")."
 	case len(edge) > 0:
-		return nil, "Every parameter on this vector is an edge value (" + strings.Join(edge, ", ") +
-			"), set and read by the load balancer or CDN. No application code sees it, so a finding is " +
-			"impossible while the cost to the run is certain."
+		return nil, "Not tested: every parameter belongs to the load balancer and never reaches the " +
+			"application (" + strings.Join(edge, ", ") + ")."
 	default:
-		return nil, "This vector names no parameter to put a payload in."
+		return nil, "This vector names no parameter to test."
 	}
 }
 
@@ -657,9 +653,8 @@ func ProbeSSRFVector(ctx context.Context, v VectorInput, mutations []string,
 	webhook := strings.TrimSpace(stringifySetting(v.Section["listeningWebhookURL"]))
 	host := webhookHost(webhook)
 	if host == "" {
-		out.Untested = "The Listening Webhook URL is not a URL with a host in it, so the open redirect " +
-			"check has nothing to compare a Location header against and no payload can be attributed. " +
-			"Fix it on the Webhook tab; this vector was NOT tested."
+		out.Untested = "The webhook URL is not a valid address, so this vector was not tested. Correct it in " +
+			webhookSettingPlaces + "."
 		return out
 	}
 
@@ -673,9 +668,8 @@ func ProbeSSRFVector(ctx context.Context, v VectorInput, mutations []string,
 	}
 
 	if len(mutations) > limit {
-		out.Warnings = append(out.Warnings, "REcollapse produced "+itoa(len(mutations))+" mutations and "+
-			"the replay limit is "+itoa(limit)+", so the rest were not sent. Raise Maximum mutations to "+
-			"send to cover more, remembering the cost is multiplied by every parameter of every vector.")
+		out.Warnings = append(out.Warnings, "Only "+itoa(limit)+" of "+itoa(len(mutations))+" payloads were "+
+			"sent. Raise \"Most payloads for each parameter\" to send more.")
 		mutations = mutations[:limit]
 	}
 
@@ -718,8 +712,8 @@ func ProbeSSRFVector(ctx context.Context, v VectorInput, mutations []string,
 
 		for _, payload := range payloads {
 			if ctx.Err() != nil {
-				out.Untested = "The probe stopped after " + itoa(out.Sent) + " requests (" +
-					ctx.Err().Error() + "), so the remaining payloads on this vector are UNKNOWN, not clean."
+				out.Untested = "The test stopped after " + itoa(out.Sent) + " requests (" +
+					ctx.Err().Error() + "), so this vector was not fully tested."
 				return out
 			}
 			if len(proved) == len(ssrfBodySignals)+1 {
@@ -759,9 +753,8 @@ func ProbeSSRFVector(ctx context.Context, v VectorInput, mutations []string,
 	// EVERY REQUEST FAILED. This is the shape that reads exactly like a clean scan and is not one:
 	// the host was down, the network was blocked, or the target started refusing the scanner.
 	if out.Sent > 0 && out.Failed == out.Sent {
-		out.Untested = "All " + itoa(out.Sent) + " requests failed at the transport layer, so this " +
-			"vector was never actually tested. The target may be down, blocking the scanner, or " +
-			"unreachable from this container."
+		out.Untested = "All " + itoa(out.Sent) + " requests failed, so this vector was not tested. The target " +
+			"may be down or blocking the scanner."
 	}
 	return out
 }

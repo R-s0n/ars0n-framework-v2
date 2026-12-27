@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { AuthProvider } from '../contexts/AuthContext';
 import SettingsModal from './SettingsModal';
@@ -127,6 +127,43 @@ describe('SettingsModal (4-A9)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Add API key' }));
     expect(await screen.findByRole('heading', { name: /Add API key/i })).toBeInTheDocument();
+  });
+
+  it('saves the chosen key on the server and takes over the choice of this browser', async () => {
+    const key = (name, day) => ({
+      id: `k-${name}`, tool_name: 'GitHub', api_key_name: name, key_values: { api_key: '****' },
+      created_at: `2026-12-0${day}T10:00:00Z`, is_selected: false,
+    });
+    localStorage.setItem('selectedApiKey_GitHub', 'one');
+    const base = buildFetchMock({ reconKeys: [key('one', 1), key('two', 2), key('three', 3)] });
+    const selected = [];
+    let refuse = false;
+    window.fetch = vi.fn(async (input, init) => {
+      const match = String(input).match(/api-keys\/(.+)\/select$/);
+      if (!match) return base(input, init);
+      if (refuse) return jsonResponse({ message: 'Could not save the key choice. Try again.' }, 500);
+      selected.push(`${init.method} ${match[1]}`);
+      return jsonResponse({});
+    });
+    render(
+      <AuthProvider>
+        <SettingsModal show handleClose={() => {}} initialTab="api-keys" />
+      </AuthProvider>
+    );
+
+    const choice = await screen.findByRole('radiogroup', { name: 'Key for GitHub' });
+    expect(selected).toEqual(['PUT k-one']);
+    expect(localStorage.getItem('selectedApiKey_GitHub')).toBeNull();
+    expect(within(choice).getByRole('radio', { name: 'one' })).toBeChecked();
+
+    fireEvent.click(within(choice).getByRole('radio', { name: 'three' }));
+    refuse = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Save key choices' }));
+    expect(await screen.findByText(/^Could not save key choices/)).toBeInTheDocument();
+    refuse = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Save key choices' }));
+    expect(await screen.findByText('Saved key choices.')).toBeInTheDocument();
+    expect(selected).toEqual(['PUT k-one', 'PUT k-three']);
   });
 
   const failOn = (paths) => {

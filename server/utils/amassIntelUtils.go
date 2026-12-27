@@ -118,7 +118,7 @@ func ExecuteAmassIntelScan(scanID, companyName string) {
 		return
 	}
 
-	runCtx, runCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(60*time.Minute))
+	runCtx, runCancel := RunWithTimeLimit(ctx, amassIntelRunLimit(settings))
 	defer runCancel()
 	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
 
@@ -138,24 +138,28 @@ func ExecuteAmassIntelScan(scanID, companyName string) {
 	// byte-identical to before.
 	storedStderr := companySettingsPreamble(tool, scopeTargetID, settings, notes) + stderr.String()
 
-	if cause, ok := ScanStopCauseOf(runCtx); ok && cause.By == "limit" {
-		RecordScanStop(context.Background(), "amass_intel", scanID, cause)
-		UpdateIntelScanStatus(scanID, "cancelled", "", storedStderr, cmd.String(), execTime)
-		return
-	}
 	if ScanStopped(ctx, "amass_intel", scanID) {
 		UpdateIntelScanStatus(scanID, "cancelled", "", storedStderr, cmd.String(), execTime)
 		return
 	}
 
+	// The time limit is the normal end of a long run, because amass ignores -timeout on intel.
+	result, limited := stdout.String(), false
 	if err != nil {
+		result, limited = resultsAtTimeLimit(ctx, runCtx, "amass_intel", scanID, result)
+		if limited && result == "" {
+			UpdateIntelScanStatus(scanID, "cancelled", "", storedStderr, cmd.String(), execTime)
+			return
+		}
+	}
+
+	if err != nil && !limited {
 		log.Printf("[ERROR] Amass Intel scan failed for %s: %v", companyName, err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
 		UpdateIntelScanStatus(scanID, "error", "", storedStderr, cmd.String(), execTime)
 		return
 	}
 
-	result := stdout.String()
 	log.Printf("[INFO] Amass Intel scan completed in %s for company %s", execTime, companyName)
 	log.Printf("[DEBUG] Raw output length: %d bytes", len(result))
 

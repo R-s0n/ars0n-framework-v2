@@ -189,7 +189,7 @@ func TestGoSpiderWildcardInvalidRegexIsDroppedNotSent(t *testing.T) {
 	if argvValue(argv, "--blacklist") == "[" {
 		t.Fatalf("an uncompilable regex reached the command line: %s", strings.Join(argv, " "))
 	}
-	if len(notes) == 0 || !strings.Contains(strings.Join(notes, " "), "DROPPED") {
+	if len(notes) == 0 || !strings.Contains(strings.Join(notes, " "), "blacklist was left out") {
 		t.Errorf("dropping a setting must be reported, got %v", notes)
 	}
 	// The runner's own blacklist is still there: dropping the operator's value must not disarm the
@@ -275,7 +275,7 @@ func TestSubdomainizerWildcardGitScanWithoutATokenIsRefused(t *testing.T) {
 	if argvHas(argv, "-g") {
 		t.Fatalf("-g was sent with no token, which exits 1 on every host: %s", strings.Join(argv, " "))
 	}
-	if !strings.Contains(strings.Join(notes, " "), "gitScan was DROPPED") {
+	if !strings.Contains(strings.Join(notes, " "), "GitHub search was left out") {
 		t.Errorf("dropping gitScan must be reported, got %v", notes)
 	}
 

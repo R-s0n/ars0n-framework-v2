@@ -424,6 +424,8 @@ export function useAutoScanState({
     startedAt,
     endedAt,
     sessionId: session?.id || null,
+    // How the last run ended, such as "2 of 14 steps failed: Nuclei, Metadata".
+    endMessage: (!isLive && endStatusOf(session) !== 'idle' && session?.error_message) || '',
     limits: {
       subdomains: { value: subCount, max: maxSubdomains, over: overSubLimit },
       liveServers: { value: liveServersCount, max: maxLiveServers, over: overLiveLimit },

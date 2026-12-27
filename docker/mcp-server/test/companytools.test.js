@@ -432,11 +432,9 @@ maybe('the no-flag sentence is said once for a tool with no command line, and ke
 });
 
 maybe('the once-per-response sentence names what the tool is instead of a binary', () => {
-  assert.match(cct.NO_COMMAND_LINE, /NO COMMAND LINE/);
-  assert.match(cct.NO_COMMAND_LINE, /would_add_args is correctly empty/,
+  assert.match(cct.NO_COMMAND_LINE, /has no command line/);
+  assert.match(cct.NO_COMMAND_LINE, /would_add_args is always empty/,
     'an empty argument list has to read as the answer rather than as a failure');
-  assert.match(cct.NO_COMMAND_LINE, /NOT IMPLEMENTED/,
-    'several of these options are not read by the runner either, and that is a different claim');
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -555,11 +553,10 @@ maybe('the tool description says the on-prem scan is not nmap and what it is ins
   const start = index.indexOf('manage_company_tools');
   assert.ok(start > 0, 'manage_company_tools is not registered in index.js');
   const description = index.slice(start, index.indexOf('manageCompanyToolsSchema.shape', start));
-  assert.match(description, /IS NOT NMAP/);
+  assert.match(description, /is not nmap/);
   assert.match(description, /TCP connect/);
-  assert.match(description, /net\.DialTimeout/);
   assert.match(description, /no SYN scan/);
-  assert.match(description, /MILLISECONDS/,
+  assert.match(description, /milliseconds/,
     'the unit split between this tool and amass is the other thing an agent cannot infer');
   assert.match(description, /8443/,
     'the default host-discovery list already excludes ports the port scan looks at');
@@ -601,11 +598,11 @@ wired('option_reference without a tool is an index, not the whole vocabulary', a
 wired('one tool reference states the no-command-line fact once and drops it from every row', async () => {
   const out = await cct.manageCompanyTools({ action: 'option_reference', tool: 'ip_port_scan' });
   assert.strictEqual(out.option_count, 2);
-  assert.match(out.no_command_line, /NO COMMAND LINE/);
+  assert.match(out.no_command_line, /has no command line/);
   for (const row of out.options) assert.ok(!('no_flag' in row));
   assert.match(out.limitation, /THERE IS NO NMAP/);
   assert.match(out.target_selection.note, /is not read by it/);
-  assert.match(out.pending_wiring, /does not read this store yet/);
+  assert.match(out.pending_wiring, /do not read their settings yet/);
 });
 
 wired('option_reference filters by group and by provenance', async () => {
@@ -635,7 +632,7 @@ wired('one option comes back in full whatever detail says', async () => {
   });
   assert.strictEqual(out.option.min_items, 1);
   assert.match(out.option.danger, /RECORDED AS DEAD/);
-  assert.match(out.no_command_line, /NO COMMAND LINE/);
+  assert.match(out.no_command_line, /has no command line/);
   const missing = await cct.manageCompanyTools({
     action: 'option_reference', tool: 'ip_port_scan', option: 'hostDiscoveryPort',
   });
@@ -682,7 +679,7 @@ wired('settings for every tool reports the advisory that fires at the defaults',
   assert.strictEqual(out.scope_target_id, 'active-target', 'the active target is resolved for you');
   const ipRow = out.tools.find((t) => t.tool === 'ip_port_scan');
   assert.match(ipRow.advisories.webPorts, /recorded as DEAD before the port scan ever runs/);
-  assert.match(out.advisories_note, /fire at the DEFAULTS/);
+  assert.match(out.advisories_note, /apply to the defaults/);
   assert.match(out.advisories_note, /ip_port_scan/);
   const shodanRow = out.tools.find((t) => t.tool === 'shodan_company');
   assert.strictEqual(shodanRow.configured_count, 0,
@@ -695,13 +692,13 @@ wired('settings for one tool shows the composed arguments and names a stored key
   const out = await cct.manageCompanyTools({ action: 'settings', tool: 'ip_port_scan' });
   assert.deepStrictEqual(out.would_add_args, [],
     'a tool with no command line composes nothing, and the empty list is the answer');
-  assert.match(out.composes_nothing, /EXPECTED for a tool with no command line/);
+  assert.match(out.composes_nothing, /expected for a tool with no command line/);
   assert.deepStrictEqual(out.stored_but_unknown, ['hostProbeTimeoutMs'],
     'a stored key outside the vocabulary composes nothing, so it must not sit there looking set');
   assert.match(out.stored_but_unknown_warning, /Send them as null to remove them/);
   assert.strictEqual(out.notes_chars, 3200);
   assert.ok(!out.options, 'compact settings must not repeat the whole vocabulary');
-  assert.match(out.no_command_line, /NO COMMAND LINE/);
+  assert.match(out.no_command_line, /has no command line/);
 });
 
 wired('settings at full describes the keys that are set, not every key that exists', async () => {

@@ -207,6 +207,7 @@ func ExecuteX8Scan(scanID, scopeTargetID string) {
 		return
 	}
 
+	scope := LoadScanScope(scopeTargetID)
 	groups := PlanVerbGroups("x8", sel.Targets)
 	total := TotalGroupWork(groups)
 	dbPool.Exec(ctx, `UPDATE x8_scans SET total_endpoints = $1 WHERE scan_id = $2`, total, scanID)
@@ -225,7 +226,7 @@ func ExecuteX8Scan(scanID, scopeTargetID string) {
 			cancelled = true
 			break
 		}
-		gr, out, cmdStr, n := runX8Group(ctx, scanID, scopeTargetID, config, auth, sel.StayOnHost, g)
+		gr, out, cmdStr, n := runX8Group(ctx, scanID, scopeTargetID, config, auth, scope, g)
 		found += n
 		processed += len(g.Targets)
 		results = append(results, gr)
@@ -455,11 +456,38 @@ func DefaultX8Config() X8Config {
 
 const x8GroupTimeout = 2 * time.Hour
 
-// x8RedirectNote says why a configured "follow redirects" was not used.
-const x8RedirectNote = "x8 cannot check where a redirect leads against your scope rules."
+// x8RedirectNote says what a configured "follow redirects" does.
+const x8RedirectNote = "x8 cannot check where a redirect leads, so it follows none itself. A GET address " +
+	"that redirects is tested on the page it leads to, when that is in scope and on the same host."
+
+// followX8Redirects finds that page for each address of a pass. What x8 finds there is stored against the
+// endpoint the redirect came from, as it was when x8 followed redirects itself.
+func followX8Redirects(ctx context.Context, g VerbGroup, headers []map[string]string, scope *ScanScope) []ParamTarget {
+	var auth crawlAuth
+	for _, line := range ParamHeaderLines(headers) {
+		name, value, _ := strings.Cut(line, ":")
+		auth.Headers = append(auth.Headers, NameVal{Name: name, Value: strings.TrimSpace(value)})
+	}
+	targets := append([]ParamTarget{}, g.Targets...)
+	for i, t := range targets {
+		if ctx.Err() != nil {
+			break
+		}
+		page, _ := crawlStart(ctx, t.RequestURL(), scope, func(host string) crawlAuth {
+			if strings.EqualFold(host, g.Host) {
+				return auth
+			}
+			return crawlAuth{}
+		})
+		if strings.EqualFold(extractDomain(page), g.Host) {
+			targets[i].ObservedURL = page
+		}
+	}
+	return targets
+}
 
 func runX8Group(ctx context.Context, scanID, scopeTargetID string, config X8Config,
-	auth *ScopedAuthContext, stayOnHost bool, g VerbGroup) (paramEnumGroupResult, string, string, int) {
+	auth *ScopedAuthContext, scope *ScanScope, g VerbGroup) (paramEnumGroupResult, string, string, int) {
 
 	res := paramEnumGroupResult{Label: g.Label, Mode: g.Mode, Endpoints: len(g.Targets)}
 
@@ -468,10 +496,10 @@ func runX8Group(ctx context.Context, scanID, scopeTargetID string, config X8Conf
 	// how hard to hit body routes, not two.
 	config = config.ForPlace(g.Mode)
 	// After the per-place settings, which can replace the headers.
-	config.Headers = ParamAuthHeaders(auth, g.Host, config.Headers)
-	redirectsRefused := stayOnHost && config.FollowRedirects
-	if redirectsRefused {
-		config.FollowRedirects = false
+	typed, typedNote := ParamTypedHeaders(scopeTargetID, g.Host, config.Headers)
+	config.Headers = ParamAuthHeaders(auth, g.Host, typed)
+	if config.FollowRedirects && strings.EqualFold(g.Verb, "GET") {
+		g.Targets = followX8Redirects(ctx, g, config.Headers, scope)
 	}
 
 	safeLabel := safeGroupLabel(g.Label)
@@ -506,7 +534,7 @@ func runX8Group(ctx context.Context, scanID, scopeTargetID string, config X8Conf
 
 	argv := withTargetHTTPArgs(ctx, append([]string{"docker", "exec", "ars0n-framework-v2-x8-1", "x8"},
 		buildX8Args(config, g.Mode, urlsFile, outputFile, verbs)...))
-	cmdStr := strings.Join(argv, " ")
+	cmdStr := auth.MaskedCommand(argv)
 
 	runCtx, cancel := context.WithTimeout(ctx, x8GroupTimeout)
 	defer cancel()
@@ -565,9 +593,10 @@ func runX8Group(ctx context.Context, scanID, scopeTargetID string, config X8Conf
 	case found == 0:
 		res.Detail = "x8 completed and reported no hidden parameters for this pass."
 	}
-	if redirectsRefused {
-		res.Detail = strings.TrimSpace(res.Detail + " Redirects were not followed: " + x8RedirectNote)
+	if config.FollowRedirects {
+		res.Detail = strings.TrimSpace(res.Detail + " " + x8RedirectNote)
 	}
+	res.Detail = strings.TrimSpace(res.Detail + " " + typedNote)
 	return res, string(output), cmdStr, found
 }
 
@@ -696,9 +725,7 @@ func buildX8Args(config X8Config, mode, urlsFile, outputFile string, verbs []str
 	if config.MimicBrowser {
 		args = append(args, "--mimic-browser")
 	}
-	if config.FollowRedirects {
-		args = append(args, "--follow-redirects")
-	}
+	// --follow-redirects is never sent, whatever the settings say. See x8RedirectNote.
 	if config.Verify {
 		args = append(args, "--verify")
 	}

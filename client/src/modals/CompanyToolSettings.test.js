@@ -186,13 +186,14 @@ test('every option states what leaving it alone does', async () => {
   expect(screen.getByText(/there is no pause at all/)).toBeInTheDocument();
 });
 
-// An option nobody proved must not look like one that was probed against the container.
-test('provenance is shown per option, with the server definition of each', async () => {
+// How an option was checked, its key and its table are the framework's own bookkeeping.
+test('an option shows its label and flag, not the key or how it was checked', async () => {
   openGeneric();
-  await waitFor(() => expect(screen.getAllByText('measured').length).toBeGreaterThan(0));
-  expect(screen.getAllByText('unverified').length).toBeGreaterThan(0);
-  expect(screen.getAllByText('runner').length).toBeGreaterThan(0);
-  expect(screen.getByText(/semantics were not proven/)).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByText('Alpha switch')).toBeInTheDocument());
+  expect(screen.queryByText('alphaSwitch')).not.toBeInTheDocument();
+  ['measured', 'unverified', 'runner', 'no flag'].forEach((word) => {
+    expect(screen.queryByText(word)).not.toBeInTheDocument();
+  });
 });
 
 // The measured caveats survive in full. What changed is that they are HELP TEXT rather than an
@@ -283,7 +284,7 @@ test('saving posts typed values to the company endpoint and replaces the whole s
 test('a stored key the vocabulary does not have is reported rather than silently dropped', async () => {
   openGeneric();
   await waitFor(() => expect(screen.getAllByText('strayKey').length).toBeGreaterThan(0));
-  expect(screen.getAllByText(/not in the current vocabulary/).length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/no longer uses these saved settings/).length).toBeGreaterThan(0);
 });
 
 // The server refuses an owned flag, an unknown key, an unacceptable value and a value measured to
@@ -458,16 +459,16 @@ test('the targets tab shows what the next scan will really reach, per range', as
   // the first 254 of them, so the second half of the range is never dialled and nothing else in
   // this app says so.
   expect(screen.getByText(/10\.0\.0\.1\s.+\s10\.0\.0\.254/)).toBeInTheDocument();
-  expect(screen.getByText(/never dialled: 10\.0\.0\.255\s.+\s10\.0\.1\.254/)).toBeInTheDocument();
+  expect(screen.getByText(/Left out: 10\.0\.0\.255\s.+\s10\.0\.1\.254/)).toBeInTheDocument();
   // IPv6 contributes zero probed addresses while still counting as a range.
   expect(screen.getByText('2607:6bc0::/48')).toBeInTheDocument();
-  expect(screen.getByText(/IPv6: the address generator returns an empty slice/)).toBeInTheDocument();
+  expect(screen.getByText(/IPv6 ranges are not scanned/)).toBeInTheDocument();
 });
 
 test('the targets tab does not pretend a per-range selection exists', async () => {
   openIPPortScan();
   await waitFor(() => expect(screen.getByText('10.0.0.0/23')).toBeInTheDocument());
-  expect(screen.getByText(/EVERY consolidated range below is scanned/)).toBeInTheDocument();
+  expect(screen.getByText(/Every range below is scanned/)).toBeInTheDocument();
   // No tick boxes over the range list: the runner reads no such selection, and offering one would
   // be a stored setting nothing reads.
   const rangeRow = screen.getByText('10.0.0.0/23').closest('tr');
@@ -482,7 +483,7 @@ test('changing the per-range limit updates the coverage preview before anything 
   fireEvent.change(document.getElementById('company-ip_port_scan-maxIpsPerRange'), { target: { value: '510' } });
   fireEvent.click(screen.getByRole('tab', { name: /Targets/ }));
   await waitFor(() => expect(screen.getByText(/10\.0\.0\.1\s.+\s10\.0\.1\.254/)).toBeInTheDocument());
-  expect(screen.queryByText(/never dialled/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Left out: /)).not.toBeInTheDocument();
 });
 
 // ---------------------------------------------------------------------------------------------

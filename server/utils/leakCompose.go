@@ -21,7 +21,7 @@ func ComposeSnallygaster(v VectorInput, settings map[string]any, reportPath stri
 
 	parsed, err := url.Parse(v.EvidenceURL)
 	if err != nil || parsed.Host == "" {
-		return nil, []string{"This target is not a URL, so there is no host to scan."}
+		return nil, []string{"This is not a URL. Enter an address that starts with http:// or https://."}
 	}
 
 	args := []string{"-j"}
@@ -169,12 +169,11 @@ func ComposeGitTools(v VectorInput, settings map[string]any, reportPath string) 
 		script += " ; mkdir -p " + shellQuote(extracted) +
 			" ; bash /opt/GitTools/Extractor/extractor.sh " + shellQuote(dumped) + " " +
 			shellQuote(extracted) + " </dev/null"
-		warnings = append(warnings, "Every commit is being rebuilt into its own directory, which is "+
-			"how a credential that was committed and later deleted becomes greppable.")
+		warnings = append(warnings, "The files of every commit are restored, so deleted secrets "+
+			"can be found too.")
 	} else {
-		warnings = append(warnings, "Only the repository is being downloaded. Turn on rebuilding every "+
-			"commit to materialise each historical state, which is the usual reason a secret is still "+
-			"recoverable after it was deleted.")
+		warnings = append(warnings, "Only the repository is downloaded. Turn on \"Restore the "+
+			"files of every commit\" to look for deleted secrets too.")
 	}
 
 	script += " ; " + gitManifestScript(dumped, extracted, reportPath)
@@ -230,9 +229,8 @@ func ComposeTruffleHog(v VectorInput, settings map[string]any, reportPath string
 		map[string]bool{graphqlEndpointsSetting: true}, &warnings)
 
 	if truthySetting(settings["noVerification"]) {
-		warnings = append(warnings, "Live verification is off, so every result is a string that looks "+
-			"like a credential rather than one known to work. Verification is the reason to use this "+
-			"tool over a pattern matcher.")
+		warnings = append(warnings, "The secrets are not tried, so check by hand if they still "+
+			"work.")
 	}
 
 	// --no-update: trufflehog's self-updater downloads replacement binaries at run time. The image

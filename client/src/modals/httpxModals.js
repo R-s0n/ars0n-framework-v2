@@ -4,12 +4,13 @@ import {
   Button,
   DataTable,
   MetricGrid,
+  OlderRunNote,
   StatusPill,
   showToast,
   standardRowActions,
 } from '../components/ui';
 import { addChildScopeTarget } from '../utils/addChildTarget';
-import { formatCount, formatDuration, formatRelativeTime } from '../utils/formatters';
+import { countOf, formatCount, formatDuration, formatRelativeTime } from '../utils/formatters';
 import { useOptionalWorkspace } from '../workspace/WorkspaceContext';
 
 function parseHttpxResults(results) {
@@ -102,14 +103,15 @@ export const HttpxResultsModal = ({
     if (!row?.url || addingUrls.has(row.url) || existingUrlSet.has(row.url)) return;
     setAddingUrls((prev) => new Set(prev).add(row.url));
     try {
-      await addChildScopeTarget({
+      const added = await addChildScopeTarget({
         parentId: ws?.activeTarget?.id || null,
         type: 'URL',
         value: row.url,
       });
       await fetchExistingScopeTargets();
       await ws?.fetchScopeTargets?.();
-      showToast(`Added ${row.url} as a URL scope target`, 'success');
+      if (added) showToast(`Added ${row.url} as a URL scope target`, 'success');
+      else showToast(`${row.url} is already a URL scope target`, 'info');
     } catch (error) {
       showToast(`Failed to add ${row.url} as scope target: ${error.message}`, 'danger');
     } finally {
@@ -328,8 +330,9 @@ export const HttpxResultsModal = ({
         />
       }
       closeInFooter
-      footerMeta={footerMeta || `${formatCount(parsedRows.length)} live web servers`}
+      footerMeta={footerMeta || countOf(parsedRows.length, 'live web servers')}
     >
+      <OlderRunNote run={httpxResults} />
       <DataTable
         tableId="httpx-results"
         noun={{ one: 'web server', many: 'web servers' }}

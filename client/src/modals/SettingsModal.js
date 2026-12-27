@@ -21,7 +21,7 @@ import {
   keyProviderByToolName,
   toolsUsingProvider,
 } from '../data/keyProviders';
-import { chooseApiKey } from '../utils/apiKeyChoice';
+import { isUsableKey, keyInUse, selectApiKey, takeOverBrowserChoice } from '../utils/apiKeyChoice';
 import { formatCount, formatDate } from '../utils/formatters';
 import { DEFAULT_SETTINGS, RATE_LIMIT_SLIDERS } from '../data/rateLimits';
 import { SETTINGS_TAB_DOC_PATHS } from '../workspace/docs/docsClient';
@@ -36,14 +36,6 @@ const TAB_SOURCE = {
 };
 
 const RECON_PROVIDERS = KEY_PROVIDERS.filter((p) => p.store === 'api-keys');
-
-function validateKeyValues(providerId, keyObj) {
-  if (!keyObj?.key_values) return false;
-  if (providerId === 'censys') {
-    return Boolean(keyObj.key_values.app_id && keyObj.key_values.app_secret);
-  }
-  return Boolean(keyObj.key_values.api_key);
-}
 
 function normalizeInitialTab(tab) {
   if (tab === 'ai-api-keys') return 'api-keys';
@@ -149,9 +141,9 @@ export default function SettingsModal({
     (reconKeys) => {
       const next = {};
       for (const provider of RECON_PROVIDERS) {
-        const chosen = chooseApiKey(reconKeys, provider.toolName);
-        next[provider.toolName] = chosen?.api_key_name || '';
-        onApiKeySelected?.(Boolean(chosen), provider.id);
+        const inUse = keyInUse(reconKeys, provider.toolName);
+        next[provider.toolName] = inUse?.api_key_name || '';
+        onApiKeySelected?.(isUsableKey(inUse), provider.id);
       }
       setSavedKeyChoices(next);
       setDraftKeyChoices(next);
@@ -184,7 +176,11 @@ export default function SettingsModal({
       ]);
       if (reconRes.ok) {
         const reconList = await reconRes.json();
-        const safeRecon = Array.isArray(reconList) ? reconList : [];
+        let safeRecon = Array.isArray(reconList) ? reconList : [];
+        for (const provider of RECON_PROVIDERS) {
+          // eslint-disable-next-line no-await-in-loop
+          safeRecon = await takeOverBrowserChoice(safeRecon, provider.toolName);
+        }
         setApiKeys(safeRecon);
         syncKeyChoicesFromList(safeRecon);
       }
@@ -331,13 +327,7 @@ export default function SettingsModal({
       const res = await fetch(endpoint, { method: 'DELETE' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
-      if (pendingDeleteKey.store === 'api-keys') {
-        const selected = localStorage.getItem(`selectedApiKey_${pendingDeleteKey.toolName}`);
-        if (selected === pendingDeleteKey.name) {
-          localStorage.removeItem(`selectedApiKey_${pendingDeleteKey.toolName}`);
-        }
-        onApiKeyDeleted?.();
-      }
+      if (pendingDeleteKey.store === 'api-keys') onApiKeyDeleted?.();
       setPendingDeleteKey(null);
       await fetchAllKeys();
       setFeedbackFor('api-keys', 'success', `Deleted key "${pendingDeleteKey.name}".`);
@@ -366,22 +356,27 @@ export default function SettingsModal({
     return diff;
   }, [providersNeedingChoice, draftKeyChoices, savedKeyChoices]);
 
-  const handleSaveKeyChoices = () => {
-    for (const provider of RECON_PROVIDERS) {
-      const chosenName = draftKeyChoices[provider.toolName] || '';
-      if (chosenName) {
-        localStorage.setItem(`selectedApiKey_${provider.toolName}`, chosenName);
-        const match = apiKeys.find(
-          (k) => k.tool_name === provider.toolName && k.api_key_name === chosenName
-        );
-        onApiKeySelected?.(validateKeyValues(provider.id, match), provider.id);
-      } else {
-        localStorage.removeItem(`selectedApiKey_${provider.toolName}`);
-        onApiKeySelected?.(false, provider.id);
+  const handleSaveKeyChoices = async () => {
+    setSavingPanel('key-choices');
+    setFeedbackFor('key-choices', null, '');
+    let keys = apiKeys;
+    try {
+      for (const { provider } of providersNeedingChoice) {
+        const name = draftKeyChoices[provider.toolName] || '';
+        const chosen = keys.find((k) => k.tool_name === provider.toolName && k.api_key_name === name);
+        if (!chosen || name === savedKeyChoices[provider.toolName]) continue;
+        // eslint-disable-next-line no-await-in-loop
+        keys = await selectApiKey(keys, chosen);
+        setSavedKeyChoices((prev) => ({ ...prev, [provider.toolName]: name }));
+        onApiKeySelected?.(isUsableKey(chosen), provider.id);
       }
+      setFeedbackFor('key-choices', 'success', 'Saved key choices.');
+    } catch (err) {
+      setFeedbackFor('key-choices', 'danger', `Could not save key choices: ${err.message}`);
+    } finally {
+      setApiKeys(keys);
+      setSavingPanel('');
     }
-    setSavedKeyChoices({ ...draftKeyChoices });
-    setFeedbackFor('key-choices', 'success', 'Saved key choices.');
   };
 
   // OOB handlers
@@ -505,7 +500,7 @@ export default function SettingsModal({
           poll_after_param: 'after',
         }));
       }
-      setOobFeedback({ tone: 'success', text: `Provisioned https://${created ? created.host : label}. Save OOB settings to store it.` });
+      setOobFeedback({ tone: 'success', text: `Created https://${created ? created.host : label}. Save OOB settings to store it.` });
     } catch (err) {
       setOobFeedback({ tone: 'danger', text: `Create failed: ${err.message}` });
     } finally {
@@ -537,13 +532,13 @@ export default function SettingsModal({
       });
       const data = await res.json();
       if (!res.ok) {
-        setOobFeedback({ tone: 'danger', text: data.message || 'Could not save OOB webhook settings.' });
+        setOobFeedback({ tone: 'danger', text: data.message || 'Could not save the webhook settings.' });
         return;
       }
       if (data.settings) setOobConfig({ ...data.settings, saved_provider: data.settings.provider });
       setOobApiKeyInput('');
       setOobAuthHeaderInput('');
-      setOobFeedback({ tone: 'success', text: data.message || 'Global OOB webhook settings saved.' });
+      setOobFeedback({ tone: 'success', text: data.message || 'Webhook settings saved.' });
     } catch (err) {
       setOobFeedback({ tone: 'danger', text: `Save failed: ${err.message}` });
     } finally {
@@ -574,10 +569,10 @@ export default function SettingsModal({
         return;
       }
       if (data.round_trip_ok) {
-        setOobFeedback({ tone: 'success', text: data.message || 'Round-trip callback test succeeded.' });
+        setOobFeedback({ tone: 'success', text: data.message || 'The webhook works.' });
         fetchOobWebhook();
       } else {
-        setOobFeedback({ tone: 'warning', text: data.message || 'Inbox is reachable, but round-trip canary was not observed.' });
+        setOobFeedback({ tone: 'warning', text: data.message || 'The webhook can be reached, but the test request did not show up.' });
       }
     } catch (err) {
       setOobFeedback({ tone: 'danger', text: `Test failed: ${err.message}` });
@@ -1084,7 +1079,6 @@ export default function SettingsModal({
                                     }))
                                   }
                                 >
-                                  <option value="">No key selected</option>
                                   {keys.map((k) => (
                                     <option key={k.id} value={k.api_key_name}>
                                       {k.api_key_name}
@@ -1102,6 +1096,8 @@ export default function SettingsModal({
                               tier="primary"
                               size="md"
                               disabled={unsavedKeyChoiceCount === 0}
+                              busy={savingPanel === 'key-choices'}
+                              busyLabel="Saving…"
                               onClick={handleSaveKeyChoices}
                             >
                               Save key choices
@@ -1283,9 +1279,8 @@ export default function SettingsModal({
                   {oobConfig.provider === 'rs0n_io' && (
                     <div className="af-a5-card">
                       <div className="af-a5-muted">
-                        Paste an rs0n.io API key with <code>webhook:collector.get</code> and{' '}
-                        <code>webhook:captures.poll</code> scopes to configure your{' '}
-                        <code>*.rs0n.observer</code> collector.
+                        Paste an rs0n.io API key with the scopes <code>webhook:collector.get</code> and{' '}
+                        <code>webhook:captures.poll</code>, then choose your collector.
                       </div>
                       <div>
                         <Form.Label className="af-a5-muted mb-1">
@@ -1324,7 +1319,7 @@ export default function SettingsModal({
 
                       {oobRs0nLabels.length > 0 && (
                         <div>
-                          <Form.Label className="af-a5-muted mb-1">Active collector subdomain</Form.Label>
+                          <Form.Label className="af-a5-muted mb-1">Collector to use</Form.Label>
                           <Form.Select
                             size="sm"
                             value={oobConfig.collector_host || ''}
@@ -1351,7 +1346,7 @@ export default function SettingsModal({
 
                       {oobNeedsCreate && (
                         <div>
-                          <Form.Label className="af-a5-muted mb-1">Provision collector subdomain</Form.Label>
+                          <Form.Label className="af-a5-muted mb-1">Create a new collector</Form.Label>
                           <div className="af-a5-inline">
                             <Form.Control
                               size="sm"
@@ -1376,20 +1371,20 @@ export default function SettingsModal({
                         size="sm"
                         value={oobWebhookSiteId}
                         onChange={(e) => applyWebhookSiteToken(e.target.value)}
-                        placeholder="Paste your UUID or https://webhook.site/<uuid>"
+                        placeholder="Paste the token or the webhook.site address"
                       />
                     </div>
                   )}
 
                   {oobConfig.provider === 'burp_collaborator' && (
                     <Callout tone="info" compact>
-                      Burp Collaborator does not expose a direct HTTP polling API unless fronted by a polling proxy. Enter your Collaborator URL below to generate payloads.
+                      Enter your Collaborator URL below. The received requests appear in Burp, not here, unless you also give a URL that returns them.
                     </Callout>
                   )}
 
                   <div className="af-a5-form-grid">
                     <div>
-                      <Form.Label className="af-a5-muted mb-1">Listening webhook URL</Form.Label>
+                      <Form.Label className="af-a5-muted mb-1">Webhook URL</Form.Label>
                       <Form.Control
                         size="sm"
                         value={oobConfig.listening_url || ''}
@@ -1400,7 +1395,7 @@ export default function SettingsModal({
                       />
                     </div>
                     <div>
-                      <Form.Label className="af-a5-muted mb-1">Results polling URL</Form.Label>
+                      <Form.Label className="af-a5-muted mb-1">URL with the received requests</Form.Label>
                       <Form.Control
                         size="sm"
                         value={oobConfig.results_url || ''}
@@ -1416,7 +1411,7 @@ export default function SettingsModal({
                     <div className="af-a5-form-grid">
                       <div>
                         <Form.Label className="af-a5-muted mb-1">
-                          Results auth header (optional){' '}
+                          Header for reading the results (optional){' '}
                           {oobKeySaved && oobConfig.has_auth_header && (
                             <span className="af-a5-tag is-success">
                               Saved: {oobConfig.auth_header_preview}
@@ -1433,7 +1428,7 @@ export default function SettingsModal({
                         />
                       </div>
                       <div>
-                        <Form.Label className="af-a5-muted mb-1">Cursor param (optional)</Form.Label>
+                        <Form.Label className="af-a5-muted mb-1">Parameter for newer results only (optional)</Form.Label>
                         <Form.Control
                           size="sm"
                           value={oobConfig.poll_after_param || ''}
@@ -1450,7 +1445,7 @@ export default function SettingsModal({
                     type="switch"
                     id="oob-wildcard-dns-switch"
                     className="af-a5-muted"
-                    label="Enable wildcard DNS sub-label canaries"
+                    label="Also test with DNS lookups (needs a wildcard DNS name)"
                     checked={Boolean(oobConfig.wildcard_dns)}
                     onChange={(e) =>
                       setOobConfig((prev) => ({ ...prev, wildcard_dns: e.target.checked }))
@@ -1474,7 +1469,7 @@ export default function SettingsModal({
                       disabled={oobBusy || (!oobConfig.results_url && oobConfig.provider !== 'rs0n_io')}
                       onClick={testOobWebhook}
                     >
-                      Test round-trip capture
+                      Test webhook
                     </Button>
                     {oobKeySaved && (oobConfig.has_api_key || oobConfig.has_auth_header) && (
                       <Button
@@ -1634,7 +1629,6 @@ export default function SettingsModal({
         show={addKeyModalState.open}
         onHide={() => setAddKeyModalState({ open: false, provider: null })}
         initialProvider={addKeyModalState.provider}
-        existingKeys={apiKeys}
         onSaved={async (provider, name) => {
           await fetchAllKeys();
           onApiKeyDeleted?.();

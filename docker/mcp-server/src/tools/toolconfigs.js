@@ -98,7 +98,7 @@ const FFUF_FIELDS = {
 
 const ARJUN_FIELDS = {
   method: 'IGNORED. The verb now comes from the verb groups of the scan; use `verbs` instead.',
-  headers: 'Headers sent with each probe. See the headers note on manage_tool_config.',
+  headers: 'Headers sent with each probe. Sent only to the target\'s own host and its subdomains. See the headers note on manage_tool_config.',
   threads: 'Concurrent requests. Shared with the probe.',
   delay: 'Delay between requests within a thread, in seconds. Combines with threads to set the aggregate rate, so it cannot express a ceiling on its own. Prefer rateLimit when you have a measured budget.',
   rateLimit: 'Hard ceiling on requests per second, mapping to arjun --rate-limit. 0 leaves it uncapped, which is arjun default of 9999. Unlike delay and threads, this states a budget directly rather than as a product of two knobs and the target latency. Set it from the safe_rps the Routing and WAF Probe measured: arjun full default wordlist runs about 15 req/s against a 53ms target, so a probe reporting safe_rps 5 is overrun threefold unless this is set.',
@@ -121,7 +121,7 @@ const ARJUN_FIELDS = {
 // every field an agent could actually set was reported back as unrecognised while the ones it was
 // told to use were silently discarded on save.
 const X8_FIELDS = {
-  headers: 'Headers sent with every request, and the only way an x8 scan reaches an authenticated endpoint. See the headers note on manage_tool_config. Send session cookies as a header named Cookie: on the cookies place x8 appends its candidates to that header rather than replacing it.',
+  headers: 'Headers sent with every request, and the only way an x8 scan reaches an authenticated endpoint. See the headers note on manage_tool_config. Send session cookies as a header named Cookie: on the cookies place x8 appends its candidates to that header rather than replacing it. Sent only to the target\'s own host and its subdomains.',
   bodyType: 'x8 -t, how body parameters are encoded: json or urlencoded. Only sent for the body place, because x8 uses it as the parameter template and it would otherwise write JSON into the URL. Note x8 accepts "urlencoded", not the "urlencode" its own --help prints.',
   bodyTemplate: 'x8 -b, e.g. {"data":{%s}}. The %s marks where candidates go, which is how you reach parameters nested under a wrapper object. Ignored without the marker, and only sent for the body place.',
   wordlist: 'Path to a parameter-name wordlist inside the x8 container, which mounts the repo wordlists directory at /app/wordlists. Empty falls back per place: param-names.txt for query and body, ffuf-headers.txt for headers, ffuf-cookies.txt for cookies. x8 ships NO wordlist and reads stdin when -w is absent, so an empty path with no fallback tests only its 11 built-in custom parameter names.',
@@ -134,7 +134,7 @@ const X8_FIELDS = {
   reflectedOnly: 'x8 --reflected-only, which DISABLES page comparison, x8\'s primary detector, and searches for reflected values only. Leave false unless reflection is all you want.',
   verify: 'x8 --verify, re-check each hit before reporting it.',
   strict: 'x8 --strict, only report parameters that changed a different part of the page.',
-  followRedirects: 'x8 -L, follow redirects.',
+  followRedirects: 'Test a GET address that redirects on the page it leads to, when that is in scope and on the same host. x8 itself never follows a redirect, because it cannot check where one leads.',
   disableCustomParameters: 'x8 --disable-custom-parameters. x8 also tests admin, bot, captcha, debug, disable, encryption, env, show, sso, test and waf with non-random values like true and 1. Setting this true removes them, leaving the wordlist only.',
   mimicBrowser: 'x8 --mimic-browser, add the default headers a browser sends.',
   disableColors: 'x8 --disable-colors, keep ANSI escapes out of the stored output.',
@@ -221,7 +221,7 @@ const KATANA_FIELDS = {
   headless: 'Crawl with a real browser. Slower, and the only way to see a client-rendered route.',
   xhrExtraction: 'Record XHR requests the page makes, which is where the API surface of an SPA is.',
   proxy: 'Upstream proxy.',
-  headers: 'Extra headers as [{name, value}].',
+  headers: 'Extra headers as [{name, value}]. Sent only to the target\'s own host and its subdomains.',
   useFFUFAuth: 'Send the target\'s saved FFUF headers and cookie so the crawler sees the application rather than its login page.',
 };
 
@@ -240,14 +240,14 @@ const GOSPIDER_FIELDS = {
   includeSubs: 'Include subdomains found in those third-party sources.',
   includeOtherSource: 'Actually crawl the third-party URLs too (-r), not just list them.',
   js: 'Parse JavaScript for endpoints.',
-  noRedirect: 'Do not follow redirects.',
+  noRedirect: 'Always on, whatever is saved here: GoSpider cannot check where a redirect leads. The first page\'s redirects are followed for it, inside the scope.',
   blacklist: 'Regex of URLs to skip.',
-  whitelist: 'Regex of URLs to keep.',
+  whitelist: 'Regex of URLs to keep. A pattern that starts with ^ or names a scheme or another host is used as it is, and the crawl then sends no headers, cookies or saved session.',
   whitelistDomain: 'Domain to restrict the crawl to.',
   userAgent: 'User-Agent string.',
-  cookie: 'Cookie header value.',
+  cookie: 'Cookie header value. Sent only to the target\'s own host and its subdomains.',
   proxy: 'Upstream proxy.',
-  headers: 'Extra headers as [{name, value}].',
+  headers: 'Extra headers as [{name, value}]. Sent only to the target\'s own host and its subdomains.',
   useFFUFAuth: 'Send the target\'s saved FFUF headers and cookie.',
 };
 
@@ -262,7 +262,7 @@ const LINKFINDER_FIELDS = {
   requestDelayMs: 'Milliseconds between files. LinkFinder has no pacing of its own, so the framework waits this long, and this is what the probe writes.',
   timeout: 'Per-request timeout in seconds.',
   regexFilter: 'Only keep endpoints matching this regex (-r), e.g. ^/api/.',
-  cookies: 'Cookie header value. LinkFinder takes cookies but not headers, so a bearer token in an Authorization header cannot be given to it.',
+  cookies: 'Cookie header value. Sent only to the target\'s own host and its subdomains. LinkFinder takes cookies but not headers, so a bearer token in an Authorization header cannot be given to it.',
   useFFUFAuth: 'Reuse the saved FFUF session, cookies only for this tool.',
   includeRelative: 'Keep relative hits such as v1/users, resolved against the file they were found in rather than the site root.',
   headers: 'Present in the config for symmetry, but LinkFinder does not send headers.',

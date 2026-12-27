@@ -5,6 +5,7 @@ import {
   buildSettingsPayload,
   invalidFields,
   isTruthy,
+  withLabels,
 } from './toolOptionSchema';
 
 // ONE hook behind both tool settings screens.
@@ -102,19 +103,27 @@ export function useToolSettings({ base, idPrefix, activeTarget, toolKey, show })
       if (!res.ok) {
         if (!silent) {
           setError(body.message
-            || `Could not load these settings (HTTP ${res.status}). If this is a 404, the API does not have this tool registry yet.`);
+            || `Could not load these settings (HTTP ${res.status}).${res.status === 404 ? ' The server may be older than this page. Update the app, then reload.' : ' Try again.'}`);
           setData(null);
         }
         return;
       }
-      setData(body);
+      // A hidden option changes nothing in a scan, so the window leaves it out and the next save drops
+      // a stored value without a warning.
+      const options = {};
+      const hidden = new Set();
+      Object.entries(body.options || {}).forEach(([k, meta]) => {
+        if (meta?.hidden) hidden.add(k);
+        else options[k] = meta;
+      });
+      setData({ ...body, options });
 
-      const options = body.options || {};
       const editing = {};
       const seen = {};
       const unknown = [];
       Object.entries(body.settings || {}).forEach(([k, v]) => {
         const meta = options[k];
+        if (hidden.has(k)) return;
         if (!meta) { unknown.push(k); return; }
         // A value that is already STORED is a committed decision, so anything wrong with it is shown
         // straight away rather than waiting for the operator to touch a field they did not set.
@@ -241,7 +250,7 @@ export function useToolSettings({ base, idPrefix, activeTarget, toolKey, show })
         // value measured to empty a scan, each with the reason. That reason is put on the FIELD it
         // names, because that is where the operator can act on it; whatever is about the request
         // rather than about a field stays at the top.
-        const message = body.message || `Could not save these settings (HTTP ${res.status}).`;
+        const message = body.message || `Could not save these settings (HTTP ${res.status}). Try again.`;
         const { fields, rest } = attributeServerMessage(message, options);
         setServerFieldErrors(fields);
         setTouched((prev) => {
@@ -249,13 +258,17 @@ export function useToolSettings({ base, idPrefix, activeTarget, toolKey, show })
           Object.keys(fields).forEach((k) => { next[k] = true; });
           return next;
         });
-        setError(rest || (Object.keys(fields).length === 0 ? message : ''));
+        setError(withLabels(rest || (Object.keys(fields).length === 0 ? message : ''), options));
         return false;
       }
       const parts = [];
-      if (body.inert_warning) parts.push(body.inert_warning);
+      if (body.inert_warning) parts.push(withLabels(body.inert_warning, options));
       if (body.advisory_warning) parts.push(body.advisory_warning);
-      if (Array.isArray(body.compose_warnings)) parts.push(...body.compose_warnings);
+      // The inert warning above already covers these options.
+      const inertKeys = Object.keys(body.inert || {});
+      (body.compose_warnings || [])
+        .filter((text) => !inertKeys.some((k) => text.startsWith(`${k} `)))
+        .forEach((text) => parts.push(withLabels(text, options)));
       if (body.pending_wiring) parts.push(body.pending_wiring);
       // A save that came back with warnings SUCCEEDED, but it is not the same event as a clean one,
       // and colouring both green is how a compose warning goes unread.
@@ -285,7 +298,7 @@ export function useToolSettings({ base, idPrefix, activeTarget, toolKey, show })
     }));
     const placed = new Set(out.flatMap((s) => s.keys));
     const stray = Object.keys(options).filter((k) => !placed.has(k)).sort(byLabel);
-    if (stray.length) out.push({ group: 'Ungrouped', keys: stray });
+    if (stray.length) out.push({ group: 'Other', keys: stray });
     return out.filter((s) => s.keys.length > 0);
   }, [options, groups]);
 

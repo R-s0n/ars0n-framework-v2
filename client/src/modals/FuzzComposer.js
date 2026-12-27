@@ -16,7 +16,7 @@ import {
   LoadingState,
   StatusPill,
 } from '../components/ui';
-import { formatCount } from '../utils/formatters';
+import { countOf, formatCount } from '../utils/formatters';
 import { useAuth } from '../contexts/AuthContext';
 
 const WORDLIST_GROUPS = [
@@ -28,9 +28,9 @@ const WORDLIST_GROUPS = [
 const ENCODERS = ['', 'urlencode', 'b64encode', 'hexencode'];
 
 const MODE_HELP = {
-  clusterbomb: 'Every combination of every list. Requests multiply, so two 2,500-word lists is 6.25 million.',
-  pitchfork: 'Lists advance together by index. ffuf recycles a shorter list from the start rather than stopping, so unequal lengths are refused here.',
-  sniper: 'One position at a time, the others resting at their real value. Takes a single wordlist.',
+  clusterbomb: 'Tries every combination of all lists. Two lists of 2,500 words make 6.25 million requests.',
+  pitchfork: 'Takes the first entry of every list, then the second, and so on. All lists must have the same length.',
+  sniper: 'Changes one position at a time and keeps the others at their normal value. Uses one word list.',
 };
 
 const BLANK_REQUEST = 'GET / HTTP/1.1\nHost: example.com\nAccept: */*\n\n';
@@ -638,7 +638,7 @@ export const FuzzComposer = forwardRef(function FuzzComposer(
             <span className="af-a5-hint af-tabular">
               {run.status === 'running'
                 ? `Step ${run.steps_done + 1} of ${run.steps_total}`
-                : `${run.findings_new || 0} new finding(s)`}
+                : countOf(run.findings_new || 0, 'new findings')}
             </span>
           </div>
         )}
@@ -909,7 +909,7 @@ export const FuzzComposer = forwardRef(function FuzzComposer(
                     </strong>
                   </div>
                   <div className="af-a5-hint">
-                    {s.ffuf_mode || 'clusterbomb'} &middot; {(s.positions || []).length} position(s)
+                    {s.ffuf_mode || 'clusterbomb'} &middot; {countOf((s.positions || []).length, 'positions')}
                   </div>
                   <div className="af-a5-inline mt-1">
                     <Button

@@ -1,4 +1,5 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
+import * as toasts from '../components/ui/ToastProvider';
 
 // Every start helper answers false after a refused start; useScanActions then frees the card at once.
 // The IP/Port helper throws instead, and its caller in App.js answers false.
@@ -13,19 +14,20 @@ const helpers = Object.entries(import.meta.glob('./initiate*.js', { eager: true 
 describe('scan start helpers', () => {
   beforeEach(() => {
     ['log', 'warn', 'error'].forEach((k) => vi.spyOn(console, k).mockImplementation(() => {}));
+    vi.spyOn(toasts, 'showToast').mockImplementation(() => {});
     vi.spyOn(globalThis, 'fetch').mockResolvedValue({
       ok: false,
       status: 500,
       statusText: 'Internal Server Error',
       headers: { get: () => null },
       json: async () => ({}),
-      text: async () => 'refused',
+      text: async () => 'Another scan of this target is running.',
     });
   });
 
   afterEach(() => vi.restoreAllMocks());
 
-  test.each(helpers)('%s answers false after a refused start', async (name, start) => {
+  test.each(helpers)('%s answers false after a refused start, says why and keeps the last scan', async (name, start) => {
     const type = /Company|AmassIntel/.test(name) ? 'Company' : 'Wildcard';
     const target = { id: 't-1', type, scope_target: '*.example.com' };
     const rest = Array.from({ length: start.length + 4 }, () => vi.fn());
@@ -33,6 +35,13 @@ describe('scan start helpers', () => {
     if (/(AmassEnum|Katana)Company/.test(name)) rest[0] = ['example.com'];
     expect(await start(target, ...rest)).toBe(false);
     expect(fetch).toHaveBeenCalled();
+    expect(toasts.showToast).toHaveBeenCalledWith(expect.objectContaining({
+      title: expect.stringMatching(/didn't start$/),
+      message: 'Another scan of this target is running.',
+    }));
+    // Nothing but the running flag, or the reason itself, is written: null or an empty list would clear the card.
+    const written = rest.filter((arg) => vi.isMockFunction(arg)).flatMap((setter) => setter.mock.calls.map(([value]) => value));
+    expect(written.filter((value) => typeof value !== 'boolean' && value !== 'Another scan of this target is running.')).toEqual([]);
     // Two people can each hold a target for the same domain, so a run that names a domain also
     // names the target it belongs to.
     const body = JSON.parse(fetch.mock.calls[0][1]?.body || '{}');

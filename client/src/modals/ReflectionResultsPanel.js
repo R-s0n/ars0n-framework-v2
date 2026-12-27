@@ -95,7 +95,7 @@ export const survivedSummary = (survived, status) => {
 export const EVIDENCE_SOURCE = {
   passive: {
     label: 'stored',
-    why: 'Read out of a request and response the crawl had already stored. NO TRAFFIC WAS SENT for '
+    why: 'Read out of a request and response the crawl had already stored. No traffic was sent for '
       + 'this row, and the value is one the crawl happened to send, so no dangerous character was '
       + 'ever tested. It proves the input is echoed and nothing about the encoding.',
   },

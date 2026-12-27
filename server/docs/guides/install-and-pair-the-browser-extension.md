@@ -23,7 +23,7 @@ summary: One pairing code, no password in the extension.
 ### 2. Pair the extension with your instance
 
 1. Sign in to Ars0n Framework v2 in your browser.
-2. Open **Account & Security** (or **Extension Pairing** from the account menu) and click **Generate pairing code**.
+2. Open **Account security > Tokens** and click **Generate pairing code**.
 3. Click the Ars0n extension icon in Chrome.
 4. Enter your framework address:
    - Local install: `http://localhost`
@@ -36,7 +36,7 @@ summary: One pairing code, no password in the extension.
 ## Check that it worked
 
 - The extension popup shows **Connected** along with your active URL scope target and its scope rules.
-- In Ars0n Framework **Account & Security**, the new `ars0n_ext_...` token appears under active extension tokens and can be revoked at any time with one click.
+- In Ars0n Framework **Account security**, the new `ars0n_ext_...` token appears under active extension tokens and can be revoked at any time with one click.
 
 ## If something goes wrong
 

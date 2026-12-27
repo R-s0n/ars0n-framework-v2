@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateCeWLScan = async (
   activeTarget,
@@ -31,9 +31,7 @@ const initiateCeWLScan = async (
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate CeWL scan');
-    }
+    await throwIfRefused(response);
 
     const data = await response.json();
     const scanId = data.scan_id;

@@ -305,7 +305,7 @@ func xssFuzzProof(line string, params []string, observed string) (param, payload
 func xssFuzzIncomplete(stdout, report string) string {
 	for _, line := range strings.Split(stripANSI(stdout), "\n") {
 		if why, found := strings.CutPrefix(strings.TrimSpace(line), "[-] Error: "); found {
-			return "xssFuzz ended early with: " + why
+			return "xssFuzz stopped early: " + why
 		}
 	}
 	return ""
@@ -359,7 +359,7 @@ func dalfoxIncomplete(stdout, report string) string {
 				return reason
 			}
 		}
-		return "dalfox reported the run incomplete without naming a reason (dalfox 3.2.4 does this when --limit or --scan-timeout cut a target short)"
+		return "dalfox reported that the scan is incomplete and gave no reason. It does this when its request limit or its time limit is reached"
 	}
 	return ""
 }

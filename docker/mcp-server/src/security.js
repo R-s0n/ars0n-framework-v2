@@ -422,7 +422,7 @@ async function authenticateHttpRequest(req, verifyAuthStatus, env = process.env)
         ok: false,
         status: 401,
         error: 'unauthorized',
-        message: 'Operator accounts are configured. Mint a scoped MCP token under Account Security or sign in with OAuth 2.1.',
+        message: 'Operator accounts are configured. Mint a scoped MCP token under Account security or sign in with OAuth 2.1.',
       };
     }
   } catch {

@@ -475,13 +475,13 @@ func TestDalfoxPathVectorReportsSuppressingTheOperatorsMining(t *testing.T) {
 		t.Errorf("mining was not turned off for the path vector: %v", args)
 	}
 	joined := strings.Join(warnings, " ")
-	if !strings.Contains(joined, "miningDictWord") {
+	if !strings.Contains(joined, "Parameter wordlist was not used") {
 		t.Errorf("the operator's wordlist was overridden silently: %q", joined)
 	}
 
 	// skipMiningDom asked for LESS mining and --skip-mining gives it that and more, so claiming it
 	// "was not applied" would be a false alarm. Only the settings that ask for more are reported.
-	if strings.Contains(joined, "skipMiningDom") {
+	if strings.Contains(joined, "Do not take names from the page") {
 		t.Errorf("a setting that --skip-mining supersedes was reported as overridden: %q", joined)
 	}
 	_, quiet := ComposeDalfox(v, map[string]any{"skipMiningDom": true}, "/tmp/r.jsonl")
@@ -557,7 +557,7 @@ func TestDalfoxTellsEveryPathVectorItCannotBeAimed(t *testing.T) {
 	if joined == "" {
 		t.Fatal("a path vector was scanned with no explanation of what a clean result would mean")
 	}
-	for _, want := range []string{"cannot be aimed", "discovery", "inject-marker", "NOT that payloads"} {
+	for _, want := range []string{"only if a part of it shows up on the page", "nothing was sent"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("the path warning does not mention %q, so it does not tell the operator what "+
 				"dalfox actually did: %q", want, joined)
@@ -689,7 +689,7 @@ func TestTheOptInSkipReasonSaysItWasAChoice(t *testing.T) {
 	if strings.Contains(strings.ToLower(reason), "cannot reach") {
 		t.Errorf("the opt-in reason reads as a capability limit: %q", reason)
 	}
-	for _, want := range []string{"scanBodyVectors", "not a clean result", "by default"} {
+	for _, want := range []string{"Turn on \"Test body vectors\"", "It is off so that"} {
 		if !strings.Contains(reason, want) {
 			t.Errorf("the opt-in reason does not mention %q, so it does not tell the operator what "+
 				"happened or how to change it: %q", want, reason)
@@ -822,7 +822,7 @@ func TestDomdigIncompleteCatchesARunThatNeverLoadedAPage(t *testing.T) {
 			if (why != "") != tc.wantFires {
 				t.Fatalf("fired = %v, want %v (reason %q)", why != "", tc.wantFires, why)
 			}
-			if tc.wantFires && !strings.Contains(why, "nothing was tested") {
+			if tc.wantFires && !strings.Contains(why, "nothing was tested") && !strings.Contains(why, "tests HTML pages only") {
 				t.Errorf("the reason does not say the vector is untested: %q", why)
 			}
 		})
@@ -874,7 +874,7 @@ func TestDomdigRefusesToScanWithoutFuzzMode(t *testing.T) {
 					t.Fatalf("composed %v instead of refusing: the query parameter is never fuzzed "+
 						"and the vector would be filed clean", args)
 				}
-				if len(warnings) == 0 || !strings.Contains(strings.Join(warnings, " "), "NOT scanned") {
+				if len(warnings) == 0 || !strings.Contains(strings.Join(warnings, " "), "DomDig did not run") {
 					t.Errorf("refused without telling the operator the vector was not scanned: %v", warnings)
 				}
 				return
@@ -1043,7 +1043,7 @@ func TestDomdigUnreadableReportIsNeverClean(t *testing.T) {
 	if why == "" {
 		t.Fatal("an unreadable report reported clean, so the dropped findings are invisible")
 	}
-	if !strings.Contains(why, "nothing was tested") {
+	if !strings.Contains(why, "counts as not tested") {
 		t.Errorf("the reason does not say the vector is untested: %q", why)
 	}
 

@@ -21,7 +21,7 @@ import {
   matchesReflectionFilter,
   GRADE_LABEL,
 } from '../data/reflectionGrades';
-import { formatCount } from '../utils/formatters';
+import { countOf, formatCount } from '../utils/formatters';
 
 const SIGNAL_LABEL = {
   jwt: ['JWT', 'Carries a JSON Web Token. Algorithm confusion, an unverified signature and a swapped subject all live here.'],
@@ -606,7 +606,7 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
         }
         tabs={<Tabs tabs={tabs} active={tab} onChange={setTab} />}
         closeInFooter
-        footerMeta={footerMeta || `${formatCount(vectors.length)} vectors`}
+        footerMeta={footerMeta || countOf(vectors.length, 'vectors')}
       >
         {tab === 'probes' && (
           <ReflectionResultsPanel key={reloadKey} activeTarget={activeTarget} />

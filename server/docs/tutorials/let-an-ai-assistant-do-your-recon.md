@@ -16,7 +16,7 @@ You will connect Claude Code (or another MCP client) to Ars0n Framework v2 with 
 
 ## Step by step
 
-1. Sign in to Ars0n Framework, open **Account & Security > API Tokens**, and mint a token scoped to `mcp:read` and `mcp:hunt` (do **not** grant `mcp:secrets`). Copy the `ars0n_mcp_...` value.
+1. Sign in to Ars0n Framework, open **Account security > Tokens**, and mint a token scoped to `mcp:read` and `mcp:hunt` (do **not** grant `mcp:secrets`). Copy the `ars0n_mcp_...` value.
 2. Connect Claude Code to `http://127.0.0.1:3001/mcp` with that Bearer token. See [Connect Claude Code](../assistants/connect-claude-code.md).
 3. Start a prompt that tells the assistant to check the target, adopt a recon agent role, and set a concrete goal before running scans:
 
