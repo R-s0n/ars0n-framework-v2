@@ -1,3 +1,5 @@
+import { targetFetch } from './scanPolling';
+import { notifyScanError } from './apiClient';
 const initiateCloudEnumScan = async (
   activeTarget,
   monitorCloudEnumScanStatus,
@@ -17,7 +19,7 @@ const initiateCloudEnumScan = async (
     const body = { company_name: companyName };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
     
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/cloud-enum/run`,
       {
         method: 'POST',
@@ -48,8 +50,10 @@ const initiateCloudEnumScan = async (
 
     return data;
   } catch (error) {
+    notifyScanError('Cloud Enum scan', error);
     console.error('[CLOUD-ENUM] Error initiating Cloud Enum scan:', error);
     setIsCloudEnumScanning(false);
+    return false;
   }
 };
 

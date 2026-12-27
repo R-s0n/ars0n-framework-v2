@@ -5,10 +5,73 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
+	"time"
 )
 
+const (
+	hackeroneAPIBaseURL     = "https://api.hackerone.com/v1/hackers/programs"
+	hackeroneHTTPTimeout    = 30 * time.Second
+	hackeroneMaxRespBytes   = 20 << 20 // 20 MB
+	hackeroneMaxReqBytes    = 1 << 20  // 1 MB
+	hackeroneMaxPageSize    = 100
+	hackeroneDefaultPerPage = 100
+)
+
+var (
+	hackeroneHandlePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$`)
+	hackeroneHTTPClient    = &http.Client{Timeout: hackeroneHTTPTimeout}
+)
+
+func buildHackerOneProgramURL(handle string) (string, error) {
+	handle = strings.TrimSpace(handle)
+	if !hackeroneHandlePattern.MatchString(handle) {
+		return "", fmt.Errorf("invalid HackerOne program handle")
+	}
+	u, err := url.Parse(hackeroneAPIBaseURL + "/" + url.PathEscape(handle))
+	if err != nil {
+		return "", err
+	}
+	q := url.Values{}
+	q.Set("include", "structured_scopes")
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+func buildHackerOneProgramsListURL(rawPageSize, rawPageNumber string) (string, error) {
+	size := hackeroneDefaultPerPage
+	if strings.TrimSpace(rawPageSize) != "" {
+		parsed, err := strconv.Atoi(strings.TrimSpace(rawPageSize))
+		if err != nil || parsed < 1 || parsed > hackeroneMaxPageSize {
+			return "", fmt.Errorf("page[size] must be an integer between 1 and %d", hackeroneMaxPageSize)
+		}
+		size = parsed
+	}
+
+	q := url.Values{}
+	q.Set("page[size]", strconv.Itoa(size))
+
+	if strings.TrimSpace(rawPageNumber) != "" {
+		parsed, err := strconv.Atoi(strings.TrimSpace(rawPageNumber))
+		if err != nil || parsed < 1 || parsed > 10000 {
+			return "", fmt.Errorf("page[number] must be a positive integer")
+		}
+		q.Set("page[number]", strconv.Itoa(parsed))
+	}
+
+	u, err := url.Parse(hackeroneAPIBaseURL)
+	if err != nil {
+		return "", err
+	}
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
 func TestHackerOneAPIKey(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, hackeroneMaxReqBytes)
 	var requestData struct {
 		APIKey string `json:"api_key"`
 	}
@@ -19,7 +82,7 @@ func TestHackerOneAPIKey(w http.ResponseWriter, r *http.Request) {
 	}
 
 	parts := strings.Split(requestData.APIKey, ":")
-	if len(parts) != 2 {
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		http.Error(w, "Invalid API key format", http.StatusBadRequest)
 		return
 	}
@@ -27,8 +90,7 @@ func TestHackerOneAPIKey(w http.ResponseWriter, r *http.Request) {
 	username := parts[0]
 	token := parts[1]
 
-	client := &http.Client{}
-	req, err := http.NewRequest("GET", "https://api.hackerone.com/v1/hackers/programs?page[size]=1", nil)
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, hackeroneAPIBaseURL+"?page%5Bsize%5D=1", nil)
 	if err != nil {
 		http.Error(w, "Failed to create request", http.StatusInternalServerError)
 		return
@@ -37,17 +99,18 @@ func TestHackerOneAPIKey(w http.ResponseWriter, r *http.Request) {
 	req.SetBasicAuth(username, token)
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := client.Do(req)
+	resp, err := hackeroneHTTPClient.Do(req)
 	if err != nil {
 		http.Error(w, "Failed to connect to HackerOne API", http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(resp.StatusCode)
 
-	if resp.StatusCode == 200 {
+	if resp.StatusCode == http.StatusOK {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"success": true,
 			"message": "API key is valid",
@@ -68,7 +131,7 @@ func GetHackerOneProgram(w http.ResponseWriter, r *http.Request) {
 	}
 
 	parts := strings.Split(apiKey, ":")
-	if len(parts) != 2 {
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		http.Error(w, "Invalid API key format", http.StatusBadRequest)
 		return
 	}
@@ -82,9 +145,13 @@ func GetHackerOneProgram(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	client := &http.Client{}
-	url := fmt.Sprintf("https://api.hackerone.com/v1/hackers/programs/%s?include=structured_scopes", programHandle)
-	req, err := http.NewRequest("GET", url, nil)
+	targetURL, err := buildHackerOneProgramURL(programHandle)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil)
 	if err != nil {
 		http.Error(w, "Failed to create request", http.StatusInternalServerError)
 		return
@@ -93,16 +160,16 @@ func GetHackerOneProgram(w http.ResponseWriter, r *http.Request) {
 	req.SetBasicAuth(username, token)
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := client.Do(req)
+	resp, err := hackeroneHTTPClient.Do(req)
 	if err != nil {
 		http.Error(w, "Failed to connect to HackerOne API", http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := ReadAllLimited(resp.Body, hackeroneMaxRespBytes)
 	if err != nil {
-		http.Error(w, "Failed to read response", http.StatusInternalServerError)
+		http.Error(w, "Failed to read response", http.StatusBadGateway)
 		return
 	}
 
@@ -119,7 +186,7 @@ func ListHackerOnePrograms(w http.ResponseWriter, r *http.Request) {
 	}
 
 	parts := strings.Split(apiKey, ":")
-	if len(parts) != 2 {
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		http.Error(w, "Invalid API key format", http.StatusBadRequest)
 		return
 	}
@@ -127,19 +194,16 @@ func ListHackerOnePrograms(w http.ResponseWriter, r *http.Request) {
 	username := parts[0]
 	token := parts[1]
 
-	pageNumber := r.URL.Query().Get("page[number]")
-	pageSize := r.URL.Query().Get("page[size]")
-	if pageSize == "" {
-		pageSize = "100"
+	targetURL, err := buildHackerOneProgramsListURL(
+		r.URL.Query().Get("page[size]"),
+		r.URL.Query().Get("page[number]"),
+	)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 
-	client := &http.Client{}
-	url := fmt.Sprintf("https://api.hackerone.com/v1/hackers/programs?page[size]=%s", pageSize)
-	if pageNumber != "" {
-		url += fmt.Sprintf("&page[number]=%s", pageNumber)
-	}
-
-	req, err := http.NewRequest("GET", url, nil)
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil)
 	if err != nil {
 		http.Error(w, "Failed to create request", http.StatusInternalServerError)
 		return
@@ -148,16 +212,16 @@ func ListHackerOnePrograms(w http.ResponseWriter, r *http.Request) {
 	req.SetBasicAuth(username, token)
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := client.Do(req)
+	resp, err := hackeroneHTTPClient.Do(req)
 	if err != nil {
 		http.Error(w, "Failed to connect to HackerOne API", http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := ReadAllLimited(resp.Body, hackeroneMaxRespBytes)
 	if err != nil {
-		http.Error(w, "Failed to read response", http.StatusInternalServerError)
+		http.Error(w, "Failed to read response", http.StatusBadGateway)
 		return
 	}
 

@@ -275,7 +275,7 @@ async function mount() {
 }
 
 const bodyText = (body) => body.textContent;
-const rowBadges = (body) => [...body.querySelectorAll('tbody tr td:first-child span')]
+const rowBadges = (body) => [...body.querySelectorAll('tbody tr td:first-child [data-reflection-badge]')]
   .map((s) => s.textContent);
 
 test('the table lists one row per input, worst first, with a word on every badge', async () => {

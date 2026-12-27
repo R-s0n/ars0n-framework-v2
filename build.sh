@@ -16,34 +16,60 @@
 # throttles container create/start/pull, NOT the build phase (verified on Compose v2.40 / Docker 29).
 # Serial, one `docker compose build <svc>` per service, is the only mechanism that actually works.
 #
-# Cached images are instant, so re-running this after a partial build only compiles what is missing.
-# Each service gets up to 3 attempts; the first two are plain retries (for a transient registry/proxy
-# hiccup), and the final attempt clears the build cache and rebuilds --no-cache so a corrupted or
-# wedged cache is recovered rather than retried against. On success the stack is started with
-# `docker compose up -d`.
+# Shared base images under docker/_bases/ are built FIRST so all downstream Python, Chromium, Alpine,
+# and Debian tool containers reuse one deduplicated base layer (saving gigabytes of disk space and
+# avoiding redundant apt-get/apk upgrades). Cached images are instant, so re-running this after a
+# partial build only compiles what is missing. Each image gets up to 3 attempts; the final attempt
+# rebuilds that single image with --no-cache without pruning the host's global Docker build cache.
 #
 # Usage:  ./build.sh
 set -eu
 
 compose() { docker compose "$@"; }
 
-echo ">>> Building images sequentially (this avoids the parallel-build races; cached layers are instant)"
+build_base() {
+  tag="$1"
+  ctx="$2"
+  attempt=1
+  max=3
+  while true; do
+    if [ "$attempt" -ge "$max" ]; then
+      printf '>>> [%s] build attempt %d (rebuilding --no-cache)\n' "$tag" "$attempt"
+      if docker build --no-cache -t "$tag" "$ctx"; then
+        break
+      fi
+      echo "!!! [$tag] failed after $attempt attempts. See the error above." >&2
+      exit 1
+    fi
+    printf '>>> [%s] build attempt %d\n' "$tag" "$attempt"
+    if docker build -t "$tag" "$ctx"; then
+      break
+    fi
+    attempt=$((attempt + 1))
+    sleep 8
+  done
+}
+
+echo ">>> Building 5 shared internal base images sequentially..."
+build_base "ars0n-base-alpine:v2" "docker/_bases/alpine"
+build_base "ars0n-base-debian:v2" "docker/_bases/debian"
+build_base "ars0n-base-chromium:v2" "docker/_bases/chromium"
+build_base "ars0n-base-node-chromium:v2" "docker/_bases/node-chromium"
+build_base "ars0n-base-python311:v2" "docker/_bases/python311"
+
+echo ">>> Building service images sequentially (avoids parallel-build races; cached layers are instant)..."
 for svc in $(compose config --services); do
   attempt=1
   max=3
   while true; do
     if [ "$attempt" -ge "$max" ]; then
-      # Final attempt. Attempts 1..N-1 reused the SAME build cache, and a plain retry against it
-      # cannot recover the failures that corrupt or wedge the cache itself: a bad BuildKit snapshot
-      # ("failed to prepare extraction snapshot ... parent snapshot does not exist"), a stuck solve
-      # ("Internal: context deadline exceeded"), or a half-exported image ("image ... already
-      # exists"). So on the last try we clear the build cache and compile this one service clean.
-      printf '>>> [%s] build attempt %d (clearing build cache, rebuilding --no-cache)\n' "$svc" "$attempt"
-      docker builder prune -f >/dev/null 2>&1 || true
+      # Final attempt: rebuild this single service with --no-cache without wiping the host's
+      # global Docker build cache (which affects unrelated projects).
+      printf '>>> [%s] build attempt %d (rebuilding --no-cache)\n' "$svc" "$attempt"
       if compose build --no-cache "$svc"; then
         break
       fi
-      echo "!!! [$svc] failed after $attempt attempts (including a pruned clean rebuild). See the error above." >&2
+      echo "!!! [$svc] failed after $attempt attempts (including --no-cache). See the error above." >&2
       echo "!!! If it mentions 'parent snapshot does not exist', the containerd image store is wedged:" >&2
       echo "!!! restart Docker Desktop, then re-run ./build.sh (built images are cached)." >&2
       exit 1
@@ -56,6 +82,19 @@ for svc in $(compose config --services); do
     sleep 8
   done
 done
+
+echo ">>> Pre-pulling pinned multi-arch OWASP Amass image..."
+if ! docker pull "caffix/amass:v4.2.0@sha256:b11100806a4fd31990103a92d296cd5b7dd5442502e3cf51aceeeaa397305d08"; then
+  echo "!!! Warning: could not pre-pull caffix/amass:v4.2.0 (will pull on first Amass scan)." >&2
+fi
+
+if [ -z "${DOCKER_SOCK_GID:-}" ] && [ -S /var/run/docker.sock ]; then
+  sock_gid="$(stat -c '%g' /var/run/docker.sock 2>/dev/null || stat -f '%g' /var/run/docker.sock 2>/dev/null || true)"
+  if [ -n "$sock_gid" ]; then
+    export DOCKER_SOCK_GID="$sock_gid"
+    echo ">>> Detected /var/run/docker.sock GID=${DOCKER_SOCK_GID} for non-root docker-broker"
+  fi
+fi
 
 echo ">>> All images built. Starting the stack..."
 compose up -d

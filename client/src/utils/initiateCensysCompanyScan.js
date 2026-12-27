@@ -1,3 +1,5 @@
+import { targetFetch } from './scanPolling';
+import { notifyScanError } from './apiClient';
 const initiateCensysCompanyScan = async (
   activeTarget,
   monitorCensysCompanyScanStatus,
@@ -17,7 +19,7 @@ const initiateCensysCompanyScan = async (
     const body = { company_name: companyName };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
     
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/censys-company/run`,
       {
         method: 'POST',
@@ -48,8 +50,10 @@ const initiateCensysCompanyScan = async (
 
     return data;
   } catch (error) {
+    notifyScanError('Censys Company scan', error);
     console.error('[CENSYS-COMPANY] Error initiating Censys Company scan:', error);
     setIsCensysCompanyScanning(false);
+    return false;
   }
 };
 

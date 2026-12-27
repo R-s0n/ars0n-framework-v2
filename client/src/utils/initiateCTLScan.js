@@ -1,3 +1,5 @@
+import { targetFetch } from './scanPolling';
+import { notifyScanError } from './apiClient';
 const initiateCTLScan = async (
   activeTarget,
   monitorCTLScanStatus,
@@ -14,7 +16,7 @@ const initiateCTLScan = async (
   try {
     const body = { fqdn: domain };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/ctl/run`,
       {
         method: 'POST',
@@ -44,8 +46,10 @@ const initiateCTLScan = async (
 
     return data;
   } catch (error) {
+    notifyScanError('CTL scan', error);
     console.error('Error initiating CTL scan:', error);
     setIsCTLScanning(false);
+    return false;
   }
 };
 

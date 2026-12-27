@@ -93,30 +93,6 @@ func RunMetabigorCompanyScan(w http.ResponseWriter, r *http.Request) {
 	scanID := uuid.New().String()
 	log.Printf("[METABIGOR-COMPANY] [INFO] Generated new scan ID: %s", scanID)
 
-	createTableQuery := `
-		CREATE TABLE IF NOT EXISTS metabigor_company_scans (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			scan_id UUID NOT NULL UNIQUE,
-			company_name TEXT NOT NULL,
-			status VARCHAR(50) NOT NULL,
-			result TEXT,
-			error TEXT,
-			stdout TEXT,
-			stderr TEXT,
-			command TEXT,
-			execution_time TEXT,
-			created_at TIMESTAMP DEFAULT NOW(),
-			scope_target_id UUID REFERENCES scope_targets(id) ON DELETE CASCADE,
-			auto_scan_session_id UUID REFERENCES auto_scan_sessions(id) ON DELETE SET NULL
-		);`
-	_, err = dbPool.Exec(context.Background(), createTableQuery)
-	if err != nil {
-		log.Printf("[METABIGOR-COMPANY] [ERROR] Failed to create metabigor_company_scans table: %v", err)
-		http.Error(w, "Failed to create scan table.", http.StatusInternalServerError)
-		return
-	}
-	log.Printf("[METABIGOR-COMPANY] [INFO] Ensured metabigor_company_scans table exists")
-
 	var insertQuery string
 	var args []interface{}
 	if payload.AutoScanSessionID != nil && *payload.AutoScanSessionID != "" {
@@ -144,6 +120,11 @@ func RunMetabigorCompanyScan(w http.ResponseWriter, r *http.Request) {
 func ExecuteMetabigorCompanyScan(scanID, companyName string) {
 	log.Printf("[METABIGOR-COMPANY] [INFO] Starting Metabigor Company scan execution for company %s (scan ID: %s)", companyName, scanID)
 	startTime := time.Now()
+	ctx, finishRun := BeginScanRun("metabigor_company", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "metabigor_company", scanID) {
+		return
+	}
 
 	// Create structured data tables
 	createMetabigorTables()
@@ -157,7 +138,7 @@ func ExecuteMetabigorCompanyScan(scanID, companyName string) {
 	// behaviours that change what a scan searches for and what it keeps, and neither was visible
 	// anywhere before.
 	scopeTargetID := companyScopeTargetForScan(
-		context.Background(), "metabigor_company_scans", scanID, "metabigor_company")
+		ctx, "metabigor_company_scans", scanID, "metabigor_company")
 	tool, settings, notes := companyRunnerSettings(scopeTargetID, "metabigor_company")
 	metabigorArgs, composeNotes := metabigorCompanyCommandArgs(tool, settings)
 	notes = append(notes, composeNotes...)
@@ -172,7 +153,7 @@ func ExecuteMetabigorCompanyScan(scanID, companyName string) {
 		command := metabigorCommandLog(name, metabigorArgs...)
 		log.Printf("[METABIGOR-COMPANY] [DEBUG] Executing command: %s", command)
 
-		outStr, err := metabigorStdin(name, metabigorArgs...)
+		outStr, err := metabigorStdin(ctx, scanID, name, metabigorArgs...)
 		output := []byte(outStr)
 		if err != nil {
 			return string(output), 0, err
@@ -195,9 +176,17 @@ func ExecuteMetabigorCompanyScan(scanID, companyName string) {
 		return string(output), resultCount, nil
 	}
 
+	if ScanStopped(ctx, "metabigor_company", scanID) {
+		return
+	}
+
 	// First attempt with original company name
 	log.Printf("[METABIGOR-COMPANY] [INFO] Attempting scan with original company name: '%s'", companyName)
 	output, resultCount, err := executeScan(companyName)
+	if ScanStopped(ctx, "metabigor_company", scanID) {
+		UpdateMetabigorCompanyScanStatus(scanID, "cancelled", "{}", "", "", time.Since(startTime).String())
+		return
+	}
 
 	if err != nil {
 		log.Printf("[METABIGOR-COMPANY] [ERROR] Metabigor command failed: %v", err)
@@ -213,10 +202,18 @@ func ExecuteMetabigorCompanyScan(scanID, companyName string) {
 	// different company, and `--org` matches AS descriptions by SUBSTRING, so a de-spaced name matches
 	// more descriptions and every matched range is later dialled by the on-prem port scanner.
 	if resultCount == 0 && strings.Contains(companyName, " ") && metabigorCompanyRetryWithoutSpaces(settings) {
+		if ScanStopped(ctx, "metabigor_company", scanID) {
+			UpdateMetabigorCompanyScanStatus(scanID, "cancelled", "{}", "", "", time.Since(startTime).String())
+			return
+		}
 		companyNameNoSpaces := strings.ReplaceAll(companyName, " ", "")
 		log.Printf("[METABIGOR-COMPANY] [INFO] No results found with original name. Retrying with no spaces: '%s'", companyNameNoSpaces)
 
 		retryOutput, retryResultCount, retryErr := executeScan(companyNameNoSpaces)
+		if ScanStopped(ctx, "metabigor_company", scanID) {
+			UpdateMetabigorCompanyScanStatus(scanID, "cancelled", "{}", "", "", time.Since(startTime).String())
+			return
+		}
 
 		if retryErr != nil {
 			log.Printf("[METABIGOR-COMPANY] [ERROR] Retry command also failed: %v", retryErr)
@@ -232,6 +229,11 @@ func ExecuteMetabigorCompanyScan(scanID, companyName string) {
 		} else {
 			log.Printf("[METABIGOR-COMPANY] [INFO] Retry also yielded no results. Using original scan output.")
 		}
+	}
+
+	if ScanStopped(ctx, "metabigor_company", scanID) {
+		UpdateMetabigorCompanyScanStatus(scanID, "cancelled", "{}", "", "", time.Since(startTime).String())
+		return
 	}
 
 	log.Printf("[METABIGOR-COMPANY] [DEBUG] Final output (found %d results): %s", resultCount, output)
@@ -261,60 +263,7 @@ func ExecuteMetabigorCompanyScan(scanID, companyName string) {
 }
 
 func createMetabigorTables() {
-	// Create network ranges table
-	networkTableQuery := `
-		CREATE TABLE IF NOT EXISTS metabigor_network_ranges (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			scan_id UUID NOT NULL,
-			cidr_block VARCHAR(50),
-			asn VARCHAR(20),
-			organization TEXT,
-			country VARCHAR(10),
-			scan_type VARCHAR(20),
-			created_at TIMESTAMP DEFAULT NOW()
-		);`
-
-	_, err := dbPool.Exec(context.Background(), networkTableQuery)
-	if err != nil {
-		log.Printf("[METABIGOR] [ERROR] Failed to create metabigor_network_ranges table: %v", err)
-	}
-
-	// Create ASN data table
-	asnTableQuery := `
-		CREATE TABLE IF NOT EXISTS metabigor_asn_data (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			scan_id UUID NOT NULL,
-			asn_number VARCHAR(20),
-			organization TEXT,
-			country VARCHAR(10),
-			scan_type VARCHAR(20),
-			created_at TIMESTAMP DEFAULT NOW()
-		);`
-
-	_, err = dbPool.Exec(context.Background(), asnTableQuery)
-	if err != nil {
-		log.Printf("[METABIGOR] [ERROR] Failed to create metabigor_asn_data table: %v", err)
-	}
-
-	// Create IP intelligence table
-	ipIntelTableQuery := `
-		CREATE TABLE IF NOT EXISTS metabigor_ip_intelligence (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			scan_id UUID NOT NULL,
-			ip_address INET,
-			asn VARCHAR(20),
-			organization TEXT,
-			country VARCHAR(10),
-			city VARCHAR(100),
-			open_ports INTEGER[],
-			services TEXT[],
-			created_at TIMESTAMP DEFAULT NOW()
-		);`
-
-	_, err = dbPool.Exec(context.Background(), ipIntelTableQuery)
-	if err != nil {
-		log.Printf("[METABIGOR] [ERROR] Failed to create metabigor_ip_intelligence table: %v", err)
-	}
+	// Schema is created upfront by server/migrations/0001_v2_0_baseline.sql and 0002_fk_integrity_cleanup.sql.
 }
 
 // ParseAndStoreMetabigorResults keeps every range metabigor returned, which is what the netd and asn
@@ -440,7 +389,7 @@ func InsertMetabigorASNData(scanID, asnNumber, organization, country, scanType s
 
 func UpdateMetabigorCompanyScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[METABIGOR-COMPANY] [INFO] Updating Metabigor Company scan status for scan ID %s to %s", scanID, status)
-	query := `UPDATE metabigor_company_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
+	query := `UPDATE metabigor_company_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
@@ -523,30 +472,6 @@ func GetMetabigorCompanyScansForScopeTarget(w http.ResponseWriter, r *http.Reque
 	if scopeTargetID == "" {
 		log.Printf("[METABIGOR-COMPANY] [ERROR] No scope target ID provided")
 		http.Error(w, "No scope target ID provided", http.StatusBadRequest)
-		return
-	}
-
-	// Ensure the table exists before trying to query it
-	createTableQuery := `
-		CREATE TABLE IF NOT EXISTS metabigor_company_scans (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			scan_id UUID NOT NULL UNIQUE,
-			company_name TEXT NOT NULL,
-			status VARCHAR(50) NOT NULL,
-			result TEXT,
-			error TEXT,
-			stdout TEXT,
-			stderr TEXT,
-			command TEXT,
-			execution_time TEXT,
-			created_at TIMESTAMP DEFAULT NOW(),
-			scope_target_id UUID REFERENCES scope_targets(id) ON DELETE CASCADE,
-			auto_scan_session_id UUID REFERENCES auto_scan_sessions(id) ON DELETE SET NULL
-		);`
-	_, err := dbPool.Exec(context.Background(), createTableQuery)
-	if err != nil {
-		log.Printf("[METABIGOR-COMPANY] [ERROR] Failed to create metabigor_company_scans table: %v", err)
-		http.Error(w, "Failed to create scan table.", http.StatusInternalServerError)
 		return
 	}
 
@@ -726,14 +651,23 @@ func RunMetabigorNetdScan(w http.ResponseWriter, r *http.Request) {
 func ExecuteMetabigorNetdScan(scanID, companyName string) {
 	log.Printf("[METABIGOR-NETD] [INFO] Starting dynamic network scan for company %s (scan ID: %s)", companyName, scanID)
 	startTime := time.Now()
+	ctx, finishRun := BeginScanRun("metabigor_company", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "metabigor_company", scanID) {
+		return
+	}
 
 	netdArgs := []string{"metabigor", "netd", "--org"}
 	command := metabigorCommandLog(companyName, netdArgs...)
 
 	log.Printf("[METABIGOR-NETD] [DEBUG] Executing command: %s", command)
 
-	outStr, err := metabigorStdin(companyName, netdArgs...)
+	outStr, err := metabigorStdin(ctx, scanID, companyName, netdArgs...)
 	output := []byte(outStr)
+	if ScanStopped(ctx, "metabigor_company", scanID) {
+		UpdateMetabigorCompanyScanStatus(scanID, "cancelled", "{}", "", command, time.Since(startTime).String())
+		return
+	}
 	if err != nil {
 		log.Printf("[METABIGOR-NETD] [ERROR] Command failed: %v", err)
 		UpdateMetabigorCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Command failed: %v\nOutput: %s", err, string(output)), command, time.Since(startTime).String())
@@ -800,6 +734,11 @@ func RunMetabigorASNScan(w http.ResponseWriter, r *http.Request) {
 func ExecuteMetabigorASNScan(scanID, asnNumber, scanType string) {
 	log.Printf("[METABIGOR-ASN] [INFO] Starting ASN scan for %s using %s (scan ID: %s)", asnNumber, scanType, scanID)
 	startTime := time.Now()
+	ctx, finishRun := BeginScanRun("metabigor_company", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "metabigor_company", scanID) {
+		return
+	}
 
 	asnArgs := []string{"metabigor", "net", "--asn"}
 	if scanType == "netd" {
@@ -809,8 +748,12 @@ func ExecuteMetabigorASNScan(scanID, asnNumber, scanType string) {
 
 	log.Printf("[METABIGOR-ASN] [DEBUG] Executing command: %s", command)
 
-	outStr, err := metabigorStdin(asnNumber, asnArgs...)
+	outStr, err := metabigorStdin(ctx, scanID, asnNumber, asnArgs...)
 	output := []byte(outStr)
+	if ScanStopped(ctx, "metabigor_company", scanID) {
+		UpdateMetabigorCompanyScanStatus(scanID, "cancelled", "{}", "", command, time.Since(startTime).String())
+		return
+	}
 	if err != nil {
 		log.Printf("[METABIGOR-ASN] [ERROR] Command failed: %v", err)
 		UpdateMetabigorCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Command failed: %v\nOutput: %s", err, string(output)), command, time.Since(startTime).String())
@@ -878,6 +821,11 @@ func RunMetabigorIPIntelligence(w http.ResponseWriter, r *http.Request) {
 func ExecuteMetabigorIPIntelligence(scanID, ipList, scanType string) {
 	log.Printf("[METABIGOR-IP] [INFO] Starting IP intelligence scan (scan ID: %s)", scanID)
 	startTime := time.Now()
+	ctx, finishRun := BeginScanRun("metabigor_company", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "metabigor_company", scanID) {
+		return
+	}
 
 	ipArgs := []string{"metabigor", "ipc", "--json"}
 	if scanType == "open" {
@@ -887,8 +835,12 @@ func ExecuteMetabigorIPIntelligence(scanID, ipList, scanType string) {
 
 	log.Printf("[METABIGOR-IP] [DEBUG] Executing command: %s", command)
 
-	outStr, err := metabigorStdin(ipList, ipArgs...)
+	outStr, err := metabigorStdin(ctx, scanID, ipList, ipArgs...)
 	output := []byte(outStr)
+	if ScanStopped(ctx, "metabigor_company", scanID) {
+		UpdateMetabigorCompanyScanStatus(scanID, "cancelled", "{}", "", command, time.Since(startTime).String())
+		return
+	}
 	if err != nil {
 		log.Printf("[METABIGOR-IP] [ERROR] Command failed: %v", err)
 		UpdateMetabigorCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Command failed: %v\nOutput: %s", err, string(output)), command, time.Since(startTime).String())
@@ -1078,13 +1030,19 @@ func DeleteAllMetabigorNetworkRanges(w http.ResponseWriter, r *http.Request) {
 // The fix is not escaping. Escaping keeps the shell and keeps the class of bug alive. There is no
 // shell here at all: argv is passed as a slice and the subject goes down stdin, which is what the
 // `echo |` was faking. Nothing in argv is caller-controlled.
-func metabigorStdin(subject string, args ...string) (string, error) {
-	argv := append([]string{"exec", "-i", "ars0n-framework-v2-metabigor-1"}, args...)
-	cmd := exec.Command("/usr/bin/docker", argv...)
+func metabigorStdin(ctx context.Context, scanID, subject string, args ...string) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	argv := append([]string{"docker", "exec", "-i", "ars0n-framework-v2-metabigor-1"}, args...)
+	runCtx, runCancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer runCancel()
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
 	// The trailing newline matters: metabigor reads stdin line by line and a subject with no newline
 	// is never delivered.
 	cmd.Stdin = strings.NewReader(subject + "\n")
 	out, err := cmd.CombinedOutput()
+	stopWatch()
 	return string(out), err
 }
 
@@ -1096,10 +1054,11 @@ func metabigorCommandLog(subject string, args ...string) string {
 }
 
 // metabigorStdinCommandForTest exposes the constructed command without running it, so the injection
-// guard can assert on argv and stdin rather than trusting a description.
-func metabigorStdinCommandForTest(subject string, args ...string) *exec.Cmd {
-	argv := append([]string{"exec", "-i", "ars0n-framework-v2-metabigor-1"}, args...)
-	cmd := exec.Command("/usr/bin/docker", argv...)
+// guard can assert on argv, scan tagging and stdin rather than trusting a description.
+func metabigorStdinCommandForTest(scanID, subject string, args ...string) *exec.Cmd {
+	argv := append([]string{"docker", "exec", "-i", "ars0n-framework-v2-metabigor-1"}, args...)
+	tagged := TagDockerArgsWithScanID(argv, scanID)
+	cmd := exec.Command(tagged[0], tagged[1:]...)
 	cmd.Stdin = strings.NewReader(subject + "\n")
 	return cmd
 }

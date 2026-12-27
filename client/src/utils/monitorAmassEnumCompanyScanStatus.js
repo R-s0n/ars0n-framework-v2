@@ -1,4 +1,4 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
 const monitorAmassEnumCompanyScanStatus = async (
   scanId, 
   setIsScanning, 
@@ -13,7 +13,7 @@ const monitorAmassEnumCompanyScanStatus = async (
   
   const poll = async () => {
     try {
-      const response = await fetch(
+      const response = await targetFetch(
         `/api/amass-enum-company/status/${scanId}`
       );
       
@@ -47,7 +47,7 @@ const monitorAmassEnumCompanyScanStatus = async (
         // Fetch cloud domains if scan completed successfully
         if (setAmassEnumCompanyCloudDomains) {
           try {
-            const cloudDomainsResponse = await fetch(
+            const cloudDomainsResponse = await targetFetch(
               `/api/amass-enum-company/${scanId}/cloud-domains`
             );
             
@@ -63,7 +63,7 @@ const monitorAmassEnumCompanyScanStatus = async (
         // Refresh the complete scan list when scan completes to ensure UI consistency
         if (activeTarget && setAmassEnumCompanyScans) {
           try {
-            const refreshResponse = await fetch(
+            const refreshResponse = await targetFetch(
               `/api/scopetarget/${activeTarget.id}/scans/amass-enum-company`
             );
             if (refreshResponse.ok) {
@@ -87,10 +87,6 @@ const monitorAmassEnumCompanyScanStatus = async (
         }
         
         return scanStatus;
-      } else if (scanStatus.status === 'failed' || scanStatus.status === 'error') {
-        setIsScanning(false);
-        console.error('Amass Enum Company scan failed:', scanStatus.error);
-        return scanStatus;
       } else if (scanStatus.status === 'pending' || scanStatus.status === 'running') {
         attempts++;
         
@@ -102,6 +98,10 @@ const monitorAmassEnumCompanyScanStatus = async (
         
         // Continue polling
         pollTimeout(poll, 1000);
+      } else {
+        setIsScanning(false);
+        console.error('Amass Enum Company scan ended:', scanStatus.status, scanStatus.error);
+        return scanStatus;
       }
     } catch (error) {
       console.error('Error monitoring Amass Enum Company scan:', error);

@@ -1,3 +1,5 @@
+import { targetFetch } from './scanPolling';
+import { notifyScanError } from './apiClient';
 const initiateGauScan = async (
   activeTarget,
   monitorGauScanStatus,
@@ -24,7 +26,7 @@ const initiateGauScan = async (
       }
     };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/gau/run`,
       {
         method: 'POST',
@@ -54,8 +56,10 @@ const initiateGauScan = async (
 
     return data;
   } catch (error) {
+    notifyScanError('Gau scan', error);
     console.error('Error initiating GAU scan:', error);
     setIsGauScanning(false);
+    return false;
   }
 };
 

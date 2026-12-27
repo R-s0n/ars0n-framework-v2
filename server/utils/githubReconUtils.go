@@ -61,30 +61,6 @@ func RunGitHubReconScan(w http.ResponseWriter, r *http.Request) {
 	scanID := uuid.New().String()
 	log.Printf("[GITHUB-RECON] [INFO] Generated new scan ID: %s", scanID)
 
-	createTableQuery := `
-		CREATE TABLE IF NOT EXISTS github_recon_scans (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			scan_id UUID NOT NULL UNIQUE,
-			company_name TEXT NOT NULL,
-			status VARCHAR(50) NOT NULL,
-			result TEXT,
-			error TEXT,
-			stdout TEXT,
-			stderr TEXT,
-			command TEXT,
-			execution_time TEXT,
-			created_at TIMESTAMP DEFAULT NOW(),
-			scope_target_id UUID REFERENCES scope_targets(id) ON DELETE CASCADE,
-			auto_scan_session_id UUID REFERENCES auto_scan_sessions(id) ON DELETE SET NULL
-		);`
-	_, err = dbPool.Exec(context.Background(), createTableQuery)
-	if err != nil {
-		log.Printf("[GITHUB-RECON] [ERROR] Failed to create github_recon_scans table: %v", err)
-		http.Error(w, "Failed to create scan table.", http.StatusInternalServerError)
-		return
-	}
-	log.Printf("[GITHUB-RECON] [INFO] Ensured github_recon_scans table exists")
-
 	var insertQuery string
 	var args []interface{}
 	if payload.AutoScanSessionID != nil && *payload.AutoScanSessionID != "" {
@@ -112,11 +88,16 @@ func RunGitHubReconScan(w http.ResponseWriter, r *http.Request) {
 func ExecuteGitHubReconScan(scanID, companyName string) {
 	log.Printf("[GITHUB-RECON] [INFO] Starting GitHub Recon scan execution for company %s (scan ID: %s)", companyName, scanID)
 	startTime := time.Now()
+	ctx, finishRun := BeginScanRun("github_recon", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "github_recon", scanID) {
+		return
+	}
 
 	// Get GitHub API key from database
-	var apiKeyJSON string
+	var keyRowID, rawKeyValue string
 	err := dbPool.QueryRow(context.Background(),
-		`SELECT api_key_value FROM api_keys WHERE tool_name = 'GitHub' LIMIT 1`).Scan(&apiKeyJSON)
+		`SELECT id, api_key_value FROM api_keys WHERE tool_name = 'GitHub' ORDER BY created_at DESC LIMIT 1`).Scan(&keyRowID, &rawKeyValue)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			log.Printf("[GITHUB-RECON] [ERROR] No GitHub API key found in database")
@@ -125,6 +106,12 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 		}
 		log.Printf("[GITHUB-RECON] [ERROR] Failed to get GitHub API key: %v", err)
 		UpdateGitHubReconScanStatus(scanID, "error", "", "", fmt.Sprintf("Failed to get GitHub API key: %v", err), "", time.Since(startTime).String())
+		return
+	}
+	apiKeyJSON, derr := DecryptSecretString("api_keys", keyRowID, "api_key_value", rawKeyValue)
+	if derr != nil {
+		log.Printf("[GITHUB-RECON] [ERROR] Failed to decrypt GitHub API key: %v", derr)
+		UpdateGitHubReconScanStatus(scanID, "error", "", "", "Failed to decrypt GitHub API key", "", time.Since(startTime).String())
 		return
 	}
 
@@ -152,7 +139,6 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 	// FOUR OF THIS TOOL'S OPTIONS CANNOT BE HONOURED HERE AT ALL - they are values inside the vendored
 	// python script, not flags on it - and companyUnwireableNotes puts that on the scan row rather than
 	// letting a saved setting quietly do nothing.
-	ctx := context.Background()
 	scopeTargetID := companyScopeTargetForScan(ctx, "github_recon_scans", scanID, "github_recon")
 	tool, settings, notes := companyRunnerSettings(scopeTargetID, "github_recon")
 	plan := githubReconPlanFor(companyName, companyFirstConsolidatedRootDomain(ctx, scopeTargetID), settings)
@@ -169,8 +155,10 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 		companyName, domainName, plan.SeedMode)
 
 	// First, check if the GitHub recon container is running
-	checkCmd := exec.Command("docker", "ps", "--filter", "name=ars0n-framework-v2-github-recon-1", "--format", "{{.Status}}")
+	hkCtx, hkCancel := scanHousekeepingCtx(ctx)
+	checkCmd := exec.CommandContext(hkCtx, "docker", "ps", "--filter", "name=ars0n-framework-v2-github-recon-1", "--format", "{{.Status}}")
 	checkOutput, err := checkCmd.Output()
+	hkCancel()
 	if err != nil {
 		log.Printf("[GITHUB-RECON] [ERROR] Failed to check container status: %v", err)
 		UpdateGitHubReconScanStatus(scanID, "error", "", "", fmt.Sprintf("Failed to check container status: %v", err), "", time.Since(startTime).String())
@@ -187,8 +175,10 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 	}
 
 	// Debug: Check what's in the container
-	debugCmd := exec.Command("docker", "exec", "ars0n-framework-v2-github-recon-1", "ls", "-la", "/app/github-search")
+	hkCtx2, hkCancel2 := scanHousekeepingCtx(ctx)
+	debugCmd := exec.CommandContext(hkCtx2, "docker", "exec", "ars0n-framework-v2-github-recon-1", "ls", "-la", "/app/github-search")
 	debugOutput, debugErr := debugCmd.Output()
+	hkCancel2()
 	if debugErr != nil {
 		log.Printf("[GITHUB-RECON] [DEBUG] Failed to list directory contents: %v", debugErr)
 	} else {
@@ -196,8 +186,10 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 	}
 
 	// Debug: Check if the Python script exists
-	pythonCheckCmd := exec.Command("docker", "exec", "ars0n-framework-v2-github-recon-1", "ls", "-la", plan.ScriptPath)
+	hkCtx3, hkCancel3 := scanHousekeepingCtx(ctx)
+	pythonCheckCmd := exec.CommandContext(hkCtx3, "docker", "exec", "ars0n-framework-v2-github-recon-1", "ls", "-la", plan.ScriptPath)
 	pythonCheckOutput, pythonCheckErr := pythonCheckCmd.Output()
+	hkCancel3()
 	if pythonCheckErr != nil {
 		log.Printf("[GITHUB-RECON] [DEBUG] Python script check failed: %v", pythonCheckErr)
 	} else {
@@ -205,12 +197,18 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 	}
 
 	// Debug: Check the script help to see available parameters
-	helpCmd := exec.Command("docker", "exec", "ars0n-framework-v2-github-recon-1", "python3", plan.ScriptPath, "-h")
+	hkCtx4, hkCancel4 := scanHousekeepingCtx(ctx)
+	helpCmd := exec.CommandContext(hkCtx4, "docker", "exec", "ars0n-framework-v2-github-recon-1", "python3", plan.ScriptPath, "-h")
 	helpOutput, helpErr := helpCmd.Output()
+	hkCancel4()
 	if helpErr != nil {
 		log.Printf("[GITHUB-RECON] [DEBUG] Failed to get help output: %v", helpErr)
 	} else {
 		log.Printf("[GITHUB-RECON] [DEBUG] Script help output:\n%s", string(helpOutput))
+	}
+
+	if ScanStopped(ctx, "github_recon", scanID) {
+		return
 	}
 
 	// Construct the command with unbuffered Python output.
@@ -224,18 +222,19 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 
 	var stdout, stderr bytes.Buffer
 
-	// The wall-clock deadline. 120 seconds unless a target says otherwise, and it is the ONLY deadline
-	// the framework imposes on this tool. Worth knowing when raising it: killing the local `docker
-	// exec` does NOT kill python inside the container, so a timed-out scan leaves the script running,
-	// still fetching files and still spending the rate limit of a token the framework thinks is idle.
-	scanCtx, cancel := context.WithTimeout(context.Background(), plan.ScanTimeout)
+	// The wall-clock deadline (default 120s unless a target overrides it). NewTaggedDockerCommand
+	// tags the exec with ARS0N_SCAN_ID and kills the Python process inside the container if the
+	// deadline expires so timed-out scans cannot keep spending GitHub API rate limits.
+	scanCtx, cancel := RunWithTimeLimit(ctx, plan.ScanTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(scanCtx, argv[0], argv[1:]...)
+	cmd, stopWatch := NewTaggedDockerCommand(scanCtx, scanID, argv)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	log.Printf("[GITHUB-RECON] [DEBUG] Executing command: %s", cmd.String())
+	redactedCommand := githubReconRedactToken(cmd.String(), apiKey)
+	log.Printf("[GITHUB-RECON] [DEBUG] Executing command: %s", redactedCommand)
 
 	err = cmd.Run()
+	stopWatch()
 	stdoutStr := stdout.String()
 	stderrStr := stderr.String()
 
@@ -248,10 +247,20 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 	// error path has been writing a GitHub Personal Access Token into the database in PLAINTEXT on
 	// every failed scan. That is recorded on the registry entry as a defect and it is fixed here rather
 	// than left, because this change is what invites operators to go and read that column. The command
-	// LINE that is executed is unchanged, token and all; only the stored copy is redacted.
-	storedCommand := githubReconRedactToken(cmd.String(), apiKey)
+	// LINE that is executed is unchanged, token and all; only the logged and stored copies are redacted.
+	storedCommand := redactedCommand
 	if preamble := companySettingsPreamble(tool, scopeTargetID, settings, notes); preamble != "" {
 		storedCommand += "\n" + preamble
+	}
+
+	if cause, ok := ScanStopCauseOf(scanCtx); ok && cause.By == "limit" {
+		RecordScanStop(context.Background(), "github_recon", scanID, cause)
+		UpdateGitHubReconScanStatus(scanID, "cancelled", "", stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
+		return
+	}
+	if ScanStopped(ctx, "github_recon", scanID) {
+		UpdateGitHubReconScanStatus(scanID, "cancelled", "", stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
+		return
 	}
 
 	if err != nil {
@@ -329,13 +338,17 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 	if plan.Configured || len(notes) > 0 {
 		successCommand = storedCommand
 	}
+	if ScanStopped(ctx, "github_recon", scanID) {
+		return
+	}
+
 	UpdateGitHubReconScanStatus(scanID, "success", string(resultJSON), string(stdoutStr), "", successCommand, time.Since(startTime).String())
 	log.Printf("[GITHUB-RECON] [INFO] Successfully completed GitHub Recon scan for company %s (scan ID: %s)", companyName, scanID)
 }
 
 func UpdateGitHubReconScanStatus(scanID, status, result, stdout, stderr, command, execTime string) {
 	log.Printf("[GITHUB-RECON] [INFO] Updating GitHub Recon scan status for scan ID %s to %s", scanID, status)
-	query := `UPDATE github_recon_scans SET status = $1, result = $2, stdout = $3, stderr = $4, command = $5, execution_time = $6 WHERE scan_id = $7`
+	query := `UPDATE github_recon_scans SET status = $1, result = $2, stdout = $3, stderr = $4, command = $5, execution_time = $6 WHERE scan_id = $7` + scanStatusGuardParam
 
 	_, err := dbPool.Exec(context.Background(), query, status, result, stdout, stderr, command, execTime, scanID)
 	if err != nil {
@@ -418,29 +431,6 @@ func GetGitHubReconScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 	if scopeTargetID == "" {
 		log.Printf("[GITHUB-RECON] [ERROR] No scope target ID provided")
 		http.Error(w, "No scope target ID provided", http.StatusBadRequest)
-		return
-	}
-
-	createTableQuery := `
-		CREATE TABLE IF NOT EXISTS github_recon_scans (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			scan_id UUID NOT NULL UNIQUE,
-			company_name TEXT NOT NULL,
-			status VARCHAR(50) NOT NULL,
-			result TEXT,
-			error TEXT,
-			stdout TEXT,
-			stderr TEXT,
-			command TEXT,
-			execution_time TEXT,
-			created_at TIMESTAMP DEFAULT NOW(),
-			scope_target_id UUID REFERENCES scope_targets(id) ON DELETE CASCADE,
-			auto_scan_session_id UUID REFERENCES auto_scan_sessions(id) ON DELETE SET NULL
-		);`
-	_, err := dbPool.Exec(context.Background(), createTableQuery)
-	if err != nil {
-		log.Printf("[GITHUB-RECON] [ERROR] Failed to create github_recon_scans table: %v", err)
-		http.Error(w, "Failed to create scan table.", http.StatusInternalServerError)
 		return
 	}
 

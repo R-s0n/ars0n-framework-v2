@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -139,7 +138,7 @@ func normalizePathParameters(urlStr string) string {
 	return parsedURL.String()
 }
 
-func fetchStatusCode(urlStr string) int {
+func fetchStatusCode(ctx context.Context, urlStr string) int {
 	// NoFollowClient, not http.Client: net/http parses the Location header of a 3xx before it
 	// consults CheckRedirect, so ErrUseLastResponse does not stop Client.Do from discarding a
 	// response whose Location will not parse as a URL. The hop is the observation here, and a
@@ -147,7 +146,7 @@ func fetchStatusCode(urlStr string) int {
 	client := NewNoFollowClient(&http.Client{Timeout: 10 * time.Second})
 
 	send := func(method string) (int, error) {
-		req, err := http.NewRequest(method, urlStr, nil)
+		req, err := http.NewRequestWithContext(ctx, method, urlStr, nil)
 		if err != nil {
 			return 0, err
 		}
@@ -577,7 +576,10 @@ func normalizePathWithDetectedParams(urlStr string, paramPositions map[int]bool)
 	return parsedURL.String()
 }
 
-func processURLsWithParameters(urls []string, targetDomain, scanID, scanType, scopeTargetID string) ([]DiscoveredEndpoint, error) {
+// processURLsWithParameters turns the URLs a discovery tool found into endpoints. runCtx is the scan's
+// own context: once the operator cancels, no further status request is sent and the remaining
+// endpoints are returned without a status code.
+func processURLsWithParameters(runCtx context.Context, urls []string, targetDomain, scanID, scanType, scopeTargetID string) ([]DiscoveredEndpoint, error) {
 	log.Printf("[INFO] Processing %d URLs with parameter detection", len(urls))
 
 	directURLs := make([]string, 0)
@@ -596,8 +598,8 @@ func processURLsWithParameters(urls []string, targetDomain, scanID, scanType, sc
 
 	allEndpoints := make([]DiscoveredEndpoint, 0)
 
-	allEndpoints = append(allEndpoints, processURLGroup(directURLs, true, scanID, scanType, scopeTargetID)...)
-	allEndpoints = append(allEndpoints, processURLGroup(adjacentURLs, false, scanID, scanType, scopeTargetID)...)
+	allEndpoints = append(allEndpoints, processURLGroup(runCtx, directURLs, true, scanID, scanType, scopeTargetID)...)
+	allEndpoints = append(allEndpoints, processURLGroup(runCtx, adjacentURLs, false, scanID, scanType, scopeTargetID)...)
 
 	return allEndpoints, nil
 }
@@ -614,7 +616,7 @@ const (
 	statusFetchBudget = 8 * time.Minute
 )
 
-func processURLGroup(urls []string, isDirect bool, scanID, scanType, scopeTargetID string) []DiscoveredEndpoint {
+func processURLGroup(runCtx context.Context, urls []string, isDirect bool, scanID, scanType, scopeTargetID string) []DiscoveredEndpoint {
 	if len(urls) == 0 {
 		return nil
 	}
@@ -657,7 +659,11 @@ func processURLGroup(urls []string, isDirect bool, scanID, scanType, scopeTarget
 	delay := targetSafeDelay(ctx, scopeTargetID)
 	// Bounded by both a count cap and a wall clock. Endpoints past the bound keep StatusCode 0 and are
 	// returned anyway: they still consolidate, and Validate annotates the consolidated set per-endpoint.
-	fetchCtx, cancel := context.WithTimeout(ctx, statusFetchBudget)
+	//
+	// Derived from the scan's own context, so a cancel ends the pass too. These requests come from the
+	// API rather than from the tool's container, so killing the tool does not stop them: a cancelled
+	// crawl used to keep requesting every link it had found, for up to the whole budget.
+	fetchCtx, cancel := context.WithTimeout(runCtx, statusFetchBudget)
 	defer cancel()
 	fetched, skipped := 0, 0
 	for i := range endpoints {
@@ -665,7 +671,7 @@ func processURLGroup(urls []string, isDirect bool, scanID, scanType, scopeTarget
 			skipped = len(endpoints) - i
 			break
 		}
-		endpoints[i].StatusCode = fetchStatusCode(endpoints[i].URL)
+		endpoints[i].StatusCode = fetchStatusCode(fetchCtx, endpoints[i].URL)
 		// A 401 or 403 seen here is the framework being refused, which is exactly what the access
 		// bypass section needs and exactly what used to be discarded as just another status code.
 		RecordDeniedEndpoint(ctx, scopeTargetID, endpoints[i].URL, endpoints[i].StatusCode,
@@ -674,9 +680,14 @@ func processURLGroup(urls []string, isDirect bool, scanID, scanType, scopeTarget
 		if fetched%10 == 0 {
 			log.Printf("[INFO] Status code progress: %d/%d", fetched, len(endpoints))
 		}
-		time.Sleep(delay)
+		select {
+		case <-fetchCtx.Done():
+		case <-time.After(delay):
+		}
 	}
-	if skipped > 0 {
+	if skipped > 0 && runCtx.Err() != nil {
+		log.Printf("[INFO] Scan stopped: fetched %d status code(s), left %d endpoint(s) unannotated", fetched, skipped)
+	} else if skipped > 0 {
 		log.Printf("[WARN] Status-code pass bounded (cap=%d, budget=%s): fetched %d, left %d endpoint(s) unannotated; Validate fills status on the consolidated set.",
 			maxStatusFetch, statusFetchBudget, fetched, skipped)
 	}
@@ -1131,6 +1142,11 @@ func buildKatanaCommand(crawlURL string, cfg KatanaURLConfig, auth crawlAuth) []
 
 func ExecuteAndParseKatanaURLScan(scanID, targetURL, scopeTargetID string) {
 	log.Printf("[INFO] Starting Katana scan for %s (scan ID: %s)", targetURL, scanID)
+	ctx, finishRun := BeginScanRun("katana_url", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "katana_url", scanID) {
+		return
+	}
 	UpdateKatanaURLScanStatus(scanID, "running", "", "", "", "")
 
 	cfg := LoadKatanaURLConfig(scopeTargetID)
@@ -1147,7 +1163,7 @@ func ExecuteAndParseKatanaURLScan(scanID, targetURL, scopeTargetID string) {
 	}
 	log.Printf("[INFO] Katana crawling %d host(s) one at a time", len(selected))
 
-	executeCrawlerScan("katana", "katana_url_scans", scanID, targetURL, scopeTargetID,
+	executeCrawlerScan(ctx, "katana_url", "katana", "katana_url_scans", scanID, targetURL, scopeTargetID,
 		selected, time.Duration(cfg.TimeoutMinutes)*time.Minute, cfg.UseFFUFAuth, cfg.BaseURL,
 		func(seedURL string, t ScanHostTarget, auth crawlAuth) []string {
 			return buildKatanaCommand(seedURL, cfg, auth)
@@ -1155,7 +1171,7 @@ func ExecuteAndParseKatanaURLScan(scanID, targetURL, scopeTargetID string) {
 		UpdateKatanaURLScanStatus)
 }
 func UpdateKatanaURLScanStatus(scanID, status, result, errorMsg, command, execTime string) {
-	query := `UPDATE katana_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
+	query := `UPDATE katana_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, errorMsg, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Katana URL scan status: %v", err)
@@ -1163,7 +1179,7 @@ func UpdateKatanaURLScanStatus(scanID, status, result, errorMsg, command, execTi
 }
 
 func UpdateKatanaURLScanStatusWithCodes(scanID, status, result, errorMsg, command, execTime, statusCodeJSON string) {
-	query := `UPDATE katana_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5, status_code = $6::jsonb WHERE scan_id = $7`
+	query := `UPDATE katana_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5, status_code = $6::jsonb WHERE scan_id = $7` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, errorMsg, command, execTime, statusCodeJSON, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Katana URL scan status: %v", err)
@@ -1541,6 +1557,11 @@ func dedupeStrings(in []string) []string {
 
 func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 	log.Printf("[INFO] Starting LinkFinder URL scan for %s (scan ID: %s)", targetURL, scanID)
+	ctx, finishRun := BeginScanRun("linkfinder_url", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "linkfinder_url", scanID) {
+		return
+	}
 	UpdateLinkFinderURLScanStatus(scanID, "running", "", "", "", "")
 	startTime := time.Now()
 
@@ -1606,21 +1627,36 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 		return ""
 	}
 
+	cancelled := false
 	for i, in := range inputs {
+		if ScanStopped(ctx, "linkfinder_url", scanID) {
+			cancelled = true
+			break
+		}
+		ReportScanProgress(ctx, "linkfinder_url", scanID, i, len(inputs), "Input", in.url)
 		dockerCmd := buildLinkFinderCommand(in, cfg, scopeTargetID)
 		lastCmd = dockerCmd
 
 		// The container fetches over the network, so a hung asset must not hold the scan open.
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		cmd := exec.CommandContext(ctx, dockerCmd[0], dockerCmd[1:]...)
+		inCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		cmd, stopWatch := NewTaggedDockerCommand(inCtx, scanID, dockerCmd)
 
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
 		err := cmd.Run()
+		stopWatch()
 		cancel()
 
 		fmt.Fprintf(&transcript, "$ %s\n%s%s\n", strings.Join(dockerCmd, " "), stdout.String(), stderr.String())
+
+		if ScanStopped(ctx, "linkfinder_url", scanID) {
+			if out := stdout.String(); strings.TrimSpace(out) != "" && linkFinderOutputFailure(out) == "" {
+				cleanURLs = append(cleanURLs, parseLinkFinderOutput(out, in.url, scanURL, cfg)...)
+			}
+			cancelled = true
+			break
+		}
 
 		if err != nil {
 			// One unreadable bundle must not lose the endpoints from the other forty.
@@ -1659,13 +1695,18 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 		}
 
 		cleanURLs = append(cleanURLs, parseLinkFinderOutput(stdout.String(), in.url, scanURL, cfg)...)
+		ReportScanProgress(ctx, "linkfinder_url", scanID, i+1, len(inputs), "Input", in.url)
 
 		// LinkFinder has no pacing of its own, so scanning many bundles is paced here or not at all.
 		if cfg.RequestDelayMS > 0 && i < len(inputs)-1 {
-			time.Sleep(time.Duration(cfg.RequestDelayMS) * time.Millisecond)
+			if sleepCtx(ctx, time.Duration(cfg.RequestDelayMS)*time.Millisecond) != nil {
+				cancelled = true
+				break
+			}
 		}
 	}
 
+	cancelled = cancelled || ScanStopped(ctx, "linkfinder_url", scanID)
 	execTime := time.Since(startTime).String()
 
 	// Before any branching, so the transcript is on record whichever way this run ends. LinkFinder was
@@ -1683,7 +1724,7 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 			provenance, len(inputs), cfg.InputSource, failures)
 	}
 
-	if len(cleanURLs) == 0 && failures == len(inputs) {
+	if !cancelled && len(cleanURLs) == 0 && failures == len(inputs) {
 		log.Printf("[ERROR] LinkFinder failed on every input for %s", targetURL)
 		UpdateLinkFinderURLScanStatus(scanID, "error", "", firstStderr,
 			provenance, execTime)
@@ -1696,18 +1737,30 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 	cleanURLs = dedupeStrings(cleanURLs)
 	log.Printf("[INFO] Processing %d URLs from %d input(s)", len(cleanURLs), len(inputs))
 
-	endpoints, err := processURLsWithParameters(cleanURLs, targetDomain, scanID, "linkfinder", scopeTargetID)
-	if err != nil {
-		log.Printf("[ERROR] Failed to process URLs with parameters: %v", err)
-		UpdateLinkFinderURLScanStatus(scanID, "error", "", fmt.Sprintf("Failed to process URLs: %v", err), provenance, time.Since(startTime).String())
-		return
-	}
+	var endpoints []DiscoveredEndpoint
+	if len(cleanURLs) > 0 || !cancelled {
+		var err error
+		endpoints, err = processURLsWithParameters(ctx, cleanURLs, targetDomain, scanID, "linkfinder", scopeTargetID)
+		if err != nil {
+			if cancelled {
+				UpdateLinkFinderURLScanStatus(scanID, "cancelled", "Found 0 direct endpoints and 0 adjacent endpoints with parameters", "", provenance, time.Since(startTime).String())
+				return
+			}
+			log.Printf("[ERROR] Failed to process URLs with parameters: %v", err)
+			UpdateLinkFinderURLScanStatus(scanID, "error", "", fmt.Sprintf("Failed to process URLs: %v", err), provenance, time.Since(startTime).String())
+			return
+		}
 
-	err = storeDiscoveredEndpoints(endpoints)
-	if err != nil {
-		log.Printf("[ERROR] Failed to store discovered endpoints: %v", err)
-		UpdateLinkFinderURLScanStatus(scanID, "error", "", fmt.Sprintf("Failed to store endpoints: %v", err), provenance, time.Since(startTime).String())
-		return
+		err = storeDiscoveredEndpoints(endpoints)
+		if err != nil {
+			if cancelled {
+				UpdateLinkFinderURLScanStatus(scanID, "cancelled", "Found 0 direct endpoints and 0 adjacent endpoints with parameters", "", provenance, time.Since(startTime).String())
+				return
+			}
+			log.Printf("[ERROR] Failed to store discovered endpoints: %v", err)
+			UpdateLinkFinderURLScanStatus(scanID, "error", "", fmt.Sprintf("Failed to store endpoints: %v", err), provenance, time.Since(startTime).String())
+			return
+		}
 	}
 
 	directCount := 0
@@ -1723,13 +1776,18 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 	resultSummary := fmt.Sprintf("Found %d direct endpoints and %d adjacent endpoints with parameters", directCount, adjacentCount)
 
 	execTime = time.Since(startTime).String()
+	if cancelled {
+		log.Printf("[INFO] LinkFinder URL scan cancelled in %s for %s (%d direct, %d adjacent salvaged)", execTime, targetURL, directCount, adjacentCount)
+		UpdateLinkFinderURLScanStatus(scanID, "cancelled", resultSummary, "", provenance, execTime)
+		return
+	}
 	log.Printf("[INFO] LinkFinder URL scan completed in %s for %s", execTime, targetURL)
 
 	UpdateLinkFinderURLScanStatus(scanID, "success", resultSummary, "", provenance, execTime)
 }
 
 func UpdateLinkFinderURLScanStatus(scanID, status, result, errorMsg, command, execTime string) {
-	query := `UPDATE linkfinder_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
+	query := `UPDATE linkfinder_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, errorMsg, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update LinkFinder URL scan status: %v", err)
@@ -1737,7 +1795,7 @@ func UpdateLinkFinderURLScanStatus(scanID, status, result, errorMsg, command, ex
 }
 
 func UpdateLinkFinderURLScanStatusWithCodes(scanID, status, result, errorMsg, command, execTime, statusCodeJSON string) {
-	query := `UPDATE linkfinder_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5, status_code = $6::jsonb WHERE scan_id = $7`
+	query := `UPDATE linkfinder_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5, status_code = $6::jsonb WHERE scan_id = $7` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, errorMsg, command, execTime, statusCodeJSON, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update LinkFinder URL scan status: %v", err)
@@ -1866,6 +1924,11 @@ func RunWaybackURLsScan(w http.ResponseWriter, r *http.Request) {
 
 func ExecuteAndParseWaybackURLsScan(scanID, targetURL, scopeTargetID string) {
 	log.Printf("[INFO] Starting WaybackURLs scan for %s (scan ID: %s)", targetURL, scanID)
+	ctx, finishRun := BeginScanRun("waybackurls", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "waybackurls", scanID) {
+		return
+	}
 	UpdateWaybackURLsScanStatus(scanID, "running", "", "", "", "")
 
 	cfg := LoadWaybackURLsURLConfig(scopeTargetID)
@@ -1885,14 +1948,14 @@ func ExecuteAndParseWaybackURLsScan(scanID, targetURL, scopeTargetID string) {
 	}
 	log.Printf("[INFO] WaybackURLs querying %d host(s) sequentially", len(selected))
 
-	executeArchiveScan("waybackurls", "waybackurls_scans", scanID, targetURL, scopeTargetID,
+	executeArchiveScan(ctx, "waybackurls", "waybackurls", "waybackurls_scans", scanID, targetURL, scopeTargetID,
 		selected, time.Duration(cfg.TimeoutMinutes)*time.Minute,
 		func(plan archiveQuery) []string { return buildArchiveFetchCommand(plan, cfg) },
 		UpdateWaybackURLsScanStatus)
 }
 
 func UpdateWaybackURLsScanStatus(scanID, status, result, errorMsg, command, execTime string) {
-	query := `UPDATE waybackurls_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
+	query := `UPDATE waybackurls_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, errorMsg, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update WaybackURLs scan status: %v", err)
@@ -1900,7 +1963,7 @@ func UpdateWaybackURLsScanStatus(scanID, status, result, errorMsg, command, exec
 }
 
 func UpdateWaybackURLsScanStatusWithCodes(scanID, status, result, errorMsg, command, execTime, statusCodeJSON string) {
-	query := `UPDATE waybackurls_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5, status_code = $6::jsonb WHERE scan_id = $7`
+	query := `UPDATE waybackurls_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5, status_code = $6::jsonb WHERE scan_id = $7` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, errorMsg, command, execTime, statusCodeJSON, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update WaybackURLs scan status: %v", err)
@@ -2034,6 +2097,11 @@ func RunGAUURLScan(w http.ResponseWriter, r *http.Request) {
 
 func ExecuteAndParseGAUURLScan(scanID, targetURL, scopeTargetID string) {
 	log.Printf("[INFO] Starting GAU scan for %s (scan ID: %s)", targetURL, scanID)
+	ctx, finishRun := BeginScanRun("gau_url", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "gau_url", scanID) {
+		return
+	}
 	UpdateGAUURLScanStatus(scanID, "running", "", "", "", "")
 
 	cfg := LoadGAUURLConfig(scopeTargetID)
@@ -2050,14 +2118,14 @@ func ExecuteAndParseGAUURLScan(scanID, targetURL, scopeTargetID string) {
 	}
 	log.Printf("[INFO] GAU querying %d host(s) sequentially", len(selected))
 
-	executeArchiveScan("gau", "gau_url_scans", scanID, targetURL, scopeTargetID,
+	executeArchiveScan(ctx, "gau_url", "gau", "gau_url_scans", scanID, targetURL, scopeTargetID,
 		selected, time.Duration(cfg.TimeoutMinutes)*time.Minute,
 		func(plan archiveQuery) []string { return buildGAUCommand(plan, cfg) },
 		UpdateGAUURLScanStatus)
 }
 
 func UpdateGAUURLScanStatus(scanID, status, result, errorMsg, command, execTime string) {
-	query := `UPDATE gau_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
+	query := `UPDATE gau_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, errorMsg, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update GAU URL scan status: %v", err)
@@ -2065,7 +2133,7 @@ func UpdateGAUURLScanStatus(scanID, status, result, errorMsg, command, execTime 
 }
 
 func UpdateGAUURLScanStatusWithCodes(scanID, status, result, errorMsg, command, execTime, statusCodeJSON string) {
-	query := `UPDATE gau_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5, status_code = $6::jsonb WHERE scan_id = $7`
+	query := `UPDATE gau_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5, status_code = $6::jsonb WHERE scan_id = $7` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, errorMsg, command, execTime, statusCodeJSON, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update GAU URL scan status: %v", err)
@@ -2360,7 +2428,7 @@ func executeLegacyFFUFURLScan(w http.ResponseWriter, r *http.Request) {
 // per-scan output file, none of which belong inside this already very long file.
 
 func UpdateFFUFURLScanStatus(scanID, status, result, errorMsg, command, execTime string) {
-	query := `UPDATE ffuf_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
+	query := `UPDATE ffuf_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, errorMsg, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[FFUF-URL] Failed to update FFUF URL scan status: %v", err)
@@ -2579,6 +2647,11 @@ func buildGoSpiderCommand(crawlURL string, cfg GoSpiderURLConfig, auth crawlAuth
 
 func ExecuteAndParseGoSpiderURLScan(scanID, targetURL, scopeTargetID string) {
 	log.Printf("[GOSPIDER-URL] Starting GoSpider scan for %s (scan ID: %s)", targetURL, scanID)
+	ctx, finishRun := BeginScanRun("gospider_url", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "gospider_url", scanID) {
+		return
+	}
 	UpdateGoSpiderURLScanStatus(scanID, "running", "", "", "", "")
 
 	cfg := LoadGoSpiderURLConfig(scopeTargetID)
@@ -2595,7 +2668,7 @@ func ExecuteAndParseGoSpiderURLScan(scanID, targetURL, scopeTargetID string) {
 	}
 	log.Printf("[GOSPIDER-URL] Crawling %d host(s) one at a time", len(selected))
 
-	executeCrawlerScan("gospider", "gospider_url_scans", scanID, targetURL, scopeTargetID,
+	executeCrawlerScan(ctx, "gospider_url", "gospider", "gospider_url_scans", scanID, targetURL, scopeTargetID,
 		selected, time.Duration(cfg.TimeoutMinutes)*time.Minute, cfg.UseFFUFAuth, cfg.BaseURL,
 		func(seedURL string, t ScanHostTarget, auth crawlAuth) []string {
 			hostCfg := cfg
@@ -2612,7 +2685,7 @@ func ExecuteAndParseGoSpiderURLScan(scanID, targetURL, scopeTargetID string) {
 		UpdateGoSpiderURLScanStatus)
 }
 func UpdateGoSpiderURLScanStatus(scanID, status, result, errorMsg, command, execTime string) {
-	query := `UPDATE gospider_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
+	query := `UPDATE gospider_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, errorMsg, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[GOSPIDER-URL] Failed to update GoSpider URL scan status: %v", err)

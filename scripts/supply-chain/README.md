@@ -6,7 +6,7 @@ directory holds the policy and the tools we use to vet versions before a release
 
 | File | sha256 |
 |---|---|
-| `sccheck.mjs`: version checker (OSV incl. MAL-\*, registry metadata, IOC list) | `f5e00dbf7d0170394377638aac9be47d8d806793acaa80fb9a2b7d61432bbf9e` |
+| `sccheck.mjs`: version checker (OSV incl. MAL-\*, registry metadata, IOC list) | `6b08b10640609097171a924866c75fdbc8903d909011dec73ab2609f538a8e1c` |
 | `pyhash.mjs`: hash-locked requirements from a pip report | `8f78bc1f29e71379094ad4f5caed74d32e55c47e7133742267faa5420801fb55` |
 
 Both are zero-dependency Node scripts. They read public registry and OSV metadata and never install or
@@ -48,7 +48,7 @@ fixes; the hashes above are of the files as committed. `.gitattributes` keeps th
 ## Before each release
 
 Set two cut-offs: `DIRECT` = release date minus 14 days, `TRANSITIVE` = minus 7 days (UTC,
-`YYYY-MM-DDT00:00:00Z`). Delete `.sccache/` once so registry data is fresh. Run anything that
+`YYYY-MM-DDT00:00:00Z`). Delete the OS temp `ars0n-sccache` directory once so registry data is fresh. Run anything that
 executes dependency code (npm ci with scripts, builds, tests, `pip install` of an sdist, imports) only in
 a throwaway container with no Docker socket and no host secrets. Run `docker login` first (a read-only
 Docker Hub token is enough): digest inspection and building ~57 images anonymously from one IP hits Hub's
@@ -103,7 +103,7 @@ full, WITHOUT `--baseline`, on every final lock and pin list:
 - the 4 npm locks (`client`, `docker/mcp-server`, `docker/session-keeper`, `docker/domdig`);
 - `--gomod` on all 18 Go modules (`server`, `docker/<tool>`, every `docker/*/pin`,
   `docker/waybackurls/archivefetch`);
-- `ai_service/requirements*.txt`, every `docker/*/requirements.txt` and `pip-bootstrap.txt`;
+- every `docker/*/requirements.txt` and `pip-bootstrap.txt`;
 - `--cargo` on `docker/x8/Cargo.lock` and `docker/smugglex/Cargo.lock`;
 - `--gemlock` on CeWL's upstream `Gemfile.lock` at the pinned SHA;
 - the direct pins with `--list … --min-age-days 14`.
@@ -112,7 +112,6 @@ Every non-zero result must map to a written exception or it blocks the release. 
 residuals and their reasons in `residuals.local.md` next to this file; it is gitignored and never
 committed. Accepted results:
 - `YOUNG` on a recorded exception;
-- `NO_METADATA` on the torch `+cpu` local version;
 - `GIT_SOURCE` on x8's raw-http fork crates: upstream declares them as bare git dependencies, so they are
   SHA-pinned in `docker/x8/Cargo.lock`, built `--locked`, and documented in `docker/x8/Dockerfile`;
 - `VULN` on an advisory recorded as a residual, with its no-fix or reachability reason;
@@ -174,9 +173,6 @@ for semver-major on npm/gomod/pip), grouped PRs and open-PR limits. Before mergi
     the pinned SHA, then run `--cargo` on it.
   - CeWL's `Gemfile.lock`: upstream's file at the pinned SHA, not in this repo. Run `--gemlock` on it
     whenever the SHA moves.
-  - torch `+cpu` (`ai_service/requirements-torch.txt`): ignored in `dependabot.yml`, because Dependabot
-    would propose PyPI's CUDA build with PyPI hashes. When a torch alert fires, re-lock it from
-    `download.pytorch.org/whl/cpu`.
   - The extension's CDN stylesheets (`extension/popup.html`): they carry `integrity` (SRI). A version bump
     needs new sha384 values, computed from the files in the npm tarball (check the tarball's sha512
     against the registry's `dist.integrity`) and compared byte for byte with jsDelivr's copy.

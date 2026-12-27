@@ -56,6 +56,40 @@ func scanIDFrom(body []byte) string {
 	return ""
 }
 
+// isAutoScanStepFinished reports whether a scan row status means the step has reached a terminal
+// state so Auto scan can advance to the next step. Unknown/interim statuses (such as 'pending',
+// 'running', 'processing') stay non-terminal.
+func isAutoScanStepFinished(status string) bool {
+	switch status {
+	case "success", "completed", "failed", "error", "cancelled", "partial", "aborted", "timeout":
+		return true
+	}
+	return false
+}
+
+func (r *autoScanRun) starterUserID() string {
+	if dbPool == nil || r.sessionID == "" {
+		return ""
+	}
+	var uid string
+	_ = dbPool.QueryRow(context.Background(),
+		`SELECT COALESCE(started_by_user_id::text, '') FROM scan_run_meta WHERE kind = 'auto_scan' AND run_id = $1`,
+		r.sessionID).Scan(&uid)
+	return uid
+}
+
+func (r *autoScanRun) recordStepStart(kind, step, scanID string) {
+	if scanID == "" {
+		return
+	}
+	RecordScanStart(context.Background(), kind, scanID, StartInfo{
+		Via:           "auto_scan",
+		UserID:        r.starterUserID(),
+		ScopeTargetID: r.targetID,
+		Placement:     placementForAutoScanStep(step),
+	})
+}
+
 // waitForScanRow blocks until a scan row reaches a terminal status.
 //
 // Keyed on scan_id, unlike the browser, which took the NEWEST row of that type by created_at
@@ -109,8 +143,7 @@ func (r *autoScanRun) waitForScanRow(table, scanID string) error {
 			continue
 		}
 		seen = true
-		switch status {
-		case "success", "completed", "failed", "error", "cancelled":
+		if isAutoScanStepFinished(status) {
 			return nil
 		}
 	}
@@ -126,7 +159,9 @@ func (r *autoScanRun) runTool(tool, table string) error {
 	if code < 200 || code > 299 {
 		return fmt.Errorf("%s refused to start (%d): %s", tool, code, autoScanTruncate(string(resp)))
 	}
-	return r.waitForScanRow(table, scanIDFrom(resp))
+	scanID := scanIDFrom(resp)
+	r.recordStepStart(tool, tool, scanID)
+	return r.waitForScanRow(table, scanID)
 }
 
 // autoScanToolRequest maps a step to the handler and body the browser sent it.
@@ -187,7 +222,7 @@ func (r *autoScanRun) consolidate(stepName string) error {
 		log.Printf("[AUTO-SCAN] %s pausing at %s: %d consolidated subdomains exceeds the cap of %d",
 			r.sessionID, stepName, count, r.config.MaxConsolidatedSubdomains)
 		setAutoScanState(r.targetID, stepName, true, false)
-		return errAutoScanStopped
+		return errAutoScanPaused
 	}
 	return nil
 }
@@ -215,7 +250,9 @@ func (r *autoScanRun) httpx(stepName string) error {
 	if code < 200 || code > 299 {
 		return fmt.Errorf("httpx refused to start (%d): %s", code, autoScanTruncate(string(resp)))
 	}
-	if err := r.waitForScanRow("httpx_scans", scanIDFrom(resp)); err != nil {
+	httpxScanID := scanIDFrom(resp)
+	r.recordStepStart("httpx", stepName, httpxScanID)
+	if err := r.waitForScanRow("httpx_scans", httpxScanID); err != nil {
 		return err
 	}
 
@@ -232,7 +269,7 @@ func (r *autoScanRun) httpx(stepName string) error {
 		log.Printf("[AUTO-SCAN] %s pausing at %s: %d live web servers exceeds the cap of %d",
 			r.sessionID, stepName, count, r.config.MaxLiveWebServers)
 		setAutoScanState(r.targetID, stepName, true, false)
-		return errAutoScanStopped
+		return errAutoScanPaused
 	}
 	return nil
 }
@@ -240,48 +277,65 @@ func (r *autoScanRun) httpx(stepName string) error {
 // cewl runs CeWL and then waits for the shufflednscustom scan the server chains off it.
 //
 // This step needs its own waiter and must NOT be folded into runTool. UpdateCeWLScanStatus marks
-// the CeWL row 'success' at bruteForceUtils.go:735 -- BEFORE the shufflednscustom row is inserted
+// the CeWL row 'success' at bruteForceUtils.go:767 BEFORE the shufflednscustom row is inserted
 // and before the brute force runs at all. A generic wait-for-terminal-status therefore returns
 // while shuffledns is still resolving, and the next consolidation deletes and re-inserts
 // consolidated_subdomains against a half-written result set.
 func (r *autoScanRun) cewl() error {
+	// Snapshot the latest shufflednscustom scan_id BEFORE starting CeWL so a repeat run on this
+	// target never matches an older already-completed row before CeWL inserts its new chained row.
+	var prevShuffleID string
+	_ = dbPool.QueryRow(r.ctx, `
+		SELECT scan_id::text FROM shufflednscustom_scans
+		WHERE scope_target_id = $1 ORDER BY created_at DESC LIMIT 1`, r.targetID).Scan(&prevShuffleID)
+
 	code, resp := callHandler(RunCeWLScan, "POST", "/cewl/run",
 		nil, map[string]interface{}{"fqdn": r.domain, "auto_scan_session_id": r.sessionID})
 	if code < 200 || code > 299 {
 		return fmt.Errorf("cewl refused to start (%d): %s", code, autoScanTruncate(string(resp)))
 	}
-	cewlID := scanIDFrom(resp)
-	if err := r.waitForScanRow("cewl_scans", cewlID); err != nil {
+	cewlScanID := scanIDFrom(resp)
+	r.recordStepStart("cewl", "shuffledns_cewl", cewlScanID)
+	if err := r.waitForScanRow("cewl_scans", cewlScanID); err != nil {
 		return err
 	}
 
-	// The brute force below is chained only from a CeWL run that finished 'success'. A cancelled or
-	// failed CeWL never inserts a shufflednscustom row, so waiting for one would sit out the whole
-	// 2-hour deadline, or pick up an older run's row and report it as this one's.
+	// The brute force below is chained only from a CeWL run that finished 'success'. A cancelled,
+	// deleted, or failed CeWL never inserts a shufflednscustom row, so return early rather than
+	// sitting out the deadline.
 	var cewlStatus string
-	if err := dbPool.QueryRow(r.ctx, `SELECT status FROM cewl_scans WHERE scan_id = $1`, cewlID).Scan(&cewlStatus); err != nil || cewlStatus != "success" {
+	if err := dbPool.QueryRow(r.ctx, `SELECT status FROM cewl_scans WHERE scan_id = $1`, cewlScanID).Scan(&cewlStatus); err != nil || cewlStatus != "success" {
+		log.Printf("[AUTO-SCAN] %s cewl finished with status %q (err=%v); skipping shufflednscustom wait", r.sessionID, cewlStatus, err)
 		return nil
 	}
 
-	// Now wait for the chained custom-wordlist brute force, keyed on the target because the CeWL
-	// response cannot name a scan that did not exist when it answered.
+	// Wait for the NEW chained custom-wordlist brute force row (excluding prevShuffleID). If no new
+	// row appears within 2 minutes after CeWL finishes, stop waiting rather than hanging 2 hours.
+	spawnDeadline := time.Now().Add(2 * time.Minute)
 	deadline := time.Now().Add(2 * time.Hour)
+	seenNew := false
 	for time.Now().Before(deadline) {
 		if !r.sleep(scanPollInterval) {
 			return errAutoScanStopped
 		}
-		var status string
+		var newScanID, status string
 		err := dbPool.QueryRow(r.ctx, `
-			SELECT status FROM shufflednscustom_scans
-			WHERE scope_target_id = $1 ORDER BY created_at DESC LIMIT 1`, r.targetID).Scan(&status)
+			SELECT scan_id::text, status FROM shufflednscustom_scans
+			WHERE scope_target_id = $1
+			  AND ($2 = '' OR scan_id::text <> $2)
+			ORDER BY created_at DESC LIMIT 1`, r.targetID, prevShuffleID).Scan(&newScanID, &status)
 		if err != nil {
 			if r.ctx.Err() != nil {
 				return errAutoScanStopped
 			}
+			if !seenNew && time.Now().After(spawnDeadline) {
+				log.Printf("[AUTO-SCAN] %s no chained shufflednscustom row appeared after cewl; continuing", r.sessionID)
+				return nil
+			}
 			continue
 		}
-		switch status {
-		case "success", "completed", "failed", "error", "cancelled":
+		seenNew = true
+		if isAutoScanStepFinished(status) {
 			// 5s trailing buffer, autoScanSteps.js:828.
 			if !r.sleep(5 * time.Second) {
 				return errAutoScanStopped
@@ -300,7 +354,9 @@ func (r *autoScanRun) nucleiScreenshot() error {
 	if code < 200 || code > 299 {
 		return fmt.Errorf("nuclei-screenshot refused to start (%d): %s", code, autoScanTruncate(string(resp)))
 	}
-	return r.waitForScanRow("nuclei_screenshots", scanIDFrom(resp))
+	screenshotScanID := scanIDFrom(resp)
+	r.recordStepStart("nuclei_screenshot", "nuclei-screenshot", screenshotScanID)
+	return r.waitForScanRow("nuclei_screenshots", screenshotScanID)
 }
 
 // AutoScanNucleiStep is set by package main at startup. It prepares the nuclei config exactly as
@@ -333,6 +389,7 @@ func (r *autoScanRun) nuclei() error {
 	if err != nil {
 		return err
 	}
+	r.recordStepStart("nuclei", "nuclei", scanID)
 	return r.waitForScanRow("nuclei_scans", scanID)
 }
 

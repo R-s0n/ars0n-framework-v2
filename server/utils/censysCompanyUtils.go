@@ -60,30 +60,6 @@ func RunCensysCompanyScan(w http.ResponseWriter, r *http.Request) {
 	scanID := uuid.New().String()
 	log.Printf("[CENSYS-COMPANY] [INFO] Generated new scan ID: %s", scanID)
 
-	createTableQuery := `
-		CREATE TABLE IF NOT EXISTS censys_company_scans (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			scan_id UUID NOT NULL UNIQUE,
-			company_name TEXT NOT NULL,
-			status VARCHAR(50) NOT NULL,
-			result TEXT,
-			error TEXT,
-			stdout TEXT,
-			stderr TEXT,
-			command TEXT,
-			execution_time TEXT,
-			created_at TIMESTAMP DEFAULT NOW(),
-			scope_target_id UUID REFERENCES scope_targets(id) ON DELETE CASCADE,
-			auto_scan_session_id UUID REFERENCES auto_scan_sessions(id) ON DELETE SET NULL
-		);`
-	_, err = dbPool.Exec(context.Background(), createTableQuery)
-	if err != nil {
-		log.Printf("[CENSYS-COMPANY] [ERROR] Failed to create censys_company_scans table: %v", err)
-		http.Error(w, "Failed to create scan table.", http.StatusInternalServerError)
-		return
-	}
-	log.Printf("[CENSYS-COMPANY] [INFO] Ensured censys_company_scans table exists")
-
 	var insertQuery string
 	var args []interface{}
 	if payload.AutoScanSessionID != nil && *payload.AutoScanSessionID != "" {
@@ -111,17 +87,20 @@ func RunCensysCompanyScan(w http.ResponseWriter, r *http.Request) {
 func ExecuteCensysCompanyScan(scanID, companyName string) {
 	log.Printf("[CENSYS-COMPANY] [INFO] Starting Censys Company scan execution for company %s (scan ID: %s)", companyName, scanID)
 	startTime := time.Now()
+	ctx, finishRun := BeginScanRun("censys_company", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "censys_company", scanID) {
+		return
+	}
 
-	var apiID, apiSecret string
+	var keyRowID, rawKeyValue string
 	err := dbPool.QueryRow(context.Background(), `
-		SELECT 
-			(api_key_value::json->>'app_id')::text as api_key_value,
-			(api_key_value::json->>'app_secret')::text as api_key_secret
+		SELECT id, api_key_value
 		FROM api_keys 
 		WHERE tool_name = 'Censys' 
 		ORDER BY created_at DESC 
 		LIMIT 1
-	`).Scan(&apiID, &apiSecret)
+	`).Scan(&keyRowID, &rawKeyValue)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			log.Printf("[CENSYS-COMPANY] [ERROR] No Censys API credentials found in database")
@@ -132,6 +111,22 @@ func ExecuteCensysCompanyScan(scanID, companyName string) {
 		}
 		return
 	}
+	decKeyValue, derr := DecryptSecretString("api_keys", keyRowID, "api_key_value", rawKeyValue)
+	if derr != nil {
+		log.Printf("[CENSYS-COMPANY] [ERROR] Failed to decrypt Censys API credentials: %v", derr)
+		UpdateCensysCompanyScanStatus(scanID, "error", "", "Failed to decrypt Censys API credentials.", "", time.Since(startTime).String())
+		return
+	}
+	var creds struct {
+		AppID     string `json:"app_id"`
+		AppSecret string `json:"app_secret"`
+	}
+	if jerr := json.Unmarshal([]byte(decKeyValue), &creds); jerr != nil {
+		log.Printf("[CENSYS-COMPANY] [ERROR] Failed to parse Censys API credentials JSON: %v", jerr)
+		UpdateCensysCompanyScanStatus(scanID, "error", "", "Failed to parse Censys API credentials JSON.", "", time.Since(startTime).String())
+		return
+	}
+	apiID, apiSecret := creds.AppID, creds.AppSecret
 
 	if apiID == "" || apiSecret == "" {
 		log.Printf("[CENSYS-COMPANY] [ERROR] Censys API credentials are empty")
@@ -169,6 +164,9 @@ func ExecuteCensysCompanyScan(scanID, companyName string) {
 	cursor := ""
 
 	for page := 1; page <= plan.MaxPages; page++ {
+		if ScanStopped(ctx, "censys_company", scanID) {
+			return
+		}
 		requestURL := censysCompanyRequestURL(plan, cursor)
 
 		var resp *http.Response
@@ -177,7 +175,10 @@ func ExecuteCensysCompanyScan(scanID, companyName string) {
 		// request rate on free and community accounts, so a 429 is normal rather than exceptional when
 		// several company scans overlap, and today one destroys the whole scan.
 		for attempt := 0; ; attempt++ {
-			req, reqErr := http.NewRequest("GET", requestURL, nil)
+			if ScanStopped(ctx, "censys_company", scanID) {
+				return
+			}
+			req, reqErr := http.NewRequestWithContext(ctx, "GET", requestURL, nil)
 			if reqErr != nil {
 				log.Printf("[CENSYS-COMPANY] [ERROR] Failed to create HTTP request: %v", reqErr)
 				UpdateCensysCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Failed to create HTTP request: %v", reqErr), command(), time.Since(startTime).String())
@@ -188,6 +189,12 @@ func ExecuteCensysCompanyScan(scanID, companyName string) {
 			log.Printf("[CENSYS-COMPANY] [INFO] Making request to Censys API: %s", requestURL)
 
 			resp, err = client.Do(req)
+			if ScanStopped(ctx, "censys_company", scanID) {
+				if resp != nil {
+					resp.Body.Close()
+				}
+				return
+			}
 			retryable := err != nil || (resp != nil && (resp.StatusCode == 429 || resp.StatusCode >= 500))
 			if !retryable || attempt >= plan.Retries {
 				break
@@ -198,8 +205,16 @@ func ExecuteCensysCompanyScan(scanID, companyName string) {
 			notes = append(notes, fmt.Sprintf("Censys page %d attempt %d of %d failed and was retried.",
 				page, attempt+1, plan.Retries+1))
 			if plan.RetryBackoff > 0 {
-				time.Sleep(plan.RetryBackoff)
+				if sleepCtx(ctx, plan.RetryBackoff) != nil {
+					return
+				}
 			}
+		}
+		if ScanStopped(ctx, "censys_company", scanID) {
+			if resp != nil {
+				resp.Body.Close()
+			}
+			return
 		}
 
 		if err != nil {
@@ -278,7 +293,9 @@ func ExecuteCensysCompanyScan(scanID, companyName string) {
 		// maxPages in the vocabulary for exactly that reason, so companySafeSettings has already dropped
 		// it when pagination is off.
 		if plan.RateLimit > 0 && page < plan.MaxPages {
-			time.Sleep(time.Duration(float64(time.Second) / plan.RateLimit))
+			if sleepCtx(ctx, time.Duration(float64(time.Second)/plan.RateLimit)) != nil {
+				return
+			}
 		}
 	}
 
@@ -334,13 +351,17 @@ func ExecuteCensysCompanyScan(scanID, companyName string) {
 		return
 	}
 
+	if ScanStopped(ctx, "censys_company", scanID) {
+		return
+	}
+
 	UpdateCensysCompanyScanStatus(scanID, "success", string(resultJSON), "", command(), time.Since(startTime).String())
 	log.Printf("[CENSYS-COMPANY] [INFO] Successfully completed Censys Company scan for company %s (scan ID: %s)", companyName, scanID)
 }
 
 func UpdateCensysCompanyScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[CENSYS-COMPANY] [INFO] Updating Censys Company scan status for scan ID %s to %s", scanID, status)
-	query := `UPDATE censys_company_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
+	query := `UPDATE censys_company_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
@@ -423,29 +444,6 @@ func GetCensysCompanyScansForScopeTarget(w http.ResponseWriter, r *http.Request)
 	if scopeTargetID == "" {
 		log.Printf("[CENSYS-COMPANY] [ERROR] No scope target ID provided")
 		http.Error(w, "No scope target ID provided", http.StatusBadRequest)
-		return
-	}
-
-	createTableQuery := `
-		CREATE TABLE IF NOT EXISTS censys_company_scans (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			scan_id UUID NOT NULL UNIQUE,
-			company_name TEXT NOT NULL,
-			status VARCHAR(50) NOT NULL,
-			result TEXT,
-			error TEXT,
-			stdout TEXT,
-			stderr TEXT,
-			command TEXT,
-			execution_time TEXT,
-			created_at TIMESTAMP DEFAULT NOW(),
-			scope_target_id UUID REFERENCES scope_targets(id) ON DELETE CASCADE,
-			auto_scan_session_id UUID REFERENCES auto_scan_sessions(id) ON DELETE SET NULL
-		);`
-	_, err := dbPool.Exec(context.Background(), createTableQuery)
-	if err != nil {
-		log.Printf("[CENSYS-COMPANY] [ERROR] Failed to create censys_company_scans table: %v", err)
-		http.Error(w, "Failed to create scan table.", http.StatusInternalServerError)
 		return
 	}
 

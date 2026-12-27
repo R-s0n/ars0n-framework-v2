@@ -37,6 +37,9 @@ type CSVExportRequest struct {
 	// Off drops the per-table folder and keeps only the curated top-level views. Default (nil) is a
 	// complete export: every table.
 	CuratedOnly bool `json:"curated_only"`
+	// RedactSecrets strips session tokens, passwords, auth headers, cookies, and JWTs by default (true).
+	// Pass false explicitly only when exporting a full credentialed backup for personal migration.
+	RedactSecrets *bool `json:"redact_secrets,omitempty"`
 }
 
 func HandleExportData(w http.ResponseWriter, r *http.Request) {
@@ -67,7 +70,8 @@ func HandleExportData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	bundle, err := exportBundle(r.Context(), ids)
+	redact := shouldRedactSecrets(req.RedactSecrets)
+	bundle, err := exportBundleWithOptions(r.Context(), ids, redact)
 	if err != nil {
 		log.Printf("[ERROR] CSV export failed to gather data: %v", err)
 		http.Error(w, fmt.Sprintf("Failed to gather data: %v", err), http.StatusInternalServerError)
@@ -241,14 +245,36 @@ func decodeRow(raw json.RawMessage) map[string]interface{} {
 	return m
 }
 
-// csvCell renders one value for a CSV cell. Scalars go verbatim; objects and arrays become compact
-// JSON so the structure survives without breaking the row.
+// neutralizeCSVFormula neutralizes spreadsheet formula injection (CSV/DDE injection) on text cells
+// by prefixing a single quote when a cell starts with =, +, -, @, tab, or CR (including after
+// leading whitespace). Genuine typed numeric columns (json.Number) bypass this path in csvCell so
+// negative numeric metrics remain sortable numbers while arbitrary string fields are always safe.
+func neutralizeCSVFormula(s string) string {
+	if s == "" {
+		return s
+	}
+	switch s[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return "'" + s
+	}
+	trimmed := strings.TrimLeft(s, " \t\r\n")
+	if trimmed != "" {
+		switch trimmed[0] {
+		case '=', '+', '-', '@':
+			return "'" + s
+		}
+	}
+	return s
+}
+
+// csvCell renders one value for a CSV cell. Scalars go through formula neutralization for strings;
+// typed json.Number values stay numeric; objects and arrays become compact JSON.
 func csvCell(v interface{}) string {
 	switch t := v.(type) {
 	case nil:
 		return ""
 	case string:
-		return t
+		return neutralizeCSVFormula(t)
 	case json.Number:
 		return t.String()
 	case bool:
@@ -259,9 +285,9 @@ func csvCell(v interface{}) string {
 	default:
 		b, err := json.Marshal(v)
 		if err != nil {
-			return fmt.Sprintf("%v", v)
+			return neutralizeCSVFormula(fmt.Sprintf("%v", v))
 		}
-		return string(b)
+		return neutralizeCSVFormula(string(b))
 	}
 }
 

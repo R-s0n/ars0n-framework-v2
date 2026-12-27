@@ -12,6 +12,7 @@
 # BEHAVIOUR CHANGES FROM 3.3.8 THAT REACH THE FRAMEWORK: since v3.11 nuclei skips UNSIGNED
 # javascript: templates (that is the RCE fix), so unsigned custom JS templates under /custom_templates
 # no longer run; sign them with `nuclei -sign`. Since v3.10, MySQL allowAllFiles needs -lfa.
+ARG ARS0N_BASE_CHROMIUM=ars0n-base-chromium:v2
 FROM golang:1.26.10-trixie@sha256:fd9a91f0ece5664556f4851d06dce5e5b505a71166dffd385a03ba9d200b6983 AS build
 ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOPROXY=https://proxy.golang.org CGO_ENABLED=0
 # v3.11.1. A tag can be moved upstream, a commit cannot, so the fetch is by SHA and asserted.
@@ -28,7 +29,9 @@ RUN git init -q /src \
     && git -C /src tag "$NUCLEI_VERSION"
 COPY go.mod go.sum /src/
 WORKDIR /src
-RUN go mod download && go mod verify \
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go mod download && go mod verify \
     && go build -trimpath -o /out/nuclei ./cmd/nuclei
 
 # Install Nuclei templates at a pinned version.
@@ -53,94 +56,40 @@ RUN git init -q /root/nuclei-templates \
     && test "$(git -C /root/nuclei-templates rev-parse HEAD)" = "$NUCLEI_TEMPLATES_COMMIT" \
     && rm -rf /root/nuclei-templates/.git /root/nuclei-templates/.github
 
-# Debian trixie because its security archive ships a current, signed chromium on both amd64 and
-# arm64. This replaces Google's apt repository (plain HTTP, with its key fetched unverified into the
-# global apt-key trust store) on amd64 and Ubuntu's snap-only chromium-browser on arm64. `apt-get
-# upgrade` also pulls the ca-certificates release that drops the compromised emSign ECC Root CA - G3;
-# the build fails if that root is still trusted or the bundle is missing (matched by the
-# certificate's first base64 line; the bundle has no names, so grepping the CA name could never
-# fail). bash is part of the base image and is needed: the server runs `bash -c` here and
-# entrypoint.sh is a bash script.
-FROM debian:trixie-20261005-slim@sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f
-
-ENV DEBIAN_FRONTEND=noninteractive
+# Shared Debian trixie + Chromium base (deduplicates ~350 MB Chromium across katana/nuclei/pphack/tinja
+# and already runs trixie-security upgrades, emSign CA checks, chromium-policy.json, and google-chrome symlink).
+FROM ${ARS0N_BASE_CHROMIUM}
 
 # HEADLESS MODE MUST NEVER DOWNLOAD A BROWSER AT SCAN TIME.
-#
-# Without -sc, `nuclei -headless` asks go-rod for its own browser, and go-rod downloads chromium
-# (about 150MB, not checksum-verified) into /root/.cache/rod/browser/chromium-1321438 unless a working
-# one is already there. That directory is pre-seeded with a link to the Debian browser. go-rod runs
-# `chrome --headless --dump-dom about:blank` on it first and deletes the directory and downloads
-# anyway if that fails, so the link has to point at a browser that really starts headless.
-# /usr/bin/google-chrome is what -sc (system-chrome) and entrypoint.sh look for.
-RUN apt-get update \
-    && apt-get upgrade -y \
-    && apt-get install -y --no-install-recommends chromium fonts-liberation ca-certificates \
-    && rm -rf /var/lib/apt/lists/* \
-    && test -s /etc/ssl/certs/ca-certificates.crt \
-    && ! grep -qF 'MIICTjCCAdOgAwIBAgIKPPYHqWhwDtqLhDAKBggqhkjOPQQDAzBrMQswCQYDVQQG' /etc/ssl/certs/ca-certificates.crt \
-    && chromium --version \
-    && ln -s /usr/bin/chromium /usr/bin/google-chrome \
-    && mkdir -p /root/.cache/rod/browser/chromium-1321438 \
-    && ln -s /usr/bin/chromium /root/.cache/rod/browser/chromium-1321438/chrome
-# Chromium does not use that system store: it verifies TLS against its own built-in Chrome Root
-# Store, and Chromium 156 still trusts emSign ECC Root CA - G3 (the update that drops it arrives
-# through the component updater, which go-rod's --disable-background-networking turns off). This
-# managed policy distrusts that root's key, the same removal upstream made. nuclei launches the
-# browser with --ignore-certificate-errors so headless templates reach self-signed targets, so today
-# the policy changes nothing for target traffic; it is here so the browser stays safe if that flag
-# goes. Keep it byte-identical to docker/session-keeper/chromium-policy.json.
-COPY chromium-policy.json /etc/chromium/policies/managed/ars0n-distrust-emsign-g3.json
+# Pre-seed go-rod's browser cache path under the non-root user's HOME with a symlink to Debian Chromium.
+RUN mkdir -p /home/ars0n/.cache/rod/browser/chromium-1321438 \
+    && ln -sf /usr/bin/chromium /home/ars0n/.cache/rod/browser/chromium-1321438/chrome
 
 COPY --from=build /out/nuclei /usr/local/bin/nuclei
-COPY --from=build /root/nuclei-templates /root/nuclei-templates
+COPY --from=build /root/nuclei-templates /opt/nuclei-templates
 
-# Seed the two config-directory files that -update-templates used to leave behind. A clone alone
-# does not produce them, and each one changes what a scan does:
-#
-# .nuclei-ignore is what holds the ~200 known-weak-matcher templates out of a default run. With it
-# absent, a default scan loads those 200 and reports their known-noisy matches as findings. Copying
-# it from the pinned corpus reproduced the exact "Excluded 200 template[s]" line the old image logs.
-#
-# .templates-config.json is where nuclei reads the installed version from - not from the template
-# tree - so without it the corpus version is blank in the scan log and in -templates-version, which
-# is the thing this whole change exists to make legible.
+# Preserve /root/nuclei-templates as a symlink to /opt/nuclei-templates (with /root traversable 0755)
+# so every existing absolute template path in server/utils continues to resolve under non-root USER ars0n.
+RUN chmod 0755 /root && ln -s /opt/nuclei-templates /root/nuclei-templates
+
+# Seed the two config-directory files that -update-templates used to leave behind.
 ARG NUCLEI_TEMPLATES_VERSION=v10.4.7
-RUN mkdir -p /root/.config/nuclei && \
-    cp /root/nuclei-templates/.nuclei-ignore /root/.config/nuclei/.nuclei-ignore && \
-    printf '{"nuclei-templates-directory":"/root/nuclei-templates","nuclei-templates-version":"%s"}\n' \
-        "${NUCLEI_TEMPLATES_VERSION}" > /root/.config/nuclei/.templates-config.json
+RUN mkdir -p /home/ars0n/.config/nuclei && \
+    cp /opt/nuclei-templates/.nuclei-ignore /home/ars0n/.config/nuclei/.nuclei-ignore && \
+    printf '{"nuclei-templates-directory":"/opt/nuclei-templates","nuclei-templates-version":"%s"}\n' \
+        "${NUCLEI_TEMPLATES_VERSION}" > /home/ars0n/.config/nuclei/.templates-config.json && \
+    printf 'disable-update-check: true\nupdate-template-dir: /opt/nuclei-templates\n' \
+        > /home/ars0n/.config/nuclei/config.yaml && \
+    mkdir -p /app/screenshots /tmp/nuclei-mounts && \
+    chown -R 1000:1000 /home/ars0n /app
 
-# Stop nuclei re-fetching the corpus at run time, which is the half of this problem that a pin
-# alone does not fix. Verified against this image on 2026-09-08: nuclei v3.3.8 checks for a newer
-# corpus on every start and installs it in place, and a scan run logged
-#   "Your current nuclei-templates v10.4.7 are outdated. Latest is v10.4.8"
-#   "Successfully updated nuclei-templates (v10.4.8) to /root/nuclei-templates"
-# before the scan began. The corpus the build produced was therefore never the corpus that scanned,
-# and it changed again every time the container was recreated - mid-engagement, with nothing
-# recording it.
-#
-# These are the config-file forms of the -duc and -ud flags. They are set here rather than passed
-# as flags because every nuclei invocation lives in server/utils Go code that would each have to
-# remember them. nuclei only writes this file on its first real scan, so writing it at build time
-# is also what stops the first scan of an engagement running against a corpus nobody chose. Both
-# keys were confirmed honoured by v3.3.8, using the update itself as the control: one scan run,
-# internet reachable, downloaded v10.4.8 without this file and stayed on v10.4.7 with it. nuclei
-# left the file as written rather than replacing it with its own generated defaults. Both keys still
-# exist in v3.11.1.
-RUN printf 'disable-update-check: true\nupdate-template-dir: /root/nuclei-templates\n' \
-        > /root/.config/nuclei/config.yaml
-
-# Create necessary directories
-RUN mkdir -p /tmp/nuclei-mounts && \
-    chmod 777 /tmp/nuclei-mounts
-
-# Set Chrome path for nuclei
-ENV CHROME_PATH=/usr/bin/google-chrome
-
-COPY entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+# Set Chrome path and non-root home/cache for nuclei
+ENV CHROME_PATH=/usr/bin/google-chrome \
+    HOME=/home/ars0n \
+    XDG_CACHE_HOME=/home/ars0n/.cache \
+    XDG_CONFIG_HOME=/home/ars0n/.config
 
 WORKDIR /app
+USER ars0n
 
-ENTRYPOINT ["/entrypoint.sh"]
+ENTRYPOINT ["sleep", "infinity"]

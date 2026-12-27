@@ -165,6 +165,17 @@ def is_block_class(cls):
     return cls in ("blocked", "rate_limited", "challenge")
 
 
+def is_answer_class(cls):
+    """The target served the request. "error" is not an answer: a dropped connection or a request
+    the governor refused says nothing about a block having cleared."""
+    return cls in ("ok", "redirect", "not_found")
+
+
+def was_refused(resp):
+    """The governor refused this request (operator abort or spent budget), so nothing was sent."""
+    return str(getattr(resp, "error", None) or "").startswith("budget:")
+
+
 def jitter(base_seconds, pct):
     """Symmetric jitter so a fleet of identical probes does not synchronise on a target."""
     if base_seconds <= 0 or pct <= 0:

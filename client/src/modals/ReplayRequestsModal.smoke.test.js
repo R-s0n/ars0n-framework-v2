@@ -1,6 +1,7 @@
 /* eslint-disable testing-library/no-unnecessary-act */
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
+import { ConfirmProvider } from '../components/ui';
 import ReplayRequestsModal from './ReplayRequestsModal';
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
@@ -90,12 +91,14 @@ describe('the repeater versions column', () => {
   const open = async () => {
     await act(async () => {
       root.render(
-        <ReplayRequestsModal
-          show
-          handleClose={() => {}}
-          activeTarget={target}
-          initialCaptureId={CAPTURE}
-        />
+        <ConfirmProvider>
+          <ReplayRequestsModal
+            show
+            handleClose={() => {}}
+            activeTarget={target}
+            initialCaptureId={CAPTURE}
+          />
+        </ConfirmProvider>
       );
     });
     await settle();
@@ -214,12 +217,14 @@ describe('the repeater versions column', () => {
     const OTHER = 'c1e1b0a2-1111-2222-3333-999999999999';
     await act(async () => {
       root.render(
-        <ReplayRequestsModal
-          show
-          handleClose={() => {}}
-          activeTarget={target}
-          initialCaptureId={OTHER}
-        />
+        <ConfirmProvider>
+          <ReplayRequestsModal
+            show
+            handleClose={() => {}}
+            activeTarget={target}
+            initialCaptureId={OTHER}
+          />
+        </ConfirmProvider>
       );
     });
     await settle();
@@ -239,12 +244,14 @@ describe('the repeater versions column', () => {
     const OTHER = 'c1e1b0a2-1111-2222-3333-999999999999';
     await act(async () => {
       root.render(
-        <ReplayRequestsModal
-          show
-          handleClose={() => {}}
-          activeTarget={target}
-          initialCaptureId={OTHER}
-        />
+        <ConfirmProvider>
+          <ReplayRequestsModal
+            show
+            handleClose={() => {}}
+            activeTarget={target}
+            initialCaptureId={OTHER}
+          />
+        </ConfirmProvider>
       );
     });
     await settle();

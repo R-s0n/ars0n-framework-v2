@@ -1,17 +1,58 @@
 const { z } = require('zod');
 const fs = require('fs');
 const path = require('path');
-const { apiGet, apiPost } = require('../api');
+const { apiGet, apiPost, getAuthHeaders, timeoutSignal } = require('../api');
+
+function rawFetchHeaders(extra = {}) {
+  return typeof getAuthHeaders === 'function' ? getAuthHeaders(extra) : { ...extra };
+}
+
+function rawFetchSignal(ms = 120000) {
+  return typeof timeoutSignal === 'function' ? timeoutSignal(ms) : undefined;
+}
 const { query } = require('../db');
 const { limitResults, clampLimit } = require('../utils/truncate');
 
 const API_BASE = () => process.env.API_URL || 'http://api:8443';
 
-// Where a relative file_path lands. The server runs as the unprivileged node user, which cannot write
-// /app (its working directory), so a relative path resolves into the one directory the image gives
-// it: /app/exports. MCP_EXPORT_DIR overrides that. An absolute path is used as given, as before.
-const exportDir = () => process.env.MCP_EXPORT_DIR || path.join(__dirname, '..', '..', 'exports');
-const resolveFilePath = (p) => path.resolve(exportDir(), p);
+// Where a file_path lands. All reads and writes are strictly confined to /app/exports (or
+// MCP_EXPORT_DIR) so neither relative traversal (../) nor absolute paths nor symlinks can escape.
+const exportDir = () => path.resolve(process.env.MCP_EXPORT_DIR || path.join(__dirname, '..', '..', 'exports'));
+
+function isInsideDir(base, candidate) {
+  const rel = path.relative(base, candidate);
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+function resolveFilePath(p) {
+  if (typeof p !== 'string' || p.trim() === '' || p.includes('\0')) {
+    throw new Error('file_path must be a non-empty relative path inside the export directory');
+  }
+  const base = exportDir();
+  const target = path.resolve(base, p);
+  if (!isInsideDir(base, target)) {
+    throw new Error(`file_path escapes export directory (${base})`);
+  }
+
+  // Symlink escape guard: when the base directory exists, walk up from target to the deepest
+  // existing ancestor and confirm its canonical realpath remains within realBase.
+  if (fs.existsSync(base)) {
+    const realBase = fs.realpathSync(base);
+    let checkPath = target;
+    while (!fs.existsSync(checkPath)) {
+      const parent = path.dirname(checkPath);
+      if (parent === checkPath) break;
+      checkPath = parent;
+    }
+    if (fs.existsSync(checkPath)) {
+      const realCheck = fs.realpathSync(checkPath);
+      if (realCheck !== realBase && !isInsideDir(realBase, realCheck)) {
+        throw new Error(`file_path resolves via symlink outside export directory (${realBase})`);
+      }
+    }
+  }
+  return target;
+}
 
 // The parts of the Wildcard workflow that had no MCP path at all.
 //
@@ -272,7 +313,9 @@ async function getTargetUrlScreenshot(params) {
   // look at it. MetaData Reconnaissance captures these and they are frequently the fastest way to
   // tell a parked domain from a login page from an admin panel.
   const res = await fetch(
-    `${process.env.API_URL || 'http://api:8443'}/api/target-urls/${params.url_id}/screenshot`);
+    `${process.env.API_URL || 'http://api:8443'}/api/target-urls/${params.url_id}/screenshot`,
+    { headers: rawFetchHeaders(), signal: rawFetchSignal(30000) }
+  );
   if (!res.ok) {
     return { error: `No screenshot for ${params.url_id} (HTTP ${res.status})` };
   }
@@ -304,6 +347,9 @@ const manageDatabaseBundleSchema = z.object({
     'A relative path is resolved under /app/exports (env MCP_EXPORT_DIR), the directory the server can write.'),
   as_base64: z.boolean().optional().describe(
     'export: also return the bundle bytes base64 encoded. Bundles are large; prefer file_path.'),
+  redact_secrets: z.boolean().optional().describe(
+    'export: strip session tokens, keeper credentials, auth headers, cookies, and JWTs (default true). ' +
+    'Set false explicitly only when you intentionally want credentials in the exported bundle.'),
 });
 
 async function manageDatabaseBundle(params) {
@@ -320,18 +366,25 @@ async function manageDatabaseBundle(params) {
       }
       if (!ids.length) return { error: 'Nothing to export' };
       // Binary .rs0n: raw fetch, never apiPost (its res.text() parse would corrupt the gzip bytes).
+      const exportBody = { scope_target_ids: ids };
+      if (params.redact_secrets !== undefined) exportBody.redact_secrets = params.redact_secrets;
       const res = await fetch(`${API_BASE()}/api/database-export`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scope_target_ids: ids }),
+        headers: rawFetchHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(exportBody),
+        signal: rawFetchSignal(300000),
       });
       if (!res.ok) return { error: `export failed (${res.status}): ${(await res.text()).slice(0, 300)}` };
       const buf = Buffer.from(await res.arrayBuffer());
       const out = { format: 'rs0n', bytes: buf.length, scope_targets: ids.length };
       if (params.file_path) {
-        const target = resolveFilePath(params.file_path);
-        try { fs.writeFileSync(target, buf); out.saved_path = target; }
-        catch (e) { return { error: `bundle built but could not write file_path: ${e.message}` }; }
+        try {
+          const target = resolveFilePath(params.file_path);
+          fs.writeFileSync(target, buf);
+          out.saved_path = target;
+        } catch (e) {
+          return { error: `bundle built but could not write file_path: ${e.message}` };
+        }
       }
       if (params.as_base64) out.base64 = buf.toString('base64');
       if (!params.file_path && !params.as_base64) {
@@ -379,6 +432,8 @@ const exportScanDataSchema = z.object({
       'A relative path is resolved under /app/exports (env MCP_EXPORT_DIR), the directory the server can write.'),
   as_base64: z.boolean().optional()
     .describe('Also return the ZIP bytes base64. Large; prefer file_path, or the query_* tools to read rows.'),
+  redact_secrets: z.boolean().optional()
+    .describe('Strip session tokens, keeper credentials, auth headers, cookies, and JWTs (default true).'),
 });
 
 async function exportScanData(params) {
@@ -386,14 +441,16 @@ async function exportScanData(params) {
   if (params.scope_target_ids && params.scope_target_ids.length) body.scope_target_ids = params.scope_target_ids;
   if (params.target_id) body.scope_target_id = params.target_id;
   if (params.curated_only) body.curated_only = true;
+  if (params.redact_secrets !== undefined) body.redact_secrets = params.redact_secrets;
 
   // This route answers with a ZIP archive, not JSON. Handled directly rather than through apiPost,
   // because the shared parser would coerce the binary into {message: "PK..."} and hand
   // back a corrupted string that looks like a result.
   const res = await fetch(`${process.env.API_URL || 'http://api:8443'}/api/export-data`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: rawFetchHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(body),
+    signal: rawFetchSignal(300000),
   });
   if (!res.ok) {
     return { error: `export failed (${res.status}): ${(await res.text()).slice(0, 300)}` };
@@ -402,9 +459,13 @@ async function exportScanData(params) {
 
   const out = { format: 'zip', bytes: buf.length };
   if (params.file_path) {
-    const target = resolveFilePath(params.file_path);
-    try { fs.writeFileSync(target, buf); out.saved_path = target; }
-    catch (e) { return { error: `export ok but could not write file_path: ${e.message}` }; }
+    try {
+      const target = resolveFilePath(params.file_path);
+      fs.writeFileSync(target, buf);
+      out.saved_path = target;
+    } catch (e) {
+      return { error: `export ok but could not write file_path: ${e.message}` };
+    }
   }
   if (params.as_base64) out.base64 = buf.toString('base64');
   if (!params.file_path && !params.as_base64) {

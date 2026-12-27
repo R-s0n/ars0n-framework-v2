@@ -386,39 +386,62 @@ async function getScopeOverview() {
     };
   } catch (err) { return { error: err.message }; }
 
-  // Global stats
-  try {
-    const subs = await query('SELECT COUNT(*) as count FROM consolidated_subdomains');
-    overview.total_subdomains = parseInt(subs.rows[0]?.count || '0');
-  } catch { overview.total_subdomains = 0; }
+  // Global stats and running scan counts in a single UNION ALL round-trip
+  overview.total_subdomains = 0;
+  overview.total_target_urls = 0;
+  overview.total_company_domains = 0;
+  overview.total_network_ranges = 0;
+  overview.running_scans = 0;
 
+  const runningScanTables = ['amass_scans', 'subfinder_scans', 'httpx_scans', 'nuclei_scans', 'metadata_scans'];
   try {
-    const urls = await query('SELECT COUNT(*) as count FROM target_urls');
-    overview.total_target_urls = parseInt(urls.rows[0]?.count || '0');
-  } catch { overview.total_target_urls = 0; }
-
-  try {
-    const domains = await query('SELECT COUNT(*) as count FROM consolidated_company_domains');
-    overview.total_company_domains = parseInt(domains.rows[0]?.count || '0');
-  } catch { overview.total_company_domains = 0; }
-
-  try {
-    const ranges = await query('SELECT COUNT(*) as count FROM consolidated_network_ranges');
-    overview.total_network_ranges = parseInt(ranges.rows[0]?.count || '0');
-  } catch { overview.total_network_ranges = 0; }
-
-  // Running scans
-  try {
-    const scanTables = ['amass_scans', 'subfinder_scans', 'httpx_scans', 'nuclei_scans', 'metadata_scans'];
+    const res = await query(`
+      SELECT 'subdomains'::text AS metric, COUNT(*)::bigint AS count FROM consolidated_subdomains
+      UNION ALL SELECT 'target_urls', COUNT(*)::bigint FROM target_urls
+      UNION ALL SELECT 'company_domains', COUNT(*)::bigint FROM consolidated_company_domains
+      UNION ALL SELECT 'network_ranges', COUNT(*)::bigint FROM consolidated_network_ranges
+      UNION ALL SELECT 'running_scans',
+        (SELECT COUNT(*) FROM amass_scans WHERE status = 'running') +
+        (SELECT COUNT(*) FROM subfinder_scans WHERE status = 'running') +
+        (SELECT COUNT(*) FROM httpx_scans WHERE status = 'running') +
+        (SELECT COUNT(*) FROM nuclei_scans WHERE status = 'running') +
+        (SELECT COUNT(*) FROM metadata_scans WHERE status = 'running')
+    `);
+    for (const row of res.rows) {
+      const n = parseInt(row.count || '0', 10);
+      if (row.metric === 'subdomains') overview.total_subdomains = n;
+      else if (row.metric === 'target_urls') overview.total_target_urls = n;
+      else if (row.metric === 'company_domains') overview.total_company_domains = n;
+      else if (row.metric === 'network_ranges') overview.total_network_ranges = n;
+      else if (row.metric === 'running_scans') overview.running_scans = n;
+    }
+  } catch {
+    // Fallback per-table if any single table is absent in an older schema.
+    try {
+      const subs = await query('SELECT COUNT(*) as count FROM consolidated_subdomains');
+      overview.total_subdomains = parseInt(subs.rows[0]?.count || '0', 10);
+    } catch {}
+    try {
+      const urls = await query('SELECT COUNT(*) as count FROM target_urls');
+      overview.total_target_urls = parseInt(urls.rows[0]?.count || '0', 10);
+    } catch {}
+    try {
+      const domains = await query('SELECT COUNT(*) as count FROM consolidated_company_domains');
+      overview.total_company_domains = parseInt(domains.rows[0]?.count || '0', 10);
+    } catch {}
+    try {
+      const ranges = await query('SELECT COUNT(*) as count FROM consolidated_network_ranges');
+      overview.total_network_ranges = parseInt(ranges.rows[0]?.count || '0', 10);
+    } catch {}
     let runningCount = 0;
-    for (const table of scanTables) {
+    for (const table of runningScanTables) {
       try {
         const res = await query(`SELECT COUNT(*) as count FROM ${table} WHERE status = 'running'`);
-        runningCount += parseInt(res.rows[0]?.count || '0');
+        runningCount += parseInt(res.rows[0]?.count || '0', 10);
       } catch {}
     }
     overview.running_scans = runningCount;
-  } catch { overview.running_scans = 0; }
+  }
 
   return overview;
 }

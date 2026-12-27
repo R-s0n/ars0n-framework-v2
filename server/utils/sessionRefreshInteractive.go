@@ -1101,15 +1101,23 @@ func GetSessionRefreshRun(w http.ResponseWriter, r *http.Request) {
 // CancelSessionRefreshRun handles POST /session-refresh-runs/{run_id}/cancel.
 func CancelSessionRefreshRun(w http.ResponseWriter, r *http.Request) {
 	runID := mux.Vars(r)["run_id"]
+	_, statusCode, err := CancelScan(
+		r.Context(),
+		AuthUserFromContext(r.Context()),
+		"session_refresh",
+		runID,
+		ClientIPFromRequest(r),
+		CancelOptions{},
+	)
+	if err != nil {
+		_, msg := cancelErrInfo(err)
+		writeSessionTokenJSON(w, statusCode, map[string]interface{}{"error": msg})
+		return
+	}
 	run, err := loadSessionRefreshRun(runID)
 	if err != nil {
 		writeSessionTokenJSON(w, http.StatusNotFound, map[string]interface{}{"error": "refresh run not found"})
 		return
-	}
-	if run.Status == refreshRunRunning || run.Status == refreshRunAwaiting {
-		run.Status = refreshRunCancelled
-		run.InputRequest = nil
-		saveSessionRefreshRun(run)
 	}
 	writeSessionTokenJSON(w, http.StatusOK, refreshRunResponse(run))
 }
@@ -1191,14 +1199,25 @@ func markAutoRefreshAttempt(tokenID string, now time.Time) {
 // no token opted in it does nothing every tick, so it is effectively off until an operator turns a
 // token's auto_refresh on.
 func StartSessionAutoRefreshLoop(interval time.Duration) {
+	StartSessionAutoRefreshLoopWithContext(context.Background(), interval)
+}
+
+// StartSessionAutoRefreshLoopWithContext runs the auto-refresh ticker until ctx is cancelled.
+func StartSessionAutoRefreshLoopWithContext(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = time.Minute
 	}
 	go func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
-		for range ticker.C {
-			runDueAutoRefreshes()
+		for {
+			select {
+			case <-ctx.Done():
+				log.Println("[SESSION-AUTOREFRESH] Shutdown signal received; stopping auto-refresh loop")
+				return
+			case <-ticker.C:
+				runDueAutoRefreshes()
+			}
 		}
 	}()
 }

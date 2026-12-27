@@ -2,7 +2,9 @@ package utils
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"sort"
@@ -18,14 +20,23 @@ type RequestPayload struct {
 	Mode        string `json:"mode"`
 	ScopeTarget string `json:"scope_target"`
 	Active      bool   `json:"active"`
+	Visibility  string `json:"visibility,omitempty"`
+	WorkflowID  string `json:"workflow_id,omitempty"`
 }
 
 // ResponsePayload represents the response for reading scope targets
 type ResponsePayload struct {
-	ID          string `json:"id"`
-	Type        string `json:"type"`
-	ScopeTarget string `json:"scope_target"`
-	Active      bool   `json:"active"`
+	ID              string    `json:"id"`
+	Type            string    `json:"type"`
+	ScopeTarget     string    `json:"scope_target"`
+	Active          bool      `json:"active"`
+	Visibility      string    `json:"visibility,omitempty"`
+	CreatedBy       string    `json:"created_by,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+	ParentID        *string   `json:"parent_id,omitempty"`
+	WorkflowID      *string   `json:"workflow_id,omitempty"`
+	AccessRole      string    `json:"access_role,omitempty"`
+	CanManageAccess bool      `json:"can_manage_access"`
 }
 
 // ScanSummary represents a summary of a scan
@@ -52,6 +63,23 @@ func CreateScopeTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	rawType := strings.TrimSpace(payload.Type)
+	switch strings.ToLower(rawType) {
+	case "company":
+		payload.Type = "Company"
+	case "wildcard":
+		payload.Type = "Wildcard"
+	case "url":
+		payload.Type = "URL"
+	default:
+		if rawType == "" {
+			http.Error(w, "Target type is required. Supported types are Company, Wildcard, and URL.", http.StatusBadRequest)
+		} else {
+			http.Error(w, "Target type "+rawType+" is not supported yet. Supported types are Company, Wildcard, and URL.", http.StatusBadRequest)
+		}
+		return
+	}
+
 	// MODE IS DEFAULTED AND VALIDATED HERE rather than being passed through untouched.
 	//
 	// The column carries CHECK (mode IN ('Passive','Active')), and this handler used to forward
@@ -75,21 +103,118 @@ func CreateScopeTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `INSERT INTO scope_targets (type, mode, scope_target, active) VALUES ($1, $2, $3, $4)`
-	_, err := dbPool.Exec(context.Background(), query, payload.Type, mode, payload.ScopeTarget, payload.Active)
+	visibility := strings.ToLower(strings.TrimSpace(payload.Visibility))
+	if visibility == "" {
+		visibility = "workspace"
+	}
+	if visibility != "workspace" && visibility != "restricted" {
+		http.Error(w, "visibility must be workspace or restricted", http.StatusBadRequest)
+		return
+	}
+
+	user := AuthUserFromContext(r.Context())
+	var createdBy interface{}
+	if user != nil && user.ID != "" {
+		createdBy = user.ID
+	}
+
+	var workflowIDParam interface{}
+	if wfID := strings.TrimSpace(payload.WorkflowID); wfID != "" {
+		var wfBase string
+		if err := dbPool.QueryRow(r.Context(), `SELECT base FROM custom_workflows WHERE id = $1`, wfID).Scan(&wfBase); err != nil {
+			http.Error(w, "Selected workflow was not found", http.StatusBadRequest)
+			return
+		}
+		if !strings.EqualFold(wfBase, strings.TrimSpace(payload.Type)) {
+			http.Error(w, "Selected workflow does not match target type", http.StatusBadRequest)
+			return
+		}
+		workflowIDParam = wfID
+	}
+
+	var newID string
+	query := `INSERT INTO scope_targets (type, mode, scope_target, active, created_by, visibility, workflow_id) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id::text`
+	err := dbPool.QueryRow(r.Context(), query, payload.Type, mode, payload.ScopeTarget, payload.Active, createdBy, visibility, workflowIDParam).Scan(&newID)
 	if err != nil {
 		log.Printf("Error inserting into database: %v", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
+	if user != nil && user.ID != "" {
+		_, _ = dbPool.Exec(r.Context(), `
+			INSERT INTO scope_target_members (scope_target_id, user_id, access_role, granted_by)
+			VALUES ($1, $2, 'owner', $2)
+			ON CONFLICT (scope_target_id, user_id) DO NOTHING
+		`, newID, user.ID)
+		if payload.Active {
+			_, _ = dbPool.Exec(r.Context(), `
+				INSERT INTO user_preferences (user_id, active_scope_target_id, updated_at)
+				VALUES ($1, $2, NOW())
+				ON CONFLICT (user_id) DO UPDATE SET active_scope_target_id = EXCLUDED.active_scope_target_id, updated_at = NOW()
+			`, user.ID, newID)
+		}
+	}
 
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(map[string]string{"message": "Request saved successfully"})
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"id":         newID,
+		"visibility": visibility,
+		"message":    "Request saved successfully",
+	})
 }
 
-// ReadScopeTarget retrieves all scope targets
+// ReadScopeTarget retrieves scope targets visible to the authenticated user and resolves the
+// active target from per-user preferences so concurrent teammates do not overwrite each other.
 func ReadScopeTarget(w http.ResponseWriter, r *http.Request) {
-	rows, err := dbPool.Query(context.Background(), `SELECT id, type, scope_target, active FROM scope_targets`)
+	ctx := r.Context()
+	user := AuthUserFromContext(ctx)
+
+	var prefActiveID sql.NullString
+	if user != nil && user.ID != "" {
+		_ = dbPool.QueryRow(ctx, `SELECT active_scope_target_id::text FROM user_preferences WHERE user_id = $1`, user.ID).Scan(&prefActiveID)
+	}
+
+	var (
+		rows interface {
+			Next() bool
+			Scan(dest ...any) error
+			Close()
+		}
+		err error
+	)
+	if user != nil && !user.IsAdmin() {
+		rows, err = dbPool.Query(ctx, `
+			SELECT st.id::text, st.type, st.scope_target, st.active,
+			       COALESCE(st.visibility, 'workspace'), COALESCE(st.created_by::text, ''),
+			       st.created_at,
+			       st.parent_id::text,
+			       st.workflow_id::text,
+			       COALESCE(m.access_role, '')
+			  FROM scope_targets st
+			  LEFT JOIN scope_target_members m ON m.scope_target_id = st.id AND m.user_id = $1
+			 WHERE COALESCE(st.visibility, 'workspace') = 'workspace'
+			    OR st.created_by = $1
+			    OR m.user_id IS NOT NULL
+			 ORDER BY st.created_at ASC
+		`, user.ID)
+	} else {
+		var uidParam interface{}
+		if user != nil && user.ID != "" {
+			uidParam = user.ID
+		}
+		rows, err = dbPool.Query(ctx, `
+			SELECT st.id::text, st.type, st.scope_target, st.active,
+			       COALESCE(st.visibility, 'workspace'), COALESCE(st.created_by::text, ''),
+			       st.created_at,
+			       st.parent_id::text,
+			       st.workflow_id::text,
+			       COALESCE(m.access_role, '')
+			  FROM scope_targets st
+			  LEFT JOIN scope_target_members m ON m.scope_target_id = st.id AND m.user_id = $1
+			 ORDER BY st.created_at ASC
+		`, uidParam)
+	}
 	if err != nil {
 		log.Printf("Error querying database: %v", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
@@ -100,19 +225,49 @@ func ReadScopeTarget(w http.ResponseWriter, r *http.Request) {
 	var results = []ResponsePayload{}
 	for rows.Next() {
 		var res ResponsePayload
-		if err := rows.Scan(&res.ID, &res.Type, &res.ScopeTarget, &res.Active); err != nil {
+		var parentID sql.NullString
+		var workflowID sql.NullString
+		var memberRole string
+		if err := rows.Scan(&res.ID, &res.Type, &res.ScopeTarget, &res.Active, &res.Visibility, &res.CreatedBy, &res.CreatedAt, &parentID, &workflowID, &memberRole); err != nil {
 			log.Printf("Error scanning row: %v", err)
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 			return
 		}
+		if parentID.Valid && parentID.String != "" {
+			v := parentID.String
+			res.ParentID = &v
+		}
+		if workflowID.Valid && workflowID.String != "" {
+			v := workflowID.String
+			res.WorkflowID = &v
+		}
+		if prefActiveID.Valid && prefActiveID.String != "" {
+			res.Active = (res.ID == prefActiveID.String)
+		}
+		if user != nil {
+			isCreator := res.CreatedBy != "" && res.CreatedBy == user.ID
+			switch {
+			case isCreator || memberRole == "owner":
+				res.AccessRole = "owner"
+				res.CanManageAccess = true
+			case user.IsAdmin():
+				res.AccessRole = "admin"
+				res.CanManageAccess = true
+			case memberRole != "":
+				res.AccessRole = memberRole
+			default:
+				res.AccessRole = "editor"
+			}
+		}
 		results = append(results, res)
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(results)
 }
 
-// DeleteScopeTarget deletes a scope target by ID
+// DeleteScopeTarget stops any active scans or auto-scan sessions for the target, then deletes it.
 func DeleteScopeTarget(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	id := vars["id"]
@@ -121,19 +276,86 @@ func DeleteScopeTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx := r.Context()
+	if user := AuthUserFromContext(ctx); user != nil {
+		canManage, adminOverride, err := CanManageScopeTargetAccess(ctx, user, id)
+		if err != nil {
+			http.Error(w, "Scope target not found", http.StatusNotFound)
+			return
+		}
+		if !canManage {
+			WriteError(w, http.StatusForbidden, "forbidden", "Only the target creator or an admin can delete a scope target")
+			return
+		}
+		if adminOverride {
+			RecordSecurityAudit(ctx, user.ID, "target_deleted_admin_override", "scope_target", id, ClientIPFromRequest(r), nil)
+		}
+	}
+
+	// 1. Cancel any registered in-process scans and kill their tagged container processes.
+	signalled := CancelScanRunsForTarget(id, ErrTargetDeleted)
+
+	// 2. Mark running auto-scans and cooperative scans cancelled so background loops stop cleanly
+	// before CASCADE removes the scope_targets row.
+	_, _ = dbPool.Exec(ctx, `UPDATE auto_scan_state SET is_cancelled = TRUE WHERE scope_target_id = $1`, id)
+	_, _ = dbPool.Exec(ctx, `UPDATE auto_scan_sessions SET status = 'cancelled', ended_at = NOW() WHERE scope_target_id = $1 AND status IN ('pending','running','paused')`, id)
+	_, _ = dbPool.Exec(ctx, `UPDATE metadata_scans SET cancel_requested = TRUE, status = 'cancelled' WHERE scope_target_id = $1 AND status IN ('pending','running')`, id)
+	_, _ = dbPool.Exec(ctx, `UPDATE vector_scans SET cancel_requested = TRUE WHERE scope_target_id = $1 AND status = 'running'`, id)
+
+	// 3. Best-effort kill of any active CancelFlip scan containers tagged for this target.
+	killCtx, killCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	for _, kind := range ScanKinds() {
+		if kind.Cancel != CancelFlip || kind.MemoryOnly || kind.Aggregate || kind.Table == "" {
+			continue
+		}
+		rows, qerr := dbPool.Query(killCtx,
+			fmt.Sprintf(`SELECT %s::text FROM %s WHERE %s = $1 AND %s IN ('pending','queued','starting','running','processing')`,
+				kind.idCol(), kind.Table, kind.targetCol(), kind.statusCol()), id)
+		if qerr != nil {
+			continue
+		}
+		var activeIDs []string
+		for rows.Next() {
+			var sid string
+			if rows.Scan(&sid) == nil && sid != "" {
+				activeIDs = append(activeIDs, sid)
+			}
+		}
+		rows.Close()
+		for _, sid := range activeIDs {
+			_, _ = dbPool.Exec(killCtx,
+				fmt.Sprintf(`UPDATE %s SET %s = 'cancelled', %s = 'Scope target deleted' WHERE %s = $1::uuid`,
+					kind.Table, kind.statusCol(), kind.errorCol(), kind.idCol()), sid)
+			if len(kind.Containers) > 0 || kind.UsesImage {
+				_, _ = stopKindTaggedOnce(killCtx, kind, sid)
+			}
+			signalled++
+		}
+	}
+	killCancel()
+
 	query := `DELETE FROM scope_targets WHERE id = $1`
-	_, err := dbPool.Exec(context.Background(), query, id)
+	tag, err := dbPool.Exec(ctx, query, id)
 	if err != nil {
-		log.Printf("Error deleting from database: %v", err)
+		log.Printf("Error deleting scope target %s from database: %v", id, err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
+	if tag.RowsAffected() == 0 {
+		http.Error(w, "Scope target not found", http.StatusNotFound)
+		return
+	}
 
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]string{"message": "Request deleted successfully"})
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"message":           "Scope target deleted successfully",
+		"cancelled_runners": signalled,
+	})
 }
 
-// ActivateScopeTarget activates a scope target and deactivates all others
+// ActivateScopeTarget sets the active scope target per authenticated user (in user_preferences)
+// so collaborating users never overwrite each other's active target view.
 func ActivateScopeTarget(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	id := vars["id"]
@@ -141,47 +363,49 @@ func ActivateScopeTarget(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ID is required in the path", http.StatusBadRequest)
 		return
 	}
+	ctx := r.Context()
+	var exists bool
+	if err := dbPool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM scope_targets WHERE id = $1)`, id).Scan(&exists); err != nil || !exists {
+		http.Error(w, "Scope target not found", http.StatusNotFound)
+		return
+	}
 
-	// Start a transaction
-	tx, err := dbPool.Begin(context.Background())
+	if user := AuthUserFromContext(ctx); user != nil && user.ID != "" {
+		_, err := dbPool.Exec(ctx, `
+			INSERT INTO user_preferences (user_id, active_scope_target_id, updated_at)
+			VALUES ($1, $2, NOW())
+			ON CONFLICT (user_id) DO UPDATE SET active_scope_target_id = EXCLUDED.active_scope_target_id, updated_at = NOW()
+		`, user.ID, id)
+		if err != nil {
+			log.Printf("[ERROR] Failed to save active scope target preference: %v", err)
+			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]string{"message": "Scope target activated successfully"})
+		return
+	}
+
+	// Fallback when called without user context (legacy unit tests).
+	tx, err := dbPool.Begin(ctx)
 	if err != nil {
 		log.Printf("[ERROR] Failed to begin transaction: %v", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
-	defer tx.Rollback(context.Background())
-
-	// First, deactivate all scope targets
-	_, err = tx.Exec(context.Background(), `UPDATE scope_targets SET active = false`)
-	if err != nil {
-		log.Printf("[ERROR] Failed to deactivate scope targets: %v", err)
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `UPDATE scope_targets SET active = false`); err != nil {
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
-
-	// Then, activate the selected scope target
-	result, err := tx.Exec(context.Background(), `UPDATE scope_targets SET active = true WHERE id = $1`, id)
-	if err != nil {
-		log.Printf("[ERROR] Failed to activate scope target: %v", err)
+	if _, err = tx.Exec(ctx, `UPDATE scope_targets SET active = true WHERE id = $1`, id); err != nil {
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
-
-	rowsAffected := result.RowsAffected()
-	if rowsAffected == 0 {
-		http.Error(w, "Scope target not found", http.StatusNotFound)
-		return
-	}
-
-	// Commit the transaction
-	if err := tx.Commit(context.Background()); err != nil {
-		log.Printf("[ERROR] Failed to commit transaction: %v", err)
+	if err := tx.Commit(ctx); err != nil {
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
-
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]string{"message": "Scope target activated successfully"})
+	WriteJSON(w, http.StatusOK, map[string]string{"message": "Scope target activated successfully"})
 }
 
 // scanTableSource describes one scan table well enough for a single query and a single Scan call to

@@ -1,3 +1,5 @@
+import { targetFetch } from './scanPolling';
+import { notifyScanError } from './apiClient';
 import { monitorActiveScan } from './monitorLinkFinderURLScanStatus.js';
 
 export const initiateLinkFinderURLScan = async (
@@ -15,7 +17,7 @@ export const initiateLinkFinderURLScan = async (
   setIsLinkFinderURLScanning(true);
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/linkfinder-url/run`, 
       {
         method: 'POST',
@@ -43,8 +45,10 @@ export const initiateLinkFinderURLScan = async (
     );
 
   } catch (error) {
+    notifyScanError('Link Finder URL scan', error);
     console.error('[LINKFINDER-URL] Error initiating LinkFinder URL scan:', error);
     setIsLinkFinderURLScanning(false);
+    return false;
   }
 };
 

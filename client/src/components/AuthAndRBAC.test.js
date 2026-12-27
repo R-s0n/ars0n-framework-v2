@@ -1,0 +1,245 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import {
+  installAuthFetchInterceptor,
+  uninstallAuthFetchInterceptor,
+  setCSRFToken,
+  clearCSRFToken,
+} from '../utils/authClient';
+import { AuthProvider } from '../contexts/AuthContext';
+import AuthGate from './AuthGate';
+import Toolbar from '../shell/Toolbar';
+import TargetAccessModal from '../modals/TargetAccessModal';
+
+function jsonResponse(body, status = 200, headers = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', ...headers },
+  });
+}
+
+describe('Phase 2B Auth Fetch Interceptor & CSRF', () => {
+  const realFetch = window.fetch;
+
+  beforeEach(() => {
+    uninstallAuthFetchInterceptor();
+    clearCSRFToken();
+  });
+
+  afterEach(() => {
+    uninstallAuthFetchInterceptor();
+    clearCSRFToken();
+    window.fetch = realFetch;
+    cleanup();
+  });
+
+  it('attaches credentials and X-CSRF-Token on mutating /api requests and fires onUnauthorized on 401', async () => {
+    const mockBase = vi.fn(async (input) => {
+      if (String(input).includes('/api/protected-expired')) {
+        return jsonResponse({ error: 'unauthorized' }, 401);
+      }
+      if (String(input).includes('/api/auth/login')) {
+        return jsonResponse({ error: 'invalid_credentials' }, 401);
+      }
+      return jsonResponse({ ok: true }, 200);
+    });
+    window.fetch = mockBase;
+
+    const onUnauthorized = vi.fn();
+    installAuthFetchInterceptor({ onUnauthorized });
+    setCSRFToken('csrf-secret-xyz');
+
+    await window.fetch('/api/scopetarget/add', { method: 'POST', body: '{}' });
+    const [, postInit] = mockBase.mock.calls[0];
+    expect(postInit.credentials).toBe('include');
+    expect(new Headers(postInit.headers).get('X-CSRF-Token')).toBe('csrf-secret-xyz');
+
+    // Legacy mutating GET /api/consolidate-* also gets CSRF header
+    await window.fetch('/api/consolidate-subdomains/123', { method: 'GET' });
+    const [, consInit] = mockBase.mock.calls[1];
+    expect(new Headers(consInit.headers).get('X-CSRF-Token')).toBe('csrf-secret-xyz');
+
+    // Public login 401 must NOT trigger unauthorized logout loop
+    await window.fetch('/api/auth/login', { method: 'POST', body: '{}' });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+
+    // Protected route 401 triggers onUnauthorized
+    await window.fetch('/api/protected-expired', { method: 'GET' });
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Phase 2B AuthGate & RBAC UI', () => {
+  const realFetch = window.fetch;
+
+  beforeEach(() => {
+    uninstallAuthFetchInterceptor();
+    clearCSRFToken();
+  });
+
+  afterEach(() => {
+    uninstallAuthFetchInterceptor();
+    clearCSRFToken();
+    window.fetch = realFetch;
+    cleanup();
+  });
+
+  it('renders First-Run Setup when setup_required is true and displays recovery codes on completion', async () => {
+    window.fetch = vi.fn(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/auth/status')) {
+        return jsonResponse({ setup_required: true, authenticated: false, public_mode: false, rp_id: 'localhost' });
+      }
+      if (url.includes('/api/auth/setup')) {
+        return jsonResponse({
+          authenticated: true,
+          csrf_token: 'new-csrf',
+          totp_secret: 'JBSWY3DPEHPK3PXP',
+          totp_uri: 'otpauth://totp/Ars0n:admin@test.local?secret=JBSWY3DPEHPK3PXP',
+          recovery_codes: ['AAAA-BBBB', 'CCCC-DDDD'],
+          user: { id: 'u1', email: 'admin@test.local', display_name: 'Admin', role: 'admin', totp_enabled: false },
+        }, 201);
+      }
+      return jsonResponse({});
+    });
+
+    render(
+      <AuthProvider>
+        <AuthGate>
+          <div>WORKSPACE_UNLOCKED</div>
+        </AuthGate>
+      </AuthProvider>
+    );
+
+    await screen.findByText(/Create the admin account/i);
+    expect(screen.getByText(/Step 1 of 3: admin account/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Setup token/i), { target: { value: 'tok-123' } });
+    fireEvent.change(screen.getByLabelText(/^Email$/i), { target: { value: 'admin@test.local' } });
+    fireEvent.change(screen.getByLabelText(/^Password/i), { target: { value: 'SuperSecretPass123!' } });
+    fireEvent.change(screen.getByLabelText(/Confirm password/i), { target: { value: 'SuperSecretPass123!' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create admin account/i }));
+
+    await screen.findByText(/Save your authenticator key and recovery codes/i);
+    expect(screen.getByText('JBSWY3DPEHPK3PXP')).toBeInTheDocument();
+    expect(screen.getByText('AAAA-BBBB')).toBeInTheDocument();
+  });
+
+  it('handles login -> MFA step-up -> unlocked workspace', async () => {
+    let loginAttempt = 0;
+    window.fetch = vi.fn(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/auth/status')) {
+        return jsonResponse({ setup_required: false, authenticated: false, public_mode: true, rp_id: 'ars0n.test' });
+      }
+      if (url.includes('/api/auth/login')) {
+        loginAttempt++;
+        if (loginAttempt === 1) {
+          return jsonResponse({ error: 'mfa_required', message: 'MFA code required' }, 401);
+        }
+        return jsonResponse({
+          authenticated: true,
+          csrf_token: 'csrf-logged-in',
+          user: { id: 'u1', email: 'rs0n@test.local', display_name: 'rs0n', role: 'admin', totp_enabled: true },
+        }, 200);
+      }
+      return jsonResponse({});
+    });
+
+    render(
+      <AuthProvider>
+        <AuthGate>
+          <div>WORKSPACE_UNLOCKED</div>
+        </AuthGate>
+      </AuthProvider>
+    );
+
+    await screen.findByRole('heading', { name: /Sign in/i });
+    fireEvent.change(screen.getByLabelText(/Email/i), { target: { value: 'rs0n@test.local' } });
+    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: 'Correct-Horse-2026!' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Sign in$/i }));
+
+    const totpInput = await screen.findByLabelText(/6-digit authenticator code/i);
+    fireEvent.change(totpInput, { target: { value: '654321' } });
+    fireEvent.click(screen.getByRole('button', { name: /Verify and sign in/i }));
+
+    await screen.findByText('WORKSPACE_UNLOCKED');
+  });
+
+  it('hides admin-only Team and Import/Export items for non-admin members in Toolbar', async () => {
+    window.fetch = vi.fn(async () =>
+      jsonResponse({
+        setup_required: false,
+        authenticated: true,
+        user: { id: 'u2', email: 'collab@test.local', display_name: 'Collab', role: 'member', totp_enabled: false },
+      })
+    );
+
+    render(
+      <AuthProvider>
+        <Toolbar
+          view="workspace"
+          onOpenNotes={() => {}}
+          onOpenSettings={() => {}}
+          onOpenImport={() => {}}
+          onOpenExport={() => {}}
+          onOpenAccountSecurity={() => {}}
+          onOpenTeamAdmin={() => {}}
+        />
+      </AuthProvider>
+    );
+
+    // Tools is a plain link, never a menu button.
+    const toolsLink = screen.getByRole('link', { name: 'Tools' });
+    expect(toolsLink).toHaveAttribute('href', '#/tools');
+    expect(toolsLink).not.toHaveAttribute('aria-haspopup');
+
+    // Open the account menu once user loads.
+    const accountBtn = await screen.findByRole('button', { name: /Account menu, Collab/i });
+    fireEvent.click(accountBtn);
+
+    expect(screen.getByText('Collab')).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Team and audit log/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Import database/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Export data/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /Account security/i })).toBeInTheDocument();
+  });
+
+  it('updates target visibility via TargetAccessModal', async () => {
+    let putPayload = null;
+    window.fetch = vi.fn(async (input, init) => {
+      const url = String(input);
+      if (url.includes('/api/scopetarget/t1/access') && (!init || !init.method || init.method === 'GET')) {
+        return jsonResponse({
+          scope_target_id: 't1',
+          visibility: 'workspace',
+          creator_email: 'admin@test.local',
+          can_manage: true,
+          members: [],
+        });
+      }
+      if (url.includes('/api/scopetarget/t1/access') && init?.method === 'PUT') {
+        putPayload = JSON.parse(init.body);
+        return jsonResponse({ scope_target_id: 't1', visibility: putPayload.visibility });
+      }
+      if (url.includes('/api/users/collaborators')) {
+        return jsonResponse({ users: [{ id: 'u2', email: 'alice@test.local', display_name: 'Alice', role: 'member' }] });
+      }
+      return jsonResponse({});
+    });
+
+    render(
+      <TargetAccessModal
+        show={true}
+        handleClose={() => {}}
+        target={{ id: 't1', scope_target: 'https://app.example.com' }}
+      />
+    );
+
+    const restrictBtn = await screen.findByRole('radio', { name: /Restricted/i });
+    fireEvent.click(restrictBtn);
+
+    await waitFor(() => {
+      expect(putPayload).toEqual({ visibility: 'restricted' });
+    });
+  });
+});

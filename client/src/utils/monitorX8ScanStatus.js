@@ -1,4 +1,4 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
 export { monitorActiveScan } from './initiateX8Scan';
 
 const monitorX8ScanStatus = async (
@@ -13,7 +13,7 @@ const monitorX8ScanStatus = async (
   }
 
   try {
-    const response = await fetch(`/api/scopetarget/${activeTarget.id}/scans/x8`);
+    const response = await targetFetch(`/api/scopetarget/${activeTarget.id}/scans/x8`);
     if (!response.ok) {
       throw new Error('Failed to fetch x8 scans');
     }

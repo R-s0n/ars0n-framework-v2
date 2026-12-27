@@ -94,30 +94,6 @@ func RunShodanCompanyScan(w http.ResponseWriter, r *http.Request) {
 	scanID := uuid.New().String()
 	log.Printf("[SHODAN-COMPANY] [INFO] Generated new scan ID: %s", scanID)
 
-	createTableQuery := `
-		CREATE TABLE IF NOT EXISTS shodan_company_scans (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			scan_id UUID NOT NULL UNIQUE,
-			company_name TEXT NOT NULL,
-			status VARCHAR(50) NOT NULL,
-			result TEXT,
-			error TEXT,
-			stdout TEXT,
-			stderr TEXT,
-			command TEXT,
-			execution_time TEXT,
-			created_at TIMESTAMP DEFAULT NOW(),
-			scope_target_id UUID REFERENCES scope_targets(id) ON DELETE CASCADE,
-			auto_scan_session_id UUID REFERENCES auto_scan_sessions(id) ON DELETE SET NULL
-		);`
-	_, err = dbPool.Exec(context.Background(), createTableQuery)
-	if err != nil {
-		log.Printf("[SHODAN-COMPANY] [ERROR] Failed to create shodan_company_scans table: %v", err)
-		http.Error(w, "Failed to create scan table.", http.StatusInternalServerError)
-		return
-	}
-	log.Printf("[SHODAN-COMPANY] [INFO] Ensured shodan_company_scans table exists")
-
 	var insertQuery string
 	var args []interface{}
 	if payload.AutoScanSessionID != nil && *payload.AutoScanSessionID != "" {
@@ -145,18 +121,22 @@ func RunShodanCompanyScan(w http.ResponseWriter, r *http.Request) {
 func ExecuteShodanCompanyScan(scanID, companyName string) {
 	log.Printf("[SHODAN-COMPANY] [INFO] Starting Shodan Company scan execution for company %s (scan ID: %s)", companyName, scanID)
 	startTime := time.Now()
+	ctx, finishRun := BeginScanRun("shodan_company", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "shodan_company", scanID) {
+		return
+	}
 
 	UpdateShodanCompanyScanStatus(scanID, "running", "", "", "", "")
 
-	var apiKey string
+	var keyRowID, rawKeyValue string
 	err := dbPool.QueryRow(context.Background(), `
-		SELECT 
-			(api_key_value::json->>'api_key')::text as api_key_value
+		SELECT id, api_key_value
 		FROM api_keys 
 		WHERE tool_name = 'Shodan' 
 		ORDER BY created_at DESC 
 		LIMIT 1
-	`).Scan(&apiKey)
+	`).Scan(&keyRowID, &rawKeyValue)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			log.Printf("[SHODAN-COMPANY] [ERROR] No Shodan API credentials found in database")
@@ -167,6 +147,21 @@ func ExecuteShodanCompanyScan(scanID, companyName string) {
 		}
 		return
 	}
+	decKeyValue, derr := DecryptSecretString("api_keys", keyRowID, "api_key_value", rawKeyValue)
+	if derr != nil {
+		log.Printf("[SHODAN-COMPANY] [ERROR] Failed to decrypt Shodan API credentials: %v", derr)
+		UpdateShodanCompanyScanStatus(scanID, "error", "", "Failed to decrypt Shodan API credentials.", "", time.Since(startTime).String())
+		return
+	}
+	var shodanCreds struct {
+		APIKey string `json:"api_key"`
+	}
+	if jerr := json.Unmarshal([]byte(decKeyValue), &shodanCreds); jerr != nil {
+		log.Printf("[SHODAN-COMPANY] [ERROR] Failed to parse Shodan API credentials JSON: %v", jerr)
+		UpdateShodanCompanyScanStatus(scanID, "error", "", "Failed to parse Shodan API credentials JSON.", "", time.Since(startTime).String())
+		return
+	}
+	apiKey := shodanCreds.APIKey
 
 	if apiKey == "" {
 		log.Printf("[SHODAN-COMPANY] [ERROR] Shodan API key is empty")
@@ -188,9 +183,12 @@ func ExecuteShodanCompanyScan(scanID, companyName string) {
 			scopeTargetID, companySettingsSummary(settings))
 	}
 
-	domains, searchNotes, err := searchShodanForCompany(companyName, apiKey, plan)
+	domains, searchNotes, err := searchShodanForCompany(ctx, companyName, apiKey, plan)
 	notes = append(notes, searchNotes...)
 	companyLogNotes("SHODAN-COMPANY", notes)
+	if ScanStopped(ctx, "shodan_company", scanID) {
+		return
+	}
 	if err != nil {
 		log.Printf("[SHODAN-COMPANY] [ERROR] Failed to search Shodan for company %s: %v", companyName, err)
 		UpdateShodanCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Failed to search Shodan: %v", err), shodanCompanyCommand(tool, plan, scopeTargetID, settings, notes), time.Since(startTime).String())
@@ -210,6 +208,10 @@ func ExecuteShodanCompanyScan(scanID, companyName string) {
 	if err != nil {
 		log.Printf("[SHODAN-COMPANY] [ERROR] Failed to marshal result: %v", err)
 		UpdateShodanCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Failed to marshal result: %v", err), shodanCompanyCommand(tool, plan, scopeTargetID, settings, notes), time.Since(startTime).String())
+		return
+	}
+
+	if ScanStopped(ctx, "shodan_company", scanID) {
 		return
 	}
 
@@ -241,7 +243,10 @@ func shodanCompanyCommand(tool CompanyTool, plan shodanCompanyPlan, scopeTargetI
 // with empty bodies, all four are swallowed, and the scan is stored as 'success' with zero domains.
 // failWhenAllQueriesFail is the switch that makes it visible; it is OFF by default, so the default
 // behaviour is unchanged.
-func searchShodanForCompany(companyName, apiKey string, plan shodanCompanyPlan) ([]string, []string, error) {
+func searchShodanForCompany(ctx context.Context, companyName, apiKey string, plan shodanCompanyPlan) ([]string, []string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	log.Printf("[SHODAN-COMPANY] [INFO] Searching Shodan for company: %s", companyName)
 
 	domainSet := make(map[string]bool)
@@ -260,10 +265,16 @@ func searchShodanForCompany(companyName, apiKey string, plan shodanCompanyPlan) 
 	// per-page loop from quietly turning one abandoned scan into four more requests.
 queries:
 	for _, query := range plan.Queries {
+		if ctx.Err() != nil {
+			return nil, notes, ctx.Err()
+		}
 		queryFailed := false
 		rateLimited := false
 
 		for page := 1; page <= plan.MaxPages; page++ {
+			if ctx.Err() != nil {
+				return nil, notes, ctx.Err()
+			}
 			log.Printf("[SHODAN-COMPANY] [INFO] Executing Shodan query: %s (page %d)", query, page)
 			requestURL := shodanCompanyRequestURL(apiKey, query, page)
 
@@ -271,7 +282,13 @@ queries:
 			var attemptErr error
 			// The retry loop is a no-op at the default: plan.Retries is 0 unless somebody set it.
 			for attempt := 0; ; attempt++ {
-				body, rateLimited, attemptErr = shodanCompanyFetch(client, requestURL)
+				if ctx.Err() != nil {
+					return nil, notes, ctx.Err()
+				}
+				body, rateLimited, attemptErr = shodanCompanyFetch(ctx, client, requestURL)
+				if ctx.Err() != nil {
+					return nil, notes, ctx.Err()
+				}
 				if attemptErr == nil || rateLimited || attempt >= plan.Retries {
 					break
 				}
@@ -354,7 +371,9 @@ queries:
 			// completes and one that 429s. perQueryDelaySeconds is how an operator changes it.
 			lastPage := len(searchResp.Matches) == 0 || page >= plan.MaxPages
 			if plan.Delay > 0 {
-				time.Sleep(plan.Delay)
+				if err := sleepCtx(ctx, plan.Delay); err != nil {
+					return nil, notes, err
+				}
 			}
 			if lastPage {
 				break
@@ -405,8 +424,11 @@ queries:
 //
 // rateLimited is separate from error because a 429 is not a failure of THIS query, it is a statement
 // about the account, and the two lead to different decisions.
-func shodanCompanyFetch(client *http.Client, requestURL string) (body []byte, rateLimited bool, err error) {
-	req, err := http.NewRequest("GET", requestURL, nil)
+func shodanCompanyFetch(ctx context.Context, client *http.Client, requestURL string) (body []byte, rateLimited bool, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", requestURL, nil)
 	if err != nil {
 		return nil, false, err
 	}
@@ -516,11 +538,11 @@ func isValidDomain(domain string) bool {
 	return hasLetter
 }
 
-func UpdateShodanCompanyScanStatus(scanID, status, result, stderr, command, execTime string) {
+func UpdateShodanCompanyScanStatus(scanID, status, result, errText, command, execTime string) {
 	log.Printf("[SHODAN-COMPANY] [INFO] Updating scan status for scan ID %s to: %s", scanID, status)
 
-	query := `UPDATE shodan_company_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	query := `UPDATE shodan_company_scans SET status = $1, result = $2, error = $3, stderr = $4, command = $5, execution_time = $6 WHERE scan_id = $7` + scanStatusGuardParam
+	_, err := dbPool.Exec(context.Background(), query, status, result, errText, errText, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[SHODAN-COMPANY] [ERROR] Failed to update scan status for scan ID %s: %v", scanID, err)
 	} else {
@@ -579,29 +601,6 @@ func GetShodanCompanyScansForScopeTarget(w http.ResponseWriter, r *http.Request)
 	if scopeTargetID == "" {
 		log.Printf("[SHODAN-COMPANY] [ERROR] No scope target ID provided")
 		http.Error(w, "No scope target ID provided", http.StatusBadRequest)
-		return
-	}
-
-	createTableQuery := `
-		CREATE TABLE IF NOT EXISTS shodan_company_scans (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			scan_id UUID NOT NULL UNIQUE,
-			company_name TEXT NOT NULL,
-			status VARCHAR(50) NOT NULL,
-			result TEXT,
-			error TEXT,
-			stdout TEXT,
-			stderr TEXT,
-			command TEXT,
-			execution_time TEXT,
-			created_at TIMESTAMP DEFAULT NOW(),
-			scope_target_id UUID REFERENCES scope_targets(id) ON DELETE CASCADE,
-			auto_scan_session_id UUID REFERENCES auto_scan_sessions(id) ON DELETE SET NULL
-		);`
-	_, err := dbPool.Exec(context.Background(), createTableQuery)
-	if err != nil {
-		log.Printf("[SHODAN-COMPANY] [ERROR] Failed to create shodan_company_scans table: %v", err)
-		http.Error(w, "Failed to create scan table.", http.StatusInternalServerError)
 		return
 	}
 

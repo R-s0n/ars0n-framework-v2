@@ -531,7 +531,7 @@ func PreviewFuzzStep(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rendered := RenderFuzzStepFor(ctx, step, LoadScanScope(scopeTargetID), scopeTargetID,
-		"/tmp/fuzz/<run>/"+step.ID+".req", "/tmp/fuzz/<run>/"+step.ID+".json")
+		"/run/ffuf/<run>/"+step.ID+".req", "/run/ffuf/<run>/"+step.ID+".json")
 
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"step":     step,

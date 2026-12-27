@@ -1,0 +1,51 @@
+---
+title: Test with more than one account
+type: how-to
+summary: Identities, roles, and who may do what.
+---
+
+## Before you start
+
+- Have an active **URL** target (for example `https://app.northwind.example`) and the Chrome extension paired.
+- Own at least **two test accounts** on the target application (for example two standard accounts in separate tenants, or one admin and one member account). Never test using another customer's account.
+
+## Steps
+
+### 1. Record a login flow for each test account
+
+1. Open the **Authentication** step on your URL target.
+2. In the Chrome extension (**Auth Recording**), label the first recording clearly (for example `Northwind Admin`) and sign in with Account A. Stop recording and verify it replays cleanly.
+3. Sign out in Chrome, label the second recording (for example `Northwind Member`), and sign in with Account B. Stop recording and verify it replays cleanly.
+4. If either session expires quickly, attach **Session Keeper** to keep each account's token refreshed automatically. See [Keep a session alive](./keep-a-session-alive.md).
+
+### 2. Document identities and expected access rules
+
+1. Open the **Authorization** step on your URL target.
+2. Open **Client identity patterns** to catalog the cookies, `Authorization` headers, API keys, and tenant or object IDs that distinguish Account A from Account B.
+3. Use the three access modeling cards to map what each account should and should not reach:
+   - **Role access:** Endpoints restricted by role (such as admin vs. member).
+   - **Discretionary access:** User-owned or team-owned objects (such as invoices, projects, or files identified by ID).
+   - **Policy access:** Attribute-based or state-based rules (such as subscription tiers, approval states, or workspace boundaries).
+
+### 3. Replay requests across accounts
+
+1. Open **HTTP request flows** and select an authenticated request captured from Account A.
+2. Open the request repeater (**Replay**), swap the session cookie or `Authorization: Bearer` header to Account B's token while keeping Account A's object IDs intact, and send the request.
+3. Compare the response status, headers, and JSON fields side by side against Account A's baseline response in the version history.
+
+## Check that it worked
+
+- Both accounts appear as distinct recorded auth flows under **Authentication** with active, verifiable tokens.
+- Your **Authorization** step lists clear role, object, and policy boundaries, and every cross-account replay is saved in **HTTP request flows** version history.
+
+## If something goes wrong
+
+- **Second recording overwrote cookies in your browser tab:** Sign out completely or use a separate Chrome profile/incognito window when recording the second account.
+- **Session expires mid-testing:** Enable [Keep a session alive](./keep-a-session-alive.md) for each account (up to 6 concurrent keepers are supported).
+
+## Related pages
+
+- [Find an access control bug with two accounts](../tutorials/find-an-access-control-bug-with-two-accounts.md)
+- [Record a login](./record-a-login.md)
+- [Authorization](../workflows/url/authorization.md)
+- [Replay and change a request](./replay-and-change-a-request.md)

@@ -329,12 +329,12 @@ test('never scanned and scanned-with-no-lead are different states and read diffe
 // --- the words on a lead ------------------------------------------------------------------------
 
 test('a lead and a measurement are never the same colour or the same sentence', () => {
-  expect(strengthTone({ strength: 'delta_checked' })).toBe('#dc3545');
-  expect(strengthTone({ strength: 'probe_observed' })).toBe('#fd7e14');
+  expect(strengthTone({ strength: 'delta_checked' })).toBe('var(--severity-critical)');
+  expect(strengthTone({ strength: 'probe_observed' })).toBe('var(--severity-high)');
   // A prior finding and a passive echo are leads. They are muted on purpose.
-  expect(strengthTone({ strength: 'prior_finding' })).toBe('rgba(255,255,255,0.55)');
-  expect(strengthTone({ strength: 'passive_echo' })).toBe('rgba(255,255,255,0.55)');
-  expect(strengthTone({})).toBe('rgba(255,255,255,0.55)');
+  expect(strengthTone({ strength: 'prior_finding' })).toBe('var(--text-secondary)');
+  expect(strengthTone({ strength: 'passive_echo' })).toBe('var(--text-secondary)');
+  expect(strengthTone({})).toBe('var(--text-secondary)');
 
   expect(STRENGTH_NOTE.passive_echo).toMatch(/nothing was sent/i);
   expect(STRENGTH_NOTE.prior_finding).toMatch(/not a measurement of the application today/i);
@@ -410,7 +410,7 @@ afterEach(() => {
 });
 
 const rows = () => [...document.querySelectorAll('[data-pointer-id]')];
-const detailPane = () => document.querySelectorAll('.modal-body > div')[1].children[1];
+const detailPane = () => document.querySelector('[data-pointers-detail]');
 
 const detailRouter = (u) => {
   if (u.includes(REFLECTION.id)) return REFLECTION_DETAIL;
@@ -445,7 +445,7 @@ test('the coverage is on screen beside a populated list, not behind a toggle', a
   expect(body.textContent).toContain('is credential 1555');
   expect(body.textContent).toContain('triage: no run yet');
   // No control hides it: the strip is not inside a details, a collapse or a tab.
-  expect(document.querySelectorAll('.modal-body details').length).toBe(0);
+  expect(document.querySelectorAll('[data-pointers-coverage] details').length).toBe(0);
 });
 
 test('the highlighted pointer opens with its evidence, and the attack path is drawn as a path', async () => {
@@ -543,7 +543,7 @@ test('a scan that found no lead says what it examined, and does not read as clea
 test('filters that match nothing say so without claiming the corpus is empty', async () => {
   serve(LIST, detailRouter);
   const body = await mount();
-  const search = document.querySelector('.modal-body input');
+  const search = document.querySelector('[data-pointers-search]');
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
     setter.call(search, 'nothing-matches-this');

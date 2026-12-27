@@ -1,0 +1,39 @@
+name: Tool Update / CVE Request
+description: Request an upstream version bump or security patch for a bundled scanner container
+title: "[Tool Update]: "
+labels: ["tool-update"]
+body:
+  - type: input
+    id: tool_name
+    attributes:
+      label: Container / Tool Name
+      placeholder: "e.g. nuclei, httpx, subfinder, dalfox, sqlmap"
+    validations:
+      required: true
+
+  - type: input
+    id: upstream_release
+    attributes:
+      label: Upstream Release / Tag URL
+      placeholder: "https://github.com/..."
+    validations:
+      required: true
+
+  - type: dropdown
+    id: urgency
+    attributes:
+      label: Update Type
+      options:
+        - Security Patch / CVE
+        - Bug Fix / Compatibility
+        - New Feature / Routine Refresh
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Why This Update Matters
+      description: Include relevant CVE IDs, breaking CLI flag changes, or verified bug fixes.
+    validations:
+      required: true

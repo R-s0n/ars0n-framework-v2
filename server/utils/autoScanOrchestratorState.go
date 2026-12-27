@@ -88,6 +88,17 @@ func recordAutoScanStep(sessionID string, stepsRun []string) {
 	}
 }
 
+func recordAutoScanSkippedSteps(sessionID string, skipped []AutoScanSkippedStep) {
+	payload, err := json.Marshal(skipped)
+	if err != nil {
+		return
+	}
+	if _, err := dbPool.Exec(context.Background(),
+		`UPDATE auto_scan_sessions SET skipped_steps = $1 WHERE id = $2`, string(payload), sessionID); err != nil {
+		log.Printf("[AUTO-SCAN] could not record skipped_steps for %s: %v", sessionID, err)
+	}
+}
+
 // finishAutoScanSession closes the session out and records the final counts the history modal shows.
 //
 // Guarded on the current status so a late writer cannot flip a terminal row: updateAutoScanSessionFinalStats

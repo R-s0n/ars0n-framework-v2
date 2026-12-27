@@ -194,7 +194,7 @@ var amassWildcardOptions = map[string]WildcardOptionMeta{
 		Flag: "-timeout", Provenance: "measured", Min: wfNum(1), Max: wfNum(1440),
 		Placeholder: "The wildcard runner hardcodes 60, which is SIXTY MINUTES. amass's own default of 0 means no wall-clock cap at all.",
 		Why:         "The single biggest lever on how long a wildcard scan blocks the workflow. The unit is MINUTES; --help says 'Number of minutes to let enumeration run before quitting', and timing confirms it (-timeout 1 finished in 48s while -timeout 0 ran 73s to natural completion).",
-		Danger:      "Two-sided, and both sides are silent. Too small truncates: -timeout 1 returned 15 result lines where -timeout 0 returned 18 on the same target, both exit 0, with nothing marking the run incomplete. Too large, or 0, is unbounded: ExecuteAndParseAmassScan uses plain exec.Command with no context deadline and never kills the child, so nothing else will ever stop it. 0 is refused here for that reason.",
+		Danger:      "Two-sided, and both sides are silent. Too small truncates: -timeout 1 returned 15 result lines where -timeout 0 returned 18 on the same target, both exit 0, with nothing marking the run incomplete. Too large holds up every step after it. If amass has not stopped by itself five minutes after this limit, the framework stops it and keeps what it found. 0 means no limit and is refused.",
 	},
 	"activePorts": {
 		Kind: "list", Group: "Runtime", Label: "Ports used for certificate name grabbing",
@@ -1716,8 +1716,8 @@ func init() {
 			Invocation: "server/utils/subdomainScrapingUtils.go ExecuteAndParseSublist3rScan",
 			Groups:     []string{}, Options: map[string]WildcardOptionMeta{}, OwnedFlags: map[string]string{},
 			Limitation: "This step no longer shells out to sublist3r.py. It was repurposed into a native Go passive " +
-				"aggregator that unions subdomains from four key-free sources: RapidDNS, URLScan.io, OTX AlienVault " +
-				"passive DNS and HackerTarget. There is no command line, so there is no flag surface to configure. " +
+				"aggregator that unions subdomains from three key-free sources: RapidDNS, URLScan.io and " +
+				"HackerTarget. There is no command line, so there is no flag surface to configure. " +
 				"Certificate Transparency is deliberately not queried here because the CTL step already covers " +
 				"crt.sh and certspotter.",
 			Notes: "MEASURED: THE SUBLIST3R CONTAINER IS NEVER INVOKED. There is no exec.Command anywhere in the repo " +
@@ -1725,15 +1725,15 @@ func init() {
 				"\"infinity\"], so it sits idle on a `git clone` of a community fork (pinned at 40ff0fd), and deleting " +
 				"the service and docker/sublist3r/ would remove a python:3.11-slim image from the build with zero " +
 				"functional impact. What runs instead is the hardcoded source slice at subdomainScrapingUtils.go:170 " +
-				"and a literal command string, `passive sources: rapiddns, urlscan, otx, hackertarget`.\n\n" +
+				"and a literal command string, `passive sources: rapiddns, urlscan, hackertarget`.\n\n" +
 				"This step is the one place in the workflow that FAILS CLOSED and it should stay that way: if every " +
-				"source fails, lines 197-205 record status 'error' with the concatenated reasons, which is better " +
+				"source fails, the runner records status 'error' with the concatenated reasons, which is better " +
 				"behaviour than either of its neighbours.\n\n" +
 				"FOUR THINGS ARE GENUINELY CONFIGURABLE HERE AND NONE OF THEM IS A FLAG. They are listed as a note " +
 				"rather than as options precisely so nobody puts a fake --flag on a command line that does not " +
-				"exist. (a) WHICH SOURCES RUN: four booleans over the exact names in the slice, and there is a real " +
-				"reason to want them, since OTX is aggressively rate-limited and hackertarget returns 'API count " +
-				"exceeded' (handled at line 340). An all-off selection must be refused at save time rather than " +
+				"exist. (a) WHICH SOURCES RUN: three booleans over the exact names in the slice, and there is a real " +
+				"reason to want them, since hackertarget returns 'API count " +
+				"exceeded' after a small daily quota. An all-off selection must be refused at save time rather than " +
 				"relying on the fail-closed path. (b) PER-SOURCE HTTP TIMEOUT: hardcoded 30 * time.Second repeated " +
 				"at lines 225, 262, 316 and 338, where the sibling CTL scan uses 45s for crt.sh because it is slow. " +
 				"(c) URLSCAN RESULT CAP: fetchSubdomainsFromURLScan hardcodes &size=100 at line 260, which on a " +
@@ -1759,12 +1759,9 @@ func init() {
 		},
 		WildcardTool{
 			Key: "gau", Name: "GAU", Step: 4, Phase: "Subdomain discovery",
-			Image: "sxcurity/gau@sha256:e5ad95a6fce296e671b83039d84fc0629afd320cc05ac91972ce83b4ac18b862", Binary: "gau",
+			Container: "ars0n-framework-v2-gau-1", Binary: "gau",
 			Invocation: "server/utils/subdomainScrapingUtils.go ExecuteAndParseGauScan",
-			// PINNED BY DIGEST, not by tag, and that is forced rather than chosen: the sxcurity/gau
-			// repository publishes exactly ONE tag, "latest", so there is no version tag to pin to.
-			// The digest is the only stable handle. Layers dated 2024-10-28.
-			Version: "gau 2.2.4 (image PINNED by digest sha256:e5ad95a6...; the repo has no version tags)",
+			Version:    "gau 2.2.4 (native multi-arch source build, commit 5d4e127)",
 			Groups:     gauWildcardGroups, Options: gauWildcardOptions, OwnedFlags: gauWildcardOwned,
 			Notes: "MEASURED VOCABULARY: every option was run against the real container and the output lines counted, " +
 				"because gau's --help describes intent rather than behaviour.\n\n" +

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Button, Form, Spinner } from 'react-bootstrap';
+import { Form, Spinner } from 'react-bootstrap';
+import { Button } from './ui';
 
 // The flows that DEMONSTRATE one threat, rendered inside that threat's accordion body.
 //
@@ -43,15 +44,15 @@ export const flowKindOf = (flow) => {
 const KIND_BADGE = {
   detected: {
     label: 'detected',
-    bg: '#14532d',
-    fg: '#bbf7d0',
+    bg: 'var(--success-bg)',
+    fg: 'var(--success-text)',
     title: 'A detected flow: a record of traffic that actually happened, captured from the browser '
       + 'or from a detection run. What it shows was really sent.',
   },
   built: {
     label: 'built',
-    bg: '#1e3a5f',
-    fg: '#bfdbfe',
+    bg: 'var(--sev-low-bg)',
+    fg: 'var(--sev-low-fg)',
     title: 'A built flow: ordered steps in the Request Flow Builder. It is editable and its steps '
       + 'may never have been sent, so it demonstrates an intended sequence rather than a recorded one.',
   },
@@ -189,7 +190,7 @@ const KindBadge = ({ kind }) => {
       style={{
         backgroundColor: style.bg,
         color: style.fg,
-        fontSize: '0.62rem',
+        fontSize: 'var(--font-size-12)',
         fontWeight: 700,
         letterSpacing: '0.06em',
         padding: '0.1rem 0.4rem',
@@ -288,11 +289,11 @@ const ThreatFlowLinks = ({
   return (
     <div className="mt-3 pt-3 border-top border-secondary">
       <div className="d-flex align-items-center flex-wrap mb-2" style={{ gap: '0.5rem' }}>
-        <span className="text-white-50" style={{ fontSize: '0.72rem', letterSpacing: '0.04em' }}>
+        <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)', letterSpacing: '0.04em' }}>
           DEMONSTRATED BY
         </span>
         {links.length > 0 && (
-          <span className="text-white-50" style={{ fontSize: '0.7rem' }}>
+          <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
             {links.length} flow{links.length === 1 ? '' : 's'} mapped
           </span>
         )}
@@ -319,8 +320,8 @@ const ThreatFlowLinks = ({
                 className="d-flex align-items-start justify-content-between mb-2 px-2 py-2"
                 style={{
                   gap: '0.5rem',
-                  backgroundColor: '#212529',
-                  border: '1px solid #343a40',
+                  backgroundColor: 'var(--flow-card-bg)',
+                  border: '1px solid var(--border-subtle)',
                   borderRadius: '0.25rem',
                 }}
               >
@@ -336,12 +337,12 @@ const ThreatFlowLinks = ({
                     </span>
                   </div>
                   {d.detail && (
-                    <div className="text-white-50 text-truncate" style={{ fontSize: '0.72rem' }}>
+                    <div className="text-white-50 text-truncate" style={{ fontSize: 'var(--font-size-12)' }}>
                       {d.detail}
                     </div>
                   )}
                   {d.meta && (
-                    <div className="text-white-50 text-truncate" style={{ fontSize: '0.7rem' }}>
+                    <div className="text-white-50 text-truncate" style={{ fontSize: 'var(--font-size-12)' }}>
                       {d.meta}
                     </div>
                   )}
@@ -350,7 +351,7 @@ const ThreatFlowLinks = ({
                       with. Either way the mapping is real and the operator should know it points at
                       something this screen cannot show. */}
                   {!d.known && (
-                    <div className="text-warning" style={{ fontSize: '0.7rem' }}>
+                    <div className="text-warning" style={{ fontSize: 'var(--font-size-12)' }}>
                       This flow is not in the current flow list, so it cannot be identified here.
                       It may have been deleted, or it may sit past the limit the list was fetched with.
                     </div>
@@ -371,30 +372,27 @@ const ThreatFlowLinks = ({
                         onChange={(e) => setNoteDraft(e.target.value)}
                         placeholder="Why this flow demonstrates this threat"
                         aria-label="Why this flow demonstrates this threat"
-                        style={{ fontSize: '0.74rem' }}
+                        style={{ fontSize: 'var(--font-size-12)' }}
                       />
                       <div className="d-flex align-items-center mt-1" style={{ gap: '0.6rem' }}>
                         <Button
-                          variant="outline-light"
+                          tier="secondary"
                           size="sm"
-                          style={{ fontSize: '0.7rem' }}
                           disabled={busy}
                           onClick={() => saveNote(link)}
                         >
                           {busy ? <Spinner animation="border" size="sm" /> : 'Save note'}
                         </Button>
                         <Button
-                          variant="link"
+                          tier="link"
                           size="sm"
-                          className="p-0 text-white-50 text-decoration-none"
-                          style={{ fontSize: '0.7rem' }}
                           disabled={busy}
                           onClick={() => setNoteFor('')}
                         >
                           Cancel
                         </Button>
                         {link.note && (
-                          <span className="text-white-50" style={{ fontSize: '0.68rem' }}>
+                          <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
                             Saving it empty clears the note.
                           </span>
                         )}
@@ -405,17 +403,16 @@ const ThreatFlowLinks = ({
                       {link.note && (
                         <div
                           className="text-white-50"
-                          style={{ fontSize: '0.72rem', whiteSpace: 'pre-wrap' }}
+                          style={{ fontSize: 'var(--font-size-12)', whiteSpace: 'pre-wrap' }}
                         >
                           {link.note}
                         </div>
                       )}
                       {onSetNote && (
                         <Button
-                          variant="link"
+                          tier="link"
                           size="sm"
-                          className="p-0 text-decoration-none"
-                          style={{ fontSize: '0.7rem', color: '#8ab4f8' }}
+                          style={{ color: 'var(--info-icon)' }}
                           disabled={busy}
                           onClick={() => openNote(link)}
                           title="Record why this flow demonstrates this threat. The note is stored on the mapping, not on the flow."
@@ -427,10 +424,9 @@ const ThreatFlowLinks = ({
                   )}
                 </div>
                 <Button
-                  variant="outline-danger"
+                  tier="secondary"
                   size="sm"
                   className="flex-shrink-0"
-                  style={{ fontSize: '0.72rem' }}
                   disabled={busy}
                   onClick={() => onUnlink && onUnlink(threatId, link.flow_id)}
                   title="Remove this mapping. The flow itself is not deleted."
@@ -505,9 +501,8 @@ const ThreatFlowLinks = ({
             )}
           </Form.Select>
           <Button
-            variant="outline-danger"
+            tier="secondary"
             size="sm"
-            style={{ fontSize: '0.78rem' }}
             disabled={busy || !pickable}
             onClick={add}
           >
@@ -516,7 +511,7 @@ const ThreatFlowLinks = ({
           {/* What the filter itself removed, said separately from what the fetch never brought back,
               because they are two different reasons for the same missing row. */}
           {needle && freeFlows.length > 0 && (
-            <span className="text-white-50" style={{ fontSize: '0.7rem' }}>
+            <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
               {optionCount} of {freeFlows.length} unmapped flow{freeFlows.length === 1 ? '' : 's'} match.
             </span>
           )}
@@ -527,7 +522,7 @@ const ThreatFlowLinks = ({
               stated MUTED rather than as a warning: it is a standing property of a big target, not
               an event, and a yellow line that is always there stops being read. */}
           {flowsTotal > flows.length && (
-            <span className="text-white-50" style={{ fontSize: '0.7rem' }}>
+            <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
               Showing {flows.length} of {flowsTotal} flows on this target: the rest were never
               fetched, so a flow you cannot find here may be past that cap rather than filtered out.
             </span>

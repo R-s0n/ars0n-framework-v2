@@ -169,7 +169,12 @@ func GetBurpSuiteAPISettings() (string, int, string) {
 		burpAPIPort = 1337
 	}
 
-	return ip, burpAPIPort, burpAPIKey.String
+	decKey, derr := DecryptSecretString("user_settings", "global", "burp_api_key", burpAPIKey.String)
+	if derr != nil {
+		log.Printf("[ERROR] Failed to decrypt Burp API key: %v", derr)
+		return ip, burpAPIPort, ""
+	}
+	return ip, burpAPIPort, decKey
 }
 
 func GetBurpSuiteSettings() (string, int, string, int, string) {
@@ -205,26 +210,37 @@ func GetBurpSuiteSettings() (string, int, string, int, string) {
 		burpAPIPort = 1337
 	}
 
-	return proxyIP, burpProxyPort, apiIP, burpAPIPort, burpAPIKey.String
+	decKey, derr := DecryptSecretString("user_settings", "global", "burp_api_key", burpAPIKey.String)
+	if derr != nil {
+		log.Printf("[ERROR] Failed to decrypt Burp API key: %v", derr)
+		return proxyIP, burpProxyPort, apiIP, burpAPIPort, ""
+	}
+	return proxyIP, burpProxyPort, apiIP, burpAPIPort, decKey
 }
 
 func GetAiAPIKeyByProvider(provider string) (string, map[string]interface{}, error) {
-	var apiKeyName, keyValuesJSON string
+	var id, apiKeyName, keyValuesJSON string
 
 	err := dbPool.QueryRow(context.Background(), `
-		SELECT api_key_name, key_values
+		SELECT id, api_key_name, key_values
 		FROM ai_api_keys
 		WHERE provider = $1
 		LIMIT 1
-	`, provider).Scan(&apiKeyName, &keyValuesJSON)
+	`, provider).Scan(&id, &apiKeyName, &keyValuesJSON)
 
 	if err != nil {
 		log.Printf("[ERROR] Failed to fetch AI API key for provider %s: %v", provider, err)
 		return "", nil, err
 	}
 
+	decJSON, derr := DecryptSecretString("ai_api_keys", id, "key_values", keyValuesJSON)
+	if derr != nil {
+		log.Printf("[ERROR] Failed to decrypt AI API key for provider %s: %v", provider, derr)
+		return "", nil, derr
+	}
+
 	var keyValues map[string]interface{}
-	if err := json.Unmarshal([]byte(keyValuesJSON), &keyValues); err != nil {
+	if err := json.Unmarshal([]byte(decJSON), &keyValues); err != nil {
 		log.Printf("[ERROR] Failed to parse AI API key values for provider %s: %v", provider, err)
 		return "", nil, err
 	}
@@ -255,8 +271,13 @@ func GetAllAiAPIKeys() ([]map[string]interface{}, error) {
 			continue
 		}
 
+		decJSON, derr := DecryptSecretString("ai_api_keys", id, "key_values", keyValuesJSON)
+		if derr != nil {
+			log.Printf("[ERROR] Error decrypting AI key values: %v", derr)
+			continue
+		}
 		var keyValues map[string]interface{}
-		if err := json.Unmarshal([]byte(keyValuesJSON), &keyValues); err != nil {
+		if err := json.Unmarshal([]byte(decJSON), &keyValues); err != nil {
 			log.Printf("[ERROR] Error parsing AI key values: %v", err)
 			continue
 		}
@@ -298,8 +319,13 @@ func GetAiAPIKeysByProvider(provider string) ([]map[string]interface{}, error) {
 			continue
 		}
 
+		decJSON, derr := DecryptSecretString("ai_api_keys", id, "key_values", keyValuesJSON)
+		if derr != nil {
+			log.Printf("[ERROR] Error decrypting AI key values: %v", derr)
+			continue
+		}
 		var keyValues map[string]interface{}
-		if err := json.Unmarshal([]byte(keyValuesJSON), &keyValues); err != nil {
+		if err := json.Unmarshal([]byte(decJSON), &keyValues); err != nil {
 			log.Printf("[ERROR] Error parsing AI key values: %v", err)
 			continue
 		}

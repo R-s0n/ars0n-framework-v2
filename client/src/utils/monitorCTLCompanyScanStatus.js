@@ -1,4 +1,5 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
+import { isLiveStatus } from './formatters';
 const monitorCTLCompanyScanStatus = async (
   activeTarget,
   setCTLCompanyScans,
@@ -11,7 +12,7 @@ const monitorCTLCompanyScanStatus = async (
   try {
     console.log('[CTL-COMPANY] Monitoring scan status for target:', activeTarget.id);
     
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/ctl-company`
     );
 
@@ -44,7 +45,7 @@ const monitorCTLCompanyScanStatus = async (
       setMostRecentCTLCompanyScan(mostRecentScan);
       setMostRecentCTLCompanyScanStatus(mostRecentScan.status);
 
-      if (mostRecentScan.status === 'pending') {
+      if (isLiveStatus(mostRecentScan.status, { pendingMeans: 'running' })) {
         setIsCTLCompanyScanning(true);
         pollTimeout(() => {
           monitorCTLCompanyScanStatus(

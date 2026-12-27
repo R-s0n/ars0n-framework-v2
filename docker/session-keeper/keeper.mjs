@@ -24,12 +24,19 @@ import path from 'path';
 import { pathToFileURL } from 'url';
 import puppeteer from 'puppeteer';
 import { hostMatches, hostOf, toPuppeteerCookie, accessTokenFromBody, stripBearer, hashInt, validateLoginConfig, buildLoginPlan, loginUrlAllowed } from './keeperLib.mjs';
+import { startEgressProxy } from './egressProxy.mjs';
 
-const ROOT = '/tmp/session-keeper';
+const ROOT = (process.env.ARS0N_KEEPER_IPC_ROOT || '/run/session-keeper').trim() || '/run/session-keeper';
 const DESIRED = path.join(ROOT, 'desired');
 const HARVEST = path.join(ROOT, 'harvest');
 const STATUS = path.join(ROOT, 'status');
 const PROFILES = path.join(ROOT, 'profiles');
+
+const ALLOW_PRIVATE_TARGETS = ['true', '1', 'yes'].includes(
+  String(process.env.ARS0N_ALLOW_PRIVATE_TARGETS || '').trim().toLowerCase()
+);
+let egressProxy = null;
+let shuttingDown = false;
 
 const RECONCILE_MS = 10_000;        // how often we read desired/ and reconcile
 const MAX_BODY_BYTES = 64 * 1024;   // cap on token-endpoint response bodies we read
@@ -97,6 +104,7 @@ async function startKeeper(desired) {
     timer: null,
     cadenceMs: 0,
     sawBearerThisCycle: false, // saw ANY live bearer this reload cycle (not just a changed one)
+    reloading: false,          // per-keeper mutex preventing overlapping reload() invocations
     closing: false,
     loginAttempts: 0,          // consecutive auto-login tries this container lifetime (lockout cap)
     autoLoginParked: false,    // true once auto-login gave up (challenge or exhausted); stops retrying
@@ -121,11 +129,39 @@ async function startKeeper(desired) {
     try { await fs.rm(path.join(userDataDir, lock), { force: true }); } catch { /* best effort */ }
   }
 
+  pendingAllowlists.set(id, desired.allowlist || []);
   try {
+    const launchArgs = [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-blink-features=AutomationControlled',
+      '--disable-webrtc',
+    ];
+    if (egressProxy && egressProxy.port) {
+      launchArgs.push(`--proxy-server=http://127.0.0.1:${egressProxy.port}`);
+      launchArgs.push('--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1');
+    }
     state.browser = await puppeteer.launch({
       headless: true, // new headless mode (--headless=new); since v22 the option is boolean | 'shell'
       userDataDir,
-      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-blink-features=AutomationControlled'],
+      args: launchArgs,
+    });
+    // Crash recovery: if Chromium crashes or exits unexpectedly, clean up state so the next
+    // reconcile cycle relaunches the profile cleanly instead of leaving a dead browser handle.
+    state.browser.on('disconnected', () => {
+      if (state.closing || shuttingDown) return;
+      log(id, 'Chromium disconnected unexpectedly; scheduling clean relaunch on next reconcile');
+      if (state.timer) clearInterval(state.timer);
+      live.delete(id);
+      void writeStatus(id, {
+        keeper_id: id,
+        status: 'seeding',
+        detail: 'Browser disconnected unexpectedly; relaunching on next cycle.',
+        last_reload_at: state.lastReloadAt,
+        last_harvest_at: state.lastHarvestAt,
+        consecutive_failures: state.consecutiveFailures + 1,
+        aborted_sample: Array.from(state.abortedSample).slice(0, 20),
+      });
     });
     const pages = await state.browser.pages();
     state.page = pages[0] || (await state.browser.newPage());
@@ -150,8 +186,10 @@ async function startKeeper(desired) {
     await reload(state);
     scheduleReload(state);
     live.set(id, state); // register only AFTER setup succeeds, so a failed launch frees the slot
+    pendingAllowlists.delete(id);
     return state;
   } catch (e) {
+    pendingAllowlists.delete(id);
     try { if (state.browser) await state.browser.close(); } catch { /* ignore */ }
     live.delete(id);
     throw e;
@@ -240,7 +278,8 @@ function maybeHarvest(state, kind, value, body, host) {
 }
 
 async function reload(state) {
-  if (state.closing) return;
+  if (state.closing || state.reloading || shuttingDown) return;
+  state.reloading = true;
   state.sawBearerThisCycle = false;
   state.loginPhase = ''; // cleared each cycle; handleDeadSession sets it only when it drives a login
   try {
@@ -273,6 +312,8 @@ async function reload(state) {
     state.consecutiveFailures += 1;
     state.status = state.consecutiveFailures >= 5 ? 'error' : 'seeding';
     state.detail = 'reload failed: ' + e.message;
+  } finally {
+    state.reloading = false;
   }
   await reportStatus(state);
 }
@@ -600,11 +641,48 @@ async function reconcile() {
   }
 }
 
+function isHostAllowedByAnyKeeper(hostname) {
+  for (const state of live.values()) {
+    if (state.desired && hostMatches(hostname, state.desired.allowlist)) return true;
+  }
+  // During initial launch before live.set(), also check any pending desired allowlist.
+  for (const list of pendingAllowlists.values()) {
+    if (hostMatches(hostname, list)) return true;
+  }
+  return false;
+}
+
+const pendingAllowlists = new Map();
+
+async function gracefulShutdown(sig) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  log(`received ${sig}; closing ${live.size} browser(s) cleanly`);
+  for (const state of live.values()) {
+    state.closing = true;
+    if (state.timer) clearInterval(state.timer);
+    try { if (state.browser) await state.browser.close(); } catch { /* ignore */ }
+  }
+  live.clear();
+  if (egressProxy) {
+    try { await egressProxy.close(); } catch { /* ignore */ }
+  }
+  process.exit(0);
+}
+
 async function main() {
   for (const d of [DESIRED, HARVEST, STATUS, PROFILES]) await fs.mkdir(d, { recursive: true });
+  egressProxy = await startEgressProxy({
+    isHostAllowed: isHostAllowedByAnyKeeper,
+    allowPrivate: ALLOW_PRIVATE_TARGETS,
+    log,
+  });
+  log(`started IP-pinning CONNECT egress proxy on 127.0.0.1:${egressProxy.port} (allowPrivate=${ALLOW_PRIVATE_TARGETS})`);
+  process.on('SIGTERM', () => { void gracefulShutdown('SIGTERM'); });
+  process.on('SIGINT', () => { void gracefulShutdown('SIGINT'); });
+
   log('started; reconciling', DESIRED, 'every', RECONCILE_MS, 'ms');
-  // eslint-disable-next-line no-constant-condition
-  while (true) {
+  while (!shuttingDown) {
     try { await reconcile(); } catch (e) { log('reconcile error', e.message); }
     await new Promise((r) => setTimeout(r, RECONCILE_MS));
   }

@@ -1,3 +1,5 @@
+import { targetFetch } from './scanPolling';
+import { notifyScanError } from './apiClient';
 import { monitorActiveScan, monitorProbeRun } from './monitorWAFProbeScanStatus.js';
 
 export const initiateWAFProbeScan = async (
@@ -30,7 +32,7 @@ export const initiateWAFProbeScan = async (
   // rather than silently probing the scope target root instead.
   if (!configOverride) {
     try {
-      const savedRes = await fetch(`/api/waf-probe/config/${activeTarget.id}`);
+      const savedRes = await targetFetch(`/api/waf-probe/config/${activeTarget.id}`);
       if (savedRes.ok) {
         const saved = await savedRes.json();
         targets = (saved?.targets || []).filter((t) => t && t.url);
@@ -43,7 +45,7 @@ export const initiateWAFProbeScan = async (
   const isMulti = targets.length > 0;
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       isMulti ? `/api/waf-probe/run-multi` : `/api/waf-probe/run`,
       {
         method: 'POST',
@@ -98,12 +100,14 @@ export const initiateWAFProbeScan = async (
       activeTarget
     );
   } catch (error) {
+    notifyScanError('WAFProbe scan', error);
     console.error('[WAF-PROBE] Error initiating WAF probe scan:', error);
     setIsWAFProbeScanning(false);
     // The refusal text is the whole value of the guard: it names the knob and the number that
     // would have to change. Losing it to the console only is how a fixable refusal reads as a
     // broken tool.
     if (typeof onError === 'function') onError(error.message);
+    return false;
   }
 };
 

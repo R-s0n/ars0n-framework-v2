@@ -196,7 +196,7 @@ func TestTheMetadataRowDoesNotClaimAnEmptyPageForAPageNeverFetched(t *testing.T)
 	if err != nil {
 		t.Fatalf("read metaDataUtils.go: %v", err)
 	}
-	text := string(src)
+	text := strings.ReplaceAll(string(src), "\r\n", "\n")
 
 	if !strings.Contains(text, "chainBreak := redirectChainBreak(resp)") {
 		t.Fatal("the fetch loop does not ask whether the chain broke, so every recovered hop is still " +

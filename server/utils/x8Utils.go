@@ -159,7 +159,11 @@ func RunX8Scan(w http.ResponseWriter, r *http.Request) {
 
 func ExecuteX8Scan(scanID, scopeTargetID string) {
 	startTime := time.Now()
-	ctx := context.Background()
+	ctx, finishRun := BeginScanRun("x8", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "x8", scanID) {
+		return
+	}
 
 	UpdateX8ScanStatus(scanID, "running", "", "")
 
@@ -216,7 +220,12 @@ func ExecuteX8Scan(scanID, scopeTargetID string) {
 		found     int
 	)
 
+	cancelled := false
 	for _, g := range groups {
+		if ScanStopped(ctx, "x8", scanID) {
+			cancelled = true
+			break
+		}
 		gr, out, cmdStr, n := runX8Group(ctx, scanID, scopeTargetID, config, g)
 		found += n
 		processed += len(g.Targets)
@@ -225,10 +234,15 @@ func ExecuteX8Scan(scanID, scopeTargetID string) {
 		allOutput.WriteString(fmt.Sprintf("\n===== %s (%d endpoints) =====\n", g.Label, len(g.Targets)))
 		allOutput.WriteString(out)
 
-		dbPool.Exec(ctx,
+		dbPool.Exec(context.WithoutCancel(ctx),
 			`UPDATE x8_scans SET processed_endpoints = $1, parameters_found = $2 WHERE scan_id = $3`,
 			processed, found, scanID)
+		if ScanStopped(ctx, "x8", scanID) {
+			cancelled = true
+			break
+		}
 	}
+	cancelled = cancelled || ScanStopped(ctx, "x8", scanID)
 
 	status := "success"
 	var failed []string
@@ -237,7 +251,9 @@ func ExecuteX8Scan(scanID, scopeTargetID string) {
 			failed = append(failed, r.Label)
 		}
 	}
-	if len(failed) > 0 {
+	if cancelled {
+		status = "cancelled"
+	} else if len(failed) > 0 {
 		status = "partial"
 		if len(failed) == len(results) {
 			status = "error"
@@ -254,7 +270,7 @@ func ExecuteX8Scan(scanID, scopeTargetID string) {
 	// in the column whose whole job is to answer "what went wrong", `result` was never written at
 	// all, and anything reading `error` to decide whether a scan failed saw one that never had.
 	errMsg := ""
-	if len(failed) > 0 {
+	if !cancelled && len(failed) > 0 {
 		var details []string
 		for _, r := range results {
 			if r.Failed {
@@ -265,11 +281,11 @@ func ExecuteX8Scan(scanID, scopeTargetID string) {
 			len(failed), len(results), strings.Join(details, " | "))
 	}
 
-	dbPool.Exec(ctx, `
+	dbPool.Exec(context.WithoutCancel(ctx), `
 		UPDATE x8_scans
 		SET status = $1, processed_endpoints = $2, parameters_found = $3,
 		    execution_time = $4, command = $5, stdout = $6, result = $7, error = $8
-		WHERE scan_id = $9`,
+		WHERE scan_id = $9`+scanStatusGuardParam,
 		status, processed, found, time.Since(startTime).String(),
 		strings.Join(cmdStrs, "\n"), allOutput.String(), string(summary), errMsg, scanID)
 }
@@ -453,14 +469,17 @@ func runX8Group(ctx context.Context, scanID, scopeTargetID string, config X8Conf
 	safeLabel := strings.NewReplacer(" ", "_", "(", "", ")", "").Replace(g.Label)
 	urlsFile := fmt.Sprintf("/tmp/x8_urls_%s_%s.txt", scanID, safeLabel)
 	outputFile := fmt.Sprintf("/tmp/x8_output_%s_%s.json", scanID, safeLabel)
-	defer os.Remove(urlsFile)
-	defer os.Remove(outputFile)
+	defer func() {
+		rmCtx, rmCancel := scanHousekeepingCtx(ctx)
+		_ = exec.CommandContext(rmCtx, "docker", "exec", "ars0n-framework-v2-x8-1", "rm", "-f", urlsFile, outputFile).Run()
+		rmCancel()
+	}()
 
 	urls := make([]string, 0, len(g.Targets))
 	for _, t := range g.Targets {
 		urls = append(urls, t.URL)
 	}
-	if err := os.WriteFile(urlsFile, []byte(strings.Join(urls, "\n")+"\n"), 0644); err != nil {
+	if err := writeContainerFile(ctx, "ars0n-framework-v2-x8-1", urlsFile, strings.Join(urls, "\n")+"\n"); err != nil {
 		res.Failed, res.Detail = true, fmt.Sprintf("could not write URL list: %v", err)
 		return res, "", "", 0
 	}
@@ -482,11 +501,28 @@ func runX8Group(ctx context.Context, scanID, scopeTargetID string, config X8Conf
 
 	runCtx, cancel := context.WithTimeout(ctx, x8GroupTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx,
-		"docker", append([]string{"exec", "ars0n-framework-v2-x8-1", "x8"}, args...)...)
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID,
+		append([]string{"docker", "exec", "ars0n-framework-v2-x8-1", "x8"}, args...))
 	output, err := cmd.CombinedOutput()
+	stopWatch()
 
 	if err != nil {
+		if runCtx.Err() != nil {
+			// Keep output-path kill as fallback alongside tagged kill.
+			killX8InContainer(outputFile)
+		}
+		if ScanStopped(ctx, "x8", scanID) {
+			catCtx, catCancel := scanHousekeepingCtx(ctx)
+			reportBytes, readErr := exec.CommandContext(catCtx, "docker", "exec", "ars0n-framework-v2-x8-1", "cat", outputFile).Output()
+			catCancel()
+			if readErr == nil && len(reportBytes) > 0 {
+				if found, parseErr := parseX8OutputBytes(context.WithoutCancel(ctx), reportBytes, scanID, scopeTargetID, g); parseErr == nil {
+					res.Found = found
+					return res, string(output), cmdStr, found
+				}
+			}
+			return res, string(output), cmdStr, 0
+		}
 		res.Failed = true
 		// The first line of x8's own output, when it has one, says far more than "exit status 1":
 		// a rejected flag combination prints a clap usage error and nothing else.
@@ -496,16 +532,20 @@ func runX8Group(ctx context.Context, scanID, scopeTargetID string, config X8Conf
 		}
 		if runCtx.Err() != nil {
 			res.Detail = fmt.Sprintf("timed out after %s", x8GroupTimeout)
-			// Killing the context kills the `docker exec` CLIENT, not the x8 process inside the
-			// container, which would otherwise keep sending requests to the target long after the
-			// framework had given up on it. Matched on this pass's own output path so a concurrent
-			// scan for another target is untouched.
-			killX8InContainer(outputFile)
 		}
 		return res, string(output), cmdStr, 0
 	}
 
-	found, parseErr := parseX8Output(ctx, outputFile, scanID, scopeTargetID, g)
+	catCtx, catCancel := scanHousekeepingCtx(ctx)
+	reportBytes, readErr := exec.CommandContext(catCtx, "docker", "exec", "ars0n-framework-v2-x8-1", "cat", outputFile).Output()
+	catCancel()
+	var found int
+	var parseErr error
+	if readErr != nil {
+		parseErr = fmt.Errorf("x8 wrote no output file: %w", readErr)
+	} else {
+		found, parseErr = parseX8OutputBytes(context.WithoutCancel(ctx), reportBytes, scanID, scopeTargetID, g)
+	}
 	res.Found = found
 	switch {
 	case parseErr != nil:
@@ -540,13 +580,14 @@ func firstLine(s string) string {
 // is on the unique output path this pass was given rather than on the program name, so a scan running
 // for a different target is not caught by it.
 func killX8InContainer(marker string) {
-	script := fmt.Sprintf(
-		`for p in /proc/[0-9]*; do if grep -qa %q "$p/cmdline" 2>/dev/null; then `+
-			`kill -TERM "${p##*/}" 2>/dev/null; fi; done`, marker)
+	if strings.TrimSpace(marker) == "" {
+		return
+	}
+	const script = `for p in /proc/[0-9]*; do if grep -Fqa -- "$1" "$p/cmdline" 2>/dev/null; then kill -TERM "${p##*/}" 2>/dev/null; fi; done`
 	killCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	exec.CommandContext(killCtx, "docker", "exec", "ars0n-framework-v2-x8-1",
-		"sh", "-c", script).Run()
+		"sh", "-c", script, "_", marker).Run()
 }
 
 // buildX8Args builds one x8 invocation for one injection place.
@@ -697,6 +738,10 @@ func parseX8Output(ctx context.Context, outputFile, scanID, scopeTargetID string
 	if err != nil {
 		return 0, fmt.Errorf("x8 wrote no output file: %w", err)
 	}
+	return parseX8OutputBytes(ctx, data, scanID, scopeTargetID, g)
+}
+
+func parseX8OutputBytes(ctx context.Context, data []byte, scanID, scopeTargetID string, g VerbGroup) (int, error) {
 	if len(data) == 0 {
 		return 0, fmt.Errorf("x8 wrote an empty output file")
 	}
@@ -911,7 +956,7 @@ func x8ParamType(mode, injectionPlace string) string {
 }
 
 func UpdateX8ScanStatus(scanID, status, stdout, errorMsg string) {
-	query := `UPDATE x8_scans SET status = $1, stdout = $2, error = $3 WHERE scan_id = $4`
+	query := `UPDATE x8_scans SET status = $1, stdout = $2, error = $3 WHERE scan_id = $4` + scanStatusGuardParam
 	dbPool.Exec(context.Background(), query, status, stdout, errorMsg, scanID)
 }
 

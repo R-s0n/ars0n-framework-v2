@@ -1,3 +1,5 @@
+import { targetFetch } from './scanPolling';
+import { notifyScanError } from './apiClient';
 const initiateCTLCompanyScan = async (
   activeTarget,
   monitorCTLCompanyScanStatus,
@@ -17,7 +19,7 @@ const initiateCTLCompanyScan = async (
     const body = { company_name: companyName };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
     
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/ctl-company/run`,
       {
         method: 'POST',
@@ -48,8 +50,10 @@ const initiateCTLCompanyScan = async (
 
     return data;
   } catch (error) {
+    notifyScanError('CTLCompany scan', error);
     console.error('[CTL-COMPANY] Error initiating CTL Company scan:', error);
     setIsCTLCompanyScanning(false);
+    return false;
   }
 };
 

@@ -62,6 +62,10 @@ const EXEMPT = {
   search_knowledge_base: 'same reason as browse_knowledge_base. The warning that matters, that a ' +
     'hit proves the words are in the corpus and not that the finding applies to this target, is ' +
     'already on every response it returns.',
+  search_docs: 'the app documentation tools ARE the teaching layer for the framework itself. ' +
+    'Their own descriptions explain the split between app docs and hunting knowledge base, and ' +
+    'their responses already carry pagination and usage notes.',
+  read_docs: 'same reason as search_docs. Its response already reports truncation and next_offset.',
   get_attack_playbook: 'the attack-playbook catalogue IS a teaching layer, the how-to-FIND companion ' +
     'to get_methodology\'s target_fit. Its own description carries the whole lesson (call with no ' +
     'attack for the index of all classes, then an id/name/alias for one playbook) and it reads the ' +

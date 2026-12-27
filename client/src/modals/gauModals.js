@@ -1,28 +1,39 @@
-import { useMemo } from 'react';
-import { Modal, Table, Nav, Tab, Alert } from 'react-bootstrap';
+import React, { useMemo, useState } from 'react';
+import {
+  AppModal,
+  Callout,
+  DataTable,
+  StatusPill,
+  Tabs,
+  standardRowActions,
+} from '../components/ui';
+import { formatTimestamp } from '../utils/formatters';
 
 export const GauResultsModal = ({
   showGauResultsModal,
   handleCloseGauResultsModal,
-  gauResults
+  gauResults,
 }) => {
-  const parseGauResults = (results) => {
-    if (!results || !results.result) return [];
+  const [activeTab, setActiveTab] = useState('subdomains');
+  const [footerMeta, setFooterMeta] = useState('');
+
+  const parsedResults = useMemo(() => {
+    if (!gauResults?.result) return [];
     try {
-      return results.result.split('\n')
-        .filter(line => line.trim())
-        .map(line => {
+      return gauResults.result
+        .split('\n')
+        .filter((line) => line.trim())
+        .map((line, idx) => {
           try {
-            // Try to parse as JSON first
-            return JSON.parse(line);
+            return { id: `raw-${idx}`, ...JSON.parse(line) };
           } catch (jsonError) {
-            // If JSON parsing fails, treat as plain URL
-            if (line.startsWith('http')) {
+            if (line.trim().startsWith('http')) {
               return {
+                id: `raw-${idx}`,
                 url: line.trim(),
                 method: 'GET',
-                status_code: 'Unknown',
-                source: 'GAU'
+                status_code: null,
+                source: 'GAU',
               };
             }
             throw jsonError;
@@ -32,157 +43,193 @@ export const GauResultsModal = ({
       console.error('Error parsing GAU results:', error);
       return [];
     }
-  };
+  }, [gauResults]);
 
-  const parsedResults = useMemo(() => gauResults ? parseGauResults(gauResults) : [], [gauResults]);
-
-  const extractSubdomains = (results) => {
+  const subdomainRows = useMemo(() => {
     const subdomainSet = new Set();
-    results.forEach(result => {
+    parsedResults.forEach((result) => {
       try {
         const url = new URL(result.url);
         subdomainSet.add(url.hostname);
-      } catch (error) {
-        console.error('Error parsing URL:', error);
+      } catch {
+        // Ignore malformed URL entries
       }
     });
-    return Array.from(subdomainSet).sort();
-  };
+    return Array.from(subdomainSet)
+      .sort()
+      .map((subdomain, idx) => ({ id: `${subdomain}-${idx}`, subdomain }));
+  }, [parsedResults]);
 
-  const subdomains = useMemo(() => extractSubdomains(parsedResults), [parsedResults]);
-
-  const endpoints = useMemo(() => {
+  const endpointRows = useMemo(() => {
     const endpointMap = new Map();
-    parsedResults.forEach(result => {
+    parsedResults.forEach((result) => {
       try {
         const url = new URL(result.url);
         const key = `${url.pathname}${url.search}`;
         if (!endpointMap.has(key)) {
           endpointMap.set(key, {
+            id: key,
             path: url.pathname,
-            query: url.search,
-            methods: new Set([result.method]),
-            statusCodes: new Set([result.status_code]),
-            sources: new Set([result.source])
+            query: url.search || '',
+            methods: new Set([result.method].filter(Boolean)),
+            statusCodes: new Set(
+              [result.status_code].filter((v) => v !== undefined && v !== null && v !== '')
+            ),
+            sources: new Set([result.source].filter(Boolean)),
           });
         } else {
           const entry = endpointMap.get(key);
-          entry.methods.add(result.method);
-          entry.statusCodes.add(result.status_code);
-          entry.sources.add(result.source);
+          if (result.method) entry.methods.add(result.method);
+          if (result.status_code !== undefined && result.status_code !== null && result.status_code !== '') {
+            entry.statusCodes.add(result.status_code);
+          }
+          if (result.source) entry.sources.add(result.source);
         }
-      } catch (error) {
-        console.error('Error processing endpoint:', error);
+      } catch {
+        // Ignore malformed URL entries
       }
     });
-    return Array.from(endpointMap.values());
+    return Array.from(endpointMap.values()).map((entry) => ({
+      id: entry.id,
+      path: entry.path,
+      query: entry.query,
+      methods: Array.from(entry.methods).join(', '),
+      statusCodes: Array.from(entry.statusCodes).join(', '),
+      sources: Array.from(entry.sources).join(', '),
+    }));
   }, [parsedResults]);
 
-  return (
-    <Modal data-bs-theme="dark" show={showGauResultsModal} onHide={handleCloseGauResultsModal} size="xl">
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">GAU Results</Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        {gauResults?.status === 'processing' && (
-          <Alert variant="info" className="mb-3">
-            <Alert.Heading>Processing Large Result Set</Alert.Heading>
-            <p>
-              GAU has found over 1000 URLs and is currently processing them to reduce the dataset. 
-              The results will be available once processing is complete. This may take a few minutes for very large result sets.
-            </p>
-            <hr />
-            <p className="mb-0">
-              The system will automatically filter the results to show one URL per unique subdomain to make the results more manageable.
-            </p>
-          </Alert>
-        )}
-        
-        <Tab.Container defaultActiveKey="subdomains">
-          <Nav variant="tabs" className="mb-3">
-            <Nav.Item>
-              <Nav.Link eventKey="subdomains">Subdomains ({subdomains.length})</Nav.Link>
-            </Nav.Item>
-            <Nav.Item>
-              <Nav.Link eventKey="endpoints">Endpoints ({endpoints.length})</Nav.Link>
-            </Nav.Item>
-            <Nav.Item>
-              <Nav.Link eventKey="raw">Raw URLs ({parsedResults.length})</Nav.Link>
-            </Nav.Item>
-          </Nav>
-
-          <Tab.Content>
-            <Tab.Pane eventKey="subdomains">
-              <Table striped bordered hover>
-                <thead>
-                  <tr>
-                    <th>Subdomain</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {subdomains.map((subdomain, index) => (
-                    <tr key={index}>
-                      <td>{subdomain}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
-            </Tab.Pane>
-
-            <Tab.Pane eventKey="endpoints">
-              <Table striped bordered hover>
-                <thead>
-                  <tr>
-                    <th>Path</th>
-                    <th>Query Parameters</th>
-                    <th>Methods</th>
-                    <th>Status Codes</th>
-                    <th>Sources</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {endpoints.map((endpoint, index) => (
-                    <tr key={index}>
-                      <td>{endpoint.path}</td>
-                      <td>{endpoint.query || 'N/A'}</td>
-                      <td>{Array.from(endpoint.methods).join(', ') || 'N/A'}</td>
-                      <td>{Array.from(endpoint.statusCodes).join(', ') || 'N/A'}</td>
-                      <td>{Array.from(endpoint.sources).join(', ') || 'N/A'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
-            </Tab.Pane>
-
-            <Tab.Pane eventKey="raw">
-              <Table striped bordered hover>
-                <thead>
-                  <tr>
-                    <th>URL</th>
-                    <th>Method</th>
-                    <th>Status Code</th>
-                    <th>Source</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {parsedResults.map((result, index) => (
-                    <tr key={index}>
-                      <td>
-                        <a href={result.url} target="_blank" rel="noopener noreferrer" className="text-danger text-decoration-none">
-                          {result.url}
-                        </a>
-                      </td>
-                      <td>{result.method || 'N/A'}</td>
-                      <td>{result.status_code || 'N/A'}</td>
-                      <td>{result.source || 'N/A'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
-            </Tab.Pane>
-          </Tab.Content>
-        </Tab.Container>
-      </Modal.Body>
-    </Modal>
+  const subdomainCols = useMemo(
+    () => [{ key: 'subdomain', label: 'Subdomain', type: 'host' }],
+    []
   );
-}; 
+
+  const endpointCols = useMemo(
+    () => [
+      { key: 'path', label: 'Path', type: 'text', mono: true, wrap: true },
+      { key: 'query', label: 'Query parameters', type: 'text', mono: true },
+      { key: 'methods', label: 'Methods', type: 'text', mono: true, width: '110px' },
+      { key: 'statusCodes', label: 'Status codes', type: 'text', mono: true, width: '125px' },
+      { key: 'sources', label: 'Sources', type: 'text', width: '140px' },
+    ],
+    []
+  );
+
+  const rawCols = useMemo(
+    () => [
+      { key: 'url', label: 'URL', type: 'url', wrap: true },
+      { key: 'method', label: 'Method', type: 'text', mono: true, width: '100px' },
+      { key: 'status_code', label: 'Status', type: 'status-code', width: '100px' },
+      { key: 'source', label: 'Source', type: 'text', width: '140px' },
+    ],
+    []
+  );
+
+  const tabs = useMemo(
+    () => [
+      { key: 'subdomains', label: 'Subdomains', count: subdomainRows.length },
+      { key: 'endpoints', label: 'Endpoints', count: endpointRows.length },
+      { key: 'raw', label: 'Raw URLs', count: parsedResults.length },
+    ],
+    [subdomainRows.length, endpointRows.length, parsedResults.length]
+  );
+
+  const leadParts = ['Subdomain scraping'];
+  if (gauResults?.created_at) {
+    leadParts.push(`completed ${formatTimestamp(gauResults.created_at)}`);
+  }
+
+  return (
+    <AppModal
+      show={showGauResultsModal}
+      onHide={handleCloseGauResultsModal}
+      title="GAU results"
+      lead={leadParts.join(' \u00b7 ')}
+      badge={gauResults ? <StatusPill status={gauResults.status} /> : null}
+      size="lg"
+      surface="sheet"
+      showDefaultClose
+      footerMeta={footerMeta}
+      tabs={
+        <Tabs
+          tabs={tabs}
+          active={activeTab}
+          onChange={setActiveTab}
+          ariaLabel="GAU result views"
+        />
+      }
+    >
+      {gauResults?.status === 'processing' && (
+        <Callout tone="info" title="Processing large result set" className="mb-3">
+          GAU found over 1,000 URLs and is reducing the dataset to one URL per unique subdomain.
+          Results will appear when processing finishes.
+        </Callout>
+      )}
+
+      {activeTab === 'subdomains' && (
+        <DataTable
+          tableId="gau-subdomains"
+          noun={{ one: 'subdomain', many: 'subdomains' }}
+          columns={subdomainCols}
+          rows={subdomainRows}
+          rowKey={(r) => r.id}
+          filter={{ preset: 'simple', placeholder: 'Filter subdomains... (-term to exclude)' }}
+          rowActions={standardRowActions({ copy: (r) => r.subdomain })}
+          copyAccessor={(r) => r.subdomain}
+          exportFilename="gau-subdomains"
+          initialSort={{ key: 'subdomain', dir: 'asc' }}
+          onFooterMetaChange={setFooterMeta}
+          empty={{
+            title: 'No subdomains yet',
+            description: 'Run GAU to collect archived URLs and extract subdomains.',
+          }}
+        />
+      )}
+
+      {activeTab === 'endpoints' && (
+        <DataTable
+          tableId="gau-endpoints"
+          noun={{ one: 'endpoint', many: 'endpoints' }}
+          columns={endpointCols}
+          rows={endpointRows}
+          rowKey={(r) => r.id}
+          filter={{ preset: 'simple', placeholder: 'Filter paths, parameters, or sources... (-term to exclude)' }}
+          rowActions={standardRowActions({
+            copy: (r) => (r.query ? `${r.path}${r.query}` : r.path),
+          })}
+          copyAccessor={(r) => (r.query ? `${r.path}${r.query}` : r.path)}
+          exportFilename="gau-endpoints"
+          initialSort={{ key: 'path', dir: 'asc' }}
+          onFooterMetaChange={setFooterMeta}
+          empty={{
+            title: 'No endpoints yet',
+            description: 'Run GAU to discover historical endpoints.',
+          }}
+        />
+      )}
+
+      {activeTab === 'raw' && (
+        <DataTable
+          tableId="gau-raw-urls"
+          noun={{ one: 'URL', many: 'URLs' }}
+          columns={rawCols}
+          rows={parsedResults}
+          rowKey={(r) => r.id}
+          filter={{ preset: 'simple', placeholder: 'Filter URLs, methods, or sources... (-term to exclude)' }}
+          rowActions={standardRowActions({
+            copy: (r) => r.url,
+            url: (r) => r.url,
+          })}
+          copyAccessor={(r) => r.url}
+          exportFilename="gau-raw-urls"
+          initialSort={{ key: 'url', dir: 'asc' }}
+          onFooterMetaChange={setFooterMeta}
+          empty={{
+            title: 'No raw URLs yet',
+            description: 'Run GAU to collect raw URLs from web archives.',
+          }}
+        />
+      )}
+    </AppModal>
+  );
+};

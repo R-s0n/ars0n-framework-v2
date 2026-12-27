@@ -1,5 +1,5 @@
 # ─────────────────────────────────────────────────────────────────────────────────────────────────
-# BUILD THIS STACK WITH  ./build.sh  (Mac/Linux)  OR  .\build.ps1  (Windows) — NOT `docker compose up -d --build`.
+# BUILD THIS STACK WITH  ./build.sh  (Mac/Linux)  OR  .\build.ps1  (Windows) - NOT `docker compose up -d --build`.
 #
 # This stack has ~57 locally-built services (~17 compile Go/Rust/Python from source, with no shared
 # base image). A cold `docker compose up --build` compiles them ALL in parallel, which on Docker
@@ -10,7 +10,7 @@
 #     ("image ... already exists" / "failed to prepare extraction snapshot ... parent snapshot does
 #     not exist"), which also leaves the build cache corrupted.
 # There is NO Compose or daemon setting that throttles the parallel build on Docker 29
-# (COMPOSE_PARALLEL_LIMIT bounds container create/start/pull, NOT the build phase — verified on
+# (COMPOSE_PARALLEL_LIMIT bounds container create/start/pull, NOT the build phase - verified on
 # Compose v2.40). Building one service at a time (what the scripts do) is the only reliable fix;
 # the scripts also retry transient failures and clear a corrupted build cache.
 # FUTURE WORK: a shared base image / prebuilt GHCR images to remove the duplicate-compile load.
@@ -19,16 +19,44 @@ services:
   nginx:
     container_name: ars0n-framework-v2-nginx-1
     build: ./nginx
-    # All interfaces, so the UI works from other machines on the LAN. The UI/API have no login: on a
-    # VPS use "127.0.0.1:80:80" and an SSH tunnel, or a cloud firewall (see README "Remote Access").
     ports:
-      - "80:80"
+      - "80:8080"
     depends_on:
       - api
       - client
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=64m
+    pids_limit: 128
     restart: unless-stopped
     networks:
-      - ars0n-network
+      - edge-net
+
+  # Isolated Docker Execution Broker: the ONLY container mounting /var/run/docker.sock.
+  # Lives exclusively on control-net (internal: true) and enforces strict container/flag allowlists.
+  docker-broker:
+    container_name: ars0n-framework-v2-docker-broker-1
+    build: ./docker/docker-broker
+    environment:
+      ARS0N_BROKER_TOKEN: ${ARS0N_BROKER_TOKEN:-ars0n-local-dev-broker-token-change-in-prod}
+      BROKER_SCANNER_NETWORK: ars0n-framework-v2_scanner-net
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    group_add:
+      - "${DOCKER_SOCK_GID:-0}"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
+    pids_limit: 128
+    restart: unless-stopped
+    networks:
+      - control-net
 
   api:
     container_name: ars0n-framework-v2-api-1
@@ -36,20 +64,35 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+      docker-broker:
+        condition: service_started
     environment:
-      # Where the positive-control oracle lives. Explicit rather than relying on the
-      # compile-time default, so compose and the code cannot disagree about it silently.
       ARS0N_CANARY_HOST: "oracle:8000"
-      DATABASE_URL: postgres://postgres:postgres@db:5432/ars0n
+      ARS0N_PUBLIC_MODE: ${ARS0N_PUBLIC_MODE:-false}
+      ARS0N_BROKER_URL: http://docker-broker:23750
+      ARS0N_BROKER_TOKEN: ${ARS0N_BROKER_TOKEN:-ars0n-local-dev-broker-token-change-in-prod}
+      ARS0N_KEEPER_IPC_ROOT: /run/session-keeper
+      DATABASE_URL: postgres://ars0n_app:${DB_APP_PASSWORD:-ars0n_app_dev}@db:5432/ars0n
       DB_HOST: db
       DB_PORT: 5432
-      DB_USER: postgres
-      DB_PASSWORD: postgres
+      DB_USER: ars0n_app
+      DB_PASSWORD: ${DB_APP_PASSWORD:-ars0n_app_dev}
       DB_NAME: ars0n
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - temp_data:/tmp
+      - api_temp:/tmp
+      # Holds the generated encryption key. Without a volume every update made a new key, and saved
+      # API keys and two-factor secrets could no longer be read.
+      - api_secrets:/app/temp
+      - ffuf_ipc:/run/ffuf
+      - session_keeper_ipc:/run/session-keeper
       - ./wordlists:/app/wordlists
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
     dns:
       - 127.0.0.11
       - 8.8.8.8
@@ -59,50 +102,36 @@ services:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
     networks:
-      - ars0n-network
-
-  ai_service:
-    container_name: ars0n-framework-v2-ai-service-1
-    build: ./ai_service
-    # Loopback only. POST /question fetches any URL it is given with no auth (CORS *), and nothing on
-    # the host calls it. Its traffic to api goes over ars0n-network, which this binding does not affect.
-    ports:
-      - "127.0.0.1:8000:8000"
-    depends_on:
-      - api
-    environment:
-      API_URL: http://api:8443
-    restart: unless-stopped
-    networks:
-      - ars0n-network
-    profiles:
-      - ai
+      - edge-net
+      - control-net
 
   db:
     container_name: ars0n-framework-v2-db-1
-    # NEVER CHANGE THE MAJOR. This is the highest-consequence pin in the file.
-    #
-    # The postgres_data volume was initialised by PostgreSQL 18 (it contains a "18" directory).
-    # A PG19 image started against that PG18 data directory refuses it outright, the healthcheck never
-    # passes, and both api and mcp-server gate on `condition: service_healthy` - so the whole stack
-    # stops, holding every scan result.
-    #
-    # Pinned to a PostgreSQL 18 patch tag by its multi-arch index digest (amd64 + arm64), like every
-    # other image, so a pull can never change what runs. The digest also freezes Debian and PostgreSQL
-    # security fixes: move to the next 18.x patch tag and its digest, validated like any other pin.
-    # Moving to 19 is a deliberate pg_dump/pg_restore, never an image bump; Dependabot ignores
-    # postgres majors, so reject any PR that proposes one.
+    # NEVER CHANGE THE MAJOR. Pinned to PostgreSQL 18.6-trixie by multi-arch digest.
     image: postgres:18.6-trixie@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
-    # Raise max_connections (default 100) so widening the Go pool (MCP_DB_MAX_CONNS, default 50) for a
-    # fleet of agents does not hit "sorry, too many clients already". 200 leaves headroom for the pool
-    # plus other direct connections.
-    command: ["postgres", "-c", "max_connections=200"]
+    shm_size: 512m
+    command:
+      - "postgres"
+      - "-c"
+      - "max_connections=200"
+      - "-c"
+      - "shared_buffers=256MB"
+      - "-c"
+      - "effective_cache_size=768MB"
+      - "-c"
+      - "work_mem=16MB"
+      - "-c"
+      - "maintenance_work_mem=128MB"
+      - "-c"
+      - "idle_in_transaction_session_timeout=60000"
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
       POSTGRES_DB: ars0n
     volumes:
       - postgres_data:/var/lib/postgresql
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
@@ -110,16 +139,50 @@ services:
       retries: 5
     restart: unless-stopped
     networks:
-      - ars0n-network
+      - control-net
+
+  # One-shot least-privilege PostgreSQL role provisioner. Runs on every stack boot (fresh OR
+  # existing volume) as postgres to provision ars0n_app and ars0n_mcp_ro, then exits 0 so neither
+  # api nor mcp-server ever receives PostgreSQL superuser credentials.
+  db-init:
+    container_name: ars0n-framework-v2-db-init-1
+    image: postgres:18.6-trixie@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGDATABASE: ars0n
+      PGPASSWORD: ${DB_PASSWORD:-postgres}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:-ars0n_app_dev}
+      DB_MCP_RO_PASSWORD: ${DB_MCP_RO_PASSWORD:-ars0n_mcp_ro_dev}
+    volumes:
+      - ./docker/db/provision-roles.sh:/provision-roles.sh:ro
+    entrypoint: ["/bin/sh", "/provision-roles.sh"]
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    restart: "no"
+    networks:
+      - control-net
 
   client:
     container_name: ars0n-framework-v2-client-1
     build: ./client
     depends_on:
       - api
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
     restart: unless-stopped
     networks:
-      - ars0n-network
+      - edge-net
 
   mcp-server:
     container_name: ars0n-framework-v2-mcp-server-1
@@ -127,24 +190,29 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
       api:
         condition: service_started
-    # Loopback only, because MCP_AUTH_TOKEN is unset by default and every tool is then open. For remote
-    # use see README "Authentication and remote access" (SSH tunnel, or token + explicit IP + MCP_ALLOWED_HOSTS).
     ports:
       - "127.0.0.1:3001:3001"
     environment:
-      DATABASE_URL: postgres://postgres:postgres@db:5432/ars0n
+      DATABASE_URL: postgres://ars0n_mcp_ro:${DB_MCP_RO_PASSWORD:-ars0n_mcp_ro_dev}@db:5432/ars0n
       MCP_PORT: "3001"
       API_URL: http://api:8443
+      ARS0N_PUBLIC_MODE: ${ARS0N_PUBLIC_MODE:-false}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-localhost,127.0.0.1,[::1],mcp-server}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     restart: unless-stopped
-    # Tool calls write exports under /app/exports (owned by the non-root node user). A named volume
-    # keeps them across `docker compose up -d` recreation; a host bind mount would re-introduce the
-    # EACCES that USER node otherwise avoids.
     volumes:
       - mcp_exports:/app/exports
     networks:
-      - ars0n-network
+      - edge-net
+      - control-net
 
   assetfinder:
     container_name: ars0n-framework-v2-assetfinder-1
@@ -153,8 +221,13 @@ services:
       - api
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   metabigor:
     container_name: ars0n-framework-v2-metabigor-1
@@ -163,8 +236,13 @@ services:
       - api
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   subfinder:
     container_name: ars0n-framework-v2-subfinder-1
@@ -173,20 +251,30 @@ services:
       - api
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   shuffledns:
     container_name: ars0n-framework-v2-shuffledns-1
     build: ./docker/shuffledns
     volumes:
-      - ./docker/shuffledns/wordlists:/app/wordlists
+      - ./docker/shuffledns/wordlists:/app/wordlists:ro
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   cewl:
     container_name: ars0n-framework-v2-cewl-1
@@ -195,8 +283,13 @@ services:
       - api
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   gospider:
     container_name: ars0n-framework-v2-gospider-1
@@ -208,6 +301,7 @@ services:
         limits:
           memory: 2G
           cpus: '2'
+          pids: 512
         reservations:
           memory: 512M
           cpus: '0.5'
@@ -215,8 +309,12 @@ services:
       - api
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     networks:
-      - ars0n-network
+      - scanner-net
 
   subdomainizer:
     container_name: ars0n-framework-v2-subdomainizer-1
@@ -227,26 +325,36 @@ services:
       - api
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   nuclei:
     container_name: ars0n-framework-v2-nuclei-1
     build: ./docker/nuclei
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,mode=1777,size=1g
     entrypoint: ["sleep", "infinity"]
     shm_size: '2g'
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
     networks:
-      - ars0n-network
+      - scanner-net
 
   # Durable headless session keeper. Unlike the one-shot tools, this is a LONG-LIVED manager (its
   # entrypoint is keeper.mjs, not sleep-infinity): it holds a persistent Chromium profile per keeper,
   # reloads the unmodified SPA so the app re-mints its bearer, and harvests it. It talks to the api
-  # only over the shared temp_data volume (a desired/harvest/status file reconciliation), so there is
+  # only over the dedicated session_keeper_ipc volume (a desired/harvest/status file reconciliation), so there is
   # no new network port. restart: unless-stopped because its whole job is to stay up and keep the
   # session warm; shm_size so Chromium does not die as "target closed".
   session-keeper:
@@ -254,12 +362,20 @@ services:
     build: ./docker/session-keeper
     depends_on:
       - api
+    environment:
+      ARS0N_KEEPER_IPC_ROOT: /run/session-keeper
+      ARS0N_ALLOW_PRIVATE_TARGETS: ${ARS0N_ALLOW_PRIVATE_TARGETS:-false}
     volumes:
-      - temp_data:/tmp
+      - session_keeper_ipc:/run/session-keeper
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
     shm_size: '1gb'
     restart: unless-stopped
     networks:
-      - ars0n-network
+      - keeper-egress-net
 
   katana:
     container_name: ars0n-framework-v2-katana-1
@@ -270,28 +386,39 @@ services:
       resources:
         limits:
           memory: 2G
+          pids: 512
         reservations:
           memory: 512M
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
+    shm_size: '1gb'
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     networks:
-      - ars0n-network
+      - scanner-net
 
   httpx:
     container_name: ars0n-framework-v2-httpx-1
     build: ./docker/httpx
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
     networks:
-      - ars0n-network
+      - scanner-net
 
   dnsx:
     container_name: ars0n-framework-v2-dnsx-1
@@ -300,8 +427,13 @@ services:
       - api
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   ffuf:
     container_name: ars0n-framework-v2-ffuf-1
@@ -309,12 +441,19 @@ services:
     depends_on:
       - api
     volumes:
-      - ./wordlists:/app/wordlists
-      - temp_data:/tmp
+      - ./wordlists:/app/wordlists:ro
+      - ffuf_ipc:/run/ffuf
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
     networks:
-      - ars0n-network
+      - scanner-net
 
   waf-probe:
     container_name: ars0n-framework-v2-waf-probe-1
@@ -323,8 +462,13 @@ services:
       - api
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   github-recon:
     container_name: ars0n-framework-v2-github-recon-1
@@ -333,8 +477,13 @@ services:
       - api
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   cloud_enum:
     container_name: ars0n-framework-v2-cloud_enum-1
@@ -345,8 +494,13 @@ services:
       - api
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   linkfinder:
     container_name: ars0n-framework-v2-linkfinder-1
@@ -355,8 +509,13 @@ services:
       - api
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   waybackurls:
     container_name: ars0n-framework-v2-waybackurls-1
@@ -365,8 +524,28 @@ services:
       - api
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
+
+  gau:
+    container_name: ars0n-framework-v2-gau-1
+    build: ./docker/gau
+    depends_on:
+      - api
+    entrypoint: ["sleep", "infinity"]
+    restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    networks:
+      - scanner-net
 
   arjun:
     container_name: ars0n-framework-v2-arjun-1
@@ -383,12 +562,18 @@ services:
       # to its own bundled db/large.txt.
       # Same mount and same path as the x8 and ffuf containers, so a wordlist path that works in
       # one works in all three.
-      - ./wordlists:/app/wordlists
-      - temp_data:/tmp
+      - ./wordlists:/app/wordlists:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   x8:
     container_name: ars0n-framework-v2-x8-1
@@ -399,12 +584,18 @@ services:
       # x8 ships no wordlist of its own and reads from stdin when -w is absent, so without a
       # wordlist mounted here every scan tests only x8's 11 built-in custom parameter names.
       # Same mount and same path as the ffuf container, so a path that works in one works in both.
-      - ./wordlists:/app/wordlists
-      - temp_data:/tmp
+      - ./wordlists:/app/wordlists:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   # The three XSS scanners. All are driven per attack vector by the API through `docker exec`, so
   # they idle here rather than running anything of their own, same as every other tool container.
@@ -417,27 +608,38 @@ services:
       # Payload and parameter wordlists reach dalfox through --custom-payload and -W, both of which
       # take a path INSIDE this container. Same mount and same path as ffuf and x8, so a wordlist
       # path that works in one works in all three.
-      - ./wordlists:/app/wordlists
-      - temp_data:/tmp
+      - ./wordlists:/app/wordlists:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   domdig:
     container_name: ars0n-framework-v2-domdig-1
     build: ./docker/domdig
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     # Chromium needs more than the default 64MB of shared memory or tabs crash on pages of any size,
     # and the crash reads as "target closed" rather than as anything about memory.
     shm_size: "1gb"
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
     networks:
-      - ars0n-network
+      - scanner-net
 
   xssfuzz:
     container_name: ars0n-framework-v2-xssfuzz-1
@@ -445,13 +647,19 @@ services:
     depends_on:
       - api
     volumes:
-      - ./wordlists:/app/wordlists
-      - temp_data:/tmp
+      - ./wordlists:/app/wordlists:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     shm_size: "1gb"
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
     networks:
-      - ars0n-network
+      - scanner-net
 
   # The three SQL and NoSQL injection scanners. Driven per attack vector by the API through
   # `docker exec`, so they idle here like every other tool container.
@@ -463,12 +671,18 @@ services:
     volumes:
       # Tamper scripts and payload files reach sqlmap through paths INSIDE this container, and its
       # JSON reports are read back off the shared volume, which is why /tmp is mounted.
-      - ./wordlists:/app/wordlists
-      - temp_data:/tmp
+      - ./wordlists:/app/wordlists:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   ghauri:
     container_name: ars0n-framework-v2-ghauri-1
@@ -476,24 +690,35 @@ services:
     depends_on:
       - api
     volumes:
-      - ./wordlists:/app/wordlists
-      - temp_data:/tmp
+      - ./wordlists:/app/wordlists:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   sqlidetector:
     container_name: ars0n-framework-v2-sqlidetector-1
     build: ./docker/sqlidetector
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   # The two web cache scanners. Both take a URL rather than a parameter, so the API runs them once
   # per distinct URL rather than once per attack vector.
@@ -503,24 +728,35 @@ services:
     depends_on:
       - api
     volumes:
-      - ./wordlists:/app/wordlists
-      - temp_data:/tmp
+      - ./wordlists:/app/wordlists:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   cacheboom:
     container_name: ars0n-framework-v2-cacheboom-1
     build: ./docker/cacheboom
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   # Command injection and server-side template injection.
   commix:
@@ -529,38 +765,54 @@ services:
     depends_on:
       - api
     volumes:
-      - ./wordlists:/app/wordlists
-      - temp_data:/tmp
+      - ./wordlists:/app/wordlists:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   sstimap:
     container_name: ars0n-framework-v2-sstimap-1
     build: ./docker/sstimap
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   tinja:
     container_name: ars0n-framework-v2-tinja-1
     build: ./docker/tinja
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m
     # --csti starts a headless Chromium, which needs more than the default 64MB of shared memory.
     shm_size: "1gb"
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
     networks:
-      - ars0n-network
+      - scanner-net
 
   # Open redirect and SSRF. The detector for this section is the nuclei container that already
   # exists; these two only have work to do once it has found something.
@@ -569,24 +821,34 @@ services:
     build: ./docker/recollapse
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   ssrfmap:
     container_name: ars0n-framework-v2-ssrfmap-1
     build: ./docker/ssrfmap
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   # Local file inclusion.
   lfimap:
@@ -595,48 +857,69 @@ services:
     depends_on:
       - api
     volumes:
-      - ./wordlists:/app/wordlists
-      - temp_data:/tmp
+      - ./wordlists:/app/wordlists:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   lfihunt:
     container_name: ars0n-framework-v2-lfihunt-1
     build: ./docker/lfihunt
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   smugglex:
     container_name: ars0n-framework-v2-smugglex-1
     build: ./docker/smugglex
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   http2smugl:
     container_name: ars0n-framework-v2-http2smugl-1
     build: ./docker/http2smugl
     depends_on:
       - api
-    volumes:
-      - temp_data:/tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   nomore403:
     container_name: ars0n-framework-v2-nomore403-1
@@ -644,12 +927,18 @@ services:
     depends_on:
       - api
     volumes:
-      - ./wordlists:/app/wordlists
-      - temp_data:/tmp
+      - ./wordlists:/app/wordlists:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   forbidden:
     container_name: ars0n-framework-v2-forbidden-1
@@ -657,12 +946,18 @@ services:
     depends_on:
       - api
     volumes:
-      - ./wordlists:/app/wordlists
-      - temp_data:/tmp
+      - ./wordlists:/app/wordlists:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   graphql-cop:
     container_name: ars0n-framework-v2-graphql-cop-1
@@ -670,12 +965,18 @@ services:
     depends_on:
       - api
     volumes:
-      - ./wordlists:/app/wordlists
-      - temp_data:/tmp
+      - ./wordlists:/app/wordlists:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   clairvoyance:
     container_name: ars0n-framework-v2-clairvoyance-1
@@ -683,12 +984,18 @@ services:
     depends_on:
       - api
     volumes:
-      - ./wordlists:/app/wordlists
-      - temp_data:/tmp
+      - ./wordlists:/app/wordlists:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   graphw00f:
     container_name: ars0n-framework-v2-graphw00f-1
@@ -696,12 +1003,18 @@ services:
     depends_on:
       - api
     volumes:
-      - ./wordlists:/app/wordlists
-      - temp_data:/tmp
+      - ./wordlists:/app/wordlists:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   git-dumper:
     container_name: ars0n-framework-v2-git-dumper-1
@@ -709,12 +1022,18 @@ services:
     depends_on:
       - api
     volumes:
-      - ./wordlists:/app/wordlists
-      - temp_data:/tmp
+      - ./wordlists:/app/wordlists:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=1g
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   gittools:
     container_name: ars0n-framework-v2-gittools-1
@@ -722,12 +1041,18 @@ services:
     depends_on:
       - api
     volumes:
-      - ./wordlists:/app/wordlists
-      - temp_data:/tmp
+      - ./wordlists:/app/wordlists:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=1g
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   snallygaster:
     container_name: ars0n-framework-v2-snallygaster-1
@@ -735,12 +1060,18 @@ services:
     depends_on:
       - api
     volumes:
-      - ./wordlists:/app/wordlists
-      - temp_data:/tmp
+      - ./wordlists:/app/wordlists:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   mantra:
     container_name: ars0n-framework-v2-mantra-1
@@ -748,12 +1079,18 @@ services:
     depends_on:
       - api
     volumes:
-      - ./wordlists:/app/wordlists
-      - temp_data:/tmp
+      - ./wordlists:/app/wordlists:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   trufflehog:
     container_name: ars0n-framework-v2-trufflehog-1
@@ -761,12 +1098,18 @@ services:
     depends_on:
       - api
     volumes:
-      - ./wordlists:/app/wordlists
-      - temp_data:/tmp
+      - ./wordlists:/app/wordlists:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   upload-bypass:
     container_name: ars0n-framework-v2-upload-bypass-1
@@ -774,12 +1117,18 @@ services:
     depends_on:
       - api
     volumes:
-      - ./wordlists:/app/wordlists
-      - temp_data:/tmp
+      - ./wordlists:/app/wordlists:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   jwt-tool:
     container_name: ars0n-framework-v2-jwt-tool-1
@@ -787,12 +1136,18 @@ services:
     depends_on:
       - api
     volumes:
-      - ./wordlists:/app/wordlists
-      - temp_data:/tmp
+      - ./wordlists:/app/wordlists:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   pphack:
     container_name: ars0n-framework-v2-pphack-1
@@ -800,12 +1155,19 @@ services:
     depends_on:
       - api
     volumes:
-      - ./wordlists:/app/wordlists
-      - temp_data:/tmp
+      - ./wordlists:/app/wordlists:ro
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
+    shm_size: '1gb'
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     networks:
-      - ars0n-network
+      - scanner-net
 
   # The canary oracle. A deliberately vulnerable control target, reached by the scanner containers as
   # http://oracle:8000 over the compose network's embedded DNS.
@@ -815,7 +1177,7 @@ services:
   # nothing here did not work, and its verdict on the real target is withheld rather than reported as
   # clean.
   #
-  # NOT opt-in behind a profile, unlike ai_service. A control that only runs when someone remembers to
+  # NOT opt-in behind a profile. A control that only runs when someone remembers to
   # enable it is not a control, and the failure mode of forgetting is silently going back to trusting
   # every clean result.
   #
@@ -832,14 +1194,30 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    pids_limit: 128
     networks:
-      - ars0n-network
+      - scanner-net
+      - control-net
 
 volumes:
   postgres_data:
-  temp_data:
+  api_temp:
+  api_secrets:
+  ffuf_ipc:
+  session_keeper_ipc:
   mcp_exports:
 
 networks:
-  ars0n-network:
+  edge-net:
     driver: bridge
+  control-net:
+    driver: bridge
+    internal: true
+  scanner-net:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-ars0n-scan
+  keeper-egress-net:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-ars0n-keep

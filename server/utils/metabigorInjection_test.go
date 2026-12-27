@@ -81,18 +81,58 @@ func TestMetabigorStdinKeepsTheSubjectOutOfArgv(t *testing.T) {
 		"--org",                     // a value that looks like a flag
 		"$(id)", "`id`", "a\nb",     // substitution and a newline
 	} {
-		cmd := metabigorStdinCommandForTest(subject, "metabigor", "net", "--org", "-v")
+		const testScanID = "11111111-2222-3333-4444-555555555555"
+		cmd := metabigorStdinCommandForTest(testScanID, subject, "metabigor", "net", "--org", "-v")
 
+		hasTag := false
 		for _, arg := range cmd.Args {
+			if arg == "ARS0N_SCAN_ID="+testScanID {
+				hasTag = true
+			}
 			if strings.Contains(arg, subject) && subject != "--org" {
 				t.Errorf("subject %q leaked into argv: %v", subject, cmd.Args)
 			}
+		}
+		if !hasTag {
+			t.Errorf("subject %q command is not tagged with ARS0N_SCAN_ID=%s: %v", subject, testScanID, cmd.Args)
 		}
 		if cmd.Stdin == nil {
 			t.Errorf("subject %q was not placed on stdin", subject)
 		}
 		if got := cmd.Path; strings.Contains(got, "sh") && !strings.Contains(got, "docker") {
 			t.Errorf("subject %q is being run through %q rather than docker", subject, got)
+		}
+		if len(cmd.Args) == 0 || cmd.Args[0] != "docker" {
+			t.Errorf("subject %q argv[0] = %q, want \"docker\" (resolved via PATH to /usr/local/bin/docker shim)", subject, cmd.Args[0])
+		}
+	}
+}
+
+// The api container installs the broker client shim at /usr/local/bin/docker, not /usr/bin/docker.
+// Hardcoding /usr/bin/docker causes fork/exec ENOENT at runtime even though unit tests never exec it.
+func TestNoProductionRunnerHardcodesUsrBinDocker(t *testing.T) {
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("cannot list server/utils: %v", err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		raw, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatalf("cannot read %s: %v", name, err)
+		}
+		for i, line := range strings.Split(string(raw), "\n") {
+			code := strings.TrimSpace(line)
+			if strings.HasPrefix(code, "//") {
+				continue
+			}
+			if strings.Contains(code, `"/usr/bin/docker"`) {
+				t.Errorf("%s:%d hardcodes \"/usr/bin/docker\" (use \"docker\" so PATH resolves /usr/local/bin/docker): %s",
+					name, i+1, code)
+			}
 		}
 	}
 }

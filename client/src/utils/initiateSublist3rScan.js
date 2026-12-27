@@ -1,3 +1,5 @@
+import { targetFetch } from './scanPolling';
+import { notifyScanError } from './apiClient';
 const initiateSublist3rScan = async (
   activeTarget,
   monitorSublist3rScanStatus,
@@ -22,7 +24,7 @@ const initiateSublist3rScan = async (
     setIsSublist3rScanning(true);
     const body = { fqdn: domain };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/sublist3r/run`,
       {
         method: 'POST',
@@ -53,11 +55,12 @@ const initiateSublist3rScan = async (
 
     return { success: true, data };
   } catch (error) {
+    notifyScanError('Passive OSINT scan', error);
     console.error('Error initiating Sublist3r scan:', error);
     setIsSublist3rScanning(false);
     setMostRecentSublist3rScan(null);
     setMostRecentSublist3rScanStatus(null);
-    return { success: false, error: error.message };
+    return false;
   }
 };
 
