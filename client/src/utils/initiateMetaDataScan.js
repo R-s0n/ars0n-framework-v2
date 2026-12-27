@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateMetaDataScan = async (
   activeTarget,
@@ -32,9 +32,7 @@ const initiateMetaDataScan = async (
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate Nuclei SSL scan');
-    }
+    await throwIfRefused(response);
 
     setIsMetaDataScanning(true);
     
@@ -85,9 +83,7 @@ const initiateCompanyMetaDataScan = async (
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate Company metadata scan');
-    }
+    await throwIfRefused(response);
 
     setIsCompanyMetaDataScanning(true);
     

@@ -120,7 +120,7 @@ func ComputeScopeTargetData(ctx context.Context, scopeTargetID string, targetTyp
 		err = dbPool.QueryRow(ctx,
 			`SELECT NULLIF(BTRIM(COALESCE(result, '')), '') IS NOT NULL
 			   FROM httpx_scans
-			  WHERE scope_target_id = $1 AND status = 'success'
+			  WHERE scope_target_id = $1 AND status IN ('success', 'completed')
 			  ORDER BY created_at DESC
 			  LIMIT 1`,
 			scopeTargetID).Scan(&hasLive)

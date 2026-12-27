@@ -76,41 +76,50 @@ func TestRecordedRedirectTargetNeedsAStepURLToResolveAgainst(t *testing.T) {
 }
 
 func TestProbeTargetRefusesAPostButStillResolvesItsRedirect(t *testing.T) {
-	// The distinction that made the first attempt at this silently do nothing. rawRequestURL
-	// refuses a POST so validation never re-submits a login; the login POST is also the ONLY step
-	// that records the Location worth probing, so resolving needs a base the verb rule does not
-	// withhold.
-	login := "POST /login HTTP/1.1\r\nHost: ginandjuice.shop\r\n\r\ncsrf=x&username=carlos"
-
-	if got := rawRequestURL(login); got != "" {
+	// Validation must never re-submit a login, but the login POST is also the only step that records
+	// the redirect worth probing.
+	login := AuthFlowStep{RawRequest: "POST /login HTTP/1.1\r\nHost: ginandjuice.shop\r\n\r\ncsrf=x&username=carlos"}
+	if got := probeURLFromSteps([]AuthFlowStep{login}, "https://ginandjuice.shop"); got != "" {
 		t.Fatalf("a POST must never become a probe target, got %q", got)
 	}
-	if got := rawRequestBaseURL(login); got != "https://ginandjuice.shop/login" {
-		t.Fatalf("but it must still yield a base to resolve against, got %q", got)
-	}
-
-	headers, _ := json.Marshal(map[string][]string{"Location": {"/my-account"}})
-	if got := recordedRedirectTarget(headers, rawRequestBaseURL(login)); got != "https://ginandjuice.shop/my-account" {
+	login.ResponseHeaders = map[string][]string{"Location": {"/my-account"}}
+	if got := probeURLFromSteps([]AuthFlowStep{login}, "https://ginandjuice.shop"); got != "https://ginandjuice.shop/my-account" {
 		t.Fatalf("got %q", got)
 	}
 }
 
-func TestRawRequestURLStillAcceptsAGet(t *testing.T) {
-	get := "GET /my-account HTTP/1.1\r\nHost: app.test\r\n\r\n"
-	if got := rawRequestURL(get); got != "https://app.test/my-account" {
+// After a failed replay the last recorded redirect points at the login page, which answers the same
+// way for everyone. The recorded page behind the login is the one to ask.
+func TestTheLoginPageIsNeverTheTestPage(t *testing.T) {
+	steps := []AuthFlowStep{
+		{RawRequest: "GET /login HTTP/1.1\r\nHost: app.example.test\r\n\r\n"},
+		{RawRequest: "POST /login HTTP/1.1\r\nHost: app.example.test\r\n\r\nusername=a&password=b"},
+		{RawRequest: "GET /me HTTP/1.1\r\nHost: app.example.test\r\n\r\n",
+			ResponseHeaders: map[string][]string{"Location": {"/login"}}},
+	}
+	if got := probeURLFromSteps(steps, "https://app.example.test"); got != "https://app.example.test/me" {
+		t.Fatalf("got %q, want the page behind the login", got)
+	}
+	if got := probeURLFromSteps(steps[:2], "https://app.example.test"); got != "" {
+		t.Fatalf("a flow that only knows its login page has no test page, got %q", got)
+	}
+}
+
+// An http target on its own port is tested there, not on https.
+func TestTheTestPageKeepsTheTargetsSchemeAndPort(t *testing.T) {
+	get := AuthFlowStep{RawRequest: "GET /me HTTP/1.1\r\nHost: app.example.test:8080\r\n\r\n"}
+	if got := probeURLFromSteps([]AuthFlowStep{get}, "http://app.example.test:8080"); got != "http://app.example.test:8080/me" {
 		t.Fatalf("got %q", got)
 	}
-	// An absolute request line is passed through rather than rebuilt.
-	abs := "GET https://other.test/x HTTP/1.1\r\nHost: app.test\r\n\r\n"
-	if got := rawRequestURL(abs); got != "https://other.test/x" {
-		t.Fatalf("got %q", got)
+	bare := AuthFlowStep{RawRequest: "GET /me HTTP/1.1\r\nHost: app.example.test\r\n\r\n"}
+	if got := probeURLFromSteps([]AuthFlowStep{bare}, "http://app.example.test"); got != "http://app.example.test/me" {
+		t.Fatalf("an http target was tested on %q", got)
 	}
-	// A plain-http staging target keeps its scheme rather than being guessed into TLS.
-	plain := "GET /x HTTP/1.1\r\nHost: localhost:8080\r\n\r\n"
-	if got := rawRequestURL(plain); got != "http://localhost:8080/x" {
-		t.Fatalf("got %q", got)
+	bare.RecordedOrigin = "http://app.example.test"
+	if got := probeURLFromSteps([]AuthFlowStep{bare}, "https://app.example.test"); got != "http://app.example.test/me" {
+		t.Fatalf("a recorded http step was tested on %q", got)
 	}
-	if got := rawRequestURL("garbage"); got != "" {
+	if got := probeURLFromSteps([]AuthFlowStep{{RawRequest: "GET /my-account HTTP/1.1\r\nHost: app.test\r\n\r\n"}}, ""); got != "https://app.test/my-account" {
 		t.Fatalf("got %q", got)
 	}
 }

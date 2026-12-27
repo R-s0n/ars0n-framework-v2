@@ -81,6 +81,8 @@ type bundleSchema struct {
 	// refCols[parentTable][parentCol] = true when some FK points at that column, so export only has to
 	// remember the values of columns something can reference.
 	refCols map[string]map[string]bool
+	// maxLen[table][column] is the length limit of a varchar column.
+	maxLen map[string]map[string]int
 }
 
 // bundleSkipTables are never exported or imported: a PK-less backup artefact, and the migration
@@ -188,11 +190,12 @@ func collectBundleSchema(ctx context.Context) (*bundleSchema, error) {
 		columns:   map[string][]string{},
 		childFKs:  map[string][]fkEdge{},
 		refCols:   map[string]map[string]bool{},
+		maxLen:    map[string]map[string]int{},
 	}
 
 	// All base tables, and every column in order.
 	rows, err := dbPool.Query(ctx, `
-		SELECT c.table_name, c.column_name
+		SELECT c.table_name, c.column_name, COALESCE(c.character_maximum_length, 0)
 		  FROM information_schema.columns c
 		  JOIN information_schema.tables t
 		    ON t.table_schema = c.table_schema AND t.table_name = c.table_name
@@ -203,7 +206,8 @@ func collectBundleSchema(ctx context.Context) (*bundleSchema, error) {
 	}
 	for rows.Next() {
 		var table, col string
-		if err := rows.Scan(&table, &col); err != nil {
+		var maxLen int
+		if err := rows.Scan(&table, &col, &maxLen); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -212,6 +216,12 @@ func collectBundleSchema(ctx context.Context) (*bundleSchema, error) {
 		}
 		s.allTables[table] = true
 		s.columns[table] = append(s.columns[table], col)
+		if maxLen > 0 {
+			if s.maxLen[table] == nil {
+				s.maxLen[table] = map[string]int{}
+			}
+			s.maxLen[table][col] = maxLen
+		}
 		if col == "scope_target_id" {
 			s.perTarget[table] = true
 		}
@@ -405,7 +415,21 @@ type preparedBundleExport struct {
 	scopeTargets   []json.RawMessage
 	targetNames    []string
 	orderedTables  []string
-	redactSecrets  bool
+	// redactor hides secrets. It is nil when they are exported on purpose.
+	redactor *exportRedactor
+}
+
+// openExportRedactor reads the secrets to look for before the first byte of the file is written, so
+// that a problem with them stops the export instead of letting one through.
+func openExportRedactor(ctx context.Context, schema *bundleSchema, scopeTargetIDs []string, redactSecrets bool) (*exportRedactor, error) {
+	if !redactSecrets {
+		return nil, nil
+	}
+	redactor, err := newExportRedactor(schema.maxLen)
+	if err != nil {
+		return nil, err
+	}
+	return redactor, redactor.loadKnownSecrets(ctx, scopeTargetIDs)
 }
 
 func prepareBundleExport(ctx context.Context, scopeTargetIDs []string, redactSecrets bool) (*preparedBundleExport, error) {
@@ -413,6 +437,11 @@ func prepareBundleExport(ctx context.Context, scopeTargetIDs []string, redactSec
 		return nil, fmt.Errorf("no scope targets specified")
 	}
 	schema, err := collectBundleSchema(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	redactor, err := openExportRedactor(ctx, schema, scopeTargetIDs, redactSecrets)
 	if err != nil {
 		return nil, err
 	}
@@ -436,6 +465,9 @@ func prepareBundleExport(ctx context.Context, scopeTargetIDs []string, redactSec
 		var m map[string]interface{}
 		if json.Unmarshal(cp, &m) == nil {
 			if n, ok := m["scope_target"].(string); ok {
+				if redactor != nil {
+					n = redactor.text(n)
+				}
 				names = append(names, n)
 			}
 		}
@@ -450,7 +482,7 @@ func prepareBundleExport(ctx context.Context, scopeTargetIDs []string, redactSec
 		scopeTargets:   stRows,
 		targetNames:    names,
 		orderedTables:  planExportTables(schema),
-		redactSecrets:  redactSecrets,
+		redactor:       redactor,
 	}, nil
 }
 
@@ -464,7 +496,7 @@ func streamBundleExport(ctx context.Context, w io.Writer, prep *preparedBundleEx
 		Version:        bundleFormatVersion,
 		ScopeTargetIDs: prep.scopeTargetIDs,
 		ScopeTargets:   prep.targetNames,
-		Redacted:       prep.redactSecrets,
+		Redacted:       prep.redactor != nil,
 	}
 
 	schema := prep.schema
@@ -521,8 +553,10 @@ func streamBundleExport(ctx context.Context, w io.Writer, prep *preparedBundleEx
 	for i, raw := range prep.scopeTargets {
 		recordRefVals("scope_targets", raw)
 		outRow := raw
-		if prep.redactSecrets {
-			outRow = redactRowForExport("scope_targets", raw)
+		if prep.redactor != nil {
+			if outRow, err = prep.redactor.row("scope_targets", raw); err != nil {
+				return meta, err
+			}
 		}
 		if i > 0 {
 			if _, err := io.WriteString(w, ","); err != nil {
@@ -566,8 +600,10 @@ func streamBundleExport(ctx context.Context, w io.Writer, prep *preparedBundleEx
 			}
 			recordRefVals(table, raw)
 			outRow := json.RawMessage(raw)
-			if prep.redactSecrets {
-				outRow = redactRowForExport(table, outRow)
+			if prep.redactor != nil {
+				if outRow, err = prep.redactor.row(table, outRow); err != nil {
+					return err
+				}
 			}
 			if !tableOpened {
 				if !firstTable {
@@ -674,6 +710,11 @@ func exportBundleWithOptions(ctx context.Context, scopeTargetIDs []string, redac
 		return nil, err
 	}
 
+	redactor, err := openExportRedactor(ctx, schema, scopeTargetIDs, redactSecrets)
+	if err != nil {
+		return nil, err
+	}
+
 	out := &bundleFile{TableData: map[string][]json.RawMessage{}}
 
 	// exportedVals[table][col] = set of stringified values that other rows can reference. Only columns
@@ -713,15 +754,17 @@ func exportBundleWithOptions(ctx context.Context, scopeTargetIDs []string, redac
 		}
 	}
 
-	redactSlice := func(table string, raws []json.RawMessage) []json.RawMessage {
-		if !redactSecrets || len(raws) == 0 {
-			return raws
+	redactSlice := func(table string, raws []json.RawMessage) ([]json.RawMessage, error) {
+		if redactor == nil || len(raws) == 0 {
+			return raws, nil
 		}
 		res := make([]json.RawMessage, len(raws))
 		for i, raw := range raws {
-			res[i] = redactRowForExport(table, raw)
+			if res[i], err = redactor.row(table, raw); err != nil {
+				return nil, err
+			}
 		}
-		return res
+		return res, nil
 	}
 
 	selectWhere := func(table, where string, args ...interface{}) ([]json.RawMessage, error) {
@@ -757,7 +800,9 @@ func exportBundleWithOptions(ctx context.Context, scopeTargetIDs []string, redac
 		return nil, fmt.Errorf("export scope_targets: %w", err)
 	}
 	remember("scope_targets", stRows)
-	out.ScopeTargets = redactSlice("scope_targets", stRows)
+	if out.ScopeTargets, err = redactSlice("scope_targets", stRows); err != nil {
+		return nil, err
+	}
 
 	var tablesExported []string
 	total := len(stRows)
@@ -773,7 +818,9 @@ func exportBundleWithOptions(ctx context.Context, scopeTargetIDs []string, redac
 			}
 			if len(raws) > 0 {
 				remember(table, raws)
-				out.TableData[table] = redactSlice(table, raws)
+				if out.TableData[table], err = redactSlice(table, raws); err != nil {
+					return nil, err
+				}
 				tablesExported = append(tablesExported, table)
 				total += len(raws)
 			}
@@ -811,7 +858,11 @@ func exportBundleWithOptions(ctx context.Context, scopeTargetIDs []string, redac
 		fresh := dedupeNewRows(raws, schema.pk[table], rowKeys[table])
 		if len(fresh) > 0 {
 			remember(table, fresh)
-			out.TableData[table] = append(out.TableData[table], redactSlice(table, fresh)...)
+			clean, err := redactSlice(table, fresh)
+			if err != nil {
+				return nil, err
+			}
+			out.TableData[table] = append(out.TableData[table], clean...)
 			if !bundleContains(tablesExported, table) {
 				tablesExported = append(tablesExported, table)
 			}
@@ -824,14 +875,16 @@ func exportBundleWithOptions(ctx context.Context, scopeTargetIDs []string, redac
 		if blobRaws, err := exportBodyBlobs(ctx, out); err != nil {
 			log.Printf("[BUNDLE] export body blobs: %v", err)
 		} else if len(blobRaws) > 0 {
-			out.TableData["manual_crawl_body_blobs"] = blobRaws
+			if out.TableData["manual_crawl_body_blobs"], err = redactSlice("manual_crawl_body_blobs", blobRaws); err != nil {
+				return nil, err
+			}
 			tablesExported = append(tablesExported, "manual_crawl_body_blobs")
 			total += len(blobRaws)
 		}
 	}
 
 	names := make([]string, 0, len(stRows))
-	for _, raw := range stRows {
+	for _, raw := range out.ScopeTargets {
 		var m map[string]interface{}
 		if json.Unmarshal(raw, &m) == nil {
 			if n, ok := m["scope_target"].(string); ok {

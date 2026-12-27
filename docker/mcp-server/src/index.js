@@ -20,6 +20,7 @@ const { registerOAuthRoutes } = require('./oauth');
 const { recordCalls } = require('./assistantEvents');
 const { createSessionStore } = require('./sessions');
 const { refreshSettings, TURNED_OFF } = require('./mcpSettings');
+const { toolSetFrom, inToolSet, toolSetNote } = require('./toolSets');
 
 // Existing query tools
 const { listTargetsSchema, listTargets, getTargetSummarySchema, getTargetSummary, getScanStatusSchema, getScanStatus } = require('./tools/targets');
@@ -404,13 +405,14 @@ function teach(toolName, handler) {
           content: [{ type: 'text', text: JSON.stringify({ error: cap.error, message: cap.message }, null, 2) }],
         };
       }
-      // 2. Enforce per-scope-target collaboration ACL for non-admin users before direct DB queries or API calls.
-      if (targetId) {
-        const acl = await assertTargetAccessForPrincipal(principal, targetId, query, isWriteToolCall(toolName, params));
+      // 2. Every target the call names must exist and be open to the caller, before direct DB queries or API calls.
+      const named = params && Array.isArray(params.scope_target_ids) ? params.scope_target_ids : [];
+      for (const id of targetId ? [targetId, ...named] : named) {
+        const acl = await assertTargetAccessForPrincipal(principal, id, query, isWriteToolCall(toolName, params));
         if (!acl.allowed) {
           return {
             isError: true,
-            content: [{ type: 'text', text: JSON.stringify({ error: acl.error, message: acl.message, target_id: targetId }, null, 2) }],
+            content: [{ type: 'text', text: JSON.stringify({ error: acl.error, message: acl.message, target_id: id }, null, 2) }],
           };
         }
       }
@@ -467,11 +469,11 @@ function teach(toolName, handler) {
   };
 }
 
-function createServer() {
+function createServer(toolSet = 'all') {
   const server = new McpServer({
     name: 'ars0n-framework',
     version: pkg.version,
-  }, { maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS });
+  }, { maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS, instructions: toolSetNote(toolSet) });
 
   // ONE change point for all 140 registrations, not 140 edits.
   //
@@ -492,6 +494,8 @@ function createServer() {
   const registerTool = server.tool.bind(server);
   server.tool = (...args) => {
     count += 1;
+    // A tool outside the set is not registered at all, so it cannot be called by name either.
+    if (!inToolSet(toolSet, args[0])) return undefined;
     const last = args.length - 1;
     if (typeof args[0] === 'string' && typeof args[last] === 'function') {
       args[last] = recordCalls(args[0], teach(args[0], args[last]));
@@ -848,7 +852,7 @@ TWO TOOLS ARE DELIBERATELY DIFFERENT. httpx has NO vocabulary here and delegates
 
 THE ON-PREM LIVE WEB SERVER SCAN (ip_port_scan) IS NOT NMAP AND HAS NO COMMAND LINE. It is first-party Go inside the api container doing TCP connect scans with net.DialTimeout, established four ways: docker-compose.yml contains no nmap, masscan, rustscan or naabu, none of the running containers is a port scanner, there is no exec of an nmap binary anywhere in server/, and ipPortScanUtils.go implements host discovery, port scanning and service identification itself. Do not try to set nmap flags; they do not exist. What this scanner does NOT have: no SYN scan, no ICMP, no UDP, no service or version detection beyond reading the Server and X-Powered-By headers, no OS detection, no scripts, no retries anywhere, no rate limiting, no randomisation of host or port order, and no way to cancel a running scan. Its eight options are the hardcoded ScanConfig and port-list literals the runner reads directly.
 
-UNITS ARE NOT UNIFORM AND GETTING ONE WRONG IS EXPENSIVE. ip_port_scan's hostProbeTimeout, portScanTimeout and webServiceTimeout are MILLISECONDS (defaults 1000, 1000, 5000). amass_enum_company timeoutMinutes and amass_intel timeoutMinutes are MINUTES, and the amass enum runner hardcodes 300, which is FIVE HOURS PER DOMAIN in a sequential per-domain loop with no aggregate cap, so ten selected domains is a worst case of fifty hours while the modal estimates one minute per domain. katana_company crawlDurationSeconds is seconds; metabigor timeoutSeconds has a unit --help never states. Read the unit field, it is never dropped at either detail level.
+UNITS ARE NOT UNIFORM AND GETTING ONE WRONG IS EXPENSIVE. ip_port_scan's hostProbeTimeout, portScanTimeout and webServiceTimeout are MILLISECONDS (defaults 1000, 1000, 5000). amass_enum_company timeoutMinutes and amass_intel timeoutMinutes are MINUTES, and the amass enum runner hardcodes 25 PER DOMAIN in a sequential per-domain loop with no aggregate cap, so ten selected domains is a worst case of 250 minutes while the modal estimates one minute per domain. katana_company crawlDurationSeconds is seconds; metabigor timeoutSeconds has a unit --help never states. Read the unit field, it is never dropped at either detail level.
 
 A PORT LIST THAT IS TOO NARROW MAKES LIVE HOSTS READ AS DEAD, AND IT IS ALREADY HAPPENING AT THE DEFAULTS. hostDiscoveryPorts is the gate: an address that does not answer on one of those ten ports is never port scanned, never probed for a web service and never appears in discovered_live_ips. 8080, 8443 and 3000 are in the default webPorts and in NONE of the default hostDiscoveryPorts, so a host serving only on 8443 is discarded one phase before the scanner that would have found it, and adding ports to webPorts does not fix it. 445 and 3389 are absent too. The settings response reports that mismatch as an advisory, which fires even with nothing configured. maxIpsPerRange defaults to 254 and takes the FIRST 254 addresses, so a /23 loses its entire second half and a /16 loses 99.6%, while the scan reports total_network_ranges equal to processed_network_ranges, which reads as complete coverage.
 
@@ -1518,7 +1522,12 @@ async function main() {
       return;
     }
 
-    const server = createServer();
+    const toolSet = toolSetFrom(req);
+    if (toolSet.error) {
+      res.status(400).json({ error: 'unknown_tool_set', message: toolSet.error });
+      return;
+    }
+    const server = createServer(toolSet.name);
     let createdSessionId = null;
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => crypto.randomUUID(),
@@ -1565,7 +1574,12 @@ async function main() {
       }
       if (await refuseWhenTurnedOff(res)) return;
       const principal = authResult.principal;
-      const server = createServer();
+      const toolSet = toolSetFrom(req);
+      if (toolSet.error) {
+        res.status(400).json({ error: 'unknown_tool_set', message: toolSet.error });
+        return;
+      }
+      const server = createServer(toolSet.name);
       const transport = new SSEServerTransport('/messages', res);
       sseTransports.set(transport.sessionId, { transport, userId: principal.userId });
 

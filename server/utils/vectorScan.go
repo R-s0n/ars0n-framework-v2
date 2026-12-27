@@ -1322,6 +1322,13 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 			}
 		}
 
+		if tool.Inconclusive != nil {
+			if why := tool.Inconclusive(string(output), vector); why != "" {
+				all = append(all, tool.Parse(string(output), report, vector)...)
+				return all, warnings, fmt.Errorf("UNTESTED: %s", why)
+			}
+		}
+
 		// A tool that was RATE LIMITED BY THE TARGET did not test this vector either, and this check
 		// is SHARED across every tool rather than per registry entry: see vectorThrottleDetect.go for
 		// why, and for the corpus the rule was validated against. It runs after tool.Incomplete
@@ -1520,7 +1527,6 @@ func betweenWords(line, prefix, suffix string) string {
 	}
 	return strings.TrimSpace(value)
 }
-
 
 // exitDescription renders an exec error for the operator. The success text has to keep starting with
 // "0 (success": trace retention and the client both read it.

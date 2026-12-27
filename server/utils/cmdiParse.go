@@ -2,6 +2,7 @@ package utils
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 )
 
@@ -62,6 +63,45 @@ func parseCommixOutput(stdout, report string, row vectorRow) []VectorFinding {
 		})
 	}
 	return findings
+}
+
+var commixTested = regexp.MustCompile(`Setting (.*?) ?parameter '([^']+)' for tests`)
+
+// commixMissedInput reports a parameter of the vector that commix never sent a payload in. It says so in
+// passing and then ends like any other run: it did not find the name in the request, or it took the name
+// for an HTTP header, which it does for anything with "host" in it.
+func commixMissedInput(stdout string, row vectorRow) string {
+	if row.InsertionPoint != "query" && row.InsertionPoint != "body" {
+		return ""
+	}
+	text := stripANSI(stdout)
+	tested, asHeader := map[string]bool{}, map[string]bool{}
+	for _, m := range commixTested.FindAllStringSubmatch(text, -1) {
+		if m[1] == "HTTP Header" {
+			asHeader[strings.ToLower(m[2])] = true
+		} else {
+			tested[strings.ToLower(m[2])] = true
+		}
+	}
+	notFound := ""
+	for _, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, "Provided parameter") && strings.Contains(line, " not inside the ") {
+			notFound += betweenWords(line, "'", "'") + ","
+		}
+	}
+	for _, param := range row.Parameters {
+		name := strings.ToLower(param)
+		switch {
+		case tested[name]:
+		case asHeader[name]:
+			return "commix tested an HTTP header called " + param + " and not the " + row.InsertionPoint +
+				" parameter. Rebuild the commix container, or test this parameter with another tool."
+		case strings.Contains(","+strings.ReplaceAll(notFound, " ", ""), ","+param+","):
+			return "commix did not find the parameter " + param + " in the request it was given, so it " +
+				"sent no payload in it."
+		}
+	}
+	return ""
 }
 
 // parseSSTImapOutput reads SSTImap's stdout.

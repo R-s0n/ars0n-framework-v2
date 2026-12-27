@@ -52,6 +52,11 @@ type ParamTarget struct {
 	URL    string
 	Method string
 
+	// ObservedURL is the address that was really seen, with the trailing slash and the parameters URL
+	// leaves out. The tools request this one; what they find is stored against URL, which is how the
+	// endpoint is known everywhere else. Empty when only the canonical form is known.
+	ObservedURL string
+
 	// Mode is the tool-specific request shape this endpoint is tested with. For Arjun it is one of
 	// GET, POST, JSON or XML, which are body encodings and NOT HTTP verbs: a POST endpoint taking a
 	// JSON body belongs in JSON, and testing it as form-encoded reaches nothing. AutoMode is what
@@ -64,6 +69,14 @@ type ParamTarget struct {
 	// the runner (which wants only enabled rows) and the config UI (which must show the disabled
 	// ones too, or they become unreachable to re-enable).
 	Enabled bool
+}
+
+// RequestURL is the address a tool is given for this endpoint.
+func (t ParamTarget) RequestURL() string {
+	if t.ObservedURL != "" {
+		return t.ObservedURL
+	}
+	return t.URL
 }
 
 // ArjunModes are the four values Arjun's -m accepts, in the order the UI presents them.
@@ -209,6 +222,10 @@ type ParamTargetSelection struct {
 	Capped    bool           `json:"capped,omitempty"`
 	Scope     string         `json:"scope"`
 	Predicate string         `json:"predicate"`
+
+	// StayOnHost is set when the operator wrote scope rules. A tool that follows redirects cannot
+	// check where one leads, so with rules in force it must not follow any.
+	StayOnHost bool `json:"-"`
 }
 
 // Verbs with no parameter surface of their own. OPTIONS answers a CORS preflight and HEAD returns no
@@ -232,8 +249,9 @@ func SelectParamEnumTargets(ctx context.Context, scopeTargetID string,
 	where += "\n  AND " + scope.InScopeHostSQL(InvestigationHostExpr)
 
 	sel := ParamTargetSelection{
-		ByMethod: map[string]int{},
-		Scope:    scope.Describe(),
+		ByMethod:   map[string]int{},
+		Scope:      scope.Describe(),
+		StayOnHost: scope.HasAuthoredRules(),
 		Predicate: "valid endpoints from Consolidate and Investigate" +
 			map[bool]string{true: "", false: ", excluding scripts"}[opts.IncludeScripts],
 	}
@@ -269,7 +287,7 @@ func SelectParamEnumTargets(ctx context.Context, scopeTargetID string,
 	// whatever casing the browser sent, so a plain headers->>'content-type' misses every row that
 	// recorded "Content-Type" and silently sends a JSON API through the form-encoded pass.
 	rows, err := dbPool.Query(ctx, `
-		SELECT id, url, COALESCE(method, 'GET'),
+		SELECT id, url, COALESCE(observed_url, ''), COALESCE(method, 'GET'),
 		       COALESCE((SELECT v FROM jsonb_each_text(COALESCE(headers, '{}'::jsonb)) AS h(k, v)
 		                  WHERE lower(k) = 'content-type' LIMIT 1), ''),
 		       COALESCE(request_body, ''),
@@ -286,7 +304,7 @@ func SelectParamEnumTargets(ctx context.Context, scopeTargetID string,
 		var t ParamTarget
 		var reqContentType, reqBody string
 		var stored *string
-		if rows.Scan(&t.ID, &t.URL, &t.Method, &reqContentType, &reqBody, &stored,
+		if rows.Scan(&t.ID, &t.URL, &t.ObservedURL, &t.Method, &reqContentType, &reqBody, &stored,
 			&t.Enabled) != nil {
 			continue
 		}
@@ -307,7 +325,12 @@ func SelectParamEnumTargets(ctx context.Context, scopeTargetID string,
 		// Arjun decides its whole input format from the first line of the file, so a row that is
 		// not an absolute http(s) URL does not merely get skipped: it makes Arjun read nothing,
 		// write no output and exit 0, which every caller records as a successful empty scan.
-		if !strings.HasPrefix(t.URL, "http://") && !strings.HasPrefix(t.URL, "https://") {
+		if !strings.HasPrefix(t.RequestURL(), "http://") && !strings.HasPrefix(t.RequestURL(), "https://") {
+			continue
+		}
+		// The query can only narrow by host name. A deny rule that names a port, and a regex rule, are
+		// decided here, on the exact address the tool would be given.
+		if !scope.AllowsURL(t.RequestURL()) {
 			continue
 		}
 		sel.Targets = append(sel.Targets, t)
@@ -342,8 +365,69 @@ type VerbGroup struct {
 	// Mode is the value handed to the tool's own flag, whose meaning differs per tool: Arjun's -m
 	// takes GET/POST/XML/JSON while x8's -X takes a real HTTP verb. Runners must not assume these
 	// are interchangeable.
-	Mode    string
+	Mode string
+	// Host is the one host every target of the pass is on. Both tools send the same headers to every URL
+	// they are given, so a pass over two hosts would hand one host's credentials to the other.
+	Host    string
 	Targets []ParamTarget
+}
+
+// splitGroupsByHost turns each pass into one pass per host. A pass that already covers a single host
+// keeps its label, so a target with one host reads exactly as it did.
+func splitGroupsByHost(groups []VerbGroup) []VerbGroup {
+	var out []VerbGroup
+	for _, g := range groups {
+		byHost := map[string][]ParamTarget{}
+		var hosts []string
+		for _, t := range g.Targets {
+			host := strings.ToLower(extractDomain(t.RequestURL()))
+			if _, seen := byHost[host]; !seen {
+				hosts = append(hosts, host)
+			}
+			byHost[host] = append(byHost[host], t)
+		}
+		sort.Strings(hosts)
+		for _, host := range hosts {
+			part := g
+			part.Host, part.Targets = host, byHost[host]
+			if len(hosts) > 1 {
+				part.Label = g.Label + " on " + host
+			}
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+// EndpointURL maps the URL a tool reports back to the endpoint it was given for. A tool may report the
+// address without its query, or rewrite it slightly, so an exact match is tried first and the endpoint's
+// identity second. A URL that matches nothing is stored as reported.
+func (g VerbGroup) EndpointURL(reported string) string {
+	for _, t := range g.Targets {
+		if t.RequestURL() == reported || t.URL == reported {
+			return t.URL
+		}
+	}
+	if id, ok := CanonicalizeEndpoint(reported, g.Verb, ""); ok {
+		for _, t := range g.Targets {
+			if own, ok := CanonicalizeEndpoint(t.URL, g.Verb, ""); ok && own.Key == id.Key {
+				return t.URL
+			}
+		}
+	}
+	match := ""
+	for _, t := range g.Targets {
+		if stripQueryParams(t.RequestURL()) == stripQueryParams(reported) {
+			if match != "" && match != t.URL {
+				return reported
+			}
+			match = t.URL
+		}
+	}
+	if match != "" {
+		return match
+	}
+	return reported
 }
 
 // PlanVerbGroups splits targets into the passes a given tool can actually perform.
@@ -404,7 +488,7 @@ func PlanVerbGroups(tool string, targets []ParamTarget) []VerbGroup {
 			}
 			add(m, verb, m, byMode[m])
 		}
-		return groups
+		return splitGroupsByHost(groups)
 	case "x8":
 		// Grouped by injection place AND verb. A place can need two invocations, because --invert is
 		// a single global flag: reaching the body of a GET and the body of a POST cannot be asked for
@@ -461,12 +545,12 @@ func PlanVerbGroups(tool string, targets []ParamTarget) []VerbGroup {
 			}
 			add(label, k.verb, mode, byKey[k])
 		}
-		return groups
+		return splitGroupsByHost(groups)
 	default:
 		add("GET", "GET", "GET", get)
 		add("POST", "POST", "POST", write)
 	}
-	return groups
+	return splitGroupsByHost(groups)
 }
 
 // TotalGroupWork is the denominator a progress bar needs. Summed across groups up front so
@@ -480,8 +564,8 @@ func TotalGroupWork(groups []VerbGroup) int {
 	return n
 }
 
-// ParamAuthHeaders overlays the framework's stored credentials for the scope target's own host onto
-// the headers configured for a parameter-enumeration tool.
+// ParamAuthHeaders overlays the framework's stored credentials for one host onto the headers configured
+// for a parameter-enumeration tool.
 //
 // WHY THIS EXISTS. Arjun and x8 were the only request-issuing tools in the framework that never
 // consulted LoadScopedAuthContext. They read config.Headers and nothing else, so the only way to
@@ -502,21 +586,14 @@ func TotalGroupWork(groups []VerbGroup) int {
 // material only fills what the operator did not speak about, which is the same precedence rule
 // LoadScopedAuthContext already applies internally.
 //
-// Scoped to the scope target's own host, never the endpoint's. These corpora can contain adjacent
-// hosts, and a bearer minted for app.example.com must not be sprayed at a third party that happens
-// to appear in the endpoint list.
-func ParamAuthHeaders(scopeTargetID string, configured []map[string]string) []map[string]string {
-	// Guard before touching the database. ScopeTargetBase queries unconditionally, so an empty id
-	// reaches the pool and there is nothing useful to look up anyway: no scope target means no host
-	// to scope a credential to, and the honest answer is to send exactly what was configured.
-	if strings.TrimSpace(scopeTargetID) == "" {
+// Asked per host, for the pass that is about to run. These corpora can contain adjacent hosts, and a
+// bearer minted for app.example.com must not be sent to another one that happens to be in the endpoint
+// list. A host with no credential of its own gets exactly what was configured.
+func ParamAuthHeaders(auth *ScopedAuthContext, host string, configured []map[string]string) []map[string]string {
+	if auth == nil || host == "" {
 		return configured
 	}
-	_, host, _ := ScopeTargetBase(scopeTargetID)
-	if host == "" {
-		return configured
-	}
-	material, _ := LoadScopedAuthContext(scopeTargetID).For(strings.ToLower(host))
+	material, _ := auth.For(host)
 	if material == nil {
 		return configured
 	}

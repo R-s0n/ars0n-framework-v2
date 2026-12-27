@@ -302,6 +302,10 @@ func (s *ScanScope) AllowsURL(rawURL string) bool {
 	if err != nil || u.Hostname() == "" {
 		return false
 	}
+	if s != nil && !s.refuseAll && len(s.rules) > 0 {
+		// A rule can name a port, and only the whole address can answer it.
+		return URLInScope(rawURL, s.rules, ScopeDecisionInput{})
+	}
 	return s.Allows(u.Hostname())
 }
 
@@ -497,31 +501,6 @@ func (s *ScanScope) Describe() string {
 		return "nothing (no host could be determined for this scope target)"
 	}
 	return strings.Join(parts, ", ")
-}
-
-// InScopeHostSQL is the predicate that keeps out-of-scope rows out of a work queue.
-//
-// It is a fragment rather than a helper call so the queue and the counts that describe it cannot
-// disagree, which is the same reason InvestigationEligibility is a const.
-func (s *ScanScope) InScopeHostSQL(column string) string {
-	if s == nil || s.primary == "" {
-		return "TRUE"
-	}
-	var conds []string
-	add := func(d string) {
-		d = strings.ReplaceAll(d, "'", "''")
-		conds = append(conds,
-			fmt.Sprintf("lower(%s) = '%s'", column, d),
-			fmt.Sprintf("lower(%s) LIKE '%%.%s'", column, d))
-	}
-	add(s.primary)
-	for d := range s.domains {
-		add(d)
-	}
-	for d := range s.extra {
-		add(d)
-	}
-	return "(" + strings.Join(conds, " OR ") + ")"
 }
 
 // LoadConfiguredScopeDomains returns the registrable domains of every other scope target the

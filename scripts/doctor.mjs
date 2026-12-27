@@ -80,10 +80,16 @@ async function main() {
     fail('Host Memory', `${totalRamGB.toFixed(1)} GB RAM is below the 8 GB minimum`);
   }
 
-  // 2. Disk Space
+  // 2. Disk Space. The images go where Docker keeps its data, which can be another disk than this
+  // folder. Docker Desktop keeps it in a virtual machine that cannot be looked into from here.
   try {
-    const stats = fs.statfsSync(rootDir);
+    const dockerDir = run('docker', ['info', '--format', '{{.DockerRootDir}}']);
+    const onHost = Boolean(dockerDir) && process.platform === 'linux' && fs.existsSync(dockerDir);
+    const stats = fs.statfsSync(onHost ? dockerDir : rootDir);
     const freeGB = (stats.bavail * stats.bsize) / (1024 ** 3);
+    if (!onHost) {
+      console.log("[INFO] Free Disk Space: this looks at the disk of this folder. Docker's own disk can be another one.");
+    }
     if (freeGB >= 25) {
       ok('Free Disk Space', `${freeGB.toFixed(1)} GB available`);
     } else if (freeGB >= 15) {
@@ -130,18 +136,32 @@ async function main() {
     fail('Compose Manifest', 'docker-compose.yml not found in repo root');
   }
 
-  // 5. Ports 80 & 3001
-  const p80 = await checkPortInUse(80);
-  const p3001 = await checkPortInUse(3001);
-  if (p80) {
-    ok('Port 80 (Web UI)', 'Listening on 127.0.0.1:80 (Ars0n nginx or another web server is active)');
-  } else {
-    ok('Port 80 (Web UI)', 'Free and ready for Ars0n Framework');
+  // 5. Ports. A port that something else already uses stops the whole stack from starting.
+  let ports = [
+    { service: 'nginx', port: 80 },
+    { service: 'mcp-server', port: 3001 },
+  ];
+  const config = run('docker', ['compose', 'config', '--format', 'json']);
+  if (config) {
+    ports = Object.entries(JSON.parse(config).services).flatMap(([service, svc]) =>
+      (svc.ports || [])
+        .filter((p) => p.published && p.protocol !== 'udp')
+        .map((p) => ({ service, port: Number(p.published) }))
+    );
   }
-  if (p3001) {
-    ok('Port 3001 (MCP)', 'Listening on 127.0.0.1:3001');
-  } else {
-    ok('Port 3001 (MCP)', 'Free and ready for Ars0n MCP server');
+  const portSettings = { nginx: 'ARS0N_HTTP_PORT', 'mcp-server': 'ARS0N_MCP_PORT' };
+  for (const { service, port } of ports) {
+    const label = `Port ${port} (${service})`;
+    const ours = run('docker', ['ps', '--filter', 'name=ars0n-framework-v2-', '--filter', `publish=${port}`, '--format', '{{.Names}}']);
+    if (ours) {
+      ok(label, `In use by ${ours}`);
+    } else if (!(await checkPortInUse(port))) {
+      ok(label, 'Free');
+    } else if (portSettings[service]) {
+      fail(label, `Another program uses it. Stop that program, or put a free port in .env, for example ${portSettings[service]}=${port === 80 ? 8080 : port + 100}`);
+    } else {
+      fail(label, 'Another program uses it. Stop that program first');
+    }
   }
 
   // 6. Running stack summary (if daemon reachable)
@@ -165,6 +185,18 @@ async function main() {
         ok('DB Role Init', `${initRow.name} currently running`);
       } else {
         fail('DB Role Init', `${initRow.name} status: ${initRow.status}`);
+      }
+    }
+
+    // Without the Docker socket the app looks fine, but no scan can run.
+    const broker = 'ars0n-framework-v2-docker-broker-1';
+    if (runSet.has(broker)) {
+      const health = run('docker', ['exec', broker, 'wget', '-qO-', 'http://127.0.0.1:23750/v1/healthz']);
+      const socket = health ? JSON.parse(health).docker_socket : 'the docker-broker does not answer';
+      if (socket === 'ok') {
+        ok('Scans', 'The docker-broker can use the Docker socket');
+      } else if (socket) {
+        fail('Scans', `No scan can run: ${socket}. Look at: docker logs ${broker}`);
       }
     }
 

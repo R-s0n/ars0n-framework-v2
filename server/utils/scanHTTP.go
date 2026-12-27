@@ -150,10 +150,10 @@ func NewScanClient(budget *HostBudget, timeout time.Duration, userAgent string, 
 	}
 	transport := &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
-		DialContext: (&net.Dialer{
+		DialContext: TargetEgressDialContext(&net.Dialer{
 			Timeout:   10 * time.Second,
 			KeepAlive: 30 * time.Second,
-		}).DialContext,
+		}),
 		MaxIdleConns:        100,
 		MaxIdleConnsPerHost: 8,
 		IdleConnTimeout:     60 * time.Second,
@@ -203,7 +203,7 @@ func (c *ScanClient) Do(ctx context.Context, req ScanRequest) ScanResponse {
 
 	// The host boundary. This is checked before pacing and before the request is built, so an
 	// out-of-scope URL costs nothing and, more importantly, reaches nothing.
-	if c.scope != nil && !c.scope.Allows(parsed.Hostname()) {
+	if c.scope != nil && !c.scope.AllowsURL(req.URL) {
 		c.scope.Refuse(parsed.Hostname())
 		out.Err = fmt.Errorf("%w: %s", ErrOutOfScope, parsed.Hostname())
 		return out

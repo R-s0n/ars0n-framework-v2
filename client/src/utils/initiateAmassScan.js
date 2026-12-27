@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 export const initiateAmassScan = async (activeTarget, monitorScanStatus, setIsScanning, setAmassScans, setMostRecentAmassScanStatus, setDnsRecords, setSubdomains, setCloudDomains, setMostRecentAmassScan, autoScanSessionId) => {
     if (!activeTarget) return;
@@ -16,9 +16,7 @@ export const initiateAmassScan = async (activeTarget, monitorScanStatus, setIsSc
         body: JSON.stringify(body),
       });
   
-      if (!response.ok) {
-        throw new Error('Failed to initiate Amass scan');
-      }
+      await throwIfRefused(response);
   
       setIsScanning(true);
       monitorScanStatus && monitorScanStatus(activeTarget, setAmassScans, setMostRecentAmassScan, setIsScanning, setMostRecentAmassScanStatus, setDnsRecords, setSubdomains, setCloudDomains);

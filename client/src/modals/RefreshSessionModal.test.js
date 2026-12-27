@@ -141,3 +141,13 @@ test('a stored row whose payload carried no value says which of the two it is', 
     token_type: 'bearer', has_value: true, value_fingerprint: '2dda9987',
   })).toBe('Authorization: Bearer <the stored credential>');
 });
+
+// The server replays the refresh flow first, so a token that has only a refresh flow can be refreshed.
+test('a token with only a refresh flow can be refreshed', async () => {
+  await openModal([
+    { ...ROWS[0], auth_flow_id: '', auth_flow_name: '', refresh_flow_id: 'flow-9' },
+    { ...ROWS[1] },
+  ]);
+  const refresh = [...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === 'Refresh');
+  expect(refresh.map((b) => b.disabled)).toEqual([false, true]);
+});

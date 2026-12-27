@@ -481,16 +481,38 @@ func GetReplayRequestCaptureRaw(w http.ResponseWriter, r *http.Request) {
 type replaySendPayload struct {
 	RawRequest string `json:"raw_request"`
 	BaseURL    string `json:"base_url"`
-	RawMode    bool   `json:"raw_mode"`
+	// ScopeTargetID decides http or https when there is no BaseURL.
+	ScopeTargetID string `json:"scope_target_id"`
+	RawMode       bool   `json:"raw_mode"`
 	// Off unless the operator asked. A repeater's default job is to show one exchange, and a 302
 	// followed silently is a 302 the operator cannot see.
 	FollowRedirects bool `json:"follow_redirects"`
 	// How many redirects may be followed. Zero means the default; anything above the hard cap is
 	// clamped to it.
 	MaxRedirects int `json:"max_redirects"`
+	// VersionID is the saved version that is open in the editor. The response is kept with it.
+	VersionID string `json:"version_id"`
+}
+
+// rawResponseBodyCap is how much of a response body the repeater and the flows read.
+const rawResponseBodyCap = 2 * 1024 * 1024
+
+// readResponseBody reads a body up to the cap, and says so when what it returns is not the whole of it.
+func readResponseBody(r io.Reader) (body, note string) {
+	read, err := io.ReadAll(io.LimitReader(r, rawResponseBodyCap+1))
+	if len(read) > rawResponseBodyCap {
+		return string(read[:rawResponseBodyCap]), "The response is longer than 2 MB. Only the first 2 MB are shown"
+	}
+	if err != nil {
+		return string(read), "The response stopped early (" + err.Error() + "). Only the part that arrived is shown"
+	}
+	return string(read), ""
 }
 
 type replaySendResponse struct {
+	// Set when the response was saved with this version.
+	VersionID string `json:"version_id,omitempty"`
+
 	Status      int                 `json:"status"`
 	Headers     map[string][]string `json:"headers"`
 	Body        string              `json:"body"`
@@ -526,8 +548,7 @@ func SendReplayRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	request := payload.RawRequest
-	note := ""
+	request, note := requestLineAsHTTP11(payload.RawRequest)
 	if payload.RawMode {
 		// RAW MODE SENDS THE BYTES AS TYPED. Not fixing the framing headers is the entire feature.
 		//
@@ -536,7 +557,7 @@ func SendReplayRequest(w http.ResponseWriter, r *http.Request) {
 		// deliberate disagreement between Content-Length and Transfer-Encoding IS the payload.
 		// "Helpfully" repairing it turns a CL.TE probe into an ordinary POST and the operator
 		// concludes the target is not vulnerable when they never sent the test.
-		note = rawModeFramingNote(request)
+		note = replayJoinNotes(note, rawModeFramingNote(request))
 	} else {
 		request = normalizeRawRequest(request)
 	}
@@ -563,6 +584,10 @@ func SendReplayRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if strings.TrimSpace(payload.BaseURL) == "" && payload.ScopeTargetID != "" {
+		payload.BaseURL = baseURLForTarget(r.Context(), payload.ScopeTargetID, request)
+	}
+
 	// A fresh jar per send. The repeater is for isolated experiments, and a jar that outlived one
 	// send would quietly re-attach a cookie the operator had just deleted from the request.
 	//
@@ -575,11 +600,14 @@ func SendReplayRequest(w http.ResponseWriter, r *http.Request) {
 	if payload.FollowRedirects {
 		hops, capReached, finalHeaders, finalBody := runReplayRedirectChain(
 			request, payload.BaseURL, jar, replayRedirectCap(payload.MaxRedirects))
-		writeReplaySendResult(w, buildReplayChainResult(hops, capReached, note, finalHeaders, finalBody))
+		chain := buildReplayChainResult(hops, capReached, note, finalHeaders, finalBody)
+		chain.VersionID = saveReplayVersionResponse(payload.ScopeTargetID, payload.VersionID, payload.BaseURL, chain)
+		writeReplaySendResult(w, chain)
 		return
 	}
 
-	status, headers, body, elapsed, sendErr := sendRawRequest(request, payload.BaseURL, jar)
+	status, headers, body, bodyNote, elapsed, sendErr := sendRawRequestWithNote(request, payload.BaseURL, jar)
+	note = replayJoinNotes(note, bodyNote)
 
 	result := replaySendResponse{
 		Status:    status,
@@ -600,6 +628,7 @@ func SendReplayRequest(w http.ResponseWriter, r *http.Request) {
 	} else {
 		result.RawResponse = buildRawHTTPResponse(status, headers, body)
 	}
+	result.VersionID = saveReplayVersionResponse(payload.ScopeTargetID, payload.VersionID, payload.BaseURL, result)
 
 	writeReplaySendResult(w, result)
 }
@@ -693,7 +722,7 @@ func runReplayRedirectChain(firstRequest, baseURL string, jar http.CookieJar, ma
 		method, absURL := replayRequestTarget(request, origin)
 		seen[method+" "+absURL] = true
 
-		status, headers, body, elapsed, sendErr := sendRawRequest(request, sendBase, jar)
+		status, headers, body, bodyNote, elapsed, sendErr := sendRawRequestWithNote(request, sendBase, jar)
 		lastHeaders, lastBody = headers, body
 		hop := replayHop{
 			Index:     len(hops),
@@ -702,6 +731,7 @@ func runReplayRedirectChain(firstRequest, baseURL string, jar http.CookieJar, ma
 			Status:    status,
 			TimeMs:    elapsed,
 			SizeBytes: len([]byte(body)),
+			Note:      bodyNote,
 		}
 		// A connection refused two hops in is a result about hop three, not a failure of the whole
 		// send: the first two exchanges happened and are still worth reading.
@@ -723,19 +753,19 @@ func runReplayRedirectChain(firstRequest, baseURL string, jar http.CookieJar, ma
 		next, resolved, note, err := buildReplayRedirectRequest(request, absURL, status, hop.Location)
 		hop.ResolvedURL = resolved
 		if err != nil {
-			hop.Note = replayJoinNotes(note, err.Error())
+			hop.Note = replayJoinNotes(hop.Note, note, err.Error())
 			return append(hops, hop), false, lastHeaders, lastBody
 		}
 
 		nextOrigin := replayOriginOf(resolved)
 		nextMethod, nextURL := replayRequestTarget(next, nextOrigin)
 		if seen[nextMethod+" "+nextURL] {
-			hop.Note = replayJoinNotes(note,
+			hop.Note = replayJoinNotes(hop.Note, note,
 				"That is a hop this chain already made, so it is a loop and the chain stops here")
 			return append(hops, hop), false, lastHeaders, lastBody
 		}
 
-		hop.Note = note
+		hop.Note = replayJoinNotes(hop.Note, note)
 		hops = append(hops, hop)
 		if len(hops) > maxHops {
 			return hops, true, lastHeaders, lastBody
@@ -768,6 +798,10 @@ func buildReplayChainResult(hops []replayHop, capReached bool, note string,
 		total += hop.TimeMs
 	}
 	final := hops[len(hops)-1]
+	if len(hops) == 1 {
+		// One hop is not drawn as a chain, so what it says has to be next to the response.
+		result.Note = replayJoinNotes(note, final.Note)
+	}
 	result.Status = final.Status
 	result.RawResponse = final.RawResponse
 	result.SizeBytes = final.SizeBytes
@@ -957,8 +991,8 @@ func replayOriginOf(rawURL string) string {
 func replayJoinNotes(notes ...string) string {
 	kept := make([]string, 0, len(notes))
 	for _, note := range notes {
-		if strings.TrimSpace(note) != "" {
-			kept = append(kept, strings.TrimSpace(note))
+		if note = strings.TrimSuffix(strings.TrimSpace(note), "."); note != "" {
+			kept = append(kept, note)
 		}
 	}
 	return strings.Join(kept, ". ")

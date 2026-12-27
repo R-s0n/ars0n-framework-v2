@@ -272,13 +272,13 @@ func init() {
 			Image: amassImage, Binary: "amass enum", Version: "v4.2.0 (image PINNED to :v4.2.0)",
 			Invocation: "server/utils/amassEnumUtils.go ExecuteAmassEnumCompanyScan",
 			Groups:     amassEnumCompanyGroups, Options: amassEnumCompanyOptions, OwnedFlags: amassEnumCompanyOwned,
-			Notes: "THE HEADLINE IS THE TIMEOUT. The runner hardcodes -timeout 300, which is FIVE HOURS PER DOMAIN, " +
+			Notes: "THE HEADLINE IS THE TIMEOUT. The runner hardcodes -timeout 25, which is MINUTES PER DOMAIN, " +
 				"and it runs the whole command once per selected domain in a SEQUENTIAL loop with no aggregate " +
-				"cap and no context deadline. Ten selected domains is a worst case of fifty hours, while " +
+				"cap. Ten selected domains is a worst case of 250 minutes, while " +
 				"AmassEnumConfigModal renders an estimate of one minute per domain.\n\n" +
 				"FIVE DIFFERENCES FROM THE WILDCARD AMASS RUNNER, SAME BINARY: the company runner passes -passive " +
 				"(a deprecated no-op) and does NOT pass -active, so the company scan is passive-only today while " +
-				"the Wildcard one is active; it hardcodes -timeout 300 where Wildcard uses 60; it passes 18 " +
+				"the Wildcard one is active; it hardcodes -timeout 25 where Wildcard uses 60; it passes 18 " +
 				"resolvers where Wildcard passes 20; and it loops per domain where Wildcard runs once. Verified: " +
 				"passing -active alongside the runner's existing -passive exits 0 with MORE results (22 lines " +
 				"against 18), so an activeMode option is safe to add even if the runner keeps emitting -passive.\n\n" +
@@ -372,8 +372,9 @@ func init() {
 				"command line that does nothing.\n" +
 				"3. It passes -v, which measurably does nothing on v1.7.0: request, response.headers and " +
 				"response.body all appear with -j alone.\n" +
-				"4. Each domain has a 10 minute limit. A crawl that reaches it counts as failed, so set " +
-				"crawlDurationSeconds below 600 to keep what a long crawl found.\n" +
+				"4. Each domain has a 10 minute limit. The runner passes -ct 540, so a long crawl ends by itself " +
+				"and keeps what it found. A domain that is stopped at the limit is reported as incomplete and " +
+				"what it found is added to its earlier results.\n" +
 				"5. It never passes -kf, so robots.txt and sitemap.xml are never crawled, while the URL workflow " +
 				"defaults knownFiles to 'all'. Two workflows, same binary, different behaviour, no stated reason.\n" +
 				"6. FIXED: it never passed -duc, so every katana process could contact the update endpoint before " +

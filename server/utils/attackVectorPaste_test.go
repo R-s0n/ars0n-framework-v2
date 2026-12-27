@@ -98,7 +98,9 @@ func TestAPastedRequestTakesItsSchemeFromWhatIsKnown(t *testing.T) {
 	}
 	for host, want := range map[string]string{
 		"shop.lab.test": "http", "shop.lab.test:8080": "http", "shop.lab.test:443": "https",
-		"api.lab.test": "http", "api.lab.test:8443": "https", "new.lab.test": "https",
+		"api.lab.test": "http", "api.lab.test:8443": "https",
+		// Hosts nobody has seen: the target's own site is on http, another site stays on https.
+		"new.lab.test": "http", "login.idp.test": "https",
 	} {
 		if got := schemeForHost(ctx, target, host); got != want {
 			t.Errorf("%s: %s, want %s", host, got, want)

@@ -1,6 +1,8 @@
 package utils
 
 import (
+	"encoding/json"
+	"fmt"
 	"regexp"
 	"sort"
 	"strings"
@@ -289,14 +291,19 @@ func ComposeCommix(v VectorInput, settings map[string]any, reportPath string) ([
 	if method != "" && method != "GET" {
 		args = append(args, "--method", method)
 	}
-	if body := vectorRequestBody(v); body != "" {
+	body := vectorRequestBody(v)
+	marked := ""
+	if v.InsertionPoint == "body" {
+		marked = commixOnlyJSONField(body, markableParam(v))
+	}
+	if body = firstNonEmpty(marked, body); body != "" {
 		args = append(args, "--data", body)
 	}
 
 	// -p keeps commix on the parameter this vector claims. Without it a URL carrying three
 	// parameters costs three times as long and can attribute a finding to a vector that never
 	// named the parameter that produced it.
-	if (v.InsertionPoint == "query" || v.InsertionPoint == "body") && len(v.Parameters) > 0 {
+	if (v.InsertionPoint == "query" || v.InsertionPoint == "body") && len(v.Parameters) > 0 && marked == "" {
 		args = append(args, "-p", strings.Join(v.Parameters, ","))
 	}
 
@@ -514,6 +521,22 @@ func ComposeTInjA(v VectorInput, settings map[string]any, reportPath string) ([]
 	// and nothing ever appears at the path the runner then tries to read.
 	args = append(args, "--reportpath", reportPath+"/")
 	return args, warnings
+}
+
+// commixOnlyJSONField marks the value of a JSON body with a single field, and answers "" for any other
+// body. Measured: commix does not find that field by name. It prints "Provided parameter 'x' is not
+// inside the POST" and tests nothing, while the marker works.
+func commixOnlyJSONField(body, name string) string {
+	var fields map[string]any
+	if json.Unmarshal([]byte(body), &fields) != nil || len(fields) != 1 {
+		return ""
+	}
+	switch value := fields[name].(type) {
+	case string, float64, bool:
+		marked, _ := jsonWithValue(body, name, fmt.Sprint(value)+commixMarker)
+		return marked
+	}
+	return ""
 }
 
 // commixTargetURL places commix's INJECT_HERE marker in a path segment.

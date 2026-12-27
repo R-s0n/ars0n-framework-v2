@@ -1,51 +1,81 @@
 // The webRequest lifecycle stages, as pure functions over a pending record.
 //
-// These live here rather than inline in the listeners because the bug they exist to prevent is a
-// WIRING bug, not a logic bug, and wiring bugs are invisible without a test that replays the real
-// event order. chrome fires, for a request that redirects once:
+// Chrome reports a request that redirects once as two requests under ONE requestId:
 //
 //   onBeforeRequest -> onSendHeaders -> onHeadersReceived -> onBeforeRedirect
 //     -> onBeforeRequest -> onSendHeaders -> onHeadersReceived -> onCompleted
 //
-// and every one of those carries the SAME requestId, so all eight land on the same record. The
-// second onBeforeRequest describes the redirect destination, which is a different request: usually
-// a GET, with no body and no Content-Type. Letting it write to the record replaced the body and
-// headers of the request that actually mattered.
-//
-// Measured on ginandjuice.shop 2026-08-19: the successful login POST stored has_body false, no
-// post_params at all, and headers with no content-type and no origin, while still claiming
-// method POST and carrying its redirect chain. The login is precisely the request a crawl exists
-// to capture, and it was the one guaranteed to be destroyed, because a successful login almost
-// always redirects.
+// The record is therefore closed at onBeforeRedirect, with the redirect's own status, headers and
+// cookies, and the stages that follow start a new record for the destination. Sharing one record
+// lost the login's 302 and its Set-Cookie, and the page after the login was never stored.
 
-// applyRequestBodyStage records the parsed body, unless the record is already sealed.
-//
-// Guarded rather than assigned even when unsealed: an empty parse must never overwrite a body an
-// earlier stage recorded. The auth path always did this; the main path did not, and that
-// difference was the whole defect.
+// applyRequestBodyStage records the parsed body. An empty parse never overwrites a body an earlier
+// stage recorded.
 export function applyRequestBodyStage(record, parsed) {
-  if (!record || record.requestSealed) return record;
+  if (!record) return record;
   if (parsed && parsed.text) record.postData = parsed.text;
   if (parsed && parsed.formData) record.formData = parsed.formData;
   return record;
 }
 
-// applyRequestHeadersStage records the request headers, unless the record is already sealed.
 export function applyRequestHeadersStage(record, headers) {
-  if (!record || record.requestSealed) return record;
+  if (!record) return record;
   record.headers = headers || {};
   return record;
 }
 
-// applyRedirectStage appends the hop and freezes the request side of the record.
-//
-// The response side is deliberately left open, so the record still ends up with the status the
-// chain finally settled on. Only the request is frozen, because only the request is being
-// described by a different HTTP message from here on.
-export function applyRedirectStage(record, hop) {
+// closeRedirectHop finishes a record with the redirect that answered it. The chain holds this one
+// hop, because the framework draws its flow graph from the pairs in it.
+export function closeRedirectHop(record, details, responseHeaders) {
   if (!record) return record;
-  record.redirectChain = record.redirectChain || [];
-  if (hop) record.redirectChain.push(hop);
-  record.requestSealed = true;
+  record.statusCode = details.statusCode;
+  record.responseHeaders = responseHeaders || {};
+  record.redirectChain = [{ location: details.redirectUrl, statusCode: details.statusCode, from: details.url }];
   return record;
+}
+
+// isBrowserRedirect tells a redirect Chrome made up itself, such as the upgrade to https for a host on
+// its HSTS list. No server sent it, so it is not a request worth storing.
+export function isBrowserRedirect(details) {
+  return /internal redirect/i.test((details && details.statusLine) || '');
+}
+
+// methodAfterRedirect is the method the browser uses for the next hop.
+export function methodAfterRedirect(statusCode, method) {
+  if (statusCode === 303) return method === 'HEAD' ? 'HEAD' : 'GET';
+  if ((statusCode === 301 || statusCode === 302) && method === 'POST') return 'GET';
+  return method;
+}
+
+export function withoutFragment(url) {
+  return String(url || '').split('#')[0];
+}
+
+// splitRedirectedHook divides what the page hook saw of a redirected fetch. The page made the first
+// request and was given the last answer, so the two halves belong to two different stored requests.
+// methods maps a redirect destination to the method the browser used for it.
+export function splitRedirectedHook(record, methods) {
+  const { finalUrl, ...own } = record;
+  const destination = withoutFragment(finalUrl);
+  if (!destination || destination === withoutFragment(own.url)) return [own];
+  return [
+    {
+      ...own,
+      statusCode: 0,
+      responseHeaders: {},
+      responseBody: '',
+      responseBodyTruncated: false,
+      responseBodyBlob: null,
+      mimeType: '',
+    },
+    {
+      ...own,
+      url: finalUrl,
+      method: methods.get(destination) || 'GET',
+      headers: {},
+      postData: '',
+      formData: null,
+      requestBodyTruncated: false,
+    },
+  ];
 }

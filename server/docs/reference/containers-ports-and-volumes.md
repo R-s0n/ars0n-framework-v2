@@ -7,11 +7,11 @@ summary: All 59 services and where data is kept.
 ## The list
 
 <!-- generated:containers -->
-Total services defined in `docker-compose.yml`: **59**. Named volumes: **8** (`api_secrets`, `api_temp`, `caddy_config`, `caddy_data`, `ffuf_ipc`, `mcp_exports`, `postgres_data`, `session_keeper_ipc`).
+Total services defined in `docker-compose.yml`: **59**. Named volumes: **9** (`api_secrets`, `api_temp`, `broker_token`, `caddy_config`, `caddy_data`, `ffuf_ipc`, `mcp_exports`, `postgres_data`, `session_keeper_ipc`).
 
 | Service | Published ports | Networks | Profiles | Volumes |
 | --- | --- | --- | --- | --- |
-| `api` | - | edge-net, control-net | default | `api_temp`, `api_secrets`, `ffuf_ipc`, `session_keeper_ipc`, `./wordlists` |
+| `api` | - | edge-net, control-net | default | `api_temp`, `api_secrets`, `broker_token`, `ffuf_ipc`, `session_keeper_ipc`, `./wordlists` |
 | `arjun` | - | scanner-net | recon, full | `./wordlists` |
 | `assetfinder` | - | scanner-net | recon, full | - |
 | `cacheboom` | - | scanner-net | vectors, full | - |
@@ -24,7 +24,7 @@ Total services defined in `docker-compose.yml`: **59**. Named volumes: **8** (`a
 | `db` | - | control-net | default | `postgres_data` |
 | `db-init` | - | control-net | default | `./docker/db/provision-roles.sh` |
 | `dnsx` | - | scanner-net | recon, full | - |
-| `docker-broker` | - | control-net | default | `/var/run/docker.sock` |
+| `docker-broker` | - | control-net | default | `/var/run/docker.sock`, `broker_token` |
 | `domdig` | - | scanner-net | vectors, full | - |
 | `ffuf` | - | scanner-net | recon, full | `./wordlists`, `ffuf_ipc` |
 | `forbidden` | - | scanner-net | vectors, full | `./wordlists` |
@@ -44,9 +44,9 @@ Total services defined in `docker-compose.yml`: **59**. Named volumes: **8** (`a
 | `lfimap` | - | scanner-net | vectors, full | `./wordlists` |
 | `linkfinder` | - | scanner-net | recon, full | - |
 | `mantra` | - | scanner-net | vectors, full | `./wordlists` |
-| `mcp-server` | `127.0.0.1:3001:3001` | edge-net, control-net | default | `mcp_exports` |
+| `mcp-server` | `127.0.0.1:${ARS0N_MCP_PORT:-3001}:3001` | edge-net, control-net | default | `mcp_exports` |
 | `metabigor` | - | scanner-net | recon, full | - |
-| `nginx` | `80:8080` | edge-net | dev-only | - |
+| `nginx` | `${ARS0N_HTTP_PORT:-80}:8080` | edge-net | dev-only | - |
 | `nomore403` | - | scanner-net | vectors, full | `./wordlists` |
 | `nuclei` | - | scanner-net | recon, full | - |
 | `oracle` | - | scanner-net, control-net | default | - |

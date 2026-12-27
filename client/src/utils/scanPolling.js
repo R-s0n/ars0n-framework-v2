@@ -93,6 +93,13 @@ export const readReason = async (response) => {
   }
 };
 
+// Throws the server's reason unless it accepted the request.
+export const throwIfRefused = async (response) => {
+  if (response.ok) return;
+  const reason = await readReason(response);
+  throw Object.assign(new Error(reason || `The server answered ${response.status}.`), { status: response.status });
+};
+
 /**
  * Polls one card.
  *
@@ -119,10 +126,7 @@ export const pollScan = async (card, targetId, step, { onRefused, onRetry } = {}
   };
   const get = async (url) => {
     const response = await whileCurrent(targetFetch(url));
-    if (!response.ok) {
-      const reason = await whileCurrent(readReason(response));
-      throw Object.assign(new Error(reason || `The server answered ${response.status}.`), { status: response.status });
-    }
+    await whileCurrent(throwIfRefused(response));
     return whileCurrent(response.json());
   };
 

@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateGoSpiderScan = async (
   activeTarget,
@@ -35,10 +35,7 @@ const initiateGoSpiderScan = async (
       }
     );
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Failed to initiate GoSpider scan: ${errorText}`);
-    }
+    await throwIfRefused(response);
 
     const data = await response.json();
 
@@ -57,8 +54,6 @@ const initiateGoSpiderScan = async (
     notifyScanError('Go Spider scan', error);
     console.error('Error initiating GoSpider scan:', error);
     setIsGoSpiderScanning(false);
-    setMostRecentGoSpiderScan(null);
-    setMostRecentGoSpiderScanStatus(null);
     return false;
   }
 };

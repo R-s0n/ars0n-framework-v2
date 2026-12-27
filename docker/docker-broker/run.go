@@ -129,6 +129,20 @@ func streamCommand(w http.ResponseWriter, cmd *exec.Cmd) {
 	runStreamed(w, flush, cmd)
 }
 
+// writeCommandFailure answers as if the command had printed message and failed, in the form the caller
+// asked for, so the reason shows up in the scan like any other tool error.
+func writeCommandFailure(w http.ResponseWriter, r *http.Request, message string) {
+	code, stderr := 1, []byte(message+"\n")
+	if !wantsStream(r) {
+		writeJSON(w, http.StatusOK, map[string]interface{}{"exit_code": code, "stderr_b64": stderr})
+		return
+	}
+	w.Header().Set("Content-Type", streamMediaType)
+	enc := json.NewEncoder(w)
+	_ = enc.Encode(streamFrame{Stderr: stderr})
+	_ = enc.Encode(streamFrame{ExitCode: &code})
+}
+
 func runStreamed(w io.Writer, flush func(), cmd *exec.Cmd) {
 	mu := &sync.Mutex{}
 	enc := json.NewEncoder(w)

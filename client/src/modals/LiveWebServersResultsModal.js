@@ -151,13 +151,14 @@ const LiveWebServersResultsModal = ({
     }
     setAddingUrls((prev) => new Set(prev).add(server.url));
     try {
-      await addChildScopeTarget({
+      const added = await addChildScopeTarget({
         parentId: activeTarget?.id || null,
         type: 'URL',
         value: server.url,
       });
       await fetchExistingScopeTargets();
-      showToast(`Added ${server.url} as a URL scope target`, 'success');
+      if (added) showToast(`Added ${server.url} as a URL scope target`, 'success');
+      else showToast(`${server.url} is already a URL scope target`, 'info');
     } catch (err) {
       showToast(`Failed to add ${server.url} as scope target: ${err.message}`, 'danger');
     } finally {

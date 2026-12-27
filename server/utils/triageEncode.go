@@ -1761,8 +1761,7 @@ func SendOrdered(ctx context.Context, t RequestTemplate) (*http.Response, error)
 	}
 	hostPort, serverName := triageDialTarget(scheme, authority)
 
-	d := net.Dialer{Timeout: triageOrderedDialTimeout}
-	conn, err := d.DialContext(ctx, "tcp", hostPort)
+	conn, err := TargetEgressDialContext(&net.Dialer{Timeout: triageOrderedDialTimeout})(ctx, "tcp", hostPort)
 	if err != nil {
 		return nil, fmt.Errorf("triage: ordered dial %s: %w", hostPort, err)
 	}

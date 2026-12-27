@@ -47,13 +47,14 @@ describe('useAutoScanState', () => {
   ])('a run that ended %s yesterday keeps that status', async (stored, shown) => {
     const session = {
       id: 's-1', status: stored, ended_at: '2020-01-01T10:00:00Z', config_snapshot: LAST_RUN,
-      steps_run: ['amass'], failed_steps: { amass: 'The scan timed out.' },
+      steps_run: ['amass'], failed_steps: { amass: 'The scan timed out.' }, error_message: '1 of 2 steps failed: Amass Enum',
     };
     mockServer('completed', session);
     const { result } = renderHook(() => useAutoScanState({ activeTarget: TARGET }));
     await waitFor(() => expect(result.current.status).toBe(shown));
     await waitFor(() => expect(amassStep(result.current).failText).toBe('Failed: The scan timed out.'));
     expect(result.current.isLive).toBe(false);
+    expect(result.current.endMessage).toBe('1 of 2 steps failed: Amass Enum');
   });
 
   test('every step change reads the session and the cards again', async () => {
@@ -72,6 +73,7 @@ describe('useAutoScanState', () => {
       await tick();
       expect(onRefreshTargetData).toHaveBeenCalledTimes(1);
       expect(amassStep(result.current).state).toBe('failed');
+      expect(result.current.endMessage).toBe('');
       await tick();
       expect(onRefreshTargetData).toHaveBeenCalledTimes(1);
 

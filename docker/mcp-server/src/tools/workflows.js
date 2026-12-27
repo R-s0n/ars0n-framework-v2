@@ -12,9 +12,6 @@ const { consolidateEndpoints, runEndpointScan } = require('./endpoints');
 // so posting them all at once ran the later ones on old data, or on none, and still answered
 // "started" for every one of them.
 
-const NUCLEI_NEEDS_CONFIG = 'Nuclei has no saved settings for this target yet. Save its targets and '
-  + 'templates with manage_tool_config (action "save", tool "nuclei"), then run this phase again.';
-
 const SCANS_FINISHED = 'Check each scan_id above with check_scan_status, or read them all with '
   + 'get_scan_status. Go on when none of them is pending or running.';
 
@@ -44,10 +41,7 @@ async function startScans(targetId, tools) {
 
 async function startNuclei(targetId) {
   const res = await runScan({ target_id: targetId, tool: 'nuclei' });
-  if (res.error) {
-    const unconfigured = /No Nuclei configuration found/i.test(res.error);
-    return { status: 'error', error: unconfigured ? NUCLEI_NEEDS_CONFIG : res.error };
-  }
+  if (res.error) return { status: 'error', error: res.error };
   return { status: 'started', scans: { nuclei: { status: 'started', scan_id: res.scan_id } }, wait_for: SCANS_FINISHED };
 }
 
@@ -273,7 +267,31 @@ async function startAutoScan(params) {
         + `Use ${WORKFLOWS[type] ? WORKFLOWS[type].tool : 'the tools for its type'} instead.`,
     };
   }
-  return apiPost('/api/auto-scan/session/start', { scope_target_id: params.target_id });
+  try {
+    const started = await apiPost('/api/auto-scan/session/start', { scope_target_id: params.target_id });
+    return {
+      ...started,
+      next: 'The server runs the steps one after another, which can take hours. get_auto_scan_sessions shows '
+        + 'the steps that are done, skipped and failed.',
+    };
+  } catch (err) {
+    return autoScanRefusal(err);
+  }
+}
+
+// The server refuses a second run on the same target and says which one is running. As a thrown error
+// that sentence sat behind the route and the status code.
+function autoScanRefusal(err) {
+  const match = String(err.message || err).match(/failed \((\d+)\):\s*([\s\S]*)$/);
+  if (!match || Number(match[1]) >= 500) throw err;
+  let body = {};
+  try { body = JSON.parse(match[2]); } catch { /* plain text */ }
+  return {
+    started: false,
+    error: body.message || match[2].trim(),
+    session_id: body.session_id,
+    next: body.session_id && 'get_auto_scan_sessions shows how far it is. The user can cancel it in the app.',
+  };
 }
 
 const getAutoScanSessionsSchema = z.object({
@@ -286,7 +304,7 @@ async function getAutoScanSessions(params) {
     const lim = clampLimit(params.max_results, 10);
     const vis = accessibleTargetSql(getCurrentPrincipal(), 'st', 1);
     const whereSql = vis.clause ? `WHERE ${vis.clause}` : '';
-    const sql = `SELECT a.id, a.scope_target_id, a.status, a.started_at, a.ended_at, a.steps_run,
+    const sql = `SELECT a.id, a.scope_target_id, st.scope_target AS target, a.status, a.started_at, a.ended_at, a.steps_run,
       a.skipped_steps, a.failed_steps, a.error_message, a.final_consolidated_subdomains, a.final_live_web_servers
       FROM auto_scan_sessions a
       JOIN scope_targets st ON st.id = a.scope_target_id

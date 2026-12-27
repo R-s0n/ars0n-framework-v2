@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -43,63 +46,84 @@ type NucleiInfo struct {
 	Description string   `json:"description,omitempty"`
 }
 
-func convertAttackSurfaceAssetsToTargets(assetIDs []string, scopeTargetID string, dbPool *pgxpool.Pool) ([]string, error) {
+// convertAttackSurfaceAssetsToTargets turns the selected assets into what Nuclei scans. Selected assets
+// that cannot be scanned are named in the scan's error text, which a finished scan keeps.
+func convertAttackSurfaceAssetsToTargets(scanID string, assetIDs []string, scopeTargetID string, dbPool *pgxpool.Pool) ([]string, error) {
 	var targets []string
+	gone, withoutAddress := 0, 0
+	// add takes the first value that is not empty: a cloud asset without a URL has an empty one.
+	add := func(values ...*string) {
+		for _, value := range values {
+			if value != nil && strings.TrimSpace(*value) != "" {
+				targets = append(targets, strings.TrimSpace(*value))
+				return
+			}
+		}
+		withoutAddress++
+	}
 
 	log.Printf("[DEBUG] Converting %d asset IDs to Nuclei targets", len(assetIDs))
 
 	for _, assetID := range assetIDs {
 		var assetType, assetIdentifier string
-		var asnNumber, cidrBlock, ipAddress, url, fqdn *string
+		var asnNumber, cidrBlock, ipAddress, url, fqdn, domain *string
 
+		if _, err := uuid.Parse(assetID); err != nil {
+			log.Printf("[WARN] Selected asset %q is not an asset id", assetID)
+			gone++
+			continue
+		}
 		err := dbPool.QueryRow(context.Background(), `
-			SELECT asset_type, asset_identifier, asn_number, cidr_block, ip_address, url, fqdn
+			SELECT asset_type, asset_identifier, asn_number, cidr_block, ip_address, url, fqdn, domain
 			FROM consolidated_attack_surface_assets 
 			WHERE id = $1 AND scope_target_id = $2
-		`, assetID, scopeTargetID).Scan(&assetType, &assetIdentifier, &asnNumber, &cidrBlock, &ipAddress, &url, &fqdn)
+		`, assetID, scopeTargetID).Scan(&assetType, &assetIdentifier, &asnNumber, &cidrBlock, &ipAddress, &url, &fqdn, &domain)
 
-		if err != nil {
-			log.Printf("[WARN] Failed to get asset %s: %v", assetID, err)
+		if errors.Is(err, pgx.ErrNoRows) {
+			log.Printf("[WARN] Selected asset %s no longer exists", assetID)
+			gone++
 			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("could not read asset %s: %w", assetID, err)
 		}
 
 		log.Printf("[DEBUG] Processing asset %s: type=%s, identifier=%s", assetID, assetType, assetIdentifier)
 
 		switch assetType {
 		case "asn":
-			if asnNumber != nil {
+			if asnNumber != nil && *asnNumber != "" {
 				target := "AS" + *asnNumber
-				targets = append(targets, target)
-				log.Printf("[DEBUG] Added ASN target: %s", target)
+				asnNumber = &target
 			}
+			add(asnNumber)
 		case "network_range":
-			if cidrBlock != nil {
-				targets = append(targets, *cidrBlock)
-				log.Printf("[DEBUG] Added network range target: %s", *cidrBlock)
-			}
+			add(cidrBlock)
 		case "ip_address":
-			if ipAddress != nil {
-				targets = append(targets, *ipAddress)
-				log.Printf("[DEBUG] Added IP target: %s", *ipAddress)
-			}
+			add(ipAddress)
 		case "live_web_server":
-			if url != nil {
-				targets = append(targets, *url)
-				log.Printf("[DEBUG] Added live web server target: %s", *url)
-			}
+			add(url)
 		case "fqdn":
-			if fqdn != nil {
-				targets = append(targets, *fqdn)
-				log.Printf("[DEBUG] Added FQDN target: %s", *fqdn)
-			}
+			add(fqdn)
 		case "cloud_asset":
-			if url != nil {
-				targets = append(targets, *url)
-				log.Printf("[DEBUG] Added cloud asset target (URL): %s", *url)
-			} else if fqdn != nil {
-				targets = append(targets, *fqdn)
-				log.Printf("[DEBUG] Added cloud asset target (FQDN): %s", *fqdn)
-			}
+			add(url, fqdn, domain)
+		}
+	}
+
+	var skipped []string
+	if gone > 0 {
+		skipped = append(skipped, fmt.Sprintf("%d of %d selected assets no longer exist and were not scanned. Select the targets again in the Nuclei settings.", gone, len(assetIDs)))
+	}
+	if withoutAddress > 0 {
+		skipped = append(skipped, fmt.Sprintf("%d of %d selected assets have no address to scan.", withoutAddress, len(assetIDs)))
+	}
+	if len(skipped) > 0 {
+		note := strings.Join(skipped, " ")
+		if len(targets) == 0 {
+			return nil, errors.New(note)
+		}
+		if _, err := dbPool.Exec(context.Background(), `UPDATE nuclei_scans SET error = $1 WHERE scan_id = $2`, note, scanID); err != nil {
+			log.Printf("[WARN] Could not record the skipped assets on Nuclei scan %s: %v", scanID, err)
 		}
 	}
 
@@ -555,6 +579,7 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 	for _, note := range wildcardNotes {
 		log.Printf("[INFO] Nuclei wildcard settings: %s", note)
 	}
+	args, pagesNote := limitHeadlessPages(args)
 
 	dockerArgs := []string{"exec", "-i", "ars0n-framework-v2-nuclei-1", "nuclei"}
 	dockerArgs = append(dockerArgs, args...)
@@ -563,6 +588,17 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 	log.Printf("[INFO] Executing Nuclei command: %s", nucleiCommand)
 	if len(templateNotes) > 0 {
 		nucleiCommand += "\n# " + strings.Join(templateNotes, "\n# ")
+	}
+	if pagesNote != "" {
+		log.Printf("[INFO] Nuclei scan %s: %s", scanID, pagesNote)
+		nucleiCommand += "\n# " + pagesNote
+	}
+	if wildcardFlagIndex(args, nucleiWildcardBaseArity, "-headless") >= 0 {
+		releaseSlot, ok := takeHeadlessSlot(ctx, "nuclei", scanID)
+		if !ok {
+			return nucleiCommand, ErrCancelledByOperator
+		}
+		defer releaseSlot()
 	}
 	runCtx, runCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(90*time.Minute))
 	dockerCmd, stopNuclei := NewTaggedDockerCommand(runCtx, scanID, append([]string{"docker"}, dockerArgs...))
@@ -717,7 +753,7 @@ func ExecuteNucleiScanForScopeTarget(ctx context.Context, scanID string, scopeTa
 	uploadedTemplates []map[string]interface{}, advancedConfig map[string]interface{},
 	dbPool *pgxpool.Pool) (string, []NucleiFinding, error) {
 
-	targets, err := convertAttackSurfaceAssetsToTargets(selectedTargets, scopeTargetID, dbPool)
+	targets, err := convertAttackSurfaceAssetsToTargets(scanID, selectedTargets, scopeTargetID, dbPool)
 	if err != nil {
 		return "", nil, fmt.Errorf("failed to convert targets: %v", err)
 	}

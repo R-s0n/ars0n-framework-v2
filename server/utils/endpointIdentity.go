@@ -31,11 +31,12 @@ import (
 type EndpointIdentity struct {
 	Key            string // sha256 of the identity tuple; the join key for every downstream table
 	CanonicalURL   string // display URL, canonical scheme
+	ObservedURL    string // the address as it was seen, which is the one to request
 	Scheme         string
 	Host           string
 	Port           int // 0 when the scheme default
 	CanonicalPath  string
-	IdentityQuery  string // only identity-bearing query params, sorted
+	IdentityQuery  string // only identity-bearing query params, sorted and encoded
 	ClientRoute    string // hash-bang or hash-slash SPA route, identity-bearing
 	TemplatedPath  string // /user/{id}
 	TemplateKey    string
@@ -172,7 +173,9 @@ func CanonicalizeEndpoint(rawURL, method, defaultScheme string) (EndpointIdentit
 	// EscapedPath, not Path. url.Parse decodes %2F into Path, which silently turns an encoded
 	// traversal into a real one and merges an ACL-bypass primitive with the thing it bypasses.
 	id.CanonicalPath, id.Flags = canonicalizePath(u.EscapedPath(), id.Flags)
-	id.IdentityQuery = id.splitQuery(u.Query())
+	id.ObservedURL = observedURL(u)
+	var identityPairs, identityNames string
+	id.IdentityQuery, identityPairs, identityNames = id.splitQuery(u.Query())
 	id.ClientRoute = clientRouteFrom(u.Fragment)
 	if id.ClientRoute == "" && u.Fragment != "" {
 		id.Flags["had_fragment"] = true
@@ -199,13 +202,34 @@ func CanonicalizeEndpoint(rawURL, method, defaultScheme string) (EndpointIdentit
 
 	// Scheme is deliberately absent from the identity tuple.
 	id.Key = hashIdentity(strings.Join([]string{
-		hostPort, id.CanonicalPath, id.IdentityQuery, id.ClientRoute, id.Method,
+		hostPort, id.CanonicalPath, identityPairs, id.ClientRoute, id.Method,
 	}, "\x00"))
 	id.TemplateKey = hashIdentity(strings.Join([]string{
-		hostPort, id.TemplatedPath, queryNamesOf(id.IdentityQuery), id.Method,
+		hostPort, id.TemplatedPath, identityNames, id.Method,
 	}, "\x00"))
 
 	return id, true
+}
+
+// observedURL is the URL as it was seen, minus what is never sent (a fragment) and with the characters
+// that cannot travel in a request line escaped. Everything else is left alone, down to the spelling.
+func observedURL(u *url.URL) string {
+	seen := *u
+	seen.Fragment, seen.RawFragment = "", ""
+	if seen.Path == "" {
+		seen.Path = "/"
+	}
+	var q strings.Builder
+	for i := 0; i < len(seen.RawQuery); i++ {
+		c := seen.RawQuery[i]
+		if c <= ' ' || c >= 0x7f || c == '"' || c == '<' || c == '>' {
+			q.WriteString("%" + strings.ToUpper(hex.EncodeToString([]byte{c})))
+			continue
+		}
+		q.WriteByte(c)
+	}
+	seen.RawQuery = q.String()
+	return seen.String()
 }
 
 func hashIdentity(s string) string {
@@ -322,10 +346,16 @@ func removeDotSegments(p string) string {
 // that select a resource and therefore belong in the identity, and everything else, whose names
 // are recorded but whose values are not part of identity.
 //
+// It returns the identity query twice, and the names in it. encoded goes into a URL. pairs is the decoded
+// spelling the endpoint key has always been made from, so existing keys stay valid; an & inside a value
+// is escaped there, or ?q=a%26view=1 and ?q=a&view=1 would be one endpoint.
+//
 // This is what stops /search?q=shoes and /search?q=hats being two endpoints while keeping
 // /index.php?page=admin distinct from /index.php?page=home.
-func (id *EndpointIdentity) splitQuery(q url.Values) string {
-	var identity []string
+func (id *EndpointIdentity) splitQuery(q url.Values) (encoded, pairs, names string) {
+	type identityParam struct{ pair, encoded, name string }
+	var identity []identityParam
+	escapeAmp := strings.NewReplacer("&", "%26")
 	for name, values := range q {
 		lower := strings.ToLower(name)
 		value := ""
@@ -339,31 +369,26 @@ func (id *EndpointIdentity) splitQuery(q url.Values) string {
 			lower == "ts" && reNonceValue.MatchString(value):
 			id.DroppedParams[name] = "tracking"
 		case identityBearingParams[lower]:
-			identity = append(identity, name+"="+value)
+			identity = append(identity, identityParam{
+				pair:    escapeAmp.Replace(name) + "=" + escapeAmp.Replace(value),
+				encoded: url.QueryEscape(name) + "=" + url.QueryEscape(value),
+				name:    name,
+			})
 			id.ValueParams[name] = value
 		default:
 			// The name is surface, the value is not identity.
 			id.ValueParams[name] = value
 		}
 	}
-	sort.Strings(identity)
-	return strings.Join(identity, "&")
-}
-
-func queryNamesOf(identityQuery string) string {
-	if identityQuery == "" {
-		return ""
+	sort.Slice(identity, func(i, j int) bool { return identity[i].pair < identity[j].pair })
+	var encodedList, pairList, nameList []string
+	for _, p := range identity {
+		encodedList = append(encodedList, p.encoded)
+		pairList = append(pairList, p.pair)
+		nameList = append(nameList, p.name)
 	}
-	var names []string
-	for _, pair := range strings.Split(identityQuery, "&") {
-		if i := strings.Index(pair, "="); i >= 0 {
-			names = append(names, pair[:i])
-		} else {
-			names = append(names, pair)
-		}
-	}
-	sort.Strings(names)
-	return strings.Join(names, ",")
+	sort.Strings(nameList)
+	return strings.Join(encodedList, "&"), strings.Join(pairList, "&"), strings.Join(nameList, ",")
 }
 
 // clientRouteFrom keeps a fragment only when it is an SPA route. #/dashboard and #!/users address

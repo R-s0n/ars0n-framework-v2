@@ -99,6 +99,17 @@ func runArchiveHosts(
 	return false
 }
 
+// archiveURLsFromOutput reads the one-URL-per-line output both archive tools print.
+func archiveURLsFromOutput(stdout string) []string {
+	var urls []string
+	for _, line := range strings.Split(stdout, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			urls = append(urls, line)
+		}
+	}
+	return urls
+}
+
 // archiveHostOutcome converts one host's process result into a recorded outcome plus the URLs it
 // yielded, applying the per-host floor that catches a tool which failed fast and quietly.
 func archiveHostOutcome(tool string, t ScanHostTarget, run archiveHostRun) (HostRunResult, []string) {
@@ -120,7 +131,11 @@ func archiveHostOutcome(tool string, t ScanHostTarget, run archiveHostRun) (Host
 	if run.Err != nil {
 		res.Status = "error"
 		if run.TimedOut {
-			res.Error = "query timed out"
+			// An archive prints as it answers, so what arrived before the limit is real.
+			urls := archiveURLsFromOutput(completeLines(run.Stdout))
+			res.URLs = len(urls)
+			res.Error = fmt.Sprintf("the query reached its time limit. The %d URL(s) found before that were kept", len(urls))
+			return res, urls
 		} else {
 			res.Error = strings.TrimSpace(run.Stderr)
 			if res.Error == "" {
@@ -130,12 +145,7 @@ func archiveHostOutcome(tool string, t ScanHostTarget, run archiveHostRun) (Host
 		return res, nil
 	}
 
-	var urls []string
-	for _, line := range strings.Split(run.Stdout, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			urls = append(urls, line)
-		}
-	}
+	urls := archiveURLsFromOutput(run.Stdout)
 
 	// Per host, deliberately. See runArchiveHosts.
 	if reason := discoveryScanFailure(discoveryRun{
@@ -237,11 +247,7 @@ func executeArchiveScan(
 		if run.Err != nil && ScanStopped(ctx, kindKey, scanID) {
 			res.Status = "cancelled"
 			res.Error = ""
-			for _, line := range strings.Split(run.Stdout, "\n") {
-				if line = strings.TrimSpace(line); line != "" {
-					urls = append(urls, line)
-				}
-			}
+			urls = archiveURLsFromOutput(completeLines(run.Stdout))
 			res.URLs = len(urls)
 		}
 		results = append(results, res)
@@ -273,7 +279,7 @@ func executeArchiveScan(
 			succeeded++
 		}
 	}
-	if !cancelled && succeeded == 0 {
+	if !cancelled && succeeded == 0 && len(allURLs) == 0 {
 		update(scanID, "error", "", firstArchiveError(results), command, execTime)
 		return
 	}
@@ -312,6 +318,12 @@ func executeArchiveScan(
 	if cancelled {
 		log.Printf("[INFO] %s scan cancelled in %s across %d hosts for %s (%d direct, %d adjacent salvaged)", tool, execTime, len(results), targetURL, direct, adjacent)
 		update(scanID, "cancelled", summariseHostRun(results, direct, adjacent), "", command, execTime)
+		return
+	}
+
+	if succeeded == 0 {
+		log.Printf("[INFO] %s stopped early on every host for %s, kept %d direct and %d adjacent", tool, targetURL, direct, adjacent)
+		update(scanID, "partial", summariseHostRun(results, direct, adjacent), firstArchiveError(results), command, execTime)
 		return
 	}
 

@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const posted = [];
 let targetType = 'URL';
 let fuzzSteps = [];
-let nucleiConfigured = true;
+let nucleiHasTargets = true;
 let endpointRun = { run_id: 'r1', status: 'running', total_endpoints: 3 };
 
 function stub(file, exports) {
@@ -20,8 +20,8 @@ stub('../src/api', {
   },
   apiPost: async (p, body) => {
     posted.push({ path: p, body });
-    if (p.includes('nuclei') && !nucleiConfigured) {
-      throw new Error(`API POST ${p} failed (400): No Nuclei configuration found for this target`);
+    if (p.includes('nuclei') && !nucleiHasTargets) {
+      throw new Error(`API POST ${p} failed (400): No httpx results for this target yet. Run httpx first.`);
     }
     return { scan_id: `scan-${posted.length}` };
   },
@@ -44,7 +44,7 @@ const url = (phase) => workflows.runUrlWorkflow({ target_id: target, phase });
 test.beforeEach(() => {
   posted.length = 0;
   targetType = 'URL';
-  nucleiConfigured = true;
+  nucleiHasTargets = true;
   fuzzSteps = [];
 });
 
@@ -79,10 +79,10 @@ test('a phase that starts nothing never says it did', async () => {
   assert.equal(posted.length, 0);
   assert.equal(fuzz.next_phase, 'parameter_discovery');
 
-  nucleiConfigured = false;
+  nucleiHasTargets = false;
   const nuclei = await url('nuclei');
   assert.equal(nuclei.status, 'error');
-  assert.match(nuclei.error, /manage_tool_config/);
+  assert.match(nuclei.error, /Run httpx first/);
 });
 
 test('the workflow of another target type is refused and the right tool is named', async () => {
