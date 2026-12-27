@@ -17,17 +17,35 @@ const num = (x) => Number(x || 0);
 export const MAX_ROWS = 300;
 
 export const STRENGTH_NOTE = {
-  delta_checked: 'A probe was sent and the response was compared against a baseline. The strongest '
-    + 'evidence this framework produces on its own.',
-  tool_reported: 'A scanner reported it on this run and the framework holds what it reported.',
-  probe_observed: 'A probe was sent and something came back. No baseline was compared, so the '
-    + 'response may be what that endpoint always does.',
-  prior_finding: 'A tool flagged this vector on an earlier scan. That is a lead about the past, '
+  delta_checked: 'The framework sent a test value and compared the response with a normal one. This '
+    + 'is the strongest evidence that it collects itself.',
+  tool_reported: 'A scanner reported it after a comparison of its own.',
+  probe_observed: 'The framework sent a test value and it came back. Nothing was compared, so the '
+    + 'endpoint may always answer like this.',
+  prior_finding: 'A tool reported this attack vector in an earlier scan. That is a lead, '
     + 'not a measurement of the application today.',
-  passive_echo: 'Nothing was sent. The value was found in a response the crawl had already stored, '
-    + 'so the encoding was never tested.',
-  unattributed: 'The source did not record how this was established.',
+  passive_echo: 'Nothing was sent. The value was found in a response that the crawl had saved, '
+    + 'so it is not known whether the application encodes it.',
+  unattributed: 'It is not recorded how this was found.',
 };
+
+const STRENGTH_WORD = {
+  delta_checked: 'compared',
+  tool_reported: 'reported by a scanner',
+  probe_observed: 'seen in a response',
+  prior_finding: 'earlier finding',
+  passive_echo: 'captured traffic',
+  unattributed: 'source unknown',
+};
+
+const SOURCE_WORD = {
+  reflection_probe: 'Reflection probe',
+  vector_finding: 'Earlier finding',
+  triage_verdict: 'Triage',
+  authz_model: 'Authorization',
+};
+
+const strengthWord = (strength) => STRENGTH_WORD[strength] || strength;
 
 export const strengthTone = (p) => {
   const s = String((p && p.strength) || '');
@@ -37,13 +55,24 @@ export const strengthTone = (p) => {
 };
 
 export const ORIGIN_NOTE = {
-  captured: 'Recorded on the wire. These are the bytes that were really sent or really came back.',
-  reconstructed: 'Composed by the framework from the vector and the finding. Not a recording: send '
-    + 'it and read the response before quoting it.',
+  captured: 'This is exactly what was sent or what came back.',
+  reconstructed: 'The framework built this from the attack vector and the finding. It is not a '
+    + 'recording, so send it and read the response before you use it as proof.',
   none: 'Nothing was recorded for this pointer.',
-  evidence_snippet: 'A window around the match in a stored response, not the whole body.',
-  evidence_phrase: 'The phrase the tool reported, not a response body.',
-  triage_fidelity_container: 'Recorded by the triage container as the probe went out.',
+  evidence_snippet: 'The part of the response around the match, not the whole body.',
+  evidence_phrase: 'The text that the check found, not a whole response.',
+  triage_fidelity_container: 'This is the request as it was sent.',
+};
+
+const ORIGIN_WORD = {
+  captured: 'recorded',
+  reconstructed: 'built by the framework',
+  none: 'not recorded',
+  evidence_snippet: 'part of the response',
+  evidence_phrase: 'text that was found',
+  triage_fidelity_container: 'recorded',
+  authz_identity_pattern_response: 'recorded',
+  idor_candidate_summary: 'summary',
 };
 
 export const originNote = (blob) => {
@@ -128,6 +157,14 @@ export const splitOnTerms = (text, terms) => {
   return out.length ? out : [{ text: t, hit: false }];
 };
 
+const TRIAGE_WORD = {
+  read: 'finished',
+  running: 'still running',
+  cancelled: 'cancelled',
+  run_error: 'ended with an error',
+  read_failed: 'could not be read',
+};
+
 export const coverageChips = (coverage) => {
   const c = coverage || {};
   const v = c.vectors || {};
@@ -143,33 +180,33 @@ export const coverageChips = (coverage) => {
   return [
     {
       key: 'vectors',
-      text: `${num(v.total)} vectors: ${num(v.with_pointer)} with a pointer, `
-        + `${num(v.unknown)} with no conclusion`,
+      text: `${num(v.total)} attack vectors: ${num(v.with_pointer)} with a pointer, `
+        + `${num(v.unknown)} without a result`,
       unknown: num(v.unknown) > 0,
-      why: 'A vector with no conclusion was never answered by any source. That is a gap in '
-        + 'coverage, not a vector that came back clean.',
+      why: 'No source has a result for these attack vectors yet. That is a gap, and does not mean '
+        + 'that they are clean.',
     },
     {
       key: 'reflection',
-      text: `${num(r.probe_rows)} probe rows: ${num(r.unknown)} unknown`
+      text: `${num(r.probe_rows)} reflection results: ${num(r.unknown)} unknown`
         + (reasons ? ` (${reasons})` : ''),
       unknown: num(r.unknown) > 0,
-      why: 'Unknown means the probe could not answer for that input: a credential it refused to '
-        + 'burn, an error, or an input nothing was ever sent to.',
+      why: 'Unknown means that this input was not tested: it holds a credential that should not be '
+        + 'used up, there was an error, or nothing was sent to it.',
     },
     {
       key: 'findings',
-      text: `${num(f.rows)} stored findings: ${num(f.pointers)} kept, `
-        + `${num(f.excluded_canary)} positive control, ${num(f.excluded_dismissed)} dismissed`,
+      text: `${num(f.rows)} earlier findings: ${num(f.pointers)} kept, `
+        + `${num(f.excluded_canary)} from the test application, ${num(f.excluded_dismissed)} dismissed`,
       unknown: false,
       why: f.note || '',
     },
     {
       key: 'triage',
       text: String(t.status || '') === 'no_run_yet'
-        ? 'triage: no run yet, 0 verdicts'
-        : `triage ${t.status || 'unknown'}: ${num(t.verdicts)} verdicts, `
-          + `${num(t.payload_unproven)} payload unproven`,
+        ? 'triage: no run yet, 0 results'
+        : `triage ${TRIAGE_WORD[t.status] || t.status || 'unknown'}: ${num(t.verdicts)} results, `
+          + `${num(t.payload_unproven)} with an uncertain payload`,
       unknown: String(t.status || '') !== 'completed' || num(t.payload_unproven) > 0,
       why: t.note || '',
     },
@@ -189,25 +226,23 @@ export const emptyState = (coverage) => {
     return {
       kind: 'never_scanned',
       title: 'Nothing has been scanned on this target yet.',
-      detail: 'Run Investigate on the Consolidate Attack Vectors card. An empty list here means no '
-        + 'evidence exists, not that the target has nothing on it.',
+      detail: 'Run Investigate on the Consolidate Attack Vectors card. An empty list means that '
+        + 'nothing was tested yet, not that the target has nothing on it.',
     };
   }
 
   const parts = [];
-  if (probed) parts.push(`${probed} probe row${probed === 1 ? '' : 's'}`);
-  if (rows) parts.push(`${rows} stored finding${rows === 1 ? '' : 's'}`);
-  if (verdicts) parts.push(`${verdicts} triage verdict${verdicts === 1 ? '' : 's'}`);
+  if (probed) parts.push(`${probed} reflection result${probed === 1 ? '' : 's'}`);
+  if (rows) parts.push(`${rows} earlier finding${rows === 1 ? '' : 's'}`);
+  if (verdicts) parts.push(`${verdicts} triage result${verdicts === 1 ? '' : 's'}`);
   const unknown = num(r.unknown);
 
   return {
     kind: 'scanned_nothing_found',
     title: `No pointer from ${parts.join(', ')}.`,
     detail: unknown > 0
-      ? `${unknown} of those probe rows are unknown rather than clean, so this is a gap in `
-        + 'coverage rather than a clean result.'
-      : 'Every source that has run came back without a lead. The strip above says which sources '
-        + 'have not run.',
+      ? `${unknown} of the reflection results are unknown, so this is a gap and not a clean result.`
+      : 'No source that has run found a lead. The line above shows which sources have not run.',
   };
 };
 
@@ -297,9 +332,9 @@ export const AttackPath = ({ pointer, path }) => {
   return (
     <div>
       <PathNode label="Input the attacker controls" tone={ACCENT}>
-        {p.entry || 'The server did not record an entry point for this pointer.'}
+        {p.entry || 'It is not recorded where the input goes in.'}
         <div className="mt-1 d-flex gap-1 flex-wrap">
-          <Chip text={v.insertion_point || 'unrecorded'} tone={MUTED} />
+          <Chip text={v.insertion_point || 'not recorded'} tone={MUTED} />
           {v.parameter && <Chip text={v.parameter} tone={MUTED} />}
         </div>
       </PathNode>
@@ -313,16 +348,16 @@ export const AttackPath = ({ pointer, path }) => {
         {!p.deliverable && (
           <div style={{ color: UNKNOWN }}>
             {p.delivery_note || v.delivery_note
-              || 'An attacker cannot put a value here, so this class cannot be delivered from this '
-                + 'insertion point.'}
+              || 'An attacker cannot set this value for a victim, so this only works together with '
+                + 'another bug.'}
           </div>
         )}
       </PathNode>
 
-      <PathNode label="What an attacker could do from there, IF the class confirms" tone={UNKNOWN}>
+      <PathNode label="What an attacker could do if this is confirmed" tone={UNKNOWN}>
         {attacks.length === 0 ? (
           <span style={{ color: 'var(--text-secondary)' }}>
-            The server has no consequence mapped for this class yet.
+            There is no list for this kind of attack yet.
           </span>
         ) : (
           <ul className="mb-0 ps-3">
@@ -331,14 +366,14 @@ export const AttackPath = ({ pointer, path }) => {
         )}
       </PathNode>
 
-      <PathNode label="Point this next" tone={UNKNOWN} last>
+      <PathNode label="Next step" tone={UNKNOWN} last>
         {next.tool
           ? <strong style={{ color: 'var(--severity-critical)' }}>{next.tool}</strong>
           : <span style={{ color: 'var(--text-secondary)' }}>No tool.</span>}
         {next.reason && <span> {next.reason}</span>}
         {next.vector_id && (
           <div className="mt-1" style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-            vector {next.vector_id} {'\u00b7'} {next.insertion_point || 'unrecorded'}
+            attack vector {next.vector_id} {'\u00b7'} {next.insertion_point || 'not recorded'}
             {next.parameter ? ` \u00b7 ${next.parameter}` : ''}
           </div>
         )}
@@ -353,7 +388,7 @@ function Blob({ title, blob, terms, emptyNote }) {
   return (
     <Section title={title}>
       <div className="mb-1" style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-        <Chip text={b.origin || 'none'} tone={b.origin === 'captured' ? ACCENT : UNKNOWN} />
+        <Chip text={ORIGIN_WORD[b.origin || 'none'] || b.origin} tone={b.origin === 'captured' ? ACCENT : UNKNOWN} />
         <span className="ms-2">{originNote(b)}</span>
       </div>
       {raw ? (
@@ -367,17 +402,24 @@ function Blob({ title, blob, terms, emptyNote }) {
   );
 }
 
+const GUESS_WORD = {
+  SEQUENTIAL: 'easy',
+  UUID_V1: 'easy',
+  OBJECT_ID: 'partly possible',
+  UUID_V4: 'not possible',
+};
+
 const TIER_TONE = { HIGH: ACCENT, MED: UNKNOWN, LOW: MUTED };
 
 export const IdentityBlock = ({ identity }) => {
   const id = identity || {};
   const tier = String(id.guess_tier || '').toUpperCase();
   return (
-    <Section title="The object reference, and the id to swap">
+    <Section title="The object and the id to swap">
       <div className="d-flex gap-1 flex-wrap mb-1">
         {tier && (
           <Chip
-            text={`guessability ${tier}`}
+            text={`guessing the id: ${GUESS_WORD[tier] || tier.toLowerCase()}`}
             why={id.guess_note}
             tone={TIER_TONE[tier] || MUTED}
           />
@@ -386,8 +428,8 @@ export const IdentityBlock = ({ identity }) => {
         {id.object_ref && <Chip text={`returns ${id.object_ref}`} tone={MUTED} />}
         {id.id_leaked && (
           <Chip
-            text={id.id_leak_source ? `id leaked by ${id.id_leak_source}` : 'id leaked in corpus'}
-            why="A sibling collection in the stored corpus returns this endpoint's id, so a valid id is already in hand and nothing has to be guessed."
+            text={id.id_leak_source ? `id shown by ${id.id_leak_source}` : 'id shown in another response'}
+            why="Another response shows a valid id for this endpoint, so you do not have to guess one."
             tone={ACCENT}
           />
         )}
@@ -406,7 +448,7 @@ export const IdentityBlock = ({ identity }) => {
 
       {id.auth_caveat && (
         <div className="mt-2" style={{ fontSize: 'var(--font-size-13)', color: UNKNOWN }}>
-          <strong>Auth is client-sent, not proven enforced: </strong>{id.auth_caveat}
+          <strong>Not proven: </strong>{id.auth_caveat}
         </div>
       )}
 
@@ -465,12 +507,12 @@ export const PointerDetail = ({ detail, loading, error }) => {
           <strong style={{ color: 'var(--text)', fontSize: 'var(--font-size-16)' }}>
             {p.attack_class_label || p.attack_class}
           </strong>
-          <Chip text={p.strength} why={STRENGTH_NOTE[p.strength]} tone={strengthTone(p)} />
+          <Chip text={strengthWord(p.strength)} why={STRENGTH_NOTE[p.strength]} tone={strengthTone(p)} />
           <Chip
-            text={p.delta_checked ? 'delta checked' : 'no baseline compared'}
+            text={p.delta_checked ? 'compared with a normal response' : 'not compared'}
             why={p.delta_checked
-              ? 'A baseline request was sent and the two responses were compared.'
-              : 'Nothing was compared, so the response may be what this endpoint always does.'}
+              ? 'A normal request was sent as well, and the two responses were compared.'
+              : 'Nothing was compared, so the endpoint may always answer like this.'}
             tone={p.delta_checked ? ACCENT : UNKNOWN}
           />
           <span style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>rank {p.rank}</span>
@@ -493,37 +535,37 @@ export const PointerDetail = ({ detail, loading, error }) => {
         title="Request"
         blob={detail.request}
         terms={terms}
-        emptyNote="No request bytes were recorded for this pointer."
+        emptyNote="No request was recorded for this pointer."
       />
       <Blob
         title="Response"
         blob={detail.response}
         terms={terms}
-        emptyNote="No response was recorded for this pointer, so there is nothing here to read."
+        emptyNote="No response was recorded for this pointer."
       />
 
-      <Section title="Baseline">
+      <Section title="Comparison with a normal response">
         <div style={{ fontSize: 'var(--font-size-13)', color: baseline.compared ? 'var(--text)' : UNKNOWN }}>
           {baseline.compared ? 'Compared. ' : 'Not compared. '}
           {baseline.what}
         </div>
       </Section>
 
-      <Section title="The rule that fired">
+      <Section title="What was found">
         <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text)' }}>{rule.fired}</div>
         {rule.means && (
           <div className="mt-1" style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
-            <strong>Means:</strong> {rule.means}
+            <strong>What it means:</strong> {rule.means}
           </div>
         )}
         {rule.did_not_establish && (
           <div className="mt-1" style={{ fontSize: 'var(--font-size-13)', color: UNKNOWN }}>
-            <strong>Did not establish:</strong> {rule.did_not_establish}
+            <strong>What it does not prove:</strong> {rule.did_not_establish}
           </div>
         )}
       </Section>
 
-      <Section title="Provenance and grade">
+      <Section title="Source and grade">
         <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text)' }}>{p.source_detail}</div>
         <div className="mt-1" style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
           Grade <code className="af-mono" style={{ color: 'var(--text)' }}>{grade.value || p.grade || 'none'}</code>
@@ -570,7 +612,7 @@ export const PointerDetail = ({ detail, loading, error }) => {
           </div>
         ) : (
           <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
-            Nothing recorded to reproduce from.
+            Nothing was recorded that you could send again.
           </div>
         )}
         {repro && repro.steps && repro.steps.length > 0 && (
@@ -686,7 +728,7 @@ function PointersModal({ show, handleClose, activeTarget }) {
       size="xl"
       bodyFlush
       title="Pointers"
-      lead="Ranked leads for deep scanning, shown beside full corpus coverage"
+      lead="The best places to test next, strongest evidence first"
       headerActions={
         <Button
           tier="ghost"
@@ -701,7 +743,7 @@ function PointersModal({ show, handleClose, activeTarget }) {
       tools={
         <div data-pointers-coverage="true" className="d-flex flex-column gap-2">
           <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text)' }}>
-            {coverage.headline || 'No coverage has been reported for this target yet.'}
+            {coverage.headline || 'There is no result for this target yet.'}
           </div>
           <div className="d-flex flex-wrap gap-2">
             {coverageChips(coverage).map((c) => (
@@ -768,7 +810,7 @@ function PointersModal({ show, handleClose, activeTarget }) {
                 >
                   <option value="">Any source</option>
                   {sourceOptions.map(([k, n]) => (
-                    <option key={k} value={k}>{k} ({n})</option>
+                    <option key={k} value={k}>{SOURCE_WORD[k] || k} ({n})</option>
                   ))}
                 </select>
               </div>
@@ -804,7 +846,7 @@ function PointersModal({ show, handleClose, activeTarget }) {
                         <strong style={{ fontSize: 'var(--font-size-13)' }}>
                           {p.attack_class_label || p.attack_class}
                         </strong>
-                        <Chip text={p.strength} why={STRENGTH_NOTE[p.strength]} tone={strengthTone(p)} />
+                        <Chip text={strengthWord(p.strength)} why={STRENGTH_NOTE[p.strength]} tone={strengthTone(p)} />
                       </div>
                       <code
                         className="af-mono"
