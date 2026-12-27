@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/jackc/pgx/v5"
 )
 
 // RequestPayload represents the request body for creating a scope target
@@ -139,9 +140,15 @@ func CreateScopeTarget(w http.ResponseWriter, r *http.Request) {
 		workflowIDParam = wfID
 	}
 
-	var newID string
-	query := `INSERT INTO scope_targets (type, mode, scope_target, active, created_by, visibility, workflow_id) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id::text`
-	err := dbPool.QueryRow(r.Context(), query, payload.Type, mode, payload.ScopeTarget, payload.Active, createdBy, visibility, workflowIDParam).Scan(&newID)
+	newID, exists, err := insertScopeTarget(r.Context(), user, payload.Type, payload.ScopeTarget, func(tx pgx.Tx) (id string, err error) {
+		query := `INSERT INTO scope_targets (type, mode, scope_target, active, created_by, visibility, workflow_id) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id::text`
+		err = tx.QueryRow(r.Context(), query, payload.Type, mode, payload.ScopeTarget, payload.Active, createdBy, visibility, workflowIDParam).Scan(&id)
+		return id, err
+	})
+	if exists {
+		http.Error(w, payload.ScopeTarget+" is already in your target list. Open it from Scope targets.", http.StatusConflict)
+		return
+	}
 	if err != nil {
 		log.Printf("Error inserting into database: %v", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
@@ -169,6 +176,44 @@ func CreateScopeTarget(w http.ResponseWriter, r *http.Request) {
 		"visibility": visibility,
 		"message":    "Request saved successfully",
 	})
+}
+
+// insertScopeTarget runs insert unless the caller can already see a target of the same type and
+// value. A copy hidden from the caller does not count: saying it exists would reveal it.
+func insertScopeTarget(ctx context.Context, user *AuthUser, targetType, value string, insert func(pgx.Tx) (string, error)) (id string, exists bool, err error) {
+	tx, err := dbPool.Begin(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	defer tx.Rollback(ctx)
+
+	// Two adds of one value sent together (a double click, two open tabs) take turns here.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`,
+		"scope_target:"+targetType+":"+strings.ToLower(value)); err != nil {
+		return "", false, err
+	}
+	userID, seesAll := "", true
+	if user != nil {
+		userID, seesAll = user.ID, user.IsAdmin()
+	}
+	// Only a URL's path is case sensitive, so only URLs are compared letter for letter.
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM scope_targets st
+			 WHERE st.type = $1
+			   AND (st.scope_target = $2 OR ($1 <> 'URL' AND LOWER(st.scope_target) = LOWER($2)))
+			   AND ($4
+			        OR COALESCE(st.visibility, 'workspace') = 'workspace'
+			        OR st.created_by::text = $3
+			        OR EXISTS (SELECT 1 FROM scope_target_members m
+			                    WHERE m.scope_target_id = st.id AND m.user_id::text = $3)))`,
+		targetType, value, userID, seesAll).Scan(&exists); err != nil || exists {
+		return "", exists, err
+	}
+	if id, err = insert(tx); err != nil {
+		return "", false, err
+	}
+	return id, false, tx.Commit(ctx)
 }
 
 // ReadScopeTarget retrieves scope targets visible to the authenticated user and resolves the

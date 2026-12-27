@@ -16,10 +16,8 @@ async function runWildcardWorkflow(params) {
   const phases = params.phases || ['subdomain_discovery', 'consolidation', 'httpx', 'metadata', 'nuclei'];
   const results = {};
 
-  // The Wildcard run handlers take {fqdn}, not {scope_target_id}, and answer 400 without it. Every
-  // tool below was posted the wrong key, so this workflow could not start a single scan: the loop
-  // caught each 400 and reported six "error" entries, which reads as six broken tools rather than
-  // as one wrong field name. Resolve the bare domain once, up front.
+  // The Wildcard run handlers take the target id and its bare domain. Resolve the domain once, up
+  // front, so another type of target gets one clear answer instead of an error per tool.
   let fqdn = null;
   const needsFqdn = phases.some((p) => p === 'subdomain_discovery' || p === 'httpx');
   if (needsFqdn) {
@@ -44,7 +42,7 @@ async function runWildcardWorkflow(params) {
         const scanResults = {};
         for (const tool of tools) {
           try {
-            const res = await apiPost(`/${tool}/run`, { fqdn });
+            const res = await apiPost(`/${tool}/run`, { scope_target_id: params.target_id, fqdn });
             scanResults[tool] = { status: 'started', ...res };
           } catch (err) {
             scanResults[tool] = { status: 'error', error: err.message };
@@ -55,7 +53,7 @@ async function runWildcardWorkflow(params) {
         const res = await apiPost(`/consolidate-subdomains/${params.target_id}`, {});
         results.consolidation = res;
       } else if (phase === 'httpx') {
-        const res = await apiPost('/httpx/run', { fqdn });
+        const res = await apiPost('/httpx/run', { scope_target_id: params.target_id, fqdn });
         results.httpx = { status: 'started', ...res };
       } else if (phase === 'metadata') {
         const res = await apiPost('/metadata/run', { scope_target_id: params.target_id });
@@ -300,14 +298,12 @@ async function consolidateData(params) {
 
 // === Auto-Scan Session Management ===
 const startAutoScanSchema = z.object({
-  target_id: z.string().uuid().describe('The scope target UUID'),
-  scan_type: z.enum(['wildcard', 'company', 'url']).describe('The auto-scan workflow type'),
+  target_id: z.string().uuid().describe('The Wildcard scope target UUID. Auto scan runs on Wildcard targets only'),
 });
 
 async function startAutoScan(params) {
   const result = await apiPost('/api/auto-scan/session/start', {
     scope_target_id: params.target_id,
-    scan_type: params.scan_type,
   });
   return result;
 }
@@ -323,7 +319,7 @@ async function getAutoScanSessions(params) {
     const vis = accessibleTargetSql(getCurrentPrincipal(), 'st', 1);
     const whereSql = vis.clause ? `WHERE ${vis.clause}` : '';
     const sql = `SELECT a.id, a.scope_target_id, a.status, a.started_at, a.ended_at, a.steps_run,
-      a.error_message, a.final_consolidated_subdomains, a.final_live_web_servers
+      a.skipped_steps, a.failed_steps, a.error_message, a.final_consolidated_subdomains, a.final_live_web_servers
       FROM auto_scan_sessions a
       JOIN scope_targets st ON st.id = a.scope_target_id
       ${whereSql}

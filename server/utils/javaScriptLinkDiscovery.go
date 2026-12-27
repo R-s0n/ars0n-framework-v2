@@ -54,23 +54,17 @@ type SubdomainizerScanStatus struct {
 
 func RunGoSpiderScan(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
-		FQDN              string  `json:"fqdn" binding:"required"`
+		ScopeTargetID     string  `json:"scope_target_id,omitempty"`
+		FQDN              string  `json:"fqdn"`
 		AutoScanSessionID *string `json:"auto_scan_session_id,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.FQDN == "" {
-		http.Error(w, "Invalid request body. `fqdn` is required.", http.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
 		return
 	}
 
-	domain := payload.FQDN
-	wildcardDomain := fmt.Sprintf("*.%s", domain)
-
-	query := `SELECT id FROM scope_targets WHERE type = 'Wildcard' AND scope_target = $1`
-	var scopeTargetID string
-	err := dbPool.QueryRow(context.Background(), query, wildcardDomain).Scan(&scopeTargetID)
-	if err != nil {
-		log.Printf("[ERROR] No matching wildcard scope target found for domain %s", domain)
-		http.Error(w, "No matching wildcard scope target found.", http.StatusBadRequest)
+	scopeTargetID, domain, ok := wildcardRunTarget(w, r, payload.ScopeTargetID, payload.FQDN)
+	if !ok {
 		return
 	}
 
@@ -84,7 +78,7 @@ func RunGoSpiderScan(w http.ResponseWriter, r *http.Request) {
 		insertQuery = `INSERT INTO gospider_scans (scan_id, domain, status, scope_target_id) VALUES ($1, $2, $3, $4)`
 		args = []interface{}{scanID, domain, "pending", scopeTargetID}
 	}
-	_, err = dbPool.Exec(context.Background(), insertQuery, args...)
+	_, err := dbPool.Exec(context.Background(), insertQuery, args...)
 	if err != nil {
 		log.Printf("[ERROR] Failed to create scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
@@ -317,7 +311,7 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 
 	if err != nil {
 		log.Printf("[ERROR] Failed to get httpx results: %v", err)
-		updateGoSpiderScanStatus(scanID, "error", "", "Failed to get httpx results", "", time.Since(startTime).String(), "")
+		updateGoSpiderScanStatus(scanID, "error", "", noLiveServersReason(err), "", time.Since(startTime).String(), "")
 		return
 	}
 
@@ -647,23 +641,17 @@ func GetGoSpiderScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 
 func RunSubdomainizerScan(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
-		FQDN              string  `json:"fqdn" binding:"required"`
+		ScopeTargetID     string  `json:"scope_target_id,omitempty"`
+		FQDN              string  `json:"fqdn"`
 		AutoScanSessionID *string `json:"auto_scan_session_id,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.FQDN == "" {
-		http.Error(w, "Invalid request body. `fqdn` is required.", http.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
 		return
 	}
 
-	domain := payload.FQDN
-	wildcardDomain := fmt.Sprintf("*.%s", domain)
-
-	query := `SELECT id FROM scope_targets WHERE type = 'Wildcard' AND scope_target = $1`
-	var scopeTargetID string
-	err := dbPool.QueryRow(context.Background(), query, wildcardDomain).Scan(&scopeTargetID)
-	if err != nil {
-		log.Printf("[ERROR] No matching wildcard scope target found for domain %s", domain)
-		http.Error(w, "No matching wildcard scope target found.", http.StatusBadRequest)
+	scopeTargetID, domain, ok := wildcardRunTarget(w, r, payload.ScopeTargetID, payload.FQDN)
+	if !ok {
 		return
 	}
 
@@ -677,7 +665,7 @@ func RunSubdomainizerScan(w http.ResponseWriter, r *http.Request) {
 		insertQuery = `INSERT INTO subdomainizer_scans (scan_id, domain, status, scope_target_id) VALUES ($1, $2, $3, $4)`
 		args = []interface{}{scanID, domain, "pending", scopeTargetID}
 	}
-	_, err = dbPool.Exec(context.Background(), insertQuery, args...)
+	_, err := dbPool.Exec(context.Background(), insertQuery, args...)
 	if err != nil {
 		log.Printf("[ERROR] Failed to create scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
@@ -888,7 +876,7 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 
 	if err != nil {
 		log.Printf("[ERROR] Failed to get httpx results: %v", err)
-		updateSubdomainizerScanStatus(scanID, "error", "", "Failed to get httpx results", "", time.Since(startTime).String(), "")
+		updateSubdomainizerScanStatus(scanID, "error", "", noLiveServersReason(err), "", time.Since(startTime).String(), "")
 		return
 	}
 

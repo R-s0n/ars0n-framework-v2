@@ -138,34 +138,25 @@ type HttpxScanConfig struct {
 func RunHttpxScan(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[DEBUG] Received httpx scan request")
 	var payload struct {
-		FQDN   string           `json:"fqdn" binding:"required"`
-		Config *HttpxScanConfig `json:"config"`
+		ScopeTargetID string           `json:"scope_target_id,omitempty"`
+		FQDN          string           `json:"fqdn"`
+		Config        *HttpxScanConfig `json:"config"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.FQDN == "" {
-		log.Printf("[ERROR] Invalid request body: %v", err)
-		http.Error(w, "Invalid request body. `fqdn` is required.", http.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
 		return
 	}
 
-	domain := payload.FQDN
-	wildcardDomain := fmt.Sprintf("*.%s", domain)
-	log.Printf("[DEBUG] Processing httpx scan for domain: %s (wildcard: %s)", domain, wildcardDomain)
-
-	query := `SELECT id FROM scope_targets WHERE type = 'Wildcard' AND scope_target = $1`
-	var scopeTargetID string
-	err := dbPool.QueryRow(context.Background(), query, wildcardDomain).Scan(&scopeTargetID)
-	if err != nil {
-		log.Printf("[ERROR] No matching wildcard scope target found for domain %s: %v", domain, err)
-		http.Error(w, "No matching wildcard scope target found.", http.StatusBadRequest)
+	scopeTargetID, domain, ok := wildcardRunTarget(w, r, payload.ScopeTargetID, payload.FQDN)
+	if !ok {
 		return
 	}
-	log.Printf("[DEBUG] Found scope target ID: %s", scopeTargetID)
 
 	scanID := uuid.New().String()
 	log.Printf("[DEBUG] Generated new scan ID: %s", scanID)
 
 	insertQuery := `INSERT INTO httpx_scans (scan_id, domain, status, scope_target_id) VALUES ($1, $2, $3, $4)`
-	_, err = dbPool.Exec(context.Background(), insertQuery, scanID, domain, "pending", scopeTargetID)
+	_, err := dbPool.Exec(context.Background(), insertQuery, scanID, domain, "pending", scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to create scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)

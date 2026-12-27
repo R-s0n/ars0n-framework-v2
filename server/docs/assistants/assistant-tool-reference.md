@@ -168,7 +168,7 @@ Total MCP tools registered by `createServer()`: **163**.
 | `search_knowledge_base` | `query`, `max`, `category`, `attack_id`, `tech`, `surface`, `auth_state`, `severity`, `min_bounty`, `program` | Search the vendored bug bounty knowledge base by literal substring OR structured facets (attack_id from attackCatalog.json, tech stack, attack surface, auth_state, severity, min_bounty, program) across 732 offline-enrich |
 | `set_ai_api_key` | `provider`, `api_key_name`, `api_key`, `organization_id`, `project_id`, `endpoint` | Add or update an AI provider API key (e.g. |
 | `set_api_key` | `tool_name`, `api_key_name`, `api_key`, `app_id`, `app_secret` | Add or update a recon-tool API key (e.g. |
-| `start_auto_scan` | `target_id`, `scan_type` | Start an automated scan session for a target (runs the full workflow automatically) |
+| `start_auto_scan` | `target_id` | Start an Auto scan on a Wildcard target (runs the Wildcard workflow automatically) |
 | `update_auth_flow` | `flow_id`, `name`, `description`, `auth_type`, `base_url`, `category` | Update an auth flow's name, description, auth_type, base_url, or category. |
 | `update_auth_flow_step` | `step_id`, `raw_request`, `name`, `step_order`, `extractions`, `interaction` | Update a step's raw request, name, order, capture rules (extractions: omit to leave alone, [] to clear), or refresh interaction (interaction: omit to leave alone, {kind:"none"} to clear). |
 | `update_roi_score` | `url_id`, `roi_score` | Update the ROI score (0-100) of a target URL to prioritize it for bug bounty |

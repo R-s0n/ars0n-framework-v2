@@ -15,6 +15,7 @@ const initiateGauScan = async (
 
   try {
     const body = {
+      scope_target_id: activeTarget.id,
       fqdn: domain,
       options: {
         subs: true,
