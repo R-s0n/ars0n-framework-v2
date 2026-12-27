@@ -33,6 +33,7 @@ The first public beta of version 2. This is what the framework will look like wh
 - Every request is checked against the target it is about, also when the target is only named in the request body. Access tokens cannot be used to change accounts.
 - What an assistant reads from a target is marked as untrusted, a member's assistant never gets saved secrets, and deleting needs the full token.
 - The browser extension pairs with one click, has its own limited token and asks for fewer permissions.
+- 15 scanner images use newer packages, because the old ones had known flaws.
 - CSV files cannot run formulas, and an imported file cannot start traffic, overwrite saved secrets or write outside its own tables.
 
 ### Fixed
