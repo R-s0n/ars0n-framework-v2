@@ -573,7 +573,9 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 		commands = append(commands, command)
 		nucleiCommand = strings.Join(commands, "\n")
 
-		run, err := runNucleiPass(ctx, scanID, argv, needsBrowser, timeLeft)
+		run, err := runNucleiPass(ctx, scanID, argv, needsBrowser, func() (context.Context, context.CancelFunc) {
+			return RunWithTimeLimit(ctx, timeLeft)
+		})
 		timeLeft -= run.took
 		if err != nil && !run.stopped {
 			log.Printf("[ERROR] Nuclei command failed: %v", err)
@@ -665,8 +667,10 @@ type nucleiRun struct {
 	stopped bool
 }
 
-// runNucleiPass runs one command of a scan. A run with a browser waits for its turn first.
-func runNucleiPass(ctx context.Context, scanID string, argv []string, browser bool, limit time.Duration) (run nucleiRun, err error) {
+// runNucleiPass runs one command of a scan. A run with a browser waits for its turn first, and startLimit
+// starts the time limit after that.
+func runNucleiPass(ctx context.Context, scanID string, argv []string, browser bool,
+	startLimit func() (context.Context, context.CancelFunc)) (run nucleiRun, err error) {
 	if browser {
 		releaseSlot, ok := takeHeadlessSlot(ctx, "nuclei", scanID)
 		if !ok {
@@ -675,7 +679,7 @@ func runNucleiPass(ctx context.Context, scanID string, argv []string, browser bo
 		defer releaseSlot()
 	}
 	start := time.Now()
-	runCtx, runCancel := RunWithTimeLimit(ctx, limit)
+	runCtx, runCancel := startLimit()
 	defer runCancel()
 	cmd, stopNuclei := NewTaggedDockerCommand(runCtx, scanID, argv)
 	stdout := &capturingLogWriter{prefix: "[NUCLEI]"}

@@ -279,7 +279,7 @@ func TestCountOfNucleiTemplatesLeavesOutWhatCannotRun(t *testing.T) {
 func TestTheNucleiImageUsesTheDNSOfTheComputer(t *testing.T) {
 	dockerfile, err := os.ReadFile("../../docker/nuclei/Dockerfile")
 	if err != nil {
-		t.Skipf("the repository is not here: %v", err)
+		t.Fatal(err)
 	}
 	if !strings.Contains(string(dockerfile), `system-resolvers: true\n' \`) {
 		t.Error("docker/nuclei/Dockerfile no longer writes system-resolvers: true into the settings of Nuclei")
