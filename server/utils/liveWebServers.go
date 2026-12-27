@@ -685,7 +685,9 @@ func GetHttpxScanStatus(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(scan)
 }
 
-// GetHttpxScansForScopeTarget retrieves all httpx scans for a scope target
+// GetHttpxScansForScopeTarget retrieves all httpx scans for a scope target. A run of a large target has
+// many megabytes of output, so the output fields are empty unless asked for with ?output=true, and
+// result_count says how many servers a run found. GET /httpx/{scanID} has the output of one run.
 func GetHttpxScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	scopeTargetID := vars["id"]
@@ -694,9 +696,15 @@ func GetHttpxScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `SELECT id, scan_id, domain, status, result, error, stdout, stderr, command, execution_time, created_at, scope_target_id, auto_scan_session_id 
+	output := `''`
+	stdout, stderr := output, output
+	if r.URL.Query().Get("output") == "true" {
+		output, stdout, stderr = "result", "stdout", "stderr"
+	}
+	query := `SELECT id, scan_id, domain, status, ` + output + `, error, ` + stdout + `, ` + stderr + `, command, execution_time, created_at, scope_target_id, auto_scan_session_id,
+		CARDINALITY(ARRAY_REMOVE(STRING_TO_ARRAY(COALESCE(result, ''), E'\n'), ''))
 		FROM httpx_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
-	rows, err := dbPool.Query(context.Background(), query, scopeTargetID)
+	rows, err := dbPool.Query(r.Context(), query, scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to query httpx scans: %v", err)
 		http.Error(w, "Failed to get scans", http.StatusInternalServerError)
@@ -707,6 +715,7 @@ func GetHttpxScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 	var scans []map[string]interface{}
 	for rows.Next() {
 		var scan HttpxScanStatus
+		var resultCount int
 		err := rows.Scan(
 			&scan.ID,
 			&scan.ScanID,
@@ -721,6 +730,7 @@ func GetHttpxScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 			&scan.CreatedAt,
 			&scan.ScopeTargetID,
 			&scan.AutoScanSessionID,
+			&resultCount,
 		)
 		if err != nil {
 			log.Printf("[ERROR] Failed to scan httpx row: %v", err)
@@ -734,6 +744,7 @@ func GetHttpxScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 			"domain":          scan.Domain,
 			"status":          scan.Status,
 			"result":          "", // Default empty string
+			"result_count":    resultCount,
 			"error":           nullStringToString(scan.Error),
 			"stdout":          nullStringToString(scan.StdOut),
 			"stderr":          nullStringToString(scan.StdErr),
@@ -824,7 +835,6 @@ func ConsolidateSubdomains(scopeTargetID string) ([]string, error) {
 			subdomain = strings.ToLower(strings.TrimSpace(subdomain))
 			if hostWithinDomain(subdomain, baseDomain) {
 				if !uniqueSubdomains[subdomain] {
-					log.Printf("[DEBUG] Found new subdomain from amass: %s", subdomain)
 					count++
 				}
 				uniqueSubdomains[subdomain] = true
@@ -989,7 +999,6 @@ func ConsolidateSubdomains(scopeTargetID string) ([]string, error) {
 				hostname := strings.ToLower(parsedURL.Hostname())
 				if hostWithinDomain(hostname, baseDomain) {
 					if !uniqueSubdomains[hostname] {
-						log.Printf("[DEBUG] Found new subdomain from GAU: %s", hostname)
 						count++
 					}
 					uniqueSubdomains[hostname] = true
@@ -1005,7 +1014,6 @@ func ConsolidateSubdomains(scopeTargetID string) ([]string, error) {
 				}
 				if hostWithinDomain(subdomain, baseDomain) {
 					if !uniqueSubdomains[subdomain] {
-						log.Printf("[DEBUG] Found new subdomain from %s: %s", q.table, subdomain)
 						count++
 					}
 					uniqueSubdomains[subdomain] = true
@@ -1040,14 +1048,13 @@ func ConsolidateSubdomains(scopeTargetID string) ([]string, error) {
 		return nil, fmt.Errorf("failed to delete old consolidated subdomains: %v", err)
 	}
 
-	for _, subdomain := range consolidatedSubdomains {
-		_, err = tx.Exec(context.Background(),
-			`INSERT INTO consolidated_subdomains (scope_target_id, subdomain) VALUES ($1, $2)
-			ON CONFLICT (scope_target_id, subdomain) DO NOTHING`,
-			scopeTargetID, subdomain)
-		if err != nil {
-			return nil, fmt.Errorf("failed to insert consolidated subdomain: %v", err)
-		}
+	_, err = tx.Exec(context.Background(),
+		`INSERT INTO consolidated_subdomains (scope_target_id, subdomain)
+		SELECT $1, name FROM unnest($2::text[]) AS name
+		ON CONFLICT (scope_target_id, subdomain) DO NOTHING`,
+		scopeTargetID, consolidatedSubdomains)
+	if err != nil {
+		return nil, fmt.Errorf("failed to insert consolidated subdomains: %v", err)
 	}
 
 	if err := tx.Commit(context.Background()); err != nil {
@@ -1319,7 +1326,7 @@ func getLeanTargetURLsForScopeTarget(ctx context.Context, w http.ResponseWriter,
 			(EXISTS (SELECT 1 FROM target_url_screenshots s WHERE s.target_url_id = target_urls.id) OR (screenshot IS NOT NULL AND screenshot != '')) AS has_screenshot
 		FROM target_urls
 		WHERE scope_target_id = $1
-		ORDER BY roi_score DESC, created_at DESC` + pagination
+		ORDER BY roi_score DESC, created_at DESC, id` + pagination
 
 	rows, err := dbPool.Query(ctx, query, args...)
 	if err != nil {
@@ -1412,8 +1419,7 @@ func GetTargetURLsForScopeTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// G1.1: optional lean projection (omit heavy blobs) + pagination. Both default to the
-	// original behavior (full payload, all rows), so existing callers are unaffected.
+	// G1.1: optional lean projection (only what a list shows) + pagination. The default is all rows.
 	pagination, extraArgs := parseTargetURLPagination(r)
 	args := append([]interface{}{scopeTargetID}, extraArgs...)
 	if r.URL.Query().Get("lean") == "true" {
@@ -1421,19 +1427,17 @@ func GetTargetURLsForScopeTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// G1.3/G1.4: callers that don't need the heaviest blobs can opt out of them while keeping
-	// the rest of the analytical fields (katana/ffuf/dns/headers/findings). `?screenshot=false`
-	// drops the base64 screenshot (the ROI + MetaData screens lazy-load it via
-	// GET /target-urls/{id}/screenshot instead); `?response=false` drops the raw HTTP body
-	// (unused by the MetaData screen). Both default to the original full payload. A
-	// has_screenshot boolean is always added so the UI knows whether to request the image.
-	screenshotExpr := "COALESCE((SELECT encode(s.data, 'base64') FROM target_url_screenshots s WHERE s.target_url_id = target_urls.id), screenshot, '')"
-	if r.URL.Query().Get("screenshot") == "false" {
-		screenshotExpr = "''"
+	// The two heaviest fields are empty unless asked for: with them, the list of a large target is
+	// hundreds of megabytes, which a browser cannot read. `?screenshot=true` adds the base64
+	// screenshot (screens load it one by one from GET /target-urls/{id}/screenshot instead) and
+	// `?response=true` adds the page body. has_screenshot says whether there is an image to request.
+	screenshotExpr := "''"
+	if r.URL.Query().Get("screenshot") == "true" {
+		screenshotExpr = "COALESCE((SELECT encode(s.data, 'base64') FROM target_url_screenshots s WHERE s.target_url_id = target_urls.id), screenshot, '')"
 	}
-	responseExpr := "http_response"
-	if r.URL.Query().Get("response") == "false" {
-		responseExpr = "''"
+	responseExpr := "''"
+	if r.URL.Query().Get("response") == "true" {
+		responseExpr = "http_response"
 	}
 
 	query := `
@@ -1473,7 +1477,7 @@ func GetTargetURLsForScopeTarget(w http.ResponseWriter, r *http.Request) {
 			(EXISTS (SELECT 1 FROM target_url_screenshots s WHERE s.target_url_id = target_urls.id) OR (screenshot IS NOT NULL AND screenshot != '')) AS has_screenshot
 		FROM target_urls
 		WHERE scope_target_id = $1
-		ORDER BY roi_score DESC, created_at DESC` + pagination
+		ORDER BY roi_score DESC, created_at DESC, id` + pagination
 
 	rows, err := dbPool.Query(r.Context(), query, args...)
 	if err != nil {

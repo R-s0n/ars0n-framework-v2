@@ -283,14 +283,14 @@ describe('App', () => {
   test('an answer for the old target that arrives after a switch is dropped', async () => {
     const late = deferred();
     await renderApp([A, B], '#/url/overview', {
-      'GET /api/consolidated-endpoints/t-a': () => late.promise,
-      'GET /api/consolidated-endpoints/t-b': { status: 500 },
+      'GET /api/consolidated-endpoints/t-a/count': () => late.promise,
+      'GET /api/consolidated-endpoints/t-b/count': { status: 500 },
     });
     localStorage.setItem('ars0n.workspace.lastSection.t-b', 'endpoints');
     await openTarget('https://b.example');
     await waitFor(() => expect(window.location.hash).toBe('#/url/endpoints?t=t-b'));
     await act(async () => {
-      late.resolve(Array.from({ length: 4321 }, (_, i) => ({ id: i })));
+      late.resolve({ count: 4321 });
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(screen.queryByText(/4,321/)).toBeNull();
@@ -344,7 +344,7 @@ describe('App', () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
     expect(window.location.hash).toBe('#/url/endpoints?t=t-b');
     expect(requests().filter((path) => path.includes('t-a'))).toEqual([]);
-    expect(requests().some((path) => path === '/api/consolidated-endpoints/t-b')).toBe(true);
+    expect(requests().some((path) => path === '/api/consolidated-endpoints/t-b/count')).toBe(true);
     expect(writes.filter((w) => w.path.endsWith('/activate')).map((w) => w.path)).toEqual(['/api/scopetarget/t-b/activate']);
   });
 

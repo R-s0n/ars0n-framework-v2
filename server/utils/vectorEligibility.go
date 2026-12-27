@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Which vectors a tool can actually test, and why the rest were left out.
@@ -385,9 +387,8 @@ func loadRowsFor(ctx context.Context, tool VectorTool, scopeTargetID string) ([]
 // vector has said it is not worth testing, and resurrecting it in a scan would undo that by hand
 // every time.
 func loadVectorRows(ctx context.Context, scopeTargetID string) ([]vectorRow, error) {
-	// The response content type comes along for the ride, as a CORRELATED SUBQUERY rather than a
-	// join, because consolidated_url_endpoints holds one row per method per path and a join would
-	// multiply every vector by however many of them there are.
+	// The response content type comes along for the ride, from responseContentTypes, because a lookup
+	// per vector read every endpoint of the target for every vector: minutes on a large target.
 	//
 	// It is here for the browser-driven tools. domdig navigates a real Chromium and refuses anything
 	// that is not text/html, one "[!] Content type is not text/html" per payload, so pointing it at a
@@ -406,25 +407,14 @@ func loadVectorRows(ctx context.Context, scopeTargetID string) ([]vectorRow, err
 		       COALESCE(av.parameters, ARRAY[]::text[]), COALESCE(av.evidence_url,''),
 		       COALESCE(av.raw_request,''), COALESCE(av.fragment,''),
 		       COALESCE(av.reflection_status,''),
-		       COALESCE((SELECT p.content_type FROM vector_reflection_probes p
-		                 WHERE p.vector_id = av.id AND p.status = av.reflection_status
-		                 ORDER BY p.probed_at DESC LIMIT 1), ''),
-		       COALESCE((SELECT p.survived FROM vector_reflection_probes p
-		                 WHERE p.vector_id = av.id AND p.status = av.reflection_status
-		                 ORDER BY p.probed_at DESC LIMIT 1), ARRAY[]::text[]),
-		       COALESCE(
-		         (SELECT e.content_type FROM consolidated_url_endpoints e
-		          WHERE e.scope_target_id = av.scope_target_id AND e.path = av.path
-		            AND COALESCE(e.content_type,'') <> ''
-		          ORDER BY e.last_seen DESC LIMIT 1),
-		         (SELECT r.content_type FROM endpoint_validation_results r
-		          JOIN consolidated_url_endpoints e2 ON e2.id = r.endpoint_id
-		          WHERE r.scope_target_id = av.scope_target_id AND e2.path = av.path
-		            AND COALESCE(r.content_type,'') <> ''
-		          ORDER BY r.id DESC LIMIT 1),
-		         ''),
+		       COALESCE(probe.content_type, ''), COALESCE(probe.survived, ARRAY[]::text[]),
 		       COALESCE(av.signals, '{}')
 		FROM attack_vectors av
+		LEFT JOIN LATERAL (
+			SELECT p.content_type, p.survived FROM vector_reflection_probes p
+			WHERE p.vector_id = av.id AND p.status = av.reflection_status
+			ORDER BY p.probed_at DESC LIMIT 1
+		) probe ON TRUE
 		WHERE av.scope_target_id = $1 AND av.deleted_at IS NULL
 		ORDER BY av.insertion_point, av.domain, av.path`, scopeTargetID)
 	if err != nil {
@@ -438,12 +428,54 @@ func loadVectorRows(ctx context.Context, scopeTargetID string) ([]vectorRow, err
 		if err := rows.Scan(&v.ID, &v.Method, &v.Scheme, &v.Domain, &v.Port, &v.Path,
 			&v.InsertionPoint, &v.Parameters, &v.EvidenceURL, &v.RawRequest,
 			&v.Fragment, &v.ReflectionStatus, &v.ReflectionContentType, &v.ReflectionSurvived,
-			&v.ResponseContentType, &v.Signals); err != nil {
+			&v.Signals); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil || len(out) == 0 {
+		return nil, err
+	}
+
+	types, err := responseContentTypes(ctx, scopeTargetID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].ResponseContentType = types[out[i].Path]
+	}
+	return out, nil
+}
+
+// responseContentTypes says what each path of a target was last seen answering with: what
+// consolidation saw, or else what the Validate step got.
+func responseContentTypes(ctx context.Context, scopeTargetID string) (map[string]string, error) {
+	types := map[string]string{}
+	// The later query wins, and within one the newest row, which is read last.
+	for _, query := range []string{`
+		SELECT e.path, r.content_type
+		FROM endpoint_validation_results r
+		JOIN consolidated_url_endpoints e ON e.id = r.endpoint_id
+		WHERE r.scope_target_id = $1 AND COALESCE(r.content_type,'') <> ''
+		ORDER BY r.created_at`, `
+		SELECT path, content_type
+		FROM consolidated_url_endpoints
+		WHERE scope_target_id = $1 AND COALESCE(content_type,'') <> ''
+		ORDER BY last_seen`,
+	} {
+		rows, err := dbPool.Query(ctx, query, scopeTargetID)
+		if err != nil {
+			return nil, err
+		}
+		var path, contentType string
+		if _, err := pgx.ForEachRow(rows, []any{&path, &contentType}, func() error {
+			types[path] = contentType
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
+	return types, nil
 }
 
 // vectorRow is one attack_vectors row, as much of it as a scan needs.

@@ -212,6 +212,7 @@ const TOOL_KEY_TO_DOC_SLUG = {
   'endpoint-consolidation': 'workflows/url/endpoints',
   'flow-detection': 'workflows/url/request-flows',
   investigate: 'workflows/company/consolidate-root-domains',
+  'investigate-fqdns': 'workflows/company/attack-surface',
   'manual-crawl': 'guides/record-a-manual-crawl',
   stride: 'workflows/url/threat-modeling',
   triage: 'workflows/url/attack-vectors',

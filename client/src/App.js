@@ -80,7 +80,7 @@ import consolidateSubdomains from './utils/consolidateSubdomains.js';
 import fetchConsolidatedSubdomains from './utils/fetchConsolidatedSubdomains.js';
 import consolidateCompanyDomains from './utils/consolidateCompanyDomains.js';
 import consolidateAttackSurface from './utils/consolidateAttackSurface.js';
-import investigateFQDNs from './utils/investigateFQDNs.js';
+import { followFQDNInvestigation, startFQDNInvestigation } from './utils/investigateFQDNs.js';
 import fetchConsolidatedCompanyDomains from './utils/fetchConsolidatedCompanyDomains.js';
 import fetchAttackSurfaceAssetCounts from './utils/fetchAttackSurfaceAssetCounts.js';
 import consolidateNetworkRanges from './utils/consolidateNetworkRanges.js';
@@ -936,7 +936,7 @@ function App() {
     enabled: showMetaDataModal,
   });
   const roiReportQuery = useTargetURLs(activeTarget?.id, {
-    projection: 'no-screenshot',
+    projection: 'roi',
     enabled: showROIReport,
   });
 
@@ -965,7 +965,7 @@ function App() {
   const setRoiTargetURLs = useCallback((value) => {
     setTargetURLs(value);
     if (activeTarget?.id) {
-      queryClient.setQueryData(targetURLsKey(activeTarget.id, 'no-screenshot'), value);
+      queryClient.setQueryData(targetURLsKey(activeTarget.id, 'roi'), value);
     }
   }, [activeTarget, queryClient]);
 
@@ -1444,7 +1444,7 @@ function App() {
                 for (const wildcardTarget of wildcardTargets) {
                   try {
                     const liveWebServersResponse = await targetFetch(
-                      `/api/api/scope-targets/${wildcardTarget.id}/target-urls`
+                      `/api/api/scope-targets/${wildcardTarget.id}/target-urls?lean=true`
                     );
                     
                     if (liveWebServersResponse.ok) {
@@ -1687,6 +1687,7 @@ function App() {
       fetchConsolidatedCompanyDomains(activeTarget, setConsolidatedCompanyDomains, setConsolidatedCompanyDomainsCount);
       fetchConsolidatedNetworkRanges(activeTarget, setConsolidatedNetworkRanges, setConsolidatedNetworkRangesCount);
       fetchAttackSurfaceAssetCounts(activeTarget, setAttackSurfaceASNsCount, setAttackSurfaceNetworkRangesCount, setAttackSurfaceIPAddressesCount, setAttackSurfaceLiveWebServersCount, setAttackSurfaceCloudAssetsCount, setAttackSurfaceFQDNsCount);
+      if (activeTarget.type === 'Company') followInvestigateFQDNs(activeTarget);
       // G1.8: AmassEnum/Intel/DNSx config already load via their own dedicated
       // [activeTarget?.id] effects above; the duplicate calls here were removed (storm cut).
       fetchGoogleDorkingDomains();
@@ -2961,7 +2962,7 @@ function App() {
               const d = await statsRes[1].json();
               if (d.scans?.length > 0) {
                 const latest = d.scans.reduce((a, b) => new Date(b.created_at) > new Date(a.created_at) ? b : a);
-                webServers = latest.result ? latest.result.split('\n').filter(l => l.trim()).length : 0;
+                webServers = latest.result_count || 0;
               }
             }
             if (statsRes[2]?.ok) {
@@ -3848,84 +3849,38 @@ function App() {
 
   const handleConsolidateAttackSurface = async () => {
     if (!activeTarget) return;
-    
+
     setIsConsolidatingAttackSurface(true);
     try {
-      const result = await consolidateAttackSurface(activeTarget);
-      if (result) {
-        console.log('Attack surface consolidation result:', result);
-        setConsolidatedAttackSurfaceResult(result);
-        
-        // Fetch updated counts after consolidation
-        try {
-          const response = await targetFetch(
-            `/api/attack-surface-asset-counts/${activeTarget.id}`,
-            {
-              method: 'GET',
-              headers: {
-                'Content-Type': 'application/json',
-              },
-            }
-          );
-          
-          if (response.ok) {
-            const data = await response.json();
-            setAttackSurfaceASNsCount(data.asns || 0);
-            setAttackSurfaceNetworkRangesCount(data.network_ranges || 0);
-            setAttackSurfaceIPAddressesCount(data.ip_addresses || 0);
-            setAttackSurfaceLiveWebServersCount(data.live_web_servers || 0);
-            setAttackSurfaceCloudAssetsCount(data.cloud_assets || 0);
-            setAttackSurfaceFQDNsCount(data.fqdns || 0);
-          }
-        } catch (countError) {
-          console.error('Error fetching attack surface asset counts:', countError);
-        }
-      }
+      setConsolidatedAttackSurfaceResult(await consolidateAttackSurface(activeTarget));
+      handleAttackSurfaceAssetChange();
     } catch (error) {
-      console.error('Error during attack surface consolidation:', error);
+      notify('Consolidate failed', `${error.message.replace(/\.?$/, '.')} The assets of the last Consolidate are still shown.`, 'warning');
     } finally {
       setIsConsolidatingAttackSurface(false);
     }
   };
 
+  const followInvestigateFQDNs = (target) => followFQDNInvestigation(target, {
+    setRunning: setIsInvestigatingFQDNs,
+    onEnd: (run) => {
+      if (run.status === 'error') {
+        notify('Investigate failed', run.error || 'The server gave no reason. Start it again.', 'warning');
+      }
+      handleAttackSurfaceAssetChange();
+    },
+  });
+
   const handleInvestigateFQDNs = async () => {
     if (!activeTarget) return;
-    
+
     setIsInvestigatingFQDNs(true);
     try {
-      const result = await investigateFQDNs(activeTarget);
-      if (result) {
-        console.log('FQDN investigation result:', result);
-        
-        // Fetch updated counts after investigation
-        try {
-          const response = await targetFetch(
-            `/api/attack-surface-asset-counts/${activeTarget.id}`,
-            {
-              method: 'GET',
-              headers: {
-                'Content-Type': 'application/json',
-              },
-            }
-          );
-          
-          if (response.ok) {
-            const data = await response.json();
-            setAttackSurfaceASNsCount(data.asns || 0);
-            setAttackSurfaceNetworkRangesCount(data.network_ranges || 0);
-            setAttackSurfaceIPAddressesCount(data.ip_addresses || 0);
-            setAttackSurfaceLiveWebServersCount(data.live_web_servers || 0);
-            setAttackSurfaceCloudAssetsCount(data.cloud_assets || 0);
-            setAttackSurfaceFQDNsCount(data.fqdns || 0);
-          }
-        } catch (error) {
-          console.error('Error fetching updated asset counts:', error);
-        }
-      }
+      await startFQDNInvestigation(activeTarget);
+      followInvestigateFQDNs(activeTarget);
     } catch (error) {
-      console.error('Error investigating FQDNs:', error);
-    } finally {
       setIsInvestigatingFQDNs(false);
+      notify('Investigate did not start', error.message, 'warning');
     }
   };
 
@@ -4127,8 +4082,8 @@ function App() {
   };
 
   const handleOpenROIReport = () => {
-    // G1.7: target-urls are loaded by roiReportQuery (projection 'no-screenshot' - keeps the
-    // HTTP body for client-side scoring, drops base64 screenshots), enabled on open.
+    // G1.7: target-urls are loaded by roiReportQuery (projection 'roi' - scored from the page
+    // bodies while they arrive, without keeping them), enabled on open.
     setShowROIReport(true);
   };
 
@@ -5483,10 +5438,10 @@ function App() {
     if (!activeTarget) return;
     
     try {
-      const response = await targetFetch(`/api/consolidated-endpoints/${activeTarget.id}`);
+      const response = await targetFetch(`/api/consolidated-endpoints/${activeTarget.id}/count`);
       if (response.ok) {
         const data = await response.json();
-        setConsolidatedEndpointCount(data.length || 0);
+        setConsolidatedEndpointCount(data.count || 0);
       }
     } catch (err) {
       console.error('Error loading consolidated endpoint count:', err);
@@ -6156,8 +6111,13 @@ function App() {
 
   useEffect(() => {
     if (!activeTarget || !anyVectorToolRunning) return undefined;
-    const timer = setInterval(() => {
-      VECTOR_TOOL_CATEGORY.forEach((_category, key) => loadVectorToolStatus(key));
+    // On a large target a round can take longer than the pause between two, so rounds never overlap.
+    let asking = false;
+    const timer = setInterval(async () => {
+      if (asking) return;
+      asking = true;
+      await Promise.all([...VECTOR_TOOL_CATEGORY.keys()].map(loadVectorToolStatus));
+      asking = false;
     }, 3000);
     return () => clearInterval(timer);
   }, [activeTarget, anyVectorToolRunning, loadVectorToolStatus]);
@@ -7085,7 +7045,7 @@ function App() {
                 for (const wildcardTarget of wildcardTargets) {
                   try {
                     const liveWebServersResponse = await targetFetch(
-                      `/api/api/scope-targets/${wildcardTarget.id}/target-urls`
+                      `/api/api/scope-targets/${wildcardTarget.id}/target-urls?lean=true`
                     );
                     
                     if (liveWebServersResponse.ok) {

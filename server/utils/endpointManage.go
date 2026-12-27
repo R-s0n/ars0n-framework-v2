@@ -51,8 +51,7 @@ func AddManualEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	defaultScheme, _, baseURL := ScopeTargetBase(scopeTargetID)
-	targetDomain := extractDomainFromScopeTarget(scopeTargetID)
+	defaultScheme, targetDomain, baseURL := ScopeTargetBase(scopeTargetID)
 	method := strings.ToUpper(strings.TrimSpace(payload.Method))
 	if method == "" {
 		method = "GET"
@@ -85,7 +84,7 @@ func AddManualEndpoint(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		isDirect := targetDomain == "" || strings.HasSuffix(id.Host, targetDomain)
+		isDirect := targetDomain == "" || hostWithinDomain(id.Host, targetDomain)
 		flagsJSON, _ := json.Marshal(id.Flags)
 
 		// A manual add of something already present un-deletes it rather than erroring, which is
