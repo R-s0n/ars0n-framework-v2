@@ -99,7 +99,9 @@ jobs:
           case "$TAG" in
             *-*) PRERELEASE_FLAG="--prerelease" ;;
           esac
-          NOTES="**Coming from beta-0.1?** Its own update script cannot install v2. Follow [Upgrade from the beta](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/server/docs/run/upgrade-from-the-beta.md), which keeps your data."
+          NOTES="**Coming from beta-0.1?** Its own update script cannot install v2. Follow [Upgrade from the beta](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/server/docs/run/upgrade-from-the-beta.md), which keeps your data.
+
+          **Ready-made images:** the tag \`latest\` is always the newest version, betas included. To stay on this version, put \`ARS0N_IMAGE_TAG=${TAG}\` in the file \`.env\`. Take that line out before you update."
           gh release create "$TAG" \
             "dist/ars0n-framework-v2-${TAG}.zip" \
             "dist/ars0n-framework-v2-${TAG}.tar.gz" \

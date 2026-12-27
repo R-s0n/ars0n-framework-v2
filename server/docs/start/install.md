@@ -38,6 +38,8 @@ docker compose pull
 docker compose up -d
 ```
 
+This gets the tag `latest`, which is always the newest version, betas included. To stay on one version, use the files and the images of that version: run `git checkout <version>` and add the line `ARS0N_IMAGE_TAG=<version>` to `.env` before you download, for example `v2.0.0-beta.1`. All versions are on the [releases page](https://github.com/R-s0n/ars0n-framework-v2/releases).
+
 If your computer has 8 GB of RAM or less, let only the core run until you need a scanner. See [Use less memory](../run/use-less-memory.md).
 
 ### Option B: Build from source
