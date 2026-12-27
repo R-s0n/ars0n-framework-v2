@@ -3277,7 +3277,11 @@
 }
 
 .af-rq-panes--builder {
-  grid-template-columns: 14rem 19rem minmax(0, 1.2fr) minmax(0, 1fr);
+  grid-template-columns: 14rem 20rem minmax(0, 1.2fr) minmax(0, 1fr);
+}
+
+.af-rq-panes--pick {
+  grid-template-columns: minmax(0, 1fr) 22rem;
 }
 
 .af-rq-pane {
@@ -3377,6 +3381,27 @@
   background-color: transparent;
   color: transparent;
   caret-color: var(--syn-caret);
+}
+
+/* Without a coloured copy the text shows itself. */
+.af-rq-editor.is-plain {
+  color: var(--text);
+}
+
+.af-rq-editor.is-plain,
+.af-rq-plain {
+  margin: 0;
+  padding: var(--space-3);
+  border: 0;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-12);
+  line-height: 1.45;
+  tab-size: 4;
+  white-space: pre;
+}
+
+.af-rq-plain {
+  color: var(--text);
 }
 
 .af-rq-editor::placeholder {
@@ -3571,6 +3596,80 @@ textarea.af-rq-field {
   font-weight: var(--font-weight-medium);
   color: var(--text);
   overflow-wrap: anywhere;
+}
+
+/* The name of a row that also holds a button or a checkbox, so the row itself cannot be a button. */
+.af-rq-open {
+  flex: 0 1 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.af-rq-open:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* One value or one condition of a step in the builder. */
+.af-rq-rule {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.af-rq-rule + .af-rq-rule {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-hairline);
+}
+
+.af-rq-rule.is-hidden > .af-rq-line {
+  opacity: 0.6;
+}
+
+.af-rq-rule .af-filter-select {
+  width: auto;
+}
+
+.af-rq-value {
+  width: 5rem;
+}
+
+.af-rq-pick {
+  max-width: 14rem;
+}
+
+.af-rq-insert {
+  cursor: pointer;
+}
+
+.af-rq-insert:hover {
+  color: var(--text);
+}
+
+/* The values and the conditions of a step, below its request. */
+.af-rq-lower {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  height: 44%;
+  min-height: 0;
+  border-top: 1px solid var(--border-hairline);
+  background-color: var(--surface-panel);
+}
+
+.af-rq-lower > .af-tabs {
+  flex: none;
+}
+
+.af-rq-notes {
+  flex: none;
+  gap: var(--space-2);
+  max-height: 32%;
+  overflow-y: auto;
 }
 
 /* The site map. Rows touch, so the guide lines run through without a gap. */

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useId, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Button, Callout, FilterBar, HttpStatusCode, SegmentedControl, Spin, TreeGuides,
   confirmDialog as openConfirmDialog,
@@ -6,6 +6,7 @@ import {
 import { applyTextEdit, indentJsonText } from '../utils/rawRequestText';
 import { countOf } from '../utils/formatters';
 import { computeTreeGuides } from '../workspace/sections/derive';
+import RequestOptions from './RequestOptions';
 
 // Single Request: a repeater over the requests the manual crawl already recorded.
 //
@@ -771,56 +772,6 @@ const WRAP_OFF = { whiteSpace: 'pre', overflowWrap: 'normal', wordBreak: 'normal
 const rawHandoverBytes = (payload) => (
   payload && typeof payload.raw_request === 'string' ? payload.raw_request : ''
 );
-
-// What changes how a request is shown or sent. The panel stays in the page while it is closed, so its
-// switches keep their state and their ids.
-const ReplayOptions = ({ children }) => {
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef(null);
-  const buttonRef = useRef(null);
-  const panelId = useId();
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const onPointerDown = (event) => {
-      if (rootRef.current && !rootRef.current.contains(event.target)) setOpen(false);
-    };
-    const onKeyDown = (event) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      setOpen(false);
-      if (buttonRef.current) buttonRef.current.focus();
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    // In the capture phase, because the window itself closes on an Escape that reaches the page.
-    document.addEventListener('keydown', onKeyDown, true);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown, true);
-    };
-  }, [open]);
-
-  return (
-    <div ref={rootRef} className="af-popover-anchor">
-      <Button
-        ref={buttonRef}
-        tier="secondary"
-        size="sm"
-        icon="bi-sliders"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={() => setOpen((was) => !was)}
-      >
-        Options
-      </Button>
-      <div id={panelId} role="dialog" aria-label="Options" className="af-rq-options" hidden={!open}>
-        {children}
-      </div>
-    </div>
-  );
-};
 
 export const SingleRequestPane = ({
   activeTarget, loadCaptureId, loadRawRequest, onLoadedCapture, onUnsavedChange,
@@ -2807,7 +2758,7 @@ export const SingleRequestPane = ({
             >
               Replay
             </Button>
-            <ReplayOptions>
+            <RequestOptions>
               <label className="af-rq-option" htmlFor="replay-formatted-view">
                 <input
                   type="checkbox"
@@ -2900,7 +2851,7 @@ export const SingleRequestPane = ({
                   Changing this rewrites every line break in the request, the body too.
                 </span>
               </div>
-            </ReplayOptions>
+            </RequestOptions>
             <Button
               tier="secondary"
               size="sm"
