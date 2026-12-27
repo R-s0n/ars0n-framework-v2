@@ -1044,10 +1044,9 @@ func BuildReflectionProbeTargetsWithPlan(v VectorInput, needsCredential bool,
 
 	if v.InsertionPoint == "path" {
 		token := ReflectionCanaryToken(v.VectorID, "")
-		probeURL, ok := reflectionPathProbeURL(base, ReflectionCanaryPayload(token))
-		if !ok {
-			return nil
-		}
+		// Percent encoded, because < > " ' are not legal raw in a path. An application that echoes the
+		// still-encoded form did not decode the payload, and is graded as encoded.
+		probeURL := v.markPathSegment(url.PathEscape(ReflectionCanaryPayload(token)), true)
 		return []ReflectionProbeTarget{{
 			VectorID: v.VectorID, InsertionPoint: "path", Method: method,
 			Token: token, URL: probeURL, NeedsCredential: needsCredential,
@@ -1474,52 +1473,6 @@ func ReflectionCredentialNames(auth *ScopedAuthMaterial) (cookies, headers map[s
 		}
 	}
 	return cookies, headers
-}
-
-// reflectionPathProbeURL puts the canary in the LAST path segment, which for a path vector is the
-// input: there is no -p equivalent because the segment has no name.
-//
-// The last NON-EMPTY segment, so a trailing slash does not put the payload in the empty string after
-// it, where the application sees nothing. A path that is bare "/" gets the canary appended as a new
-// segment, because a vector recorded against the root still names the root as the thing to test.
-//
-// Percent encoded, because < > " ' are not legal raw in a path and Go's transport would have to
-// guess. An application that echoes the still-encoded form is then correctly graded as encoded: it
-// did not decode our payload, so our payload is not in its output.
-func reflectionPathProbeURL(base, payload string) (string, bool) {
-	pathPart, queryPart, hasQuery := strings.Cut(base, "?")
-	scheme, rest, hasScheme := strings.Cut(pathPart, "://")
-	if !hasScheme {
-		return "", false
-	}
-	host, path, hasPath := strings.Cut(rest, "/")
-	escaped := url.PathEscape(payload)
-	if !hasPath || strings.Trim(path, "/") == "" {
-		out := scheme + "://" + host + "/" + escaped
-		if hasQuery {
-			out += "?" + queryPart
-		}
-		return out, true
-	}
-
-	segments := strings.Split(path, "/")
-	replaced := false
-	for i := len(segments) - 1; i >= 0; i-- {
-		if segments[i] == "" {
-			continue
-		}
-		segments[i] = escaped
-		replaced = true
-		break
-	}
-	if !replaced {
-		return "", false
-	}
-	out := scheme + "://" + host + "/" + strings.Join(segments, "/")
-	if hasQuery {
-		out += "?" + queryPart
-	}
-	return out, true
 }
 
 // ReflectionRequestSender is the one method this probe needs, so a test can count requests instead

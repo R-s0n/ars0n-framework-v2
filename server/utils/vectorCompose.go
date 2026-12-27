@@ -475,12 +475,13 @@ func (v VectorInput) markPathSegment(marker string, replace bool) string {
 			target = i
 		}
 	}
-	if target >= 0 {
-		if replace {
-			segments[target] = marker
-		} else {
-			segments[target] += marker
-		}
+	if target == -1 {
+		target = len(segments) - 1 // the bare root, where the marker becomes the only segment
+	}
+	if replace {
+		segments[target] = marker
+	} else {
+		segments[target] += marker
 	}
 
 	out := scheme + "://" + host + strings.Join(segments, "/")

@@ -1290,7 +1290,7 @@ func buildFlowDetectionPlan(
 			})
 			continue
 		}
-		if !scope.Allows(host) {
+		if !scope.AllowsURL(sendable) {
 			plan.Skipped = append(plan.Skipped, FlowDetectionSkip{
 				URL: sendable, Method: method, Reason: "out_of_scope",
 				Detail: fmt.Sprintf("%s is outside this target's boundary (%s)", host, plan.ScopeBoundary),
@@ -1965,7 +1965,7 @@ func flowRedirectRefusal(rules []FlowExclusion, denied map[string]bool, scope *S
 	if IsDeniedFlowHost(denied, host) {
 		return host + " is marked out of scope for this target"
 	}
-	if !scope.Allows(host) {
+	if !scope.AllowsURL(dest) {
 		return host + " is outside this target's scope boundary"
 	}
 	if d := FirstFlowExclusionMatch(rules, dest); d.Excluded {
