@@ -451,7 +451,7 @@ func TestFlowDetectionSendsRecordedBodies(t *testing.T) {
 		t.Errorf("body counts wrong: taking=%d attached=%d empty=%d",
 			plan.BodyTakingCount, plan.BodiesAttached, plan.BodiesEmpty)
 	}
-	if !strings.Contains(plan.BodyNote, "1 of 2") {
+	if !strings.Contains(plan.BodyNote, "recorded body: 1. With an empty body: 1.") {
 		t.Errorf("the plan must say how many requests carry a body, got %q", plan.BodyNote)
 	}
 }

@@ -33,28 +33,25 @@ var VectorSectionFields = map[string][]struct {
 	"redirect-ssrf": {
 		{"listeningWebhookURL", VectorSectionField{
 			Kind:        "string",
-			Label:       "Listening Webhook URL",
-			Placeholder: "https://webhook.site/8f3c...",
-			Help: "The URL the payloads point at. A server-side request forgery is proved by the " +
-				"target making a request to somewhere you control, so this has to be reachable from " +
-				"the internet rather than from your own machine.",
+			Label:       "Webhook URL",
+			Placeholder: "https://webhook.site/your-id",
+			Help: "The payloads point here. A request that arrives proves the finding, so the " +
+				"address must be reachable from the internet.",
 			Required: true,
 		}},
 		{"resultsWebhookURL", VectorSectionField{
 			Kind:        "string",
-			Label:       "Webhook Results URL",
-			Placeholder: "https://webhook.site/token/8f3c.../requests",
-			Help: "The URL the framework READS to find out whether the listening URL was called. For " +
-				"webhook.site this is the token requests endpoint; anything returning the received " +
-				"requests as text or JSON works, because the check is whether the run's token appears " +
-				"in what it returns.",
+			Label:       "URL with the received requests",
+			Placeholder: "https://webhook.site/token/your-id/requests",
+			Help: "The framework reads this page after the scan to see which payloads arrived. It " +
+				"can return text or JSON.",
 			Required: true,
 		}},
 		{"resultsAuthHeader", VectorSectionField{
 			Kind:        "string",
-			Label:       "Results auth header",
-			Placeholder: "Api-Key: abc123",
-			Help:        "Sent when reading the results URL, if that service needs one. Optional.",
+			Label:       "Header for reading the results",
+			Placeholder: "Api-Key: your-key",
+			Help:        "Needed if the inbox is private.",
 		}},
 	},
 }
@@ -109,8 +106,7 @@ func GetVectorSectionSettings(category string) http.HandlerFunc {
 			"settings":   rawSettings,
 			"fields":     VectorSectionFields[category],
 			"configured": sectionWebhookConfigured(effective),
-			"note": "Per-target overrides live here. Leave blank to inherit the global OOB webhook " +
-				"from Settings -> OOB & Webhooks (rs0n.io, Webhook.site, Interactsh, or Custom).",
+			"note":       "These values are for this target only. Leave them empty to use the webhook from Settings.",
 		}
 		if category == "redirect-ssrf" {
 			resp["global_webhook"] = loadGlobalOOBWebhookPublicSummary(context.Background())
@@ -176,14 +172,14 @@ func validateSectionWebhook(settings map[string]any) []string {
 	results := strings.TrimSpace(stringifySetting(settings["resultsWebhookURL"]))
 
 	for label, value := range map[string]string{
-		"The listening webhook URL": listening,
-		"The webhook results URL":   results,
+		"The webhook URL":                    listening,
+		"The URL with the received requests": results,
 	} {
 		if value == "" {
 			continue
 		}
 		if !strings.HasPrefix(value, "http://") && !strings.HasPrefix(value, "https://") {
-			problems = append(problems, label+" has to start with http:// or https://.")
+			problems = append(problems, label+" must start with http:// or https://.")
 		}
 	}
 
@@ -192,10 +188,8 @@ func validateSectionWebhook(settings map[string]any) []string {
 	// runs, nothing arrives, and the result reads as "no SSRF found".
 	for _, local := range []string{"127.0.0.1", "localhost", "0.0.0.0", "::1"} {
 		if strings.Contains(listening, local) {
-			problems = append(problems, "The listening webhook URL points at "+local+
-				". The request that proves an SSRF is made by the TARGET, so it has to reach something "+
-				"on the internet; a local address would simply never be called and the scan would "+
-				"report nothing found.")
+			problems = append(problems, "The target cannot reach "+local+". Use a webhook URL "+
+				"that is reachable from the internet.")
 			break
 		}
 	}

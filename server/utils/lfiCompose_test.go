@@ -405,7 +405,7 @@ func TestLFImapSaysWhenItHasNoCredentials(t *testing.T) {
 		InsertionPoint: "query", Parameters: []string{"file"},
 	}
 	_, warnings := ComposeLFImap(v, map[string]any{}, "/tmp/rep")
-	if !strings.Contains(strings.Join(warnings, " "), "NO CREDENTIALS") {
+	if !strings.Contains(strings.Join(warnings, " "), "ran without a login") {
 		t.Errorf("an anonymous LFImap run must say so: %v", warnings)
 	}
 }
@@ -480,7 +480,7 @@ func TestLFImapAbortWithNoPayloadSentIsUntestedNotClean(t *testing.T) {
 	if !strings.Contains(why, "401") {
 		t.Errorf("the reason must name the status that caused it: %q", why)
 	}
-	if !strings.Contains(why, "Session Manager") {
+	if !strings.Contains(why, "Capture a session") {
 		t.Errorf("a 401 abort must point at the credential that would fix it: %q", why)
 	}
 
@@ -556,7 +556,7 @@ func TestLFImapSaysWhatItsZeroDoesNotCover(t *testing.T) {
 	}
 	_, warnings := ComposeLFImap(v, map[string]any{}, "/tmp/rep")
 	joined := strings.Join(warnings, " ")
-	if !strings.Contains(joined, "APPLICATION file") {
+	if !strings.Contains(joined, "source code of the application") {
 		t.Errorf("a zero that only covers operating system file reads must say so next to the "+
 			"result: %v", warnings)
 	}
@@ -565,7 +565,7 @@ func TestLFImapSaysWhatItsZeroDoesNotCover(t *testing.T) {
 	}
 
 	tool, _ := VectorToolByKey("lfimap")
-	for _, phrase := range []string{"30 fixed strings", "%2500", "1055"} {
+	for _, phrase := range []string{"well-known system files", "path vectors"} {
 		if !strings.Contains(tool.Limitation, phrase) {
 			t.Errorf("the card's limitation text omits %q, so an operator cannot tell what a zero "+
 				"from this tool covers", phrase)
@@ -587,16 +587,16 @@ func TestLFIHuntSaysItCannotBeAuthenticated(t *testing.T) {
 	}
 	_, warnings := ComposeLFIHunt(v, map[string]any{}, "/tmp/rep")
 	joined := strings.Join(warnings, " ")
-	if !strings.Contains(joined, "CANNOT be authenticated") {
+	if !strings.Contains(joined, "cannot log in") {
 		t.Errorf("an LFIHunt run is always anonymous and has to say so: %v", warnings)
 	}
-	if !strings.Contains(joined, "session_manager") {
+	if !strings.Contains(joined, "saved session") {
 		t.Errorf("when the framework HOLDS a credential it could not pass on, the result must name "+
 			"it rather than reading like an ordinary zero: %v", warnings)
 	}
 
 	tool, _ := VectorToolByKey("lfihunt")
-	if !strings.Contains(tool.Limitation, "CANNOT BE AUTHENTICATED") {
+	if !strings.Contains(tool.Limitation, "cannot send a session") {
 		t.Error("the card's limitation text must say LFIHunt has no way to carry a session")
 	}
 }

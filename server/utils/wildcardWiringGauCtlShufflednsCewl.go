@@ -87,8 +87,7 @@ func wildcardCommandWithSettings(base []string, toolKey string, settings map[str
 		// Cannot happen with a registered tool, and is reported rather than ignored if it ever does:
 		// silently running the hardcoded command with settings stored is the exact failure this
 		// whole file exists to remove.
-		return base, []string{"No Wildcard registry entry for " + toolKey +
-			", so the stored settings were not applied and this scan used the hardcoded command line."}
+		return base, []string{"There is no Wildcard tool called " + toolKey + ", so its settings were not used."}
 	}
 
 	safe, notes := wildcardSettingsMinusOwned(tool, settings)
@@ -129,12 +128,12 @@ func wildcardSettingsMinusOwned(tool WildcardTool, settings map[string]any) (map
 	var notes []string
 	for _, key := range keys {
 		if why, owned := tool.OwnedFlags[key]; owned {
-			notes = append(notes, "Stored setting "+key+" was NOT applied: "+why)
+			notes = append(notes, key+" was left out, because the framework sets it. "+why)
 			continue
 		}
 		if meta, known := tool.Options[key]; known && meta.Flag != "" {
 			if why, owned := tool.OwnedFlags[meta.Flag]; owned {
-				notes = append(notes, "Stored setting "+key+" ("+meta.Flag+") was NOT applied: "+why)
+				notes = append(notes, key+" was left out, because the framework sets "+meta.Flag+". "+why)
 				continue
 			}
 		}
@@ -260,9 +259,7 @@ func gauSanitisedSettings(settings map[string]any) (map[string]any, []string) {
 				out["blacklistExtensions"] = fixed
 			}
 			if changed {
-				notes = append(notes, "blacklistExtensions was dot-prefixed before use ("+
-					strings.Join(fixed, ",")+"). Measured: gau 2.2.4 ignores --blacklist values without a "+
-					"leading dot entirely, so the stored form would have filtered nothing while looking applied.")
+				notes = append(notes, "The file types to skip were changed to "+strings.Join(fixed, ", ")+", because gau needs the dot in front.")
 			}
 		}
 	}
@@ -278,9 +275,7 @@ func gauSanitisedSettings(settings map[string]any) (map[string]any, []string) {
 		}
 		if strings.Contains(stringifySetting(raw), ",") {
 			delete(out, key)
-			notes = append(notes, key+" was NOT applied because it holds more than one value. Measured: "+
-				"gau 2.2.4's match filters accept a single value only, and a multi-value one returns ZERO "+
-				"URLs with exit 0, which would be stored as a clean scan. The scan ran unfiltered instead.")
+			notes = append(notes, key+" was left out, because gau accepts a single value here. All results were kept.")
 		}
 	}
 
@@ -436,8 +431,7 @@ func ctlRunConfigFrom(settings map[string]any) (ctlRunConfig, []string) {
 	case "crtsh_then_certspotter", "crtsh_only", "certspotter_only", "union_both":
 		cfg.sourceMode = mode
 	default:
-		notes = append(notes, "sourceMode "+mode+" is not a value this runner knows, so the default "+
-			"crtsh_then_certspotter was used.")
+		notes = append(notes, "sourceMode "+mode+" is not known, so the default crtsh_then_certspotter was used.")
 	}
 
 	cfg.certspotterAPIKey = wildcardSettingString(settings, "certspotterApiKey", "")
@@ -457,23 +451,6 @@ func ctlRunConfigFrom(settings map[string]any) (ctlRunConfig, []string) {
 	// includeApexDomain defaults ON, so absent and false are different answers and the fallback has
 	// to be true rather than the zero value.
 	cfg.includeApex = wildcardSettingBool(settings, "includeApexDomain", true)
-
-	// UNVERIFIED AND SAID SO ON EVERY SCAN THAT USES THEM. crt.sh returned HTTP 502 to all seven
-	// probes during the research window, so neither parameter could be confirmed as supported. A
-	// parameter crt.sh IGNORES is a filter the operator believes applied; one it REJECTS demotes the
-	// scan to the certspotter fallback, which is roughly a 95% data loss. The full request URL is
-	// recorded on the scan row so the outcome is at least diagnosable after the fact.
-	if cfg.crtShExcludeExpired {
-		notes = append(notes, "crtShExcludeExpired sent &exclude=expired to crt.sh. This parameter is "+
-			"UNVERIFIED: crt.sh was unreachable when the vocabulary was measured. If crt.sh ignores it "+
-			"nothing was filtered; if crt.sh rejects it this scan fell back to certspotter, which returns "+
-			"a small fraction of the data. Check the recorded request URL and the source on this row.")
-	}
-	if cfg.crtShDeduplicate {
-		notes = append(notes, "crtShDeduplicate sent &deduplicate=Y to crt.sh. Same UNVERIFIED caveat as "+
-			"crtShExcludeExpired; the runner already deduplicates client-side, so this changes response "+
-			"size at best.")
-	}
 
 	return cfg, notes
 }
@@ -544,14 +521,14 @@ func ctlApplyResultPolicy(subdomains []string, domain string, cfg ctlRunConfig) 
 			filtered = append(filtered, sub)
 		}
 		if len(filtered) != len(out) {
-			notes = append(notes, "includeApexDomain is off, so the apex "+domain+" was removed from the results.")
+			notes = append(notes, domain+" itself was removed from the results, because the setting to include it is off.")
 		}
 		out = filtered
 	}
 
 	if cfg.maxResults > 0 && len(out) > cfg.maxResults {
-		notes = append(notes, "maxResults truncated this scan from "+strconv.Itoa(len(out))+" to "+
-			strconv.Itoa(cfg.maxResults)+" subdomains. THIS RESULT IS INCOMPLETE.")
+		notes = append(notes, "This scan found "+strconv.Itoa(len(out))+" subdomains and kept the first "+
+			strconv.Itoa(cfg.maxResults)+", because of the result limit.")
 		out = out[:cfg.maxResults]
 	}
 

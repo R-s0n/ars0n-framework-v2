@@ -353,7 +353,7 @@ test('is_credential and probe_refused are unknowns with their own badges', () =>
     const badge = reflectionBadge(row);
     expect(badge).toBeTruthy();
     expect(badge.label).not.toBe('Not Probed');
-    expect(badge.why).toMatch(/NO REQUEST WAS SENT|declined to send/);
+    expect(badge.why).toMatch(/No request was sent|declined to send/);
     // Findable without digging through Unknown: 749 of the engaged target's inputs are the
     // credential, and a number an operator cannot see reads as coverage.
     expect(matchesReflectionFilter(row, status)).toBe(true);

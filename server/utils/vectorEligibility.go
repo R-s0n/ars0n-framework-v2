@@ -83,15 +83,48 @@ func vectorSkipReason(tool VectorTool, insertionPoint string) string {
 		// It matters that this reads as a capability statement and not as a defect. An operator
 		// seeing "0 of 4 fragment vectors eligible" on sqlmap has to be able to tell that nothing
 		// was missed, because there was never anything for an HTTP tool to send.
-		return tool.Name + " sends HTTP requests, and a URL fragment is never sent: the client " +
-			"strips it before the request leaves, so it appears in no request line and no header. " +
-			"Only a tool that drives a real browser can put a payload there. In this framework that " +
-			"is domdig, whose fuzz mode injects into the hash."
+		return tool.Name + " cannot test the URL fragment, because it is never sent to the server. " +
+			"Use DomDig for it."
 	}
 	if own != "" {
 		return own
 	}
-	return tool.Name + " cannot reach a " + insertionPoint + " insertion point."
+	return tool.Name + " cannot test " + vectorPointWords(insertionPoint) + "."
+}
+
+// vectorPointWords names an insertion point the way the windows do.
+func vectorPointWords(insertionPoint string) string {
+	switch insertionPoint {
+	case "query":
+		return "query parameters"
+	case "body":
+		return "the request body"
+	case "header":
+		return "headers"
+	case "cookie":
+		return "cookies"
+	case "path":
+		return "the path"
+	case "fragment":
+		return "the URL fragment"
+	}
+	return insertionPoint + " vectors"
+}
+
+// vectorOptionLabel returns the label the settings window shows for an option.
+func vectorOptionLabel(tool VectorTool, key string) string {
+	if meta, ok := tool.Options[key]; ok && meta.Label != "" {
+		return meta.Label
+	}
+	return key
+}
+
+func vectorOptionLabels(tool VectorTool, keys []string) []string {
+	labels := make([]string, 0, len(keys))
+	for _, key := range keys {
+		labels = append(labels, vectorOptionLabel(tool, key))
+	}
+	return labels
 }
 
 // mentionsFragment reports whether a tool's own skip reason is actually ABOUT the URL fragment,
@@ -165,13 +198,9 @@ func settingIsTrue(value any) bool {
 // says what the default is protecting. An operator reading a zero has to be able to tell "off by
 // default" from "this tool cannot do that", and the two must never share wording.
 func vectorOptInReason(tool VectorTool, insertionPoint string) string {
-	setting := tool.OptInPoints[insertionPoint]
-	return tool.Name + " can reach a " + insertionPoint + " insertion point but does not by default, " +
-		"so nothing was sent here and this is not a clean result. Turn on \"" + setting + "\" to " +
-		"include " + insertionPoint + " vectors. The default is off because " + tool.Name +
-		" spends its budget in vector order: on a 249-vector corpus it covered body, header and " +
-		"cookie in full and never reached a single query or path vector, which are the two points " +
-		"most likely to carry a finding."
+	label := vectorOptionLabel(tool, tool.OptInPoints[insertionPoint])
+	return "Turn on \"" + label + "\" to test " + vectorPointWords(insertionPoint) + " with " +
+		tool.Name + ". It is off so that the time goes to query and path vectors first."
 }
 
 // BuildVectorEligibility works out what a scan with this tool would actually cover.
@@ -239,9 +268,7 @@ func buildVectorEligibility(tool VectorTool, vectors []vectorRow, settings map[s
 		// the switch had not saved. Turning it back on reveals the capability reason underneath,
 		// which is the honest order to learn them in.
 		case deselected[v.ID]:
-			verdict.Reason = "Deselected for " + tool.Name + " in its Config. The vector is still " +
-				"here and still scanned by every other tool it was not deselected for; switch it " +
-				"back on to include it in this one."
+			verdict.Reason = "You turned this vector off for " + tool.Name + "."
 		case v.ScopeRefusal != "":
 			verdict.Reason = v.ScopeRefusal
 		case !VectorToolCanReach(tool, v.InsertionPoint):
@@ -252,19 +279,16 @@ func buildVectorEligibility(tool VectorTool, vectors []vectorRow, settings map[s
 			verdict.Reason = perVectorWhy
 		case tool.RequiresSectionSetting != "" &&
 			strings.TrimSpace(stringifySetting(sectionSettings[tool.RequiresSectionSetting])) == "":
-			verdict.Reason = "The webhook is not configured yet. " + tool.Name + " builds its payloads " +
-				"out of it, so there is nothing to send until it is filled in. Set it in " +
-				webhookSettingPlaces + "."
+			verdict.Reason = "Set a webhook URL first, in " + webhookSettingPlaces + "."
 		case tool.RequiresFinding != "" && !alreadyFound[v.ID]:
-			verdict.Reason = "Nothing has been found on this vector yet. " + tool.Name + " works on a " +
-				"parameter that has already been shown to be vulnerable, so run the detector first " +
-				"and this becomes eligible for whatever it finds."
+			verdict.Reason = tool.Name + " needs a finding on this vector. Run the other tools of this " +
+				"section first."
 		case len(report.Blinded["all"]) > 0:
-			verdict.Reason = "The current settings (" + joinAnd(report.Blinded["all"]) +
-				") stop this tool sending payloads at all."
+			verdict.Reason = "Nothing is sent because of these settings: " +
+				joinAnd(vectorOptionLabels(tool, report.Blinded["all"])) + "."
 		case len(report.Blinded[v.InsertionPoint]) > 0:
-			verdict.Reason = "The current settings (" + joinAnd(report.Blinded[v.InsertionPoint]) +
-				") turn off the only mechanism that reaches a " + v.InsertionPoint + " insertion point."
+			verdict.Reason = "Not tested because of these settings: " +
+				joinAnd(vectorOptionLabels(tool, report.Blinded[v.InsertionPoint])) + "."
 		default:
 			verdict.Eligible = true
 		}
@@ -341,7 +365,7 @@ func nothingToTest(tool VectorTool, report VectorEligibilityReport) string {
 	if tool.RowSource != nil {
 		unit = "targets"
 	}
-	return fmt.Sprintf("%s can test none of the %d %s here. %s", tool.Name, report.Total, unit, main)
+	return fmt.Sprintf("%s cannot test any of the %s here (%d). %s", tool.Name, unit, report.Total, main)
 }
 
 func joinAnd(items []string) string {

@@ -204,7 +204,7 @@ function GraphQLEndpointHelper({ activeTarget, current, onAppend, onSet, categor
               {detecting ? 'Detecting\u2026' : 'Detect a GraphQL endpoint'}
             </Button>
             <span className="af-option-note">
-              Detection runs graphw00f against common GraphQL paths and stops at the first hit.
+              Looks for GraphQL at common paths and stops at the first one it finds.
             </span>
           </>
         )}
@@ -225,7 +225,7 @@ function GraphQLEndpointHelper({ activeTarget, current, onAppend, onSet, categor
             </div>
           ) : (
             <div className="af-option-note">
-              graphw00f found no GraphQL on its common paths. Pick the endpoint below if you know where it is.
+              No GraphQL found at the common paths. Pick the endpoint below if you know where it is.
             </div>
           )}
         </div>
@@ -236,7 +236,7 @@ function GraphQLEndpointHelper({ activeTarget, current, onAppend, onSet, categor
           {denied.length > 0 ? (
             <div className="d-flex flex-column gap-2">
               <div className="af-option-note">
-                Endpoints on this target that already answered 401 or 403.
+                Endpoints of this target that answered 401 or 403.
               </div>
               <div className="d-flex align-items-center gap-2 flex-wrap">
                 {denied.slice(0, 12).map((d) => (
@@ -262,7 +262,7 @@ function GraphQLEndpointHelper({ activeTarget, current, onAppend, onSet, categor
           {gitFound.length > 0 ? (
             <div className="d-flex flex-column gap-2">
               <div className="af-option-note">
-                Version control directories already found on this target by snallygaster.
+                Git and SVN folders that snallygaster found on this target.
               </div>
               <div className="d-flex align-items-center gap-2 flex-wrap">
                 {gitFound.map((g) => (

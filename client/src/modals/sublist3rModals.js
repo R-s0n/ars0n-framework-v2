@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AppModal, Callout, DataTable, StatusPill, standardRowActions } from '../components/ui';
+import { AppModal, Callout, DataTable, OlderRunNote, StatusPill, standardRowActions } from '../components/ui';
 import { formatTimestamp } from '../utils/formatters';
 
 export const Sublist3rResultsModal = ({
@@ -32,7 +32,7 @@ export const Sublist3rResultsModal = ({
   const sourceErrors = String(sublist3rResults?.stderr || '').trim();
 
   const lead = sublist3rResults?.created_at
-    ? `completed ${formatTimestamp(sublist3rResults.created_at)}`
+    ? `started ${formatTimestamp(sublist3rResults.created_at)}`
     : null;
 
   return (
@@ -47,6 +47,7 @@ export const Sublist3rResultsModal = ({
       showDefaultClose
       footerMeta={footerMeta}
     >
+      <OlderRunNote run={sublist3rResults} />
       {sourceErrors && (
         <Callout tone={finished ? 'info' : 'danger'} compact className="mb-3">
           {finished ? `Some sources did not answer: ${sourceErrors}` : sourceErrors}

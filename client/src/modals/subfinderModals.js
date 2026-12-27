@@ -4,6 +4,7 @@ import {
   Button,
   DataTable,
   FilterBar,
+  OlderRunNote,
   StatusPill,
   Tabs,
   standardRowActions,
@@ -59,7 +60,7 @@ export const SubfinderResultsModal = ({
   }, [rows.length, rawLines.length]);
 
   const lead = subfinderResults?.created_at
-    ? `completed ${formatTimestamp(subfinderResults.created_at)}`
+    ? `started ${formatTimestamp(subfinderResults.created_at)}`
     : null;
 
   const effectiveFooterMeta =
@@ -90,6 +91,7 @@ export const SubfinderResultsModal = ({
         ) : null
       }
     >
+      <OlderRunNote run={subfinderResults} />
       {subfinderResults && (
         <div className="af-metric-grid mb-3">
           <div className="af-metric-cell">

@@ -460,8 +460,8 @@ func CreateAuthFlowFromCaptures(w http.ResponseWriter, r *http.Request) {
 	}
 
 	flowID := uuid.New().String()
-	description := fmt.Sprintf("Imported from %d recorded request(s) on %s",
-		len(steps), time.Now().Format("2006-01-02 15:04"))
+	description := fmt.Sprintf("Imported from %s on %s",
+		plural(len(steps), "recorded request"), time.Now().Format("2006-01-02 15:04"))
 
 	if _, err := dbPool.Exec(context.Background(),
 		`INSERT INTO auth_flows (id, scope_target_id, category, name, description, auth_type, base_url)

@@ -11,6 +11,7 @@ import {
   SettingsPane,
   useConfigDraft,
 } from '../components/ui';
+import { countOf } from '../utils/formatters';
 
 const RATE_HELP = {
   katana: "Sent as -rl. Zero means no cap, which is katana's own default of 150/s.",
@@ -509,7 +510,7 @@ export const CrawlerConfigModal = ({ show, handleClose, activeTarget, tool, onSa
       tabs={tabs}
       draft={draft}
       showReset={false}
-      metaText={hasHostPicker ? `${customHosts ? draft.selection.size : hostTargets.length} hosts` : undefined}
+      metaText={hasHostPicker ? countOf(customHosts ? draft.selection.size : hostTargets.length, 'hosts') : undefined}
     />
   );
 };

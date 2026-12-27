@@ -161,7 +161,7 @@ func TestCacheToolsCarryTheStoredSession(t *testing.T) {
 	args, warnings := ComposeWCVS(page, map[string]any{"setheaders": []any{"X-Trace: 1"}}, "/tmp/r")
 	joined := strings.Join(args, " ")
 	if !strings.Contains(joined, "--setcookies session=LIVE") || !strings.Contains(joined, "--setheaders Authorization: Bearer HELD") ||
-		!strings.Contains(joined, "--setheaders X-Trace: 1") || !strings.Contains(strings.Join(warnings, " "), "Authenticated from") {
+		!strings.Contains(joined, "--setheaders X-Trace: 1") || !strings.Contains(strings.Join(warnings, " "), "Logged in with") {
 		t.Errorf("wcvs: %q %q", joined, warnings)
 	}
 	args, _ = ComposeWCVS(page, map[string]any{"setheaders": []any{"Authorization: Bearer MINE"}}, "/tmp/r")
@@ -210,7 +210,7 @@ func TestWCVSReportsWhenNoCacheWasFound(t *testing.T) {
 	if findings[0].Kind != "no-cache-detected" {
 		t.Errorf("expected a no-cache-detected row, got %q", findings[0].Kind)
 	}
-	if !strings.Contains(findings[0].Confidence, "not a clean result") {
+	if !strings.Contains(findings[0].Confidence, "not tested") {
 		t.Errorf("the row must say it is not a clean result, got %q", findings[0].Confidence)
 	}
 }
@@ -252,7 +252,7 @@ func TestCacheBoomPoisoningIsLabelledUnconfirmed(t *testing.T) {
 	if len(findings) != 1 {
 		t.Fatalf("expected one finding, got %d", len(findings))
 	}
-	if !strings.Contains(findings[0].Confidence, "unconfirmed") {
+	if !strings.Contains(findings[0].Confidence, "not confirmed") {
 		t.Errorf("CacheBoom never checks that the response was cached; confidence said %q",
 			findings[0].Confidence)
 	}
@@ -278,7 +278,7 @@ URL: http://x/account/4bC7.js
 	if findings[0].Kind != "web-cache-deception" || findings[0].Severity != "high" {
 		t.Errorf("unexpected kind/severity: %q %q", findings[0].Kind, findings[0].Severity)
 	}
-	if strings.Contains(findings[0].Confidence, "unconfirmed") {
+	if strings.Contains(findings[0].Confidence, "not confirmed") {
 		t.Errorf("deception checks the cache and should not be marked unconfirmed: %q",
 			findings[0].Confidence)
 	}

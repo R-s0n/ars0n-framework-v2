@@ -23,24 +23,24 @@ func TestTheEvidenceNoteSaysWhatIsActuallyStored(t *testing.T) {
 		{
 			name: "request captured, no response", tool: "nuclei-dast",
 			request: RequestCaptured, response: RequestNone,
-			mustSay:    []string{"no response"},
-			mustNotSay: []string{"COMPOSED"},
+			mustSay:    []string{"not the response"},
+			mustNotSay: []string{"built from"},
 		},
 		{
 			name: "response captured, request composed", tool: "commix",
 			request: RequestReconstructed, response: RequestCaptured,
-			mustSay: []string{"composed"},
+			mustSay: []string{"built from the vector"},
 		},
 		{
 			name: "nothing but a composed request", tool: "ghauri",
 			request: RequestReconstructed, response: RequestNone,
 			// The important half: an operator must not read a composed request as a measurement.
-			mustSay: []string{"COMPOSED", "Nothing here is measured"},
+			mustSay: []string{"built from the vector", "neither the request nor the response"},
 		},
 		{
 			name: "nothing at all", tool: "domdig",
 			request: RequestNone, response: RequestNone,
-			mustSay: []string{"cannot be triaged"},
+			mustSay: []string{"neither the request nor the response"},
 		},
 	}
 	for _, c := range cases {
@@ -69,7 +69,7 @@ func TestTheEvidenceNoteIsPerFindingRatherThanPerTool(t *testing.T) {
 	if reflected == static {
 		t.Error("two findings from the same tool with completely different evidence got the same note")
 	}
-	if !strings.Contains(static, "cannot be triaged") {
+	if !strings.Contains(static, "neither the request nor the response") {
 		t.Errorf("a finding with no bytes at all must say so plainly, got %q", static)
 	}
 }

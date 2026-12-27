@@ -110,6 +110,7 @@ export default function RefreshSessionModal({
   show,
   handleClose,
   onHide,
+  onManageSessions = null,
   scopeTargetId,
   scopeTargetUrl,
 }) {
@@ -746,7 +747,12 @@ export default function RefreshSessionModal({
           ) : tokens.length === 0 ? (
             <EmptyState
               title="No session tokens yet"
-              description="Create a session token or paste a raw cookie in Manage Sessions, then return here to validate and refresh it."
+              description="Add a token or paste a cookie under Manage sessions first. Then you can check and refresh it here."
+              action={onManageSessions ? (
+                <Button tier="primary" size="sm" onClick={onManageSessions}>
+                  Manage sessions
+                </Button>
+              ) : null}
             />
           ) : (
             <div className="af-a5-stack">

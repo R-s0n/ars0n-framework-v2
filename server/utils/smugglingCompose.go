@@ -36,7 +36,7 @@ func ComposeSmugglex(v VectorInput, settings map[string]any, reportPath string) 
 		for _, check := range smugglexChecks {
 			checks = append(checks, check.Flag)
 		}
-		warnings = append(warnings, "No checks were selected, so this run used all seven.")
+		warnings = append(warnings, "No check is selected, so all seven are used.")
 	}
 	args = append(args, "-c", strings.Join(checks, ","))
 
@@ -44,8 +44,8 @@ func ComposeSmugglex(v VectorInput, settings map[string]any, reportPath string) 
 	// with a warning of its own, and the run then covers six checks rather than seven; said here so
 	// the count in the report is not a surprise.
 	if truthySetting(settings["h2Downgrade"]) && !strings.HasPrefix(strings.ToLower(target), "https://") {
-		warnings = append(warnings, "The h2-downgrade check speaks real HTTP/2 over TLS and will be "+
-			"skipped for this cleartext target, so this run covers the other checks only.")
+		warnings = append(warnings, "The check \"HTTP/2 to HTTP/1.1\" is left out, because "+
+			"this URL does not use HTTPS.")
 	}
 
 	// Zero is accepted by smugglex for each of these and destroys the scan without saying so: -t 0
@@ -55,32 +55,32 @@ func ComposeSmugglex(v VectorInput, settings map[string]any, reportPath string) 
 	for _, key := range []string{"timeout", "concurrency", "baselineCount"} {
 		if value, present := settings[key]; present && isZeroNumber(value) {
 			skip[key] = true
-			warnings = append(warnings, "Ignored "+tool.Options[key].Label+" of 0: smugglex accepts it "+
-				"and then reports no findings without having tested anything. The tool default was used.")
+			warnings = append(warnings, "\""+tool.Options[key].Label+"\" cannot be 0, so the "+
+				"default is used.")
 		}
 	}
 
 	// The five exploitation modules are switches for the same reason the checks are: -e takes a
 	// comma-separated list and an unrecognised entry is not an error.
-	var exploits []string
+	var exploits, exploitLabels []string
 	for _, module := range smugglexExploits {
 		if truthySetting(settings[module.Key]) {
 			exploits = append(exploits, module.Flag)
+			exploitLabels = append(exploitLabels, tool.Options[module.Key].Label)
 		}
 	}
 	if len(exploits) > 0 {
 		args = append(args, "-e", strings.Join(exploits, ","))
-		warnings = append(warnings, "Exploitation is on ("+strings.Join(exploits, ", ")+"), so this run "+
-			"sends smuggled requests intended to reach the back-end rather than only measuring it.")
+		warnings = append(warnings, "This scan also uses what it finds: "+
+			strings.Join(exploitLabels, ", ")+". It sends hidden requests to the server behind the "+
+			"front end.")
 
 		// capture is not like the others. It recovers the response to a request it smuggled onto a
 		// shared connection, and on a live site the response that comes back can belong to whoever
 		// else was using that connection. That is somebody else's data arriving in this report.
 		if truthySetting(settings["exploitCapture"]) {
-			warnings = append(warnings, "The capture module recovers a smuggled RESPONSE. On a live "+
-				"target sharing a front-end with real users, what comes back can be another user's "+
-				"traffic, and it will be stored in this scan's evidence. Use it on a target you are "+
-				"authorised to disrupt.")
+			warnings = append(warnings, "\"Read the answer to a hidden request\" is on. On a "+
+				"live site this can store the answer to another visitor in the results.")
 		}
 	} else {
 		for _, key := range []string{"exploitPorts", "exploitWordlist", "revealEndpoint",
@@ -118,17 +118,14 @@ func ComposeHTTP2Smugl(v VectorInput, settings map[string]any, reportPath string
 	// per-tool timeout expires.
 	if value, present := settings["threads"]; present && isZeroNumber(value) {
 		skip["threads"] = true
-		warnings = append(warnings, "Ignored a thread count of 0: http2smugl hangs forever on it "+
-			"rather than reporting an error. The tool default of 100 was used.")
+		warnings = append(warnings, "\"Requests at the same time\" cannot be 0, so the default "+
+			"of 100 is used.")
 	}
 
 	// Without --verbose, a target that times out or resets the connection produces no output at all,
 	// on either stream. The run then looks identical to a clean one.
 	if !truthySetting(settings["verbose"]) {
 		args = append(args, "--verbose")
-		warnings = append(warnings, "Verbose logging was turned on for this run: without it http2smugl "+
-			"suppresses timeouts and connection resets entirely, and an unreachable target is then "+
-			"indistinguishable from a clean one.")
 	}
 
 	args = append(args, composeVectorSettings(tool, settings, "", skip, &warnings)...)

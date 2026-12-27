@@ -157,13 +157,9 @@ func ProbeVectorWAFClass(ctx context.Context, client *ScanClient, auth *ScopedAu
 	obs.PayloadStatus = resp.Status
 	if isWAFRefusal(resp.Status) {
 		obs.Blocked = true
-		obs.Reason = fmt.Sprintf("UNTESTED (WAF): a benign control of this host returned %d, but the "+
-			"same request carrying a %s payload returned %d, a clean content rejection the benign "+
-			"request did not draw. The tool's payloads were refused before reaching the application, "+
-			"so a zero here is WAF-BLOCKED, not clean. The scanner cannot see this because a block "+
-			"page reflects no payload. Retest through a channel the edge does not wall (a real browser "+
-			"for a reflected or DOM sink, a payload that evades the ruleset, or an in-scope host that "+
-			"is not fronted by the WAF).", benignStatus, category, resp.Status)
+		obs.Reason = fmt.Sprintf("Not tested: a web application firewall blocks the payloads of this "+
+			"tool (a normal request returned %d, one with a %s payload returned %d). Test this host by "+
+			"hand or with changed payloads.", benignStatus, category, resp.Status)
 	}
 	return obs
 }

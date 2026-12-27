@@ -18,7 +18,7 @@ summary: Connect it with one command and one token.
 ### Option A: Local install with a scoped Bearer token
 
 1. Sign in to Ars0n Framework at `http://localhost`.
-2. Open **Account & Security** from the top-right account menu (or **Settings > MCP server**) and create a new MCP API token with the scopes you want (for example `mcp:read` and `mcp:hunt`).
+2. Open **Account security** from the top-right account menu (or **Settings > MCP server**) and create a new MCP API token with the scopes you want (for example `mcp:read` and `mcp:hunt`).
 3. Copy the generated `ars0n_mcp_...` token immediately. It is shown only once.
 4. Register the server in Claude Code over Streamable HTTP:
 
@@ -54,8 +54,8 @@ claude mcp add --transport http ars0n-framework "http://127.0.0.1:3001/mcp?tools
 ```
 
 - **`core`:** 64,000 characters. Targets, scans, results, goals, notes, the knowledge base and these docs.
-- **`wildcard`:** 80,000 characters.
-- **`company`:** 97,000 characters.
+- **`wildcard`:** 77,000 characters.
+- **`company`:** 92,000 characters.
 - **`url`:** 355,000 characters.
 - **`all`:** Everything. This is the default.
 

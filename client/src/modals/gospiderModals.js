@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AppModal, DataTable, StatusPill, standardRowActions } from '../components/ui';
+import { AppModal, DataTable, OlderRunNote, StatusPill, standardRowActions } from '../components/ui';
 import { formatTimestamp } from '../utils/formatters';
 
 export const GoSpiderResultsModal = ({
@@ -45,7 +45,7 @@ export const GoSpiderResultsModal = ({
 
   const leadParts = ['JavaScript discovery'];
   if (gospiderResults?.created_at) {
-    leadParts.push(`completed ${formatTimestamp(gospiderResults.created_at)}`);
+    leadParts.push(`started ${formatTimestamp(gospiderResults.created_at)}`);
   }
 
   return (
@@ -60,6 +60,7 @@ export const GoSpiderResultsModal = ({
       showDefaultClose
       footerMeta={footerMeta}
     >
+      <OlderRunNote run={gospiderResults} />
       <DataTable
         tableId="gospider-results"
         noun={{ one: 'subdomain', many: 'subdomains' }}

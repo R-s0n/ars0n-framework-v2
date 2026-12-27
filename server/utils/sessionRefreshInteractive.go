@@ -926,7 +926,7 @@ func executeSessionRefreshRun(run *SessionRefreshRun, token SessionToken) {
 
 	companions := ""
 	if names := refreshCompanionCookies(token.ScopeTargetID, run.TokenID, setCookies); len(names) > 0 {
-		companions = fmt.Sprintf("Also refreshed the companion value(s) %s from the same response.",
+		companions = fmt.Sprintf("Also refreshed from the same response: %s.",
 			strings.Join(names, ", "))
 	}
 	finishRefreshRunOutcome(run, token, "refreshed", true, joinSentences(

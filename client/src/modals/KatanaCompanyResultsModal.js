@@ -105,7 +105,7 @@ const KatanaCompanyResultsModal = ({
   if (activeTarget?.scope_target) leadParts.push(activeTarget.scope_target);
   leadParts.push('Cloud assets (DNS and crawling)');
   if (mostRecentKatanaCompanyScan?.created_at) {
-    leadParts.push(`completed ${formatTimestamp(mostRecentKatanaCompanyScan.created_at)}`);
+    leadParts.push(`started ${formatTimestamp(mostRecentKatanaCompanyScan.created_at)}`);
   }
 
   return (

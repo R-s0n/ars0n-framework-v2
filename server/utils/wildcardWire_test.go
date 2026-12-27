@@ -241,7 +241,7 @@ func TestAmassValueTheVocabularyWouldNowRejectIsDropped(t *testing.T) {
 	if strings.Contains(joinArgs(got), "-max-depth") {
 		t.Fatalf("an out-of-range stored value reached the command line: %s", joinArgs(got))
 	}
-	if len(notes) != 1 || !strings.Contains(notes[0], "no longer acceptable") {
+	if len(notes) != 1 || !strings.Contains(notes[0], "no longer accepted") {
 		t.Fatalf("a rejected stored value was not explained: %v", notes)
 	}
 }
@@ -428,7 +428,7 @@ func TestSubfinderUnknownStoredKeyIsDroppedWithAReason(t *testing.T) {
 	if joinArgs(got) != joinArgs(subfinderBaseArgs("example.com")) {
 		t.Fatalf("an unknown stored key changed the command line: %s", joinArgs(got))
 	}
-	if len(notes) != 1 || !strings.Contains(notes[0], "Nothing reads timeoutSeconds") {
+	if len(notes) != 1 || !strings.Contains(notes[0], "timeoutSeconds was left out") {
 		t.Fatalf("an unknown stored key was dropped without explanation: %v", notes)
 	}
 }
@@ -457,7 +457,7 @@ func TestAssetfinderAndSublist3rHaveNothingToWire(t *testing.T) {
 		if len(extra) != 0 || len(supersede) != 0 {
 			t.Fatalf("%s composed arguments from a vocabulary that has none: %v", key, extra)
 		}
-		if len(notes) != 1 || !strings.Contains(notes[0], "Nothing reads anything") {
+		if len(notes) != 1 || !strings.Contains(notes[0], "anything was left out") {
 			t.Fatalf("%s dropped a stored key without explanation: %v", key, notes)
 		}
 	}

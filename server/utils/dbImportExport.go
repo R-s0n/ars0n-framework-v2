@@ -621,7 +621,7 @@ func HandleDatabaseImport(w http.ResponseWriter, r *http.Request) {
 
 	message := "Database import completed successfully"
 	if failed > 0 || skipped > 0 {
-		message = fmt.Sprintf("Database import completed with %d record(s) not loaded: %d failed, %d skipped (tables not in this schema); see server logs", failed+skipped, failed, skipped)
+		message = fmt.Sprintf("Database import completed, but %s not loaded: %d failed, %d skipped because this version has no such table. The server log has the details.", plural(failed+skipped, "record"), failed, skipped)
 	}
 	response := map[string]interface{}{
 		"message":                message,
@@ -759,7 +759,7 @@ func HandleDatabaseImportURL(w http.ResponseWriter, r *http.Request) {
 
 	message := "Database import from URL completed successfully"
 	if failed > 0 || skipped > 0 {
-		message = fmt.Sprintf("Database import from URL completed with %d record(s) not loaded: %d failed, %d skipped (tables not in this schema); see server logs", failed+skipped, failed, skipped)
+		message = fmt.Sprintf("Database import from URL completed, but %s not loaded: %d failed, %d skipped because this version has no such table. The server log has the details.", plural(failed+skipped, "record"), failed, skipped)
 	}
 	response := map[string]interface{}{
 		"message":                message,
@@ -814,7 +814,7 @@ func HandleDatabaseImportBase64(w http.ResponseWriter, r *http.Request) {
 
 	message := "Database import completed successfully"
 	if failed > 0 || skipped > 0 {
-		message = fmt.Sprintf("Database import completed with %d record(s) not loaded: %d failed, %d skipped (tables not in this schema); see server logs", failed+skipped, failed, skipped)
+		message = fmt.Sprintf("Database import completed, but %s not loaded: %d failed, %d skipped because this version has no such table. The server log has the details.", plural(failed+skipped, "record"), failed, skipped)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{

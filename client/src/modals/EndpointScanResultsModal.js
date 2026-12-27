@@ -10,7 +10,7 @@ import {
   Tabs,
   standardRowActions,
 } from '../components/ui';
-import { formatBytes, formatCount, formatTimestamp } from '../utils/formatters';
+import { countOf, formatBytes, formatCount, formatTimestamp } from '../utils/formatters';
 
 const STATUS_META = {
   valid: {
@@ -115,14 +115,14 @@ function describeCalibration(cal) {
       ok: true,
       text: `Requests were confined to ${cal.scope}` +
         (cal.out_of_scope_hosts
-          ? `. ${cal.out_of_scope_hosts} other host(s) appear in the corpus and were recorded without being contacted.`
+          ? `. ${countOf(cal.out_of_scope_hosts, 'other hosts')} found in the results, but no request was sent there.`
           : '.'),
     });
   }
   if (cal.control_cap_hit) {
     out.push({
       ok: false,
-      text: `${cal.control_cap_hit} endpoint(s) arrived after the per-directory not-found oracle hit its limit and were compared against the global not-found response instead.`,
+      text: `${countOf(cal.control_cap_hit, 'endpoints')} compared with the general "not found" page of the site, because the limit for checks per directory was reached.`,
     });
   }
   if (typeof cal.control_families === 'number') {

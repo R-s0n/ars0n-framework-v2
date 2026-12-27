@@ -2,7 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { Button, Callout, TreeGuides, confirmDialog } from '../components/ui';
 import { showToast } from '../components/ui/ToastProvider';
 import { PLANNED_TARGET_TYPES, TARGET_TYPES } from '../data/targetTypes';
-import { formatCount } from '../utils/formatters';
+import { countOf, formatCount } from '../utils/formatters';
 import { WORKFLOWS, getSection } from './sections';
 import {
   buildDefaultStepsFromBase,
@@ -299,7 +299,7 @@ export default function WorkflowsPage({ onOpenEditor }) {
               const usedText =
                 wf.usage_count === 1
                   ? 'used by 1 target'
-                  : `used by ${formatCount(wf.usage_count || 0)} targets`;
+                  : `used by ${countOf(wf.usage_count || 0, 'targets')}`;
               return (
                 <div key={wf.id} className="af-wf-row">
                   <div className="af-wf-row-main">

@@ -250,9 +250,9 @@ export const REFLECTION_BADGE = {
     color: 'var(--info-text)',
     border: 'var(--info-icon)',
     background: 'transparent',
-    why: 'Found WITHOUT SENDING ANYTHING. A value this request really carried came back whole in '
+    why: 'Found without sending anything. A value this request really carried came back whole in '
       + 'the response that was really stored for it, so this input is echoed into the page. What is '
-      + 'NOT known is whether a dangerous character survives, because the crawl never sent one: the '
+      + 'not known is whether a dangerous character survives, because the crawl never sent one: the '
       + 'active pass is what answers that and upgrades this row. Echoed is not a clean result and '
       + 'it is not a candidate either.',
   },
@@ -304,11 +304,9 @@ export const REFLECTION_BADGE = {
     color: 'var(--info-icon)',
     border: 'var(--info-icon)',
     background: 'transparent',
-    why: 'This input IS the credential for this host: the Authorization header, the session cookie, '
+    why: 'This input is the credential for this host: the Authorization header, the session cookie, '
       + 'the API key. A canary there does not test the input, it throws the session away, and the '
-      + '401 that comes back reflects nothing. NO REQUEST WAS SENT. Measured on this estate: all 49 '
-      + 'header vectors fuzz authorization, and 700 of the 1655 cookie slots are the Cognito '
-      + 'session. A question an HTTP probe cannot ask is not a clean result.',
+      + '401 that comes back reflects nothing. No request was sent. A question an HTTP probe cannot ask is not a clean result.',
   },
   probe_refused: {
     label: 'Probe Refused',

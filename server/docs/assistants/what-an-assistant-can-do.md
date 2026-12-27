@@ -26,7 +26,7 @@ Every assistant connection stays inside strict boundaries:
 ## How it works in the app
 
 1. The `mcp-server` container starts automatically with the default stack on `127.0.0.1:3001` (or behind Caddy HTTPS on `https://your-domain.example/mcp` in production).
-2. You connect your assistant using OAuth 2.1 or a scoped `ars0n_mcp_...` token created under **Account & Security > API Tokens** (or **Settings > MCP server**).
+2. You connect your assistant using OAuth 2.1 or a scoped `ars0n_mcp_...` token created under **Account security > Tokens** (or **Settings > MCP server**).
 3. You can check live server health and registered tool count at any time:
 
 ```bash

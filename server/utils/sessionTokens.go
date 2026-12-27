@@ -152,18 +152,18 @@ type SessionToken struct {
 	KeeperName string `json:"keeper_name"`
 	// OAuth access/refresh-token model (docs/OAUTH_REFRESH_DESIGN.md). All optional; empty means unset.
 	// RefreshTokenID / RefreshFlowID are stored as UUID strings ('' = NULL), like AuthFlowID.
-	RefreshTokenID     string    `json:"refresh_token_id"`     // the refresh-role row that renews this one
-	RefreshFlowID      string    `json:"refresh_flow_id"`      // the headless REFRESH flow (auth_flow_id stays creation)
-	RefreshStrategy    string    `json:"refresh_strategy"`     // oauth_refresh_grant | replay_request | browser_recapture | none
-	RefreshTransport   string    `json:"refresh_transport"`    // headless | browser_only | unknown (capability, not a gate)
-	RefreshMaterialKey string    `json:"refresh_material_key"` // optional writeback JSON key override
+	RefreshTokenID     string `json:"refresh_token_id"`     // the refresh-role row that renews this one
+	RefreshFlowID      string `json:"refresh_flow_id"`      // the headless REFRESH flow (auth_flow_id stays creation)
+	RefreshStrategy    string `json:"refresh_strategy"`     // oauth_refresh_grant | replay_request | browser_recapture | none
+	RefreshTransport   string `json:"refresh_transport"`    // headless | browser_only | unknown (capability, not a gate)
+	RefreshMaterialKey string `json:"refresh_material_key"` // optional writeback JSON key override
 	// CredentialKind is the measured/assigned kind of the value (oauth_access_token, oauth_refresh_token,
 	// jwt, opaque_bearer, ...). It is the credential_kind column (also surfaced nested as profile.kind);
 	// read-only here so the UI and MCP can badge an OAuth token without loading the full profile. Written
 	// by captureOAuthTriad and the profiler, not by the generic token PUT.
 	CredentialKind string    `json:"credential_kind"`
 	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt          time.Time `json:"updated_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 
 	// Profile is what the token characterisation engine measured about this credential: its kind,
 	// its lifetime and the provenance of that lifetime, and whether the session can be refreshed.
@@ -1261,11 +1261,10 @@ func RecaptureSessionToken(w http.ResponseWriter, r *http.Request) {
 
 	skippedNote := ""
 	if skipped > 0 {
-		skippedNote = fmt.Sprintf(" %d other cookie(s) in the jar (analytics / consent / tracking) were "+
-			"left alone.", skipped)
+		skippedNote = fmt.Sprintf(" Other cookies left alone, such as analytics or consent: %d.", skipped)
 	}
-	detail := fmt.Sprintf("Re-captured %d value(s) from the browser session on %s, credential and "+
-		"companions together.%s", len(updated), host, skippedNote)
+	detail := fmt.Sprintf("Captured %s again from the browser session on %s.%s",
+		plural(len(updated), "value"), host, skippedNote)
 	recordSessionTokenEvent(tokenID, "refresh", "recaptured", detail, nil)
 	writeSessionTokenJSON(w, http.StatusOK, map[string]interface{}{
 		"status": "recaptured", "detail": detail, "new_value_set": true,

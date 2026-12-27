@@ -6,9 +6,10 @@ import {
   SettingsPane,
 } from '../components/ui';
 import { useToolSettings } from '../components/useToolSettings';
-import { ToolOptionRow, ProvenanceLegend, BlockedSaveNote } from '../components/ToolOptionField';
+import { withLabels } from '../components/toolOptionSchema';
+import { ToolOptionRow, BlockedSaveNote } from '../components/ToolOptionField';
 
-export { ToolOptionRow, ProvenanceLegend, BlockedSaveNote };
+export { ToolOptionRow, BlockedSaveNote };
 
 const firstSentence = (text) => {
   const s = String(text || '');
@@ -48,9 +49,9 @@ export function CompanyToolStatusStrip({ ctl }) {
 
       {ctl.orphaned.length > 0 && (
         <Callout tone="warning" compact>
-          Stored for this target but not in the current vocabulary:{' '}
-          <code className="af-mono">{ctl.orphaned.join(', ')}</code>. Nothing reads them, this
-          endpoint refuses them on save, and saving will therefore remove them.
+          This tool no longer uses these saved settings:{' '}
+          <code className="af-mono">{ctl.orphaned.join(', ')}</code>. They are removed the next time you
+          save.
         </Callout>
       )}
 
@@ -69,7 +70,7 @@ export function CompanyToolStatusStrip({ ctl }) {
 
       {data?.settings_store_note && (
         <div className="af-option-help">
-          Stored in <code className="af-mono">{data.settings_store}</code>. {data.settings_store_note}
+          {data.settings_store_note}
         </div>
       )}
     </div>
@@ -103,11 +104,11 @@ export function CompanyToolReferencePane({ ctl }) {
 
   const ownedSample = ctl.ownedFlagKeys.slice(0, 3);
   const ownedNote = ownedSample.length > 0
-    ? `The framework adds ${ownedSample.join(', ')}${ctl.ownedFlagKeys.length > 3 ? ` and ${ctl.ownedFlagKeys.length - 3} more` : ''} itself. Copy command copies the masked form unless you reveal it.`
-    : 'Copy command copies the masked form unless you reveal it.';
+    ? `The framework adds ${ownedSample.join(', ')}${ctl.ownedFlagKeys.length > 3 ? ` and ${ctl.ownedFlagKeys.length - 3} more` : ''} itself. Copied text hides secrets unless you reveal them first.`
+    : 'Copied text hides secrets unless you reveal them first.';
 
   const commandText = Array.isArray(data.would_add_args)
-    ? (data.would_add_args.length > 0 ? data.would_add_args.join(' ') : 'none')
+    ? (data.would_add_args.length > 0 ? data.would_add_args.join(' ') : 'Nothing yet')
     : null;
 
   const containerSummary = [data.image || data.container, data.version].filter(Boolean).join(' ');
@@ -124,7 +125,7 @@ export function CompanyToolReferencePane({ ctl }) {
         </div>
       ) : ctl.hasVocabulary && commandText !== null ? (
         <div className="d-flex flex-column gap-2">
-          <div className="af-a2-strip-label">Arguments the saved settings add to the command line</div>
+          <div className="af-a2-strip-label">Added to the command by your saved settings</div>
           <SecretText
             text={commandText}
             copyLabel="Copy command"
@@ -132,27 +133,17 @@ export function CompanyToolReferencePane({ ctl }) {
           />
           {ownedNote && <div className="af-option-help">{ownedNote}</div>}
           {Array.isArray(data.compose_warnings) && data.compose_warnings.map((wmsg, i) => (
-            <div key={i} className="af-option-hazard">{wmsg}</div>
+            <div key={i} className="af-option-hazard">{withLabels(wmsg, data.options)}</div>
           ))}
         </div>
       ) : null}
 
-      {/* 2. Container line + runner + settings store */}
-      {(containerSummary || data.invocation || data.settings_store || data.note) && (
+      {/* 2. Container line and note */}
+      {(containerSummary || data.note) && (
         <div className="af-a2-card">
           {containerSummary && (
             <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
               Container <code className="af-mono">{containerSummary}</code> {'\u00b7'} Core
-            </div>
-          )}
-          {data.invocation && (
-            <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
-              Runner: <code className="af-mono">{data.invocation}</code>
-            </div>
-          )}
-          {data.settings_store && (
-            <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
-              Settings store: <code className="af-mono">{data.settings_store}</code>
             </div>
           )}
           {data.note && (
@@ -164,19 +155,12 @@ export function CompanyToolReferencePane({ ctl }) {
       {/* 3. Target selection note */}
       {data.target_selection && (
         <div className="af-a2-card">
-          <div className="af-a2-strip-label">Target selection</div>
+          <div className="af-a2-strip-label">What is scanned</div>
           <div className="af-option-help">
-            {data.target_selection.table ? (
-              <>
-                Owned by <code className="af-mono">{data.target_selection.table}</code>.{' '}
-              </>
-            ) : null}
             {data.target_selection.note}
           </div>
         </div>
       )}
-
-      <ProvenanceLegend meanings={ctl.meanings} />
 
       {/* 4. Framework-owned flags */}
       {ctl.ownedFlagKeys.length > 0 && (
@@ -199,11 +183,11 @@ export function CompanyToolReferencePane({ ctl }) {
         </div>
       )}
 
-      {/* 5. Measured notes */}
+      {/* 5. More about the tool */}
       {data.notes && (
         <details className="af-a2-card">
           <summary style={{ cursor: 'pointer', fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
-            What was measured about {data.tool_name || ctl.toolKey}
+            More about {data.tool_name || ctl.toolKey}
           </summary>
           <pre className="af-a2-pre mt-2">{data.notes}</pre>
         </details>

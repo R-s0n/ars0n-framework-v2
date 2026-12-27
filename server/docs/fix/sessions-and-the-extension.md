@@ -20,7 +20,7 @@ Plain `http://` is only allowed for `localhost` and `127.0.0.1`. When pairing wi
 
 ### Pairing code fails
 
-Pairing codes are short-lived and single-use. Sign in to Ars0n Framework, open **Account & Security > Extension Pairing**, generate a fresh code, and paste it into the extension popup immediately.
+Pairing codes are short-lived and single-use. Sign in to Ars0n Framework, open **Account security > Tokens**, generate a fresh code, and paste it into the extension popup immediately.
 
 ### Manual crawl records zero requests
 

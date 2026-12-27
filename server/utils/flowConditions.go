@@ -1394,8 +1394,8 @@ func runRequestFlowConditional(flow RequestFlow, steps []RequestFlowStep, rails 
 	result.Finished = deps.now()
 	result.StopReason = FlowStopCompleted
 	result.StopDetail = fmt.Sprintf(
-		"the flow ran to the end: %d executed step(s), %d request(s) sent.",
-		result.Executions, result.RequestsSent)
+		"the flow ran to the end: %s run, %s sent.",
+		plural(result.Executions, "step"), plural(result.RequestsSent, "request"))
 	return result
 }
 

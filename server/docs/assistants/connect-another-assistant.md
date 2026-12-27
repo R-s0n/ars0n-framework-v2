@@ -7,7 +7,7 @@ summary: Antigravity, Cursor, Claude Desktop and older clients.
 ## Before you start
 
 - Make sure Ars0n Framework v2 is running and you have created your account.
-- Mint a scoped `ars0n_mcp_...` Bearer token under **Account & Security** (required for local `http://127.0.0.1:3001` connections, or use OAuth 2.1 over HTTPS on a server).
+- Mint a scoped `ars0n_mcp_...` Bearer token under **Account security** (required for local `http://127.0.0.1:3001` connections, or use OAuth 2.1 over HTTPS on a server).
 - Choose the transport your client supports:
   - **Streamable HTTP (recommended):** `http://127.0.0.1:3001/mcp` or `https://your-domain.example/mcp`
   - **Legacy SSE:** `http://127.0.0.1:3001/sse` or `https://your-domain.example/sse` (enabled by default unless `MCP_ENABLE_LEGACY_SSE=false`)

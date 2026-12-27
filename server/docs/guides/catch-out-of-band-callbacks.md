@@ -21,9 +21,9 @@ summary: Webhooks and collectors for blind bugs.
 1. Click **Settings** in the top bar and open the **OOB and webhooks** tab.
 2. Choose your **Provider** (`rs0n.io`, `Webhook.site`, `Interactsh`, `Burp Collaborator`, or `Custom`).
 3. Fill in the connection fields:
-   - **For `rs0n.io`:** Paste your `rs0n.io` API key and click **Sync** (or **Create collector**) to pull your private listening host and polling endpoint automatically.
-   - **For other providers:** Enter your **Listening URL** (where targets send callbacks), **Results / Poll URL** (if HTTP polling is supported), and optional **Authorization header** or **API key**.
-4. Click **Save**. Secrets (API keys and auth headers) are encrypted at rest with AES-256-GCM under your Master KEK and are never echoed back in plaintext on subsequent reads.
+   - **For `rs0n.io`:** Paste your `rs0n.io` API key and click **Sync collector** (or **Create collector**). The other fields fill in by themselves.
+   - **For other providers:** Enter the **Webhook URL** (where targets send callbacks), the **URL with the received requests** (if the provider has one), and the **Header for reading the results** if that URL needs a key.
+4. Click **Save OOB settings**. Secrets (API keys and auth headers) are encrypted at rest with AES-256-GCM under your Master KEK and are never echoed back in plaintext on subsequent reads.
 
 ### 2. Test the collector
 
@@ -32,7 +32,7 @@ summary: Webhooks and collectors for blind bugs.
 
 ### 3. Use it automatically in blind scans
 
-Once saved globally, tools that test blind callbacks (such as **REcollapse**, **Nuclei DAST**, and **Server-side request forgery** workflows) inherit your configured listening URL automatically unless you override it on a specific target.
+Once saved globally, tools that test blind callbacks (such as **REcollapse**, **Nuclei DAST**, and **Server-side request forgery** workflows) inherit your webhook URL automatically unless you override it on a specific target.
 
 ## Check that it worked
 

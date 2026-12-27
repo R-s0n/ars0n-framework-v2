@@ -66,13 +66,13 @@ func settingUnit(tool, field string) string {
 		case "x8":
 			return "milliseconds between requests"
 		case "arjun", "gospider":
-			return "whole seconds between requests"
+			return "seconds between requests, without decimals"
 		}
 		return "delay"
 	case "threads", "concurrency", "concurrent":
 		return "parallel workers"
 	case "filterSize", "filterSizes":
-		return "bytes, responses of this size are discarded"
+		return "bytes. Responses of this size are left out"
 	}
 	return ""
 }
@@ -87,16 +87,14 @@ func noKnobNote(tool, field string, value interface{}) string {
 	switch tool {
 	case "framework":
 		return fmt.Sprintf(
-			"%s = %v is advisory. There is no framework-wide rate limiter, so this is only "+
-				"achieved by setting the per-tool values above and not running those tools "+
-				"against this target at the same time.", field, value)
+			"%s = %v is only advice. To reach it, set the values above and do not run these tools on "+
+				"this target at the same time.", field, value)
 	case "endpoint_replay":
 		return fmt.Sprintf(
-			"%s = %v is not settable here. Endpoint replay paces itself from its own measurements "+
-				"during the scan.", field, value)
+			"%s = %v cannot be set here. Endpoint replay finds its own speed during the scan.", field, value)
 	}
 	return fmt.Sprintf(
-		"The probe measured %s = %v, but %s has no setting for it and will ignore it.",
+		"The probe measured %s = %v, but %s has no option for it.",
 		field, value, tool)
 }
 
@@ -106,13 +104,13 @@ func toolLocation(tool string) string {
 	case "ffuf":
 		return "FFUF Configure modal"
 	case "arjun", "x8":
-		return "Hidden Attack Vector Fuzzing, " + tool + " Configure modal"
+		return "Hidden Attack Vector Fuzzing, settings of " + tool
 	case "katana", "gospider", "linkfinder":
-		return "Live Target Crawling, " + tool + " Configure modal"
+		return "Live Target Crawling, settings of " + tool
 	case "nuclei":
-		return "Nuclei Configure modal, advanced settings"
+		return "Nuclei settings, advanced options"
 	case "framework":
-		return "Applies to the whole workflow, not one tool"
+		return "Applies to all tools"
 	}
 	return ""
 }
@@ -144,7 +142,7 @@ func GetWAFProbeRecommendations(w http.ResponseWriter, r *http.Request) {
 	if err != nil || resultJSON == nil {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"status": "not_run",
-			"note":   "No Routing & WAF Probe result for this target yet.",
+			"note":   "Run the Routing and WAF probe on this target first.",
 		})
 		return
 	}
@@ -175,7 +173,7 @@ func GetWAFProbeRecommendations(w http.ResponseWriter, r *http.Request) {
 	if json.Unmarshal([]byte(*resultJSON), &doc) != nil {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"status": "error",
-			"note":   "The stored probe result could not be parsed.",
+			"note":   "The result of the last probe could not be read. Run the probe again.",
 		})
 		return
 	}
@@ -269,8 +267,7 @@ func GetWAFProbeRecommendations(w http.ResponseWriter, r *http.Request) {
 		"measured":   measured,
 		"tools":      tools,
 		"suppressed": doc.Recommendations.Suppressed,
-		"note": "These are recommendations only. Nothing here has been written to any tool " +
-			"configuration; set them yourself in the modal named against each tool.",
+		"note":       "These are only suggestions. Nothing was changed; open the settings of each tool to use them.",
 	})
 }
 

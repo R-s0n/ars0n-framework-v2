@@ -305,9 +305,8 @@ func throttledByTarget(stdout string) string {
 	if ev.Weight < rateLimitEvidenceThreshold {
 		return ""
 	}
-	return fmt.Sprintf("the target rate limited this run (%s, first at line %d of %d: %q), so the "+
-		"rest of this vector was answered by the rate limiter and not by the application; lower "+
-		"this tool's request rate and re-run the vector.",
+	return fmt.Sprintf("%s, first on line %d of %d (%q). Lower the speed of this tool and run the scan "+
+		"again.",
 		throttleScale(ev), ev.FirstLine, ev.TotalLine, tailOf(ev.Sample))
 }
 
@@ -315,7 +314,7 @@ func throttledByTarget(stdout string) string {
 // and "6 refused responses" lead to the same action but very different confidence in it.
 func throttleScale(ev throttleEvidence) string {
 	if ev.Counted > 0 {
-		return strconv.Itoa(ev.Counted) + " responses counted as 429 by the tool's own summary"
+		return strconv.Itoa(ev.Counted) + " refused requests (429) in its own summary"
 	}
-	return strconv.Itoa(ev.Lines) + " output line(s) reporting a 429"
+	return strconv.Itoa(ev.Lines) + " refused requests (429) in its output"
 }

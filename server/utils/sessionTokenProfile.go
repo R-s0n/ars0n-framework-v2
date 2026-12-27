@@ -569,11 +569,11 @@ func (p SessionTokenProfile) floorProvenance() Provenance {
 func floorPhrase(prov Provenance, floor time.Duration) string {
 	switch prov {
 	case ProvProbed:
-		return fmt.Sprintf("the framework itself only used it successfully across %s", humaniseTTL(floor))
+		return fmt.Sprintf("the framework used it successfully for %s", humaniseTTL(floor))
 	case ProvObserved:
-		return fmt.Sprintf("the corpus only shows it lasting at least %s", humaniseTTL(floor))
+		return fmt.Sprintf("the captured traffic only shows it working for at least %s", humaniseTTL(floor))
 	}
-	return fmt.Sprintf("the only lower bound on file is %s and nothing recorded how that was got", humaniseTTL(floor))
+	return fmt.Sprintf("it worked for at least %s, and it is not recorded how that was measured", humaniseTTL(floor))
 }
 
 // floorProvenanceStored is what goes in the column. It stays EMPTY when there is no floor, so an
@@ -654,9 +654,9 @@ func (p SessionTokenProfile) Survives(d time.Duration, now time.Time) (ok bool, 
 	if p.ExpiryStyle == ExpiryStyleNonExpiring {
 		switch p.ExpiryProvenance {
 		case ProvParsed, ProvProbed, ProvDeclared:
-			return true, true, fmt.Sprintf("the credential was measured as non-expiring (%s)", p.ExpiryProvenance)
+			return true, true, fmt.Sprintf("the credential does not expire (%s)", p.ExpiryProvenance)
 		}
-		return false, false, "the credential is recorded as non-expiring but nothing says how that was established, so it is an unmeasured claim and not a measurement"
+		return false, false, "the credential is marked as one that does not expire, but nothing confirms it"
 	}
 	if remaining, have := p.RemainingAt(now); have {
 		if remaining <= 0 {
@@ -667,35 +667,35 @@ func (p SessionTokenProfile) Survives(d time.Duration, now time.Time) (ok bool, 
 			// a parsed 5m reading UNKNOWN because the newest capture is thirteen hours old.
 			if p.TTLKnown {
 				return false, true, fmt.Sprintf(
-					"it expired %s ago, and its whole lifetime is %s, read from %s: the value is dead and the lifetime is still measured",
+					"it expired %s ago. A new one lives for %s (%s)",
 					humaniseTTL(-remaining), humaniseTTL(p.TTL), p.TTLEvidence)
 			}
 			return false, true, fmt.Sprintf("it expired %s ago", humaniseTTL(-remaining))
 		}
 		if remaining >= d {
-			return true, true, fmt.Sprintf("%s of life left against a %s run", humaniseTTL(remaining), humaniseTTL(d))
+			return true, true, fmt.Sprintf("%s left, and this run takes %s", humaniseTTL(remaining), humaniseTTL(d))
 		}
 		extra := ""
 		if p.ExpiryStyle == ExpiryStyleSliding {
-			extra = ", though the expiry is sliding and use may push it out"
+			extra = ". Using it can extend its life"
 		}
-		return false, true, fmt.Sprintf("%s of life left against a %s run%s", humaniseTTL(remaining), humaniseTTL(d), extra)
+		return false, true, fmt.Sprintf("%s left, but this run takes %s%s", humaniseTTL(remaining), humaniseTTL(d), extra)
 	}
 	// No wall-clock expiry. A TTL alone cannot answer the question without an issue time, but a
 	// TTL SHORTER than the run answers it in the negative regardless of when the clock started.
 	if p.TTLKnown && p.TTL < d {
-		return false, true, fmt.Sprintf("its whole lifetime is %s, shorter than a %s run, so it cannot survive one however fresh it is",
+		return false, true, fmt.Sprintf("it lives for %s, which is shorter than this run (%s)",
 			humaniseTTL(p.TTL), humaniseTTL(d))
 	}
 	if p.TTLFloorKnown && p.TTLFloor < d && !p.TTLKnown {
-		return false, false, fmt.Sprintf("the TTL was never measured; %s against a %s run",
+		return false, false, fmt.Sprintf("its life was never measured: %s, and this run takes %s",
 			floorPhrase(p.floorProvenance(), p.TTLFloor), humaniseTTL(d))
 	}
 	if p.TTLKnown {
-		return false, false, fmt.Sprintf("its lifetime is %s but we do not know when this value was issued, so its remaining life is unknown",
+		return false, false, fmt.Sprintf("it lives for %s, but it is not known when it was issued",
 			humaniseTTL(p.TTL))
 	}
-	return false, false, "neither the expiry nor the lifetime of this credential has been measured"
+	return false, false, "it is not known when this credential expires or how long it lives"
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3416,9 +3416,9 @@ func RecordRefreshProof(ctx context.Context, tokenID, beforeFingerprint, afterFi
 	if len(credentials) > 1 {
 		afterValue = strings.TrimSpace(credentials[1])
 	}
-	detail := fmt.Sprintf("a refresh was performed and a different credential came back: %s became %s", before, after)
+	detail := fmt.Sprintf("%s became %s", before, after)
 	if beforeValue != "" && afterValue != "" {
-		detail = fmt.Sprintf("a refresh was performed and a different credential came back: %s became %s, which is %s becoming %s",
+		detail = fmt.Sprintf("%s became %s, which is %s becoming %s",
 			before, after, beforeValue, afterValue)
 	}
 	evidence := map[string]interface{}{

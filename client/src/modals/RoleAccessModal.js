@@ -9,6 +9,7 @@ import {
   InlineConfirm,
   LoadingState,
 } from '../components/ui';
+import { countOf } from '../utils/formatters';
 
 // Role based access control, modelled as a grid: roles down one axis, actions across the other,
 // one verdict per cell.
@@ -214,7 +215,7 @@ const RoleAccessModal = ({ show, handleClose, scopeTargetId }) => {
       const count = pendingCount;
       setPending({});
       await fetchAll();
-      setNotice(`${count} cell(s) saved.`);
+      setNotice(`${countOf(count, 'cells')} saved.`);
     } catch (e) {
       setError(e.message);
     } finally {

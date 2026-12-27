@@ -9,15 +9,6 @@ import {
   stepFor,
 } from './toolOptionSchema';
 
-const PROVENANCE_STYLE = {
-  measured: { tone: 'success', fieldClass: 'is-measured' },
-  runner: { tone: 'info', fieldClass: 'is-runner' },
-  unverified: { tone: 'warning', fieldClass: 'is-unverified' },
-};
-
-export const provenanceStyle = (p) =>
-  PROVENANCE_STYLE[p] || { tone: 'muted', fieldClass: '' };
-
 function TriStateSwitch({ id, label, value, onChange, onBlur, disabled }) {
   const current = value === 'true' ? 'true' : value === 'false' ? 'false' : '';
   const choices = [
@@ -97,7 +88,7 @@ function ChoiceList({ id, choices, selected, onChange, onBlur, disabled, invalid
         </Button>
         <span className="af-option-note ms-auto">
           {selected.length === 0
-            ? 'none selected, so the tool uses its own list'
+            ? 'None selected, so the tool uses its default.'
             : `${selected.length} of ${choices.length} selected`}
         </span>
       </div>
@@ -144,7 +135,7 @@ function FreeList({ id, items, onChange, onBlur, disabled, invalid, minItems, pl
           isInvalid={invalid}
           aria-invalid={invalid || undefined}
           aria-describedby={describedBy}
-          placeholder={placeholder || 'type a value and press Enter'}
+          placeholder={placeholder || 'Type a value and press Enter'}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onPaste={onPaste}
@@ -188,7 +179,7 @@ function FreeList({ id, items, onChange, onBlur, disabled, invalid, minItems, pl
       )}
       <div className="af-option-note">
         {items.length === 0
-          ? 'Empty, so the tool uses its own default.'
+          ? 'Empty, so the tool uses its default.'
           : `${items.length} entr${items.length === 1 ? 'y' : 'ies'}${
               minItems !== undefined ? `, at least ${minItems} needed` : ''
             }`}
@@ -236,7 +227,7 @@ export function ToolOptionControl({ id, meta, value, onChange, onBlur, disabled,
         ))}
         {stray && (
           <option value={current}>
-            {current} (stored, not a value this tool accepts)
+            {current} (no longer available)
           </option>
         )}
       </Form.Select>
@@ -289,7 +280,7 @@ export function ToolOptionControl({ id, meta, value, onChange, onBlur, disabled,
       isInvalid={invalid}
       aria-invalid={invalid || undefined}
       aria-describedby={describedBy}
-      placeholder="not set"
+      placeholder="Not set"
       value={value ?? ''}
       onChange={(e) => onChange(e.target.value)}
       onBlur={onBlur}
@@ -308,18 +299,16 @@ export function ToolOptionField({
   clientError,
   serverError,
   advisory,
-  provenanceMeaning,
   showError,
 }) {
   const id = `${idPrefix}-${optionKey}`;
-  const style = provenanceStyle(meta.provenance);
   const disabled = Boolean(inertReason);
   const problem = serverError || (showError ? clientError : '');
   const range = constraintSummary(meta);
   const hazard = disabled ? null : hazardOf(meta);
 
   return (
-    <div className={`af-option-field ${style.fieldClass}${disabled ? ' is-inert' : ''}`}>
+    <div className={`af-option-field${disabled ? ' is-inert' : ''}`}>
       <div className="af-option-label-row">
         <Form.Label
           htmlFor={meta.kind === 'bool' ? undefined : id}
@@ -328,25 +317,8 @@ export function ToolOptionField({
           {meta.label || optionKey}
         </Form.Label>
         {meta.flag && <code className="af-option-flag">{meta.flag}</code>}
-        <code className="af-option-flag">{optionKey}</code>
-        {meta.provenance && (
-          <span
-            className={`af-a2-badge is-${style.tone}`}
-            title={provenanceMeaning || ''}
-          >
-            {meta.provenance}
-          </span>
-        )}
         {meta.unit && <span className="af-option-note">in {meta.unit}</span>}
         {range && <span className="af-option-note">({range})</span>}
-        {!meta.flag && (
-          <span
-            className="af-option-note"
-            title="No command-line flag: this changes what the runner does, not what it passes."
-          >
-            no flag
-          </span>
-        )}
       </div>
 
       <ToolOptionControl
@@ -383,7 +355,7 @@ export function ToolOptionField({
 
       {meta.placeholder && (
         <div className="af-option-help">
-          <strong style={{ color: 'var(--text)' }}>If you leave this alone: </strong>
+          <strong style={{ color: 'var(--text)' }}>Default: </strong>
           {meta.placeholder}
         </div>
       )}
@@ -396,8 +368,7 @@ export function ToolOptionField({
 
       {meta.shadowed_by && (
         <div className="af-option-help">
-          Competes with the existing setting <code className="af-mono">{meta.shadowed_by}</code>. Two
-          screens can disagree about this value.
+          {meta.shadowed_by}
         </div>
       )}
 
@@ -425,22 +396,7 @@ export function ToolOptionRow({ ctl, optionKey }) {
       serverError={ctl.serverErrorFor(optionKey)}
       showError={ctl.isTouched(optionKey)}
       advisory={ctl.data?.advisories?.[optionKey]}
-      provenanceMeaning={ctl.meanings?.provenance?.[meta.provenance] || ''}
     />
-  );
-}
-
-export function ProvenanceLegend({ meanings }) {
-  if (!meanings?.provenance) return null;
-  return (
-    <div className="af-a2-card">
-      {Object.entries(meanings.provenance).map(([name, why]) => (
-        <div key={name} className="d-flex align-items-baseline gap-2" style={{ fontSize: 'var(--font-size-12)' }}>
-          <span className={`af-a2-badge is-${provenanceStyle(name).tone}`}>{name}</span>
-          <span style={{ color: 'var(--text-secondary)' }}>{why}</span>
-        </div>
-      ))}
-    </div>
   );
 }
 

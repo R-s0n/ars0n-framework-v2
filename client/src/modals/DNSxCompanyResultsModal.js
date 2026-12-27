@@ -5,6 +5,7 @@ import {
   EmptyState,
   ErrorBanner,
   LoadingState,
+  OlderRunNote,
   StatusPill,
   Tabs,
   standardRowActions,
@@ -132,7 +133,7 @@ export const DNSxCompanyResultsModal = ({
   const leadParts = [];
   if (activeTarget?.scope_target) leadParts.push(activeTarget.scope_target);
   if (mostRecentDNSxCompanyScan?.created_at) {
-    leadParts.push(`completed ${formatTimestamp(mostRecentDNSxCompanyScan.created_at)}`);
+    leadParts.push(`started ${formatTimestamp(mostRecentDNSxCompanyScan.created_at)}`);
   }
 
   const effectiveFooterMeta =
@@ -165,6 +166,7 @@ export const DNSxCompanyResultsModal = ({
         />
       }
     >
+      <OlderRunNote run={mostRecentDNSxCompanyScan} />
       {mostRecentDNSxCompanyScan && (
         <div className="af-metric-grid mb-3">
           <div className="af-metric-cell">
