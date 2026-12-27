@@ -6454,7 +6454,7 @@ func (rr *triageRunner) dispatch(ctx context.Context, u *triageUnitPlan, tmpl Re
 
 	// The host boundary, before the request is built, so an out-of-scope URL costs nothing and
 	// reaches nothing. Refuse records it so the run's error line can name the hosts.
-	if rr.scope != nil && !rr.scope.Allows(host) {
+	if rr.scope != nil && !rr.scope.AllowsURL(tmpl.URL) {
 		rr.scope.Refuse(host)
 		obs.TransportErr = triage.TransportProto
 		obs.TransportMsg = "out_of_scope: " + host

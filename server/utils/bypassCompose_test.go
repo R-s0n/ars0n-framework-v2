@@ -1333,7 +1333,7 @@ func TestTheBypassControlRefusesAnOutOfScopeHost(t *testing.T) {
 	}
 	before := body[probe : probe+send]
 
-	for _, want := range []string{"LoadScanScope", "Allows(", "Refuse("} {
+	for _, want := range []string{"LoadScanScope", "AllowsURL(", "Refuse("} {
 		if !strings.Contains(before, want) {
 			t.Errorf("the control sends a request without calling %s first, so it can reach a host "+
 				"outside the engagement", want)

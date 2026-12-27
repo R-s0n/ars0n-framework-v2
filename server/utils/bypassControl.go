@@ -920,7 +920,7 @@ func liveBypassControlProbe(ctx context.Context, req bypassProbeRequest) bypassP
 	// because that client is a package-level singleton serving every target at once.
 	host := strings.ToLower(parsed.Hostname())
 	if scopeTargetID := bypassScopeTargetForHost(host); scopeTargetID != "" {
-		if scope := LoadScanScope(scopeTargetID); scope != nil && !scope.Allows(host) {
+		if scope := LoadScanScope(scopeTargetID); scope != nil && !scope.AllowsURL(out.URL) {
 			scope.Refuse(host)
 			out.Err = "refused: " + host + " is outside the scope of this target (" +
 				scope.Describe() + "), so no control was sent. The candidate cannot be confirmed " +

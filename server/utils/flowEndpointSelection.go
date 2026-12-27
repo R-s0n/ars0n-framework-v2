@@ -456,7 +456,7 @@ func BuildFlowEndpointList(
 			row.NotSentReason = "host_excluded"
 			row.Detail = host + " is marked out of scope for this target"
 			summary.OutOfScope++
-		case scope != nil && !scope.Allows(host):
+		case scope != nil && !scope.AllowsURL(row.URL):
 			row.NotSentReason = "out_of_scope"
 			row.Detail = host + " is outside this target's boundary"
 			summary.OutOfScope++
