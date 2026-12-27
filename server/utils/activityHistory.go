@@ -74,14 +74,14 @@ func activityHistoryArm(k ScanKind) string {
 		extra = " AND t.run_id IS NULL"
 	}
 	return fmt.Sprintf(`SELECT '%s'::text AS kind, %s::text AS tool, t.%s::text AS run_id, t.%s AS scope_target_id,
-		COALESCE(t.%s::text, '') AS raw_status,
+		COALESCE(%s, '') AS raw_status,
 		COALESCE(t.finished_at, (t.%s)::timestamptz) AS sort_at,
 		(%s)::boolean AS cancel_requested,
 		(LEFT(COALESCE(t.%s, ''), 60) LIKE '%s%%') AS restarted,
 		%s AS auto_scan_session_id
 	FROM %s t WHERE COALESCE(t.%s::text, '') NOT IN (%s, 'approved')%s`,
 		k.Key, tool, k.idCol(), k.targetCol(),
-		k.statusCol(),
+		k.rawStatusSQL(),
 		k.startedAtCol(),
 		k.cancelRequestedSQL(),
 		k.errorCol(), activityRestartPrefix,

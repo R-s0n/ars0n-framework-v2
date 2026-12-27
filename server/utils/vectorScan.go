@@ -11,8 +11,6 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 // Running one tool over the eligible attack vectors, one vector at a time.
@@ -65,13 +63,8 @@ func StartVectorScan(ctx context.Context, scopeTargetID, toolKey string) (string
 		sectionSettings,
 		LoadVectorDeselections(ctx, scopeTargetID, toolKey))
 
-	scanID := uuid.New().String()
-	if _, err := dbPool.Exec(ctx, `
-		INSERT INTO vector_scans (id, scope_target_id, category, tool, status, total_vectors,
-		                          eligible_vectors, skipped_reasons, settings_snapshot, created_at)
-		VALUES ($1, $2, $3, $4, 'running', $5, $6, $7, $8, NOW())`,
-		scanID, scopeTargetID, tool.Category, toolKey, len(vectors), report.Eligible,
-		mustJSON(report.SkippedByPoint), mustJSON(settings)); err != nil {
+	scanID, err := createVectorScan(ctx, scopeTargetID, tool, report, settings)
+	if err != nil {
 		return "", err
 	}
 
@@ -243,7 +236,7 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 			for _, remaining := range order[completed:] {
 				if dbErr := recordScanTargetIdentity(ctx, scanID,
 					identityFor(remaining.ID, remaining.IsBypassTarget, remaining.IsGraphQLTarget,
-						remaining.IsLeakTarget, remaining.EvidenceURL),
+						remaining.IsLeakTarget, remaining.scanRowURL()),
 					"error", reason, 0); dbErr != nil {
 					log.Printf("[VECTOR] recording cancelled vector %s: %v", remaining.ID, dbErr)
 				}
@@ -274,7 +267,7 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 				for _, remaining := range order[completed:] {
 					if dbErr := recordScanTargetIdentity(ctx, scanID,
 						identityFor(remaining.ID, remaining.IsBypassTarget, remaining.IsGraphQLTarget,
-							remaining.IsLeakTarget, remaining.EvidenceURL), "error", reason, 0); dbErr != nil {
+							remaining.IsLeakTarget, remaining.scanRowURL()), "error", reason, 0); dbErr != nil {
 						log.Printf("[VECTOR] recording untested vector %s: %v", remaining.ID, dbErr)
 					}
 				}
@@ -300,7 +293,7 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 			for _, id := range siblings {
 				if dbErr := recordScanTargetIdentity(ctx, scanID,
 					identityFor(id, vector.IsBypassTarget, vector.IsGraphQLTarget, vector.IsLeakTarget,
-						vector.EvidenceURL), "skipped", why, 0); dbErr != nil {
+						vector.scanRowURL()), "skipped", why, 0); dbErr != nil {
 					log.Printf("[VECTOR] recording out of scope vector %s: %v", id, dbErr)
 				}
 			}
@@ -347,7 +340,7 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 			for _, id := range siblings {
 				if dbErr := recordScanTargetIdentity(ctx, scanID,
 					identityFor(id, vector.IsBypassTarget, vector.IsGraphQLTarget, vector.IsLeakTarget,
-						vector.EvidenceURL), "error", skipReason, 0); dbErr != nil {
+						vector.scanRowURL()), "error", skipReason, 0); dbErr != nil {
 					log.Printf("[VECTOR] recording skipped vector %s: %v", id, dbErr)
 				}
 			}
@@ -460,7 +453,7 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 		for _, id := range siblings {
 			if dbErr := recordScanTargetIdentity(ctx, scanID,
 				identityFor(id, vector.IsBypassTarget, vector.IsGraphQLTarget, vector.IsLeakTarget,
-					vector.EvidenceURL), status, reason, len(findings)); dbErr != nil {
+					vector.scanRowURL()), status, reason, len(findings)); dbErr != nil {
 				log.Printf("[VECTOR] recording vector %s: %v", id, dbErr)
 			}
 		}
@@ -490,7 +483,7 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 		strings.TrimSpace(stringifySetting(sectionSettings["listeningWebhookURL"])) != "" {
 		detail := "UNTESTED (out of band): payloads were sent carrying a canary, but no Webhook " +
 			"Results URL is configured, so nothing read the inbox and no callback could be seen. Only " +
-			"the in-band findings above mean anything. Set both URLs on REcollapse's Webhook tab."
+			"the in-band findings above mean anything. Set both URLs in " + webhookSettingPlaces + "."
 		if _, dbErr := dbPool.Exec(ctx, `
 			UPDATE vector_scans SET error = COALESCE(NULLIF(error, ''), $2) WHERE id = $1`,
 			scanID, detail); dbErr != nil {
@@ -1180,10 +1173,7 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 			time.Sleep(vectorStartRetryDelay)
 		}
 
-		// A timeout is the NORMAL end of a CacheBoom deception run: it prints its finding and then
-		// blocks on a queue join that nothing will ever satisfy. Treating that as an error would
-		// discard the finding it had already printed.
-		if timedOut && !tool.TimeoutIsNormal {
+		if timedOut {
 			// The vector is unfinished, but what the tool proved before the limit is still proved.
 			report := ""
 			if tool.UsesReportFile {
@@ -1191,10 +1181,6 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 			}
 			all = append(all, tool.Parse(string(output), report, vector)...)
 			return all, warnings, fmt.Errorf("timed out after %s", limit)
-		}
-		if timedOut {
-			warnings = append(warnings, "The "+run+" run was stopped at its time limit, which is how "+
-				"CacheBoom ends: it does not exit on its own. Anything it printed before then was kept.")
 		}
 
 		// REcollapse generates the payloads and the FRAMEWORK sends them. The docker exec above only

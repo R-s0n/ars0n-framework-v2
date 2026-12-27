@@ -30,7 +30,7 @@ import "time"
 //     redis, mysql, postgres, smbhash, fastcgi, tomcat, portscan, networkscan) against a parameter
 //     it assumes is already vulnerable. It is gated on a finding for exactly that reason.
 //
-// So the webhook belongs to REcollapse alone now, and lives on its own Webhook tab rather than on a
+// So the webhook belongs to REcollapse alone now, and lives in its own Webhook section rather than on a
 // section-wide button. Nuclei is not gated on it, which matters: before this change a target with no
 // webhook configured got NOTHING from this section, including the response-based checks that need no
 // callback at all.
