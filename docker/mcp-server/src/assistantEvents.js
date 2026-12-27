@@ -51,16 +51,20 @@ function describeCall(toolName, params) {
   return [...new Set(parts)].join(' · ').slice(0, 200);
 }
 
-// The reason a tool gave for failing. Tools answer with { error, message } as JSON, or plain text.
+// Why a call did nothing, or '' when it worked. Tools answer with { error, message } as JSON, or plain
+// text. A refusal is an ordinary answer without isError, so it is recognised by its error. A body with a
+// status of its own is a scan or a record that was read, and its error is not one of this call.
 function errorOf(envelope) {
+  const flagged = Boolean(envelope && envelope.isError);
   const text = envelope && Array.isArray(envelope.content) && envelope.content[0] && envelope.content[0].text;
-  if (typeof text !== 'string') return 'The tool reported an error.';
-  try {
-    const body = JSON.parse(text);
-    return String(body.message || body.error || 'The tool reported an error.').slice(0, 300);
-  } catch {
-    return text.slice(0, 300);
-  }
+  const unknown = flagged ? 'The tool reported an error.' : '';
+  if (typeof text !== 'string') return unknown;
+  let body;
+  try { body = JSON.parse(text); } catch { return flagged ? text.slice(0, 300) || unknown : ''; }
+  if (!body || typeof body !== 'object') return unknown;
+  if (!flagged && (typeof body.error !== 'string' || typeof body.status === 'string')) return '';
+  if (body.error === 'NO_ACTIVE_GOAL') return 'This target has no active goal yet, so nothing was sent.';
+  return String(body.message || body.error || unknown).slice(0, 300);
 }
 
 async function send(headers, event) {
@@ -96,8 +100,8 @@ function recordCalls(toolName, handler, post = send) {
     };
     try {
       const envelope = await handler(params, extra);
-      if (envelope && envelope.isError) finish('error', errorOf(envelope));
-      else finish('ok');
+      const error = errorOf(envelope);
+      finish(error ? 'error' : 'ok', error);
       return envelope;
     } catch (err) {
       finish('error', String((err && err.message) || err).slice(0, 300));

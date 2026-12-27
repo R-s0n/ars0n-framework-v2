@@ -32,6 +32,21 @@ test('errors are recorded and still reach the assistant', async () => {
   assert.deepStrictEqual(sent.filter((e) => e.status === 'error').map((e) => e.error), ['Not allowed.', 'boom']);
 });
 
+test('a refusal without isError is no success, and reading a failed scan is no failure', async () => {
+  const statusOf = async (body) => {
+    const sent = [];
+    const answer = { content: [{ type: 'text', text: typeof body === 'string' ? body : JSON.stringify(body) }] };
+    await runWithPrincipal(principal, () => recordCalls('start_auto_scan', async () => answer, async (_h, e) => { sent.push(e); })({}, {}));
+    await new Promise((r) => setImmediate(r));
+    return [sent[1].status, sent[1].error];
+  };
+  assert.deepStrictEqual(await statusOf({ guidance: {}, error: 'NO_ACTIVE_GOAL', refusal: 'long text' }), ['error', 'This target has no active goal yet, so nothing was sent.']);
+  assert.deepStrictEqual(await statusOf({ started: false, error: 'An auto scan is running.' }), ['error', 'An auto scan is running.']);
+  for (const fine of [{ scan_id: 's', status: 'failed', error: 'Timed out.' }, { data: [{ error: 'x' }] }, { status: 'success', error: '' }, { error: null }, [], 'plain text', '{"cut": "of']) {
+    assert.deepStrictEqual(await statusOf(fine), ['ok', '']);
+  }
+});
+
 test('a recorder that hangs or fails never holds up the call', async () => {
   const never = () => new Promise(() => {});
   const fails = async () => { throw new Error('down'); };
