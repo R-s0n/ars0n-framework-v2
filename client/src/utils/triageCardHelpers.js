@@ -20,8 +20,18 @@ export const normalizeTriageStatus = (data) => {
     coverage: cov,
     rendersAsClean: !!d.renders_as_clean && !!cov,
     sessionRenewal: d.session_renewal || null,
+    rate: d.rate && num(d.rate.requests_per_second) > 0
+      ? { perSecond: num(d.rate.requests_per_second), from: String(d.rate.from || '') }
+      : null,
     note: d.note ? String(d.note) : '',
   };
+};
+
+export const TRIAGE_FINISHED_AS = {
+  completed: 'Finished',
+  incomplete: 'Not complete',
+  cancelled: 'Cancelled',
+  error: 'Failed',
 };
 
 export const triageCardLine = (status) => {
@@ -30,34 +40,32 @@ export const triageCardLine = (status) => {
     return {
       unknown: true,
       running: false,
-      text: 'Investigate has not run its classifier pass on this target yet: a gap in coverage, '
-        + 'not a clean result.',
+      text: 'The attack checks of Investigate have not run on this target yet. This is a gap in '
+        + 'coverage, not a clean result.',
     };
   }
   if (status.running) {
     return {
       unknown: true,
       running: true,
-      text: `Investigate, classifier pass ${status.cancelling ? 'cancelling' : (status.phase || 'running')}: `
-        + `${status.completed} of ${status.planned} questions reached, ${status.probesSent} probes sent.`,
+      text: `${status.cancelling ? 'Cancelling' : 'Running'}: ${status.completed} of `
+        + `${status.planned} questions reached, ${status.probesSent} requests sent.`,
     };
   }
   const c = status.coverage;
+  const head = TRIAGE_FINISHED_AS[status.status] || 'Finished';
   if (!c) {
     return {
       unknown: true,
       running: false,
-      text: `Investigate, classifier pass ${status.status || 'finished'}: the coverage could not `
-        + 'be read, so how much of it was asked is unknown.',
+      text: `${head}, but the coverage could not be read. It is not known what was tested.`,
     };
   }
   const notKnown = num(c.Unknown);
-  const head = `Investigate, classifier pass ${status.status || 'finished'}: `
-    + `${num(c.Positive)} worth scanning, `
-    + `${num(c.Clean)} ruled out, ${notKnown} with no answer, over ${num(c.EligiblePairs)} questions.`;
   return {
     unknown: notKnown > 0 || !status.rendersAsClean,
     running: false,
-    text: notKnown > 0 ? `${head} Not knowing is not clean.` : head,
+    text: `${head}: ${num(c.Positive)} worth scanning, ${num(c.Clean)} ruled out, `
+      + `${notKnown} without an answer.`,
   };
 };

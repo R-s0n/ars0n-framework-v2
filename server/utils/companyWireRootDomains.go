@@ -1,9 +1,12 @@
 package utils
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -16,7 +19,7 @@ import (
 // PURE apart from the two that make the request. That is why this file is mostly plan structs and
 // filters, and why the tests can cover the whole of it without a network.
 //
-// THE DEFAULT MUST NOT CHANGE. Each plan's zero-settings value is the literal the runner used
+// THE DEFAULT OF ctl_company MUST NOT CHANGE. Its plan's zero-settings value is the literal the runner used
 // inline, down to the URL string, the 60-second client timeout, the exact Chrome User-Agent, and the
 // filter predicate including the `strings.Contains(domain, "inc")` clause that deletes principal.com
 // from its own certificate-transparency results. That clause is a measured defect and it is now
@@ -192,19 +195,15 @@ func ctlCompanyFilterDomains(plan ctlCompanyPlan, rows []ctlCompanyNames) ([]str
 	var notes []string
 	if droppedInc > 0 {
 		notes = append(notes, fmt.Sprintf(
-			"dropNamesContainingInc removed %d name(s) containing the letters 'inc'. That is an UNANCHORED "+
-				"substring test: principal.com, lincoln.com, incident.io and province.co.uk are all deleted by "+
-				"it. Turn it off unless the results are visibly full of subject strings.", droppedInc))
+			"%d names that contain \"inc\" were left out.", droppedInc))
 	}
 	if droppedTLD > 0 {
 		notes = append(notes, fmt.Sprintf(
-			"%d name(s) were dropped because the last label is not between 2 and %d characters. Measured: at "+
-				"the default of 6 this deletes .technology, .versicherung and every long gTLD, which large "+
-				"companies are exactly the population that owns.", droppedTLD, plan.MaxTLDLength))
+			"%d names were left out, because their ending is not between 2 and %d characters long.", droppedTLD, plan.MaxTLDLength))
 	}
 	if droppedRestrict > 0 {
 		notes = append(notes, fmt.Sprintf(
-			"restrictToCompanyTlds removed %d name(s) whose TLD is not in the allowed list %s.",
+			"%d names were left out, because their ending is not one of %s.",
 			droppedRestrict, strings.Join(plan.RestrictToTLDs, ", ")))
 	}
 
@@ -212,16 +211,13 @@ func ctlCompanyFilterDomains(plan ctlCompanyPlan, rows []ctlCompanyNames) ([]str
 		// TRUNCATION IS RECORDED, ALWAYS. A truncated result that looks complete is the same defect class
 		// as a zero-result success, which is the thing this whole workflow keeps tripping over.
 		notes = append(notes, fmt.Sprintf(
-			"TRUNCATED: crt.sh yielded %d domains and maxResults is %d, so %d were DISCARDED. The stored "+
-				"result is not the whole answer.", len(domains), plan.MaxResults, len(domains)-plan.MaxResults))
+			"crt.sh returned %d domains. The first %d were stored and %d were left out, because of the result limit.", len(domains), plan.MaxResults, len(domains)-plan.MaxResults))
 		domains = domains[:plan.MaxResults]
 	}
 
 	if plan.MinResultsWarn > 0 && len(domains) < plan.MinResultsWarn {
 		notes = append(notes, fmt.Sprintf(
-			"Only %d domain(s) came back, below the minResultsWarnThreshold of %d. This is a WARNING and does "+
-				"not fail the scan. The usual causes are the O= query finding only OV/EV certificates, the "+
-				"common_name-only read, and the 'inc' filter.", len(domains), plan.MinResultsWarn))
+			"Only %d domains were found, fewer than the %d you asked to be warned about.", len(domains), plan.MinResultsWarn))
 	}
 
 	return domains, notes
@@ -240,14 +236,28 @@ func ctlTLDAllowed(tld string, allowed []string) bool {
 // securitytrails_company  (step 5)
 // ---------------------------------------------------------------------------------------------
 
+// securityTrailsAPIBase is replaced by tests, which never contact SecurityTrails.
+var securityTrailsAPIBase = "https://api.securitytrails.com"
+
+var securityTrailsService = keyedService{
+	Name:         "SecurityTrails",
+	Key:          "API key",
+	Noun:         "domains",
+	Denied:       "Your SecurityTrails plan does not allow this search (%d). Check in your SecurityTrails account which API features your plan has.",
+	NothingFound: "Check the spelling, or search another field in the settings of this tool.",
+}
+
+// securityTrailsUnwireable are options that the scan no longer needs, with the reason.
+var securityTrailsUnwireable = map[string]string{
+	"requestMethod": "SecurityTrails only documents POST for this search, so the scan always uses it.",
+	"fetchAllPages": "The scan reads as many pages as the number of pages allows.",
+}
+
 // securityTrailsCompanyPlan is everything the SecurityTrails runner reads, resolved once.
 type securityTrailsCompanyPlan struct {
-	Method      string
 	FilterField string
 	IncludeIPs  bool
-
-	FetchAllPages bool
-	MaxPages      int
+	MaxPages    int
 
 	Timeout      time.Duration
 	Retries      int
@@ -264,16 +274,14 @@ type securityTrailsCompanyPlan struct {
 
 func securityTrailsCompanyPlanFor(companyName string, settings map[string]any) securityTrailsCompanyPlan {
 	return securityTrailsCompanyPlan{
-		Method:                companyStringSetting(settings, "requestMethod", "GET"),
 		FilterField:           companyStringSetting(settings, "filterField", "whois_organization"),
 		IncludeIPs:            companyBoolSetting(settings, "includeIps", false),
-		FetchAllPages:         companyBoolSetting(settings, "fetchAllPages", false),
-		MaxPages:              companyIntSetting(settings, "maxPages", 1),
+		MaxPages:              companyIntSetting(settings, "maxPages", keyedDefaultPages),
 		Timeout:               companySecondsSetting(settings, "requestTimeoutSeconds", 60*time.Second),
 		Retries:               companyIntSetting(settings, "retries", 0),
 		RetryBackoff:          companySecondsSetting(settings, "retryBackoffSeconds", 0),
 		StoreDomainsAsStrings: companyBoolSetting(settings, "storeDomainsAsStrings", false),
-		FailOnZeroRecords:     companyBoolSetting(settings, "failOnZeroRecords", false),
+		FailOnZeroRecords:     companyBoolSetting(settings, "failOnZeroRecords", true),
 		MinResultsWarn:        companyIntSetting(settings, "minResultsWarnThreshold", 0),
 		RequireWhoisMatch:     companyBoolSetting(settings, "requireWhoisMatch", false),
 		CompanyName:           companyName,
@@ -281,61 +289,37 @@ func securityTrailsCompanyPlanFor(companyName string, settings map[string]any) s
 	}
 }
 
-// securityTrailsRequestURL builds the URL for one page. PURE.
-//
-// With the default plan and page 1 this is exactly
-// `https://api.securitytrails.com/v1/domains/list?whois_organization=<escaped>`, byte for byte: no
-// page parameter is added for page 1, because adding one would change the request every existing
-// target makes.
 func securityTrailsRequestURL(plan securityTrailsCompanyPlan, page int) string {
-	requestURL := "https://api.securitytrails.com/v1/domains/list"
-	if plan.Method == "GET" {
-		requestURL += "?" + plan.FilterField + "=" + url.QueryEscape(plan.CompanyName)
-	}
-	var extra []string
+	query := url.Values{}
 	if plan.IncludeIPs {
-		extra = append(extra, "include_ips=true")
+		query.Set("include_ips", "true")
 	}
 	if page > 1 {
-		extra = append(extra, fmt.Sprintf("page=%d", page))
+		query.Set("page", strconv.Itoa(page))
 	}
-	if len(extra) == 0 {
-		return requestURL
+	requestURL := securityTrailsAPIBase + "/v1/domains/list"
+	if len(query) > 0 {
+		requestURL += "?" + query.Encode()
 	}
-	if strings.Contains(requestURL, "?") {
-		return requestURL + "&" + strings.Join(extra, "&")
-	}
-	return requestURL + "?" + strings.Join(extra, "&")
+	return requestURL
 }
 
-// securityTrailsRequestBody is the JSON body for the POST form, or "" for GET.
-//
-// SecurityTrails documents /v1/domains/list as taking its filter in a JSON body, which is why the
-// option exists at all. NEITHER FORM COULD BE VERIFIED: both returned 401 unauthenticated, so the
-// probe proved nothing about which one the API honours. The body shape below is the documented one
-// and the option's provenance is recorded as unverified for exactly this reason. The runner emits a
-// note whenever POST is selected, so a scan that used it says so.
+// securityTrailsRequestBody holds the filter. SecurityTrails documents this search as a POST with the
+// filter in the body, and nothing says that it reads a filter from the address.
 func securityTrailsRequestBody(plan securityTrailsCompanyPlan) string {
-	if plan.Method != "POST" {
-		return ""
-	}
-	return fmt.Sprintf(`{"filter":{%q:%q}}`, plan.FilterField, plan.CompanyName)
+	body, _ := json.Marshal(map[string]any{"filter": map[string]string{plan.FilterField: plan.CompanyName}})
+	return string(body)
 }
 
-// securityTrailsPageLimit is how many pages the runner may fetch.
-//
-// ONE unless fetchAllPages is on, which is today's behaviour: exactly one request, no page
-// parameter. maxPages declares RequiresKey fetchAllPages in the vocabulary, so companySafeSettings
-// has already removed it when the switch is off - this is the same rule stated where it is read, so
-// a reader does not have to know about the filter to know the answer.
-func securityTrailsPageLimit(plan securityTrailsCompanyPlan) int {
-	if !plan.FetchAllPages {
-		return 1
+func securityTrailsRequest(apiKey string, plan securityTrailsCompanyPlan, page int) (*http.Request, error) {
+	req, err := http.NewRequest(http.MethodPost, securityTrailsRequestURL(plan, page), strings.NewReader(securityTrailsRequestBody(plan)))
+	if err != nil {
+		return nil, err
 	}
-	if plan.MaxPages < 1 {
-		return 1
-	}
-	return plan.MaxPages
+	req.Header.Set("APIKEY", apiKey)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	return req, nil
 }
 
 // securityTrailsRecord is one decoded record, reduced to what the filters and the two output shapes
@@ -383,17 +367,13 @@ func securityTrailsWhoisFilter(companyName string, records []securityTrailsRecor
 	}
 	if !corroborationAvailable {
 		return records, []string{
-			"requireWhoisMatch was NOT applied: not one record in this response carried a WHOIS string to " +
-				"corroborate against. Post-GDPR the registrant fields are redacted more often than not, and " +
-				"deleting every record because a field is absent would be a scan that finds nothing and " +
-				"reports success. The records were kept."}
+			"None of the records names an owner, so no domain was left out."}
 	}
 
 	token := companyMatchToken(companyName)
 	if token == "" {
 		return records, []string{
-			"requireWhoisMatch was NOT applied: the company name reduces to nothing matchable. The records " +
-				"were kept."}
+			"The company name has no letters or digits to compare, so no domain was left out."}
 	}
 
 	kept := make([]securityTrailsRecord, 0, len(records))
@@ -412,11 +392,9 @@ func securityTrailsWhoisFilter(companyName string, records []securityTrailsRecor
 
 	var notes []string
 	if dropped := len(records) - len(kept); dropped > 0 {
-		note := fmt.Sprintf("requireWhoisMatch dropped %d of %d record(s) whose WHOIS strings do not mention "+
-			"the company name.", dropped, len(records))
+		note := fmt.Sprintf("%d of %d domains were left out, because their WHOIS record does not name the company.", dropped, len(records))
 		if dropped*2 > len(records) {
-			note += " THAT IS MORE THAN HALF. WHOIS is redacted for most registrars, so a large drop here is " +
-				"far more likely to be redaction than to be a scope problem. Consider turning it off."
+			note += " Many WHOIS records hide the owner, so check the results without this setting too."
 		}
 		notes = append(notes, note)
 	}

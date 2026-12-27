@@ -1,7 +1,7 @@
 import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import AttackVectorConfigureModal, {
   assertSelectionShape, domainOf, groupByDomain, problemsByField, riskChoicesFor,
-  renewalProofAction, renewalProofSentence,
+  renewalProofAction, renewalProofSentence, withDefaultDepth,
 } from './AttackVectorConfigureModal';
 
 // These render for real, in jsdom. Two modals added to this app before compiled cleanly and threw
@@ -87,7 +87,7 @@ const SETTINGS = {
   },
   pacing: {
     requests_per_second: 3.33, concurrency: 2, per_slot_probes: 24, per_run_probes: 4000,
-    mutating_allowance: 0, browser_allowance: 0, respect_target_budget: true,
+    browser_allowance: 0, allow_writes: false, allow_deletes: false, respect_target_budget: true,
   },
   oob: { mode: '', base: '', serves_content: false, grace_seconds: 60 },
   custom_payloads: [],
@@ -114,6 +114,7 @@ const SETTINGS_BODY = {
   vocabulary: VOCABULARY,
   validation: VALIDATION,
   retired_classes: null,
+  write_inputs: { writes: 12, deletes: 1 },
 };
 
 // THE ROUTE IS PART OF THE CONTRACT, AND THIS MOCK USED TO HIDE IT.
@@ -228,7 +229,7 @@ test('validation is indexed by field so a problem lands on its own control', () 
 // served by utils.GetTargetVectorSelection; nginx strips the /api prefix.
 test('the endpoint list is read from the per-target selection route', async () => {
   render(<AttackVectorConfigureModal show handleClose={() => {}} activeTarget={TARGET} />);
-  await waitFor(() => expect(screen.getByText('2 of 5 vectors')).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText('2 of 5 vectors will be tested')).toBeInTheDocument());
 
   const gets = global.fetch.mock.calls
     .filter(([, init]) => !init || !init.method || init.method === 'GET')
@@ -249,7 +250,7 @@ test('the tab reports a 404 when the selection route is not the one the server s
   selectionRoute = `/api/sqli/${TARGET.id}/sqlmap/selection`;
   render(<AttackVectorConfigureModal show handleClose={() => {}} activeTarget={TARGET} />);
   await waitFor(() => expect(screen.getByText(/HTTP 404/)).toBeInTheDocument());
-  expect(screen.queryByText('2 of 5 vectors')).not.toBeInTheDocument();
+  expect(screen.queryByText('2 of 5 vectors will be tested')).not.toBeInTheDocument();
 });
 
 test('a write goes to the same per-target route the list was read from', async () => {
@@ -267,11 +268,11 @@ test('a write goes to the same per-target route the list was read from', async (
 
 test('the endpoint tab shows the SERVER counts, not a sum over the rows', async () => {
   render(<AttackVectorConfigureModal show handleClose={() => {}} activeTarget={TARGET} />);
-  await waitFor(() => expect(screen.getByText('2 of 5 vectors')).toBeInTheDocument());
-  expect(screen.getByText(/4 of 5 selected/)).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByText('2 of 5 vectors will be tested')).toBeInTheDocument());
+  expect(screen.getByText(/^4 selected, 1 switched off\.$/)).toBeInTheDocument();
   // The gap between chosen and sent is stated. Without it a clean result for 5 vectors reads as
   // 5 tested when 2 were.
-  expect(screen.getByText(/2 selected vectors will not be sent/)).toBeInTheDocument();
+  expect(screen.getByText(/2 selected vectors cannot be tested/)).toBeInTheDocument();
 });
 
 test('endpoints are grouped by domain, hosts alphabetical', async () => {
@@ -323,14 +324,14 @@ test('an endpoint reply without a vectors array is refused, not read as an empty
   render(<AttackVectorConfigureModal show handleClose={() => {}} activeTarget={TARGET} />);
   await waitFor(() => expect(screen.getByText(/no vectors array/)).toBeInTheDocument());
   // And nothing claims a zero: no count is drawn at all.
-  expect(screen.queryByText(/will be scanned/)).toBeNull();
-  expect(screen.queryByText(/of 5 selected/)).toBeNull();
+  expect(screen.queryByText(/will be tested/)).toBeNull();
+  expect(screen.queryByText(/^\d+ selected/)).toBeNull();
 });
 
 test('the search box filters the endpoint rows', async () => {
   render(<AttackVectorConfigureModal show handleClose={() => {}} activeTarget={TARGET} />);
   await waitFor(() => expect(screen.getByText('alpha.example.test')).toBeInTheDocument());
-  fireEvent.change(screen.getByLabelText('Filter endpoints'), { target: { value: 'beta' } });
+  fireEvent.change(screen.getByLabelText('Filter vectors'), { target: { value: 'beta' } });
   await waitFor(() => expect(screen.queryByText('alpha.example.test')).toBeNull());
   expect(screen.getByText('beta.example.test')).toBeInTheDocument();
 });
@@ -344,8 +345,10 @@ test('the class list is built from the served vocabulary, including a class no l
   // If the form were hand written this would pass with the server sending nothing at all, so the
   // fixture names a class that appears in no constant in this app.
   await waitFor(() => expect(screen.getByText('NEWCLASS')).toBeInTheDocument());
+  // The full name is read first, and the short code stays beside it.
+  expect(screen.getByText('Server-side template injection')).toBeInTheDocument();
   expect(screen.getByText('SSTI')).toBeInTheDocument();
-  expect(screen.getByText('7 probes')).toBeInTheDocument();
+  expect(screen.getByText(/^7 tests/)).toBeInTheDocument();
   expect(screen.getByText('2 of 3 classes enabled.')).toBeInTheDocument();
 });
 
@@ -362,11 +365,30 @@ test('the class list is exactly the served list, with nothing added and nothing 
   expect(screen.getByText(`2 of ${names.length} classes enabled.`)).toBeInTheDocument();
 });
 
+test('changing the default depth takes the classes on the old default with it', () => {
+  const cfg = {
+    tier: 'reduced',
+    classes: { ssti: { tier: 'reduced', enabled: true }, sql: { tier: 'opt_in' }, onerisk: { tier: 'reduced' } },
+  };
+  const classes = [
+    { key: 'ssti', tiers: ['reduced', 'full'] },
+    { key: 'sql', tiers: ['reduced', 'full', 'opt_in'] },
+    { key: 'onerisk', tiers: ['reduced'] },
+  ];
+  expect(withDefaultDepth(cfg, classes, 'full')).toEqual({
+    tier: 'full',
+    classes: { ssti: { tier: 'full', enabled: true }, sql: { tier: 'opt_in' }, onerisk: { tier: 'reduced' } },
+  });
+});
+
 test('a class with one tier gets no depth control, and one with two does', async () => {
   await openTab('Investigate settings');
   await waitFor(() => expect(screen.getByText('NEWCLASS')).toBeInTheDocument());
-  expect(screen.getByLabelText('Depth for SSTI')).toBeInTheDocument();
+  expect(screen.getByLabelText('Depth for Server-side template injection')).toBeInTheDocument();
   expect(screen.queryByLabelText('Depth for NEWCLASS')).toBeNull();
+  // Words on the screen, and the saved codes under them.
+  const depths = within(screen.getByLabelText('Depth for Server-side template injection')).getAllByRole('option');
+  expect(depths.map((o) => [o.value, o.textContent])).toEqual([['reduced', 'Quick'], ['full', 'Full']]);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -392,19 +414,15 @@ test('a class with one risk level gets no ceiling control, and one with two does
 
   // ONERISK declares R0 and is stored at R0: there is nothing to choose, so there is no control,
   // the same rule the depth control follows.
-  expect(screen.queryByLabelText('Maximum risk for ONERISK')).toBeNull();
-  // Scoped to that class's own row: 'up to R0' is also an option inside another class's select,
-  // and a test that matched it there would pass with this row rendering nothing at all.
-  const row = screen.getByText('ONERISK').closest('div');
-  expect(within(row).getByText('up to R0')).toBeInTheDocument();
+  expect(screen.queryByLabelText('What a test may do for ONERISK')).toBeNull();
 
   // SSTI declares R1 and the stored document says R2, which is the shape every document saved
   // before this change has. Both stay offered, and the select is not blank.
-  const select = screen.getByLabelText('Maximum risk for SSTI');
-  expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['up to R1', 'up to R2']);
+  const select = screen.getByLabelText('What a test may do for Server-side template injection');
+  expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Save a harmless value', 'Create or change records']);
   expect(select).toHaveValue('R2');
   // R3 is in the global vocabulary and in no class here, so it must not be offered anywhere.
-  expect(screen.queryByText('up to R3')).toBeNull();
+  expect(screen.queryByText('Damage data or slow the server down')).toBeNull();
 });
 
 test('a ceiling that refuses some of the class\'s probes is reported on that control', async () => {
@@ -430,15 +448,17 @@ test('the tab says what the Investigate button does with what is configured here
   // not drive. StartTriageRun reads it now, so the sentence is a statement rather than a caveat.
   await openTab('Investigate settings');
   await waitFor(() => expect(
-    screen.getByText(/reflection passes first and then the classifiers configured here/),
+    screen.getByText(/first checks which values come back in a response\. Then it runs the attack checks/),
   ).toBeInTheDocument());
 });
 
 test('a point the class never reaches is shown with the reason rather than omitted', async () => {
   await openTab('Investigate settings');
   await waitFor(() => expect(screen.getByText('NEWCLASS')).toBeInTheDocument());
-  const never = screen.getByText('cookie never');
-  expect(never).toHaveAttribute('title', 'no cookie parser reaches this sink');
+  const never = screen.getByText(/Not possible in: cookie/, { selector: 'span' });
+  expect(never).toHaveAttribute('title', 'Cookie: no cookie parser reaches this sink');
+  // One word for the part after #, here and in the lists of vectors.
+  expect(screen.getByText(/Not possible in: hash/, { selector: 'span' })).toBeInTheDocument();
 });
 
 test('a warning from the stored document is rendered at its own field', async () => {
@@ -469,10 +489,32 @@ test('save PUTs the whole document and reports what would run', async () => {
   // A class whose ceiling control is not rendered still travels in the document at its stored
   // value. Dropping it would be a partial write to a full-document endpoint.
   expect(sent.settings.classes.onerisk).toEqual({ enabled: true, tier: 'reduced', max_risk: 'R0' });
-  await waitFor(() => expect(screen.getByText(/Saved\. 2 classes will run\./)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(/Saved\. 2 attack classes will run\./)).toBeInTheDocument());
 
   // The server's normalised document is the new baseline, so a saved form is a clean form.
   expect(screen.queryByText(/has unsaved changes/)).not.toBeInTheDocument();
+});
+
+test('requests that change data have two switches, off, with what they leave out', async () => {
+  let sent = null;
+  putHandler = (body) => {
+    sent = body;
+    return jsonResponse({ scope_target_id: TARGET.id, saved: true, settings: body.settings, validation: VALIDATION, retired_classes: [] });
+  };
+  await openTab('Investigate settings');
+  const writes = await screen.findByLabelText('Also test POST, PUT and PATCH (this writes to the target)');
+  const deletes = screen.getByLabelText('Also test DELETE (this deletes data on the target)');
+  expect(writes).not.toBeChecked();
+  expect(deletes).not.toBeChecked();
+  expect(screen.getByText(/12 of the chosen inputs are left out because this is off\./)).toBeInTheDocument();
+  expect(screen.getByText(/1 of the chosen inputs is left out because this is off\./)).toBeInTheDocument();
+
+  fireEvent.click(writes);
+  expect(screen.getByText(/12 of the chosen inputs are tested this way\./)).toBeInTheDocument();
+  fireEvent.click(screen.getByText('Save'));
+  await waitFor(() => expect(sent).toBeTruthy());
+  expect(sent.settings.pacing.allow_writes).toBe(true);
+  expect(sent.settings.pacing.allow_deletes).toBe(false);
 });
 
 test('a refused save keeps the typed document and puts each problem on its control', async () => {
@@ -495,15 +537,15 @@ test('a refused save keeps the typed document and puts each problem on its contr
   }, false, 400);
 
   await openTab('Investigate settings');
-  await waitFor(() => expect(screen.getByLabelText('Probes per slot')).toBeInTheDocument());
-  fireEvent.change(screen.getByLabelText('Probes per slot'), { target: { value: '0' } });
+  await waitFor(() => expect(screen.getByLabelText('Requests per input')).toBeInTheDocument());
+  fireEvent.change(screen.getByLabelText('Requests per input'), { target: { value: '0' } });
   fireEvent.click(screen.getByText('Save'));
 
   await waitFor(() => expect(
     screen.getByText(/A per-slot budget of zero makes every slot report exhausted/),
   ).toBeInTheDocument());
   // Nothing was written, so the form still holds what the operator typed.
-  expect(screen.getByLabelText('Probes per slot')).toHaveValue(0);
+  expect(screen.getByLabelText('Requests per input')).toHaveValue(0);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -521,7 +563,9 @@ test('a payload must be given exactly one class, and there is no all', async () 
   await addPayload();
   const select = screen.getByLabelText('Attack class for cp-1');
   const options = within(select).getAllByRole('option').map((o) => o.textContent);
-  expect(options).toEqual(['Choose one class', 'SSTI (62 probes)', 'NEWCLASS (7 probes)', 'ONERISK (3 probes)']);
+  expect(options).toEqual([
+    'Choose one', 'Server-side template injection (62 tests)', 'NEWCLASS (7 tests)', 'ONERISK (3 tests)',
+  ]);
   expect(options.some((o) => /all/i.test(o))).toBe(false);
   expect(select).toHaveValue('');
 });
@@ -543,9 +587,9 @@ test('a payload must be given a detection rule, and inherit is a choice rather t
 test('an insertion point the chosen class never reaches cannot be ticked', async () => {
   await addPayload();
   fireEvent.change(screen.getByLabelText('Attack class for cp-1'), { target: { value: 'newclass' } });
-  const cookie = screen.getByLabelText('cookie');
+  const cookie = screen.getByLabelText('Cookie');
   expect(cookie).toBeDisabled();
-  expect(screen.getByLabelText('query')).not.toBeDisabled();
+  expect(screen.getByLabelText('Query')).not.toBeDisabled();
 });
 
 test('a collision refusal is shown on the payload, naming what already owns those bytes', async () => {
@@ -618,7 +662,7 @@ test('a retired class is named rather than silently dropped', async () => {
   settingsBody = { ...SETTINGS_BODY, retired_classes: ['example', 'ldap'] };
   await openTab('Investigate settings');
   await waitFor(() => expect(
-    screen.getByText(/Removed from this document because nothing would run them/),
+    screen.getByText(/Removed from these settings, because the app no longer has these checks/),
   ).toBeInTheDocument());
   expect(screen.getByText(/example, ldap/)).toBeInTheDocument();
 });
@@ -737,7 +781,7 @@ test('a gate the server did not evaluate leaves the control off rather than assu
   await waitFor(() => expect(screen.getByText('Session renewal')).toBeInTheDocument());
 
   expect(screen.getByLabelText('Renew the session automatically during a run')).toBeDisabled();
-  expect(screen.getByText(/could not be checked/)).toBeInTheDocument();
+  expect(screen.getByText(/could not check if this session can be renewed/)).toBeInTheDocument();
 });
 
 test('the interval shown is the measured one, with the measurement it came from', async () => {
@@ -842,7 +886,7 @@ test('a credential the gate refuses cannot be picked, and its reason is shown be
   await openTab('Investigate settings');
   await waitFor(() => expect(screen.getByText('Session renewal')).toBeInTheDocument());
 
-  const picker = screen.getByLabelText('Credential to renew');
+  const picker = screen.getByLabelText('Session to renew');
   const values = Array.from(picker.querySelectorAll('option')).map((o) => o.value);
   expect(values).toContain('tok-1');
   expect(values).not.toContain('tok-2');
@@ -911,10 +955,10 @@ test('a stored credential the gate now refuses leaves the picker valid and the s
   await openTab('Investigate settings');
   await waitFor(() => expect(screen.getByText('Session renewal')).toBeInTheDocument());
 
-  const picker = screen.getByLabelText('Credential to renew');
+  const picker = screen.getByLabelText('Session to renew');
   expect(picker.value).toBe('tok-1');
   expect(screen.getByLabelText('Renew the session automatically during a run')).not.toBeChecked();
-  expect(screen.getByText(/no longer available for renewal/)).toBeInTheDocument();
+  expect(screen.getByText(/can no longer be renewed/)).toBeInTheDocument();
   expect(screen.getByText(/older than the measured 15m lifetime/)).toBeInTheDocument();
 });
 
@@ -938,7 +982,7 @@ test('a renewal the gate has revoked is sent as off rather than wedging every sa
 
   await openTab('Investigate settings');
   await waitFor(() => expect(screen.getByText('Session renewal')).toBeInTheDocument());
-  expect(screen.getByText(/no longer permitted, so it is shown off/)).toBeInTheDocument();
+  expect(screen.getByText(/no longer allowed, so it is shown off/)).toBeInTheDocument();
 
   fireEvent.click(screen.getByText('Save'));
   await waitFor(() => expect(sent).not.toBeNull());
@@ -965,7 +1009,7 @@ test('only a refusal a refresh could lift is offered a prove button', () => {
     const action = renewalProofAction({ ...base, usable: false, code });
     expect(action).not.toBeNull();
     expect(action.tokenId).toBe('tok-1');
-    expect(action.what).toMatch(/Replays the recorded login/);
+    expect(action.what).toMatch(/Runs the recorded login/);
   });
 
   // An out-of-scope mint gets NO button. Offering one is offering to do what the engagement
@@ -987,7 +1031,7 @@ test('the proof sentence is the server answer, and says plainly when nothing was
     code: 'mint_out_of_scope',
     detail: 'The linked auth flow would send to sso.vendor.test, which is outside this engagement.',
   });
-  expect(refused).toContain('NOTHING WAS SENT.');
+  expect(refused).toContain('Nothing was sent.');
   expect(refused).toContain('sso.vendor.test');
 
   const proven = renewalProofSentence({
@@ -996,7 +1040,7 @@ test('the proof sentence is the server answer, and says plainly when nothing was
     code: 'proven',
     detail: 'A refresh was performed: a DIFFERENT credential came back (aaaa1111 became bbbb2222).',
   });
-  expect(proven).toContain('A refresh was performed.');
+  expect(proven).toContain('The renewal works.');
   expect(proven).toContain('aaaa1111 became bbbb2222');
 });
 
@@ -1027,7 +1071,7 @@ test('pressing prove asks the server to take one, and the gate it answers with i
 
   // Before: refused, and the action that would lift it is on screen beside the reason.
   expect(screen.getByLabelText('Renew the session automatically during a run')).toBeDisabled();
-  fireEvent.click(screen.getByText('Prove the refresh now'));
+  fireEvent.click(screen.getByText('Test the renewal now'));
 
   await waitFor(() => expect(document.querySelector('[data-testid="refresh-proof-tok-1"]')).not.toBeNull());
 
@@ -1070,13 +1114,13 @@ test('a refusal to send is reported as a refusal and the control stays unavailab
 
   await openTab('Investigate settings');
   await waitFor(() => expect(screen.getByText('Session renewal')).toBeInTheDocument());
-  fireEvent.click(screen.getByText('Take a fresh proof now'));
+  fireEvent.click(screen.getByText('Test the renewal again'));
 
   await waitFor(() => expect(document.querySelector('[data-testid="refresh-proof-tok-1"]')).not.toBeNull());
   const panel = document.querySelector('[data-testid="refresh-proof-tok-1"]');
   expect(panel.getAttribute('data-proof-code')).toBe('mint_out_of_scope');
   expect(panel.textContent).toContain('NOTHING WAS SENT');
-  expect(panel.textContent).toContain('OUTSIDE this engagement');
+  expect(panel.textContent).toContain('out of scope');
   expect(screen.getByLabelText('Renew the session automatically during a run')).toBeDisabled();
 });
 
@@ -1108,7 +1152,7 @@ test('FAILFIRST D: the prove button does not promise a proof this screen cannot 
   const base = GATE_UNPROVEN.options[0];
   ['never_proven', 'proof_stale', 'proof_broken'].forEach((code) => {
     const action = renewalProofAction({ ...base, usable: false, code });
-    expect(action.what).toMatch(/Replays the recorded login/);
+    expect(action.what).toMatch(/Runs the recorded login/);
     expect(action.what).not.toMatch(/the proof is recorded and this control becomes available/);
     expect(action.what).not.toMatch(/proof is recorded/);
   });
@@ -1135,22 +1179,21 @@ test('FAILFIRST D2: an attempt that changed the credential without lifting the g
 
   await openTab('Investigate settings');
   await waitFor(() => expect(screen.getByText('Session renewal')).toBeInTheDocument());
-  fireEvent.click(screen.getByText('Prove the refresh now'));
+  fireEvent.click(screen.getByText('Test the renewal now'));
   await waitFor(() => expect(document.querySelector('[data-testid="refresh-proof-tok-1"]')).not.toBeNull());
 
   const panel = document.querySelector('[data-testid="refresh-proof-tok-1"]');
   expect(panel.getAttribute('data-proof-code')).toBe('not_proven');
   // The screen must not leave the operator to work out that nothing changed.
-  expect(panel.textContent).toMatch(/NO PROOF WAS RECORDED/);
+  expect(panel.textContent).toMatch(/did not show that the new session works/);
   expect(screen.getByLabelText('Renew the session automatically during a run')).toBeDisabled();
 });
 
 test('the button says what it does and does not restate the refusal above it', () => {
   const action = renewalProofAction({ ...GATE_UNPROVEN.options[0], usable: false, code: 'never_proven' });
   // What pressing it does, and where the answer lands. Both are facts about this component.
-  expect(action.what).toMatch(/Replays the recorded login/);
-  expect(action.what).toMatch(/asks the server to judge what came back/);
-  expect(action.what).toMatch(/whether or not it counts as a proof/);
+  expect(action.what).toMatch(/Runs the recorded login/);
+  expect(action.what).toMatch(/shows here if a new session came back that works/);
 
   // AND NOT A SECOND COPY OF THE SERVER'S SENTENCE. The gate's refusal is rendered verbatim a few
   // lines above this button and now names the Session Manager itself; saying it again here put the
@@ -1165,9 +1208,32 @@ test('a refresh that was performed and not proven does not open with the words o
     code: 'not_honoured',
     detail: 'A DIFFERENT credential came back (aaaa1111 became bbbb2222), but the target did not honour it.',
   });
-  expect(notProven.startsWith('A refresh was performed.')).toBe(false);
-  expect(notProven).toContain('NO PROOF WAS RECORDED');
-  expect(notProven).toContain('automatic renewal is still refused');
+  expect(notProven.startsWith('The renewal works.')).toBe(false);
+  expect(notProven).toContain('did not show that the new session works');
+  expect(notProven).toContain('automatic renewal stays off');
   // The server's own detail is still there, verbatim and unedited.
   expect(notProven).toContain('did not honour it');
+});
+
+test('a gap of the app itself is not shown to the person who only configures a run', async () => {
+  settingsBody = {
+    ...SETTINGS_BODY,
+    validation: { ...VALIDATION, isolation_checks_not_run: ['one', 'two'] },
+  };
+  await openTab('Investigate settings');
+  await waitFor(() => expect(screen.getByText('NEWCLASS')).toBeInTheDocument());
+  expect(screen.queryByText(/isolation checks/)).toBeNull();
+});
+
+test('the callback settings use the words of Settings and keep the saved values', async () => {
+  await openTab('Investigate settings');
+  const mode = await screen.findByLabelText('Type of callback server');
+  expect(within(mode).getAllByRole('option').map((o) => [o.value, o.textContent])).toEqual([
+    ['', 'None'],
+    ['wildcard_dns', 'Host name (sees DNS and HTTP)'],
+    ['http_path', 'Web address (sees HTTP only)'],
+  ]);
+  expect(screen.getByLabelText('Address of the callback server')).toBeInTheDocument();
+  expect(screen.getByLabelText('Wait for callbacks (seconds)')).toHaveValue(60);
+  expect(screen.queryByText(/collaborator server|Grace|Base host/)).toBeNull();
 });

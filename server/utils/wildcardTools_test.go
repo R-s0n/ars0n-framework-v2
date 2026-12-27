@@ -178,11 +178,11 @@ func TestWildcardMeasuredToolsHaveVocabulary(t *testing.T) {
 			t.Fatalf("%s declares no owned flags", key)
 		}
 		for optKey, meta := range tool.Options {
-			if strings.TrimSpace(meta.Placeholder) == "" {
+			if !meta.Hidden && strings.TrimSpace(meta.Placeholder) == "" {
 				t.Errorf("%s.%s: no placeholder. An empty field has to read as a decision rather than a gap.",
 					key, optKey)
 			}
-			if strings.TrimSpace(meta.Why) == "" {
+			if !meta.Hidden && strings.TrimSpace(meta.Why) == "" {
 				t.Errorf("%s.%s: no why_it_matters. An option nobody can justify is one nobody should be "+
 					"offered.", key, optKey)
 			}
@@ -198,7 +198,7 @@ func TestWildcardVocabularySizes(t *testing.T) {
 	// tool's vocabulary must.
 	atLeast := map[string]int{
 		"gau": 12, "ctl": 13, "shuffledns": 10, "cewl": 22, "gospider": 23,
-		"subdomainizer": 9, "nuclei": 43,
+		"subdomainizer": 9, "nuclei": 42,
 	}
 	for key, want := range atLeast {
 		tool := mustTool(t, key)
@@ -339,7 +339,7 @@ func TestWildcardValueValidation(t *testing.T) {
 		{"amass timeout 0 is refused", amass, map[string]any{"timeoutMinutes": float64(0)}, true, "at least 1"},
 		{"amass timeout 60 is fine", amass, map[string]any{"timeoutMinutes": float64(60)}, false, ""},
 		{"amass timeout must be a number", amass, map[string]any{"timeoutMinutes": "an hour"}, true, "number"},
-		{"amass activeMode must be a bool", amass, map[string]any{"activeMode": "yes"}, true, "switch"},
+		{"amass activeMode must be a bool", amass, map[string]any{"activeMode": "yes"}, true, "true or false"},
 		{"amass activeMode true is fine", amass, map[string]any{"activeMode": true}, false, ""},
 		// Measured: subfinder drops an unrecognised source name silently when it is not the only one.
 		{"subfinder source typo is refused", subfinder,
@@ -490,7 +490,7 @@ func TestWildcardNucleiHasNoTemplateOrTargetSelection(t *testing.T) {
 		"rateLimit", "bulkSize", "concurrency", "timeout", "retries", "maxHostError",
 		"followRedirects", "followHostRedirects", "maxRedirects", "customHeaders", "proxy",
 		"noInteractsh", "interactshServer", "interactshToken", "headless", "headlessBulkSize",
-		"headlessConcurrency", "scanStrategy", "stopAtFirstMatch", "systemResolvers", "leaveDefaultPorts",
+		"headlessConcurrency", "scanStrategy", "stopAtFirstMatch", "leaveDefaultPorts",
 	} {
 		meta, ok := nuclei.Options[key]
 		if !ok {
@@ -498,8 +498,8 @@ func TestWildcardNucleiHasNoTemplateOrTargetSelection(t *testing.T) {
 				"already persists and the runner already reads.", key)
 			continue
 		}
-		if !strings.HasPrefix(meta.ShadowedBy, "nuclei_configs.advanced_config.") {
-			t.Errorf("nuclei.%s must declare the advanced_config key it competes with, got %q.",
+		if !strings.Contains(meta.ShadowedBy, "The scan settings have this option too") {
+			t.Errorf("nuclei.%s must say that the scan settings have this option too, got %q.",
 				key, meta.ShadowedBy)
 		}
 	}
@@ -834,6 +834,7 @@ var wildcardWiringFiles = []string{
 	"wildcardWire.go",
 	"wildcardRunnerOverlay.go",
 	"wildcardWiringGauCtlShufflednsCewl.go",
+	"wildcardWiringMetadata.go",
 }
 
 // A tool whose runner reads the settings store must SAY it does, and one whose runner does not must

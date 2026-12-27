@@ -106,16 +106,44 @@ func jwtExpiry(token string) (time.Time, bool) {
 	}
 	raw := strings.Trim(strings.TrimSpace(string(claims.Exp)), `"`)
 	seconds, err := strconv.ParseFloat(raw, 64)
-	if err != nil || seconds <= 0 {
+	if err != nil {
 		return time.Time{}, false
 	}
-	// Milliseconds, which some issuers use. Read as seconds, exp 1754408107000 becomes the year 57573
-	// and a token twelve days dead is treated as valid for the next fifty thousand. The threshold is
-	// far above any real seconds value: 1e11 seconds is the year 5138.
+	return unixDate(seconds)
+}
+
+// unixDate reads a date claim of a token. It is false for a number that is no date.
+//
+// Some issuers write milliseconds. Read as seconds, exp 1754408107000 becomes the year 57573 and a token
+// twelve days dead is treated as valid for the next fifty thousand. The threshold is far above any real
+// seconds value: 1e11 seconds is the year 5138.
+func unixDate(seconds float64) (time.Time, bool) {
 	if seconds > 1e11 {
 		seconds /= 1000
 	}
-	return time.Unix(int64(seconds), 0), true
+	if !(seconds > 0) || seconds >= lastJSONSecond {
+		return time.Time{}, false
+	}
+	whole := int64(seconds)
+	return time.Unix(whole, int64((seconds-float64(whole))*1e9)), true
+}
+
+// lastJSONSecond is the start of the year 9999. encoding/json refuses a date after that year, and one such
+// date in a list of sessions made the whole answer empty.
+const lastJSONSecond = 253370764800
+
+// lifetimeSeconds turns a Max-Age or expires_in into a duration. Above 292 years a duration overflows, and a
+// lifetime written in milliseconds came out as already expired.
+func lifetimeSeconds(n int64) time.Duration {
+	const century = 100 * 365 * 24 * 3600
+	if n > century {
+		n = century
+	}
+	return time.Duration(n) * time.Second
+}
+
+func dateFitsJSON(t time.Time) bool {
+	return t.Unix() < lastJSONSecond
 }
 
 // humaniseDuration is for a sentence an operator reads, not for arithmetic.
@@ -173,15 +201,13 @@ func applySessionTokens(raw, scopeTargetID string) (string, []string) {
 		// preview, the position list and every finding still claimed it was there.
 		if strings.Contains(line, "§") || fuzzTokenRe.MatchString(line) {
 			notes = append(notes, fmt.Sprintf(
-				"%s was NOT refreshed from the Session Manager because it carries a fuzz position. "+
-					"Replacing it would delete the marker and silently drop that position from the step.",
+				"%s was not updated from the Session Manager, because this step fuzzes it.",
 				strings.TrimSpace(name)))
 			continue
 		}
 		lines[i] = strings.TrimSpace(name) + ": " + fresh
 		notes = append(notes, fmt.Sprintf(
-			"%s was replaced with the current value from the Session Manager, so this step is not "+
-				"replaying the credential frozen into it when it was seeded.", strings.TrimSpace(name)))
+			"%s now has the current value from the Session Manager.", strings.TrimSpace(name)))
 	}
 	out := strings.Join(lines, "\n")
 	if hadBody {

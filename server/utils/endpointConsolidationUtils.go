@@ -10,9 +10,11 @@ package utils
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -77,17 +79,47 @@ type ConsolidatedParameter struct {
 	Frequency     int      `json:"frequency"`
 }
 
+// CountConsolidatedURLEndpoints answers how many endpoints a target has, without the removed ones.
+func CountConsolidatedURLEndpoints(w http.ResponseWriter, r *http.Request) {
+	var count int
+	if err := dbPool.QueryRow(r.Context(), `
+		SELECT COUNT(*) FROM consolidated_url_endpoints
+		WHERE scope_target_id = $1 AND deleted_at IS NULL`, mux.Vars(r)["scope_target_id"]).Scan(&count); err != nil {
+		log.Printf("[ERROR] Failed to count consolidated endpoints: %v", err)
+		http.Error(w, "Failed to count endpoints", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]int{"count": count})
+}
+
 func GetConsolidatedURLEndpoints(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	scopeTargetID := vars["scope_target_id"]
+
+	// The recorded headers and request bodies are most of the answer on a large target, and no list
+	// shows them. They are empty unless asked for with ?details=true.
+	recorded := `'{}'::jsonb, '{}'::jsonb`
+	requestBody := `''`
+	if r.URL.Query().Get("details") == "true" {
+		recorded = `e.headers, e.response_headers`
+		requestBody = `COALESCE(e.request_body,'')`
+	}
+	page := ""
+	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 {
+		page = fmt.Sprintf(" LIMIT %d", n)
+		if from, err := strconv.Atoi(r.URL.Query().Get("offset")); err == nil && from > 0 {
+			page += fmt.Sprintf(" OFFSET %d", from)
+		}
+	}
 
 	// The parameters used to be fetched with a query per endpoint, which is a thousand round trips
 	// on a real target. One lateral join instead.
 	query := `
 		SELECT e.id, e.scope_target_id, e.url, e.normalized_url, e.domain, e.path, e.method,
-		       e.is_direct, e.origin_url, e.status_codes, e.headers, e.response_headers,
+		       e.is_direct, e.origin_url, e.status_codes, ` + recorded + `,
 		       e.request_count, e.first_seen, e.last_seen, e.sources,
-		       COALESCE(e.request_body,''), COALESCE(e.content_type,''),
+		       ` + requestBody + `, COALESCE(e.content_type,''),
 		       COALESCE(e.validation_status,'not_validated'), e.validation_reason_code,
 		       e.validation_reason, e.validation_confidence, e.validation_testable,
 		       e.override_status, e.override_note, e.manual_added, e.pinned, COALESCE(e.notes,''),
@@ -104,10 +136,9 @@ func GetConsolidatedURLEndpoints(w http.ResponseWriter, r *http.Request) {
 		  FROM consolidated_url_parameters cp WHERE cp.endpoint_id = e.id
 		) p ON TRUE
 		WHERE e.scope_target_id = $1
-		ORDER BY e.is_direct DESC, e.domain, e.path
-	`
+		ORDER BY e.is_direct DESC, e.domain, e.path, e.id` + page
 
-	rows, err := dbPool.Query(context.Background(), query, scopeTargetID)
+	rows, err := dbPool.Query(r.Context(), query, scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to query consolidated endpoints: %v", err)
 		http.Error(w, "Failed to query endpoints", http.StatusInternalServerError)

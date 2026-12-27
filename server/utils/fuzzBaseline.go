@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
@@ -67,8 +69,10 @@ func baselineStepFor(step FuzzStep) FuzzStep {
 	for k, v := range step.Options {
 		options[k] = v
 	}
+	// Set to nothing rather than removed: the flow's defaults are laid under these options when the step
+	// is rendered, and a default filter would come back for a key that is merely missing.
 	for _, key := range baselineNeutralisedOptions {
-		delete(options, key)
+		options[key] = nil
 	}
 	// Everything is a finding here: the point is to see the answer, whatever it is.
 	options["matchStatus"] = "all"
@@ -110,36 +114,99 @@ func captureFuzzBaselines(ctx context.Context, runID, scopeTargetID string, step
 	return captured, notes
 }
 
-func captureBaselineForStep(ctx context.Context, runID, scopeTargetID string, step FuzzStep,
-	dir string, scope *ScanScope) (int, error) {
+// runFuzzCanary sends a control step and reads back what ffuf reported for it.
+func runFuzzCanary(ctx context.Context, scopeTargetID string, control FuzzStep, name, dir string,
+	scope *ScanScope) (report ffufResultFile, outFile string, err error) {
 
-	control := baselineStepFor(step)
-	reqFile := fmt.Sprintf("%s/%s.baseline.req", dir, step.ID)
-	outFile := fmt.Sprintf("%s/%s.baseline.json", dir, step.ID)
+	reqFile := fmt.Sprintf("%s/%s.%s.req", dir, control.ID, name)
+	outFile = fmt.Sprintf("%s/%s.%s.json", dir, control.ID, name)
 
 	rendered := RenderFuzzStepFor(ctx, control, scope, scopeTargetID, reqFile, outFile)
 	if len(rendered.Errors) > 0 {
-		return 0, fmt.Errorf("%s", rendered.Errors[0])
+		return report, outFile, fmt.Errorf("%s", rendered.Errors[0])
 	}
 	if err := os.WriteFile(reqFile, []byte(rendered.Raw), 0o644); err != nil {
-		return 0, err
+		return report, outFile, err
+	}
+	if err := writeFuzzLists(rendered); err != nil {
+		return report, outFile, err
 	}
 
 	// Short and hard. A control is one request per position; if it has not answered in two minutes it
-	// is not going to, and the run has already finished everything it was asked to do.
+	// is not going to.
 	runCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	if _, err := exec.CommandContext(runCtx, "docker",
 		append([]string{"exec", ffufContainer, "ffuf"}, rendered.Args...)...).CombinedOutput(); err != nil {
-		return 0, fmt.Errorf("ffuf: %w", err)
+		return report, outFile, fmt.Errorf("ffuf: %w", err)
 	}
 
 	raw, err := os.ReadFile(outFile)
 	if err != nil {
-		return 0, err
+		return report, outFile, err
 	}
-	var report ffufResultFile
-	if err := json.Unmarshal(raw, &report); err != nil {
+	return report, outFile, json.Unmarshal(raw, &report)
+}
+
+// fuzzHostSilent sends the step's own request once with the canary as its payload, and explains it when
+// nothing answers. ffuf exits 0 with an empty report for a dead host, exactly as it does for a wordlist
+// that found nothing, so without this a step that reached nobody was a success with advice about
+// wordlists. Empty means go ahead: a check that could not be made must not stop a step.
+func fuzzHostSilent(ctx context.Context, runID, scopeTargetID string, step FuzzStep, dir string,
+	scope *ScanScope) string {
+
+	// When the host itself is what the step is trying names for, a made-up one is expected to be silent.
+	if fuzzTokenRe.MatchString(HostFromRawRequest(step.RawRequest)) {
+		return ""
+	}
+	control := baselineStepFor(step)
+	control.Options["captureEvidence"] = false
+	// Asked twice, so one lost packet does not cost the operator the step.
+	for attempt := 0; attempt < 2; attempt++ {
+		report, _, err := runFuzzCanary(ctx, scopeTargetID, control, "check", dir, scope)
+		if err != nil || len(report.Results) > 0 || fuzzRunCancelled(ctx, runID) {
+			return ""
+		}
+	}
+	return fuzzSilenceText(fuzzRequestURL(step.RawRequest, step.Scheme),
+		effectiveFuzzOptions(loadFuzzDefaults(ctx, scopeTargetID), step.Options))
+}
+
+func fuzzSilenceText(requestURL string, options map[string]any) string {
+	host := hostPortOf(requestURL)
+	why := ""
+	if proxy, _ := options["proxyURL"].(string); strings.TrimSpace(proxy) != "" {
+		why = "This step sends through a proxy, so check that the proxy is running."
+	} else if conn, err := TargetEgressDialContext(nil)(context.Background(), "tcp", host); err != nil {
+		why = "Reason: " + noAnswerReason(err) + "."
+	} else {
+		conn.Close()
+		why = "The connection opened but no web response came back. Check whether the step should use http or https."
+	}
+	return "No response from " + host + ", so the wordlist was not sent. " + why
+}
+
+// hostPortOf is the host and port a URL connects to, with the scheme's own port filled in.
+func hostPortOf(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+	port := u.Port()
+	if port == "" {
+		port = "80"
+		if u.Scheme == "https" {
+			port = "443"
+		}
+	}
+	return net.JoinHostPort(u.Hostname(), port)
+}
+
+func captureBaselineForStep(ctx context.Context, runID, scopeTargetID string, step FuzzStep,
+	dir string, scope *ScanScope) (int, error) {
+
+	report, outFile, err := runFuzzCanary(ctx, scopeTargetID, baselineStepFor(step), "baseline", dir, scope)
+	if err != nil {
 		return 0, err
 	}
 	if len(report.Results) == 0 {

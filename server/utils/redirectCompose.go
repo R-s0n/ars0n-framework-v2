@@ -32,8 +32,7 @@ func ComposeREcollapse(v VectorInput, settings map[string]any, reportPath string
 
 	webhook := strings.TrimSpace(stringifySetting(v.Section["listeningWebhookURL"]))
 	if webhook == "" {
-		return nil, []string{"No listening webhook URL is configured, so there is nothing to build " +
-			"payloads out of. Set it on the Webhook tab of this tool's Config."}
+		return nil, []string{"No webhook URL is set. Set it in " + webhookSettingPlaces + "."}
 	}
 
 	seed := strings.TrimRight(webhook, "/") + "/" + vectorTokenPlaceholder
@@ -89,11 +88,8 @@ func ComposeNucleiDast(v VectorInput, settings map[string]any, reportPath string
 	// reason (vectorScan.go), so this travels with the exact zero it qualifies. response-ssrf and the
 	// open-redirect pair are unaffected: they prove themselves from the response and need no callback.
 	if nucleiBlindSSRFDegraded(settings) {
-		warnings = append(warnings, "blind-ssrf OUT-OF-BAND coverage is UNTESTED on this build: nuclei "+
-			"proves blind SSRF only through interactsh, and this nuclei build has been seen unable to "+
-			"decrypt interactsh interaction data, so a clean result here is NOT evidence the target makes "+
-			"no blind out-of-band request. Cover out-of-band SSRF with the REcollapse webhook probe, or "+
-			"set a working Interactsh server. response-ssrf and open-redirect are unaffected.")
+		warnings = append(warnings, "This scan can miss requests that the server makes without "+
+			"showing the result. Run REcollapse with a webhook to find those.")
 	}
 	return args, warnings
 }
@@ -119,25 +115,27 @@ var nucleiTemplateSets = map[string]string{
 var nucleiDefaultTemplateSets = []string{"ssrf", "redirect", "rfi", "xxe", "xinclude"}
 
 func nucleiTemplatePaths(settings map[string]any, warnings *[]string) []string {
-	chosen := settingValues(settings["templates"])
-	if len(chosen) == 0 {
-		chosen = nucleiDefaultTemplateSets
-	}
 	var paths []string
-	for _, name := range chosen {
+	unknown := false
+	for _, name := range settingValues(settings["templates"]) {
 		name = strings.ToLower(strings.TrimSpace(name))
+		if name == "" {
+			continue // an unset field reads as one empty value
+		}
 		if path, ok := nucleiTemplateSets[name]; ok {
 			paths = append(paths, path)
 			continue
 		}
+		unknown = true
 		// Reported rather than dropped. A template set that silently vanishes is how an operator comes
 		// to believe a class of bug was tested for.
-		*warnings = append(*warnings, "Ignored unknown template set "+name+
-			". The sets are ssrf, redirect, rfi, xxe, xinclude and crlf.")
+		*warnings = append(*warnings, "There is no test named "+name+
+			". Use ssrf, redirect, rfi, xxe, xinclude or crlf.")
 	}
 	if len(paths) == 0 {
-		*warnings = append(*warnings, "No template set resolved, so the defaults were used instead of "+
-			"running nuclei with no templates at all, which reports success having tested nothing.")
+		if unknown {
+			*warnings = append(*warnings, "No valid test is selected, so the default tests are used.")
+		}
 		for _, name := range nucleiDefaultTemplateSets {
 			paths = append(paths, nucleiTemplateSets[name])
 		}
@@ -203,11 +201,19 @@ func ComposeSSRFmap(v VectorInput, settings map[string]any, reportPath string) (
 
 	param := markableParam(v)
 	if param == "" {
-		return nil, []string{"SSRFmap needs a parameter name and this vector names none, so there is " +
-			"nothing for it to target."}
+		return nil, []string{"SSRFmap needs a parameter, and this vector names none."}
 	}
 
-	args := []string{"/opt/SSRFmap/ssrfmap.py", "-r", reportPath + ".req", "-p", param}
+	_, target, refusal := ssrfmapRequest(v)
+	if refusal != "" {
+		return nil, []string{refusal}
+	}
+
+	args := []string{"/opt/SSRFmap/ssrfmap.py", "-r", reportPath + ".req", "-p", target}
+	// A saved request does not say http or https, and without this flag SSRFmap uses http.
+	if strings.HasPrefix(v.TargetURL(), "https://") && !truthySetting(settings["ssl"]) {
+		args = append(args, "--ssl")
+	}
 
 	// portscan unless the operator chose otherwise, OR the cloud metadata readers when the finding
 	// that unlocked SSRFmap here proved a server-side FETCH. Every module beyond portscan talks to an
@@ -218,18 +224,12 @@ func ComposeSSRFmap(v VectorInput, settings map[string]any, reportPath string) (
 	if !operatorChoseModules {
 		if v.SSRFFetchConfirmed {
 			args = append(args, "-m", ssrfmapFetchModules)
-			warnings = append(warnings, "The finding that unlocked SSRFmap on this vector proved a "+
-				"server-side FETCH (a local file, a cloud metadata document, an internal service, or an "+
-				"out-of-band callback), so this run used the cloud metadata readers ("+ssrfmapFetchModules+
-				") instead of portscan: the aws and gce modules send the IMDSv2 and computeMetadata headers "+
-				"the target itself must carry, which a URL-only probe cannot reach. Choose modules "+
-				"explicitly to override.")
+			warnings = append(warnings, "The target makes requests for this parameter, so this scan "+
+				"tried to read cloud data ("+ssrfmapFetchModules+"). Choose other modules in the settings.")
 		} else {
 			args = append(args, "-m", "portscan")
-			warnings = append(warnings, "No modules were chosen, so this run used portscan only. The "+
-				"modules that read files or talk to internal databases are a deliberate choice. A bare open "+
-				"redirect does not escalate here, because a redirect is a browser-side navigation rather than "+
-				"a server-side fetch.")
+			warnings = append(warnings, "No module is selected, so this scan only looks for open "+
+				"ports. Choose other modules in the settings.")
 		}
 	}
 
@@ -257,7 +257,7 @@ func NucleiBodyRecord(v VectorInput) (string, error) {
 	}
 	body := ""
 	if v.InsertionPoint == "body" {
-		body = cmdiBodyFor(v)
+		body = vectorBodyFor(v)
 	}
 
 	record := map[string]any{
@@ -276,14 +276,133 @@ func NucleiBodyRecord(v VectorInput) (string, error) {
 	return string(encoded) + "\n", nil
 }
 
+// ssrfmapMarker is what SSRFmap replaces with its payload inside a longer value.
+const ssrfmapMarker = "*FUZZ*"
+
+// ssrfmapRequest is the saved request for SSRFmap's -r and the name for its -p, or the reason this
+// vector cannot be given to it.
+//
+// SSRFmap knows no cookies, only headers, so a cookie is tested as the Cookie header with its marker in
+// place of that one value.
+func ssrfmapRequest(v VectorInput) (raw, param, refusal string) {
+	raw, param = SSRFmapRawRequest(v), markableParam(v)
+	method, _, _ := strings.Cut(strings.TrimSpace(raw), " ")
+	switch method = strings.ToUpper(method); {
+	case method != "GET" && method != "POST" && method != "PUT":
+		return raw, param, "SSRFmap can only send GET, POST and PUT requests, and this one uses " + method +
+			", so nothing was tested. Try the payloads by hand in Replay."
+	case v.InsertionPoint == "query" && method != "GET":
+		return raw, param, "SSRFmap cannot change a value in the address of a " + method + " request, so " +
+			"nothing was tested. Try the payloads by hand in Replay."
+	case v.InsertionPoint == "cookie":
+		raw = setRequestCookie(raw, param, ssrfmapMarker)
+		param = "Cookie"
+	}
+	return raw, param, ""
+}
+
 // SSRFmapRawRequest renders the raw request bytes, used both by SSRFmap's -r and by the record above.
 //
 // The recorded request is preferred when there is one, because it carries the headers and cookies a
-// vector is actually about. Rebuilt only when there is nothing recorded.
+// vector is actually about. Rebuilt only when there is nothing recorded. Either way the parameters the
+// vector names are in it: both tools only change what is already there, and report nothing otherwise.
 func SSRFmapRawRequest(v VectorInput) string {
-	if strings.TrimSpace(v.RawRequestOverride) != "" {
-		return v.RawRequestOverride
+	raw := v.RawRequestOverride
+	if strings.TrimSpace(raw) == "" {
+		raw = rebuiltRawRequest(v)
 	}
+	if line, rest, ok := strings.Cut(raw, "\n"); ok {
+		if fields := strings.Fields(line); len(fields) == 3 && len(v.QueryCredentials) > 0 {
+			raw = fields[0] + " " + v.withQueryCredentials(fields[1]) + " " + fields[2] + "\r\n" + rest
+		}
+	}
+	switch v.InsertionPoint {
+	case "query":
+		return addRequestQuery(raw, v)
+	case "body":
+		head, sep, _ := splitRawRequestHeadBody(raw)
+		if body := vectorBodyFor(v); sep != "" && body != v.Body {
+			return refreshContentLength(head + sep + body)
+		}
+	case "header":
+		present := observedRequestValues(raw, "header")
+		for _, name := range v.Parameters {
+			if !hasKeyFold(present, name) {
+				raw = addRequestHeader(raw, name, v.valueFor(name))
+			}
+		}
+	case "cookie":
+		present := observedRequestValues(raw, "cookie")
+		for _, name := range v.Parameters {
+			if !hasKeyFold(present, name) {
+				raw = setRequestCookie(raw, name, v.valueFor(name))
+			}
+		}
+	}
+	return raw
+}
+
+func hasKeyFold(values map[string]string, name string) bool {
+	for key := range values {
+		if strings.EqualFold(key, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// addRequestQuery adds the vector's query parameters that the request line does not have yet.
+func addRequestQuery(raw string, v VectorInput) string {
+	line, rest, _ := strings.Cut(raw, "\n")
+	fields := strings.Fields(line)
+	if len(fields) != 3 {
+		return raw
+	}
+	path, query, _ := strings.Cut(fields[1], "?")
+	present, err := url.ParseQuery(query)
+	if err != nil {
+		return raw
+	}
+	var pairs []string
+	if query != "" {
+		pairs = append(pairs, query)
+	}
+	for _, name := range v.Parameters {
+		if _, ok := present[name]; !ok {
+			pairs = append(pairs, url.QueryEscape(name)+"="+url.QueryEscape(v.valueFor(name)))
+		}
+	}
+	if joined := strings.Join(pairs, "&"); joined != query {
+		return fields[0] + " " + path + "?" + joined + " " + fields[2] + "\r\n" + rest
+	}
+	return raw
+}
+
+func addRequestHeader(raw, name, value string) string {
+	head, sep, body := splitRawRequestHeadBody(raw)
+	if sep == "" {
+		head, sep = strings.TrimRight(head, "\r\n"), "\r\n\r\n"
+	}
+	return head + sep[:len(sep)/2] + name + ": " + value + sep + body
+}
+
+// setRequestCookie gives one cookie a value and leaves the others as they were recorded.
+func setRequestCookie(raw, name, value string) string {
+	head, sep, body := splitRawRequestHeadBody(raw)
+	lines := strings.Split(head, "\n")
+	for i, line := range lines {
+		header, cookies, ok := strings.Cut(strings.TrimRight(line, "\r"), ":")
+		if i == 0 || !ok || !strings.EqualFold(strings.TrimSpace(header), "cookie") {
+			continue
+		}
+		lines[i] = header + ": " + joinCookies(cookies, name, value) + line[len(strings.TrimRight(line, "\r")):]
+		return strings.Join(lines, "\n") + sep + body
+	}
+	return addRequestHeader(raw, "Cookie", name+"="+value)
+}
+
+// rebuiltRawRequest is the request for a vector that has none recorded.
+func rebuiltRawRequest(v VectorInput) string {
 	method := strings.ToUpper(strings.TrimSpace(v.Method))
 	if method == "" {
 		method = "GET"
@@ -298,7 +417,7 @@ func SSRFmapRawRequest(v VectorInput) string {
 	}
 
 	if v.InsertionPoint == "body" {
-		body := cmdiBodyFor(v)
+		body := vectorBodyFor(v)
 		contentType := v.ContentType
 		if contentType == "" {
 			contentType = "application/x-www-form-urlencoded"

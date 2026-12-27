@@ -241,7 +241,7 @@ func TestAmassValueTheVocabularyWouldNowRejectIsDropped(t *testing.T) {
 	if strings.Contains(joinArgs(got), "-max-depth") {
 		t.Fatalf("an out-of-range stored value reached the command line: %s", joinArgs(got))
 	}
-	if len(notes) != 1 || !strings.Contains(notes[0], "no longer acceptable") {
+	if len(notes) != 1 || !strings.Contains(notes[0], "no longer accepted") {
 		t.Fatalf("a rejected stored value was not explained: %v", notes)
 	}
 }
@@ -297,7 +297,7 @@ func TestSubfinderWiringAddsNothingWhenNothingIsConfigured(t *testing.T) {
 	want := subfinderBaseArgs("example.com")
 
 	for _, stored := range []map[string]any{nil, {}} {
-		got, notes := subfinderWildcardCommandArgs("example.com", subfinderShippedRateLimitDefault, stored)
+		got, notes := subfinderWildcardCommandArgs("example.com", 0, stored)
 		if joinArgs(got) != joinArgs(want) {
 			t.Fatalf("no-settings subfinder command line changed.\n want: %s\n  got: %s", joinArgs(want), joinArgs(got))
 		}
@@ -310,7 +310,7 @@ func TestSubfinderWiringAddsNothingWhenNothingIsConfigured(t *testing.T) {
 func TestSubfinderStdoutShapeIsNotDisturbedByTheStatsChange(t *testing.T) {
 	// The two flags that decide what STDOUT looks like. -oJ, -oI and -o are framework-owned and must
 	// never appear; -silent is gone by design and -stats writes to stderr only.
-	got, _ := subfinderWildcardCommandArgs("example.com", subfinderShippedRateLimitDefault, nil)
+	got, _ := subfinderWildcardCommandArgs("example.com", 0, nil)
 	joined := joinArgs(got)
 
 	if strings.Contains(joined, "-silent") {
@@ -327,7 +327,7 @@ func TestSubfinderStdoutShapeIsNotDisturbedByTheStatsChange(t *testing.T) {
 }
 
 func TestSubfinderStoredSettingReachesTheCommandLine(t *testing.T) {
-	got, notes := subfinderWildcardCommandArgs("example.com", subfinderShippedRateLimitDefault,
+	got, notes := subfinderWildcardCommandArgs("example.com", 0,
 		roundTripJSON(t, map[string]any{
 			"excludeSources": []any{"waybackarchive"},
 			"timeout":        60,
@@ -358,13 +358,10 @@ func TestSubfinderStoredSettingReachesTheCommandLine(t *testing.T) {
 }
 
 func TestSubfinderRateLimitPrecedence(t *testing.T) {
-	// THE DECISION, ASSERTED THREE WAYS. user_settings.subfinder_rate_limit has never had a caller, so
-	// subfinder has always run unthrottled; a stored value equal to the shipped default cannot be
-	// evidence that anybody chose it, and applying it would throttle every existing install.
-	t.Run("shipped default does not throttle anybody", func(t *testing.T) {
-		got, _ := subfinderWildcardCommandArgs("example.com", subfinderShippedRateLimitDefault, nil)
+	t.Run("a slider at 0 does not throttle anybody", func(t *testing.T) {
+		got, _ := subfinderWildcardCommandArgs("example.com", 0, nil)
 		if strings.Contains(joinArgs(got), "-rl") {
-			t.Fatalf("the shipped global default reached the command line: %s", joinArgs(got))
+			t.Fatalf("a slider at 0 reached the command line: %s", joinArgs(got))
 		}
 	})
 
@@ -389,7 +386,7 @@ func TestSubfinderRateLimitPrecedence(t *testing.T) {
 func TestSubfinderInertOptionIsNotComposed(t *testing.T) {
 	// subfinder's -t is documented "(-active only)" and does nothing without -nW. Composing it anyway
 	// would give an operator a resolver-concurrency field that reports success and changes nothing.
-	got, notes := subfinderWildcardCommandArgs("example.com", subfinderShippedRateLimitDefault,
+	got, notes := subfinderWildcardCommandArgs("example.com", 0,
 		roundTripJSON(t, map[string]any{"resolverConcurrency": 50}))
 	if strings.Contains(joinArgs(got), "-t ") {
 		t.Fatalf("an inert option reached the command line: %s", joinArgs(got))
@@ -398,7 +395,7 @@ func TestSubfinderInertOptionIsNotComposed(t *testing.T) {
 		t.Fatalf("an inert option was dropped without explanation: %v", notes)
 	}
 
-	withActive, notes := subfinderWildcardCommandArgs("example.com", subfinderShippedRateLimitDefault,
+	withActive, notes := subfinderWildcardCommandArgs("example.com", 0,
 		roundTripJSON(t, map[string]any{"activeOnly": true, "resolverConcurrency": 50}))
 	if !strings.Contains(joinArgs(withActive), "-nW") || !strings.Contains(joinArgs(withActive), "-t 50") {
 		t.Fatalf("resolverConcurrency did not apply with activeOnly on: %s", joinArgs(withActive))
@@ -409,7 +406,7 @@ func TestSubfinderInertOptionIsNotComposed(t *testing.T) {
 }
 
 func TestSubfinderOwnedFlagAlreadyInTheDatabaseNeverReachesTheCommandLine(t *testing.T) {
-	got, notes := subfinderWildcardCommandArgs("example.com", subfinderShippedRateLimitDefault, map[string]any{
+	got, notes := subfinderWildcardCommandArgs("example.com", 0, map[string]any{
 		"-silent": true,
 		"-oJ":     true,
 		"-up":     true,
@@ -423,12 +420,12 @@ func TestSubfinderOwnedFlagAlreadyInTheDatabaseNeverReachesTheCommandLine(t *tes
 }
 
 func TestSubfinderUnknownStoredKeyIsDroppedWithAReason(t *testing.T) {
-	got, notes := subfinderWildcardCommandArgs("example.com", subfinderShippedRateLimitDefault,
+	got, notes := subfinderWildcardCommandArgs("example.com", 0,
 		map[string]any{"timeoutSeconds": 60})
 	if joinArgs(got) != joinArgs(subfinderBaseArgs("example.com")) {
 		t.Fatalf("an unknown stored key changed the command line: %s", joinArgs(got))
 	}
-	if len(notes) != 1 || !strings.Contains(notes[0], "Nothing reads timeoutSeconds") {
+	if len(notes) != 1 || !strings.Contains(notes[0], "timeoutSeconds was left out") {
 		t.Fatalf("an unknown stored key was dropped without explanation: %v", notes)
 	}
 }
@@ -457,7 +454,7 @@ func TestAssetfinderAndSublist3rHaveNothingToWire(t *testing.T) {
 		if len(extra) != 0 || len(supersede) != 0 {
 			t.Fatalf("%s composed arguments from a vocabulary that has none: %v", key, extra)
 		}
-		if len(notes) != 1 || !strings.Contains(notes[0], "Nothing reads anything") {
+		if len(notes) != 1 || !strings.Contains(notes[0], "anything was left out") {
 			t.Fatalf("%s dropped a stored key without explanation: %v", key, notes)
 		}
 	}

@@ -72,12 +72,18 @@ type hostState struct {
 	// once it crosses PacingBlockStreakAbandon. A reached response resets the streak. See NoteBlock.
 	blockStreak int
 	hostBlocked bool
+	// limitRPS is the rate before any brake. aside holds the pages this run gave up on, with the rule.
+	limitRPS float64
+	aside    map[string]string
 }
 
 type observation struct {
 	status int
 	ms     int64
 	failed bool
+	// page and normalMS are set by ObservePage only.
+	page     string
+	normalMS int64
 }
 
 // PacingEvent records why the rate changed or the run stopped, with the ordinal so an operator can
@@ -149,6 +155,7 @@ func (b *HostBudget) Acquire(host string, rps float64, concurrency int, source s
 	if !ok {
 		st = &hostState{
 			rps:         rps,
+			limitRPS:    rps,
 			concurrency: concurrency,
 			tokens:      make(chan struct{}, concurrency),
 			interval:    time.Duration(float64(time.Second) / rps),
@@ -156,6 +163,9 @@ func (b *HostBudget) Acquire(host string, rps float64, concurrency int, source s
 		b.hosts[host] = st
 		b.record(0, "budget_set", fmt.Sprintf("%s at %.2f rps, concurrency %d (%s)", host, rps, concurrency, source), "set")
 		return
+	}
+	if rps < st.limitRPS {
+		st.limitRPS = rps
 	}
 	if rps < st.rps {
 		st.rps = rps
@@ -251,6 +261,17 @@ func (b *HostBudget) SetBaseline(host string, medianMS int64) {
 
 // Observe feeds one response into the ladder. It is the only place the run slows down or stops.
 func (b *HostBudget) Observe(host string, status int, ms int64, failed bool) {
+	b.observe(host, observation{status: status, ms: ms, failed: failed})
+}
+
+// ObservePage is Observe for a caller that knows which page answered and how long that page took before
+// its input was changed (0 when it was not measured). Each page is judged against itself, so a page that
+// is always slow is no trouble, and trouble that comes from one page only sets that page aside.
+func (b *HostBudget) ObservePage(host, page string, normalMS int64, status int, ms int64, failed bool) {
+	b.observe(host, observation{status: status, ms: ms, failed: failed, page: page, normalMS: normalMS})
+}
+
+func (b *HostBudget) observe(host string, seen observation) {
 	host = strings.ToLower(host)
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -260,20 +281,19 @@ func (b *HostBudget) Observe(host string, status int, ms int64, failed bool) {
 		return
 	}
 
-	if failed {
+	st.window = append(st.window, seen)
+	if len(st.window) > pacingWindow {
+		st.window = st.window[len(st.window)-pacingWindow:]
+	}
+	if seen.failed {
 		st.errStreak++
 		if st.errStreak >= pacingErrStreak {
-			b.abort("transport_collapse",
+			b.giveUp(st, func(o observation) bool { return o.failed }, "transport_collapse",
 				fmt.Sprintf("%d consecutive transport errors against %s", st.errStreak, host))
 			return
 		}
 	} else {
 		st.errStreak = 0
-	}
-
-	st.window = append(st.window, observation{status: status, ms: ms, failed: failed})
-	if len(st.window) > pacingWindow {
-		st.window = st.window[len(st.window)-pacingWindow:]
 	}
 	if len(st.window) < pacingWindow {
 		return
@@ -289,7 +309,7 @@ func (b *HostBudget) Observe(host string, status int, ms int64, failed bool) {
 	if float64(blocked)/float64(len(st.window)) >= pacingBlockRatio {
 		st.brakes++
 		if st.brakes > pacingMaxBrakes {
-			b.abort("rate_limited",
+			b.giveUp(st, func(o observation) bool { return o.status == 429 || o.status == 503 }, "rate_limited",
 				fmt.Sprintf("%s kept returning 429/503 after %d rate reductions", host, pacingMaxBrakes))
 			return
 		}
@@ -324,9 +344,10 @@ func (b *HostBudget) Observe(host string, status int, ms int64, failed bool) {
 		return
 	}
 
-	ratio := float64(med) / float64(st.workingMS)
+	ratio := medianSlowdown(st.window, st.workingMS)
+	slow := func(o observation) bool { return !o.failed && slowdown(o, st.workingMS) >= pacingDegradeMult }
 	if ratio >= pacingCollapseMult {
-		b.abort("target_degraded", fmt.Sprintf(
+		b.giveUp(st, slow, "target_degraded", fmt.Sprintf(
 			"%s median latency %dms is %.0fx the %dms this run measured under its own traffic",
 			host, med, ratio, st.workingMS))
 		return
@@ -339,7 +360,7 @@ func (b *HostBudget) Observe(host string, status int, ms int64, failed bool) {
 	// and if it does not after backing off twice then stopping is the right answer.
 	st.brakes++
 	if st.brakes > pacingMaxBrakes {
-		b.abort("target_degraded", fmt.Sprintf(
+		b.giveUp(st, slow, "target_degraded", fmt.Sprintf(
 			"%s stayed at %dms, %.1fx the %dms baseline this run measured, after %d rate reductions",
 			host, med, ratio, st.workingMS, pacingMaxBrakes))
 		return
@@ -350,6 +371,71 @@ func (b *HostBudget) Observe(host string, status int, ms int64, failed bool) {
 	b.record(0, "latency_brake", fmt.Sprintf(
 		"%s median %dms is %.1fx the %dms this run measured; halved to %.2f rps",
 		host, med, ratio, st.workingMS, st.rps), "brake")
+}
+
+// giveUp ends the run, or only sets a page aside when all the trouble in the window came from that page.
+func (b *HostBudget) giveUp(st *hostState, trouble func(observation) bool, rule, detail string) {
+	page, one := "", true
+	for _, o := range st.window {
+		if !trouble(o) {
+			continue
+		}
+		if page == "" {
+			page = o.page
+		}
+		one = one && o.page == page
+	}
+	if page == "" || !one {
+		b.abort(rule, detail)
+		return
+	}
+	if st.aside == nil {
+		st.aside = map[string]string{}
+	}
+	st.aside[page] = rule
+	st.window, st.brakes, st.errStreak = nil, 0, 0
+	if st.limitRPS > st.rps {
+		st.rps = st.limitRPS
+		st.interval = time.Duration(float64(time.Second) / st.rps)
+	}
+	b.record(0, rule, page+" was set aside: "+detail, "set_aside")
+}
+
+// PageSetAside returns the rule that made this run give up on one page, or "".
+func (b *HostBudget) PageSetAside(host, page string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if st, ok := b.hosts[strings.ToLower(host)]; ok {
+		return st.aside[page]
+	}
+	return ""
+}
+
+// slowdown is how many times slower one response was than normal. A page whose own normal is not known
+// yet counts as normal.
+func slowdown(o observation, workingMS int64) float64 {
+	normal := workingMS
+	if o.page != "" {
+		normal = o.normalMS
+		if normal <= 0 {
+			return 1
+		}
+	}
+	return float64(o.ms) / float64(max(normal, 1))
+}
+
+func medianSlowdown(obs []observation, workingMS int64) float64 {
+	var all []float64
+	for _, o := range obs {
+		if !o.failed && o.ms > 0 {
+			all = append(all, slowdown(o, workingMS))
+		}
+	}
+	if len(all) == 0 {
+		return 1
+	}
+	sort.Float64s(all)
+	return all[len(all)/2]
 }
 
 // medianLatency is the middle successful response time in the window.
@@ -504,10 +590,10 @@ func RequestIssuingScansRunning(scopeTargetID string) []string {
 		// guard was watching a runner that can no longer start while the live ffuf sent thousands of
 		// requests beside whatever else the operator kicked off, which is the one thing it exists to
 		// prevent.
-		"fuzz_runs":                    "FFUF",
-		"katana_url_scans":             "Katana",
-		"gospider_url_scans":           "GoSpider",
-		"linkfinder_url_scans":         "LinkFinder",
+		"fuzz_runs":            "FFUF",
+		"katana_url_scans":     "Katana",
+		"gospider_url_scans":   "GoSpider",
+		"linkfinder_url_scans": "LinkFinder",
 		// gau and waybackurls query archives off-target, but their processURLGroup pass then HEADs every
 		// discovered URL AT THE TARGET (bounded now, but still real target traffic that must not run
 		// beside a vector scan). Their omission is why an endpoint scan started beside a live gau run.
@@ -524,17 +610,17 @@ func RequestIssuingScansRunning(scopeTargetID string) []string {
 		"vector_reflection_runs":       "Reflection Probe",
 		"flow_detection_runs":          "Flow Detection",
 		// Wildcard & Company active request-issuing runners so pace budgets also respect them.
-		"httpx_scans":                  "HTTPX",
-		"metadata_scans":               "MetaData",
-		"company_metadata_scans":       "Company MetaData",
-		"nuclei_screenshots":           "Nuclei Screenshot",
-		"gospider_scans":               "GoSpider",
-		"subdomainizer_scans":          "Subdomainizer",
-		"cewl_scans":                   "CeWL",
-		"shuffledns_scans":             "ShuffleDNS",
-		"shufflednscustom_scans":       "ShuffleDNS Custom",
-		"ip_port_scans":                "IP/Port Scan",
-		"katana_company_scans":         "Katana Company",
+		"httpx_scans":            "HTTPX",
+		"metadata_scans":         "MetaData",
+		"company_metadata_scans": "Company MetaData",
+		"nuclei_screenshots":     "Nuclei Screenshot",
+		"gospider_scans":         "GoSpider",
+		"subdomainizer_scans":    "Subdomainizer",
+		"cewl_scans":             "CeWL",
+		"shuffledns_scans":       "ShuffleDNS",
+		"shufflednscustom_scans": "ShuffleDNS Custom",
+		"ip_port_scans":          "IP/Port Scan",
+		"katana_company_scans":   "Katana Company",
 	}
 
 	var running []string

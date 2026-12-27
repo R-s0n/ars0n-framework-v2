@@ -153,6 +153,12 @@ func resolveWordlist(id, fallback string) (string, error) {
 
 	switch {
 	case id == "":
+	case strings.HasPrefix(id, folderWordlistPrefix):
+		name, ok := folderWordlistName(id)
+		if !ok {
+			return "", fmt.Errorf("%q is not a file name the wordlists folder can hold", id)
+		}
+		path = ffufWordlistDir + "/" + name
 	case strings.HasPrefix(id, "builtin-"):
 		switch id {
 		case "builtin-default":
@@ -179,7 +185,11 @@ func resolveWordlist(id, fallback string) (string, error) {
 			`SELECT path FROM ffuf_wordlists WHERE id = $1`, id).Scan(&custom); err != nil {
 			return "", fmt.Errorf("wordlist %q is not in the database", id)
 		}
-		path = custom
+		readable, err := readableWordlistPath(id, custom)
+		if err != nil {
+			return "", err
+		}
+		path = readable
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -223,6 +233,8 @@ func preflightFailureText(err error) string {
 		return "the request timed out"
 	case errors.Is(err, context.Canceled):
 		return "the request was cancelled by the framework, not by the target"
+	case errors.Is(err, ErrBlockedDestination):
+		return "the framework does not send requests to this address"
 	}
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) {
@@ -243,18 +255,19 @@ func preflightFailureText(err error) string {
 // which is the difference between a useful result and an operator concluding the tool is broken.
 // The second is a response filter the operator can read and check, rather than one ffuf derived
 // from probe strings nobody sees.
-func preflightTarget(base string) ffufPreflight {
+func preflightTarget(ctx context.Context, base string, scope *ScanScope) ffufPreflight {
 	out := ffufPreflight{}
 
-	client := &http.Client{
+	client := paceRedirects(ctx, &http.Client{
 		Timeout: 20 * time.Second,
 		Transport: &http.Transport{
+			DialContext:     TargetEgressDialContext(nil),
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return nil },
-	}
+		CheckRedirect: scope.FollowInScope(10),
+	})
 
-	// GetFollowing, not client.Get. This client FOLLOWS, and net/http throws the whole response
+	// DoFollowing, not client.Do. This client FOLLOWS, and net/http throws the whole response
 	// away when any hop carries a Location it cannot parse, returning an error instead. get()
 	// turns any error into ok=false, so a target that answered every request in full was reported
 	// Reachable=false with the note "The target did not answer a request from the framework" and
@@ -263,7 +276,14 @@ func preflightTarget(base string) ffufPreflight {
 	// chain actually reached.
 	var lastErr error
 	get := func(u string) (int, int, bool) {
-		resp, err := GetFollowing(client, u)
+		var resp *http.Response
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err == nil {
+			err = labelRequest(ctx, req)
+		}
+		if err == nil {
+			resp, err = DoFollowing(client, req)
+		}
 		if err != nil {
 			lastErr = err
 			return 0, 0, false
@@ -397,9 +417,25 @@ func ExecuteAndParseFFUFURLScan(scanID, targetURL, scopeTargetID string) {
 
 	cfg := loadFFUFConfig(scopeTargetID)
 
+	scope := LoadScanScope(scopeTargetID)
+	if !scope.AllowsURL(targetURL) {
+		UpdateFFUFURLScanStatus(scanID, "error", "", scope.NothingInScope(), "", time.Since(startTime).String())
+		return
+	}
+	// ffuf cannot check where a redirect leads, or what a folder it found holds.
+	if cfg.followRedirects() {
+		follow := false
+		cfg.FollowRedirects = &follow
+		targetURL = siteInScope(runCtx, targetURL, scope)
+	}
+	if cfg.Recursion && scope.hasPathRules(extractDomain(targetURL)) {
+		cfg.Recursion = false
+		defer noteOnRun("ffuf_url", scanID, "Folders were not searched further, because ffuf cannot check the paths below them against the scope rules.")
+	}
+
 	// Measured first, because it decides how each phase separates a real finding from the target's
 	// catch-all response.
-	pre := preflightTarget(targetURL)
+	pre := preflightTarget(ctx, targetURL, scope)
 	if ScanStopped(runCtx, "ffuf_url", scanID) {
 		if cause, ok := ScanStopCauseOf(runCtx); ok && cause.By == "limit" {
 			RecordScanStop(context.Background(), "ffuf_url", scanID, cause)
@@ -423,6 +459,29 @@ func ExecuteAndParseFFUFURLScan(scanID, targetURL, scopeTargetID string) {
 			"", time.Since(startTime).String())
 		return
 	}
+
+	leftOut := 0
+	allowedWords := "/tmp/ffuf-" + scanID + "-in-scope.txt"
+	keyword := firstNonEmpty(cfg.Keyword, "FUZZ")
+	for i, phase := range phases {
+		endings := ""
+		if phase.kind == "endpoints" {
+			endings = cfg.Extensions
+		}
+		wordlist, n, err := ffufWordlistInScope(runCtx, scope, phase.url, keyword, endings, phase.wordlist, allowedWords)
+		if err != nil {
+			UpdateFFUFURLScanStatus(scanID, "error", "", err.Error(), "", time.Since(startTime).String())
+			return
+		}
+		phases[i].wordlist = wordlist
+		leftOut += n
+	}
+	defer NoteLeftOut("ffuf_url", scanID, leftOut)
+	defer func() {
+		rmCtx, rmCancel := scanHousekeepingCtx(ctx)
+		defer rmCancel()
+		_ = exec.CommandContext(rmCtx, "docker", "exec", ffufContainer, "rm", "-f", allowedWords).Run()
+	}()
 
 	results := map[string][]ffufFinding{}
 	var commands []string
@@ -661,6 +720,7 @@ func runFFUFPhase(ctx context.Context, scanID string, phase ffufPhase, cfg ffufC
 	}
 	args = append(args, phase.extra...)
 	args = append(args, buildFFUFFlags(cfg, phase)...)
+	args = withTargetHTTPArgs(ctx, args)
 
 	cmd, stopWatch := NewTaggedDockerCommand(ctx, scanID, append([]string{"docker"}, args...))
 	cmdStr := "docker " + strings.Join(args, " ")

@@ -75,7 +75,10 @@ export default function ExportModal({ show, handleClose, onHide, initialSelected
         throw new Error(errorText || `Export failed (HTTP ${response.status})`);
       }
 
-      const blob = await response.blob();
+      // The server cuts the connection when an export fails halfway, and then reading it fails here.
+      const blob = await response.blob().catch(() => {
+        throw new Error('the download broke off before the file was complete, so nothing was saved. Try again. The server log has the reason.');
+      });
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       const stamp = new Date().toISOString().slice(0, 19).replace(/:/g, '-');
@@ -199,7 +202,9 @@ export default function ExportModal({ show, handleClose, onHide, initialSelected
         <div className="af-a5-muted">
           {format === 'csv'
             ? 'Downloads a ZIP of CSVs for the selected targets: one file per database table grouped by workflow, with a manifest.'
-            : `Downloads a compressed .rs0n file with everything recorded for these targets, ready to import into another install.${includeSecrets ? '' : ' Saved tokens, cookies and passwords are left out.'}`}
+            : 'Downloads a compressed .rs0n file with everything recorded for these targets, ready to import into another install.'}
+          {(format === 'csv' || !includeSecrets)
+            && ' Tokens, cookies and passwords are replaced with a mark, also inside recorded requests and responses. Other private data in responses, such as names and e-mail addresses, stays. Look through the file before you share it.'}
         </div>
 
         {format === 'database' && includeSecrets && (

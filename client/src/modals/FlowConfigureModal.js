@@ -76,7 +76,7 @@ const BODYLESS_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 const SKIP_REASONS = {
   exclusion: 'Excluded by a safety rule',
-  write_op: 'Held back as a likely write - turn on "Replay recorded writes" to include',
+  write_op: 'Likely writes, held back. Turn on "Replay recorded writes" to send them',
   infrastructure: 'Edge infrastructure or analytics beacon - turn on "Include infrastructure" to include',
   method: 'Verb not selected for this run',
   over_budget: 'Past the request budget',
@@ -441,7 +441,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
           const value = effective[apiField];
           next[field] = {
             value: value === undefined || value === null ? ENGAGEMENT_DEFAULTS[field] : value,
-            source: source[apiField] === 'global' ? 'global' : 'default',
+            source: ['parent', 'global'].includes(source[apiField]) ? source[apiField] : 'default',
           };
         });
 
@@ -737,7 +737,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
     (field) => {
       if (Object.prototype.hasOwnProperty.call(overrides, field)) return 'target';
       const entry = inherited[field];
-      return entry && entry.source === 'global' ? 'global' : 'default';
+      return entry ? entry.source : 'default';
     },
     [overrides, inherited]
   );
@@ -992,21 +992,23 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
     const state = provenanceOf(field);
     const entry = inherited[field];
     const fallbackText = displayValue(field, entry ? entry.value : ENGAGEMENT_DEFAULTS[field]);
-    const fallbackWord = entry && entry.source === 'global' ? 'global settings' : 'the framework default';
+    const fallbackWord = { parent: 'the parent target', global: 'global settings' }[entry?.source] || 'the framework default';
 
     const labelText =
       state === 'target'
         ? 'set for this target'
-        : state === 'global'
-          ? 'inherited from global settings'
-          : 'framework default';
+        : state === 'parent'
+          ? 'inherited from the parent target'
+          : state === 'global'
+            ? 'inherited from global settings'
+            : 'framework default';
 
     const colorVar =
       state === 'target'
         ? 'var(--red-fg)'
-        : state === 'global'
-          ? 'var(--info-text)'
-          : 'var(--text-tertiary)';
+        : state === 'default'
+          ? 'var(--text-tertiary)'
+          : 'var(--info-text)';
 
     return (
       <span className="d-inline-flex align-items-center gap-2 flex-wrap">
@@ -1621,7 +1623,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                       <span>
                         Replay recorded writes
                         <span className="d-block" style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-                          Off by default. Mutations (PUT, PATCH, DELETE, or create/update/delete RPC methods) are held back with reason write_op unless enabled.
+                          Off by default. POST, PUT, PATCH and DELETE requests are held back, and so is any endpoint named like a change. A POST is still sent when it is clearly a read, such as a GraphQL query or a search.
                         </span>
                       </span>
                     }
@@ -1794,8 +1796,10 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
           What every request to this target has to carry
         </h3>
         <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-          Stored against this target so switching programmes does not carry stale headers or caps.
-          Anything unset here inherits from global Settings.
+          Every tool that sends requests to this target uses the header, the User-Agent and a rate limit
+          set here. What you leave unset comes from the target this one belongs to, then from global
+          Settings. The help page Custom HTTP lists the few tools that cannot send a header or keep a
+          rate.
         </div>
       </div>
 
@@ -1931,7 +1935,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                 <Field
                   label="Rate limit"
                   provenance={renderProvenance('rps')}
-                  hint={`= ${formatCount(Math.round(rps * 60))} requests per minute, paced per host with jitter.`}
+                  hint={`= ${formatCount(Math.round(rps * 60))} requests per minute. Once you set it, each tool keeps to it. A rate typed in a tool's own settings wins.`}
                 >
                   <div className="af-option-num-row">
                     <Form.Control

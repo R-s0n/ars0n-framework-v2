@@ -6,6 +6,8 @@ import {
   isTrustedExtensionSender,
   requiresTrustedSender,
   buildBearerHeaders,
+  isFrameworkPageSender,
+  uploadRefusal,
 } from './auth.js';
 
 test('loopback hosts allow http and https', () => {
@@ -49,6 +51,25 @@ test('privileged control actions reject content script senders carrying sender.t
   assert.equal(isTrustedExtensionSender({ id: 'ext123', tab: { id: 42 } }, 'ext123'), false);
   assert.equal(isTrustedExtensionSender({ id: 'evil999' }, 'ext123'), false);
   assert.equal(isTrustedExtensionSender(null, 'ext123'), false);
+});
+
+test('only the top page of the paired framework may ask to join a recording', () => {
+  const sender = { id: 'ext123', tab: { id: 1 }, frameId: 0, url: 'https://ars0n.example.com/workspace' };
+  const paired = 'https://ars0n.example.com';
+  assert.equal(isFrameworkPageSender(sender, 'ext123', paired), true);
+  assert.equal(isFrameworkPageSender({ ...sender, url: 'https://ars0n.example.com.evil.test/' }, 'ext123', paired), false);
+  assert.equal(isFrameworkPageSender({ ...sender, url: 'http://ars0n.example.com/' }, 'ext123', paired), false);
+  assert.equal(isFrameworkPageSender({ ...sender, frameId: 3 }, 'ext123', paired), false);
+  assert.equal(isFrameworkPageSender({ ...sender, id: 'evil999' }, 'ext123', paired), false);
+  assert.equal(isFrameworkPageSender({ ...sender, url: 'about:blank' }, 'ext123', ''), false);
+});
+
+test('an upload refused for its sender or its rate keeps the batch', () => {
+  assert.equal(uploadRefusal(401).pairAgain, true);
+  assert.equal(uploadRefusal(403).pairAgain, true);
+  assert.equal(uploadRefusal(429).pairAgain, false);
+  assert.equal(uploadRefusal(400), null);
+  assert.equal(uploadRefusal(500), null);
 });
 
 test('buildBearerHeaders attaches Authorization Bearer token cleanly', () => {

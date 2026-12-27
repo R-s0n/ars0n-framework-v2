@@ -28,7 +28,7 @@ It combines three strengths in one workspace without trying to replace manual hu
 - **Structured workflows:** End-to-end **Company**, **Wildcard**, and **URL** workflows with parent-child step trees, nested workflows, custom workflow editing, and ROI target ranking.
 - **50+ isolated open-source scanners:** Every tool runs inside its own unprivileged container on `scanner-net` via `docker-broker`, backed by PostgreSQL 18.6, a Manifest V3 Chrome extension, a durable headless Chromium `session-keeper`, and an internal canary `oracle`.
 - **AI assistant integration (MCP):** Built-in 163-tool Model Context Protocol (MCP) server (Streamable HTTP `/mcp`, OAuth 2.1, scoped Bearer tokens, 20 methodology-anchored agent roles, `GOAL_GATE`, and offline docs/knowledge tools).
-- **Offline in-app docs and help:** 225 documentation pages, 130 methodology lessons, a persistent right Help panel next to every step, and one-click failed-scan fixes built right into the app.
+- **Offline in-app docs and help:** more than 220 documentation pages, 130 methodology lessons, a persistent right Help panel next to every step, and one-click failed-scan fixes built right into the app.
 
 > Only test assets you own or have explicit written authorization to test. See [Test only what you may](server/docs/start/test-only-what-you-may.md).
 
@@ -53,7 +53,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 ```bash
 git clone https://github.com/R-s0n/ars0n-framework-v2.git
 cd ars0n-framework-v2
-chmod +x build.sh && ./build.sh
+./build.sh
 ```
 
 ### Option B: Prebuilt GHCR Images (2 to 5 Minutes)
@@ -63,11 +63,21 @@ Published with every v2 release tag. Until the first v2 release is tagged, use O
 ```bash
 git clone https://github.com/R-s0n/ars0n-framework-v2.git
 cd ars0n-framework-v2
-docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
-docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d
+echo "COMPOSE_PATH_SEPARATOR=," >> .env
+echo "COMPOSE_FILE=docker-compose.yml,docker-compose.ghcr.yml" >> .env
+docker compose pull
+docker compose up -d
 ```
 
-Running on 8 GB RAM or less? Combine with `-f docker-compose.profiles.yml` so unused scanners stay stopped and auto-start on demand via `docker-broker`. See [Use less memory](server/docs/run/use-less-memory.md).
+On Windows PowerShell, write the two lines with `Add-Content .env "..."` instead of `echo`. See [Install](server/docs/start/install.md).
+
+- **Want to stay on one version?** These images come from the tag `latest`, which is always the newest version, betas included. Run `git checkout <version>` and put `ARS0N_IMAGE_TAG=<version>` in `.env`, for example `v2.0.0-beta.1`.
+- **Port 80 is in use?** Put `ARS0N_HTTP_PORT=8080` in `.env`, run `docker compose up -d` and open `http://localhost:8080`.
+- **8 GB of RAM or less?** Let scanners start only when you need them. See [Use less memory](server/docs/run/use-less-memory.md).
+
+### Coming from Beta 0.1?
+
+Do not run the `update.sh` or `update.ps1` of the beta, because it cannot install v2. Follow [Upgrade from the beta](server/docs/run/upgrade-from-the-beta.md). It keeps your data.
 
 ## First Sign-In
 
@@ -84,7 +94,7 @@ Running on 8 GB RAM or less? Combine with `-f docker-compose.profiles.yml` so un
 
 ## Documentation
 
-Full documentation (225 pages plus 130 methodology lessons) ships offline inside the **Docs** tab of the app and lives under `server/docs/`:
+Full documentation (more than 220 pages plus 130 methodology lessons) ships offline inside the **Docs** tab of the app and lives under `server/docs/`:
 
 | Topic | Start here |
 | --- | --- |

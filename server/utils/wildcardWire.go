@@ -61,8 +61,7 @@ func wildcardWireCompose(toolKey string, stored map[string]any) (extra []string,
 
 	tool, ok := WildcardToolByKey(toolKey)
 	if !ok {
-		return nil, nil, []string{"No Wildcard workflow tool called " + toolKey +
-			", so its stored settings were ignored and the hardcoded command line was used."}
+		return nil, nil, []string{"There is no Wildcard tool called " + toolKey + ", so its settings were not used."}
 	}
 
 	// The second line of defence. The save endpoint refuses all three of these, so a row that
@@ -71,25 +70,22 @@ func wildcardWireCompose(toolKey string, stored map[string]any) (extra []string,
 	safe := make(map[string]any, len(stored))
 	for key, value := range stored {
 		if why, owned := tool.OwnedFlags[key]; owned {
-			notes = append(notes, key+" was NOT put on the command line: the framework sets it. "+why)
+			notes = append(notes, key+" was left out, because the framework sets it. "+why)
 			continue
 		}
 		meta, known := tool.Options[key]
 		if !known {
-			notes = append(notes, "Nothing reads "+key+" for "+tool.Name+" any more, so it was NOT put on the "+
-				"command line. It was stored before the option vocabulary changed.")
+			notes = append(notes, key+" was left out, because "+tool.Name+" no longer has this setting.")
 			continue
 		}
 		if meta.Flag != "" {
 			if why, owned := tool.OwnedFlags[meta.Flag]; owned {
-				notes = append(notes, key+" was NOT put on the command line: "+meta.Flag+
-					" is set by the framework. "+why)
+				notes = append(notes, key+" was left out, because the framework sets "+meta.Flag+". "+why)
 				continue
 			}
 		}
 		if problem := validateWildcardValue(key, meta, value); problem != "" {
-			notes = append(notes, key+" was NOT put on the command line, because its stored value is no "+
-				"longer acceptable: "+problem)
+			notes = append(notes, key+" was left out, because its value is no longer accepted: "+problem)
 			continue
 		}
 		safe[key] = value
@@ -303,12 +299,6 @@ func amassRunLimit(args []string) time.Duration {
 // subfinder  (step 6)
 // ---------------------------------------------------------------------------------------------
 
-// subfinderShippedRateLimitDefault is the value user_settings.subfinder_rate_limit is created with
-// (settings.go GetRateLimit). It matters because the column is NOT NULL-able-by-absence: there is no
-// way to ask it "did a human choose this?", and the answer decides whether it may throttle a scan.
-// See subfinderWildcardCommandArgs.
-const subfinderShippedRateLimitDefault = 20
-
 // subfinderWildcardCommandArgs builds the argv passed to `docker` for a wildcard subfinder scan.
 //
 // TWO DELIBERATE CHANGES LIVE HERE AND THEY ARE SEPARATE FROM EACH OTHER.
@@ -339,16 +329,8 @@ const subfinderShippedRateLimitDefault = 20
 //
 //	per-target rateLimit  >  user_settings.subfinder_rate_limit  >  nothing
 //
-// with one guard. user_settings.subfinder_rate_limit is a DEAD column: it is read by
-// GetSubfinderRateLimit, surfaced in the Settings UI, and has never had a caller, so subfinder has
-// always run unthrottled. Making it live unconditionally would put `-rl 20` on every scan on every
-// existing install, silently throttling scans nobody configured, which is precisely the "the default
-// must not change" rule. So the global is applied only when it DIFFERS from the value it ships with:
-// a stored 20 cannot be evidence of a decision, and any other value can only have been typed by
-// somebody. That makes the orphaned setting real for everyone who ever set it, without touching
-// anybody who did not. There is no second subfinder rate limit anywhere: this column is the global,
-// wildcard_tool_settings.rateLimit is the per-target override, and the override strips the global off
-// the command line rather than sitting beside it.
+// The slider in Settings starts at 0, which leaves subfinder to its own limits for each source. The
+// target's own rate has no part in this, because subfinder asks other services and not the target.
 func subfinderWildcardCommandArgs(domain string, globalRateLimit int, stored map[string]any) ([]string, []string) {
 	args := []string{
 		"exec", "ars0n-framework-v2-subfinder-1",
@@ -361,8 +343,7 @@ func subfinderWildcardCommandArgs(domain string, globalRateLimit int, stored map
 		"-stats",
 	}
 
-	if _, perTarget := stored["rateLimit"]; !perTarget &&
-		globalRateLimit > 0 && globalRateLimit != subfinderShippedRateLimitDefault {
+	if _, perTarget := stored["rateLimit"]; !perTarget && globalRateLimit > 0 {
 		args = append(args, "-rl", strconv.Itoa(globalRateLimit))
 	}
 

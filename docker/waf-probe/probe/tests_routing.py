@@ -209,7 +209,7 @@ def redirect_topology(ctx):
         chains[name] = {"hops": chain, "final": current, "hop_count": max(0, len(chain) - 1),
                         "answered": answered}
 
-    canonical = _canonical_from_chains(chains, ctx.base_url)
+    canonical = _canonical_from_chains(chains, ctx.base_url, scheme)
     configured_wasteful = bool(canonical and canonical.rstrip("/") != ctx.base_url.rstrip("/"))
 
     return {
@@ -228,14 +228,14 @@ def redirect_topology(ctx):
     }
 
 
-def _canonical_from_chains(chains, fallback):
-    # Prefer the scheme the operator configured, and never nominate a chain that never answered:
-    # an https seed that could not connect is not evidence of a canonical https URL.
-    for name in ("https_host", "http_host", "https_apex", "http_apex"):
-        c = chains.get(name)
-        if c and c.get("answered") and c.get("final"):
-            return c["final"].split("?")[0]
-    return fallback
+def _canonical_from_chains(chains, configured, scheme):
+    # Only a redirect from the configured URL itself says it is the wrong one. Another seed that
+    # answered, or one that merely was tried, says nothing about it.
+    chain = chains.get("http_host" if scheme == "http" else "https_host") or {}
+    hops = chain.get("hops") or []
+    if chain.get("hop_count") and hops[-1].get("status"):
+        return chain["final"].split("?")[0]
+    return configured
 
 
 def _https_enforced(chains):

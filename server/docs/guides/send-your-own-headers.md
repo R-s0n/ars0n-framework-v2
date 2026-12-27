@@ -7,7 +7,7 @@ summary: User agent, program headers and proxies.
 ## Before you start
 
 - Check whether your bug bounty program or penetration test requires a custom header (for example `X-Bug-Bounty: northwind-researcher`) or a specific `User-Agent` string so the defender team can identify authorized traffic.
-- Note that global custom HTTP settings apply across your workspace scans; you can also override headers per request in the Request Repeater or per target in tool configuration dialogs.
+- Settings apply to all targets. A single URL target, tool or request can have its own values.
 
 ## Steps
 
@@ -17,9 +17,17 @@ summary: User agent, program headers and proxies.
 2. Enter your **Custom User-Agent** (if required by the program) and **Custom Header** (name and value, such as `X-Bug-Bounty: your-handle`).
 3. Click **Save**.
 
-Ars0n Framework passes these headers to supported HTTP scanners, crawlers, and fuzzers automatically. Inside `session-keeper`, custom attribution headers are attached **only** to in-scope target hosts and are never leaked to third-party identity providers during login redirects.
+Every tool that sends requests to a target now sends both. A few tools cannot, and [Custom HTTP](../reference/custom-http.md) lists them. Tools that ask an outside service, such as Subfinder, never get them. Inside `session-keeper`, custom attribution headers are attached **only** to in-scope target hosts and are never leaked to third-party identity providers during login redirects.
 
-### 2. Send custom headers on a single tool or request
+### 2. Set them for one target
+
+1. Open the URL target and go to **HTTP request flows**.
+2. Click **Configure** and open **Engagement rules**.
+3. Enter the header, the User-Agent and the **Rate limit** the program allows, and save.
+
+These values win over **Settings** for this target. The rate limit is the upper limit for each tool.
+
+### 3. Send custom headers on a single tool or request
 
 - **FFUF:** Open **FFUF Settings** on a URL target to set target-wide headers (such as an `Authorization` header or custom API key header) that apply across all FFUF runs for that target.
 - **Request Repeater:** Open **HTTP request flows > Replay** to edit any header line directly in raw HTTP before re-sending. See [Replay and change a request](./replay-and-change-a-request.md).
@@ -32,7 +40,7 @@ Ars0n Framework passes these headers to supported HTTP scanners, crawlers, and f
 
 ## If something goes wrong
 
-- **Header rejected on save:** Check for newline characters (`\r` or `\n`) or malformed `Name: Value` syntax. Header names must use valid HTTP token characters.
+- **Header rejected on save:** Write a name, a colon and a value on one line, such as `X-Bug-Bounty: your-handle`. The name can have letters, digits and hyphens, but no spaces.
 - **Third-party SSO login rejects your custom header:** Make sure your target's [Scope rules](./set-scope-rules.md) include only the target application host so `session-keeper` does not attach program headers to external identity provider hosts.
 
 ## Related pages

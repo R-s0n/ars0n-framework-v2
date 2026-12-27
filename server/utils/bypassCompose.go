@@ -78,32 +78,23 @@ var bypassMethodOverrideHeaders = map[string]bool{
 // nomore403WritingTechniques are the nomore403 techniques whose requests change state, and what each
 // one actually sends. Keyed by the flag name the binary accepts.
 var nomore403WritingTechniques = map[string]string{
-	"verbs": "sends every verb in payloads/httpmethods, which includes POST, PUT, PATCH, DELETE, " +
-		"COPY, MOVE, LOCK, UPDATE and UNCHECKOUT",
-	"verbs-case": "re-sends those same verbs with the letter case switched, so a router that " +
-		"matches on POST still routes pOsT",
-	"method-override": "sends POST for every request it makes: as ?_method=, as " +
-		"X-HTTP-Method-Override, X-HTTP-Method and X-Method-Override, and as a POST body carrying " +
-		"_method=PUT, PATCH or DELETE",
+	"verbs":           "sends POST, PUT, PATCH, DELETE and other methods",
+	"verbs-case":      "sends the same methods with changed upper and lower case",
+	"method-override": "sends POST requests that ask for PUT, PATCH or DELETE",
 
 	// Found by MEASURING rather than by reading the technique's name. raw-desync sounds like a
 	// framing probe and it is one, but four of its seven raw payloads are POST, three of them with a
 	// body, one of which is the form "_=1&_2=2". Against a handler that accepts a form post, that is
 	// a submission. It survived the first pass of this fix and showed up as four POSTs in a decoy's
 	// request log.
-	"raw-desync": "sends four raw POST requests, three of them with a body, to probe how the front " +
-		"end and the back end disagree about request framing",
+	"raw-desync": "sends four POST requests with unusual lengths",
 }
 
 // forbiddenWritingTests are the Forbidden test families whose requests change state.
 var forbiddenWritingTests = map[string]string{
-	"methods": "sends every method the endpoint's own OPTIONS Allow header advertises, which on a " +
-		"typical application includes POST, PUT, PATCH and DELETE",
-	"method-overrides": "smuggles 45 verbs, DELETE, MOVE and MKCOL among them, through _method " +
-		"query parameters, override headers and a request body, and its third record set hardcodes " +
-		"POST so forcing a method does not stop it",
-	"uploads": "sends PUT /pentest.txt with the body \"pentest\" once for every directory in the " +
-		"URL path. This writes a file to the target and is not a read at all",
+	"methods":          "sends every method the page says it accepts, often also POST, PUT and DELETE",
+	"method-overrides": "sends POST requests that ask for 45 other methods, such as DELETE",
+	"uploads":          "tries to write a file named pentest.txt to every folder of the URL",
 }
 
 // bypassWritesAllowed reads the one switch.
@@ -136,26 +127,46 @@ func withoutWritingFamilies(chosen []string, writing map[string]string,
 func bypassDroppedText(toolName string, dropped []string, writing map[string]string) string {
 	parts := make([]string, 0, len(dropped))
 	for _, name := range dropped {
-		parts = append(parts, name+" ("+writing[name]+")")
+		parts = append(parts, bypassSwitchLabel(name)+" ("+writing[name]+")")
 	}
-	return "This run did NOT use " + strings.Join(dropped, ", ") + ", because those " +
-		toolName + " families send state-changing requests and an access control check must not " +
-		"write to the target: " + strings.Join(parts, "; ") + ". Turn on \"" +
-		bypassWriteWarningLabel + "\" if you have permission to have this scan create, modify and " +
-		"delete data in the application you are testing."
+	return "This scan left out " + strings.Join(parts, "; ") + ". Turn on \"" +
+		bypassWriteWarningLabel + "\" for " + toolName + " to include them, if you have permission " +
+		"to change data in this application."
+}
+
+// bypassSwitchLabel returns the label the settings window shows for a technique or test, so a
+// warning uses the same words.
+func bypassSwitchLabel(flag string) string {
+	for _, technique := range nomore403Techniques {
+		if technique.Flag == flag {
+			return technique.Label
+		}
+	}
+	for _, test := range forbiddenTests {
+		if test.Flag == flag {
+			return test.Label
+		}
+	}
+	return flag
+}
+
+func bypassSwitchLabels(flags []string) string {
+	labels := make([]string, 0, len(flags))
+	for _, flag := range flags {
+		labels = append(labels, bypassSwitchLabel(flag))
+	}
+	return strings.Join(labels, ", ")
 }
 
 // bypassWriteWarningLabel is the switch's label, repeated in warnings so an operator reading a scan
 // knows exactly which control to look for.
-const bypassWriteWarningLabel = "Allow state-changing requests (THIS WRITES TO THE TARGET)"
+const bypassWriteWarningLabel = "Allow state-changing requests"
 
 // bypassWritesEnabledWarning is emitted on every run that has the switch on, because a setting
 // stored months ago must not be the only place this is stated.
 func bypassWritesEnabledWarning(toolName string) string {
-	return "STATE-CHANGING REQUESTS ARE ENABLED for this " + toolName + " run. It will send POST, " +
-		"PUT, PATCH, DELETE and method-override requests to the target, and anything the " +
-		"application accepts is a row created, changed or removed in it. A 201 Created in these " +
-		"results is not a bypass you found, it is a record you made."
+	return "State-changing requests are on for " + toolName + ". This scan can create, change and " +
+		"delete data on the target. A 201 answer here means that the scan created something."
 }
 
 // bypassSafeExtraHeaders emits the operator's own extra headers, dropping any that would turn a safe
@@ -179,10 +190,9 @@ func bypassSafeExtraHeaders(flag string, value any, allowWrites bool, warnings *
 		if !allowWrites && hasColon &&
 			bypassMethodOverrideHeaders[strings.ToLower(strings.TrimSpace(name))] &&
 			!bypassMethodIsSafe(verb) {
-			*warnings = append(*warnings, "Dropped your \""+item+"\" header. A method override "+
-				"header rides on every request the tool sends, so it would turn the whole scan "+
-				"into "+strings.ToUpper(strings.TrimSpace(verb))+" traffic against the target. Turn "+
-				"on \""+bypassWriteWarningLabel+"\" to send it.")
+			*warnings = append(*warnings, "Your header \""+item+"\" was left out, because "+
+				"it would turn every request into "+strings.ToUpper(strings.TrimSpace(verb))+". Turn on \""+
+				bypassWriteWarningLabel+"\" to send it.")
 			continue
 		}
 		args = append(args, flag, item)
@@ -196,10 +206,9 @@ func bypassSafeExtraHeaders(flag string, value any, allowWrites bool, warnings *
 // something other than what the screen said would be a report an operator cannot reason about, and
 // this section has already shipped that defect once.
 func bypassRefusedForcedMethod(toolName, setting, method string) string {
-	return toolName + " was NOT run: the stored \"" + setting + "\" setting forces the " +
-		strings.ToUpper(strings.TrimSpace(method)) + " method, which changes state on the target, " +
-		"and an access control check must not write. Clear that setting to scan read only, or turn " +
-		"on \"" + bypassWriteWarningLabel + "\" if you have permission to write to this application."
+	return toolName + " did not run, because \"" + setting + "\" is set to " +
+		strings.ToUpper(strings.TrimSpace(method)) + ", which can change data on the target. Clear it, " +
+		"or turn on \"" + bypassWriteWarningLabel + "\" if you have permission for that."
 }
 
 // ---------------------------------------------------------------------------
@@ -224,8 +233,8 @@ func ComposeNomore403(v VectorInput, settings map[string]any, reportPath string)
 		for _, technique := range nomore403Techniques {
 			techniques = append(techniques, technique.Flag)
 		}
-		warnings = append(warnings, "No techniques were selected, so this run used nomore403's whole "+
-			"list, minus the families that write.")
+		warnings = append(warnings, "No technique is selected, so this scan used every technique "+
+			"that does not change data.")
 	}
 
 	// -k IS ALWAYS EMITTED FROM HERE ON, and that is the fix rather than a tidy-up.
@@ -239,9 +248,9 @@ func ComposeNomore403(v VectorInput, settings map[string]any, reportPath string)
 		warnings = append(warnings, bypassDroppedText("nomore403", dropped, nomore403WritingTechniques))
 	}
 	if len(techniques) == 0 {
-		warnings = append(warnings, "nomore403 was NOT run: every technique selected for it writes to "+
-			"the target ("+strings.Join(dropped, ", ")+"). Select at least one read-only technique, "+
-			"or turn on \""+bypassWriteWarningLabel+"\".")
+		warnings = append(warnings, "nomore403 did not run, because every selected technique can "+
+			"change data on the target ("+bypassSwitchLabels(dropped)+"). Select another technique, or "+
+			"turn on \""+bypassWriteWarningLabel+"\".")
 		return nil, warnings
 	}
 	args = append(args, "-k", strings.Join(techniques, ","))
@@ -256,12 +265,9 @@ func ComposeNomore403(v VectorInput, settings map[string]any, reportPath string)
 	// those headers, and on a target that does honour them it is a write. The framework cannot edit a
 	// file inside the tool's image from here, so this is disclosed rather than fixed.
 	if !allowWrites && contains(techniques, "headers") {
-		warnings = append(warnings, "One residual write path is NOT closed: nomore403's \"headers\" "+
-			"technique reads its shipped payloads/simpleheaders file, which contains five method "+
-			"override headers carrying POST, PUT and PATCH. The request line stays GET, so on most "+
-			"targets nothing is written, but a router that honours X-HTTP-Method-Override on a GET "+
-			"will treat those five as writes. Turn the Header injection technique off if that is not "+
-			"acceptable for this target.")
+		warnings = append(warnings, "\"Header injection\" also sends five method override "+
+			"headers. The method stays GET, but an application that follows these headers could change "+
+			"data. Turn this technique off if that is not acceptable.")
 	}
 
 	// A forced method is a stored setting that would make every request a write.
@@ -274,10 +280,8 @@ func ComposeNomore403(v VectorInput, settings map[string]any, reportPath string)
 	// Calibration is what separates a usable report from an unusable one, so turning it off is
 	// reported every time rather than being a quiet checkbox.
 	if truthySetting(settings["noCalibrate"]) {
-		warnings = append(warnings, "Auto-calibration is OFF for this run. Measured against a target "+
-			"that answers 200 with a denial page to every variation, this setting took the report from "+
-			"thirteen results and no false positives to sixty results including three bypasses that "+
-			"did not exist. Every result here needs confirming by hand.")
+		warnings = append(warnings, "The comparison with a normal denial is off, so many results "+
+			"can be false. Check each one by hand.")
 	}
 
 	// The extra headers are emitted here rather than by composeVectorSettings, because a method
@@ -329,10 +333,8 @@ func ComposeForbidden(v VectorInput, settings map[string]any, reportPath string)
 		// -t is REQUIRED and there is no default. Without it Forbidden prints usage and exits, and a
 		// run that printed usage is a run that reports a clean target it never touched.
 		tests = append(tests, forbiddenDefaultTests...)
-		warnings = append(warnings, "No tests were selected. Forbidden requires -t and has no default, "+
-			"so this run used the read-only families that need no extra input: path overrides, "+
-			"headers, paths and encodings. The tests that need a collaborator URL are a deliberate "+
-			"choice, and the tests that write are behind the state-changing switch.")
+		warnings = append(warnings, "No test is selected, so this scan used path headers, header "+
+			"injection, path changes and URL encoding.")
 	}
 
 	tests, dropped := withoutWritingFamilies(tests, forbiddenWritingTests, allowWrites)
@@ -342,9 +344,9 @@ func ComposeForbidden(v VectorInput, settings map[string]any, reportPath string)
 	if len(tests) == 0 {
 		// -t must never be emitted empty: Forbidden answers that with usage text and exit 0, which is
 		// indistinguishable from a clean scan of a target it never touched.
-		warnings = append(warnings, "Forbidden was NOT run: every test selected for it writes to the "+
-			"target ("+strings.Join(dropped, ", ")+"). Select at least one read-only test, or turn on "+
-			"\""+bypassWriteWarningLabel+"\".")
+		warnings = append(warnings, "Forbidden did not run, because every selected test can change "+
+			"data on the target ("+bypassSwitchLabels(dropped)+"). Select another test, or turn on \""+
+			bypassWriteWarningLabel+"\".")
 		return nil, warnings
 	}
 	args = append(args, "-t", strings.Join(tests, ","))
@@ -357,7 +359,7 @@ func ComposeForbidden(v VectorInput, settings map[string]any, reportPath string)
 	// target, so an unsafe value here writes before a single test has run.
 	force := stringifySetting(settings["force"])
 	if force != "" && !allowWrites && !bypassMethodIsSafe(force) {
-		warnings = append(warnings, bypassRefusedForcedMethod("Forbidden", "Force HTTP method", force))
+		warnings = append(warnings, bypassRefusedForcedMethod("Forbidden", "HTTP method", force))
 		return nil, warnings
 	}
 
@@ -393,20 +395,13 @@ func ComposeForbidden(v VectorInput, settings map[string]any, reportPath string)
 	switch {
 	case pathSetting != "":
 		if usesPathOverrides {
-			warnings = append(warnings, "The accessible path is set to "+pathSetting+" rather than the "+
-				"site root. Forbidden filters out results the length of that page, but its second path "+
-				"override record set requests the SITE ROOT regardless, and those results are not "+
-				"covered by the filter. A 200 in this report whose URL is the bare root is the homepage, "+
-				"not a bypass. Clear this setting to have both record sets covered.")
+			warnings = append(warnings, "The open page is "+pathSetting+". A result for the home "+
+				"page can be the normal home page and not a bypass. Clear \"Page that everyone can open\" "+
+				"to filter it out.")
 		}
 	case usesPathOverrides:
 		args = append(args, "-p", forbiddenRootPath)
 		skip["path"] = true
-		warnings = append(warnings, "The accessible path is the site root. Two of Forbidden's three "+
-			"path override record sets request a URL that is NOT the endpoint under test, and pinning "+
-			"both to the root lets the -l path filter remove the ordinary response of the URL each of "+
-			"them actually requested. If the root does not answer 2xx, Forbidden stops without testing "+
-			"anything and this vector is reported as an error rather than as clean.")
 	}
 
 	// The soft-403 filter and the accessible-page filter, supplied rather than left to the operator.
@@ -420,32 +415,18 @@ func ComposeForbidden(v VectorInput, settings map[string]any, reportPath string)
 	// what make a finding about the URL that was actually requested, which is a correctness property
 	// of the section rather than a preference.
 	lengths := []string{"initial", "path"}
-	var extraLengths []string
 	for _, item := range strings.Split(stringifySetting(settings["contentLengths"]), ",") {
 		item = strings.TrimSpace(item)
 		if item == "" || contains(lengths, item) {
 			continue
 		}
 		lengths = append(lengths, item)
-		extraLengths = append(extraLengths, item)
 	}
 	args = append(args, "-l", strings.Join(lengths, ","))
-	if len(extraLengths) > 0 {
-		warnings = append(warnings, "Your content lengths ("+strings.Join(extraLengths, ", ")+") were "+
-			"added to the two the framework always sends: \"initial\", the length of this target's own "+
-			"denial, and \"path\", the length of the accessible page the path override tests request. "+
-			"Those two are what stop a result being reported as a bypass of a URL it never touched.")
-	} else {
-		warnings = append(warnings, "Results whose length matches the original denial response are "+
-			"filtered out, which is what stops a page that says \"Access Denied\" under a 200 from "+
-			"being reported as a bypass, and so are results the length of the accessible page the path "+
-			"override tests request. Add your own content lengths to filter more.")
-	}
 
 	if force != "" {
-		warnings = append(warnings, "Forcing a method also skips the OPTIONS probe Forbidden uses to "+
-			"discover which methods the endpoint allows, so the whole verb axis collapses to the one "+
-			"method you forced.")
+		warnings = append(warnings, "Only "+strings.ToUpper(force)+" is tested, because "+
+			"\"HTTP method\" is set.")
 	}
 
 	args = append(args, bypassSafeExtraHeaders("-H", settings["extraHeaders"], allowWrites, &warnings)...)
@@ -454,9 +435,8 @@ func ComposeForbidden(v VectorInput, settings map[string]any, reportPath string)
 	// The collaborator default is an EXTERNAL third party, so say so rather than quietly sending
 	// requests that name somebody else's domain.
 	if usesCollaborator(tests) && strings.TrimSpace(stringifySetting(settings["evil"])) == "" {
-		warnings = append(warnings, "The host-override, redirect, header and parser tests reference a "+
-			"collaborator URL, and none was set, so Forbidden's default of github.com was used. Set "+
-			"your own to make callbacks observable, and to stop pointing tests at a third party.")
+		warnings = append(warnings, "Some tests name https://github.com as the callback URL. Set "+
+			"your own \"Callback URL\" to see callbacks.")
 	}
 
 	args = append(args, "-o", reportPath)
@@ -481,14 +461,11 @@ func forbiddenIncomplete(stdout, report string) string {
 		"Evil URL is being ignored",
 	} {
 		if strings.Contains(stdout, marker) {
-			return marker + ", so Forbidden exited during validation without running a single test. " +
-				"It exits 0 and writes no report when it does this, which is indistinguishable from a " +
-				"clean scan, so this vector is recorded as UNTESTED."
+			return "Forbidden stopped before the first test: " + marker + ". This URL was not tested."
 		}
 	}
 	if strings.Contains(stdout, "No test records were created") {
-		return "Forbidden created no test records, so it sent no requests at all. Check the selected " +
-			"test families."
+		return "Forbidden sent no requests. Check the selected tests."
 	}
 	return ""
 }

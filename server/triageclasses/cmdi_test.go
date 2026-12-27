@@ -393,6 +393,25 @@ func TestASlotThatEchoesNothingWithNoCollaboratorIsNeverCleanAndSaysNeedsCommix(
 	}
 }
 
+func TestACallbackServerThatNobodyReadsIsNoProofOfACleanSlot(t *testing.T) {
+	const page = "<html>nothing here</html>"
+	env := cmdiHealthyEnv()
+	env.oobMode = triage.OOBWildcardDNS
+	env.route.body, env.route.sha = []byte(page), [32]byte{}
+	shots := cmdiFullSweep(t, env, cmdiMarkOne, func(triage.ProbeID) string { return page })
+
+	v := cmdiVerdict(env, shots)
+	cmdiAssertNoneClean(t, v)
+	if !strings.Contains(v[0].Reason, cmdiReasonCallbacksUnread) {
+		t.Errorf("the reason %q does not say that nobody read the callbacks", v[0].Reason)
+	}
+
+	env.oobRead = true
+	if v = cmdiVerdict(env, shots); len(v) != 1 || v[0].State != triage.StateClean {
+		t.Errorf("with callbacks that are read and none that arrived the answer is %+v, want clean", v)
+	}
+}
+
 func TestEveryUnreachableOrUndecidablePathYieldsAnUnknownRatherThanAClean(t *testing.T) {
 	m := cmdiMarkOne
 	quiet := "<html>nothing</html>"
@@ -806,14 +825,15 @@ func TestTheLadderStopsTheSeparatorBatteryOnAHitButKeepsTheConfirmationRound(t *
 	hit := cmdiShotOf(t, cmdiB1, m, "hit "+string(m)+"a140004"+string(m)+"s")
 	env := cmdiHealthyEnv()
 
+	// The runner ends a class at the first round that asks for nothing, so the confirmation has to be
+	// what the next round asks for.
 	env.round = 1
-	if reqs := cmdiPlan(env, []cmdiShot{hit}); len(reqs) != 0 {
-		t.Errorf("the separator battery kept going after a confirmed computation hit, sending %d more requests for nothing", len(reqs))
-	}
-	env.round = 5
 	got := map[triage.ProbeID]bool{}
 	for _, r := range cmdiPlan(env, []cmdiShot{hit}) {
 		got[r.Spec] = true
+	}
+	if got[cmdiB2] || got[cmdiB4] || got[cmdiB7] {
+		t.Error("the separator battery kept going after a computation hit")
 	}
 	for _, want := range []triage.ProbeID{cmdiCF1, cmdiCF2, cmdiCF3} {
 		if !got[want] {
@@ -834,11 +854,14 @@ func TestAUniformBlockStopsTheMetacharacterRoundsAndNotTheArgumentInjectionOne(t
 	shots := []cmdiShot{blocked(cmdiB1), blocked(cmdiB2), blocked(cmdiB3)}
 
 	env.round = 1
-	if reqs := cmdiPlan(env, shots); len(reqs) != 0 {
+	got := map[triage.ProbeID]bool{}
+	for _, r := range cmdiPlan(env, shots) {
+		got[r.Spec] = true
+	}
+	if got[cmdiB4] || got[cmdiW1] {
 		t.Error("the separator battery kept going under a uniform block, which spends requests learning nothing")
 	}
-	env.round = 3
-	if reqs := cmdiPlan(env, shots); len(reqs) == 0 {
+	if !got[cmdiA1] {
 		t.Error("the argument-injection family was cancelled by a uniform block, but it carries no metacharacter at all and the validator that rejected the others has not been shown to reject it")
 	}
 }

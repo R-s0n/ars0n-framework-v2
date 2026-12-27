@@ -1113,10 +1113,9 @@ func GetReplayRequestFlows(w http.ResponseWriter, r *http.Request) {
 	page = append(built, page...)
 
 	json.NewEncoder(w).Encode(replayFlowsResponse{
-		Flows:      page,
-		BuiltCount: len(built),
-		BuiltNote: "Built flows are listed first and are NOT filtered by the query: the query matches " +
-			"captured requests, and a built flow holds steps that may never have been sent.",
+		Flows:            page,
+		BuiltCount:       len(built),
+		BuiltNote:        "Built flows are listed first. The query does not filter them.",
 		Total:            total + len(built),
 		Limit:            limit,
 		Truncated:        total > len(page),

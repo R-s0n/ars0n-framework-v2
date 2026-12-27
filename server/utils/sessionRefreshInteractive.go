@@ -49,7 +49,8 @@ import (
 // ---------------------------------------------------------------------------
 
 // StepInteraction is what a step needs from the user when the flow is refreshed. Stored on
-// auth_flow_steps.interaction; {} (or kind "none") means the step is fully automatable.
+// auth_flow_steps.interaction; {} means nobody has said, and kind "none" means somebody said that the step
+// needs nothing, so it is not asked about again.
 type StepInteraction struct {
 	// none | input   (future: totp_auto | action | browser)
 	Kind string `json:"kind"`
@@ -187,10 +188,12 @@ func validateStepInteraction(si *StepInteraction) string {
 	return ""
 }
 
-// normalizeStepInteractionJSON validates and renders an interaction for storage. A nil or none
-// interaction stores {} so a step with nothing to ask reads back as automatable. Returns the JSON to
+// normalizeStepInteractionJSON validates and renders an interaction for storage. Returns the JSON to
 // store and a problem string (empty when valid).
 func normalizeStepInteractionJSON(si *StepInteraction) ([]byte, string) {
+	if si != nil && strings.EqualFold(strings.TrimSpace(si.Kind), "none") {
+		return []byte(`{"kind":"none"}`), ""
+	}
 	if si.isNone() {
 		return []byte("{}"), ""
 	}
@@ -223,7 +226,11 @@ func normalizeStepInteractionJSON(si *StepInteraction) ([]byte, string) {
 // reStepCodeParam matches the request-side name of a one-time code, so a step that submits one can be
 // suggested as needing input without the operator having to know it. Matched against get/post
 // parameter names in the raw request.
-var reStepCodeParam = regexp.MustCompile(`(?i)\b(otp|totp|mfa|twofa|2fa|one[_-]?time|passcode|verification[_-]?code|auth[_-]?code|security[_-]?code|code)\b`)
+var reStepCodeParam = regexp.MustCompile(`(?i)\b(otp|totp|mfa|twofa|2fa|one[_-]?time|passcode|verification[_-]?code|auth[_-]?code|security[_-]?code)\b`)
+
+// A field named just "code" is a one-time code only when its value looks like one a person types. The
+// same name carries the long code that a sign-in provider puts in the address it sends the browser to.
+var reTypedCode = regexp.MustCompile(`^(\d{3}[ -]?\d{3}|\d{4,10}|[A-Z0-9]{4,10})$`)
 
 // DetectStepInteraction suggests an interaction for a step that looks like it submits a user-supplied
 // code, so the UI can offer to set it. Conservative: it only fires on a request whose body or query
@@ -238,9 +245,9 @@ func DetectStepInteraction(step AuthFlowStep) *StepInteraction {
 		haystack += "\n" + raw[:i] // include the request line (carries the query string)
 	}
 	// name=value or "name": patterns
-	for _, m := range regexp.MustCompile(`(?i)["&?]?([A-Za-z0-9_.-]{2,40})\s*["]?\s*[:=]`).FindAllStringSubmatch(haystack, -1) {
-		name := m[1]
-		if reStepCodeParam.MatchString(name) {
+	for _, m := range regexp.MustCompile(`(?i)["&?]?([A-Za-z0-9_.-]{2,40})\s*["]?\s*[:=]\s*"?(\{\{af:)?([^&"\s,}]*)`).FindAllStringSubmatch(haystack, -1) {
+		// A placeholder is filled in on every run, so no old code is sent.
+		if m[2] == "" && (reStepCodeParam.MatchString(m[1]) || strings.EqualFold(m[1], "code") && reTypedCode.MatchString(m[3])) {
 			return &StepInteraction{
 				Kind:      "input",
 				VarName:   "mfa_code",
@@ -284,8 +291,11 @@ const (
 )
 
 func ClassifyFlowRefreshability(steps []AuthFlowStep) (kind, note string, reasons []string) {
-	interactive := false
+	interactive, unanswered := false, 0
 	for _, s := range steps {
+		if unanswered == 0 && s.Interaction == nil && DetectStepInteraction(s) != nil {
+			unanswered = s.StepOrder
+		}
 		if s.Interaction.needsInput() || (!s.Interaction.isNone() && strings.EqualFold(strings.TrimSpace(s.Interaction.Kind), "action")) {
 			interactive = true
 		}
@@ -325,6 +335,12 @@ func ClassifyFlowRefreshability(steps []AuthFlowStep) (kind, note string, reason
 	if interactive {
 		return flowRefreshInteractive,
 			"This flow needs a value from you when it runs (an MFA/OTP code); refresh will pause and ask.",
+			reasons
+	}
+	if unanswered > 0 {
+		return flowRefreshInteractive,
+			fmt.Sprintf("Step %d looks like it sends a one-time code, and an old code does not work twice. Open the flow "+
+				"in Manual auth flows and say whether this step needs a code from you.", unanswered),
 			reasons
 	}
 	return flowRefreshReplay, "This flow can be refreshed automatically.", reasons
@@ -769,22 +785,10 @@ func executeSessionRefreshRun(run *SessionRefreshRun, token SessionToken) {
 		vars[name] = value
 	}
 
-	// Seed the {{token:NAME}} namespace from the STORED session tokens, so a refresh flow can carry the
-	// stored refresh secret (and the current credential) into its token request. This is the one thing a
-	// one-step OAuth refresh flow needs that a login flow does not: the refresh_token to spend. Seeded
-	// fresh on every execution (including a resume) because it is derived from the current stored rows.
-	// A missing value is left UNSET so {{token:refresh_token}} stays unresolved and prepareStepRequest
-	// refuses the step rather than sending an empty secret.
-	if strings.TrimSpace(token.TokenValue) != "" {
-		vars[tokenVarKeyPrefix+"credential"] = token.TokenValue
-		vars[tokenVarKeyPrefix+"access_token"] = token.TokenValue
-	}
-	if token.RefreshTokenID != "" {
-		if rt, err := loadSessionToken(token.RefreshTokenID); err == nil && strings.TrimSpace(rt.TokenValue) != "" {
-			vars[tokenVarKeyPrefix+"refresh_token"] = rt.TokenValue
-		}
-	}
+	// Read fresh on every execution, a resume included, because the stored rows may have changed.
+	seedStoredTokenVars(vars, token)
 
+	scope := LoadScanScope(token.ScopeTargetID)
 	failed := 0
 	succeeded := 0
 	for i := run.CompletedSteps; i < len(steps); i++ {
@@ -842,8 +846,8 @@ func executeSessionRefreshRun(run *SessionRefreshRun, token SessionToken) {
 			continue
 		}
 
-		effBase := resolveBaseURL(request, baseURL)
-		status, headers, body, ms, sendErr := sendRawRequest(request, effBase, jar)
+		effBase := resolveStepBaseURL(request, step.RecordedOrigin, baseURL)
+		status, headers, body, ms, sendErr := sendInScope(scope, token.ScopeTargetID, request, effBase, jar)
 		errStr := ""
 		if sendErr != nil {
 			errStr = sendErr.Error()
@@ -880,23 +884,20 @@ func executeSessionRefreshRun(run *SessionRefreshRun, token SessionToken) {
 		return
 	}
 
-	// OAuth refresh grant: if the flow's final response is a token endpoint response, mint the new access
-	// token onto the anchor AND write the ROTATED refresh token back onto the linked refresh row. Without
-	// the writeback the stored refresh token goes stale after one refresh and the NEXT refresh fails,
-	// which is the single biggest correctness risk of a refresh-token flow. Tried before the generic
-	// single-value extraction because a token response carries more than one value to store.
-	if detail, wroteRefresh, ok := writebackRefreshResponse(token, bodies); ok {
-		if names := refreshCompanionCookies(token.ScopeTargetID, run.TokenID, setCookies); len(names) > 0 {
-			detail += fmt.Sprintf(" Also refreshed the companion value(s) %s.", strings.Join(names, ", "))
-		}
-		finishRefreshRunOutcome(run, token, "refreshed", true, detail,
-			map[string]interface{}{"source": "oauth token endpoint response", "rotated_refresh": wroteRefresh,
-				"auth_flow_id": run.AuthFlowID}, nil)
-		return
+	loginFailure := replayLoginFailure(run.AuthFlowID)
+	grant, isGrant := lastTokenResponse(bodies)
+	rotation, rotated := "", false
+	if isGrant {
+		rotation, rotated = storeRotatedRefreshToken(token, grant)
 	}
 
 	value, expires, source := extractRefreshedTokenValue(token, setCookies, bodies)
 	if value == "" {
+		if loginFailure != "" {
+			finishRefreshRunOutcome(run, token, "login_failed", false,
+				joinSentences("The login did not work, so the stored value was kept.", loginFailure, rotation), nil, nil)
+			return
+		}
 		finishRefreshRunOutcome(run, token, "no_token_found", false, fmt.Sprintf(
 			"The flow replayed, but no new value for %s turned up in the responses. Check the flow's "+
 				"steps still succeed, and that the credential really is issued as a Set-Cookie or in a "+
@@ -905,9 +906,28 @@ func executeSessionRefreshRun(run *SessionRefreshRun, token SessionToken) {
 		return
 	}
 
+	// An access token from a token endpoint is proof of a login by itself. Any other value is tested
+	// against the target before it may replace the stored one.
+	evidence := map[string]interface{}{"source": source, "auth_flow_id": run.AuthFlowID}
+	if isGrant {
+		evidence["rotated_refresh"] = rotated
+	}
+	unconfirmed := ""
+	if source != sourceTokenEndpoint || loginFailure != "" {
+		reason, confirmed := refusesRefreshedValue(token, value, expires, loginFailure)
+		if reason != "" {
+			finishRefreshRunOutcome(run, token, "login_failed", false,
+				joinSentences("The login did not work, so the stored value was kept.", reason, rotation), evidence, nil)
+			return
+		}
+		if !confirmed && value != token.TokenValue {
+			unconfirmed = "It could not be confirmed that the new value is signed in, so check it before a long scan."
+		}
+	}
+
 	tag, err := dbPool.Exec(context.Background(), `
 		UPDATE session_tokens
-		SET token_value = $1, expires_at = $2, last_refreshed_at = NOW(),
+		SET token_value = $1, expires_at = $2, last_refreshed_at = NOW(), keeper_harvested = FALSE,
 		    last_validation_status = '', last_validation_detail = '', updated_at = NOW()
 		WHERE id = $3`, value, DeriveSessionTokenExpiry(value, expires), run.TokenID)
 	if err != nil {
@@ -921,84 +941,15 @@ func executeSessionRefreshRun(run *SessionRefreshRun, token SessionToken) {
 		return
 	}
 
-	detail := fmt.Sprintf("Replayed the linked auth flow and took a new value for %s from %s.",
-		sessionTokenIdentity(token), source)
+	companions := ""
 	if names := refreshCompanionCookies(token.ScopeTargetID, run.TokenID, setCookies); len(names) > 0 {
-		detail += fmt.Sprintf(" Also refreshed the companion value(s) %s from the same response.",
+		companions = fmt.Sprintf("Also refreshed from the same response: %s.",
 			strings.Join(names, ", "))
 	}
-	finishRefreshRunOutcome(run, token, "refreshed", true, detail,
-		map[string]interface{}{"source": source, "auth_flow_id": run.AuthFlowID}, nil)
-}
-
-// writebackRefreshResponse applies an OAuth token endpoint response to the stored rows: the new
-// access_token onto the anchor, and the ROTATED refresh_token onto the anchor's linked refresh row.
-// Returns ok=false when the flow's responses hold no token endpoint response with an access_token, so the
-// caller falls through to the generic single-value extraction (a cookie-session refresh flow).
-//
-// The rotation write is the point: many issuers return a fresh refresh_token on every refresh and
-// invalidate the old one, so storing only the access token would break the next refresh.
-func writebackRefreshResponse(token SessionToken, bodies []string) (detail string, wroteRefresh bool, ok bool) {
-	// The LAST token response wins: a flow may touch the token endpoint more than once, and the freshest
-	// is the one whose values are live.
-	var parsed OAuthTokenResponse
-	found := false
-	for _, body := range bodies {
-		if p, isToken := ParseOAuthTokenResponse(body); isToken && p.HasAccessToken && strings.TrimSpace(p.AccessToken) != "" {
-			parsed = p
-			found = true
-		}
-	}
-	if !found {
-		return "", false, false
-	}
-
-	now := time.Now().UTC()
-	aExp := DeriveSessionTokenExpiry(parsed.AccessToken, ttlToExpiry(now, parsed.ExpiresIn, parsed.ExpiresInKnown))
-	tag, err := dbPool.Exec(context.Background(), `
-		UPDATE session_tokens
-		SET token_value = $1, expires_at = $2, last_refreshed_at = NOW(),
-		    last_validation_status = '', last_validation_detail = '', updated_at = NOW()
-		WHERE id = $3`, parsed.AccessToken, aExp, token.ID)
-	if err != nil {
-		return "", false, false
-	}
-	// pgx returns a nil error for a 0-row UPDATE, so a nil error is NOT proof the row was written. If the
-	// anchor no longer exists (deleted between load and here), nothing was stored: do not claim success,
-	// fall through so the caller reports honestly rather than a phantom refresh.
-	if tag.RowsAffected() == 0 {
-		log.Printf("[SESSION-REFRESH] token endpoint response minted a value but the anchor row %s was gone, nothing stored", token.ID)
-		return "", false, false
-	}
-
-	detail = fmt.Sprintf("Replayed the refresh flow and minted a new access token for %s.",
-		sessionTokenIdentity(token))
-
-	// Rotation: write the fresh refresh_token back onto the linked refresh row so the next refresh uses
-	// it, not the spent one. Only when the response carried one AND this token is linked to a refresh row.
-	if parsed.HasRefreshToken && strings.TrimSpace(parsed.RefreshToken) != "" && token.RefreshTokenID != "" {
-		rExp := DeriveSessionTokenExpiry(parsed.RefreshToken, ttlToExpiry(now, parsed.RefreshTTL, parsed.RefreshTTLKnown))
-		rTag, rErr := dbPool.Exec(context.Background(), `
-			UPDATE session_tokens
-			SET token_value = $1, expires_at = $2, updated_at = NOW()
-			WHERE id = $3 AND token_role = 'refresh'`, parsed.RefreshToken, rExp, token.RefreshTokenID)
-		// A nil error with 0 rows means the linked refresh row is gone or no longer a refresh row, so the
-		// rotated secret was NOT stored. Claiming rotation there is a false success: the next refresh
-		// would spend the now-invalidated old token. Warn honestly instead so the operator knows the next
-		// refresh may fail (the CURRENT refresh still succeeded, the access token was minted).
-		if rErr != nil || rTag.RowsAffected() == 0 {
-			if rErr != nil {
-				log.Printf("[SESSION-REFRESH] minted a new access token but could not store the rotated refresh token for %s: %v", token.ID, rErr)
-			} else {
-				log.Printf("[SESSION-REFRESH] minted a new access token but the linked refresh row %s is missing or not a refresh row, so the rotated refresh token was not stored", token.RefreshTokenID)
-			}
-			detail += " WARNING: the issuer rotated the refresh token but it could not be stored (the linked refresh row is missing or no longer a refresh row), so the next refresh may fail; re-link or re-capture the refresh token."
-		} else {
-			wroteRefresh = true
-			detail += " Rotated the stored refresh token."
-		}
-	}
-	return detail, wroteRefresh, true
+	finishRefreshRunOutcome(run, token, "refreshed", true, joinSentences(
+		fmt.Sprintf("Replayed the linked auth flow and took a new value for %s from %s.",
+			sessionTokenIdentity(token), source),
+		rotation, companions, unconfirmed), evidence, nil)
 }
 
 func finishRefreshRunFailed(run *SessionRefreshRun, detail string) {
@@ -1134,13 +1085,87 @@ func CancelSessionRefreshRun(w http.ResponseWriter, r *http.Request) {
 // will only pause for a human who is not watching.
 
 // autoRefreshLead is how far ahead of expiry a token becomes due, so the refresh lands before the old
-// value dies rather than after a scan has already started failing on it.
-const autoRefreshLead = 5 * time.Minute
+// value dies rather than after a scan has already started failing on it. A session that lives less than
+// ten minutes uses half of its life instead, but never less than the loop, which looks once a minute, needs
+// to get there in time.
+const (
+	autoRefreshLead    = 5 * time.Minute
+	autoRefreshMinLead = 90 * time.Second
+)
+
+func autoRefreshLeadFor(tok SessionToken) time.Duration {
+	lead := autoRefreshLead
+	if tok.ExpiresAt != nil && tok.LastRefreshedAt != nil {
+		if half := tok.ExpiresAt.Sub(*tok.LastRefreshedAt) / 2; half > 0 && half < lead {
+			lead = half
+		}
+	}
+	return max(lead, autoRefreshMinLead)
+}
 
 // autoRefreshCooldown keeps one token from being retried every tick when its refresh keeps failing (a
-// flow that has quietly rotted, a target that is down). Best-effort and in-memory: a restart forgets
-// it and the token gets one more attempt, which is harmless.
+// flow that has quietly rotted, a target that is down) or brings a value that is already expired. A refresh
+// that worked ends it. Best-effort and in-memory: a restart forgets it and the token gets one more attempt,
+// which is harmless.
 const autoRefreshCooldown = 15 * time.Minute
+
+// autoRefreshMaxFailures is how many logins in a row may fail before auto-refresh stops. Some apps lock an
+// account after three wrong logins. The session keeper stops after the same number.
+const autoRefreshMaxFailures = 2
+
+// failedLoginsInARow counts the refreshes that failed since the last one that worked, or since
+// auto-refresh was switched on. The ones an operator started count too, because the app locks the account
+// on those as well. reason is what the newest one said.
+func failedLoginsInARow(ctx context.Context, tokenID string) (failures int, reason string) {
+	rows, err := dbPool.Query(ctx, `
+		SELECT kind, status, COALESCE(detail,'') FROM session_token_events
+		WHERE session_token_id = $1 AND (kind = 'refresh' OR (kind = 'auto_refresh' AND status = 'on'))
+		ORDER BY created_at DESC LIMIT 50`, tokenID)
+	if err != nil {
+		return 0, ""
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var kind, status, detail string
+		if rows.Scan(&kind, &status, &detail) != nil {
+			continue
+		}
+		if kind == "auto_refresh" {
+			break
+		}
+		switch status {
+		case "login_failed", "no_token_found", "failed":
+			failures++
+			if reason == "" {
+				reason = detail
+			}
+		case "refreshed", "success", "recaptured":
+			return failures, reason
+		}
+		// Anything else sent no login: a target that was down, a run that waits for a code.
+	}
+	return failures, reason
+}
+
+// stopAutoRefresh switches auto-refresh off for a token whose logins keep failing, and says why. Nothing
+// but the operator switches it on again. Returns false while there are tries left.
+func stopAutoRefresh(ctx context.Context, tok SessionToken) bool {
+	failures, reason := failedLoginsInARow(ctx, tok.ID)
+	if failures < autoRefreshMaxFailures {
+		return false
+	}
+	detail := joinSentences(
+		fmt.Sprintf("Auto-refresh stopped after %d failed refreshes in a row, so that the account does not get locked.", failures),
+		reason, "Fix the login flow, refresh once by hand, then switch auto-refresh on again.")
+	if _, err := dbPool.Exec(ctx, `
+		UPDATE session_tokens SET auto_refresh = FALSE, auto_refresh_stopped = $1, updated_at = NOW()
+		WHERE id = $2`, detail, tok.ID); err != nil {
+		log.Printf("[SESSION-AUTOREFRESH] Could not stop auto-refresh of token %s: %v", tok.ID, err)
+		return true
+	}
+	recordSessionTokenEvent(tok.ID, "auto_refresh", "stopped", detail, nil)
+	return true
+}
 
 // autoRefreshDue is the pure gate: given a token, its flow's refreshability kind, and the clock, does
 // this token want an unattended refresh right now, and why. Kept side-effect free so it is unit
@@ -1167,7 +1192,7 @@ func autoRefreshDue(tok SessionToken, flowKind string, now time.Time) (bool, str
 	}
 	// A reason to act: either the clock says it is about to lapse, or the last validation already found
 	// it dead. Without one of those there is nothing to renew, so the loop leaves it alone.
-	if tok.ExpiresAt != nil && !tok.ExpiresAt.After(now.Add(autoRefreshLead)) {
+	if tok.ExpiresAt != nil && !tok.ExpiresAt.After(now.Add(autoRefreshLeadFor(tok))) {
 		return true, "expires within the lead window"
 	}
 	if sessionTokenRejectedStatuses[strings.ToLower(strings.TrimSpace(tok.LastValidationStatus))] {
@@ -1192,6 +1217,20 @@ func autoRefreshOnCooldown(tokenID string, now time.Time) bool {
 func markAutoRefreshAttempt(tokenID string, now time.Time) {
 	autoRefreshAttemptMu.Lock()
 	autoRefreshAttempts[tokenID] = now
+	autoRefreshAttemptMu.Unlock()
+}
+
+// endAutoRefreshCooldown lets the next refresh follow the lifetime of the value this one brought. No new
+// value, one that is already expired and one that was refused keep the wait.
+func endAutoRefreshCooldown(before SessionToken) {
+	after, err := loadSessionToken(before.ID)
+	if err != nil || after.LastRefreshedAt == nil || after.LastRefreshedAt.Equal(*before.LastRefreshedAt) ||
+		(after.ExpiresAt != nil && !after.ExpiresAt.After(time.Now())) ||
+		sessionTokenRejectedStatuses[strings.ToLower(strings.TrimSpace(after.LastValidationStatus))] {
+		return
+	}
+	autoRefreshAttemptMu.Lock()
+	delete(autoRefreshAttempts, before.ID)
 	autoRefreshAttemptMu.Unlock()
 }
 
@@ -1273,10 +1312,15 @@ func runDueAutoRefreshes() {
 		if !due {
 			continue
 		}
+		if stopAutoRefresh(context.Background(), tok) {
+			continue
+		}
 		markAutoRefreshAttempt(tok.ID, now)
 		log.Printf("[SESSION-AUTOREFRESH] Token %s (%s) is due: %s; starting refresh", tok.ID, tok.Name, reason)
 		if _, err := startSessionRefreshRun(tok); err != nil {
 			log.Printf("[SESSION-AUTOREFRESH] Refresh of token %s failed to start: %v", tok.ID, err)
 		}
+		endAutoRefreshCooldown(tok)
+		stopAutoRefresh(context.Background(), tok)
 	}
 }

@@ -121,7 +121,7 @@ test('the action lie, not the tool lie, leads the compact line of every action t
   // The delivery guard, registry-wide. The brief is tracked per TOOL (guidance/session.js), so the
   // full entry goes out once per tool per session and every later call gets compactLine(). The
   // first version of the list change ordered tool-level lies first, so the reminder always repeated
-  // the tool lie: MEASURED, 159 action overrides define lies and the action lie led 0 of the 365
+  // the tool lie: MEASURED, 159 action overrides define lies and the action lie led 0 of the 366
   // compact lines, which for an eight-action tool means seven lessons delivered on no call at all.
   const missed = [];
   let checked = 0;
@@ -398,8 +398,9 @@ test('a non-object result is wrapped rather than corrupted', async () => {
 test('a result that already has a guidance key is left alone', async () => {
   const original = { guidance: 'the tool speaks for itself', rows: 3 };
   const wrapped = teach('manage_sqli', handlerReturning(original));
-  const out = decode(await wrapped({}, { sessionId: 's' }));
+  const { _security_boundary: notice, ...out } = decode(await wrapped({}, { sessionId: 's' }));
   assert.deepStrictEqual(out, original);
+  assert.ok(notice, 'the untrusted-data notice is not guidance, so it still rides the result');
   assert.strictEqual(session.hasBriefed('s', 'manage_sqli'), false,
     'a brief consumed on a call that attached nothing is a lesson the agent never received');
 });
@@ -426,6 +427,15 @@ test('a terminal-prone tool with an empty body escalates to the LOUD block; a ri
   assert.ok(Array.isArray(empty.keep_hunting.you_have_not_tried) && empty.keep_hunting.you_have_not_tried.length === 3);
   assert.ok(empty.keep_hunting.next_move && empty.keep_hunting.not_a_stop,
     'the loud block carries the next move and the legitimate-pause carve-out');
+});
+
+test('the results of a scanner that never ran count as an empty result', async () => {
+  session.reset();
+  const { shapeResults } = require('../src/utils/vectorResults');
+  const never = handlerReturning(shapeResults({ scan: null, findings: [], skipped: [] }, {}, 'dalfox'));
+  await teach('some_read', never)({}, { sessionId: 'n' });
+  const second = decode(await teach('some_read', never)({}, { sessionId: 'n' }));
+  assert.strictEqual(typeof second.keep_hunting, 'object', 'summaries with total 0 are not content');
 });
 
 test('a run of empty results is the quit signal (loud even on a non-terminal tool); a productive result clears it', async () => {

@@ -8,12 +8,14 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/jackc/pgx/v5"
 )
 
 // Consolidate: fold six discovery sources into one list of unique endpoint and verb combinations.
@@ -61,8 +63,8 @@ var consolidationScanTypes = []string{"katana", "gospider", "linkfinder", "gau",
 //     and is deliberately not touched from here.
 //
 // A port-bearing scope target is a single service, not a machine. When the target names a non-default
-// port every row must carry that same port, which is what separates the Juice Shop on :3000 from
-// whatever answers on :80.
+// port every row on the target's own host must carry that same port, which is what separates the Juice
+// Shop on :3000 from whatever answers on :80. Another host in scope keeps its own port.
 const (
 	exclusionInvalidHost = "invalid_host"
 	exclusionOutOfHost   = "out_of_scope_host"
@@ -158,13 +160,13 @@ func (c *consolidationScope) admit(id EndpointIdentity) (bool, string) {
 		// An address has no subdomains, so nothing is inferred from its labels.
 		inScope = c.allowed[id.Host]
 	} else {
-		inScope = c.scope.Allows(id.Host)
+		inScope = c.scope.AllowsURL(id.CanonicalURL)
 	}
 	if !inScope {
 		return false, exclusionOutOfHost
 	}
 
-	if c.port != 0 && id.Port != c.port {
+	if c.port != 0 && id.Host == c.host && id.Port != c.port {
 		return false, exclusionOutOfPort
 	}
 	return true, ""
@@ -278,6 +280,8 @@ func (e *exclusionLog) record(rawURL string, id EndpointIdentity, source, reason
 type consolidatedRow struct {
 	identity     EndpointIdentity
 	displayURL   string
+	observedURL  string
+	observedRank int
 	isDirect     bool
 	sources      map[string]int
 	statusCodes  map[int]bool
@@ -302,16 +306,15 @@ type consolidatedRow struct {
 func RunConsolidation(w http.ResponseWriter, r *http.Request) {
 	scopeTargetID := mux.Vars(r)["scope_target_id"]
 
-	scanID := uuid.New().String()
-	if _, err := dbPool.Exec(context.Background(), `
-		INSERT INTO endpoint_consolidation_runs (scan_id, scope_target_id, status)
-		VALUES ($1, $2, 'pending')`, scanID, scopeTargetID); err != nil {
+	scanID, started, err := startSingleRun("endpoint_consolidation_runs", scopeTargetID)
+	if err != nil {
 		log.Printf("[CONSOLIDATE] failed to create run: %v", err)
 		http.Error(w, "Failed to create consolidation run", http.StatusInternalServerError)
 		return
 	}
-
-	go executeConsolidation(scanID, scopeTargetID)
+	if started {
+		go executeConsolidation(scanID, scopeTargetID)
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
@@ -334,8 +337,7 @@ func executeConsolidation(scanID, scopeTargetID string) {
 		UPDATE endpoint_consolidation_runs SET status='running', updated_at=NOW()
 		WHERE scan_id = $1`, scanID)
 
-	defaultScheme, _, base := ScopeTargetBase(scopeTargetID)
-	targetDomain := extractDomainFromScopeTarget(scopeTargetID)
+	defaultScheme, targetDomain, base := ScopeTargetBase(scopeTargetID)
 	scope := newConsolidationScope(scopeTargetID, defaultScheme, base)
 
 	rows := map[string]*consolidatedRow{}
@@ -452,6 +454,7 @@ func consolidateFromDiscovered(ctx context.Context, scopeTargetID, defaultScheme
 		}
 
 		row := ensureRow(out, id, isDirect, createdAt)
+		row.observe(id.ObservedURL, status, false)
 		row.sources[scanType]++
 		row.requestCount++
 		if status > 0 {
@@ -515,10 +518,11 @@ func consolidateFromManualCrawl(ctx context.Context, scopeTargetID, defaultSchem
 		if isDirect != nil {
 			direct = *isDirect
 		} else if targetDomain != "" {
-			direct = strings.HasSuffix(id.Host, targetDomain)
+			direct = hostWithinDomain(id.Host, targetDomain)
 		}
 
 		row := ensureRow(out, id, direct, createdAt)
+		row.observe(id.ObservedURL, status, true)
 		row.sources["manual_crawl"]++
 		row.captureCount++
 		row.requestCount++
@@ -570,6 +574,22 @@ func ensureRow(out map[string]*consolidatedRow, id EndpointIdentity, isDirect bo
 	}
 	out[id.Key] = row
 	return row
+}
+
+// observe keeps the address most likely to work out of every spelling that merged into this row. One
+// the operator's browser got an answer from comes first, then one a crawler got an answer from, then
+// whatever was seen first.
+func (row *consolidatedRow) observe(rawURL string, status int, crawled bool) {
+	rank := 1
+	if status >= 200 && status < 300 {
+		rank += 2
+	}
+	if crawled {
+		rank++
+	}
+	if rank > row.observedRank {
+		row.observedURL, row.observedRank = rawURL, rank
+	}
 }
 
 // touch keeps the real observation window rather than stamping time.Now() on everything, so the
@@ -639,9 +659,23 @@ func storeConsolidated(ctx context.Context, scopeTargetID, scanID string,
 	}
 	defer tx.Rollback(ctx)
 
-	stored := 0
+	pending := make([]endpointWrite, 0, endpointBatchSize)
+	stored := make(map[string]*consolidatedRow, len(rows)) // by the id the endpoint has in the table
 	skippedRows := 0
-	for _, row := range rows {
+	flush := func() error {
+		skipped, err := writeEndpoints(ctx, tx, pending, stored)
+		skippedRows += skipped
+		pending = pending[:0]
+		return err
+	}
+
+	keys := make([]string, 0, len(rows))
+	for key := range rows {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		row := rows[key]
 		id := row.identity
 
 		statusCodes := make([]int, 0, len(row.statusCodes))
@@ -674,22 +708,7 @@ func storeConsolidated(ctx context.Context, scopeTargetID, scanID string,
 		reqHeadersJSON, _ := json.Marshal(row.reqHeaders)
 		respHeadersJSON, _ := json.Marshal(row.respHeaders)
 
-		// Each endpoint is written inside its own savepoint, so one row the database refuses does
-		// not take the other 1153 with it.
-		//
-		// Postgres aborts the whole transaction on the first failed statement: every statement after
-		// it fails with "current transaction is aborted", the per-row `continue` below then skipped
-		// silently through all of them, and the final Commit rolled back everything. A single URL
-		// carrying a %00 in its query was enough to lose an entire consolidation while the log
-		// showed one line about one row.
-		sp, spErr := tx.Begin(ctx)
-		if spErr != nil {
-			log.Printf("[CONSOLIDATE] could not open savepoint for %s: %v", row.displayURL, spErr)
-			continue
-		}
-
-		var endpointID string
-		err := sp.QueryRow(ctx, `
+		pending = append(pending, endpointWrite{row: row, sql: `
 			INSERT INTO consolidated_url_endpoints
 			  (id, scope_target_id, endpoint_key, url, normalized_url, domain, path, method,
 			   is_direct, status_codes, headers, response_headers, request_count, first_seen,
@@ -698,11 +717,16 @@ func storeConsolidated(ctx context.Context, scopeTargetID, scanID string,
 			   templated_path, template_key, template_group_size, is_template_exemplar,
 			   case_group_key, method_confidence, observed_methods, graphql_operation,
 			   content_class, source_counts, capture_count, normalization_flags, dropped_params,
-			   last_run_id, last_consolidated_at)
+			   last_run_id, observed_url, last_consolidated_at)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,
-			        $19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,NOW())
+			        $19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,NOW())
 			ON CONFLICT (scope_target_id, endpoint_key) DO UPDATE SET
 			  url = EXCLUDED.url,
+			  identity_query = EXCLUDED.identity_query,
+			  observed_url = CASE WHEN consolidated_url_endpoints.manual_added
+			                       AND COALESCE(consolidated_url_endpoints.observed_url,'') <> ''
+			                      THEN consolidated_url_endpoints.observed_url
+			                      ELSE EXCLUDED.observed_url END,
 			  domain = EXCLUDED.domain,
 			  path = EXCLUDED.path,
 			  is_direct = consolidated_url_endpoints.is_direct OR EXCLUDED.is_direct,
@@ -733,7 +757,7 @@ func storeConsolidated(ctx context.Context, scopeTargetID, scanID string,
 			  dropped_params = EXCLUDED.dropped_params,
 			  last_run_id = EXCLUDED.last_run_id,
 			  last_consolidated_at = NOW()
-			RETURNING id`,
+			RETURNING id`, args: []any{
 			uuid.New().String(), scopeTargetID, id.Key, row.displayURL, id.CanonicalPath,
 			id.Host, id.CanonicalPath, id.Method, row.isDirect, statusJSON,
 			reqHeadersJSON, respHeadersJSON, row.requestCount, row.firstSeen, row.lastSeen,
@@ -741,58 +765,181 @@ func storeConsolidated(ctx context.Context, scopeTargetID, scanID string,
 			id.Scheme, []string{id.Scheme}, nullInt(id.Port), id.CanonicalPath, id.IdentityQuery,
 			id.ClientRoute, id.TemplatedPath, id.TemplateKey, groupSize[id.TemplateKey], exemplar,
 			id.CaseGroupKey, methodConfidence, verbs, row.graphQLOp, id.ContentClass,
-			sourceCountsJSON, row.captureCount, flagsJSON, droppedJSON, scanID,
-		).Scan(&endpointID)
-		if err != nil {
-			log.Printf("[CONSOLIDATE] failed to store %s: %v", row.displayURL, err)
-			_ = sp.Rollback(ctx)
-			skippedRows++
-			continue
-		}
-
-		paramFailed := false
-		for _, p := range row.params {
-			valuesJSON, _ := json.Marshal(p.ExampleValues)
-			if _, perr := sp.Exec(ctx, `
-				INSERT INTO consolidated_url_parameters
-				  (id, endpoint_id, param_type, param_name, example_values, frequency)
-				VALUES ($1, $2, $3, $4, $5::jsonb, $6)
-				ON CONFLICT (endpoint_id, param_type, param_name) DO UPDATE SET
-				  example_values = EXCLUDED.example_values,
-				  frequency = EXCLUDED.frequency`,
-				uuid.New().String(), endpointID, p.ParamType, p.ParamName, string(valuesJSON), p.Frequency); perr != nil {
-				// Previously discarded with `_, _ =`, which both hid the cause and left the whole
-				// transaction aborted.
-				log.Printf("[CONSOLIDATE] failed to store parameter %s on %s: %v",
-					p.ParamName, row.displayURL, perr)
-				paramFailed = true
-				break
+			sourceCountsJSON, row.captureCount, flagsJSON, droppedJSON, scanID, row.observedURL,
+		}})
+		if len(pending) == endpointBatchSize {
+			if err := flush(); err != nil {
+				return 0, err
 			}
 		}
-		if paramFailed {
-			_ = sp.Rollback(ctx)
-			skippedRows++
-			continue
-		}
-		if cerr := sp.Commit(ctx); cerr != nil {
-			log.Printf("[CONSOLIDATE] failed to release savepoint for %s: %v", row.displayURL, cerr)
-			skippedRows++
-			continue
-		}
-		stored++
+	}
+	if err := flush(); err != nil {
+		return 0, err
+	}
+
+	// PostgreSQL has no numbers yet about rows added in this transaction. Without them it reads the
+	// whole table again for every parameter, to check that the endpoint of that parameter exists.
+	if _, err := tx.Exec(ctx, `ANALYZE consolidated_url_endpoints`); err != nil {
+		return 0, err
+	}
+	if err := writeEndpointParameters(ctx, tx, stored); err != nil {
+		return 0, err
+	}
+	// The steps after this one, such as Consolidate attack vectors, join both tables right away.
+	if _, err := tx.Exec(ctx, `ANALYZE consolidated_url_parameters`); err != nil {
+		return 0, err
 	}
 
 	if skippedRows > 0 {
 		// Said out loud: a count that silently differs from the corpus size reads as "these are all
 		// the endpoints there are".
 		log.Printf("[CONSOLIDATE] %d row(s) could not be stored and are absent from this run's %d endpoints",
-			skippedRows, stored)
+			skippedRows, len(stored))
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return stored, err
+		return len(stored), err
 	}
-	return stored, nil
+	return len(stored), nil
+}
+
+const (
+	endpointBatchSize  = 500
+	parameterBatchSize = 5000
+)
+
+// endpointWrite is one endpoint that waits to be written, with its statement.
+type endpointWrite struct {
+	row  *consolidatedRow
+	sql  string
+	args []any
+}
+
+// writeEndpoints sends many endpoints in one round trip and notes the id each of them has.
+//
+// One row the database refuses, such as a URL with a %00 in it, undoes everything since the last
+// savepoint. So a batch that fails is written again row by row, and only the refused row is left out.
+func writeEndpoints(ctx context.Context, tx pgx.Tx, writes []endpointWrite,
+	stored map[string]*consolidatedRow) (skipped int, err error) {
+	if len(writes) == 0 {
+		return 0, nil
+	}
+	ids := make([]string, len(writes))
+	err = inSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		batch := &pgx.Batch{}
+		for _, w := range writes {
+			batch.Queue(w.sql, w.args...)
+		}
+		results := sp.SendBatch(ctx, batch)
+		for i := range writes {
+			if err := results.QueryRow().Scan(&ids[i]); err != nil {
+				results.Close()
+				return err
+			}
+		}
+		return results.Close()
+	})
+	if err == nil {
+		for i, w := range writes {
+			stored[ids[i]] = w.row
+		}
+		return 0, nil
+	}
+	if ctx.Err() != nil || tx.Conn().IsClosed() {
+		return 0, err
+	}
+	if len(writes) == 1 {
+		log.Printf("[CONSOLIDATE] failed to store %s: %v", writes[0].row.displayURL, err)
+		return 1, nil
+	}
+	for i := range writes {
+		n, err := writeEndpoints(ctx, tx, writes[i:i+1], stored)
+		if err != nil {
+			return skipped, err
+		}
+		skipped += n
+	}
+	return skipped, nil
+}
+
+// inSavepoint runs fn so that a statement that fails in it does not end the transaction around it.
+func inSavepoint(ctx context.Context, tx pgx.Tx, fn func(sp pgx.Tx) error) error {
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	if err := fn(sp); err != nil {
+		_ = sp.Rollback(ctx)
+		return err
+	}
+	return sp.Commit(ctx)
+}
+
+type parameterWrite struct {
+	endpointID string
+	param      *ConsolidatedParameter
+}
+
+func writeEndpointParameters(ctx context.Context, tx pgx.Tx, stored map[string]*consolidatedRow) error {
+	pending := make([]parameterWrite, 0, parameterBatchSize)
+	flush := func() error {
+		err := writeParameterBatch(ctx, tx, pending)
+		pending = pending[:0]
+		return err
+	}
+	for endpointID, row := range stored {
+		for _, p := range row.params {
+			pending = append(pending, parameterWrite{endpointID, p})
+			if len(pending) == parameterBatchSize {
+				if err := flush(); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return flush()
+}
+
+func writeParameterBatch(ctx context.Context, tx pgx.Tx, writes []parameterWrite) error {
+	if len(writes) == 0 {
+		return nil
+	}
+	n := len(writes)
+	ids, kinds, names := make([]string, n), make([]string, n), make([]string, n)
+	values, frequencies := make([]string, n), make([]int, n)
+	for i, w := range writes {
+		examples, _ := json.Marshal(w.param.ExampleValues)
+		ids[i], kinds[i], names[i] = w.endpointID, w.param.ParamType, w.param.ParamName
+		values[i], frequencies[i] = string(examples), w.param.Frequency
+	}
+	err := inSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		_, err := sp.Exec(ctx, `
+			INSERT INTO consolidated_url_parameters
+			  (endpoint_id, param_type, param_name, example_values, frequency)
+			SELECT endpoint_id, param_type, param_name, example_values::jsonb, frequency
+			FROM unnest($1::uuid[], $2::text[], $3::text[], $4::text[], $5::int[])
+			  AS p(endpoint_id, param_type, param_name, example_values, frequency)
+			ON CONFLICT (endpoint_id, param_type, param_name) DO UPDATE SET
+			  example_values = EXCLUDED.example_values,
+			  frequency = EXCLUDED.frequency`, ids, kinds, names, values, frequencies)
+		return err
+	})
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil || tx.Conn().IsClosed() {
+		return err
+	}
+	if n == 1 {
+		log.Printf("[CONSOLIDATE] failed to store parameter %q of endpoint %s: %v",
+			writes[0].param.ParamName, writes[0].endpointID, err)
+		return nil
+	}
+	// Halved until the parameter the database refuses is alone, so only that one is left out.
+	if err := writeParameterBatch(ctx, tx, writes[:n/2]); err != nil {
+		return err
+	}
+	return writeParameterBatch(ctx, tx, writes[n/2:])
 }
 
 // RefreshConsolidatedParameters reattaches parameters that arjun and x8 discovered.
@@ -824,36 +971,45 @@ func RefreshConsolidatedParameters(ctx context.Context, scopeTargetID string) er
 	}
 
 	defaultScheme, _, _ := ScopeTargetBase(scopeTargetID)
+	var keys, kinds, names, values []string
+	var frequencies []int
+	seen := map[[3]string]int{}
 	for _, p := range pending {
 		id, ok := CanonicalizeEndpoint(p.url, "GET", defaultScheme)
 		if !ok {
 			continue
 		}
-		var endpointID string
-		if err := dbPool.QueryRow(ctx, `
-			SELECT id FROM consolidated_url_endpoints
-			WHERE scope_target_id = $1 AND endpoint_key = $2 AND deleted_at IS NULL`,
-			scopeTargetID, id.Key).Scan(&endpointID); err != nil {
-			continue // a parameter for an endpoint nobody discovered is not surface
-		}
-		values := []string{}
-		if p.value != "" {
-			values = append(values, p.value)
-		}
-		valuesJSON, _ := json.Marshal(values)
 		ptype := p.ptype
 		if ptype == "" {
 			ptype = "query"
 		}
-		_, _ = dbPool.Exec(ctx, `
-			INSERT INTO consolidated_url_parameters
-			  (id, endpoint_id, param_type, param_name, example_values, frequency)
-			VALUES ($1, $2, $3, $4, $5::jsonb, 1)
-			ON CONFLICT (endpoint_id, param_type, param_name) DO UPDATE SET
-			  frequency = consolidated_url_parameters.frequency + 1`,
-			uuid.New().String(), endpointID, ptype, p.name, string(valuesJSON))
+		identity := [3]string{id.Key, ptype, p.name}
+		if i, again := seen[identity]; again {
+			frequencies[i]++
+			continue
+		}
+		seen[identity] = len(keys)
+		examples := []string{}
+		if p.value != "" {
+			examples = append(examples, p.value)
+		}
+		examplesJSON, _ := json.Marshal(examples)
+		keys, kinds, names = append(keys, id.Key), append(kinds, ptype), append(names, p.name)
+		values, frequencies = append(values, string(examplesJSON)), append(frequencies, 1)
 	}
-	return nil
+	// The join leaves out a parameter for an endpoint nobody discovered: that is not surface.
+	_, err = dbPool.Exec(ctx, `
+		INSERT INTO consolidated_url_parameters
+		  (endpoint_id, param_type, param_name, example_values, frequency)
+		SELECT e.id, p.param_type, p.param_name, p.example_values::jsonb, p.frequency
+		FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::int[])
+		  AS p(endpoint_key, param_type, param_name, example_values, frequency)
+		JOIN consolidated_url_endpoints e
+		  ON e.scope_target_id = $1 AND e.endpoint_key = p.endpoint_key AND e.deleted_at IS NULL
+		ON CONFLICT (endpoint_id, param_type, param_name) DO UPDATE SET
+		  frequency = consolidated_url_parameters.frequency + EXCLUDED.frequency`,
+		scopeTargetID, keys, kinds, names, values, frequencies)
+	return err
 }
 
 // consolidationScopeTargetFor reads back the target a run belongs to, so finishConsolidation can
@@ -906,6 +1062,10 @@ func finishConsolidation(scanID, status string, count, read int, skipped map[str
 		"excluded":       excluded,
 		"sources":        consolidationScanTypes,
 	}
+	if warning := nothingConsolidatedWarning(count, read, skipped); status == "success" && warning != "" {
+		result["warning"] = warning
+		log.Printf("[CONSOLIDATE] %s: %s", scanID, warning)
+	}
 	// Omitted rather than reported as 0 when it could not be read. A zero here would say the corpus
 	// is empty, which is the one thing it definitely is not if a run just stored rows into it.
 	if corpusTotal >= 0 {
@@ -915,7 +1075,7 @@ func finishConsolidation(scanID, status string, count, read int, skipped map[str
 			"re-sees because they come from no source."
 	}
 	resultJSON, _ := json.Marshal(result)
-	_, err := dbPool.Exec(context.Background(), `
+	_, err := SaveScanRow(`
 		UPDATE endpoint_consolidation_runs
 		SET status = $1, endpoint_count = $2, rows_read = $3, skipped = $4, result = $5,
 		    error = $6, execution_time = $7, updated_at = NOW()
@@ -927,6 +1087,30 @@ func finishConsolidation(scanID, status string, count, read int, skipped map[str
 	}
 	log.Printf("[CONSOLIDATE] %s finished: status=%s endpoints=%d read=%d excluded=%d in %s",
 		scanID, status, count, read, excluded.Total, time.Since(started))
+}
+
+// nothingConsolidatedWarning says why a run that read rows kept none of them. Zero endpoints otherwise
+// looks the same as tools that found nothing.
+func nothingConsolidatedWarning(count, read int, skipped map[string]int) string {
+	if count > 0 || read == 0 {
+		return ""
+	}
+	var why []string
+	for _, r := range []struct{ key, text string }{
+		{exclusionOutOfHost, "on a host outside this target's scope"},
+		{exclusionOutOfPort, "on another port of the target's host"},
+		{exclusionInvalidHost, "on a host name that cannot exist"},
+		{"unusable_url", "not a usable web address"},
+	} {
+		if n := skipped[r.key]; n > 0 {
+			why = append(why, fmt.Sprintf("%d %s", n, r.text))
+		}
+	}
+	if len(why) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("None of the %d URLs found so far were kept: %s. Check the target's address and its scope rules, then run this again.",
+		read, strings.Join(why, ", "))
 }
 
 // GetConsolidationStatus handles GET /consolidated-endpoints/{scope_target_id}/status/{scan_id}.
@@ -974,11 +1158,17 @@ func GetConsolidationStatus(w http.ResponseWriter, r *http.Request) {
 		var stored struct {
 			CorpusTotal *int    `json:"corpus_total"`
 			CountsNote  *string `json:"counts_note"`
+			Warning     string  `json:"warning"`
 		}
-		if json.Unmarshal([]byte(*out.Result), &stored) == nil && stored.CorpusTotal != nil {
-			payload["corpus_total"] = *stored.CorpusTotal
-			if stored.CountsNote != nil {
-				payload["counts_note"] = *stored.CountsNote
+		if json.Unmarshal([]byte(*out.Result), &stored) == nil {
+			if stored.CorpusTotal != nil {
+				payload["corpus_total"] = *stored.CorpusTotal
+				if stored.CountsNote != nil {
+					payload["counts_note"] = *stored.CountsNote
+				}
+			}
+			if stored.Warning != "" {
+				payload["warning"] = stored.Warning
 			}
 		}
 	}

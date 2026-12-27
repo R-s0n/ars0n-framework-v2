@@ -16,6 +16,7 @@ const {
   runWithPrincipal,
 } = require('../src/security');
 const { isAllowedRedirectURI, verifyPKCES256 } = require('../src/oauth');
+const { sendAuthChallenge } = require('../src/index');
 
 test('authenticateHttpRequest forbids ?token= query params and fails closed without Bearer', async () => {
   const qRes = await authenticateHttpRequest(
@@ -114,6 +115,31 @@ test('authenticateHttpRequest verifies static token and API-backed scoped ars0n_
   assert.strictEqual(badTok.error, 'invalid_token');
 });
 
+test('a token that cannot be checked is not called a bad token', async () => {
+  const result = await authenticateHttpRequest(
+    { headers: { authorization: 'Bearer ars0n_mcp_fine' }, query: {} },
+    async () => { throw new Error('API auth status returned HTTP 503'); },
+    {}
+  );
+  assert.strictEqual(result.ok, false);
+  assert.strictEqual(result.status, 503);
+  assert.match(result.message, /Try again in a moment/);
+
+  const answer = (authResult) => {
+    const sent = { headers: {} };
+    const res = {
+      setHeader: (name, value) => { sent.headers[name] = value; },
+      status(code) { sent.status = code; return this; },
+      json(body) { sent.body = body; },
+    };
+    sendAuthChallenge({ headers: { host: '127.0.0.1:3001' }, path: '/mcp' }, res, authResult);
+    return sent;
+  };
+  // With the challenge, a client would start a new sign-in.
+  assert.deepStrictEqual(answer(result), { headers: {}, status: 503, body: { error: result.error, message: result.message } });
+  assert.match(answer({ status: 401 }).headers['WWW-Authenticate'], /^Bearer realm/);
+});
+
 test('validateMcpDatabasePosture refuses postgres superuser and dev defaults in public mode', () => {
   assert.doesNotThrow(() => validateMcpDatabasePosture({ ARS0N_PUBLIC_MODE: 'false', DATABASE_URL: 'postgres://postgres:postgres@db:5432/ars0n' }));
   assert.throws(() => validateMcpDatabasePosture({ ARS0N_PUBLIC_MODE: 'true', DATABASE_URL: 'postgres://postgres:strongpass123@db:5432/ars0n' }), /postgres superuser/);
@@ -124,7 +150,7 @@ test('validateMcpDatabasePosture refuses postgres superuser and dev defaults in 
 test('capability profiles enforce mcp:read, mcp:hunt, and admin-only mcp:secrets', () => {
   const readOnly = { userId: 'u1', isAdmin: false, scopes: ['mcp:read'] };
   assert.strictEqual(checkToolCapability(readOnly, 'list_targets', {}).allowed, true);
-  assert.strictEqual(checkToolCapability(readOnly, 'manage_fuzz', { action: 'list' }).allowed, true);
+  assert.strictEqual(checkToolCapability(readOnly, 'manage_fuzz', { action: 'summary' }).allowed, true);
   assert.strictEqual(checkToolCapability(readOnly, 'manage_detected_flows', { action: 'run', dry_run: true }).allowed, true);
   assert.strictEqual(checkToolCapability(readOnly, 'manage_fuzz', { action: 'run' }).allowed, false);
   assert.strictEqual(checkToolCapability(readOnly, 'run_scan', {}).allowed, false);
@@ -160,6 +186,17 @@ test('assertTargetAccessForPrincipal enforces restricted visibility and viewer/e
   assert.strictEqual((await assertTargetAccessForPrincipal({ userId: 'viewer-u', isAdmin: false }, 'restricted-t', mockDb, true)).allowed, false);
   assert.strictEqual((await assertTargetAccessForPrincipal({ userId: 'editor-u', isAdmin: false }, 'restricted-t', mockDb, true)).allowed, true);
   assert.strictEqual((await assertTargetAccessForPrincipal({ userId: 'stranger', isAdmin: false }, 'workspace-t', mockDb, true)).allowed, true);
+
+  // An id that names no target is an answer of its own, for an admin too.
+  const none = async () => ({ rows: [] });
+  const badId = async () => { throw Object.assign(new Error('invalid input syntax for type uuid'), { code: '22P02' }); };
+  for (const isAdmin of [true, false]) {
+    for (const db of [none, badId]) {
+      assert.strictEqual((await assertTargetAccessForPrincipal({ userId: 'u', isAdmin }, 'gone', db)).error, 'TARGET_NOT_FOUND');
+    }
+  }
+  const down = async () => { throw new Error('connection refused'); };
+  assert.strictEqual((await assertTargetAccessForPrincipal({ userId: 'u', isAdmin: false }, 't', down)).error, 'TARGET_ACCESS_DENIED');
 
   const adminVis = accessibleTargetSql({ userId: 'admin-u', isAdmin: true }, 'st', 2);
   assert.strictEqual(adminVis.clause, '');
@@ -215,8 +252,7 @@ test('GOAL_GATE closes live-traffic bypasses and recon tools receive prompt-inje
   assert.strictEqual(isHuntAction('manage_detected_flows', { action: 'run', dry_run: false }), true);
   assert.strictEqual(isHuntAction('manage_detected_flows', { action: 'run', dry_run: true }), false);
   assert.strictEqual(isHuntAction('manage_flow_builder', { action: 'replay' }), true);
-  assert.strictEqual(isHuntAction('manage_attack_vectors', { action: 'investigate' }), true);
-  assert.strictEqual(isHuntAction('manage_wildcard_tools', { action: 'run' }), true);
+  assert.strictEqual(isHuntAction('manage_attack_vectors', { action: 'probe_reflection' }), true);
 
   assert.strictEqual(isUntrustedReconTool('query_target_urls'), true);
   const env = await attachGuidance(

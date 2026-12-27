@@ -585,6 +585,7 @@ func (c redirectClassifier) Classify(ctx triage.ClassifyCtx) []triage.ClassVerdi
 				"is good for is telling the operator that this slot reaches a URL the page builds",
 			"body_redirect_reflection", triage.GradeLow, ords)
 		v[0].Untested = skips
+		v[0].Evidence = triage.TriageEvidence{Ordinal: h.obs.Ordinal, Phrase: "body_redirect_reflection", Wire: h.obs.Obs.Payload}
 		return v
 	}
 

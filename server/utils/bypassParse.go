@@ -97,14 +97,13 @@ func parseNomore403Report(stdout, report string, row vectorRow) []VectorFinding 
 			Tool:           "nomore403",
 			Kind:           "stale-target",
 			Severity:       "info",
-			Confidence:     "not a vulnerability: this URL no longer denies the request at all",
+			Confidence:     "not a vulnerability: this URL no longer denies access",
 			InsertionPoint: row.InsertionPoint,
 			Method:         row.Method,
 			URL:            row.EvidenceURL,
-			Evidence: "This target was recorded returning " + strconv.Itoa(row.BaselineStatus) +
-				", but the unmodified request now answers " + strconv.Itoa(baselineStatus) +
-				". There is no access control left to bypass, so the variations that also succeeded " +
-				"are not findings. Re-run the consolidation to refresh the target list.",
+			Evidence: "This URL answered " + strconv.Itoa(row.BaselineStatus) + " before and answers " +
+				strconv.Itoa(baselineStatus) + " now, so there is nothing to get around. Consolidate again to " +
+				"update the list.",
 			DetectionMethod: "nomore403 baseline",
 		}}
 	}
@@ -173,7 +172,7 @@ func parseNomore403Report(stdout, report string, row vectorRow) []VectorFinding 
 			Tool:           "nomore403",
 			Kind:           "access-control-bypass",
 			Severity:       severity,
-			Confidence:     confidence + " CONTROLLED: " + judgement.Reason,
+			Confidence:     confidence + " " + upperFirst(judgement.Reason),
 			InsertionPoint: row.InsertionPoint,
 			Method:         candidates[i].Method,
 			URL:            row.EvidenceURL,
@@ -218,6 +217,10 @@ func nomore403Method(result nomore403Result, row vectorRow) string {
 		payload == strings.ToUpper(payload) && len(payload) <= 10 {
 		return payload
 	}
+	// curl sends a GET unless it is told otherwise.
+	if strings.TrimSpace(result.ReproCurl) != "" {
+		return "GET"
+	}
 	return firstNonEmpty(row.Method, "GET")
 }
 
@@ -227,18 +230,16 @@ func nomore403Grade(result nomore403Result, baselineLength, baselineStatus, targ
 	sameLength := baselineLength >= 0 && result.ContentLength == baselineLength
 	switch {
 	case sameLength:
-		return "low", "the response is a different status but exactly the same length as the original " +
-			"denial, which usually means the same page. Check the body before believing it."
+		return "low", "The status is different but the size is the same as the normal denial, so it is " +
+			"probably the same page."
 	case result.Score >= 90 && strings.EqualFold(result.Likelihood, "high"):
-		return "high", "nomore403 scored this " + strconv.Itoa(result.Score) + " (" + result.Likelihood +
-			"): the response differs from the original denial in status and in content. Confirm that " +
-			"what came back is genuinely the protected resource, not a login page or a WAF notice."
+		return "high", "The answer is different from the normal denial in status and content (score " +
+			strconv.Itoa(result.Score) + "). Check that it shows the protected content and not a login page."
 	case result.Score >= 55:
-		return "medium", "nomore403 scored this " + strconv.Itoa(result.Score) + " (" + result.Likelihood +
-			"). Worth a look, but a status change on its own is not access: confirm the content."
+		return "medium", "The status changed (score " + strconv.Itoa(result.Score) + "). Check that the page shows " +
+			"the protected content."
 	}
-	return "low", "nomore403 scored this " + strconv.Itoa(result.Score) + " (" + result.Likelihood +
-		"), which is below the threshold it treats as interesting."
+	return "low", "Only a small change (score " + strconv.Itoa(result.Score) + ")."
 }
 
 func scoreText(result nomore403Result) string {
@@ -371,14 +372,11 @@ func parseForbiddenReport(stdout, report string, row vectorRow) []VectorFinding 
 		length := anyToInt(result.Length)
 
 		severity := "medium"
-		confidence := "Forbidden reached this with a request the original was refused for, and the " +
-			"same request WITHOUT the technique did not reproduce it. That is the comparison this " +
-			"section used to skip. It is still a candidate rather than a proven bypass: name the " +
-			"string in the body that the control did not return before reporting it."
+		confidence := "The changed request got an answer that the normal request did not. Check that the " +
+			"page shows the protected content before you report it."
 		if code >= 300 && code < 400 {
 			severity = "low"
-			confidence = "the response is a redirect, which is often a login flow rather than a bypass, " +
-				"even though the control did not reproduce it."
+			confidence = "The answer is a redirect, which often leads to the login page."
 		}
 
 		evidence := result.Method + " -> " + strconv.Itoa(code) + ", " + strconv.Itoa(length) + "b"
@@ -391,7 +389,7 @@ func parseForbiddenReport(stdout, report string, row vectorRow) []VectorFinding 
 			Tool:            "forbidden",
 			Kind:            "access-control-bypass",
 			Severity:        severity,
-			Confidence:      confidence + " CONTROLLED: " + judgement.Reason,
+			Confidence:      confidence + " " + upperFirst(judgement.Reason),
 			InsertionPoint:  row.InsertionPoint,
 			Method:          result.Method,
 			URL:             firstNonEmpty(result.URL, row.EvidenceURL),
@@ -481,4 +479,12 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// upperFirst starts a sentence with a capital letter.
+func upperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }

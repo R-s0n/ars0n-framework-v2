@@ -28,42 +28,42 @@ summary: HTTP request smuggling: CL.TE, TE.CL and CL.0.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
-| Baseline requests for timing (`--baseline-count`) | 3 | int | 3 |
-| Custom CA certificate (PEM) (`--cacert`) | Tool default | path | Passed to tool runner. |
-| CL edge cases (duplicated, padded and malformed Content-Length) | Tool default | On or off | Passed to tool runner. |
-| CL.TE (front-end Content-Length, back-end Transfer-Encoding) | Tool default | On or off | Passed to tool runner. |
-| Concurrent URLs (`-j`) | 1 | int | 1 |
-| Fetch and reuse cookies from a first request (`--cookies`) | Tool default | On or off | Passed to tool runner. |
-| Delay between requests (ms) (`-d`) | 0 | int | 0 |
-| Stop at the first finding (`-1`) | Tool default | On or off | Passed to tool runner. |
-| Capture (recovers a smuggled response, which on a live site can be another user's) | Tool default | On or off | Passed to tool runner. |
-| Localhost access (sends smuggled requests at internal ports) | Tool default | On or off | Passed to tool runner. |
-| Path fuzzing (sends smuggled requests at back-end paths) | Tool default | On or off | Passed to tool runner. |
-| Ports for the localhost exploit (`--exploit-ports`) | 22,80,443,8080,3306 | string | 22,80,443,8080,3306 |
-| Reveal (reflects a smuggled request back through a form field) | Tool default | On or off | Passed to tool runner. |
-| Smuggle (makes the back-end process an attacker-chosen request) | Tool default | On or off | Passed to tool runner. |
-| Wordlist for path fuzzing (`--exploit-wordlist`) | Tool default | path | Passed to tool runner. |
-| Fingerprint the proxy first (`--fingerprint`) | Tool default | On or off | Passed to tool runner. |
-| Mutation fuzzing (`--fuzz`) | Tool default | On or off | Passed to tool runner. |
-| Fuzz seed (`--fuzz-seed`) | 42 | int | 42 |
-| H2 (HTTP/2 request handling) | Tool default | On or off | Passed to tool runner. |
-| H2 downgrade (H2.CL and H2.TE, HTTPS targets only) | Tool default | On or off | Passed to tool runner. |
-| H2C (cleartext HTTP/2 upgrade) | Tool default | On or off | Passed to tool runner. |
-| Extra header (`-H`) | Authorization: Bearer ... | string | Authorization: Bearer ... |
-| Skip TLS certificate verification (`-k`) | Tool default | On or off | Passed to tool runner. |
-| Max payloads per check (`--max-payloads`) | Tool default | int | Passed to tool runner. |
+| Normal requests for comparison (`--baseline-count`) | 3 | int | More makes the time comparison more reliable. |
+| Own CA certificate (`--cacert`) | /app/wordlists/... | path | A PEM file. Put the file in the framework's wordlists folder and write its path as /app/wordlists/name. |
+| Unusual Content-Length | Tool default | On or off | Repeated, padded and invalid Content-Length headers. |
+| CL.TE | Tool default | On or off | The front end reads Content-Length and the back end Transfer-Encoding. |
+| URLs at the same time (`-j`) | 1 | int | 1 |
+| Use cookies from the target (`--cookies`) | off | On or off | Asks for the page once and sends the cookies it sets with each test. |
+| Pause between requests (`-d`) | 0 milliseconds | int | 0 milliseconds |
+| Stop at the first finding (`-1`) | off | On or off | off |
+| Read the answer to a hidden request | Tool default | On or off | On a live site this can be the answer to another visitor, and it is stored in the results. Turn it on only if you have permission. |
+| Reach internal ports | Tool default | On or off | Sends hidden requests to ports on the server itself. |
+| Look for hidden paths | Tool default | On or off | Sends hidden requests to paths behind the front end. |
+| Internal ports (`--exploit-ports`) | 22,80,443,8080,3306 | string | 22,80,443,8080,3306 |
+| Show a hidden request | Tool default | On or off | Makes the target show the hidden request in a page that repeats its input. |
+| Send your own hidden request | Tool default | On or off | Set "Hidden request" too. |
+| List of paths (`--exploit-wordlist`) | /app/wordlists/... | path | Put the file in the framework's wordlists folder and write its path as /app/wordlists/name. |
+| Identify the proxy first (`--fingerprint`) | off | On or off | off |
+| Also try changed payloads (`--fuzz`) | off | On or off | Sends more requests. |
+| Start number for changed payloads (`--fuzz-seed`) | 42 | int | The same number gives the same payloads. |
+| HTTP/2 | Tool default | On or off | Passed to tool runner. |
+| HTTP/2 to HTTP/1.1 | Tool default | On or off | Only for HTTPS sites. |
+| Upgrade to HTTP/2 without TLS (h2c) | Tool default | On or off | Passed to tool runner. |
+| Headers (`-H`) | Name: value | string | Sent with every request. |
+| Accept invalid certificates (`-k`) | off | On or off | off |
+| Most payloads for each check (`--max-payloads`) | no limit | int | no limit |
 | Method (`-m`) | POST | string | POST |
-| HTTP proxy URL (`-x`) | http://127.0.0.1:8080 | string | http://127.0.0.1:8080 |
-| Reflecting endpoint for reveal (`--reveal-endpoint`) | the scanned path | string | the scanned path |
-| Form parameter reveal reflects (`--reveal-param`) | q | string | q |
-| Inner request for smuggle and capture (`--smuggle-request`) | GET /admin HTTP/1.1 | string | GET /admin HTTP/1.1 |
-| TE.CL (front-end Transfer-Encoding, back-end Content-Length) | Tool default | On or off | Passed to tool runner. |
-| TE.TE (obfuscated Transfer-Encoding one end ignores) | Tool default | On or off | Passed to tool runner. |
-| Socket timeout (seconds) (`-t`) | 10 | int | 10 |
-| Verbose (log every request) (`-V`) | Tool default | On or off | Passed to tool runner. |
-| Host header override (`--vhost`) | Tool default | string | Passed to tool runner. |
+| HTTP proxy URL (`-x`) | http://127.0.0.1:8080 | string | Use an address the smugglex container can reach. |
+| Page that repeats its input (`--reveal-endpoint`) | the scanned path | string | the scanned path |
+| Parameter that is repeated (`--reveal-param`) | q | string | q |
+| Hidden request (`--smuggle-request`) | GET /admin HTTP/1.1 | string | GET /admin HTTP/1.1 |
+| TE.CL | Tool default | On or off | The front end reads Transfer-Encoding and the back end Content-Length. |
+| TE.TE | Tool default | On or off | Unusual Transfer-Encoding headers that only one of the two accepts. |
+| Request timeout (`-t`) | 10 seconds | int | Many checks wait for a timeout, so a higher value makes the scan much slower. |
+| Detailed output (`-V`) | Tool default | On or off | Passed to tool runner. |
+| Host header (`--vhost`) | from the URL | string | from the URL |
 <!-- /generated -->
 
 ## Read the results

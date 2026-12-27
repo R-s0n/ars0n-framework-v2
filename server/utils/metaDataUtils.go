@@ -5,17 +5,17 @@ import (
 	"context"
 	"crypto/tls"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -119,13 +119,18 @@ func extractTitle(htmlContent string) string {
 	matches := titleRegex.FindStringSubmatch(htmlContent)
 	if len(matches) > 1 {
 		title := strings.TrimSpace(matches[1])
-		// Truncate title if too long
-		if len(title) > 255 {
-			title = title[:255]
-		}
-		return title
+		return cutText(title, 255)
 	}
 	return ""
+}
+
+// cutText shortens text to at most max bytes without leaving half a letter at the end. PostgreSQL
+// refuses the whole row for text that is not valid UTF-8.
+func cutText(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return strings.ToValidUTF8(s[:max], "")
 }
 
 func CancelMetaDataScan(w http.ResponseWriter, r *http.Request) {
@@ -164,8 +169,8 @@ func CancelMetaDataScan(w http.ResponseWriter, r *http.Request) {
 
 func checkIfCancelled(scanID string) bool {
 	var cancelRequested bool
-	err := dbPool.QueryRow(context.Background(),
-		`SELECT cancel_requested FROM metadata_scans WHERE scan_id = $1`, scanID).Scan(&cancelRequested)
+	err := readRunValue(context.Background(),
+		`SELECT cancel_requested FROM metadata_scans WHERE scan_id = $1`, scanID, &cancelRequested)
 	if err != nil {
 		log.Printf("[ERROR] Failed to check cancellation status for scan %s: %v", scanID, err)
 		return false
@@ -280,6 +285,8 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 		}
 	}
 
+	_, savedSettings := wildcardRunnerSettings(scopeTargetID, "metadata")
+
 	// Get target URLs - either from config or from httpx results
 	var urls []string
 	if config != nil && len(config.URLIds) > 0 {
@@ -299,33 +306,22 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 			}
 		}
 	} else {
-		var httpxResults string
-		err = dbPool.QueryRow(context.Background(), `
-			SELECT result 
-			FROM httpx_scans 
-			WHERE scope_target_id = $1 
-			AND status = 'success' 
-			ORDER BY created_at DESC 
-			LIMIT 1`, scopeTargetID).Scan(&httpxResults)
+		liveServers, err := LatestLiveWebServers(context.Background(), scopeTargetID)
 		if err != nil {
 			log.Printf("[ERROR] Failed to get httpx results: %v", err)
-			UpdateMetaDataScanStatus(scanID, "error", "", fmt.Sprintf("Failed to get httpx results: %v", err), "", time.Since(startTime).String())
+			UpdateMetaDataScanStatus(scanID, "error", "", noLiveServersReason(err), "", time.Since(startTime).String())
 			return
 		}
 
-		for _, line := range strings.Split(httpxResults, "\n") {
-			if line == "" {
-				continue
+		for _, address := range liveServers {
+			if strings.HasPrefix(address, "http://") || strings.HasPrefix(address, "https://") {
+				urls = append(urls, address)
 			}
-			var result struct {
-				URL string `json:"url"`
-			}
-			if err := json.Unmarshal([]byte(line), &result); err != nil {
-				log.Printf("[WARN] Failed to parse httpx result line for scan ID %s: %v", scanID, err)
-				continue
-			}
-			if result.URL != "" && (strings.HasPrefix(result.URL, "http://") || strings.HasPrefix(result.URL, "https://")) {
-				urls = append(urls, result.URL)
+		}
+		if len(urls) > 0 {
+			if urls = withoutSkippedURLs(urls, savedSettings); len(urls) == 0 {
+				UpdateMetaDataScanStatus(scanID, "error", "", "Every live web server is left out in the settings of Metadata. Select at least one there.", "", time.Since(startTime).String())
+				return
 			}
 		}
 	}
@@ -335,6 +331,14 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 		UpdateMetaDataScanStatus(scanID, "error", "", "No valid HTTP/HTTPS URLs found", "", time.Since(startTime).String())
 		return
 	}
+
+	scope := LoadScanScope(scopeTargetID)
+	urls, leftOut := scope.Keep(urls)
+	if len(urls) == 0 {
+		UpdateMetaDataScanStatus(scanID, "error", "", scope.NothingInScope(), "", time.Since(startTime).String())
+		return
+	}
+	defer NoteLeftOut("metadata", scanID, leftOut)
 
 	log.Printf("[INFO] Processing %d URLs for scan ID: %s", len(urls), scanID)
 
@@ -346,47 +350,17 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 		log.Printf("[ERROR] Failed to update scan status to running: %v", err)
 	}
 
-	// Create a temporary file for URLs
-	tempFile, err := os.CreateTemp("", "urls-*.txt")
-	if err != nil {
-		log.Printf("[ERROR] Failed to create temp file for scan ID %s: %v", scanID, err)
-		UpdateMetaDataScanStatus(scanID, "error", "", fmt.Sprintf("Failed to create temp file: %v", err), "", time.Since(startTime).String())
-		return
+	// Check which steps to run: this run's own config first, then the settings saved for the target.
+	var requestedSteps map[string]bool
+	if config != nil {
+		requestedSteps = config.Steps
 	}
-	defer os.Remove(tempFile.Name())
-
-	// Write URLs to temp file
-	if err := os.WriteFile(tempFile.Name(), []byte(strings.Join(urls, "\n")), 0644); err != nil {
-		log.Printf("[ERROR] Failed to write URLs to temp file for scan ID %s: %v", scanID, err)
-		UpdateMetaDataScanStatus(scanID, "error", "", fmt.Sprintf("Failed to write URLs to temp file: %v", err), "", time.Since(startTime).String())
-		return
-	}
-
-	// Check which steps to run (default values match frontend defaults)
-	runScreenshots := true
-	runKatana := false
-	runFfuf := false
-	runTech := true
-	runSSL := true
-
-	// Override with config values if provided
-	if config != nil && config.Steps != nil {
-		if val, exists := config.Steps["screenshots"]; exists {
-			runScreenshots = val
-		}
-		if val, exists := config.Steps["katana"]; exists {
-			runKatana = val
-		}
-		if val, exists := config.Steps["ffuf"]; exists {
-			runFfuf = val
-		}
-		if val, exists := config.Steps["technology"]; exists {
-			runTech = val
-		}
-		if val, exists := config.Steps["ssl"]; exists {
-			runSSL = val
-		}
-	}
+	options := metadataRunOptionsFrom(savedSettings, requestedSteps)
+	runScreenshots := options.Screenshots
+	runKatana := options.Katana
+	runFfuf := options.Ffuf
+	runTech := options.Tech
+	runSSL := options.SSL
 
 	// Check for cancellation before starting
 	if checkIfCancelled(scanID) {
@@ -395,13 +369,18 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 		return
 	}
 
+	// A step that fails no longer ends the scan: the other steps still run, and the reasons are
+	// stored together at the end.
+	var failedSteps []string
+	stepFailed := func(step, reason string) {
+		failedSteps = append(failedSteps, step+": "+reason)
+	}
+	var shotErrors, shotNote string
+
 	// Run screenshots if enabled
 	if runScreenshots {
 		log.Printf("[INFO] Starting screenshot capture - %d URLs", len(urls))
 		updateScanProgress(scanID, "screenshots", "", len(urls), 0)
-
-		// Get custom HTTP settings
-		customUserAgent, customHeader := GetCustomHTTPSettings()
 
 		// Write the URL list to a unique per-scan file via stdin (no shell interpolation
 		// of attacker-controlled URLs, headers, or user-agent strings).
@@ -410,24 +389,34 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 			urlsFileID = uuid.New().String()
 		}
 		urlsPath := fmt.Sprintf("/tmp/metadata_urls_%s.txt", urlsFileID)
+		shots := newNucleiScreenshotRun(scanID)
+		defer shots.cleanup(context.Background())
 
 		writeCmd := exec.Command("docker", "exec", "-i", "ars0n-framework-v2-nuclei-1", "sh", "-c", `cat > "$1"`, "_", urlsPath)
 		writeCmd.Stdin = strings.NewReader(strings.Join(urls, "\n") + "\n")
 		var writeStderr bytes.Buffer
 		writeCmd.Stderr = &writeStderr
+		limited := false
+		var stored, missing []string
+		var collectErr error
 		if writeErr := writeCmd.Run(); writeErr != nil {
 			err = writeErr
 			log.Printf("[WARN] Failed to write screenshot URL list %s for scan ID %s: %v (stderr: %s)", urlsPath, scanID, writeErr, writeStderr.String())
 		} else {
 			defer exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-f", urlsPath).Run()
 
-			nucleiArgs, argErr := BuildMetaDataScreenshotArgs(urlsPath, customUserAgent, customHeader)
+			nucleiArgs, argErr := BuildMetaDataScreenshotArgs(urlsPath)
 			if argErr != nil {
 				err = argErr
 				log.Printf("[WARN] Invalid screenshot command args for scan ID %s: %v", scanID, argErr)
+			} else if releaseSlot, ok := takeHeadlessSlot(runCtx, "metadata", scanID); !ok {
+				err = runCtx.Err()
 			} else {
-				shotCtx, shotCancel := context.WithTimeout(runCtx, ScanWallClockTimeout(30*time.Minute))
-				screenshotCmd, stopShot := NewTaggedDockerCommand(shotCtx, scanID, append([]string{"docker"}, nucleiArgs...))
+				shotCtx, shotCancel := RunWithTimeLimit(runCtx, screenshotTimeLimit(len(urls), screenshotPages()))
+				nucleiArgs = append(nucleiArgs, shots.templateArgs()...)
+				nucleiArgs = append(nucleiArgs, nucleiBrowserScopeArgs(scope)...)
+				shotArgv := append([]string{"docker"}, nucleiArgs...)
+				screenshotCmd, stopShot := NewTaggedDockerCommand(shotCtx, scanID, shotArgv)
 
 				var screenshotStdout, screenshotStderr bytes.Buffer
 				screenshotStdoutWriter := &ScreenshotLogWriter{prefix: "[NUCLEI-SCREENSHOT]"}
@@ -438,60 +427,42 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 
 				log.Printf("[INFO] Executing screenshot command for scan ID: %s", scanID)
 				err = screenshotCmd.Run()
+				shotErrors = screenshotStderr.String()
 				stopShot()
+				if cause, ok := ScanStopCauseOf(shotCtx); ok && cause.By == "limit" {
+					limited = true
+				}
 				shotCancel()
+				// A run that failed or was cut off still left the images it took before that.
+				stored, missing, collectErr = shots.collect(context.Background(), scopeTargetID, urls)
+				if err == nil && collectErr == nil && !limited {
+					var more []string
+					more, missing = shots.tryAgain(runCtx, scanID, scopeTargetID, shotArgv, urlsPath, missing)
+					stored = append(stored, more...)
+				}
+				log.Printf("[INFO] Stored %d screenshots for scan ID: %s", len(stored), scanID)
+				releaseSlot()
 			}
 		}
 		if err != nil {
 			log.Printf("[WARN] Screenshot command failed for scan ID %s: %v (continuing with other steps)", scanID, err)
-		} else {
-			log.Printf("[INFO] Screenshots captured successfully for scan ID: %s, processing files...", scanID)
-
-			// Process screenshot files
-			screenshotFiles, err := exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "ls", "/app/screenshots/").Output()
-			if err != nil {
-				log.Printf("[WARN] Failed to list screenshot files for scan ID %s: %v (continuing with other steps)", scanID, err)
-			} else {
-				fileList := strings.Split(string(screenshotFiles), "\n")
-				log.Printf("[INFO] Found %d screenshot files to process", len(fileList))
-
-				processedCount := 0
-				for _, file := range fileList {
-					if file == "" || !strings.HasSuffix(file, ".png") {
-						continue
-					}
-
-					// Read the screenshot file
-					imgData, err := exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "cat", "/app/screenshots/"+file).Output()
-					if err != nil {
-						log.Printf("[WARN] Failed to read screenshot file %s: %v", file, err)
-						continue
-					}
-
-					// Convert the URL-safe filename back to a real URL
-					url := strings.TrimSuffix(file, ".png")
-					url = strings.ReplaceAll(url, "__", "://")
-					url = strings.ReplaceAll(url, "_", ".")
-					url = NormalizeURL(url)
-
-					// Skip URLs with encoded characters that are nuclei test paths
-					if strings.Contains(url, "%") {
-						continue
-					}
-
-					// Update target URL with screenshot scoped to this target
-					screenshot := base64.StdEncoding.EncodeToString(imgData)
-					if err := UpdateTargetURLFromScreenshot(scopeTargetID, url, screenshot); err != nil {
-						log.Printf("[WARN] Failed to update target URL screenshot for %s: %v", url, err)
-					} else {
-						processedCount++
-					}
+		}
+		if runCtx.Err() == nil {
+			switch {
+			case limited:
+				stepFailed("screenshots", fmt.Sprintf("stopped at the time limit after %d of %d pages", len(stored), len(urls)))
+			case err != nil:
+				reason := nucleiFailureReason(err, shotErrors)
+				if note := missingScreenshotsNote(missing, len(urls)); note != "" {
+					reason += ". " + strings.TrimSuffix(note, ".")
 				}
-
-				log.Printf("[INFO] Successfully processed %d screenshots for scan ID: %s", processedCount, scanID)
-
-				// Clean up screenshots in the container without relying on shell glob expansion.
-				exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "find", "/app/screenshots", "-mindepth", "1", "-delete").Run()
+				stepFailed("screenshots", reason)
+			case collectErr != nil:
+				stepFailed("screenshots", collectErr.Error())
+			case len(stored) == 0:
+				stepFailed("screenshots", missingScreenshotsNote(missing, len(urls)))
+			default:
+				shotNote = missingScreenshotsNote(missing, len(urls))
 			}
 		}
 	} else {
@@ -523,19 +494,20 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 			updateScanProgress(scanID, "katana", url, len(urls), completedKatana)
 			urlCtx, cancel := context.WithTimeout(runCtx, 5*time.Minute)
 
-			katanaCmd, stopKatana := NewTaggedDockerCommand(urlCtx, scanID, []string{
+			start, inScope := katanaInScope(urlCtx, url, scope)
+			katanaCmd, stopKatana := NewTaggedDockerCommand(urlCtx, scanID, append([]string{
 				"docker", "exec", "ars0n-framework-v2-katana-1",
 				"katana",
 				"-duc",
-				"-u", url,
+				"-u", start,
 				"-jc",
-				"-d", "2",
+				"-d", strconv.Itoa(options.KatanaDepth),
 				"-j",
 				"-v",
-				"-timeout", "30",
-				"-c", "15",
+				"-timeout", strconv.Itoa(options.KatanaTimeout),
+				"-c", strconv.Itoa(options.KatanaConcurrency),
 				"-p", "15",
-			})
+			}, inScope...))
 
 			katanaCmd.WaitDelay = 30 * time.Second
 
@@ -713,144 +685,16 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 	// Run SSL scan if enabled
 	if runSSL {
 		updateScanProgress(scanID, "ssl", "", len(urls), 0)
-		sslURLsFile := "/tmp/meta-ssl-urls-" + scanID + ".txt"
-		sslOutFile := "/tmp/meta-ssl-out-" + scanID + ".json"
-		// Copy the URLs file into the container for SSL scan
-		copyCmd := exec.Command(
-			"docker", "cp",
-			tempFile.Name(),
-			"ars0n-framework-v2-nuclei-1:"+sslURLsFile,
-		)
-		if err := copyCmd.Run(); err != nil {
-			log.Printf("[ERROR] Failed to copy URLs file to container: %v", err)
-			UpdateMetaDataScanStatus(scanID, "error", "", fmt.Sprintf("Failed to copy URLs file: %v", err), "", time.Since(startTime).String())
-			return
+		if err := runMetaDataSSLScan(runCtx, scanID, urls, scopeTargetID); err != nil {
+			if runCtx.Err() != nil || checkIfCancelled(scanID) {
+				UpdateMetaDataScanStatus(scanID, "cancelled", "", "Scan cancelled by user", "", time.Since(startTime).String())
+				return
+			}
+			log.Printf("[ERROR] SSL step of metadata scan %s: %v", scanID, err)
+			stepFailed("SSL checks", err.Error())
+		} else {
+			log.Printf("[INFO] SSL scan completed for scan ID: %s", scanID)
 		}
-		defer func() {
-			exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-f", sslURLsFile, sslOutFile).Run()
-		}()
-
-		// Run all templates in one scan with JSON output
-		sslCtx, sslCancel := context.WithTimeout(runCtx, ScanWallClockTimeout(30*time.Minute))
-		cmd, stopSSL := NewTaggedDockerCommand(sslCtx, scanID, []string{
-			"docker", "exec", "ars0n-framework-v2-nuclei-1",
-			"nuclei",
-			"-t", "/root/nuclei-templates/ssl/",
-			"-list", sslURLsFile,
-			"-j",
-			"-o", sslOutFile,
-		})
-		log.Printf("[INFO] Executing command: %s", cmd.String())
-
-		var stderr bytes.Buffer
-		stdoutWriter := &NucleiLogWriter{prefix: "[NUCLEI-SSL]"}
-		stderrWriter := &NucleiLogWriter{prefix: "[NUCLEI-SSL-ERR]"}
-
-		cmd.Stdout = stdoutWriter
-		cmd.Stderr = io.MultiWriter(&stderr, stderrWriter)
-
-		log.Printf("[INFO] Nuclei SSL scan started, streaming output...")
-		err = cmd.Run()
-		stopSSL()
-		sslCancel()
-		if runCtx.Err() != nil || checkIfCancelled(scanID) {
-			UpdateMetaDataScanStatus(scanID, "cancelled", "", "Scan cancelled by user", "", time.Since(startTime).String())
-			return
-		}
-		if err != nil {
-			log.Printf("[ERROR] Nuclei scan failed: %v", err)
-			UpdateMetaDataScanStatus(scanID, "error", "", stderr.String(), cmd.String(), time.Since(startTime).String())
-			return
-		}
-		log.Printf("[INFO] Nuclei SSL scan completed")
-
-		// Read the JSON output file
-		outputCmd := exec.Command(
-			"docker", "exec", "ars0n-framework-v2-nuclei-1",
-			"cat", sslOutFile,
-		)
-		output, err := outputCmd.Output()
-		if err != nil {
-			log.Printf("[ERROR] Failed to read output file: %v", err)
-			UpdateMetaDataScanStatus(scanID, "error", "", fmt.Sprintf("Failed to read output file: %v", err), cmd.String(), time.Since(startTime).String())
-			return
-		}
-
-		// Process each finding and update the database
-		findings := strings.Split(string(output), "\n")
-		for _, finding := range findings {
-			if finding == "" {
-				continue
-			}
-
-			var result map[string]interface{}
-			if err := json.Unmarshal([]byte(finding), &result); err != nil {
-				log.Printf("[ERROR] Failed to parse JSON finding: %v", err)
-				continue
-			}
-
-			templateID, ok := result["template-id"].(string)
-			if !ok {
-				continue
-			}
-
-			matchedURL, ok := result["matched-at"].(string)
-			if !ok {
-				continue
-			}
-
-			// Convert matched-at (host:port) to URL
-			url := "https://" + strings.TrimSuffix(matchedURL, ":443")
-
-			// Skip URLs with encoded characters that are nuclei test paths
-			if strings.Contains(url, "%") {
-				log.Printf("[DEBUG] Skipping nuclei test URL with encoded characters: %s", url)
-				continue
-			}
-
-			// Update the target_urls table based on the template
-			var updateField string
-			switch templateID {
-			case "deprecated-tls":
-				updateField = "has_deprecated_tls"
-			case "expired-ssl":
-				updateField = "has_expired_ssl"
-			case "mismatched-ssl-certificate":
-				updateField = "has_mismatched_ssl"
-			case "revoked-ssl-certificate":
-				updateField = "has_revoked_ssl"
-			case "self-signed-ssl":
-				updateField = "has_self_signed_ssl"
-			case "untrusted-root-certificate":
-				updateField = "has_untrusted_root_ssl"
-			default:
-				continue
-			}
-
-			query := fmt.Sprintf("UPDATE target_urls SET %s = true WHERE url = $1 AND scope_target_id = $2", updateField)
-			commandTag, err := dbPool.Exec(context.Background(), query, url, scopeTargetID)
-			if err != nil {
-				log.Printf("[ERROR] Failed to update target URL %s for template %s: %v", url, templateID, err)
-			} else {
-				rowsAffected := commandTag.RowsAffected()
-				log.Printf("[INFO] Successfully updated target URL %s with %s = true (Rows affected: %d)", url, updateField, rowsAffected)
-			}
-		}
-
-		// Update scan status to indicate SSL scan is complete but tech scan is pending
-		UpdateMetaDataScanStatus(
-			scanID,
-			"running",
-			string(output),
-			stderr.String(),
-			cmd.String(),
-			time.Since(startTime).String(),
-		)
-
-		// Clean up the output and target files immediately as well
-		exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-f", sslURLsFile, sslOutFile).Run()
-
-		log.Printf("[INFO] SSL scan completed for scan ID: %s", scanID)
 	} else {
 		log.Printf("[INFO] SSL scan skipped (disabled in config)")
 	}
@@ -872,10 +716,10 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 				return
 			}
 			log.Printf("[ERROR] Failed to run HTTP/technologies scan: %v", err)
-			UpdateMetaDataScanStatus(scanID, "error", "", fmt.Sprintf("Tech scan failed: %v", err), "", time.Since(startTime).String())
-			return
+			stepFailed("technologies", err.Error())
+		} else {
+			log.Printf("[INFO] Technology detection scan completed")
 		}
-		log.Printf("[INFO] Technology detection scan completed")
 	} else {
 		log.Printf("[INFO] Technology detection scan skipped (disabled in config)")
 	}
@@ -917,12 +761,18 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 	// Recompute and persist server-side ROI scores now that SSL, tech, Katana, and FFuf data are stored.
 	RecalculateROIScoresForScopeTarget(context.Background(), scopeTargetID)
 
+	if len(failedSteps) > 0 {
+		UpdateMetaDataScanStatus(scanID, "error", "", "Some steps failed, the others were saved. "+strings.Join(failedSteps, ". "),
+			"", time.Since(startTime).String())
+		return
+	}
+
 	// Update final scan status after all scans complete successfully
 	UpdateMetaDataScanStatus(
 		scanID,
 		"success",
 		"",
-		"",
+		shotNote,
 		"",
 		time.Since(startTime).String(),
 	)
@@ -930,8 +780,110 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 	log.Printf("[INFO] All enabled scans completed successfully for scan ID: %s", scanID)
 }
 
+// runMetaDataSSLScan checks the certificates and TLS settings of urls and flags the matching rows.
+func runMetaDataSSLScan(ctx context.Context, scanID string, urls []string, scopeTargetID string) error {
+	listFile := "/tmp/meta-ssl-urls-" + scanID + ".txt"
+	outFile := "/tmp/meta-ssl-out-" + scanID + ".json"
+	writeCtx, writeCancel := scanHousekeepingCtx(ctx)
+	err := writeContainerFile(writeCtx, nucleiContainer, listFile, strings.Join(urls, "\n")+"\n")
+	writeCancel()
+	if err != nil {
+		return fmt.Errorf("could not send the list of URLs to Nuclei: %w", err)
+	}
+	defer func() {
+		rmCtx, rmCancel := scanHousekeepingCtx(ctx)
+		defer rmCancel()
+		_ = exec.CommandContext(rmCtx, "docker", "exec", nucleiContainer, "rm", "-f", listFile, outFile).Run()
+	}()
+
+	sslCtx, sslCancel := context.WithTimeout(ctx, ScanWallClockTimeout(30*time.Minute))
+	defer sslCancel()
+	cmd, stop := NewTaggedDockerCommand(sslCtx, scanID, []string{
+		"docker", "exec", nucleiContainer,
+		"nuclei",
+		"-t", "/root/nuclei-templates/ssl/",
+		"-list", listFile,
+		"-j",
+		"-o", outFile,
+	})
+	log.Printf("[INFO] Executing command: %s", cmd.String())
+	var stderr bytes.Buffer
+	cmd.Stdout = &NucleiLogWriter{prefix: "[NUCLEI-SSL]"}
+	cmd.Stderr = io.MultiWriter(&stderr, &NucleiLogWriter{prefix: "[NUCLEI-SSL-ERR]"})
+	err = cmd.Run()
+	stop()
+	if err != nil {
+		if sslCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+			return fmt.Errorf("stopped at its time limit")
+		}
+		return errors.New(nucleiFailureReason(err, stderr.String()))
+	}
+
+	catCtx, catCancel := scanHousekeepingCtx(ctx)
+	output, err := exec.CommandContext(catCtx, "docker", "exec", nucleiContainer, "cat", outFile).Output()
+	catCancel()
+	if err != nil {
+		return fmt.Errorf("could not read Nuclei's results: %w", err)
+	}
+
+	columns := map[string]string{
+		"deprecated-tls":             "has_deprecated_tls",
+		"expired-ssl":                "has_expired_ssl",
+		"mismatched-ssl-certificate": "has_mismatched_ssl",
+		"revoked-ssl-certificate":    "has_revoked_ssl",
+		"self-signed-ssl":            "has_self_signed_ssl",
+		"untrusted-root-certificate": "has_untrusted_root_ssl",
+	}
+	for _, line := range strings.Split(string(output), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var finding struct {
+			TemplateID string `json:"template-id"`
+			MatchedAt  string `json:"matched-at"`
+		}
+		if err := json.Unmarshal([]byte(line), &finding); err != nil {
+			log.Printf("[ERROR] Failed to parse JSON finding: %v", err)
+			continue
+		}
+		column, known := columns[finding.TemplateID]
+		if !known || finding.MatchedAt == "" || strings.Contains(finding.MatchedAt, "%") {
+			continue
+		}
+		tag, err := dbPool.Exec(context.Background(),
+			"UPDATE target_urls SET "+column+" = true WHERE url = ANY($1) AND scope_target_id = $2",
+			sslFindingURLs(finding.MatchedAt), scopeTargetID)
+		if err != nil {
+			log.Printf("[ERROR] Failed to store %s for %s: %v", finding.TemplateID, finding.MatchedAt, err)
+		} else if tag.RowsAffected() == 0 {
+			log.Printf("[WARN] %s was found on %s, which matches no stored URL", finding.TemplateID, finding.MatchedAt)
+		}
+	}
+	return nil
+}
+
 func ExecuteAndParseNucleiTechScan(urls []string, scopeTargetID string) error {
 	return executeAndParseNucleiTechScanWithContext(context.Background(), "", urls, scopeTargetID)
+}
+
+// scannedPageOf is the page of this scan that a finding belongs to, or "" when it belongs to none. Nuclei says
+// where it matched, such as /graphql, and that address must not become a server of its own.
+func scannedPageOf(finding map[string]interface{}, urls []string) string {
+	input, _ := finding["url"].(string)
+	matched, _ := finding["matched-at"].(string)
+	if !strings.Contains(matched, "://") {
+		matched = "https://" + matched
+	}
+	sameServer := ""
+	for _, page := range urls {
+		if input != "" && NormalizeURL(input) == NormalizeURL(page) {
+			return page
+		}
+		if sameServer == "" && hostPortOf(NormalizeURL(page)) == hostPortOf(matched) {
+			sameServer = page
+		}
+	}
+	return sameServer
 }
 
 func executeAndParseNucleiTechScanWithContext(parentCtx context.Context, scanID string, urls []string, scopeTargetID string) error {
@@ -940,6 +892,7 @@ func executeAndParseNucleiTechScanWithContext(parentCtx context.Context, scanID 
 	}
 	log.Printf("[INFO] Starting Nuclei HTTP/technologies scan")
 	startTime := time.Now()
+	parentCtx = WithTargetHTTP(parentCtx, scopeTargetID)
 
 	// Track successful/failed requests
 	successfulRequests := 0
@@ -949,10 +902,13 @@ func executeAndParseNucleiTechScanWithContext(parentCtx context.Context, scanID 
 	// makes the stored row readable.
 	chainBrokeRequests := 0
 
+	scope := LoadScanScope(scopeTargetID)
 	// Create an HTTP client with reasonable timeouts and TLS config
 	client := &http.Client{
-		Timeout: 30 * time.Second,
+		Timeout:       30 * time.Second,
+		CheckRedirect: scope.FollowInScope(10),
 		Transport: &http.Transport{
+			DialContext: TargetEgressDialContext(nil),
 			TLSClientConfig: &tls.Config{
 				InsecureSkipVerify: true,
 			},
@@ -972,13 +928,16 @@ func executeAndParseNucleiTechScanWithContext(parentCtx context.Context, scanID 
 		}
 
 		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36")
+		if err := labelRequest(parentCtx, req); err != nil {
+			return err
+		}
 
 		// DoFollowing, not client.Do. This client follows redirects, and net/http discards the
 		// whole response when a hop carries a Location it cannot parse. That counted
 		// failedRequests++ and lost the URL's technology fingerprint entirely, for a URL that
 		// answered. A missing fingerprint is not an absent technology, but nothing downstream
 		// can tell the two apart.
-		resp, err := DoFollowing(client, req)
+		resp, err := DoFollowing(paceRedirects(parentCtx, client), req)
 		if err != nil {
 			failedRequests++
 			log.Printf("[STATUS_CODE] URL: %s | Failed to fetch: %v", urlStr, err)
@@ -1100,18 +1059,6 @@ func executeAndParseNucleiTechScanWithContext(parentCtx context.Context, scanID 
 			"than an empty title, a zero length and an empty body", chainBrokeRequests)
 	}
 
-	// Create a temporary file for URLs
-	tempFile, err := os.CreateTemp("", "urls-*.txt")
-	if err != nil {
-		return fmt.Errorf("failed to create temp file: %v", err)
-	}
-	defer os.Remove(tempFile.Name())
-
-	// Write URLs to temp file
-	if err := os.WriteFile(tempFile.Name(), []byte(strings.Join(urls, "\n")), 0644); err != nil {
-		return fmt.Errorf("failed to write URLs to temp file: %v", err)
-	}
-
 	fileToken := uuid.New().String()
 	dockerTag := strings.TrimSpace(scanID)
 	if dockerTag == "" {
@@ -1120,35 +1067,35 @@ func executeAndParseNucleiTechScanWithContext(parentCtx context.Context, scanID 
 	techURLsFile := "/tmp/meta-tech-" + fileToken + "-urls.txt"
 	techOutFile := "/tmp/meta-tech-" + fileToken + "-output.json"
 
-	// Copy the URLs file into the container
-	cpCtx, cpCancel := scanHousekeepingCtx(parentCtx)
-	copyCmd := exec.CommandContext(
-		cpCtx,
-		"docker", "cp",
-		tempFile.Name(),
-		"ars0n-framework-v2-nuclei-1:"+techURLsFile,
-	)
-	cpErr := copyCmd.Run()
-	cpCancel()
-	if cpErr != nil {
-		return fmt.Errorf("failed to copy URLs file to container: %v", cpErr)
+	writeCtx, writeCancel := scanHousekeepingCtx(parentCtx)
+	err := writeContainerFile(writeCtx, nucleiContainer, techURLsFile, strings.Join(urls, "\n")+"\n")
+	writeCancel()
+	if err != nil {
+		return fmt.Errorf("could not send the list of URLs to Nuclei: %w", err)
 	}
 	defer func() {
 		rmCtx, rmCancel := scanHousekeepingCtx(parentCtx)
-		_ = exec.CommandContext(rmCtx, "docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-f", techURLsFile, techOutFile).Run()
+		_ = exec.CommandContext(rmCtx, "docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-f", techURLsFile, techOutFile,
+			"/tmp/meta-tech-"+fileToken+"-skip.txt").Run()
 		rmCancel()
 	}()
 
+	techSkipFile := "/tmp/meta-tech-" + fileToken + "-skip.txt"
+	inScope, _, err := nucleiScopeArgs(parentCtx, scope, scopeTargetID, urls, techSkipFile)
+	if err != nil {
+		return err
+	}
+
 	// Run HTTP/technologies templates
 	techCtx, techCancel := context.WithTimeout(parentCtx, ScanWallClockTimeout(30*time.Minute))
-	cmd, stopTech := NewTaggedDockerCommand(techCtx, dockerTag, []string{
+	cmd, stopTech := NewTaggedDockerCommand(techCtx, dockerTag, append([]string{
 		"docker", "exec", "ars0n-framework-v2-nuclei-1",
 		"nuclei",
 		"-t", "/root/nuclei-templates/http/technologies/",
 		"-list", techURLsFile,
 		"-j",
 		"-o", techOutFile,
-	})
+	}, inScope...))
 	log.Printf("[INFO] Executing command: %s", cmd.String())
 
 	var stderr bytes.Buffer
@@ -1163,7 +1110,7 @@ func executeAndParseNucleiTechScanWithContext(parentCtx context.Context, scanID 
 	stopTech()
 	techCancel()
 	if err != nil {
-		return fmt.Errorf("nuclei tech scan failed: %v\nstderr: %s", err, stderr.String())
+		return errors.New(nucleiFailureReason(err, stderr.String()))
 	}
 	log.Printf("[INFO] Nuclei tech scan completed")
 
@@ -1200,8 +1147,9 @@ func executeAndParseNucleiTechScanWithContext(parentCtx context.Context, scanID 
 			continue
 		}
 
-		// Convert matched-at to proper URL
-		if strings.Contains(matchedURL, "://") {
+		if page := scannedPageOf(result, urls); page != "" {
+			matchedURL = page
+		} else if strings.Contains(matchedURL, "://") {
 			// Already a full URL
 			matchedURL = NormalizeURL(matchedURL)
 		} else if strings.Contains(matchedURL, ":") {
@@ -1443,8 +1391,10 @@ func extractDNSRecord(line string) string {
 
 func UpdateMetaDataScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating Nuclei SSL scan status for %s to %s", scanID, status)
-	query := `UPDATE metadata_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	// error is the reason the window shows; it used to stay empty on every failure.
+	query := `UPDATE metadata_scans SET status = $1::text, result = $2, stderr = $3, command = $4, execution_time = $5,
+		error = CASE WHEN $1::text = 'error' THEN $3 ELSE NULL END WHERE scan_id = $6`
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Nuclei SSL scan status for %s: %v", scanID, err)
 	} else {
@@ -1603,6 +1553,7 @@ func executeFfufScanWithContext(parentCtx context.Context, scanID string, url st
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
+	parentCtx = WithTargetHTTP(parentCtx, scopeTargetID)
 	log.Printf("[INFO] Starting ffuf scan for URL: %s", url)
 	startTime := time.Now()
 
@@ -1613,6 +1564,7 @@ func executeFfufScanWithContext(parentCtx context.Context, scanID string, url st
 	}
 	wordlistPath := "/app/wordlists/ffuf-wordlist-5000.txt"
 	containerOutput := "/tmp/meta-ffuf-" + fileToken + ".json"
+	allowedWords := "/tmp/meta-ffuf-" + fileToken + ".txt"
 
 	// Verify wordlist exists in container (mounted read-only at /app/wordlists)
 	lsCtx, lsCancel := scanHousekeepingCtx(parentCtx)
@@ -1632,12 +1584,18 @@ func executeFfufScanWithContext(parentCtx context.Context, scanID string, url st
 	}
 	defer func() {
 		rmCtx, rmCancel := scanHousekeepingCtx(parentCtx)
-		_ = exec.CommandContext(rmCtx, "docker", "exec", "ars0n-framework-v2-ffuf-1", "rm", "-f", containerOutput).Run()
+		_ = exec.CommandContext(rmCtx, "docker", "exec", "ars0n-framework-v2-ffuf-1", "rm", "-f", containerOutput, allowedWords).Run()
 		rmCancel()
 	}()
 
-	// Run ffuf scan only on the base target URL
-	fuzzyURL := fmt.Sprintf("%s/FUZZ", url)
+	// Run ffuf scan only on the base target URL. Redirects are not followed, because ffuf cannot check
+	// them against the scope.
+	scope := LoadScanScope(scopeTargetID)
+	fuzzyURL := strings.TrimSuffix(siteInScope(parentCtx, url, scope), "/") + "/FUZZ"
+	wordlistPath, _, err := ffufWordlistInScope(parentCtx, scope, fuzzyURL, "FUZZ", "", wordlistPath, allowedWords)
+	if err != nil {
+		return err
+	}
 	ffufCtx, ffufCancel := context.WithTimeout(parentCtx, ScanWallClockTimeout(20*time.Minute))
 	cmd, stopFfuf := NewTaggedDockerCommand(ffufCtx, dockerTag, []string{
 		"docker", "exec",
@@ -1650,7 +1608,6 @@ func executeFfufScanWithContext(parentCtx context.Context, scanID string, url st
 		"-of", "json",
 		"-ac",
 		"-c",
-		"-r",
 		"-t", "50",
 		"-sa",
 	})
@@ -1730,7 +1687,7 @@ func executeFfufScanWithContext(parentCtx context.Context, scanID string, url st
 	}
 	log.Printf("[DEBUG] Storing ffuf results in database: %s", string(ffufResultsJSON))
 
-	_, err = dbPool.Exec(context.Background(),
+	tag, err := dbPool.Exec(context.Background(),
 		`UPDATE target_urls 
 		 SET ffuf_results = $1::jsonb 
 		 WHERE url = $2 AND scope_target_id = $3`,
@@ -1738,6 +1695,9 @@ func executeFfufScanWithContext(parentCtx context.Context, scanID string, url st
 	if err != nil {
 		log.Printf("[ERROR] Failed to store ffuf results in database: %v", err)
 		return fmt.Errorf("failed to store ffuf results: %v", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("%s is not a stored target URL, so its ffuf results could not be saved", url)
 	}
 	log.Printf("[INFO] Successfully stored ffuf results in database for URL %s. Scan completed in %s. Found %d endpoints.",
 		url, time.Since(startTime), len(endpoints))
@@ -1825,7 +1785,26 @@ func ExecuteAndParseCompanyMetaDataScan(scanID, scopeTargetID, ipPortScanID stri
 		return
 	}
 
+	scope := LoadScanScope(scopeTargetID)
+	liveWebServers, leftOut := scope.Keep(liveWebServers)
+	if len(liveWebServers) == 0 {
+		UpdateCompanyMetaDataScanStatus(scanID, "error", scope.NothingInScope(), time.Since(startTime).String())
+		return
+	}
+	defer NoteLeftOut("company_metadata", scanID, leftOut)
+
 	log.Printf("[INFO] Found %d live web servers to scan for metadata", len(liveWebServers))
+
+	// Every step below updates these rows. They used to be created by the last step, so the first run
+	// for a server threw its Katana and ffuf results away.
+	if _, err := dbPool.Exec(context.Background(), `
+		INSERT INTO target_urls (url, scope_target_id, created_at)
+		SELECT DISTINCT u, $2::uuid, NOW() FROM unnest($1::text[]) AS u
+		ON CONFLICT (url, scope_target_id) DO NOTHING`, liveWebServers, scopeTargetID); err != nil {
+		log.Printf("[ERROR] Failed to prepare the target URLs: %v", err)
+		UpdateCompanyMetaDataScanStatus(scanID, "error", "The web servers could not be saved as target URLs", time.Since(startTime).String())
+		return
+	}
 
 	persistKatanaResults := func(results map[string][]string) {
 		log.Printf("[INFO] Storing Katana results for %d URLs", len(results))
@@ -1853,7 +1832,6 @@ func ExecuteAndParseCompanyMetaDataScan(scanID, scopeTargetID, ipPortScanID stri
 
 	// Run Katana scan first
 	log.Printf("[INFO] Starting Katana scan for Company metadata - Total URLs to scan: %d", len(liveWebServers))
-	katanaResults := make(map[string][]string)
 	completedKatana := 0
 	for _, url := range liveWebServers {
 		if ScanStopped(ctx, "company_metadata", scanID) {
@@ -1864,11 +1842,12 @@ func ExecuteAndParseCompanyMetaDataScan(scanID, scopeTargetID, ipPortScanID stri
 		log.Printf("[INFO] Running Katana scan for URL: %s (%d/%d)", url, completedKatana, len(liveWebServers))
 		urlCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 
-		katanaCmd, stopKatana := NewTaggedDockerCommand(urlCtx, scanID, []string{
+		start, inScope := katanaInScope(urlCtx, url, scope)
+		katanaCmd, stopKatana := NewTaggedDockerCommand(urlCtx, scanID, append([]string{
 			"docker", "exec", "ars0n-framework-v2-katana-1",
 			"katana",
 			"-duc",
-			"-u", url,
+			"-u", start,
 			"-jc",
 			"-d", "2",
 			"-j",
@@ -1876,7 +1855,7 @@ func ExecuteAndParseCompanyMetaDataScan(scanID, scopeTargetID, ipPortScanID stri
 			"-timeout", "30",
 			"-c", "15",
 			"-p", "15",
-		})
+		}, inScope...))
 
 		katanaCmd.WaitDelay = 30 * time.Second
 
@@ -1987,12 +1966,11 @@ func ExecuteAndParseCompanyMetaDataScan(scanID, scopeTargetID, ipPortScanID stri
 				log.Printf("[DEBUG]   ... and %d more URLs", len(crawledURLs)-5)
 			}
 		}
-		katanaResults[url] = crawledURLs
+		persistKatanaResults(map[string][]string{url: crawledURLs})
 		ReportScanProgress(ctx, "company_metadata", scanID, completedKatana, len(liveWebServers), "Katana crawl", url)
 	}
 
 	if ScanStopped(ctx, "company_metadata", scanID) {
-		persistKatanaResults(katanaResults)
 		UpdateCompanyMetaDataScanStatus(scanID, "cancelled", "", time.Since(startTime).String())
 		return
 	}
@@ -2016,7 +1994,6 @@ func ExecuteAndParseCompanyMetaDataScan(scanID, scopeTargetID, ipPortScanID stri
 	}
 
 	if ScanStopped(ctx, "company_metadata", scanID) {
-		persistKatanaResults(katanaResults)
 		UpdateCompanyMetaDataScanStatus(scanID, "cancelled", "", time.Since(startTime).String())
 		return
 	}
@@ -2024,7 +2001,6 @@ func ExecuteAndParseCompanyMetaDataScan(scanID, scopeTargetID, ipPortScanID stri
 	// Execute Nuclei tech scan using the same logic as regular metadata scan
 	err = executeAndParseNucleiTechScanWithContext(ctx, scanID, liveWebServers, scopeTargetID)
 	if ScanStopped(ctx, "company_metadata", scanID) {
-		persistKatanaResults(katanaResults)
 		UpdateCompanyMetaDataScanStatus(scanID, "cancelled", "", time.Since(startTime).String())
 		return
 	}
@@ -2034,18 +2010,15 @@ func ExecuteAndParseCompanyMetaDataScan(scanID, scopeTargetID, ipPortScanID stri
 		return
 	}
 
-	// Store Katana results in the database
-	persistKatanaResults(katanaResults)
-
 	// Recompute and persist server-side ROI scores for all enriched Company target URLs.
 	RecalculateROIScoresForScopeTarget(context.Background(), scopeTargetID)
 
-	UpdateCompanyMetaDataScanStatus(scanID, "success", "Company metadata scan completed successfully", time.Since(startTime).String())
+	UpdateCompanyMetaDataScanStatus(scanID, "success", "", time.Since(startTime).String())
 	log.Printf("[INFO] Company metadata scan completed successfully for scan ID: %s", scanID)
 }
 
 func UpdateCompanyMetaDataScanStatus(scanID, status, errorMsg, execTime string) {
-	_, err := dbPool.Exec(context.Background(),
+	_, err := SaveScanRow(
 		`UPDATE company_metadata_scans 
 		 SET status = $1, error_message = $2, execution_time = $3, updated_at = NOW() 
 		 WHERE scan_id = $4`+scanStatusGuardParam,
@@ -2064,7 +2037,8 @@ func GetCompanyMetaDataScansForIPPortScan(w http.ResponseWriter, r *http.Request
 	}
 
 	rows, err := dbPool.Query(context.Background(), `
-		SELECT scan_id, scope_target_id, ip_port_scan_id, status, error_message, execution_time, created_at, updated_at
+		SELECT scan_id, scope_target_id, ip_port_scan_id, status, error_message, execution_time, created_at, updated_at,
+			COALESCE(progress_done, 0), COALESCE(progress_total, 0)
 		FROM company_metadata_scans 
 		WHERE ip_port_scan_id = $1 
 		ORDER BY created_at DESC`, ipPortScanID)
@@ -2086,10 +2060,13 @@ func GetCompanyMetaDataScansForIPPortScan(w http.ResponseWriter, r *http.Request
 			ExecutionTime sql.NullString `json:"execution_time"`
 			CreatedAt     time.Time      `json:"created_at"`
 			UpdatedAt     time.Time      `json:"updated_at"`
+			ProcessedURLs int            `json:"processed_urls"`
+			TotalURLs     int            `json:"total_urls"`
 		}
 
 		err := rows.Scan(&scan.ScanID, &scan.ScopeTargetID, &scan.IPPortScanID, &scan.Status,
-			&scan.ErrorMessage, &scan.ExecutionTime, &scan.CreatedAt, &scan.UpdatedAt)
+			&scan.ErrorMessage, &scan.ExecutionTime, &scan.CreatedAt, &scan.UpdatedAt,
+			&scan.ProcessedURLs, &scan.TotalURLs)
 		if err != nil {
 			log.Printf("[ERROR] Failed to scan Company metadata scan row: %v", err)
 			continue
@@ -2104,6 +2081,8 @@ func GetCompanyMetaDataScansForIPPortScan(w http.ResponseWriter, r *http.Request
 			"execution_time":  nullStringToString(scan.ExecutionTime),
 			"created_at":      scan.CreatedAt.Format(time.RFC3339),
 			"updated_at":      scan.UpdatedAt.Format(time.RFC3339),
+			"processed_urls":  scan.ProcessedURLs,
+			"total_urls":      scan.TotalURLs,
 		}
 		scans = append(scans, scanMap)
 	}
@@ -2287,10 +2266,14 @@ func DeleteTargetURL(w http.ResponseWriter, r *http.Request) {
 	}
 
 	query := `DELETE FROM target_urls WHERE id = $1`
-	_, err := dbPool.Exec(context.Background(), query, id)
+	result, err := dbPool.Exec(context.Background(), query, id)
 	if err != nil {
 		log.Printf("Error deleting target URL from database: %v", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
+	}
+	if result.RowsAffected() == 0 {
+		writeJSONError(w, http.StatusNotFound, "unknown_target_url", "There is no target URL with this id.")
 		return
 	}
 

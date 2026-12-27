@@ -48,5 +48,5 @@ Only test assets you own or have explicit written permission to test (such as an
 
 ## Still stuck
 
-- Search all 225 documentation pages and error fixes with `Ctrl K` (or `Cmd K` on macOS).
+- Search all documentation pages and error fixes with `Ctrl K` (or `Cmd K` on macOS).
 - Ask a question in [GitHub Discussions](https://github.com/R-s0n/ars0n-framework-v2/discussions) or on [rs0n.win](https://rs0n.win). See [Get help](./get-help.md).

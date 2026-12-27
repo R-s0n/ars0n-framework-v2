@@ -28,20 +28,20 @@ summary: SSRF from webhook URL payloads on every parameter.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
-| Include alphanumeric bytes (`-an`) | Tool default | On or off | Passed to tool runner. |
-| Output encoding (`-e`) | 1 URL-encoded. 2 unicode, 3 raw, 4 double URL-encoded | 1, 2, 3, 4 | 1 URL-encoded. 2 unicode, 3 raw, 4 double URL-encoded |
-| Listening Webhook URL | https://webhook.site/8f3c... | string | The URL the payloads point at. A server-side request forgery is proved by the target making a request to somewhere you control, so this has to be reachable from the internet rather than from your own machine. A localhost address is refused on save. |
-| Max normalizations (`-mn`) | 3 | int | 3 |
-| Max truncations (`-mt`) | 3 | int | 3 |
-| Variation modes (`-m`) | 1,2,3,4,5,6,7. 1 starting, 2 separator, 3 normalization, 4 termination, 5 regex metacharacters, 6 case folding, 7 byte truncation | 1, 2, 3, 4, 5, 6, 7 | 1,2,3,4,5,6,7. 1 starting, 2 separator, 3 normalization, 4 termination, 5 regex metacharacters, 6 case folding, 7 byte truncation |
-| Delay between payloads | 100 milliseconds | int | Every payload is one small request, so an unpaced loop is the fastest way to look like a denial of service to a target that agreed to be scanned. Set 0 only against your own lab. |
-| Byte range (`-r`) | 0,0xff | string | 0,0xff |
-| Maximum mutations to send | 250 | int | Caps the REcollapse MUTATIONS sent at one parameter. The framework's own structural bypass forms are always sent on top and are not counted against this, because there are only a couple of dozen and they are the ones that get past an allowlist. Read the cost as payloads x probeable parameters x vectors: raising this to 5000 on a corpus of 60 vectors is a quarter of a million requests. |
-| Results auth header | Api-Key: abc123 | string | Sent when reading the results URL, for a private inbox. Optional, but webhook.site answers an unauthenticated read with a 302 to its login page, and a login page contains no tokens, which reads exactly like no callback arrived. |
-| Webhook Results URL | https://webhook.site/token/8f3c.../requests | string | The URL the framework READS afterwards to find out which payloads called back. Anything that returns the received requests as text or JSON works, because the check is whether a run's canary token appears in what it returns. |
-| Fuzzing bytes (`-s`) | 1 | int | 1 |
+| Also insert letters and digits (`-an`) | off | On or off | off |
+| Encoding of the payloads (`-e`) | 1 | 1, 2, 3, 4 | 1 URL encoding, 2 Unicode, 3 none, 4 double URL encoding. |
+| Webhook URL | https://webhook.site/your-id | string | The payloads point here. A request that arrives proves the finding, so the address must be reachable from the internet. Localhost is refused. |
+| Similar characters for each letter (`-mn`) | 3 | int | 3 |
+| Cut-off forms for each character (`-mt`) | 3 | int | 3 |
+| Places to change (`-m`) | 1,2,3,4,5,6,7 | 1, 2, 3, 4, 5, 6, 7 | 1 start, 2 separators, 3 similar characters, 4 end, 5 regex characters, 6 upper and lower case, 7 cut-off characters. |
+| Pause between requests | 100 milliseconds | int | Use 0 only for your own test systems. |
+| Characters to insert (`-r`) | 0,0xff | string | First and last byte value. |
+| Most payloads for each parameter | 250 | int | The known ways around a filter are always sent too, about two dozen. A higher number multiplies with every parameter and vector, so a scan can grow very large. |
+| Header for reading the results | Api-Key: your-key | string | Needed if the inbox is private. Without it, webhook.site shows a login page and no finding is confirmed. |
+| URL with the received requests | https://webhook.site/token/your-id/requests | string | The framework reads this page after the scan to see which payloads arrived. It can return text or JSON. |
+| Characters to insert at once (`-s`) | 1 | int | 2 or more creates very many payloads. |
 <!-- /generated -->
 
 ## Read the results
@@ -76,5 +76,5 @@ Press **Results** or the count on the **REcollapse** card when the run finishes.
 | `GET` | `/api/redirect-ssrf/{scope_target_id}/{tool}/results` | Target viewer, editor, owner, or admin (api:read) |
 | `GET` | `/api/redirect-ssrf/{scope_target_id}/{tool}/runs` | Target viewer, editor, owner, or admin (api:read) |
 
-**AI assistant:** Call `manage_redirect_ssrf` (see [Assistant tool reference](../assistants/assistant-tool-reference.md)).
+**AI assistant:** Call `manage_redirect` (see [Assistant tool reference](../assistants/assistant-tool-reference.md)).
 <!-- /generated -->

@@ -108,7 +108,7 @@ def build_findings(ctx):
         })
 
     pre = r.get("preflight_baseline") or {}
-    if pre.get("verdict") == "unreachable":
+    if _unreachable(r):
         add("unreachable", P0, "Target did not respond",
             pre.get("note", ""), CONF_MEASURED, ["all"], "preflight_baseline",
             "A successful response to the control path would disprove this.")
@@ -282,9 +282,16 @@ def build_findings(ctx):
     return findings
 
 
+def _unreachable(results):
+    return (results.get("preflight_baseline") or {}).get("verdict") == "unreachable"
+
+
 def derive_rate(ctx):
     """The auditable safe-rate chain. Every step is recorded so the number can be argued with."""
     r = ctx.results
+    if _unreachable(r):
+        return {"safe_rps": None, "confidence": None, "verified": False, "chain": [],
+                "withheld_reason": "the target did not answer"}
     chain = []
 
     declared = ctx.state.get("declared_rps")
@@ -349,7 +356,9 @@ def build_verdict(ctx, findings, rate):
     conc = r.get("load_concurrency") or {}
     chal = _challenge_signals(ctx)
 
-    if chal["is_challenge_wall"]:
+    if _unreachable(r):
+        posture = "UNREACHABLE"
+    elif chal["is_challenge_wall"]:
         # Not "we could not tell": there is a bot-management challenge wall in front of everything,
         # and that is a nameable, actionable posture of its own.
         posture = "CHALLENGE_WALL"
@@ -418,6 +427,10 @@ def build_recommendations(ctx, rate):
     safe_rps = rate.get("safe_rps")
     safe_conc = (r.get("load_concurrency") or {}).get("safe_concurrency")
     conf = rate.get("confidence") or CONF_ASSUMED
+
+    if _unreachable(r):
+        return {"by_tool": {}, "rate_chain": [],
+                "suppressed": [{"field": "rate_limit", "reason": rate.get("withheld_reason")}]}
 
     def rec(tool, field, value, why, confidence, restrictive=True, finding=None, bundle=None):
         out.setdefault(tool, []).append({

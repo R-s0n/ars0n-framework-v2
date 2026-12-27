@@ -7,11 +7,13 @@ package utils
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/jackc/pgx/v5"
 )
 
 // GetSessionKeepersHandler: GET /session-keepers/target/{scope_target_id}
@@ -83,7 +85,12 @@ func DeleteSessionKeeperHandler(w http.ResponseWriter, r *http.Request) {
 		writeSessionTokenJSON(w, http.StatusBadRequest, map[string]interface{}{"error": "id must be a UUID"})
 		return
 	}
-	if err := DeleteSessionKeeper(context.Background(), id); err != nil {
+	err := DeleteSessionKeeper(context.Background(), id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeSessionTokenJSON(w, http.StatusNotFound, map[string]interface{}{"error": "There is no session keeper with this id."})
+		return
+	}
+	if err != nil {
 		writeSessionTokenJSON(w, http.StatusInternalServerError, map[string]interface{}{"error": err.Error()})
 		return
 	}
@@ -92,7 +99,7 @@ func DeleteSessionKeeperHandler(w http.ResponseWriter, r *http.Request) {
 
 // AdoptKeeperCookiesHandler: POST /session-keepers/{id}/adopt-cookies
 // Claims the target's currently-untagged cookie tokens for this keeper's account so the keeper seeds
-// exactly them. Idempotent and multi-account-safe (only touches keeper_name='' rows).
+// exactly them. Idempotent and multi-account-safe (only touches keeper_name=” rows).
 func AdoptKeeperCookiesHandler(w http.ResponseWriter, r *http.Request) {
 	id := mux.Vars(r)["id"]
 	if _, err := uuid.Parse(id); err != nil {
@@ -110,7 +117,9 @@ func AdoptKeeperCookiesHandler(w http.ResponseWriter, r *http.Request) {
 
 // SetSessionKeeperLoginConfigHandler: PUT /session-keepers/{id}/login-config
 // Body (any subset): { "login_url": "...", "fill_sequence": [{selector,action,value_ref,literal}],
-//   "success_probe": {kind,value}, "auto_login_enabled": bool }
+//
+//	"success_probe": {kind,value}, "auto_login_enabled": bool }
+//
 // This is the NON-secret half of auto-login. Enabling is validated LOUDLY here (validate, do not warn):
 // the login host must be in scope (the keeper refuses to navigate off its egress allowlist) and the
 // fill sequence + stored credentials must be present. The response returns the keeper via
@@ -187,7 +196,7 @@ func SetSessionKeeperLoginConfigHandler(w http.ResponseWriter, r *http.Request) 
 		scope := LoadScanScope(k.ScopeTargetID)
 		inScope, authSuffixes := scope.SuffixesByEffect()
 		allow := append(append([]string{}, inScope...), authSuffixes...)
-		if lh == "" || !hostAllowed(lh, allow) {
+		if lh == "" || !hostAllowed(lh, allow) || !scope.AllowsForAuth(effURL) {
 			writeSessionTokenJSON(w, http.StatusBadRequest, map[string]interface{}{
 				"error": "the login host is not in scope; add it to the scope (in-scope or as an auth host) so the keeper is allowed to navigate to it"})
 			return
@@ -203,7 +212,7 @@ func SetSessionKeeperLoginConfigHandler(w http.ResponseWriter, r *http.Request) 
 }
 
 // SetSessionKeeperCredentialsHandler: PUT /session-keepers/{id}/credentials
-// Body: { "username": "...", "password": "..." }
+// Body: { "username": "...", "password": "..." }. Leave one out to change only the other.
 // The SECRET half of auto-login. The password is write-only: it is stored encrypted at rest and never
 // returned by any read. The response confirms storage without echoing the password.
 func SetSessionKeeperCredentialsHandler(w http.ResponseWriter, r *http.Request) {
@@ -213,23 +222,26 @@ func SetSessionKeeperCredentialsHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var body struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
+		Username *string `json:"username"`
+		Password string  `json:"password"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeSessionTokenJSON(w, http.StatusBadRequest, map[string]interface{}{"error": "invalid body"})
 		return
 	}
-	if strings.TrimSpace(body.Password) == "" {
-		writeSessionTokenJSON(w, http.StatusBadRequest, map[string]interface{}{"error": "a password is required"})
-		return
-	}
 	if err := SetKeeperCredentials(context.Background(), id, body.Username, body.Password); err != nil {
-		writeSessionTokenJSON(w, http.StatusInternalServerError, map[string]interface{}{"error": err.Error()})
+		status := http.StatusInternalServerError
+		if errors.Is(err, errKeeperPasswordRequired) {
+			status = http.StatusBadRequest
+		}
+		writeSessionTokenJSON(w, status, map[string]interface{}{"error": err.Error()})
 		return
 	}
-	writeSessionTokenJSON(w, http.StatusOK, map[string]interface{}{
-		"success": true, "has_credentials": true, "username": strings.TrimSpace(body.Username)})
+	answer := map[string]interface{}{"success": true, "has_credentials": true}
+	if body.Username != nil {
+		answer["username"] = strings.TrimSpace(*body.Username)
+	}
+	writeSessionTokenJSON(w, http.StatusOK, answer)
 }
 
 // SetSessionKeeperEnabledHandler handles the start/stop convenience routes by toggling enabled.

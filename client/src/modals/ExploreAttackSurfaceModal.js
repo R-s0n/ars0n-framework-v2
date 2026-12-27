@@ -8,7 +8,8 @@ import {
   standardRowActions,
 } from '../components/ui';
 import fetchAttackSurfaceAssets from '../utils/fetchAttackSurfaceAssets';
-import { formatCount, formatDate } from '../utils/formatters';
+import { sendUrlsToBurp as sendThroughBurp } from '../utils/burpProxy';
+import { countOf, formatCount, formatDate } from '../utils/formatters';
 
 const ASSET_TYPES = [
   { key: 'asn', label: 'ASNs' },
@@ -112,22 +113,11 @@ const ExploreAttackSurfaceModal = ({ show, handleClose, activeTarget }) => {
       return;
     }
     setPopulating(true);
-    try {
-      const response = await fetch('/api/burpsuite/populate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ urls }),
-      });
-      if (!response.ok) {
-        const msg = await response.text();
-        throw new Error(msg || 'Failed to populate Burp Suite');
-      }
-      showToast(`Sent ${formatCount(urls.length)} URLs to Burp`, 'success');
-    } catch (err) {
-      showToast(`Failed to send URLs to Burp: ${err.message}`, 'danger');
-    } finally {
-      setPopulating(false);
-    }
+    const { sent, failed, errors, leftOut = 0 } = await sendThroughBurp(urls, activeTarget?.id);
+    setPopulating(false);
+    const note = leftOut ? `. ${formatCount(leftOut)} out of scope were left out.` : '';
+    if (failed === 0) showToast(`Sent ${formatCount(sent)} URLs to Burp${note}`, 'success');
+    else showToast(`${formatCount(failed)} of ${formatCount(urls.length)} URLs did not get through Burp. ${errors[0] || ''}`, 'danger');
   };
 
   const columns = useMemo(() => {
@@ -217,7 +207,7 @@ const ExploreAttackSurfaceModal = ({ show, handleClose, activeTarget }) => {
       lead={activeTarget?.scope_target ? `${activeTarget.scope_target} \u00b7 consolidated company attack surface` : 'Consolidated attack surface'}
       tabs={<Tabs tabs={tabs} active={activeTab} onChange={setActiveTab} />}
       closeInFooter
-      footerMeta={footerMeta || `${formatCount(assets.length)} total assets`}
+      footerMeta={footerMeta || countOf(assets.length, 'total assets')}
     >
       <DataTable
         tableId={`explore-attack-surface-${activeTab}`}

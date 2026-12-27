@@ -7,6 +7,7 @@ import {
   DataTable,
   Spin,
 } from '../components/ui';
+import { countOf, nounFor } from '../utils/formatters';
 import { TTL_UNKNOWN, summariseSessionTtl } from '../utils/sessionCardHelpers';
 
 export { TTL_UNKNOWN, summariseSessionTtl };
@@ -40,10 +41,10 @@ export function refreshTone(status) {
 
 const REFRESH_WORD = {
   proven: 'Proven',
-  available: 'Mechanism found, never exercised',
-  mint_out_of_scope: 'Mint host is out of scope',
+  available: 'Found, but never tried',
+  mint_out_of_scope: 'Issued by a host that is out of scope',
   not_observed: 'None observed',
-  not_characterised: 'Not characterised yet',
+  not_characterised: 'Not examined yet',
 };
 
 const REFRESH_MECHANISM_WORD = {
@@ -86,7 +87,13 @@ export function durationShape(value, known) {
 const DURATION_CLASS = {
   [DURATION_MEASURED]: 'af-a2-tile-value af-mono',
   [DURATION_BOUNDED]: 'af-a2-tile-value is-warning af-mono',
-  [DURATION_WORD]: 'af-a2-badge is-muted text-uppercase',
+  [DURATION_WORD]: 'af-tag',
+};
+
+// The server sends a word for a time that is not known in capitals, for example NO SESSION.
+const durationText = (value) => {
+  const text = String(value == null ? '' : value);
+  return durationShape(text) === DURATION_WORD ? text.charAt(0).toUpperCase() + text.slice(1).toLowerCase() : text;
 };
 
 function Duration({ value, known, testid }) {
@@ -99,7 +106,7 @@ function Duration({ value, known, testid }) {
       className={DURATION_CLASS[shape]}
       style={shape === DURATION_BOUNDED ? { color: 'var(--warning-icon)' } : undefined}
     >
-      {value}
+      {durationText(value)}
     </span>
   );
 }
@@ -129,7 +136,7 @@ export function wireReading(report) {
       note: '',
       why: (w && w.why_not_known)
         || (report
-          ? "this report carries no reading of the runner's credential source"
+          ? 'this report does not say what a scan sends'
           : 'nothing has been loaded yet'),
     };
   }
@@ -155,9 +162,9 @@ export function credentialOnWire(credential, wireKnown) {
   if (!wireKnown) {
     return {
       answer: ON_WIRE_UNKNOWN,
-      word: 'UNKNOWN',
+      word: 'Unknown',
       tone: 'secondary',
-      note: "the runner's credential source was not consulted, so whether this one goes out was not read",
+      note: 'what a scan sends could not be read',
     };
   }
   const c = credential || {};
@@ -167,8 +174,8 @@ export function credentialOnWire(credential, wireKnown) {
 }
 
 const SOURCE_WORD = {
-  session_tokens: 'stored in the Session Manager',
-  manual_crawl_captures: 'captured from a real browser session',
+  session_tokens: 'the Session Manager',
+  manual_crawl_captures: 'browser sessions that the manual crawl captured',
 };
 
 function WirePanel({ wire }) {
@@ -180,7 +187,7 @@ function WirePanel({ wire }) {
       style={wire.known ? undefined : { borderColor: 'var(--warning-icon)' }}
     >
       <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)', fontWeight: 'var(--font-weight-semibold)' }}>
-        What a scan would actually send
+        What a scan sends
       </div>
 
       {wire.known ? (
@@ -189,25 +196,23 @@ function WirePanel({ wire }) {
             {wire.onWire === null ? TTL_UNKNOWN : wire.onWire}
           </span>
           {wire.onWire === null
-            ? ' is how many credentials would go out to '
-            : ' credential(s) would go out to '}
-          <span className="af-mono">{wire.host || 'this target'}</span>,
-          asked of the runner&apos;s own credential source rather than of the stored list.
+            ? ': it is not known how many credentials a scan would send to '
+            : ` ${nounFor(wire.onWire, 'credentials')} would be sent to `}
+          <span className="af-mono">{wire.host || 'this target'}</span>.
           <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
             {wire.sources.length > 0 && (
-              <>Consulted: {wire.sources.map((s) => SOURCE_WORD[s] || s).join(', ')}. </>
+              <>Read from {wire.sources.map((s) => SOURCE_WORD[s] || s).join(', ')}. </>
             )}
             {wire.fresh === null
-              ? 'How many candidates it held was not reported. '
-              : `${wire.fresh} usable candidate(s). `}
+              ? 'The number of usable credentials is unknown. '
+              : `${countOf(wire.fresh, 'usable credentials')}. `}
             {wire.expired === null
-              ? 'How many it rejected as expired was not reported.'
-              : `${wire.expired} rejected because their own expiry had passed.`}
+              ? 'The number of expired ones is unknown.'
+              : `${wire.expired} rejected because they had expired.`}
           </div>
           {wire.exhausted && (
             <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--warning-text)' }}>
-              This source DID hold a usable credential for this host and holds none now, which is
-              not the same as never having had one.
+              There was a usable credential for this host, but there is none now.
             </div>
           )}
           {wire.note && (
@@ -216,12 +221,11 @@ function WirePanel({ wire }) {
         </div>
       ) : (
         <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--warning-text)' }}>
-          NOT READ: {wire.why}.
+          Not known: {wire.why}.
           <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-            That is an absence of a reading and not a count of zero, so no number is shown here.
-            Everything below is the stored credentials only, and the runner substitutes the
-            freshest captured credential at send time: a credential this list does not show may be
-            the one on the wire.
+            So there is no number here, and it does not mean zero. The list below only has the
+            credentials of the Session Manager. A scan uses the newest captured credential, so it
+            can send one that is not in this list.
           </div>
         </div>
       )}
@@ -243,7 +247,7 @@ function Field({ label, children }) {
 const CLAIMS_COLUMNS = [
   { key: 'name', label: 'Claim', type: 'text', sortable: false, accessor: (r) => r.name },
   { key: 'value', label: 'Value', type: 'text', mono: true, wrap: true, sortable: false, accessor: (r) => r.value },
-  { key: 'note', label: 'Meaning', type: 'text', sortable: false, accessor: (r) => r.note },
+  { key: 'note', label: 'Meaning', type: 'text', wrap: true, sortable: false, accessor: (r) => r.note },
 ];
 
 function CredentialPanel({ credential, runLabel, runSource, wireKnown }) {
@@ -255,7 +259,7 @@ function CredentialPanel({ credential, runLabel, runSource, wireKnown }) {
     <div
       data-testid={`credential-${c.token_id}`}
       className="af-a2-card"
-      style={c.governs ? { borderColor: 'var(--danger-icon)' } : undefined}
+      style={c.governs ? { borderColor: 'var(--border-control)' } : undefined}
     >
       <div className="d-flex flex-wrap align-items-center gap-2">
         <strong style={{ color: 'var(--text)' }} data-governs={c.governs ? 'true' : undefined}>
@@ -263,11 +267,11 @@ function CredentialPanel({ credential, runLabel, runSource, wireKnown }) {
         </strong>
         <span className="af-a2-badge is-muted">{c.kind_label || c.kind}</span>
         <span className="af-a2-badge is-muted">{c.carrier}</span>
-        {c.governs && <span className="af-a2-badge is-danger">Governs the scan</span>}
+        {c.governs && <span className="af-tag">Governs the scan</span>}
         {c.sendable
           ? <span className="af-a2-badge is-success">Sent by scans</span>
           : <span className="af-a2-badge is-muted">Not sent</span>}
-        {!c.measured && <span className="af-a2-badge is-muted">Not characterised</span>}
+        {!c.measured && <span className="af-a2-badge is-muted">Not examined yet</span>}
         {c.source_label && (
           <span className="af-a2-badge is-muted" data-testid={`source-${c.token_id}`}>
             {c.source_label}
@@ -287,7 +291,7 @@ function CredentialPanel({ credential, runLabel, runSource, wireKnown }) {
         data-testid={`onwire-${c.token_id}`}
         data-on-wire={onWire.answer}
       >
-        <span style={{ color: 'var(--text-secondary)' }}>What the runner sends: </span>
+        <span style={{ color: 'var(--text-secondary)' }}>What a scan sends: </span>
         <span className={`af-a2-badge ${toneClass(onWire.tone)}`}>{onWire.word}</span>
         {onWire.note && (
           <span className="ms-2" style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
@@ -296,13 +300,13 @@ function CredentialPanel({ credential, runLabel, runSource, wireKnown }) {
         )}
         {wireKnown && c.wire_expiry_source && (
           <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-            The runner reads its expiry from {c.wire_expiry_source}
+            A scan reads its expiry from {c.wire_expiry_source}
             {c.wire_expires_at ? `: ${c.wire_expires_at}` : ''}.
           </div>
         )}
         {c.observed_at && (
           <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-            The row carrying it was written {c.observed_at}.
+            Captured or saved at {c.observed_at}.
           </div>
         )}
       </div>
@@ -331,11 +335,11 @@ function CredentialPanel({ credential, runLabel, runSource, wireKnown }) {
           </Field>
 
           {c.ttl_floor_known && (
-            <Field label="Observed floor">
+            <Field label="Seen in use for">
               <span className="af-mono">at least {c.ttl_floor_short}</span>
               <div className="mt-1" style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-                A lower bound taken from captured traffic, never a lifetime.{' '}
-                {c.observed_samples} distinct value(s) across {c.observed_requests} request(s).
+                Seen in captured traffic. The real life can be longer.{' '}
+                {countOf(c.observed_samples, 'different values')} in {countOf(c.observed_requests, 'requests')}.
                 {c.observed_evidence ? ` ${c.observed_evidence}` : ''}
               </div>
             </Field>
@@ -355,15 +359,15 @@ function CredentialPanel({ credential, runLabel, runSource, wireKnown }) {
             )}
           </Field>
           <Field label="Life left">
-            <span className={c.remaining_known ? 'af-mono' : 'text-uppercase'} style={c.remaining_known ? undefined : { color: 'var(--text-secondary)' }}>
-              {c.remaining_short}
+            <span className={c.remaining_known ? 'af-mono' : undefined} style={c.remaining_known ? undefined : { color: 'var(--text-secondary)' }}>
+              {durationText(c.remaining_short)}
             </span>
           </Field>
           {c.rotation_known && (
-            <Field label="Client swapped credential every">
+            <Field label="New value every">
               <span className="af-mono">{c.rotation_short}</span>
               <div className="mt-1" style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-                How often a new value arrived in captured traffic. This is the client&apos;s habit, not the server&apos;s lifetime.
+                How often a new value appeared in captured traffic. The old value may live longer than that.
               </div>
             </Field>
           )}
@@ -376,11 +380,10 @@ function CredentialPanel({ credential, runLabel, runSource, wireKnown }) {
               className="af-a2-pre"
               style={{ maxHeight: '9rem', userSelect: 'text' }}
             >
-              {c.value || 'this report carries no value for this credential'}
+              {c.value || 'no value'}
             </div>
             <div className="mt-1" style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-              fingerprint <span className="af-mono">{c.fingerprint}</span>, {c.value_length} bytes
-              on the wire{c.scheme ? `, prefixed with "${c.scheme} " when it is sent` : ''}.
+              fingerprint <span className="af-mono">{c.fingerprint}</span>, {c.value_length} bytes{c.scheme ? `, prefixed with "${c.scheme} " when it is sent` : ''}.
             </div>
           </Field>
           <Field label="Renewal">
@@ -395,7 +398,7 @@ function CredentialPanel({ credential, runLabel, runSource, wireKnown }) {
             )}
             {c.refresh && c.refresh.mint_host && (
               <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-                minted by {c.refresh.mint_host}
+                issued by {c.refresh.mint_host}
                 {c.refresh.mint_in_scope ? ', inside this engagement' : ', outside this engagement'}
               </div>
             )}
@@ -415,7 +418,7 @@ function CredentialPanel({ credential, runLabel, runSource, wireKnown }) {
               </span>
               {runLabel && (
                 <div data-run-source={runSource} style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-                  asked about {runLabel}
+                  for {runLabel}
                 </div>
               )}
             </Field>
@@ -491,8 +494,8 @@ export function runLengthQuestion(measured, useOperatorFigure, operatorMinutes) 
       known: typedOK,
       source: typedOK ? RUN_LENGTH_OPERATOR : RUN_LENGTH_UNKNOWN,
       label: typedOK
-        ? `a ${typed} minute run, which is the figure you asked about and not a measurement`
-        : 'no run length: nothing measured one and none was supplied, so the survival question cannot be asked',
+        ? `a ${typed} minute run, which is your number and not a measurement`
+        : 'the length of the run is unknown. Enter one to see which credentials last that long',
       measuredUnavailable: !measured.known,
     };
   }
@@ -525,11 +528,11 @@ const SessionInvestigateModal = ({ show, handleClose, scopeTargetId, scopeTarget
       setRunLengthError(
         gate && gate.evaluated && Number(gate.run_estimate_seconds) > 0
           ? ''
-          : 'the Investigate settings did not carry an estimated run length'
+          : 'the Investigate settings have no estimate'
       );
     } catch (e) {
       setRenewalGate(null);
-      setRunLengthError(`the configured run length could not be read: ${e.message}`);
+      setRunLengthError(`the settings could not be read: ${e.message}`);
     }
   }, [scopeTargetId]);
 
@@ -554,7 +557,7 @@ const SessionInvestigateModal = ({ show, handleClose, scopeTargetId, scopeTarget
       }
       setReport(await res.json());
     } catch (e) {
-      setError(`The credentials could not be characterised: ${e.message}`);
+      setError(`The credentials could not be examined: ${e.message}`);
       setReport(null);
     } finally {
       setLoading(false);
@@ -592,7 +595,7 @@ const SessionInvestigateModal = ({ show, handleClose, scopeTargetId, scopeTarget
       onHide={handleClose}
       size="xl"
       title="Session lifetime"
-      lead={targetHost ? `${targetHost} \u00b7 credential lifetimes, provenance, and wire status` : 'Credential lifetimes, provenance, and wire status'}
+      lead={targetHost ? `${targetHost} \u00b7 how long each credential lives and which ones a scan sends` : 'How long each credential lives and which ones a scan sends'}
       headerActions={
         <>
           <Button
@@ -619,15 +622,15 @@ const SessionInvestigateModal = ({ show, handleClose, scopeTargetId, scopeTarget
     >
       {!scopeTargetId ? (
         <div className="text-center py-5" style={{ color: 'var(--text-secondary)' }}>
-          Select a scope target first.
+          Select a target first.
         </div>
       ) : (
         <div className="d-flex flex-column gap-3">
           <p className="mb-0" style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
-            What this application hands out as a credential, how long each one lives, and how we know that.
-            A lifetime read out of the credential is a measurement; one an operator typed is a claim; one
-            inferred from captured traffic is a lower bound. A lifetime nobody measured says UNKNOWN, which
-            is not the same as a long one.
+            The credentials of this application, how long each one lives, and how that is known. A lifetime
+            that is read from the credential itself is a measurement. One that a person typed in is only a
+            claim, and one from captured traffic is a lower limit. UNKNOWN means that nobody has measured
+            it, not that it is long.
           </p>
 
           {error && <Callout tone="danger" compact>{error}</Callout>}
@@ -638,7 +641,7 @@ const SessionInvestigateModal = ({ show, handleClose, scopeTargetId, scopeTarget
               <Duration value={tile.value} known={tile.known} testid="tile-ttl" />
               {tile.state === 'measured_partial' && (
                 <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--warning-text)' }}>
-                  UPPER BOUND, NOT A LIFETIME
+                  Upper limit, not a lifetime
                 </div>
               )}
               <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>{tile.detail}</div>
@@ -652,7 +655,7 @@ const SessionInvestigateModal = ({ show, handleClose, scopeTargetId, scopeTarget
             </div>
 
             <div style={{ minWidth: '17rem' }}>
-              <div className="af-a2-strip-label mb-1">Survival is asked about</div>
+              <div className="af-a2-strip-label mb-1">Does it last for</div>
               <Form.Check
                 type="radio"
                 id="session-investigate-run-measured"
@@ -660,7 +663,7 @@ const SessionInvestigateModal = ({ show, handleClose, scopeTargetId, scopeTarget
                 style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}
                 label={measuredRun.known
                   ? `the configured Investigate run (${measuredRun.minutes} minutes)`
-                  : 'the configured Investigate run (UNKNOWN)'}
+                  : 'the configured Investigate run (unknown)'}
                 disabled={!measuredRun.known}
                 checked={!useOwnFigure && measuredRun.known}
                 onChange={() => {
@@ -673,7 +676,7 @@ const SessionInvestigateModal = ({ show, handleClose, scopeTargetId, scopeTarget
                 id="session-investigate-run-own"
                 name="session-investigate-run"
                 style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}
-                label="a run length I supply"
+                label="another length"
                 checked={useOwnFigure || !measuredRun.known}
                 onChange={() => setUseOwnFigure(true)}
               />
@@ -687,12 +690,12 @@ const SessionInvestigateModal = ({ show, handleClose, scopeTargetId, scopeTarget
                     style={{ width: '5.5rem' }}
                     value={ownMinutes}
                     placeholder="minutes"
-                    aria-label="Run length I supply, in minutes"
+                    aria-label="Length of the run in minutes"
                     onChange={(e) => setOwnMinutes(e.target.value)}
                     onBlur={askAgain}
                   />
                   <span style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-                    minutes, your figure
+                    minutes
                   </span>
                 </div>
               )}
@@ -705,8 +708,8 @@ const SessionInvestigateModal = ({ show, handleClose, scopeTargetId, scopeTarget
               </div>
               {!measuredRun.known && runLengthError && (
                 <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--warning-text)' }}>
-                  The configured run length is UNKNOWN here: {runLengthError}. It is not guessed, so
-                  the only run this screen can ask about is one you supply.
+                  The length of the configured run is unknown: {runLengthError}. Enter a length
+                  instead.
                 </div>
               )}
             </div>

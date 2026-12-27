@@ -243,6 +243,7 @@ type RequestFlowStep struct {
 	Name            string               `json:"name"`
 	RawRequest      string               `json:"raw_request"`
 	SourceCaptureID string               `json:"source_capture_id"`
+	RecordedOrigin  string               `json:"-"` // scheme, host and port of the source capture
 	Enabled         bool                 `json:"enabled"`
 	Extractions     []AuthFlowExtraction `json:"extractions"`
 	// Ordered, first match wins, evaluated against the response THIS step produced. Empty is the
@@ -350,7 +351,8 @@ func requestFlowSeedName(method, rawURL string) string {
 // same escape hatch show_all is on the diagram.
 //
 // only, when non-empty, wins over both: an explicit selection is the operator naming captures, and
-// second-guessing that with a noise filter would drop requests they deliberately ticked.
+// second-guessing that with a noise filter would drop requests they deliberately ticked. An edited
+// request (overrides) passes the filter for the same reason, as it does in a run of the flow.
 //
 // A capture the detector listed but whose bytes could not be loaded is SKIPPED rather than emitted
 // as an empty step. A step with no request in it is not a step, and one sitting in the middle of a
@@ -362,15 +364,16 @@ func requestFlowSeedName(method, rawURL string) string {
 // the in_scope=false deny list and the flow exclusion rules are the real control, and they are
 // applied on every send in requestFlowScopeRefusal.
 func seedStepsFromFlow(flow captureFlow, detail map[string]requestFlowSeedCapture,
-	includeAll bool, only map[string]bool) []requestFlowSeededStep {
+	includeAll bool, only map[string]bool, overrides map[string]string) []requestFlowSeededStep {
 
 	steps := []requestFlowSeededStep{}
 	for i, c := range flow.Captures {
+		edited, overridden := overrides[c.ID]
 		if len(only) > 0 {
 			if !only[c.ID] {
 				continue
 			}
-		} else if !(includeAll || i == 0 || isSignificantFlowCapture(c)) {
+		} else if !(includeAll || overridden || i == 0 || isSignificantFlowCapture(c)) {
 			continue
 		}
 
@@ -378,7 +381,13 @@ func seedStepsFromFlow(flow captureFlow, detail map[string]requestFlowSeedCaptur
 		if !ok {
 			continue
 		}
-		steps = append(steps, requestFlowSeedStep(d))
+		step := requestFlowSeedStep(d)
+		if overridden {
+			step.RawRequest = normalizeRawRequest(edited)
+			target, _ := detectedFlowStepTarget(edited, d.URL)
+			step.Name = requestFlowSeedName(requestFlowMethodOf(edited), target)
+		}
+		steps = append(steps, step)
 	}
 	return steps
 }
@@ -492,6 +501,11 @@ func moveStepOrder(current []string, stepID string, to int) ([]string, error) {
 	return out, nil
 }
 
+// baseFor is where a step is sent: the place it was captured from, or what resolveBaseURL works out.
+func (s RequestFlowStep) baseFor(rawRequest, flowBaseURL string) string {
+	return resolveStepBaseURL(rawRequest, s.RecordedOrigin, flowBaseURL)
+}
+
 // requestFlowStepHost works out which host a step would actually be sent to, using the same rule the
 // replay uses: the step's own Host header wins, base_url is the fallback. Anything else would let
 // the preview promise one host and the send use another.
@@ -590,29 +604,29 @@ func LoadFlowSendRails(scopeTargetID string) (flowSendRails, error) {
 // host for a different reason; then the scope boundary; then the exclusion rules.
 func requestFlowScopeRefusal(rawRequest, baseURL string, rails flowSendRails) (host, refusal string) {
 	if rails.Unreadable != "" {
-		return requestFlowStepHost(rawRequest, baseURL), "not sent: " + rails.Unreadable
+		return requestFlowStepHost(rawRequest, baseURL), "Not sent: " + rails.Unreadable
 	}
 	host = requestFlowStepHost(rawRequest, baseURL)
 	if host == "" {
-		return "", "not sent: this step has no Host header and the flow has no base URL, " +
-			"so there is no way to tell which server to send it to."
+		return "", "Not sent: this step has no Host header and the flow has no base URL."
 	}
 	// A host the operator classified as an auth host (an OAuth/SSO/token-mint host, reachable to
 	// establish or refresh a session but never scanned) is admitted past the in_scope deny and the
 	// scope boundary, because a built refresh flow must be able to reach it. It is NOT admitted past
 	// an exclusion rule below: an exclusion is the operator's "this path texts a real customer", which
 	// is a stronger statement than "this host is for auth" and must still win.
-	authHost := rails.Scope.IsAuthHost(host)
+	address := requestFlowStepURL(rawRequest, baseURL)
+	authHost := rails.Scope.IsAuthHost(address)
 	if !authHost && IsDeniedFlowHost(rails.Denied, host) {
 		return host, fmt.Sprintf(
-			"not sent: %s is marked out of scope for this target.", host)
+			"Not sent: %s is marked out of scope for this target.", host)
 	}
-	if !authHost && !rails.Scope.Allows(host) {
-		return host, fmt.Sprintf("not sent: %s is outside this target's scope. In scope: %s. "+
-			"Add the host in the scope settings if the engagement covers it.", host,
+	if !authHost && !rails.Scope.AllowsURL(address) {
+		return host, fmt.Sprintf("Not sent: %s is not in the scope of this target. In scope: %s. "+
+			"You can add the host in the scope settings.", host,
 			rails.Scope.Describe())
 	}
-	if d := FirstFlowExclusionMatch(rails.Exclusions, requestFlowStepURL(rawRequest, baseURL)); d.Excluded {
+	if d := FirstFlowExclusionMatch(rails.Exclusions, address); d.Excluded {
 		why := d.Reason
 		if strings.TrimSpace(why) == "" {
 			why = "no reason was recorded on the rule"
@@ -663,7 +677,7 @@ func replayRequestFlowStepByID(stepID string) error {
 	vars := map[string]string{}
 	prior, err := getPriorRequestFlowSteps(step.RequestFlowID, step.StepOrder)
 	if err == nil {
-		seedJar(jar, resolveBaseURL(step.RawRequest, flow.BaseURL), requestFlowAsAuthSteps(prior))
+		seedJar(jar, step.baseFor(step.RawRequest, flow.BaseURL), requestFlowAsAuthSteps(prior))
 		for _, earlier := range prior {
 			captured, _ := runAuthFlowExtractions(earlier.Extractions, earlier.ResponseHeaders, earlier.ResponseBody)
 			for name, value := range captured {
@@ -677,14 +691,14 @@ func replayRequestFlowStepByID(stepID string) error {
 		// Recorded on the step rather than returned as an error, so the reason is where the operator
 		// is looking instead of only in a toast that vanishes.
 		return updateRequestFlowStepResponse(stepID, 0, nil, "", 0, refusal+
-			" Replay the whole flow, or run the earlier step first, so its captures are recorded.")
+			" Run the whole flow, or send the earlier step first.")
 	}
-	if host, scopeRefusal := requestFlowScopeRefusal(request, flow.BaseURL, rails); scopeRefusal != "" {
+	if host, scopeRefusal := requestFlowScopeRefusal(request, step.baseFor(request, flow.BaseURL), rails); scopeRefusal != "" {
 		rails.Scope.Refuse(host)
 		return updateRequestFlowStepResponse(stepID, 0, nil, "", 0, scopeRefusal)
 	}
 
-	status, headers, body, ms, sendErr := sendRawRequest(request, resolveBaseURL(request, flow.BaseURL), jar)
+	status, headers, body, _, ms, sendErr := sendStoredRequest(flow.ScopeTargetID, request, step.baseFor(request, flow.BaseURL), jar)
 	errStr := ""
 	if sendErr != nil {
 		errStr = sendErr.Error()
@@ -692,13 +706,14 @@ func replayRequestFlowStepByID(stepID string) error {
 	return updateRequestFlowStepResponse(stepID, status, headers, body, ms, errStr)
 }
 
-// requestFlowAsAuthSteps adapts steps for seedJar, which only reads RawRequest and ResponseHeaders.
+// requestFlowAsAuthSteps adapts steps for seedJar, which reads the request, its response headers and where it went.
 // Converting is six lines and keeps the cookie-attribution rule (cookies filed against the host that
 // ISSUED them, not the host the current step targets) in one place instead of two.
 func requestFlowAsAuthSteps(steps []RequestFlowStep) []AuthFlowStep {
 	out := make([]AuthFlowStep, 0, len(steps))
 	for _, s := range steps {
-		out = append(out, AuthFlowStep{RawRequest: s.RawRequest, ResponseHeaders: s.ResponseHeaders})
+		out = append(out, AuthFlowStep{RawRequest: s.RawRequest, ResponseHeaders: s.ResponseHeaders,
+			RecordedOrigin: s.RecordedOrigin})
 	}
 	return out
 }
@@ -963,9 +978,8 @@ func requestFlowBranchNote(steps []RequestFlowStep) string {
 	if branching == 0 {
 		return ""
 	}
-	return fmt.Sprintf("%d of %d step(s) branch on their response, so which steps actually run "+
-		"depends on what the target answers. The counts above are for the straight-line path and a "+
-		"run may send fewer, or, where a step is jumped back to, more.", branching, len(steps))
+	return fmt.Sprintf("Conditions are set on %d of %s, so the answers of the target decide which steps run. "+
+		"A run can send fewer or more requests than this.", branching, plural(len(steps), "step"))
 }
 
 // previewEngagementConfig resolves the engagement config for display, falling back to the resolved
@@ -984,14 +998,15 @@ func previewEngagementConfig(scopeTargetID string) ResolvedEngagementConfig {
 func requestFlowPreview(steps []RequestFlowStep, baseURL string, rails flowSendRails) []RequestFlowStepPreview {
 	out := make([]RequestFlowStepPreview, 0, len(steps))
 	for _, s := range steps {
-		host, refusal := requestFlowScopeRefusal(s.RawRequest, baseURL, rails)
+		stepBase := s.baseFor(s.RawRequest, baseURL)
+		host, refusal := requestFlowScopeRefusal(s.RawRequest, stepBase, rails)
 		row := RequestFlowStepPreview{
 			StepID:       s.ID,
 			StepOrder:    s.StepOrder,
 			Name:         s.Name,
 			Method:       requestFlowMethodOf(s.RawRequest),
 			Host:         host,
-			Target:       resolveBaseURL(s.RawRequest, baseURL),
+			Target:       stepBase,
 			Enabled:      s.Enabled,
 			InScope:      refusal == "",
 			Placeholders: authFlowVarNames(s.RawRequest),
@@ -999,7 +1014,7 @@ func requestFlowPreview(steps []RequestFlowStep, baseURL string, rails flowSendR
 			Refusal:      refusal,
 		}
 		if !s.Enabled && row.Refusal == "" {
-			row.Refusal = "not sent: this step is turned off"
+			row.Refusal = "Not sent: this step is turned off."
 		}
 		out = append(out, row)
 	}
@@ -1152,6 +1167,8 @@ func CreateRequestFlowFromDetectedFlow(w http.ResponseWriter, r *http.Request) {
 		IncludeAll bool `json:"include_all"`
 		// An explicit selection, which wins over the noise filter.
 		CaptureIDs []string `json:"capture_ids"`
+		// The edited requests of the flow, by capture id, as POST /replay-request/flows/run takes them.
+		Overrides map[string]string `json:"overrides"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid_body", "Invalid request body")
@@ -1235,7 +1252,22 @@ func CreateRequestFlowFromDetectedFlow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	seeded := seedStepsFromFlow(*found, detail, payload.IncludeAll, only)
+	// An edit that cannot be used is refused. A built flow without it would look complete and send the
+	// recorded request.
+	for id, raw := range payload.Overrides {
+		if strings.TrimSpace(raw) == "" {
+			writeJSONError(w, http.StatusBadRequest, "empty_override",
+				"One of your edited requests is empty. Write the request you want to send, or go back to the recorded one.")
+			return
+		}
+		if _, ok := detail[id]; !ok {
+			writeJSONError(w, http.StatusConflict, "override_not_in_flow",
+				"One of your edited requests is no longer part of this flow. Reload the flow list and try again.")
+			return
+		}
+	}
+
+	seeded := seedStepsFromFlow(*found, detail, payload.IncludeAll, only, payload.Overrides)
 	if len(seeded) == 0 {
 		writeJSONError(w, http.StatusBadRequest, "nothing_to_seed",
 			"None of that flow's requests could be turned into steps. If you selected specific "+
@@ -1335,10 +1367,10 @@ func CreateRequestFlowFromCaptures(w http.ResponseWriter, r *http.Request) {
 
 	name := strings.TrimSpace(payload.Name)
 	if name == "" {
-		name = "Built from " + fmt.Sprint(len(seeded)) + " recorded request(s)"
+		name = "Built from " + plural(len(seeded), "recorded request")
 	}
-	description := fmt.Sprintf("Built from %d recorded request(s) on %s",
-		len(seeded), time.Now().Format("2006-01-02 15:04"))
+	description := fmt.Sprintf("Built from %s on %s",
+		plural(len(seeded), "recorded request"), time.Now().Format("2006-01-02 15:04"))
 
 	writeSeededRequestFlow(w, scopeTargetID, name, description, baseURL, "captures", "", seeded)
 }
@@ -1840,7 +1872,8 @@ func touchRequestFlow(flowID string) {
 const requestFlowStepCols = `id::text, request_flow_id::text, step_order, name, raw_request,
 	COALESCE(source_capture_id::text,''), enabled, response_status, response_headers,
 	COALESCE(response_body,''), response_time_ms, COALESCE(error,''), created_at, updated_at,
-	COALESCE(extractions,'[]'::jsonb), COALESCE(conditions,'[]'::jsonb)`
+	COALESCE(extractions,'[]'::jsonb), COALESCE(conditions,'[]'::jsonb),
+	COALESCE((SELECT c.url FROM manual_crawl_captures c WHERE c.id = source_capture_id),'')`
 
 func scanRequestFlowStep(row interface{ Scan(...interface{}) error }) (RequestFlowStep, error) {
 	var s RequestFlowStep
@@ -1848,9 +1881,10 @@ func scanRequestFlowStep(row interface{ Scan(...interface{}) error }) (RequestFl
 	if err := row.Scan(&s.ID, &s.RequestFlowID, &s.StepOrder, &s.Name, &s.RawRequest,
 		&s.SourceCaptureID, &s.Enabled, &s.ResponseStatus, &headersJSON, &s.ResponseBody,
 		&s.ResponseTimeMs, &s.Error, &s.CreatedAt, &s.UpdatedAt, &extractionsJSON,
-		&conditionsJSON); err != nil {
+		&conditionsJSON, &s.RecordedOrigin); err != nil {
 		return s, err
 	}
+	s.RecordedOrigin = urlOrigin(s.RecordedOrigin)
 	if len(headersJSON) > 0 {
 		_ = json.Unmarshal(headersJSON, &s.ResponseHeaders)
 	}
@@ -2018,7 +2052,7 @@ func loadRequestFlowSeedCaptures(scopeTargetID string, ids []string) (map[string
 	}
 
 	rows, err := dbPool.Query(context.Background(), `
-		SELECT id::text, COALESCE(method,''), COALESCE(url,''), headers, COALESCE(post_data,'')
+		SELECT id::text, COALESCE(method,''), COALESCE(url,''), headers, `+capturePostDataSQL+`
 		FROM manual_crawl_captures
 		WHERE scope_target_id = $1 AND id = ANY($2::uuid[])`, scopeTargetID, ids)
 	if err != nil {

@@ -293,9 +293,9 @@ func CancelScan(reqCtx context.Context, user *AuthUser, kindKey, runID, clientIP
 		res.StoppedBy = readExistingStoppedBy(ctx, kind.Key, runID)
 		if killErr != nil {
 			res.KillError = killErr.Error()
-			res.Message = "Already cancelled, but stopping its processes FAILED again. Check the tool's container."
+			res.Message = "Already cancelled, but its processes could not be stopped. Check the container of the tool."
 		} else {
-			res.Message = fmt.Sprintf("Already cancelled; stopped %d more process(es) carrying its tag.", killed)
+			res.Message = fmt.Sprintf("Already cancelled. Processes stopped now: %d.", killed)
 		}
 		if user != nil {
 			RecordSecurityAudit(ctx, user.ID, "scan_cancelled", "scan_run", kind.Key+":"+runID, clientIP, map[string]interface{}{
@@ -422,21 +422,21 @@ func CancelScan(reqCtx context.Context, user *AuthUser, kindKey, runID, clientIP
 	switch {
 	case killErr != nil:
 		res.KillError = killErr.Error()
-		res.Message = fmt.Sprintf("Marked cancelled, but stopping the tool's process FAILED, so it may still be sending requests. Check container(s): %s.",
+		res.Message = fmt.Sprintf("Cancelled, but the tool could not be stopped, so it may still be sending requests. Check these containers: %s.",
 			strings.Join(kind.Containers, ", "))
 		log.Printf("[WARN] Cancelled %s scan %s but could not stop its process: %v", kind.Key, runID, killErr)
 	case !hasDocker && kind.InProcess:
-		res.Message = "Marked cancelled and aborted the in-flight request."
+		res.Message = "Cancelled. The request that was running was stopped."
 	case killed > 0:
 		if kind.OnCancel == "discard" {
-			res.Message = fmt.Sprintf("Marked cancelled and stopped %d process(es). Results it had not stored are discarded.", killed)
+			res.Message = fmt.Sprintf("Cancelled. Stopped %s. Results that were not stored yet are lost.", plural(killed, "process"))
 		} else {
-			res.Message = fmt.Sprintf("Marked cancelled and stopped %d process(es). Results found so far are kept.", killed)
+			res.Message = fmt.Sprintf("Cancelled. Stopped %s. Results found so far are kept.", plural(killed, "process"))
 		}
 	case alive:
-		res.Message = "Marked cancelled. No tagged process was running at this instant (the runner may be between commands or still pulling its image); it will not start another, and anything it does start is stopped."
+		res.Message = "Cancelled. No command was running at this moment, and no new one will start."
 	default:
-		res.Message = "Marked cancelled. No runner or tagged process was found: it had already exited, or it was started by an older build that did not tag its processes."
+		res.Message = "Cancelled. The tool was not running any more."
 	}
 
 	log.Printf("[INFO] Cancelled %s scan %s (stopped_by=%s, processes stopped=%d, runner alive=%v)", kind.Key, runID, recordedBy, killed, alive)
@@ -710,7 +710,7 @@ func cancelWAFProbeRunAdapter(ctx context.Context, runID string, opts CancelOpti
 		Cancelled:        true,
 		KilledProcesses:  killed,
 		RunnerStillAlive: alive,
-		Message:          fmt.Sprintf("Aborted WAF probe batch (%d queued/running probe(s)).", liveCount),
+		Message:          fmt.Sprintf("Firewall probe cancelled. Stopped %s.", plural(int(liveCount), "probe")),
 	}
 	if killErr != nil {
 		res.KillError = killErr.Error()

@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { TARGET_TYPES, targetTypeById } from '../data/targetTypes';
 import { formatCount, matchesQuery } from '../utils/formatters';
+import { TreeGuides } from '../components/ui';
 import { computeTreeGuides } from '../workspace/sections/derive';
 
 const CHILD_PREVIEW_CAP = 2;
@@ -337,9 +338,7 @@ export default function TargetSwitcher({
                         setExpandedParents((prev) => ({ ...prev, [row.parentId]: true }))
                       }
                     >
-                      {guides.map((g, i) => (
-                        <span key={i} className={`af-gd af-gd--${g}`} aria-hidden="true" />
-                      ))}
+                      <TreeGuides guides={guides} />
                       <span className="af-target-option-name">{row.label}</span>
                       <span className="af-target-option-sub">Show</span>
                     </button>
@@ -363,9 +362,7 @@ export default function TargetSwitcher({
                     onMouseMove={() => t.id !== activeId && setActiveId(t.id)}
                     onClick={() => choose(t)}
                   >
-                    {guides.map((g, i) => (
-                      <span key={i} className={`af-gd af-gd--${g}`} aria-hidden="true" />
-                    ))}
+                    <TreeGuides guides={guides} stem={Boolean(treeData.guideMap.get(row.id)?.hasChildren)} />
                     <span className="af-target-option-stack">
                       <span className="af-target-option-name">{t.scope_target}</span>
                       <span className="af-target-option-sub">{typeLabel}</span>

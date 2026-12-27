@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import useTargetURLs, { targetURLsKey } from './hooks/useTargetURLs.js';
-import { cancelAllScanPolls, leaveTarget, targetFetch } from './utils/scanPolling.js';
+import { cancelAllScanPolls, fetchForTarget, leaveTarget, pollScan } from './utils/scanPolling.js';
 import { DEFAULT_NUCLEI_TEMPLATES, DEFAULT_NUCLEI_SEVERITIES } from './utils/nucleiDefaults';
 import { countURLToolEndpoints, getHttpxResultsCount, calculateEstimatedScanTime } from './utils/scanMetrics.js';
 import { confirmDialog, RunHistorySheet, StatusPill, showToast as pushGlobalToast } from './components/ui';
+import { useAuth } from './contexts/AuthContext';
 import { TOOL_NAMES } from './data/toolNames.js';
 import { countLines, gauSubdomainCount } from './workspace/sections/metricHelpers.js';
 import AppShell from './shell/AppShell.js';
@@ -29,13 +30,15 @@ import { createScanStore } from './scan/scanStore.js';
 import ScanStateProvider from './scan/ScanStateProvider.js';
 import { buildScanSources } from './scan/scanSources.js';
 import { useScanBridge } from './scan/useScanBridge.js';
+import { resultRun } from './scan/resultRun';
 import { ToolPreferencesProvider, useToolPreferencesState } from './scan/useToolPreferences.js';
 import { workflowForTargetType } from './data/targetTypes.js';
 import { apiPost, notifyScanError } from './utils/apiClient.js';
-import { formatCount, isLiveStatus } from './utils/formatters';
+import { countOf, formatCount } from './utils/formatters';
 import ThreatFlowLinks, { linkWriteAction } from './components/ThreatFlowLinks.js';
 import ThreatNotes from './components/ThreatNotes.js';
-import fetchAmassScans from './utils/fetchAmassScans.js';
+import { cloudDomainList } from './utils/amassCloudDomains.js';
+import { isLiveScan } from './utils/scanMonitors.js';
 import {
   Card,
   Row,
@@ -78,7 +81,7 @@ import consolidateSubdomains from './utils/consolidateSubdomains.js';
 import fetchConsolidatedSubdomains from './utils/fetchConsolidatedSubdomains.js';
 import consolidateCompanyDomains from './utils/consolidateCompanyDomains.js';
 import consolidateAttackSurface from './utils/consolidateAttackSurface.js';
-import investigateFQDNs from './utils/investigateFQDNs.js';
+import { followFQDNInvestigation, startFQDNInvestigation } from './utils/investigateFQDNs.js';
 import fetchConsolidatedCompanyDomains from './utils/fetchConsolidatedCompanyDomains.js';
 import fetchAttackSurfaceAssetCounts from './utils/fetchAttackSurfaceAssetCounts.js';
 import consolidateNetworkRanges from './utils/consolidateNetworkRanges.js';
@@ -92,14 +95,13 @@ import monitorGoSpiderScanStatus from './utils/monitorGoSpiderScanStatus';
 import initiateSubdomainizerScan from './utils/initiateSubdomainizerScan';
 import monitorSubdomainizerScanStatus from './utils/monitorSubdomainizerScanStatus';
 import initiateNucleiScan from './utils/initiateNucleiScan';
-import monitorNucleiScanStatus from './utils/monitorNucleiScanStatus';
+import monitorNucleiScanStatus, { monitorNucleiScans } from './utils/monitorNucleiScanStatus';
 import initiateNucleiScreenshotScan from './utils/initiateNucleiScreenshotScan';
 import monitorNucleiScreenshotScanStatus from './utils/monitorNucleiScreenshotScanStatus';
 import initiateMetaDataScan, { initiateCompanyMetaDataScan, cancelMetaDataScan } from './utils/initiateMetaDataScan';
 import monitorMetaDataScanStatus, { monitorCompanyMetaDataScanStatus } from './utils/monitorMetaDataScanStatus';
-import fetchHttpxScans from './utils/fetchHttpxScans';
-import { AUTO_SCAN_STEPS } from './utils/autoScanConstants';
-import fetchAmassIntelScans from './utils/fetchAmassIntelScans';
+import { AUTO_SCAN_STEPS, AUTO_SCAN_STEP_CONFIG_KEY } from './utils/autoScanConstants';
+import { cancelAutoScanOf, startAutoScanSession } from './utils/autoScanSessions';
 import monitorAmassIntelScanStatus from './utils/monitorAmassIntelScanStatus';
 import initiateAmassIntelScan from './utils/initiateAmassIntelScan';
 import initiateCTLCompanyScan from './utils/initiateCTLCompanyScan';
@@ -116,18 +118,16 @@ import monitorShodanCompanyScanStatus from './utils/monitorShodanCompanyScanStat
 import initiateShodanCompanyScan from './utils/initiateShodanCompanyScan';
 import initiateInvestigateScan from './utils/initiateInvestigateScan';
 import monitorInvestigateScanStatus from './utils/monitorInvestigateScanStatus';
-import fetchMetabigorCompanyScans from './utils/fetchMetabigorCompanyScans';
 
-import monitorIPPortScanStatus from './utils/monitorIPPortScanStatus';
+import monitorIPPortScanStatus, { monitorActiveScan as followIPPortScan } from './utils/monitorIPPortScanStatus';
 import initiateIPPortScan from './utils/initiateIPPortScan';
-import fetchIPPortScans from './utils/fetchIPPortScans';
 
 import { initiateAmassEnumCompanyScan } from './utils/initiateAmassEnumCompanyScan.js';
-import monitorAmassEnumCompanyScanStatus from './utils/monitorAmassEnumCompanyScanStatus.js';
+import { monitorAmassEnumCompanyScans } from './utils/monitorAmassEnumCompanyScanStatus.js';
 
 // Add DNSx imports
 import { initiateDNSxCompanyScan } from './utils/initiateDNSxCompanyScan.js';
-import monitorDNSxCompanyScanStatus from './utils/monitorDNSxCompanyScanStatus.js';
+import { monitorDNSxCompanyScans } from './utils/monitorDNSxCompanyScanStatus.js';
 
 // Add Katana Company imports
 import { initiateKatanaCompanyScan } from './utils/initiateKatanaCompanyScan.js';
@@ -168,6 +168,11 @@ import { WIRED_CATEGORIES } from './data/wiredCategories';
 
 import { normalizeTriageStatus, triageCardLine } from './utils/triageCardHelpers';
 import { summariseSessionTtl } from './utils/sessionCardHelpers';
+import { importScopeTargets, planOutOfScope } from './utils/addChildTarget';
+import { addCompanyDomains, describeLeftOut } from './utils/addCompanyDomains';
+import { hackerOnePage, readProgram } from './utils/hackerOne';
+import { assetsOfProgram, readHackerOneAssets } from './utils/scopeImport';
+import { threatControls, threatSteps } from './utils/threatLists';
 const lazyNamed = (loader, exportName) => lazy(() => loader().then((m) => ({ default: m[exportName] })));
 const AddScopeTargetModal = lazy(() => import('./modals/addScopeTargetModal.js'));
 const AmassHistoryModal = lazy(() => import('./modals/AmassHistoryModal.js'));
@@ -566,15 +571,17 @@ const ROIReport = lazy(() => import('./components/ROIReport'));
 
 const URL_CRAWLER_KEYS = new Set(['waybackurls', 'gau-url', 'linkfinder-url', 'katana-url', 'gospider-url']);
 
-const PAGE_TITLES = { 'global-scans': 'Global scans', 'knowledge-base': 'Knowledge base', docs: 'Docs', workflows: 'Workflows', tools: 'Tools' };
+const PAGE_TITLES = { 'global-scans': 'Global scans', 'knowledge-base': 'Knowledge base', docs: 'Docs', workflows: 'Workflows', tools: 'Tools', activity: 'Activity', ai: 'AI mode' };
 
 function App() {
+  const { isAdmin } = useAuth();
   const [showScanHistoryModal, setShowScanHistoryModal] = useState(false);
   const [runHistoryModal, setRunHistoryModal] = useState(null);
   const [amassResultsTab, setAmassResultsTab] = useState(null);
   const [scanHistory, setScanHistory] = useState([]);
   const [dnsRecords, setDnsRecords] = useState([]);
   const [showModal, setShowModal] = useState(false);
+  const [practiceOpen, setPracticeOpen] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportInitialSelectedIds, setExportInitialSelectedIds] = useState(null);
   const [showImportModal, setShowImportModal] = useState(false);
@@ -763,6 +770,10 @@ function App() {
   const [, setAutoScanSessionId] = useState(null);
   const startAutoScanRef = useRef(null);
   const openAutoScanHistoryRef = useRef(null);
+  // Every request below belongs to the target of the render it is written in.
+  const targetFetch = (...args) => fetchForTarget(activeTarget?.id, ...args);
+  const [wildcardReload, setWildcardReload] = useState(0);
+  const reloadWildcardCards = useCallback(() => setWildcardReload((n) => n + 1), []);
   const toolPreferences = useToolPreferencesState(activeTarget?.id || null);
   const autoScan = useAutoScanState({
     activeTarget,
@@ -772,6 +783,7 @@ function App() {
     workflow: activeWorkflowDef,
     startAutoScan: () => startAutoScanRef.current?.(),
     onOpenAutoScanHistory: () => openAutoScanHistoryRef.current?.(),
+    onRefreshTargetData: reloadWildcardCards,
   });
   const isAutoScanning = autoScan.isRunning;
   const isAutoScanPaused = autoScan.isPaused;
@@ -793,17 +805,30 @@ function App() {
   const [, setWildfireCancelled] = useState(false);
   const [wildfireProgress, setWildfireProgress] = useState(null);
   const wildfireCancelledRef = useRef(false);
+  // The target the queue is scanning now, which is not always the open one.
+  const wildfireTargetRef = useRef(null);
 
   // Slowburn state
   const [isSlowburnRunning, setIsSlowburnRunning] = useState(false);
   const [slowburnProgress, setSlowburnProgress] = useState(null);
   const slowburnCancelledRef = useRef(false);
+  const slowburnTargetRef = useRef(null);
+
+  // Both queues run in this tab, so closing it drops the targets that are still waiting.
+  useEffect(() => {
+    if (!isWildfireRunning && !isSlowburnRunning) return undefined;
+    const warn = (event) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [isWildfireRunning, isSlowburnRunning]);
+
   const activeTargetRef = useRef(null);
   const scopeTargetsRef = useRef([]);
-  const httpxScanConfigRef = useRef(null);
   activeTargetRef.current = activeTarget;
   scopeTargetsRef.current = scopeTargets;
-  httpxScanConfigRef.current = httpxScanConfig;
 
   const [ctlCompanyScans, setCTLCompanyScans] = useState([]);
   const [mostRecentCTLCompanyScanStatus, setMostRecentCTLCompanyScanStatus] = useState(null);
@@ -916,7 +941,7 @@ function App() {
     enabled: showMetaDataModal,
   });
   const roiReportQuery = useTargetURLs(activeTarget?.id, {
-    projection: 'no-screenshot',
+    projection: 'roi',
     enabled: showROIReport,
   });
 
@@ -945,28 +970,13 @@ function App() {
   const setRoiTargetURLs = useCallback((value) => {
     setTargetURLs(value);
     if (activeTarget?.id) {
-      queryClient.setQueryData(targetURLsKey(activeTarget.id, 'no-screenshot'), value);
+      queryClient.setQueryData(targetURLsKey(activeTarget.id, 'roi'), value);
     }
   }, [activeTarget, queryClient]);
 
-  // G1.9: cancel every scheduled scan poll when the active target changes (or on unmount). React
-  // runs all effect cleanups before any setups in a commit, so this fires before the monitor
-  // effects below restart polling for the new target - the previous target's recursive
-  // setTimeout chains (now routed through the cancelable pollTimeout) stop instead of leaking and
-  // racing. This bounds the live-timer count regardless of how many times the user switches.
-  useEffect(() => {
-    return () => {
-      cancelAllScanPolls();
-      // No load effect clears these for the next target; it sets them again for a run that is still going.
-      setIsNucleiScanning(false);
-      setIsWildcardNucleiScanning(false);
-      setIsIPPortScanning(false);
-      setIsAmassEnumCompanyScanning(false);
-      setIsDNSxCompanyScanning(false);
-    };
-  }, [activeTarget]);
+  // leaveTarget() stops the polls of a target that is closed, and a new poll of a card replaces the old one.
+  useEffect(() => cancelAllScanPolls, []);
 
-  const [metaDataScanConfigs, setMetaDataScanConfigs] = useState({});
   const [companyMetaDataScans, setCompanyMetaDataScans] = useState([]);
   const [mostRecentCompanyMetaDataScanStatus, setMostRecentCompanyMetaDataScanStatus] = useState(null);
   const [mostRecentCompanyMetaDataScan, setMostRecentCompanyMetaDataScan] = useState(null);
@@ -1312,79 +1322,25 @@ function App() {
   
   const handleCloseConfigureMetaDataModal = () => setShowConfigureMetaDataModal(false);
   
-  const handleSaveMetaDataConfig = (config) => {
-    if (!activeTarget) return;
-    setMetaDataScanConfigs(prev => ({
-      ...prev,
-      [activeTarget.id]: config
-    }));
+  const refreshApiKeys = async () => {
+    try {
+      // Only admins can read the key list itself.
+      const response = await fetch('/api/api/api-keys/status');
+      if (!response.ok) return;
+      const tools = await response.json();
+      const hasKey = (toolName) => tools.some((t) => t.tool_name === toolName && t.has_key);
+      setHasSecurityTrailsApiKey(hasKey('SecurityTrails'));
+      setHasGitHubApiKey(hasKey('GitHub'));
+      setHasCensysApiKey(hasKey('Censys'));
+      setHasShodanApiKey(hasKey('Shodan'));
+    } catch (error) {
+      console.error('[API-KEYS] Error checking API keys:', error);
+    }
   };
-  
+
   const handleCloseSettingsModal = () => {
     setShowSettingsModal(false);
-    const checkApiKeys = async () => {
-      try {
-        const response = await fetch(
-          `/api/api/api-keys`
-        );
-        if (!response.ok) {
-          throw new Error('Failed to fetch API keys');
-        }
-        const data = await response.json();
-        
-        // Check SecurityTrails API key based on localStorage selection
-        const selectedSecurityTrailsKey = localStorage.getItem('selectedApiKey_SecurityTrails');
-        const hasSecurityTrailsKey = selectedSecurityTrailsKey && 
-          Array.isArray(data) && 
-          data.some(key => 
-            key.tool_name === 'SecurityTrails' && 
-            key.api_key_name === selectedSecurityTrailsKey &&
-            key.key_values?.api_key?.trim() !== ''
-          );
-        setHasSecurityTrailsApiKey(hasSecurityTrailsKey);
-        
-        // Check GitHub API key based on localStorage selection
-        const selectedGitHubKey = localStorage.getItem('selectedApiKey_GitHub');
-        const hasGitHubKey = selectedGitHubKey && 
-          Array.isArray(data) && 
-          data.some(key => 
-            key.tool_name === 'GitHub' && 
-            key.api_key_name === selectedGitHubKey &&
-            key.key_values?.api_key?.trim() !== ''
-          );
-        setHasGitHubApiKey(hasGitHubKey);
-        
-        // Check Censys API key based on localStorage selection
-        const selectedCensysKey = localStorage.getItem('selectedApiKey_Censys');
-        const hasCensysKey = selectedCensysKey && 
-          Array.isArray(data) && 
-          data.some(key => 
-            key.tool_name === 'Censys' && 
-            key.api_key_name === selectedCensysKey &&
-            key.key_values?.app_id?.trim() !== '' && 
-            key.key_values?.app_secret?.trim() !== ''
-          );
-        setHasCensysApiKey(hasCensysKey);
-        
-        // Check Shodan API key based on localStorage selection
-        const selectedShodanKey = localStorage.getItem('selectedApiKey_Shodan');
-        const hasShodanKey = selectedShodanKey && 
-          Array.isArray(data) && 
-          data.some(key => 
-            key.tool_name === 'Shodan' && 
-            key.api_key_name === selectedShodanKey &&
-            key.key_values?.api_key?.trim() !== ''
-          );
-        setHasShodanApiKey(hasShodanKey);
-      } catch (error) {
-        console.error('[API-KEYS] Error checking API keys:', error);
-        setHasSecurityTrailsApiKey(false);
-        setHasGitHubApiKey(false);
-        setHasCensysApiKey(false);
-        setHasShodanApiKey(false);
-      }
-    };
-    checkApiKeys();
+    refreshApiKeys();
   };
   const handleCloseExportModal = () => {
     setShowExportModal(false);
@@ -1483,7 +1439,7 @@ function App() {
                 for (const wildcardTarget of wildcardTargets) {
                   try {
                     const liveWebServersResponse = await targetFetch(
-                      `/api/api/scope-targets/${wildcardTarget.id}/target-urls`
+                      `/api/api/scope-targets/${wildcardTarget.id}/target-urls?lean=true`
                     );
                     
                     if (liveWebServersResponse.ok) {
@@ -1538,68 +1494,27 @@ function App() {
     }
   };
 
-  // Update scanned domains count and cloud domains when scan status changes
+  // The card counts the domains that gave raw results, which the scan row does not carry.
   useEffect(() => {
-    const updateScanResults = async () => {
-      if (activeTarget && mostRecentAmassEnumCompanyScan && mostRecentAmassEnumCompanyScan.scan_id && !isAmassEnumCompanyScanning && mostRecentAmassEnumCompanyScanStatus === 'success') {
-        try {
-          // Fetch raw results count
-          const rawResultsResponse = await targetFetch(
-            `/api/amass-enum-company/${mostRecentAmassEnumCompanyScan.scan_id}/raw-results`
-          );
-          if (rawResultsResponse.ok) {
-            const rawResults = await rawResultsResponse.json();
-            // Count unique domains from raw results, not total number of results
-            const uniqueDomains = rawResults ? [...new Set(rawResults.map(result => result.domain))].length : 0;
-            setAmassEnumScannedDomainsCount(uniqueDomains);
-          }
-
-          // Fetch cloud domains count
-          const cloudDomainsResponse = await targetFetch(
-            `/api/amass-enum-company/${mostRecentAmassEnumCompanyScan.scan_id}/cloud-domains`
-          );
-          if (cloudDomainsResponse.ok) {
-            const cloudDomains = await cloudDomainsResponse.json();
-            setAmassEnumCompanyCloudDomains(cloudDomains || []);
-          }
-        } catch (error) {
-          console.error('Error updating scan results:', error);
-        }
+    const scanId = mostRecentAmassEnumCompanyScan?.scan_id;
+    if (!scanId || isLiveScan(mostRecentAmassEnumCompanyScan)) return;
+    const countScannedDomains = async () => {
+      try {
+        const response = await targetFetch(`/api/amass-enum-company/${scanId}/raw-results`);
+        if (!response.ok) return;
+        const rawResults = await response.json();
+        setAmassEnumScannedDomainsCount(new Set((rawResults || []).map((result) => result.domain)).size);
+      } catch (error) {
+        console.error('Error counting the scanned domains:', error);
       }
     };
-    
-    updateScanResults();
-  }, [mostRecentAmassEnumCompanyScan, mostRecentAmassEnumCompanyScanStatus, isAmassEnumCompanyScanning]); // Removed activeTarget to prevent race condition
+    countScannedDomains();
+  }, [mostRecentAmassEnumCompanyScan]);
 
-  // Update DNSx scan results when scan status changes
+  // The root domains the run was started with, not the records it found.
   useEffect(() => {
-    const updateDNSxScanResults = async () => {
-      if (activeTarget && mostRecentDNSxCompanyScan && mostRecentDNSxCompanyScan.scan_id && mostRecentDNSxCompanyScanStatus === 'success') {
-        try {
-          // Get the actual number of root domains that were scanned from the scan configuration
-          // instead of counting discovered DNS records from raw results
-          if (mostRecentDNSxCompanyScan.domains && Array.isArray(mostRecentDNSxCompanyScan.domains)) {
-            setDnsxScannedDomainsCount(mostRecentDNSxCompanyScan.domains.length);
-          } else {
-            setDnsxScannedDomainsCount(0);
-          }
-
-          // Fetch DNS records count
-          const dnsRecordsResponse = await targetFetch(
-            `/api/dnsx-company/${mostRecentDNSxCompanyScan.scan_id}/dns-records`
-          );
-          if (dnsRecordsResponse.ok) {
-            const dnsRecords = await dnsRecordsResponse.json();
-            setDnsxCompanyDnsRecords(dnsRecords || []);
-          }
-        } catch (error) {
-          console.error('Error updating DNSx scan results:', error);
-        }
-      }
-    };
-    
-    updateDNSxScanResults();
-  }, [mostRecentDNSxCompanyScan, mostRecentDNSxCompanyScanStatus]); // Removed activeTarget to prevent race condition
+    setDnsxScannedDomainsCount(mostRecentDNSxCompanyScan?.domains?.length || 0);
+  }, [mostRecentDNSxCompanyScan]);
 
   const loadAmassIntelConfig = async () => {
     if (!activeTarget?.id) return;
@@ -1642,33 +1557,6 @@ function App() {
     }
   };
 
-  // A run found on load keeps being polled, unless the user has moved to another target meanwhile.
-  const isLiveScanOf = (target, scan) =>
-    isLiveStatus(scan?.status, { pendingMeans: 'running' }) && activeTargetRef.current?.id === target.id;
-
-  const watchIPPortScan = (scanId) => {
-    setIsIPPortScanning(true);
-    monitorIPPortScanStatus(
-      scanId,
-      (statusData) => {
-        // The whole row, not only its status: Cancel needs the scan_id of the live run.
-        setMostRecentIPPortScan(statusData);
-        setMostRecentIPPortScanStatus(statusData.status);
-        console.log('IP/Port scan status update:', statusData);
-      },
-      (completedData) => {
-        console.log('IP/Port scan completed:', completedData);
-        setIsIPPortScanning(false);
-        // Refresh IP/Port scans list
-        fetchIPPortScans(activeTarget, setIPPortScans, setMostRecentIPPortScan, setMostRecentIPPortScanStatus);
-      },
-      (error) => {
-        console.error('IP/Port scan error:', error);
-        setIsIPPortScanning(false);
-      }
-    );
-  };
-
   const handleDiscoverLiveIPs = async () => {
     if (!activeTarget) {
       console.warn('No active target available for IP/Port scan');
@@ -1678,11 +1566,17 @@ function App() {
     try {
       setIsIPPortScanning(true);
       const response = await initiateIPPortScan(activeTarget.id);
-      console.log('IP/Port scan initiated:', response);
 
       // Start monitoring the scan status
       if (response.scan_id) {
-        watchIPPortScan(response.scan_id);
+        followIPPortScan(
+          response.scan_id,
+          setIsIPPortScanning,
+          setIPPortScans,
+          setMostRecentIPPortScan,
+          setMostRecentIPPortScanStatus,
+          activeTarget
+        );
       }
     } catch (error) {
       notifyScanError('ip-port', error);
@@ -1697,8 +1591,6 @@ function App() {
       console.error('Cannot initiate Company metadata scan: missing activeTarget or IP/Port scan');
       return;
     }
-
-    console.log('Initiating Company metadata scan for IP/Port scan:', mostRecentIPPortScan.scan_id);
     
     try {
       setIsCompanyMetaDataScanning(true);
@@ -1713,9 +1605,7 @@ function App() {
         setMostRecentCompanyMetaDataScan
       );
       
-      if (result && result.success) {
-        console.log('Company metadata scan initiated successfully');
-      } else {
+      if (!result || !result.success) {
         console.error('Failed to initiate Company metadata scan');
         setIsCompanyMetaDataScanning(false);
         return false;
@@ -1742,38 +1632,8 @@ function App() {
     );
   };
 
-  const handleAddWildcardTarget = async (domain) => {
-    try {
-      const response = await fetch(`/api/scopetarget/add`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          type: 'Wildcard',
-          mode: 'Passive',
-          scope_target: domain,
-          active: false,
-        }),
-      });
-
-      if (!response.ok) {
-        throw new Error('Failed to add wildcard target');
-      }
-
-      await fetchScopeTargets();
-      setToastTitle('Success');
-      setToastMessage(`Added ${domain} as Wildcard target successfully`);
-      setShowToast(true);
-      setTimeout(() => setShowToast(false), 3000);
-    } catch (error) {
-      console.error('Error adding wildcard target:', error);
-      throw error;
-    }
-  };
-
   useEffect(() => {
-    fetchScopeTargets({ keepOpen: true });
+    fetchScopeTargets();
   }, [isScanning]);
 
   useEffect(() => {
@@ -1814,27 +1674,60 @@ function App() {
 
   useEffect(() => {
     if (activeTarget) {
-      fetchAmassScans(activeTarget, setAmassScans, setMostRecentAmassScan, setMostRecentAmassScanStatus, setDnsRecords, setSubdomains, setCloudDomains);
-              fetchAmassIntelScans(activeTarget, setAmassIntelScans, setMostRecentAmassIntelScan, setMostRecentAmassIntelScanStatus, setAmassIntelNetworkRanges);
-      fetchMetabigorCompanyScans(activeTarget, setMetabigorCompanyScans, setMostRecentMetabigorCompanyScan, setMostRecentMetabigorCompanyScanStatus, setMetabigorNetworkRanges);
-      fetchHttpxScans(activeTarget, setHttpxScans, setMostRecentHttpxScan, setMostRecentHttpxScanStatus);
-      fetchConsolidatedSubdomains(activeTarget, setConsolidatedSubdomains, setConsolidatedCount);
       fetchConsolidatedCompanyDomains(activeTarget, setConsolidatedCompanyDomains, setConsolidatedCompanyDomainsCount);
       fetchConsolidatedNetworkRanges(activeTarget, setConsolidatedNetworkRanges, setConsolidatedNetworkRangesCount);
       fetchAttackSurfaceAssetCounts(activeTarget, setAttackSurfaceASNsCount, setAttackSurfaceNetworkRangesCount, setAttackSurfaceIPAddressesCount, setAttackSurfaceLiveWebServersCount, setAttackSurfaceCloudAssetsCount, setAttackSurfaceFQDNsCount);
+      if (activeTarget.type === 'Company') followInvestigateFQDNs(activeTarget);
       // G1.8: AmassEnum/Intel/DNSx config already load via their own dedicated
       // [activeTarget?.id] effects above; the duplicate calls here were removed (storm cut).
       fetchGoogleDorkingDomains();
       fetchReverseWhoisDomains();
-      fetchIPPortScans(activeTarget, setIPPortScans, setMostRecentIPPortScan, setMostRecentIPPortScanStatus).then((scan) => {
-        if (isLiveScanOf(activeTarget, scan)) watchIPPortScan(scan.scan_id);
-      });
-      fetchNucleiScans(activeTarget, setNucleiScans, setMostRecentNucleiScan, setMostRecentNucleiScanStatus, setActiveNucleiScan, setIsNucleiScanning);
-      if (activeTarget.type === 'Wildcard') {
-        fetchNucleiScans(activeTarget, setWildcardNucleiScans, setMostRecentWildcardNucleiScan, setMostRecentWildcardNucleiScanStatus, setActiveWildcardNucleiScan, setIsWildcardNucleiScanning);
-      }
+      monitorIPPortScanStatus(
+        activeTarget,
+        setIPPortScans,
+        setMostRecentIPPortScan,
+        setIsIPPortScanning,
+        setMostRecentIPPortScanStatus
+      );
+      monitorNucleiScans(
+        activeTarget,
+        setNucleiScans,
+        setMostRecentNucleiScan,
+        setIsNucleiScanning,
+        setMostRecentNucleiScanStatus,
+        setActiveNucleiScan
+      );
     }
   }, [activeTarget]);
+
+  // The Metadata card of a Company target shows the pages of its newest port scan.
+  useEffect(() => {
+    monitorCompanyMetaDataScanStatus(
+      activeTarget,
+      mostRecentIPPortScan?.scan_id,
+      setCompanyMetaDataScans,
+      setMostRecentCompanyMetaDataScan,
+      setIsCompanyMetaDataScanning,
+      setMostRecentCompanyMetaDataScanStatus
+    );
+  }, [activeTarget, mostRecentIPPortScan?.scan_id]);
+
+  // The Wildcard cards also load again on every step of an Auto scan: the server starts those scans, so
+  // no button of this page says that a row is new.
+  useEffect(() => {
+    if (!activeTarget) return;
+    fetchConsolidatedSubdomains(activeTarget, setConsolidatedSubdomains, setConsolidatedCount);
+    if (activeTarget.type === 'Wildcard') {
+      monitorNucleiScans(
+        activeTarget,
+        setWildcardNucleiScans,
+        setMostRecentWildcardNucleiScan,
+        setIsWildcardNucleiScanning,
+        setMostRecentWildcardNucleiScanStatus,
+        setActiveWildcardNucleiScan
+      );
+    }
+  }, [activeTarget, wildcardReload]);
 
   useEffect(() => {
     if (activeTarget) {
@@ -1849,7 +1742,7 @@ function App() {
         setCloudDomains
       );
     }
-  }, [activeTarget]);
+  }, [activeTarget, wildcardReload]);
 
   useEffect(() => {
     if (activeTarget) {
@@ -1887,7 +1780,7 @@ function App() {
         setMostRecentHttpxScanStatus
       );
     }
-  }, [activeTarget]);
+  }, [activeTarget, wildcardReload]);
 
   useEffect(() => {
     if (activeTarget) {
@@ -1899,7 +1792,7 @@ function App() {
         setMostRecentGauScanStatus
       );
     }
-  }, [activeTarget]);
+  }, [activeTarget, wildcardReload]);
 
   useEffect(() => {
     if (activeTarget) {
@@ -1911,7 +1804,7 @@ function App() {
         setMostRecentSublist3rScanStatus
       );
     }
-  }, [activeTarget]);
+  }, [activeTarget, wildcardReload]);
 
   useEffect(() => {
     if (activeTarget) {
@@ -1923,7 +1816,7 @@ function App() {
         setMostRecentAssetfinderScanStatus
       );
     }
-  }, [activeTarget]);
+  }, [activeTarget, wildcardReload]);
 
   useEffect(() => {
     if (activeTarget) {
@@ -1935,7 +1828,7 @@ function App() {
         setMostRecentCTLScanStatus
       );
     }
-  }, [activeTarget]);
+  }, [activeTarget, wildcardReload]);
 
   useEffect(() => {
     if (activeTarget) {
@@ -1947,7 +1840,7 @@ function App() {
         setMostRecentSubfinderScanStatus
       );
     }
-  }, [activeTarget]);
+  }, [activeTarget, wildcardReload]);
 
   useEffect(() => {
     if (activeTarget && activeTarget.type === 'URL') {
@@ -1983,7 +1876,7 @@ function App() {
         setMostRecentShuffleDNSScanStatus
       );
     }
-  }, [activeTarget]);
+  }, [activeTarget, wildcardReload]);
 
   useEffect(() => {
     if (activeTarget) {
@@ -1995,7 +1888,7 @@ function App() {
         setMostRecentCeWLScanStatus
       );
     }
-  }, [activeTarget]);
+  }, [activeTarget, wildcardReload]);
 
   useEffect(() => {
     if (activeTarget) {
@@ -2008,6 +1901,7 @@ function App() {
             throw new Error('Failed to fetch custom ShuffleDNS scans');
           }
           const scans = await response.json();
+          setShuffleDNSCustomScans(Array.isArray(scans) ? scans : []);
           if (scans && scans.length > 0) {
             const mostRecentScan = scans[0]; // Scans are ordered by created_at DESC
             setMostRecentShuffleDNSCustomScan(mostRecentScan);
@@ -2080,7 +1974,6 @@ function App() {
               : null;
               
             if (runningSession) {
-              console.log(`Found in-progress Auto Scan session: ${runningSession.id}`);
               setAutoScanSessionId(runningSession.id);
             }
           }
@@ -2095,7 +1988,6 @@ function App() {
             const currentStep = data.current_step;
             
             if (currentStep && currentStep !== AUTO_SCAN_STEPS.IDLE && currentStep !== AUTO_SCAN_STEPS.COMPLETED) {
-              console.log(`Detected in-progress Auto Scan (step: ${currentStep}). Attempting to resume...`);
               setIsAutoScanning(true);
               resumeAutoScan(currentStep);
             }
@@ -2129,7 +2021,7 @@ function App() {
         return scanDate > new Date(latest.created_at) ? scan : latest;
       }, amassScans[0]);
 
-      const scanId = mostRecentScan?.scan_id;
+      const scanId = resultRun(mostRecentScan, amassScans)?.scan_id;
       if (scanId) {
         const [subRes, cloudRes, dnsRes] = await Promise.allSettled([
           targetFetch(`/api/amass/${scanId}/subdomain`).then((r) => (r.ok ? r.json() : Promise.reject(r.status))),
@@ -2141,18 +2033,7 @@ function App() {
           setSubdomains(subRes.value);
         }
         if (cloudRes.status === 'fulfilled' && cloudRes.value) {
-          const cloudData = cloudRes.value;
-          const formattedCloudDomains = [];
-          if (cloudData.aws_domains) {
-            formattedCloudDomains.push(...cloudData.aws_domains.map((name) => ({ type: 'AWS', name })));
-          }
-          if (cloudData.azure_domains) {
-            formattedCloudDomains.push(...cloudData.azure_domains.map((name) => ({ type: 'Azure', name })));
-          }
-          if (cloudData.gcp_domains) {
-            formattedCloudDomains.push(...cloudData.gcp_domains.map((name) => ({ type: 'GCP', name })));
-          }
-          setCloudDomains(formattedCloudDomains);
+          setCloudDomains(cloudDomainList(cloudRes.value));
         }
         if (dnsRes.status === 'fulfilled') {
           setDnsRecords(Array.isArray(dnsRes.value) ? dnsRes.value : []);
@@ -2169,9 +2050,10 @@ function App() {
     setErrorMessage('');
   };
 
-  const handleOpen = () => {
+  const handleOpen = (options) => {
     // The type the dialog shows as selected when it opens.
-    setSelections({ type: 'Wildcard', inputText: '' });
+    setSelections({ type: options?.practice === true ? 'URL' : 'Wildcard', inputText: '' });
+    setPracticeOpen(options?.practice === true);
     setShowModal(true);
   };
 
@@ -2184,34 +2066,26 @@ function App() {
       }
 
       try {
-        const response = await fetch(`/api/scopetarget/add`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            type: selections.type,
-            mode: 'Passive',
-            scope_target: selections.inputText,
-            active: false,
-            visibility: selections.visibility || 'workspace',
-            workflow_id: selections.workflowId || undefined,
-          }),
+        const added = await apiPost('/api/scopetarget/add', {
+          type: selections.type,
+          mode: 'Passive',
+          scope_target: selections.inputText,
+          active: false,
+          visibility: selections.visibility || 'workspace',
+          workflow_id: selections.workflowId || undefined,
         });
 
-        if (!response.ok) {
-          throw new Error('Network response was not ok');
-        }
-
-        await fetchScopeTargets();
         handleClose();
         setSelections({
           type: 'Wildcard',
           inputText: '',
         });
+        await openAddedTarget(added?.id);
       } catch (error) {
         console.error('Error:', error);
-        setErrorMessage('Failed to save scope target');
+        // The api says why it refused, except in the bare text of an internal error.
+        const saysWhy = error.body?.message || error.status < 500;
+        setErrorMessage(saysWhy ? error.message : 'Could not save the scope target. Try again.');
       }
     } else {
       setErrorMessage('Please fill in all fields');
@@ -2252,53 +2126,49 @@ function App() {
     }
   };
 
-  // keepOpen: only refresh the list. The server may not know yet which target was opened last.
-  const fetchScopeTargets = async ({ keepOpen = false } = {}) => {
+  // What is open stays open, whatever the server or another window made active since. Only when nothing is
+  // open yet does the link decide, then the server.
+  const fetchScopeTargets = async () => {
     setTargetsLoadError(false);
-    const activeBefore = activeTargetRef.current?.id;
     try {
       const response = await fetch(`/api/scopetarget/read`);
       if (!response.ok) {
         throw new Error('Failed to fetch scope targets');
       }
       const data = await response.json();
-      let list = Array.isArray(data) ? data : [];
-      // A target the user opened while this list was loading stays open.
-      const activeNow = activeTargetRef.current?.id;
-      if ((keepOpen || activeNow !== activeBefore) && list.some((target) => target.id === activeNow)) {
-        list = list.map((target) => ({ ...target, active: target.id === activeNow }));
-      }
-      setScopeTargets(list);
+      const list = Array.isArray(data) ? data : [];
+      const byId = (id) => (id ? list.find((target) => target.id === id) : undefined);
+      const openBefore = byId(activeTargetRef.current?.id);
+      const storedActive = list.filter((target) => target.active);
+      const chosen = openBefore
+        || byId(parseHashRoute(window.location.hash).targetId)
+        || (storedActive.length === 1 ? storedActive[0] : list[0])
+        || null;
+
+      setScopeTargets(list.map((target) => ({ ...target, active: target.id === chosen?.id })));
       setTargetsLoaded(true);
+      switchActiveTarget(chosen);
 
-      if (list.length > 0) {
-        const activeTargets = list.filter(target => target.active);
-
-        if (activeTargets.length === 1) {
-          switchActiveTarget(activeTargets[0]);
-        } else {
-          switchActiveTarget(list[0]);
-          try {
-            await fetch(`/api/scopetarget/${list[0].id}/activate`, {
-              method: 'POST',
-            });
-          } catch (error) {
-            console.error('Error setting active scope target:', error);
-          }
+      if (chosen && !openBefore && !(storedActive.length === 1 && storedActive[0].id === chosen.id)) {
+        try {
+          await fetch(`/api/scopetarget/${chosen.id}/activate`, {
+            method: 'POST',
+          });
+        } catch (error) {
+          console.error('Error setting active scope target:', error);
         }
-      } else {
-        switchActiveTarget(null);
       }
+      return list;
     } catch (error) {
       console.error('Error fetching scope targets:', error);
       setTargetsLoadError(true);
       setTargetsLoaded(true);
+      return [];
     }
   };
 
   // Every state that belongs to one target. What is missing here shows, or sends, the last target's data.
   const resetTargetState = () => {
-    leaveTarget();
     setIsScanning(false);
     setRunHistoryModal(null);
     setAmassScans([]);
@@ -2568,14 +2438,16 @@ function App() {
     setDetectRun(null);
     setDetectStarting(false);
     setVectorToolStatus({});
-    endpointScanPollActiveRef.current = false;
     probeWasRunning.current = false;
     triageWasRunning.current = false;
     triageExpectedUntil.current = 0;
   };
 
   const switchActiveTarget = (target) => {
-    if (activeTargetRef.current?.id !== target?.id) resetTargetState();
+    if (activeTargetRef.current?.id !== target?.id) {
+      leaveTarget(target?.id);
+      resetTargetState();
+    }
     activeTargetRef.current = target;
     setActiveTarget(target);
   };
@@ -2600,160 +2472,8 @@ function App() {
         ...t,
         active: t.id === target.id
       })));
-
-      // Not awaited: Wildfire waits for this function, and these stop when the target changes again.
-      loadTargetScans(target);
     } catch (error) {
       console.error('Error updating active scope target:', error);
-    }
-  };
-
-  const loadTargetScans = async (target) => {
-    try {
-      if (target.id) {
-        // Fetch screenshot scans
-        const screenshotResponse = await targetFetch(
-          `/api/scopetarget/${target.id}/scans/nuclei-screenshot`
-        );
-        if (screenshotResponse.ok) {
-          const screenshotData = await screenshotResponse.json();
-          setNucleiScreenshotScans(screenshotData);
-          if (screenshotData && screenshotData.length > 0) {
-            setMostRecentNucleiScreenshotScan(screenshotData[0]);
-            setMostRecentNucleiScreenshotScanStatus(screenshotData[0].status);
-          }
-        }
-
-        // Fetch metadata scans
-        const metadataResponse = await targetFetch(
-          `/api/scopetarget/${target.id}/scans/metadata`
-        );
-        if (metadataResponse.ok) {
-          const metadataData = await metadataResponse.json();
-          setMetaDataScans(metadataData);
-          if (metadataData && metadataData.length > 0) {
-            setMostRecentMetaDataScan(metadataData[0]);
-            setMostRecentMetaDataScanStatus(metadataData[0].status);
-          }
-        }
-
-        // Fetch CEWL scans
-        const cewlResponse = await targetFetch(
-          `/api/scopetarget/${target.id}/scans/cewl`
-        );
-        if (cewlResponse.ok) {
-          const cewlData = await cewlResponse.json();
-          setCeWLScans(cewlData);
-          if (cewlData && cewlData.length > 0) {
-            setMostRecentCeWLScan(cewlData[0]);
-            setMostRecentCeWLScanStatus(cewlData[0].status);
-          }
-        }
-
-        // Fetch ShuffleDNS scans
-        const shufflednsResponse = await targetFetch(
-          `/api/scopetarget/${target.id}/scans/shuffledns`
-        );
-        if (shufflednsResponse.ok) {
-          const shufflednsData = await shufflednsResponse.json();
-          setShuffleDNSScans(shufflednsData);
-          if (shufflednsData && shufflednsData.length > 0) {
-            setMostRecentShuffleDNSScan(shufflednsData[0]);
-            setMostRecentShuffleDNSScanStatus(shufflednsData[0].status);
-          }
-        }
-
-        // Fetch ShuffleDNS Custom scans
-        const shufflednsCustomResponse = await targetFetch(
-          `/api/api/scope-targets/${target.id}/shufflednscustom-scans`
-        );
-        if (shufflednsCustomResponse.ok) {
-          const shufflednsCustomData = await shufflednsCustomResponse.json();
-          setShuffleDNSCustomScans(shufflednsCustomData);
-          if (shufflednsCustomData && shufflednsCustomData.length > 0) {
-            setMostRecentShuffleDNSCustomScan(shufflednsCustomData[0]);
-            setMostRecentShuffleDNSCustomScanStatus(shufflednsCustomData[0].status);
-          }
-        }
-
-        // Fetch SecurityTrails Company scans
-        const securitytrailsResponse = await targetFetch(
-          `/api/scopetarget/${target.id}/scans/securitytrails-company`
-        );
-        if (securitytrailsResponse.ok) {
-          const securitytrailsData = await securitytrailsResponse.json();
-          if (Array.isArray(securitytrailsData)) {
-            setSecurityTrailsCompanyScans(securitytrailsData);
-            if (securitytrailsData.length > 0) {
-              const mostRecentScan = securitytrailsData.reduce((latest, scan) => {
-                const scanDate = new Date(scan.created_at);
-                return scanDate > new Date(latest.created_at) ? scan : latest;
-              }, securitytrailsData[0]);
-              setMostRecentSecurityTrailsCompanyScan(mostRecentScan);
-              setMostRecentSecurityTrailsCompanyScanStatus(mostRecentScan.status);
-            }
-          }
-        }
-
-        // Fetch Censys Company scans
-        const censysResponse = await targetFetch(
-          `/api/scopetarget/${target.id}/scans/censys-company`
-        );
-        if (censysResponse.ok) {
-          const censysData = await censysResponse.json();
-          if (Array.isArray(censysData)) {
-            setCensysCompanyScans(censysData);
-            if (censysData.length > 0) {
-              const mostRecentScan = censysData.reduce((latest, scan) => {
-                const scanDate = new Date(scan.created_at);
-                return scanDate > new Date(latest.created_at) ? scan : latest;
-              }, censysData[0]);
-              setMostRecentCensysCompanyScan(mostRecentScan);
-              setMostRecentCensysCompanyScanStatus(mostRecentScan.status);
-            }
-          }
-        }
-
-        // Fetch Shodan Company scans
-        const shodanResponse = await targetFetch(
-          `/api/scopetarget/${target.id}/scans/shodan-company`
-        );
-        if (shodanResponse.ok) {
-          const shodanData = await shodanResponse.json();
-          if (Array.isArray(shodanData)) {
-            setShodanCompanyScans(shodanData);
-            if (shodanData.length > 0) {
-              const mostRecentScan = shodanData.reduce((latest, scan) => {
-                const scanDate = new Date(scan.created_at);
-                return scanDate > new Date(latest.created_at) ? scan : latest;
-              }, shodanData[0]);
-              setMostRecentShodanCompanyScan(mostRecentScan);
-              setMostRecentShodanCompanyScanStatus(mostRecentScan.status);
-            }
-          }
-        }
-
-        // Fetch GitHub Recon scans
-        const githubResponse = await targetFetch(
-          `/api/scopetarget/${target.id}/scans/github-recon`
-        );
-        if (githubResponse.ok) {
-          const githubData = await githubResponse.json();
-          if (Array.isArray(githubData)) {
-            setGitHubReconScans(githubData);
-            if (githubData.length > 0) {
-              const mostRecentScan = githubData.reduce((latest, scan) => {
-                const scanDate = new Date(scan.created_at);
-                return scanDate > new Date(latest.created_at) ? scan : latest;
-              }, githubData[0]);
-              setMostRecentGitHubReconScan(mostRecentScan);
-              setMostRecentGitHubReconScanStatus(mostRecentScan.status);
-            }
-          }
-        }
-      }
-    } catch (error) {
-      console.error('Error loading the scans of the scope target:', error);
     }
   };
 
@@ -2779,16 +2499,11 @@ function App() {
   const handleOpenAmassIntelHistoryModal = () => setShowAmassIntelHistoryModal(true);
   const handleCloseAmassIntelHistoryModal = () => setShowAmassIntelHistoryModal(false);
 
-  const startAutoScan = async () => {
-    const currentTarget = activeTargetRef.current;
-    const currentHttpxConfig = httpxScanConfigRef.current;
-
-    if (!currentTarget) {
-      console.error('[AutoScan] No active target');
-      return;
-    }
-
-    console.log(`[AutoScan] Starting Auto Scan for target: ${currentTarget.scope_target}`);
+  // Wildfire and Slowburn name their own target, because another one can be open by then. A refusal is
+  // thrown with the reason of the server, for the caller to show.
+  const startAutoScan = async (currentTarget = activeTargetRef.current) => {
+    if (!currentTarget) return null;
+    if (activeTargetRef.current?.id !== currentTarget.id) return startAutoScanSession(currentTarget.id);
 
     setAutoScanCurrentStep(AUTO_SCAN_STEPS.IDLE);
     setIsAutoScanning(false);
@@ -2813,40 +2528,33 @@ function App() {
 
     await new Promise(resolve => setTimeout(resolve, 100));
 
+    // The server sequences the run; the browser only watches it through useAutoScanState, which also
+    // picks up a run this tab never started.
+    return startAutoScanSession(currentTarget.id);
+  };
+
+  const cancelQueuedAutoScan = async (queueName, target) => {
+    if (!target) return;
     try {
-      const response = await fetch(
-        `/api/api/auto-scan-config`
-      );
-      if (!response.ok) {
-        throw new Error('Failed to fetch auto scan config');
-      }
-      const config = await response.json();
-      console.log('[AutoScan] Config received from backend:', config);
-      const sessionResp = await fetch(
-        `/api/api/auto-scan/session/start`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            scope_target_id: currentTarget.id,
-            config_snapshot: config
-          })
-        }
-      );
-      if (!sessionResp.ok) throw new Error('Failed to create auto scan session');
-      const sessionData = await sessionResp.json();
-      console.error(sessionData)
-      if (activeTargetRef.current?.id !== currentTarget.id) return;
-      setAutoScanSessionId(sessionData.session_id);
-
-      setIsAutoScanning(true);
-
-      // The server sequences the run now; the browser only watches. The in-page loop that used to live here
-      // is why a refresh killed the scan. autoScanStatePoll below picks the run up from server state,
-      // including a run this tab never started.
+      await cancelAutoScanOf(target.id);
     } catch (error) {
-      console.error('[AutoScan] Error fetching config or starting scan:', error);
+      pushGlobalToast({
+        title: `${queueName} stopped, but Auto scan may still be running`,
+        message: `${error.message} Open ${target.scope_target} and cancel Auto scan there.`,
+        variant: 'danger',
+      });
     }
+  };
+
+  // Starts the next target of a queue. A target that is already being scanned counts as started.
+  const startQueuedAutoScan = async (queueName, target, isCancelled) => {
+    try {
+      await startAutoScan(target);
+    } catch (error) {
+      if (error.status !== 409) throw error;
+    }
+    // A cancel can arrive while the server is still answering, when there was no session to stop yet.
+    if (isCancelled()) await cancelQueuedAutoScan(queueName, target);
   };
 
   const waitForAutoScanCompletion = async (targetId) => {
@@ -2872,7 +2580,6 @@ function App() {
 
             // If scan is paused (limit hit), cancel it and skip to next target
             if (state.is_paused && phase === 'waiting_for_complete') {
-              console.log(`[Wildfire] Scan for ${targetId} paused due to limits at step ${state.current_step}. Skipping to next target.`);
               try {
                 await fetch(`/api/api/auto-scan-state/${targetId}`, {
                   method: 'POST',
@@ -2896,32 +2603,25 @@ function App() {
             }
 
             const step = state.current_step;
-            console.log(`[Wildfire] Poll #${pollCount} for ${targetId}: step=${step}, phase=${phase}`);
 
             if (phase === 'waiting_for_idle') {
               if (step === 'idle') {
                 phase = 'waiting_for_start';
-                console.log(`[Wildfire] Scan reset to idle for ${targetId}, waiting for first step...`);
               } else if (step && step !== 'completed') {
                 phase = 'waiting_for_complete';
-                console.log(`[Wildfire] Scan already running for ${targetId}, step: ${step}`);
               } else if (step === 'completed' && pollCount > 12) {
-                console.log(`[Wildfire] Scan for ${targetId} appears already completed (timeout fallback)`);
                 resolve('completed');
                 return;
               }
             } else if (phase === 'waiting_for_start') {
               if (step && step !== 'idle' && step !== 'completed') {
                 phase = 'waiting_for_complete';
-                console.log(`[Wildfire] Scan started for ${targetId}, step: ${step}`);
               } else if (step === 'completed') {
-                console.log(`[Wildfire] Scan for ${targetId} completed (fast finish after idle)`);
                 resolve('completed');
                 return;
               }
             } else if (phase === 'waiting_for_complete') {
               if (step === 'completed') {
-                console.log(`[Wildfire] Scan completed for ${targetId}`);
                 resolve('completed');
                 return;
               }
@@ -2940,6 +2640,7 @@ function App() {
     setIsWildfireRunning(true);
     setWildfireCancelled(false);
     wildfireCancelledRef.current = false;
+    wildfireTargetRef.current = null;
     navigate('#/global-scans');
 
     const wildfireStartedAt = Date.now();
@@ -2953,12 +2654,10 @@ function App() {
 
     for (let i = 0; i < targets.length; i++) {
       if (wildfireCancelledRef.current) {
-        console.log('[Wildfire] Cancelled by user.');
         break;
       }
 
       const target = targets[i];
-      console.log(`[Wildfire] Starting target ${i + 1}/${targets.length}: ${target.scope_target}`);
 
       setWildfireProgress((prev) => ({
         ...(prev || {}),
@@ -2974,13 +2673,28 @@ function App() {
 
       if (wildfireCancelledRef.current) break;
 
-      await startAutoScan();
+      wildfireTargetRef.current = target;
+      try {
+        await startQueuedAutoScan('Wildfire', target, () => wildfireCancelledRef.current);
+      } catch (error) {
+        wildfireTargetRef.current = null;
+        pushGlobalToast({
+          title: `Auto scan didn't start on ${target.scope_target}`,
+          message: error.message,
+          variant: 'danger',
+        });
+        setWildfireProgress(prev => prev ? {
+          ...prev,
+          startFailed: { ...(prev.startFailed || {}), [target.id]: true }
+        } : null);
+        continue;
+      }
       await new Promise(resolve => setTimeout(resolve, 3000));
 
       if (wildfireCancelledRef.current) break;
 
       const result = await waitForAutoScanCompletion(target.id);
-      console.log(`[Wildfire] Target ${target.scope_target} finished with result: ${result}`);
+      wildfireTargetRef.current = null;
 
       if (result === 'limit_skipped') {
         setWildfireProgress(prev => prev ? {
@@ -3000,28 +2714,13 @@ function App() {
     } : null);
 
     setIsWildfireRunning(false);
-    console.log('[Wildfire] All targets completed.');
   };
 
   const cancelWildfire = async () => {
     wildfireCancelledRef.current = true;
     setWildfireCancelled(true);
 
-    if (activeTarget && isAutoScanning) {
-      try {
-        await fetch(`/api/api/auto-scan-state/${activeTarget.id}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            current_step: autoScanCurrentStep,
-            is_paused: false,
-            is_cancelled: true
-          })
-        });
-      } catch (err) {
-        console.error('[Wildfire] Error cancelling current auto scan:', err);
-      }
-    }
+    await cancelQueuedAutoScan('Wildfire', wildfireTargetRef.current);
   };
 
   const addSlowburnLog = (progressSetter, message, type = 'info') => {
@@ -3036,6 +2735,7 @@ function App() {
     const { apiKey, bountyOnly } = config;
     setIsSlowburnRunning(true);
     slowburnCancelledRef.current = false;
+    slowburnTargetRef.current = null;
     navigate('#/global-scans');
 
     setSlowburnProgress({
@@ -3043,6 +2743,7 @@ function App() {
       targetsScanned: 0,
       currentProgram: null,
       currentTarget: null,
+      currentTargetId: null,
       scannedTargets: [],
       lastCompletedTarget: null,
       startedAt: Date.now(),
@@ -3058,24 +2759,22 @@ function App() {
     // Discover total pages on first fetch
     let maxPage = 1;
     let discoveredMaxPage = false;
+    let firstTry = true;
+    const seenPrograms = new Set();
 
     while (!slowburnCancelledRef.current) {
       try {
+        // A program that is skipped leads straight back here. HackerOne must not get those requests
+        // as fast as it answers them.
+        if (!firstTry) await new Promise(r => setTimeout(r, 1000));
+        firstTry = false;
+        if (slowburnCancelledRef.current) break;
+
         // Fetch a random program
         addSlowburnLog(setSlowburnProgress, 'Fetching random program from HackerOne...', 'info');
 
         const randomPage = discoveredMaxPage ? Math.floor(Math.random() * maxPage) + 1 : 1;
-        const programsRes = await fetch(`/api/api/hackerone/programs?page[size]=100&page[number]=${randomPage}`, {
-          headers: { 'X-HackerOne-API-Key': apiKey }
-        });
-
-        if (!programsRes.ok) {
-          addSlowburnLog(setSlowburnProgress, `Failed to fetch programs (page ${randomPage}), retrying...`, 'error');
-          await new Promise(r => setTimeout(r, 5000));
-          continue;
-        }
-
-        const programsData = await programsRes.json();
+        const programsData = await hackerOnePage(apiKey, randomPage);
         const programs = programsData.data || [];
 
         // Discover max page from pagination links
@@ -3089,7 +2788,7 @@ function App() {
             maxPage = programs.length >= 100 ? 5 : 1;
           }
           discoveredMaxPage = true;
-          addSlowburnLog(setSlowburnProgress, `Discovered ${maxPage} page(s) of programs`, 'info');
+          addSlowburnLog(setSlowburnProgress, `Found ${countOf(maxPage, 'pages')} of programs`, 'info');
         }
 
         if (programs.length === 0) {
@@ -3100,8 +2799,12 @@ function App() {
         }
 
         // Pick a random program from the page
-        const randomProgram = programs[Math.floor(Math.random() * programs.length)];
-        const handle = randomProgram.attributes?.handle || randomProgram.id;
+        const handleOf = (program) => program.attributes?.handle || program.id;
+        const unseen = programs.filter((program) => !seenPrograms.has(handleOf(program)));
+        const pool = unseen.length > 0 ? unseen : programs;
+        const randomProgram = pool[Math.floor(Math.random() * pool.length)];
+        const handle = handleOf(randomProgram);
+        seenPrograms.add(handle);
 
         // Check bounty filter
         if (bountyOnly) {
@@ -3118,66 +2821,57 @@ function App() {
         if (slowburnCancelledRef.current) break;
 
         // Fetch program details with structured scopes
-        const programRes = await fetch(`/api/api/hackerone/program?handle=${encodeURIComponent(handle)}`, {
-          headers: { 'X-HackerOne-API-Key': apiKey }
-        });
-
-        if (!programRes.ok) {
-          addSlowburnLog(setSlowburnProgress, `Failed to fetch program details for ${handle}`, 'error');
+        let programData;
+        try {
+          programData = await readProgram(handle, apiKey);
+        } catch (err) {
+          // A program can be closed to this key. Every other refusal is about all of them.
+          if (err.status !== 403 && err.status !== 404) throw err;
+          addSlowburnLog(setSlowburnProgress, `Skipping ${handle}: ${err.message}`, 'info');
           continue;
         }
 
-        const programData = await programRes.json();
-        // Scopes are in relationships.structured_scopes.data, not in included
-        const structuredScopes = programData.relationships?.structured_scopes?.data || [];
-
-        // Find wildcard scope targets
-        const wildcardScopes = structuredScopes.filter(item => {
-          if (item.type !== 'structured-scope') return false;
-          const attrs = item.attributes || {};
-          if (attrs.eligible_for_submission !== true) return false;
-          const assetType = (attrs.asset_type || '').toUpperCase();
-          const identifier = attrs.asset_identifier || '';
-          return (assetType === 'URL' || assetType === 'DOMAIN' || assetType === 'WILDCARD') &&
-                 identifier.startsWith('*.');
+        const assets = assetsOfProgram(programData);
+        const { targets, skipped } = readHackerOneAssets(assets.filter((asset) => (
+          asset.eligible && (asset.type === 'WILDCARD' || String(asset.name || '').includes('*')))));
+        skipped.forEach(({ name, reason }) => {
+          addSlowburnLog(setSlowburnProgress, `Left out ${name}: ${reason}`, 'info');
         });
+        // Nobody reviews these, so a guessed ending of *.example.* is not scanned.
+        const wildcardScopes = targets.filter((target) => target.type === 'Wildcard' && !target.original);
 
         if (wildcardScopes.length === 0) {
           addSlowburnLog(setSlowburnProgress, `No wildcard targets found for ${handle}, moving on...`, 'info');
           continue;
         }
 
-        addSlowburnLog(setSlowburnProgress, `Found ${wildcardScopes.length} wildcard target(s) for ${handle}`, 'success');
+        const outOfScope = await planOutOfScope(wildcardScopes, readHackerOneAssets(assets.filter((asset) => !asset.eligible)).skipped);
+        const withoutRule = outOfScope.skipped.find((entry) => entry.openEnd);
+        if (withoutRule) {
+          addSlowburnLog(setSlowburnProgress, `Skipping ${handle}: ${withoutRule.name} is out of scope, and no scope rule can hold it. Import this program yourself.`, 'info');
+          continue;
+        }
+
+        addSlowburnLog(setSlowburnProgress, `Found ${countOf(wildcardScopes.length, 'wildcard targets')} for ${handle}`, 'success');
         programsScanned++;
         setSlowburnProgress(prev => prev ? { ...prev, programsScanned } : null);
 
         // Scan each wildcard target
-        for (const scope of wildcardScopes) {
+        for (const wildcard of wildcardScopes) {
+          const domain = wildcard.scope_target;
           if (slowburnCancelledRef.current) break;
 
-          const domain = scope.attributes.asset_identifier;
           addSlowburnLog(setSlowburnProgress, `Adding and scanning ${domain}...`, 'info');
-          setSlowburnProgress(prev => prev ? { ...prev, currentTarget: domain } : null);
+          setSlowburnProgress(prev => prev ? { ...prev, currentTarget: domain, currentTargetId: null } : null);
 
           // Add the wildcard target to the framework
           try {
-            const addRes = await fetch('/api/scopetarget/add', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                type: 'Wildcard',
-                mode: 'Passive',
-                scope_target: domain,
-                active: false,
-              }),
-            });
-
-            if (!addRes.ok) {
-              // Target might already exist, try to find it
-              addSlowburnLog(setSlowburnProgress, `Target ${domain} may already exist, looking up...`, 'info');
-            } else {
-              addSlowburnLog(setSlowburnProgress, `Added ${domain} as Wildcard target`, 'success');
-            }
+            const added = await importScopeTargets([wildcard], outOfScope.rules);
+            const refused = added.errors[0] || added.rulesFailed[0];
+            if (refused) throw new Error(refused);
+            if (added.rules > 0) addSlowburnLog(setSlowburnProgress, `Saved ${countOf(added.rules, 'scope rules')} for what is out of scope`, 'info');
+            if (added.success > 0) addSlowburnLog(setSlowburnProgress, `Added ${domain} as Wildcard target`, 'success');
+            else addSlowburnLog(setSlowburnProgress, `${domain} is already a target`, 'info');
 
             // Refresh scope targets and find the one we just added
             await fetchScopeTargets();
@@ -3186,7 +2880,7 @@ function App() {
             // Find the target we just added (refetch latest)
             const readRes = await fetch('/api/scopetarget/read');
             const allTargets = readRes.ok ? await readRes.json() : [];
-            const matchedTarget = allTargets.find(t => t.scope_target === domain && t.type === 'Wildcard');
+            const matchedTarget = allTargets.find(t => t.type === 'Wildcard' && t.scope_target.toLowerCase() === domain.toLowerCase());
 
             if (!matchedTarget) {
               addSlowburnLog(setSlowburnProgress, `Could not find target ${domain} after adding, skipping...`, 'error');
@@ -3203,13 +2897,16 @@ function App() {
 
             // Start auto scan
             addSlowburnLog(setSlowburnProgress, `Starting Auto Scan for ${domain}...`, 'info');
-            await startAutoScan();
+            slowburnTargetRef.current = matchedTarget;
+            setSlowburnProgress(prev => prev ? { ...prev, currentTargetId: matchedTarget.id } : null);
+            await startQueuedAutoScan('Slowburn', matchedTarget, () => slowburnCancelledRef.current);
             await new Promise(r => setTimeout(r, 3000));
 
             if (slowburnCancelledRef.current) break;
 
             // Wait for completion
             const result = await waitForSlowburnScanCompletion(matchedTarget.id);
+            slowburnTargetRef.current = null;
             if (result === 'limit_skipped') {
               addSlowburnLog(setSlowburnProgress, `${domain} - limit reached, skipping to next target`, 'info');
             } else {
@@ -3232,7 +2929,7 @@ function App() {
               const d = await statsRes[1].json();
               if (d.scans?.length > 0) {
                 const latest = d.scans.reduce((a, b) => new Date(b.created_at) > new Date(a.created_at) ? b : a);
-                webServers = latest.result ? latest.result.split('\n').filter(l => l.trim()).length : 0;
+                webServers = latest.result_count || 0;
               }
             }
             if (statsRes[2]?.ok) {
@@ -3272,15 +2969,21 @@ function App() {
         }
 
       } catch (err) {
-        addSlowburnLog(setSlowburnProgress, `Unexpected error: ${err.message}`, 'error');
+        if (err.status === 401 || err.status === 403) {
+          addSlowburnLog(setSlowburnProgress, `${err.message} Slowburn stops here.`, 'error');
+          break;
+        }
+        const wait = Math.max(5, Math.ceil((err.waitMs || 0) / 1000), err.status === 429 ? 60 : 0);
+        addSlowburnLog(setSlowburnProgress, `${err.status ? err.message : `Unexpected error: ${err.message}`} Next try in ${countOf(wait, 'seconds')}.`, 'error');
         console.error('[Slowburn] Unexpected error:', err);
-        await new Promise(r => setTimeout(r, 5000));
+        for (let left = wait; left > 0 && !slowburnCancelledRef.current; left -= 1) {
+          await new Promise(r => setTimeout(r, 1000));
+        }
       }
     }
 
     addSlowburnLog(setSlowburnProgress, 'Slowburn scan stopped', 'info');
     setIsSlowburnRunning(false);
-    console.log('[Slowburn] Scan stopped.');
   };
 
   const waitForSlowburnScanCompletion = async (targetId) => {
@@ -3306,7 +3009,6 @@ function App() {
 
             // If scan is paused (limit hit), cancel it and skip to next target
             if (state.is_paused && phase === 'waiting_for_complete') {
-              console.log(`[Slowburn] Scan for ${targetId} paused due to limits at step ${state.current_step}. Skipping to next target.`);
               addSlowburnLog(setSlowburnProgress, `Subdomain/web server limit reached at ${state.current_step}. Skipping to next target.`, 'info');
               try {
                 await fetch(`/api/api/auto-scan-state/${targetId}`, {
@@ -3368,21 +3070,7 @@ function App() {
     slowburnCancelledRef.current = true;
     addSlowburnLog(setSlowburnProgress, 'Cancelling Slowburn scan...', 'info');
 
-    if (activeTarget && isAutoScanning) {
-      try {
-        await fetch(`/api/api/auto-scan-state/${activeTarget.id}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            current_step: autoScanCurrentStep,
-            is_paused: false,
-            is_cancelled: true
-          })
-        });
-      } catch (err) {
-        console.error('[Slowburn] Error cancelling current auto scan:', err);
-      }
-    }
+    await cancelQueuedAutoScan('Slowburn', slowburnTargetRef.current);
   };
 
   const startHttpxScan = () => {
@@ -3599,9 +3287,6 @@ function App() {
   const handleCloseCloudEnumConfigModal = () => setShowCloudEnumConfigModal(false);
   const handleOpenCloudEnumConfigModal = () => setShowCloudEnumConfigModal(true);
 
-  const handleCloudEnumConfigSave = async (config) => {
-    console.log('Cloud Enum configuration saved:', config);
-  };
 
   const handleCloseNucleiConfigModal = () => setShowNucleiConfigModal(false);
   const handleOpenNucleiConfigModal = () => setShowNucleiConfigModal(true);
@@ -3673,7 +3358,6 @@ function App() {
   };
 
   const handleNucleiConfigSave = async (config) => {
-    console.log('Nuclei configuration saved:', config);
     if (activeTargetRef.current?.id === activeTarget?.id) setNucleiConfig(config);
   };
 
@@ -3743,23 +3427,10 @@ function App() {
       
       if (!Array.isArray(findings)) return 0;
       
-      console.log('[getNucleiImpactfulFindings] Total findings:', findings.length);
-      
-      const impactfulFindings = findings.filter(finding => {
+      return findings.filter((finding) => {
         const severity = finding.info?.severity?.toLowerCase();
-        const isImpactful = severity && severity !== 'info' && severity !== 'informational';
-        if (isImpactful) {
-          console.log('[getNucleiImpactfulFindings] Impactful finding:', {
-            template: finding.template_id,
-            severity: severity,
-            name: finding.info?.name
-          });
-        }
-        return isImpactful;
-      });
-      
-      console.log('[getNucleiImpactfulFindings] Impactful findings count:', impactfulFindings.length);
-      return impactfulFindings.length;
+        return severity && severity !== 'info' && severity !== 'informational';
+      }).length;
     } catch (error) {
       console.error('[getNucleiImpactfulFindings] Error:', error);
       return 0;
@@ -3927,9 +3598,6 @@ function App() {
   };
   const handleOpenKatanaCompanyConfigModal = () => setShowKatanaCompanyConfigModal(true);
 
-  const handleKatanaCompanyConfigSave = async (config) => {
-    console.log('Katana Company config saved:', config);
-  };
 
   const startKatanaCompanyScan = async () => {
     if (!activeTarget) {
@@ -4004,51 +3672,28 @@ function App() {
     setShowGoogleDorkingManualModal(true);
   };
 
-  const handleGoogleDorkingDomainAdd = async (domain) => {
-    if (!activeTarget) {
-      setGoogleDorkingError('No active target selected');
-      return;
+  // Both company forms that take domains by hand. Answers with the names that were left out.
+  const addPastedDomains = async (path, text, refresh, setError) => {
+    const targetId = activeTarget?.id;
+    if (!targetId) {
+      setError('No active target selected');
+      return [];
     }
-
-    // Check if domain already exists in the current list
-    const domainExists = googleDorkingDomains.some(existingDomain => 
-      existingDomain.domain.toLowerCase() === domain.toLowerCase()
-    );
-
-    if (domainExists) {
-      setGoogleDorkingError(`Domain "${domain}" already exists in the list`);
-      return;
+    const { added, leftOut } = await addCompanyDomains((domain) => targetFetch(`/api/api/${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope_target_id: targetId, domain }),
+    }), text);
+    if (added.length > 0) {
+      await refresh();
+      pushGlobalToast({ variant: 'success', title: `Added ${countOf(added.length, 'domains')}` });
     }
-
-    try {
-      const response = await targetFetch(`/api/api/google-dorking-domains`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          scope_target_id: activeTarget.id,
-          domain: domain,
-        }),
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.message || 'Failed to add domain');
-      }
-
-      // Refresh the domains list
-      await fetchGoogleDorkingDomains();
-      setGoogleDorkingError('');
-      setToastTitle('Success');
-      setToastMessage('Domain added successfully');
-      setShowToast(true);
-      setTimeout(() => setShowToast(false), 3000);
-    } catch (error) {
-      console.error('Error adding domain:', error);
-      setGoogleDorkingError(error.message || 'Failed to add domain');
-    }
+    setError(describeLeftOut(leftOut));
+    return leftOut.map((entry) => entry.name);
   };
+
+  const handleGoogleDorkingDomainAdd = (text) => (
+    addPastedDomains('google-dorking-domains', text, fetchGoogleDorkingDomains, setGoogleDorkingError));
 
   const fetchGoogleDorkingDomains = async () => {
     if (!activeTarget) return;
@@ -4063,47 +3708,6 @@ function App() {
       }
     } catch (error) {
       console.error('Error fetching Google dorking domains:', error);
-    }
-  };
-
-  const fetchNucleiScans = async (activeTarget, setNucleiScans, setMostRecentNucleiScan, setMostRecentNucleiScanStatus, setActiveNucleiScan, setIsNucleiScanning) => {
-    if (!activeTarget) return;
-
-    try {
-      console.log('[fetchNucleiScans] Fetching nuclei scans for target:', activeTarget.id);
-      const response = await targetFetch(
-        `/api/scopetarget/${activeTarget.id}/scans/nuclei`
-      );
-
-      if (response.ok) {
-        const scans = await response.json();
-        console.log('[fetchNucleiScans] Received nuclei scans:', scans);
-        
-        if (Array.isArray(scans)) {
-          setNucleiScans(scans);
-          
-          if (scans.length > 0) {
-            const mostRecentScan = scans[0]; // Assuming scans are sorted by most recent first
-            console.log('[fetchNucleiScans] Most recent scan:', mostRecentScan);
-            setMostRecentNucleiScan(mostRecentScan);
-            setMostRecentNucleiScanStatus(mostRecentScan.status);
-            setActiveNucleiScan(mostRecentScan);
-            if (isLiveScanOf(activeTarget, mostRecentScan)) {
-              setIsNucleiScanning(true);
-              monitorNucleiScanStatus(mostRecentScan.scan_id, setIsNucleiScanning, setNucleiScans, setMostRecentNucleiScanStatus, setMostRecentNucleiScan, activeTarget.id, setActiveNucleiScan);
-            }
-          } else {
-            console.log('[fetchNucleiScans] No nuclei scans found');
-            setMostRecentNucleiScan(null);
-            setMostRecentNucleiScanStatus(null);
-            setActiveNucleiScan(null);
-          }
-        }
-      } else {
-        console.error('[fetchNucleiScans] Failed to fetch nuclei scans:', response.status, response.statusText);
-      }
-    } catch (error) {
-      console.error('[fetchNucleiScans] Error fetching nuclei scans:', error);
     }
   };
 
@@ -4174,84 +3778,38 @@ function App() {
 
   const handleConsolidateAttackSurface = async () => {
     if (!activeTarget) return;
-    
+
     setIsConsolidatingAttackSurface(true);
     try {
-      const result = await consolidateAttackSurface(activeTarget);
-      if (result) {
-        console.log('Attack surface consolidation result:', result);
-        setConsolidatedAttackSurfaceResult(result);
-        
-        // Fetch updated counts after consolidation
-        try {
-          const response = await targetFetch(
-            `/api/attack-surface-asset-counts/${activeTarget.id}`,
-            {
-              method: 'GET',
-              headers: {
-                'Content-Type': 'application/json',
-              },
-            }
-          );
-          
-          if (response.ok) {
-            const data = await response.json();
-            setAttackSurfaceASNsCount(data.asns || 0);
-            setAttackSurfaceNetworkRangesCount(data.network_ranges || 0);
-            setAttackSurfaceIPAddressesCount(data.ip_addresses || 0);
-            setAttackSurfaceLiveWebServersCount(data.live_web_servers || 0);
-            setAttackSurfaceCloudAssetsCount(data.cloud_assets || 0);
-            setAttackSurfaceFQDNsCount(data.fqdns || 0);
-          }
-        } catch (countError) {
-          console.error('Error fetching attack surface asset counts:', countError);
-        }
-      }
+      setConsolidatedAttackSurfaceResult(await consolidateAttackSurface(activeTarget));
+      handleAttackSurfaceAssetChange();
     } catch (error) {
-      console.error('Error during attack surface consolidation:', error);
+      notify('Consolidate failed', `${error.message.replace(/\.?$/, '.')} The assets of the last Consolidate are still shown.`, 'warning');
     } finally {
       setIsConsolidatingAttackSurface(false);
     }
   };
 
+  const followInvestigateFQDNs = (target) => followFQDNInvestigation(target, {
+    setRunning: setIsInvestigatingFQDNs,
+    onEnd: (run) => {
+      if (run.status === 'error') {
+        notify('Investigate failed', run.error || 'The server gave no reason. Start it again.', 'warning');
+      }
+      handleAttackSurfaceAssetChange();
+    },
+  });
+
   const handleInvestigateFQDNs = async () => {
     if (!activeTarget) return;
-    
+
     setIsInvestigatingFQDNs(true);
     try {
-      const result = await investigateFQDNs(activeTarget);
-      if (result) {
-        console.log('FQDN investigation result:', result);
-        
-        // Fetch updated counts after investigation
-        try {
-          const response = await targetFetch(
-            `/api/attack-surface-asset-counts/${activeTarget.id}`,
-            {
-              method: 'GET',
-              headers: {
-                'Content-Type': 'application/json',
-              },
-            }
-          );
-          
-          if (response.ok) {
-            const data = await response.json();
-            setAttackSurfaceASNsCount(data.asns || 0);
-            setAttackSurfaceNetworkRangesCount(data.network_ranges || 0);
-            setAttackSurfaceIPAddressesCount(data.ip_addresses || 0);
-            setAttackSurfaceLiveWebServersCount(data.live_web_servers || 0);
-            setAttackSurfaceCloudAssetsCount(data.cloud_assets || 0);
-            setAttackSurfaceFQDNsCount(data.fqdns || 0);
-          }
-        } catch (error) {
-          console.error('Error fetching updated asset counts:', error);
-        }
-      }
+      await startFQDNInvestigation(activeTarget);
+      followInvestigateFQDNs(activeTarget);
     } catch (error) {
-      console.error('Error investigating FQDNs:', error);
-    } finally {
       setIsInvestigatingFQDNs(false);
+      notify('Investigate did not start', error.message, 'warning');
     }
   };
 
@@ -4313,7 +3871,7 @@ function App() {
         setMostRecentGoSpiderScanStatus
       );
     }
-  }, [activeTarget]);
+  }, [activeTarget, wildcardReload]);
 
   useEffect(() => {
     if (activeTarget) {
@@ -4325,7 +3883,7 @@ function App() {
         setMostRecentSubdomainizerScanStatus
       );
     }
-  }, [activeTarget]);
+  }, [activeTarget, wildcardReload]);
 
   useEffect(() => {
     if (activeTarget) {
@@ -4375,22 +3933,14 @@ function App() {
         setMostRecentNucleiScreenshotScanStatus
       );
     }
-  }, [activeTarget]);
+  }, [activeTarget, wildcardReload]);
 
   const startMetaDataScan = async () => {
-    console.log('[DEBUG] startMetaDataScan called');
-    console.log('[DEBUG] isMetaDataScanning:', isMetaDataScanning);
-    console.log('[DEBUG] mostRecentMetaDataScanStatus:', mostRecentMetaDataScanStatus);
-    console.log('[DEBUG] mostRecentMetaDataScan:', mostRecentMetaDataScan);
     
     if (isMetaDataScanning || mostRecentMetaDataScanStatus === "pending" || mostRecentMetaDataScanStatus === "running") {
-      console.log('[DEBUG] Scan is running, attempting to cancel...');
       if (mostRecentMetaDataScan && mostRecentMetaDataScan.scan_id) {
-        console.log('[DEBUG] Cancelling metadata scan with ID:', mostRecentMetaDataScan.scan_id);
         const result = await cancelMetaDataScan(mostRecentMetaDataScan.scan_id);
-        console.log('[DEBUG] Cancel result:', result);
         if (result.success) {
-          console.log('[DEBUG] Metadata scan cancellation requested successfully');
           monitorMetaDataScanStatus(
             activeTarget,
             setMetaDataScans,
@@ -4399,26 +3949,19 @@ function App() {
             setMostRecentMetaDataScanStatus
           );
         } else {
-          console.error('[DEBUG] Failed to cancel metadata scan:', result.error);
+          console.error('Failed to cancel metadata scan:', result.error);
         }
-      } else {
-        console.log('[DEBUG] No scan_id available in mostRecentMetaDataScan');
       }
       return;
     }
 
-    console.log('[DEBUG] Starting new metadata scan...');
-
-    const config = activeTarget ? metaDataScanConfigs[activeTarget.id] : null;
     return initiateMetaDataScan(
       activeTarget,
       monitorMetaDataScanStatus,
       setIsMetaDataScanning,
       setMetaDataScans,
       setMostRecentMetaDataScanStatus,
-      setMostRecentMetaDataScan,
-      null,
-      config
+      setMostRecentMetaDataScan
     );
   };
 
@@ -4432,7 +3975,7 @@ function App() {
         setMostRecentMetaDataScanStatus
       );
     }
-  }, [activeTarget]);
+  }, [activeTarget, wildcardReload]);
 
   useEffect(() => {
     if (activeTarget && activeTarget.id) {
@@ -4453,8 +3996,8 @@ function App() {
   };
 
   const handleOpenROIReport = () => {
-    // G1.7: target-urls are loaded by roiReportQuery (projection 'no-screenshot' - keeps the
-    // HTTP body for client-side scoring, drops base64 screenshots), enabled on open.
+    // G1.7: target-urls are loaded by roiReportQuery (projection 'roi' - scored from the page
+    // bodies while they arrive, without keeping them), enabled on open.
     setShowROIReport(true);
   };
 
@@ -4478,6 +4021,7 @@ function App() {
     setToolsInitialUrls(Array.isArray(urls) ? urls.join('\n') : urls);
     handleCloseHttpxResultsModal();
     handleCloseLiveWebServersResultsModal();
+    handleCloseMetaDataModal();
     navigate('#/tools');
   };
 
@@ -4507,17 +4051,8 @@ function App() {
     setShowAPIIntegrationModal(false);
   };
 
-  const handleImportSuccess = async (result) => {
-    await fetchScopeTargets();
-  };
-
-  const handleConfigUploadSuccess = async (result) => {
-    await fetchScopeTargets();
-  };
-
-  const handleAPIIntegrationSuccess = async (result) => {
-    await fetchScopeTargets();
-  };
+  const handleImportSuccess = () => openAddedTarget();
+  const handleScopeImportSuccess = (result) => openAddedTarget(result?.first_target_id);
 
   const handleOpenSettingsApiKeys = () => {
     setSettingsModalInitialTab('api-keys');
@@ -4602,26 +4137,13 @@ function App() {
             status: session.status || "running",
             final_consolidated_subdomains: session.final_consolidated_subdomains || 0,
             final_live_web_servers: session.final_live_web_servers || 0,
-            config: {
-              amass: config.amass !== false,
-              sublist3r: config.sublist3r !== false,
-              assetfinder: config.assetfinder !== false,
-              gau: config.gau !== false,
-              ctl: config.ctl !== false,
-              subfinder: config.subfinder !== false,
-              consolidate_round1: config.consolidate_httpx_round1 !== false,
-              httpx_round1: config.consolidate_httpx_round1 !== false,
-              shuffledns: config.shuffledns !== false,
-              cewl: config.cewl !== false,
-              consolidate_round2: config.consolidate_httpx_round2 !== false,
-              httpx_round2: config.consolidate_httpx_round2 !== false,
-              gospider: config.gospider !== false,
-              subdomainizer: config.subdomainizer !== false,
-              consolidate_round3: config.consolidate_httpx_round3 !== false,
-              httpx_round3: config.consolidate_httpx_round3 !== false,
-              metadata: (config.metadata !== false) || (config.nuclei_screenshot !== false),
-              nuclei_screenshot: (config.metadata !== false) || (config.nuclei_screenshot !== false)
-            }
+            config: Object.fromEntries(
+              Object.values(AUTO_SCAN_STEP_CONFIG_KEY).map((key) => [key, config[key] !== false])
+            ),
+            steps_run: session.steps_run,
+            skipped_steps: session.skipped_steps,
+            failed_steps: session.failed_steps,
+            error_message: session.error_message,
           };
         }) : [];
         
@@ -4629,7 +4151,6 @@ function App() {
         
         // The config_snapshot is stored in the database during auto scan session creation
         // and allows us to display which tools were enabled for each historical scan
-        console.log('[Auto Scan History] Loaded session data with tool configuration information');
       } else {
         setAutoScanSessions([]);
       }
@@ -4670,6 +4191,23 @@ function App() {
       navigate(withTarget(sectionHash || `#/${wf}/${resolveRememberedSection(wf, target.id)}`));
     }
     await handleActiveSelect(target);
+  };
+
+  // A new target is what people want to work on next. Without an id it is the first one that is new in
+  // the list, as after an import.
+  const openAddedTarget = async (id = null) => {
+    const known = new Set(scopeTargetsRef.current.map((target) => target.id));
+    const added = (await fetchScopeTargets()).find((target) => (id ? target.id === id : !known.has(target.id)));
+    if (!added) return;
+    // The first target of an empty list is selected by the fetch itself.
+    if (activeTargetRef.current?.id !== added.id) {
+      await selectTarget(added);
+    } else if (route.view !== 'workspace') {
+      const workflow = workflowForTargetType(added.type);
+      navigate(serializeHashRoute({
+        view: 'workspace', workflow, sectionId: resolveRememberedSection(workflow, added.id), targetId: added.id,
+      }));
+    }
   };
 
   // Pages that do not depend on a target: title and scroll position once per visit.
@@ -4753,7 +4291,7 @@ function App() {
         targetId: activeTarget.id,
       });
 
-      if (route.view === 'global-scans' || route.view === 'knowledge-base' || route.view === 'docs' || route.view === 'tools' || route.view === 'workflows') {
+      if (PAGE_TITLES[route.view]) {
         lastWorkspaceHash.current = nextHash;
         return;
       }
@@ -4841,51 +4379,8 @@ function App() {
     setShowReverseWhoisManualModal(true);
   };
 
-  const handleReverseWhoisDomainAdd = async (domain) => {
-    if (!activeTarget) {
-      setReverseWhoisError('No active target selected');
-      return;
-    }
-
-    // Check if domain already exists in the current list
-    const domainExists = reverseWhoisDomains.some(existingDomain => 
-      existingDomain.domain.toLowerCase() === domain.toLowerCase()
-    );
-
-    if (domainExists) {
-      setReverseWhoisError(`Domain "${domain}" already exists in the list`);
-      return;
-    }
-
-    try {
-      const response = await targetFetch(`/api/api/reverse-whois-domains`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          scope_target_id: activeTarget.id,
-          domain: domain,
-        }),
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.message || 'Failed to add domain');
-      }
-
-      // Refresh the domains list
-      await fetchReverseWhoisDomains();
-      setReverseWhoisError('');
-      setToastTitle('Success');
-      setToastMessage('Domain added successfully');
-      setShowToast(true);
-      setTimeout(() => setShowToast(false), 3000);
-    } catch (error) {
-      console.error('Error adding domain:', error);
-      setReverseWhoisError(error.message || 'Failed to add domain');
-    }
-  };
+  const handleReverseWhoisDomainAdd = (text) => (
+    addPastedDomains('reverse-whois-domains', text, fetchReverseWhoisDomains, setReverseWhoisError));
 
   const fetchReverseWhoisDomains = async () => {
     if (!activeTarget) return;
@@ -4939,98 +4434,18 @@ function App() {
 
   useEffect(() => {
     if (activeTarget) {
-      const fetchSecurityTrailsCompanyScans = async () => {
-        try {
-          const response = await targetFetch(
-            `/api/scopetarget/${activeTarget.id}/scans/securitytrails-company`
-          );
-          if (!response.ok) {
-            throw new Error('Failed to fetch SecurityTrails Company scans');
-          }
-          const scans = await response.json();
-          if (Array.isArray(scans)) {
-            setSecurityTrailsCompanyScans(scans);
-            if (scans.length > 0) {
-              const mostRecentScan = scans.reduce((latest, scan) => {
-                const scanDate = new Date(scan.created_at);
-                return scanDate > new Date(latest.created_at) ? scan : latest;
-              }, scans[0]);
-              setMostRecentSecurityTrailsCompanyScan(mostRecentScan);
-              setMostRecentSecurityTrailsCompanyScanStatus(mostRecentScan.status);
-            }
-          }
-        } catch (error) {
-          console.error('[SECURITYTRAILS-COMPANY] Error fetching scans:', error);
-        }
-      };
-      fetchSecurityTrailsCompanyScans();
+      monitorSecurityTrailsCompanyScanStatus(
+        activeTarget,
+        setSecurityTrailsCompanyScans,
+        setMostRecentSecurityTrailsCompanyScan,
+        setIsSecurityTrailsCompanyScanning,
+        setMostRecentSecurityTrailsCompanyScanStatus
+      );
     }
   }, [activeTarget]);
 
   useEffect(() => {
-    const checkAllApiKeys = async () => {
-      try {
-        const response = await fetch(
-          `/api/api/api-keys`
-        );
-        if (!response.ok) {
-          throw new Error('Failed to fetch API keys');
-        }
-        const data = await response.json();
-        
-        // Check SecurityTrails API key based on localStorage selection
-        const selectedSecurityTrailsKey = localStorage.getItem('selectedApiKey_SecurityTrails');
-        const hasSecurityTrailsKey = selectedSecurityTrailsKey && 
-          Array.isArray(data) && 
-          data.some(key => 
-            key.tool_name === 'SecurityTrails' && 
-            key.api_key_name === selectedSecurityTrailsKey &&
-            key.key_values?.api_key?.trim() !== ''
-          );
-        setHasSecurityTrailsApiKey(hasSecurityTrailsKey);
-        
-        // Check GitHub API key based on localStorage selection
-        const selectedGitHubKey = localStorage.getItem('selectedApiKey_GitHub');
-        const hasGitHubKey = selectedGitHubKey && 
-          Array.isArray(data) && 
-          data.some(key => 
-            key.tool_name === 'GitHub' && 
-            key.api_key_name === selectedGitHubKey &&
-            key.key_values?.api_key?.trim() !== ''
-          );
-        setHasGitHubApiKey(hasGitHubKey);
-        
-        // Check Censys API key based on localStorage selection
-        const selectedCensysKey = localStorage.getItem('selectedApiKey_Censys');
-        const hasCensysKey = selectedCensysKey && 
-          Array.isArray(data) && 
-          data.some(key => 
-            key.tool_name === 'Censys' && 
-            key.api_key_name === selectedCensysKey &&
-            key.key_values?.app_id?.trim() !== '' && 
-            key.key_values?.app_secret?.trim() !== ''
-          );
-        setHasCensysApiKey(hasCensysKey);
-        
-        // Check Shodan API key based on localStorage selection
-        const selectedShodanKey = localStorage.getItem('selectedApiKey_Shodan');
-        const hasShodanKey = selectedShodanKey && 
-          Array.isArray(data) && 
-          data.some(key => 
-            key.tool_name === 'Shodan' && 
-            key.api_key_name === selectedShodanKey &&
-            key.key_values?.api_key?.trim() !== ''
-          );
-        setHasShodanApiKey(hasShodanKey);
-      } catch (error) {
-        console.error('[API-KEYS] Error checking API keys on mount:', error);
-        setHasSecurityTrailsApiKey(false);
-        setHasGitHubApiKey(false);
-        setHasCensysApiKey(false);
-        setHasShodanApiKey(false);
-      }
-    };
-    checkAllApiKeys();
+    refreshApiKeys();
   }, []);
 
   const handleApiKeySelected = (hasKey, toolName) => {
@@ -5045,279 +4460,41 @@ function App() {
     }
   };
 
-  const handleApiKeyDeleted = async () => {
-    // Re-check all API keys when one is deleted
-    try {
-      const response = await fetch(
-        `/api/api/api-keys`
+  useEffect(() => {
+    if (activeTarget) {
+      monitorCensysCompanyScanStatus(
+        activeTarget,
+        setCensysCompanyScans,
+        setMostRecentCensysCompanyScan,
+        setIsCensysCompanyScanning,
+        setMostRecentCensysCompanyScanStatus
       );
-      if (!response.ok) {
-        throw new Error('Failed to fetch API keys');
-      }
-      const data = await response.json();
-      
-      // Check SecurityTrails API key based on localStorage selection
-      const selectedSecurityTrailsKey = localStorage.getItem('selectedApiKey_SecurityTrails');
-      const hasSecurityTrailsKey = selectedSecurityTrailsKey && 
-        Array.isArray(data) && 
-        data.some(key => 
-          key.tool_name === 'SecurityTrails' && 
-          key.api_key_name === selectedSecurityTrailsKey &&
-          key.key_values?.api_key?.trim() !== ''
-        );
-      
-      // If the selected key no longer exists, remove it from localStorage
-      if (selectedSecurityTrailsKey && !hasSecurityTrailsKey) {
-        localStorage.removeItem('selectedApiKey_SecurityTrails');
-      }
-      setHasSecurityTrailsApiKey(hasSecurityTrailsKey);
-      
-      // Check GitHub API key based on localStorage selection
-      const selectedGitHubKey = localStorage.getItem('selectedApiKey_GitHub');
-      const hasGitHubKey = selectedGitHubKey && 
-        Array.isArray(data) && 
-        data.some(key => 
-          key.tool_name === 'GitHub' && 
-          key.api_key_name === selectedGitHubKey &&
-          key.key_values?.api_key?.trim() !== ''
-        );
-      
-      // If the selected key no longer exists, remove it from localStorage
-      if (selectedGitHubKey && !hasGitHubKey) {
-        localStorage.removeItem('selectedApiKey_GitHub');
-      }
-      setHasGitHubApiKey(hasGitHubKey);
-      
-      // Check Censys API key based on localStorage selection
-      const selectedCensysKey = localStorage.getItem('selectedApiKey_Censys');
-      const hasCensysKey = selectedCensysKey && 
-        Array.isArray(data) && 
-        data.some(key => 
-          key.tool_name === 'Censys' && 
-          key.api_key_name === selectedCensysKey &&
-          key.key_values?.app_id?.trim() !== '' && 
-          key.key_values?.app_secret?.trim() !== ''
-        );
-      
-      // If the selected key no longer exists, remove it from localStorage
-      if (selectedCensysKey && !hasCensysKey) {
-        localStorage.removeItem('selectedApiKey_Censys');
-      }
-      setHasCensysApiKey(hasCensysKey);
-      
-      // Check Shodan API key based on localStorage selection
-      const selectedShodanKey = localStorage.getItem('selectedApiKey_Shodan');
-      const hasShodanKey = selectedShodanKey && 
-        Array.isArray(data) && 
-        data.some(key => 
-          key.tool_name === 'Shodan' && 
-          key.api_key_name === selectedShodanKey &&
-          key.key_values?.api_key?.trim() !== ''
-        );
-      
-      // If the selected key no longer exists, remove it from localStorage
-      if (selectedShodanKey && !hasShodanKey) {
-        localStorage.removeItem('selectedApiKey_Shodan');
-      }
-      setHasShodanApiKey(hasShodanKey);
-    } catch (error) {
-      console.error('[API-KEYS] Error checking API keys after deletion:', error);
-      setHasSecurityTrailsApiKey(false);
-      setHasGitHubApiKey(false);
-      setHasCensysApiKey(false);
-      setHasShodanApiKey(false);
-    }
-  };
-
-  useEffect(() => {
-    if (activeTarget) {
-      const fetchCensysCompanyScans = async () => {
-        try {
-          const response = await targetFetch(
-            `/api/scopetarget/${activeTarget.id}/scans/censys-company`
-          );
-          if (!response.ok) {
-            throw new Error('Failed to fetch Censys Company scans');
-          }
-          const scans = await response.json();
-          if (Array.isArray(scans)) {
-            setCensysCompanyScans(scans);
-            if (scans.length > 0) {
-              const mostRecentScan = scans.reduce((latest, scan) => {
-                const scanDate = new Date(scan.created_at);
-                return scanDate > new Date(latest.created_at) ? scan : latest;
-              }, scans[0]);
-              setMostRecentCensysCompanyScan(mostRecentScan);
-              setMostRecentCensysCompanyScanStatus(mostRecentScan.status);
-            }
-          }
-        } catch (error) {
-          console.error('[CENSYS-COMPANY] Error fetching scans:', error);
-        }
-      };
-      fetchCensysCompanyScans();
     }
   }, [activeTarget]);
 
   useEffect(() => {
     if (activeTarget) {
-      const fetchShodanCompanyScans = async () => {
-        try {
-          const response = await targetFetch(
-            `/api/scopetarget/${activeTarget.id}/scans/shodan-company`
-          );
-          if (!response.ok) {
-            throw new Error('Failed to fetch Shodan Company scans');
-          }
-          const scans = await response.json();
-          if (Array.isArray(scans)) {
-            setShodanCompanyScans(scans);
-            if (scans.length > 0) {
-              const mostRecentScan = scans.reduce((latest, scan) => {
-                const scanDate = new Date(scan.created_at);
-                return scanDate > new Date(latest.created_at) ? scan : latest;
-              }, scans[0]);
-              setMostRecentShodanCompanyScan(mostRecentScan);
-              setMostRecentShodanCompanyScanStatus(mostRecentScan.status);
-            }
-          }
-        } catch (error) {
-          console.error('[SHODAN-COMPANY] Error fetching scans:', error);
-        }
-      };
-      fetchShodanCompanyScans();
+      monitorAmassEnumCompanyScans(
+        activeTarget,
+        setAmassEnumCompanyScans,
+        setMostRecentAmassEnumCompanyScan,
+        setIsAmassEnumCompanyScanning,
+        setMostRecentAmassEnumCompanyScanStatus,
+        setAmassEnumCompanyCloudDomains
+      );
     }
   }, [activeTarget]);
 
-  // Amass Enum Company scans useEffect
   useEffect(() => {
-    // Immediately reset counts when target changes to prevent showing stale data
-    setAmassEnumScannedDomainsCount(0);
-    setAmassEnumCompanyCloudDomains([]);
-    setMostRecentAmassEnumCompanyScan(null);
-    setMostRecentAmassEnumCompanyScanStatus(null);
-    
-    if (activeTarget && !isAmassEnumCompanyScanning) { // Only fetch when not actively scanning
-      const fetchAmassEnumCompanyScans = async () => {
-        try {
-          const response = await targetFetch(
-            `/api/scopetarget/${activeTarget.id}/scans/amass-enum-company`
-          );
-          if (!response.ok) {
-            throw new Error('Failed to fetch Amass Enum Company scans');
-          }
-          const scans = await response.json();
-          if (Array.isArray(scans)) {
-            setAmassEnumCompanyScans(scans);
-            if (scans.length > 0) {
-              const mostRecentScan = scans.reduce((latest, scan) => {
-                const scanDate = new Date(scan.created_at);
-                return scanDate > new Date(latest.created_at) ? scan : latest;
-              }, scans[0]);
-              setMostRecentAmassEnumCompanyScan(mostRecentScan);
-              setMostRecentAmassEnumCompanyScanStatus(mostRecentScan.status);
-              if (isLiveScanOf(activeTarget, mostRecentScan)) {
-                setIsAmassEnumCompanyScanning(true);
-                monitorAmassEnumCompanyScanStatus(mostRecentScan.scan_id, setIsAmassEnumCompanyScanning, setAmassEnumCompanyScans, setMostRecentAmassEnumCompanyScan, setMostRecentAmassEnumCompanyScanStatus, setAmassEnumCompanyCloudDomains, activeTarget);
-              }
-              
-              // Fetch raw results to get actual scanned domains count
-              if (mostRecentScan.scan_id) {
-                const rawResultsResponse = await targetFetch(
-                  `/api/amass-enum-company/${mostRecentScan.scan_id}/raw-results`
-                );
-                if (rawResultsResponse.ok) {
-                  const rawResults = await rawResultsResponse.json();
-                  // Count unique domains from raw results, not total number of results
-                  const uniqueDomains = rawResults ? [...new Set(rawResults.map(result => result.domain))].length : 0;
-                  setAmassEnumScannedDomainsCount(uniqueDomains);
-                } else {
-                  setAmassEnumScannedDomainsCount(0);
-                }
-
-                // Fetch cloud domains for the main card display
-                const cloudDomainsResponse = await targetFetch(
-                  `/api/amass-enum-company/${mostRecentScan.scan_id}/cloud-domains`
-                );
-                if (cloudDomainsResponse.ok) {
-                  const cloudDomains = await cloudDomainsResponse.json();
-                  setAmassEnumCompanyCloudDomains(cloudDomains || []);
-                } else {
-                  setAmassEnumCompanyCloudDomains([]);
-                }
-              }
-            }
-          }
-        } catch (error) {
-          console.error('[AMASS-ENUM-COMPANY] Error fetching scans:', error);
-          setAmassEnumScannedDomainsCount(0);
-          setAmassEnumCompanyCloudDomains([]);
-        }
-      };
-      fetchAmassEnumCompanyScans();
-    }
-  }, [activeTarget, isAmassEnumCompanyScanning]); // Add isAmassEnumCompanyScanning dependency
-
-  // DNSx Company scans useEffect  
-  useEffect(() => {
-    // Immediately reset counts when target changes to prevent showing stale data
-    setDnsxScannedDomainsCount(0);
-    setDnsxCompanyDnsRecords([]);
-    setMostRecentDNSxCompanyScan(null);
-    setMostRecentDNSxCompanyScanStatus(null);
-    
     if (activeTarget) {
-      const fetchDNSxCompanyScans = async () => {
-        try {
-          const response = await targetFetch(
-            `/api/scopetarget/${activeTarget.id}/scans/dnsx-company`
-          );
-          if (!response.ok) {
-            throw new Error('Failed to fetch DNSx Company scans');
-          }
-          const scans = await response.json();
-          if (Array.isArray(scans)) {
-            setDnsxCompanyScans(scans);
-            if (scans.length > 0) {
-              // API returns scans in descending order (newest first), so just use the first one
-              const mostRecentScan = scans[0];
-              setMostRecentDNSxCompanyScan(mostRecentScan);
-              setMostRecentDNSxCompanyScanStatus(mostRecentScan.status);
-              if (isLiveScanOf(activeTarget, mostRecentScan)) {
-                setIsDNSxCompanyScanning(true);
-                monitorDNSxCompanyScanStatus(mostRecentScan.scan_id, setIsDNSxCompanyScanning, setDnsxCompanyScans, setMostRecentDNSxCompanyScan, setMostRecentDNSxCompanyScanStatus, setDnsxCompanyDnsRecords);
-              }
-              
-              // Fetch raw results to get actual scanned domains count
-              if (mostRecentScan.scan_id) {
-                // Get the actual number of root domains that were scanned from the scan configuration
-                // instead of counting discovered DNS records from raw results
-                if (mostRecentScan.domains && Array.isArray(mostRecentScan.domains)) {
-                  setDnsxScannedDomainsCount(mostRecentScan.domains.length);
-                } else {
-                  setDnsxScannedDomainsCount(0);
-                }
-
-                // Fetch DNS records for the main card display
-                const dnsRecordsResponse = await targetFetch(
-                  `/api/dnsx-company/${mostRecentScan.scan_id}/dns-records`
-                );
-                if (dnsRecordsResponse.ok) {
-                  const dnsRecords = await dnsRecordsResponse.json();
-                  setDnsxCompanyDnsRecords(dnsRecords || []);
-                } else {
-                  setDnsxCompanyDnsRecords([]);
-                }
-              }
-            }
-          }
-        } catch (error) {
-          console.error('[DNSX-COMPANY] Error fetching scans:', error);
-          setDnsxScannedDomainsCount(0);
-          setDnsxCompanyDnsRecords([]);
-        }
-      };
-      fetchDNSxCompanyScans();
+      monitorDNSxCompanyScans(
+        activeTarget,
+        setDnsxCompanyScans,
+        setMostRecentDNSxCompanyScan,
+        setIsDNSxCompanyScanning,
+        setMostRecentDNSxCompanyScanStatus,
+        setDnsxCompanyDnsRecords
+      );
     }
   }, [activeTarget]);
 
@@ -5403,54 +4580,6 @@ function App() {
         setIsWAFProbeScanning,
         setMostRecentWAFProbeScanStatus
       );
-    }
-  }, [activeTarget]);
-
-  // Katana Company scans useEffect
-  useEffect(() => {
-    if (activeTarget) {
-      const fetchKatanaCompanyScans = async () => {
-        try {
-          const response = await targetFetch(
-            `/api/scopetarget/${activeTarget.id}/scans/katana-company`
-          );
-          if (!response.ok) {
-            throw new Error('Failed to fetch Katana Company scans');
-          }
-          const scans = await response.json();
-          if (Array.isArray(scans)) {
-            setKatanaCompanyScans(scans);
-            if (scans.length > 0) {
-              const mostRecentScan = scans[0];
-              setMostRecentKatanaCompanyScan(mostRecentScan);
-              setMostRecentKatanaCompanyScanStatus(mostRecentScan.status);
-              
-              // Fetch accumulated cloud assets from the backend API
-              try {
-                const assetsResponse = await targetFetch(
-                  `/api/katana-company/${mostRecentScan.scan_id}/cloud-assets`
-                );
-                if (assetsResponse.ok) {
-                  const assets = await assetsResponse.json();
-                  setKatanaCompanyCloudAssets(assets || []);
-                } else {
-                  console.error('[KATANA-COMPANY] Failed to fetch cloud assets');
-                  setKatanaCompanyCloudAssets([]);
-                }
-              } catch (error) {
-                console.error('[KATANA-COMPANY] Error fetching cloud assets:', error);
-                setKatanaCompanyCloudAssets([]);
-              }
-            } else {
-              setKatanaCompanyCloudAssets([]);
-            }
-          }
-        } catch (error) {
-          console.error('[KATANA-COMPANY] Error fetching scans:', error);
-          setKatanaCompanyCloudAssets([]);
-        }
-      };
-      fetchKatanaCompanyScans();
     }
   }, [activeTarget]);
 
@@ -5724,15 +4853,15 @@ function App() {
     };
   }, [mostRecentWAFProbeScan, mostRecentWAFProbeScanStatus, wafProbeScans]);
 
-  // How the probe's posture reads on the card. The wording is the operator's answer to "will my
-  // scans get blocked", not the probe's internal enum.
+  // What the card says about the firewall of the target: will it block the scans.
   const WAF_POSTURE = {
-    DEFENDED: { text: 'Actively blocking payloads', className: 'text-danger', icon: 'bi-shield-fill-exclamation' },
-    PARTIALLY_DEFENDED: { text: 'Blocks some payload classes', className: 'text-warning', icon: 'bi-shield-fill' },
-    OPEN: { text: 'No inline blocking observed', className: 'text-success', icon: 'bi-shield-slash' },
-    INCONCLUSIVE: { text: 'Blocking behaviour inconclusive', className: 'text-muted', icon: 'bi-question-circle' },
-    UNKNOWN: { text: 'Blocking not characterised', className: 'text-muted', icon: 'bi-question-circle' },
-    REFUSED: { text: 'Probe refused to run', className: 'text-muted', icon: 'bi-slash-circle' },
+    DEFENDED: { text: 'Blocks payloads' },
+    PARTIALLY_DEFENDED: { text: 'Blocks some payloads' },
+    OPEN: { text: 'Blocked nothing' },
+    INCONCLUSIVE: { text: 'Not clear if it blocks payloads' },
+    UNREACHABLE: { text: 'The target did not answer' },
+    UNKNOWN: { text: 'Not known if it blocks payloads' },
+    REFUSED: { text: 'The probe did not run' },
   };
 
   // All three FFUF phases on the card. A scan that ran and found nothing must not look identical
@@ -5790,36 +4919,18 @@ function App() {
     setTimeout(() => setShowToast(false), variant === 'warning' ? 12000 : 3000);
   }, []);
 
-  const loadFuzzRunState = useCallback(async () => {
+  // Reads the run once, and goes on for as long as one is running.
+  const loadFuzzRunState = useCallback(() => pollScan('fuzz-run', activeTarget?.id, async (get) => {
     if (!activeTarget) return null;
-    try {
-      const res = await targetFetch(`/api/fuzz/${activeTarget.id}/latest-run`);
-      if (!res.ok) return null;
-      const data = await res.json();
-      setFfufFlowSteps({ enabled: data.enabled_steps || 0, total: data.total_steps || 0 });
-      setFfufRun(data.run || null);
-      return data.run || null;
-    } catch {
-      return null;
-    }
-  }, [activeTarget]);
+    const data = await get(`/api/fuzz/${activeTarget.id}/latest-run`);
+    setFfufFlowSteps({ enabled: data.enabled_steps || 0, total: data.total_steps || 0 });
+    setFfufRun(data.run || null);
+    if (data.run?.running) return 3000;
+    if (data.run) loadFuzzFindingCount();
+    return null;
+  }), [activeTarget, loadFuzzFindingCount]);
 
-  // Poll while something is running, and once on arrival to discover a run already in flight.
-  useEffect(() => {
-    let live = true;
-    let timer = null;
-    const tick = async () => {
-      const run = await loadFuzzRunState();
-      if (!live) return;
-      if (run && run.running) {
-        timer = setTimeout(tick, 3000);
-      } else if (run && !run.running) {
-        loadFuzzFindingCount();
-      }
-    };
-    tick();
-    return () => { live = false; if (timer) clearTimeout(timer); };
-  }, [loadFuzzRunState, loadFuzzFindingCount]);
+  useEffect(() => { loadFuzzRunState(); }, [loadFuzzRunState]);
 
   const isFFUFRunning = !!(ffufRun && ffufRun.running) || isFFUFFlowRunning;
 
@@ -5895,7 +5006,7 @@ function App() {
     if (started.blocked && started.blocked.length > 0) {
       const covered = `${started.steps} of ${started.steps + started.blocked.length}`;
       notify(`Covering ${covered} steps`,
-        `${started.blocked.length} step(s) will not run:\n\n${started.blocked.join('\n\n')}`,
+        `${countOf(started.blocked.length, 'steps')} will not run:\n\n${started.blocked.join('\n\n')}`,
         'warning');
     }
 
@@ -5980,30 +5091,26 @@ function App() {
 
       const { scan_id: scanId } = await response.json();
 
-      const poll = async () => {
-        if (activeTargetRef.current?.id !== activeTarget.id) return;
-        try {
-          const statusResp = await targetFetch(
-            `/api/consolidated-endpoints/${activeTarget.id}/status/${scanId}`);
-          if (!statusResp.ok) throw new Error('Lost track of the consolidation run');
-          const status = await statusResp.json();
-
-          if (status.status === 'success') {
-            setConsolidatedEndpointCount(status.endpoint_count || 0);
-            setIsConsolidatingEndpoints(false);
-            loadEndpointValidationSummary();
-          } else if (status.status === 'error') {
-            setEndpointWorkflowError(status.error || 'Consolidation failed');
-            setIsConsolidatingEndpoints(false);
-          } else {
-            setTimeout(poll, 1500);
-          }
-        } catch (err) {
-          setEndpointWorkflowError(err.message);
+      pollScan('consolidate-endpoints', activeTarget.id, async (get) => {
+        const status = await get(`/api/consolidated-endpoints/${activeTarget.id}/status/${scanId}`);
+        if (status.status === 'success') {
+          setConsolidatedEndpointCount(status.endpoint_count || 0);
+          if (status.warning) setEndpointWorkflowError(status.warning);
           setIsConsolidatingEndpoints(false);
+          loadEndpointValidationSummary();
+        } else if (status.status === 'error') {
+          setEndpointWorkflowError(status.error || 'Consolidation failed');
+          setIsConsolidatingEndpoints(false);
+        } else {
+          return 1500;
         }
-      };
-      poll();
+        return null;
+      }, {
+        onRefused: () => {
+          setEndpointWorkflowError('The server no longer knows this consolidation. Start it again.');
+          setIsConsolidatingEndpoints(false);
+        },
+      });
     } catch (err) {
       setEndpointWorkflowError(err.message);
       setIsConsolidatingEndpoints(false);
@@ -6025,14 +5132,24 @@ function App() {
       const response = await targetFetch(`/api/endpoint-scan/${activeTarget.id}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ acknowledge })
+        body: JSON.stringify({ acknowledge: acknowledge === true })
       });
 
       if (response.status === 409) {
-        // Either a competing scan, or the probe found the saved credentials are dead. Both are
-        // worth surfacing verbatim; a generic failure hides the one thing the operator can act on.
-        let reason = await response.text();
-        try { reason = JSON.parse(reason).reason || reason; } catch (e) { /* plain text */ }
+        // Either a competing scan, or the WAF probe found something that can spoil the results. The
+        // second one is a person's own decision, so they are asked and not only told.
+        const text = await response.text();
+        let refusal = {};
+        try { refusal = JSON.parse(text) || {}; } catch (e) { /* plain text */ }
+        const reason = refusal.reason || text;
+        if (refusal.acknowledgeable && acknowledge !== true && await confirmDialog({
+          title: 'Investigate anyway?',
+          message: reason,
+          confirmLabel: 'Investigate anyway',
+          variant: 'warning',
+        })) {
+          return handleInvestigateEndpoints(true);
+        }
         setEndpointWorkflowError(reason);
         setIsEndpointScanRunning(false);
         return false;
@@ -6041,7 +5158,7 @@ function App() {
 
       const { run_id: runId } = await response.json();
       // Shared poll loop, also used to resume tracking after a page refresh. It owns
-      // isEndpointScanRunning and the dedupe ref from here on.
+      // isEndpointScanRunning from here on.
       pollEndpointScanRun(runId);
     } catch (err) {
       setEndpointWorkflowError(err.message);
@@ -6140,39 +5257,26 @@ function App() {
     }
   }, [activeTarget]);
 
-  // Guards against two poll loops running at once: a manual Investigate click plus a refresh-resume,
-  // or activeTarget re-firing the mount effect while a scan is already being tracked.
-  const endpointScanPollActiveRef = useRef(false);
-
   const pollEndpointScanRun = useCallback((runId) => {
-    if (!activeTarget || !runId || endpointScanPollActiveRef.current) return;
-    endpointScanPollActiveRef.current = true;
+    if (!activeTarget || !runId) return;
     setIsEndpointScanRunning(true);
-    const poll = async () => {
-      if (activeTargetRef.current?.id !== activeTarget.id) return;
-      try {
-        const statusResp = await targetFetch(`/api/endpoint-scan/${activeTarget.id}/status/${runId}`);
-        if (!statusResp.ok) throw new Error('Lost track of the endpoint scan');
-        const status = await statusResp.json();
-        setEndpointScanRun(status);
-        if (['success', 'partial', 'aborted', 'error', 'cancelled'].includes(status.status)) {
-          endpointScanPollActiveRef.current = false;
-          setIsEndpointScanRunning(false);
-          if (status.status === 'error') {
-            setEndpointWorkflowError(status.error || 'The endpoint scan failed');
-          }
-          loadEndpointValidationSummary();
-          loadConsolidatedEndpointCount();
-        } else {
-          setTimeout(poll, 2000);
-        }
-      } catch (err) {
-        endpointScanPollActiveRef.current = false;
-        setIsEndpointScanRunning(false);
-        setEndpointWorkflowError(err.message);
+    pollScan('endpoint-scan', activeTarget.id, async (get) => {
+      const status = await get(`/api/endpoint-scan/${activeTarget.id}/status/${runId}`);
+      setEndpointScanRun(status);
+      if (!['success', 'partial', 'aborted', 'error', 'cancelled'].includes(status.status)) return 2000;
+      setIsEndpointScanRunning(false);
+      if (status.status === 'error') {
+        setEndpointWorkflowError(status.error || 'The endpoint scan failed');
       }
-    };
-    poll();
+      loadEndpointValidationSummary();
+      loadConsolidatedEndpointCount();
+      return null;
+    }, {
+      onRefused: () => {
+        setIsEndpointScanRunning(false);
+        setEndpointWorkflowError('The server no longer knows this endpoint scan. Start it again.');
+      },
+    });
   }, [activeTarget, loadEndpointValidationSummary]);
 
   const loadEndpointScanRun = useCallback(async () => {
@@ -6221,10 +5325,10 @@ function App() {
     if (!activeTarget) return;
     
     try {
-      const response = await targetFetch(`/api/consolidated-endpoints/${activeTarget.id}`);
+      const response = await targetFetch(`/api/consolidated-endpoints/${activeTarget.id}/count`);
       if (response.ok) {
         const data = await response.json();
-        setConsolidatedEndpointCount(data.length || 0);
+        setConsolidatedEndpointCount(data.count || 0);
       }
     } catch (err) {
       console.error('Error loading consolidated endpoint count:', err);
@@ -6255,8 +5359,6 @@ function App() {
       if (hostsResponse.ok) {
         const hostsData = await hostsResponse.json();
         setManualCrawlAuthHostCount(hostsData?.auth_host_count || 0);
-      } else {
-        setManualCrawlAuthHostCount(0);
       }
 
       if (endpointsResponse.ok) {
@@ -6268,17 +5370,10 @@ function App() {
         setManualCrawlAdjacentHostCount(
           new Set(adjacent.map((e) => e.host).filter(Boolean)).size
         );
-      } else {
-        setManualCrawlDirectCount(0);
-        setManualCrawlAdjacentCount(0);
-        setManualCrawlAdjacentHostCount(0);
       }
     } catch (err) {
+      // The interval below asks again; until then the last numbers stay on the card.
       console.error('Error loading manual crawl metrics:', err);
-      setManualCrawlAuthHostCount(0);
-      setManualCrawlDirectCount(0);
-      setManualCrawlAdjacentCount(0);
-      setManualCrawlAdjacentHostCount(0);
     }
   };
 
@@ -6306,15 +5401,9 @@ function App() {
 
         setManualCrawlConnected(hasLive);
         setManualCrawlLiveSession(liveSession);
-      } else {
-        manualCrawlWasLiveRef.current = false;
-        setManualCrawlConnected(false);
-        setManualCrawlLiveSession(null);
       }
     } catch (err) {
       console.error('Error checking manual crawl connection:', err);
-      setManualCrawlConnected(false);
-      setManualCrawlLiveSession(null);
     }
   };
 
@@ -6494,8 +5583,8 @@ function App() {
   // ACTIVE FLOW DETECTION now runs from the Request Flow Replay card, not a modal. The Detect Flows
   // button starts a run with the config saved in the Configure modal (empty body -> saved config) and
   // the card shows its progress. detectRun is the latest /status object, or a small locally-made
-  // {status:'starting'|'error', ...} while a start is in flight or has failed; null means nothing has
-  // been shown for this target yet.
+  // {status:'starting', ...} while a start is in flight; null means nothing has been shown for this
+  // target yet.
   const [detectRun, setDetectRun] = useState(null);
   const [detectStarting, setDetectStarting] = useState(false);
   const detectPollRef = useRef(null);
@@ -6549,10 +5638,7 @@ function App() {
         if (res.status === 409) {
           setDetectRun({ status: 'running' });
         } else {
-          const msg = (data && (data.message || data.error)) || `Could not start the run (${res.status}).`;
-          setDetectRun({ status: 'error', last_error: msg });
-          setDetectStarting(false);
-          return;
+          throw new Error((data && (data.message || data.error)) || `The server answered ${res.status}.`);
         }
       } else {
         setDetectRun({
@@ -6566,10 +5652,12 @@ function App() {
       detectPollRef.current = setInterval(() => pollDetectStatus(targetId), 1500);
       pollDetectStatus(targetId);
     } catch (err) {
-      setDetectRun({ status: 'error', last_error: `Could not reach the framework: ${err.message}` });
+      notifyScanError('flow-detection', err);
+      setDetectRun(detectRun);
       setDetectStarting(false);
+      return false;
     }
-  }, [activeTarget, detectStarting, stopDetectPolling, pollDetectStatus]);
+  }, [activeTarget, detectRun, detectStarting, stopDetectPolling, pollDetectStatus]);
 
   const handleCancelDetectFlows = useCallback(async () => {
     if (!activeTarget) return;
@@ -6649,57 +5737,43 @@ function App() {
     // Cleared rather than left standing: an error belongs to the target it was read for, and a
     // warning about a target the operator has moved away from is worse than no warning.
     if (!activeTarget) { setAttackVectorReflection(null); setAttackVectorReflectionError(null); return; }
-    try {
-      const res = await targetFetch(`/api/attack-vectors/${activeTarget.id}/reflection-probe/status`);
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        setAttackVectorReflection(null);
-        setAttackVectorReflectionError(body.message
-          || `The reflection status endpoint answered ${res.status}. The counts below are unknown, not zero.`);
-        setIsProbingReflection(false);
-        probeWasRunning.current = false;
-        return;
-      }
-      const data = normalizeReflectionStatus(await res.json());
+    await pollScan('reflection-probe', activeTarget.id, async (get) => {
+      const data = normalizeReflectionStatus(
+        await get(`/api/attack-vectors/${activeTarget.id}/reflection-probe/status`));
       setAttackVectorReflection(data);
       // A run that ended in error reports it here rather than only in a log the operator never
       // opens: a probe that died a third of the way through leaves the rest not_probed, and a
       // not_probed row is an unknown that must not be read as clean.
       setAttackVectorReflectionError(data.run_error || null);
       if (probeWasRunning.current && !data.running) {
-        notify('Reflection probe complete',
-          `${data.grades.xss_candidate_high ?? 0} raw into HTML, `
-          + `${data.grades.xss_candidate_chain ?? 0} needing a chain, `
-          + `${data.grades.xss_candidate_low ?? 0} raw into another type.`);
+        notify('Reflection check finished',
+          `Values that come back unchanged: ${data.grades.xss_candidate_high ?? 0} in HTML, `
+          + `${data.grades.xss_candidate_chain ?? 0} that need a second step, `
+          + `${data.grades.xss_candidate_low ?? 0} in other responses.`);
       }
       probeWasRunning.current = data.running;
       // The server is the authority on whether a run is still going, not the click that started
       // it. Reloading the page during a probe would otherwise leave the button enabled and let
       // an operator start a second run against the same target.
       setIsProbingReflection(data.running);
-    } catch (err) {
-      setAttackVectorReflection(null);
-      setAttackVectorReflectionError(`The reflection status could not be read: ${err.message}`);
-      setIsProbingReflection(false);
-      probeWasRunning.current = false;
-    }
+      return data.running ? 3000 : null;
+    }, {
+      // The last counts and the running state stay: one lost answer says nothing about the run.
+      onRetry: (error) => setAttackVectorReflectionError(
+        `The reflection status could not be read, trying again: ${error.message}`),
+      onRefused: (error) => {
+        setAttackVectorReflection(null);
+        setAttackVectorReflectionError(`${error.message} The counts below are unknown, not zero.`);
+        setIsProbingReflection(false);
+        probeWasRunning.current = false;
+      },
+    });
   }, [activeTarget, notify]);
 
   useEffect(() => { loadAttackVectorReflection(); }, [loadAttackVectorReflection]);
 
-  // Polled only while a run is in flight, and KEYED on that flag so the interval is created when a
-  // run starts rather than on whatever the flag happened to be when the effect first ran.
-  useEffect(() => {
-    if (!activeTarget || !isProbingReflection) return undefined;
-    const timer = setInterval(() => { loadAttackVectorReflection(); }, 3000);
-    return () => clearInterval(timer);
-  }, [activeTarget, isProbingReflection, loadAttackVectorReflection]);
-
-  // NO OPTIONS AND NO CONFIRM. There used to be a second button that opted the run in to sending
-  // POST and PATCH body probes, with a confirm dialog in front of it, because probing a body field
-  // meant writing to the estate. Both are gone: the PASSIVE pass reads a body field out of the
-  // request and response the crawl already stored, so Investigate never sends a verb that changes
-  // data and there is nothing left to consent to.
+  // NO OPTIONS AND NO CONFIRM. Investigate sends no request that may change data unless the user
+  // turned on one of the two switches for it in its settings, so there is nothing to ask here.
   const handleProbeReflection = async () => {
     if (!activeTarget) return;
     setIsProbingReflection(true);
@@ -6711,8 +5785,8 @@ function App() {
       if (!res.ok) {
         // The server's own sentence, not a replacement for it: it says whether there is nothing to
         // probe, or a run already going and which one, and both are the answer the operator needs.
-        const why = data.message || `The reflection probe could not be started (${res.status}).`;
-        notify('Reflection probe failed', why, 'warning');
+        const why = data.message || `Investigate could not be started (HTTP ${res.status}).`;
+        notify('Investigate did not start', why, 'warning');
         setAttackVectorReflectionError(why);
         setIsProbingReflection(false);
         return false;
@@ -6732,7 +5806,7 @@ function App() {
       await loadAttackVectorReflection();
       await loadTriageRunStatus();
     } catch (err) {
-      notify('Reflection probe failed', err.message, 'warning');
+      notify('Investigate did not start', err.message, 'warning');
       setAttackVectorReflectionError(err.message);
       setIsProbingReflection(false);
       return false;
@@ -6750,8 +5824,12 @@ function App() {
         { method: 'POST' });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        notify('Cancel failed', data.message || 'No reflection probe is running for this target.',
+        notify('Cancel failed', data.message || 'Investigate is not running for this target.',
           'warning');
+      } else {
+        // Cancel ends all of Investigate, so no triage run is on its way any more.
+        triageExpectedUntil.current = 0;
+        setTriageAwaiting(false);
       }
       await loadAttackVectorReflection();
     } catch (err) {
@@ -6784,17 +5862,8 @@ function App() {
 
   const loadTriageRunStatus = useCallback(async () => {
     if (!activeTarget) { setTriageRunStatus(null); setTriageRunError(null); return; }
-    try {
-      const res = await targetFetch(`/api/triage/${activeTarget.id}/run/status`);
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        setTriageRunStatus(null);
-        setTriageRunError(body.message
-          || `The triage status endpoint answered ${res.status}. How much of this target the `
-            + 'classifiers measured is unknown, which is not the same as clean.');
-        return;
-      }
-      const data = normalizeTriageStatus(await res.json());
+    await pollScan('triage-run', activeTarget.id, async (get) => {
+      const data = normalizeTriageStatus(await get(`/api/triage/${activeTarget.id}/run/status`));
       setTriageRunStatus(data);
       setTriageRunError(null);
       if (data.running) {
@@ -6803,36 +5872,34 @@ function App() {
       } else if (triageExpectedUntil.current && Date.now() > triageExpectedUntil.current) {
         triageExpectedUntil.current = 0;
         setTriageAwaiting(false);
-        setTriageRunError('Investigate finished its reflection passes and no triage run started '
-          + 'behind them. No classifier has asked this target anything on this run, which is a gap '
-          + 'in coverage and not a clean result.');
+        setTriageRunError('Investigate checked for reflection, but its attack checks did not start. '
+          + 'So they tested nothing this time, and that is not a clean result. Start Investigate again.');
       }
       if (triageWasRunning.current && !data.running) {
         const c = data.coverage || {};
-        notify('Triage classifiers complete',
-          `${Number(c.Positive || 0)} verdict rows fired, ${Number(c.Unknown || 0)} of `
-          + `${Number(c.VerdictRows || 0)} are not known. Open the triage coverage to see what was `
-          + 'not answered and why.');
+        notify('Investigate finished',
+          `${Number(c.Positive || 0)} worth scanning, ${Number(c.Unknown || 0)} of `
+          + `${Number(c.VerdictRows || 0)} without an answer. Open Triage coverage to see why.`);
       }
       triageWasRunning.current = data.running;
-    } catch (err) {
-      setTriageRunStatus(null);
-      setTriageRunError(`The triage status could not be read: ${err.message}. How much of this `
-        + 'target the classifiers measured is unknown, which is not the same as clean.');
-    }
+      // Polled through the whole of Investigate: while the reflection passes are still going, while
+      // the chained triage run has not appeared yet, and while it is running.
+      return data.running || probeWasRunning.current || triageExpectedUntil.current ? 3000 : null;
+    }, {
+      onRetry: (error) => setTriageRunError(
+        `The triage status could not be read, trying again: ${error.message}. The numbers shown are from before that.`),
+      onRefused: (error) => {
+        setTriageRunStatus(null);
+        setTriageRunError(`${error.message} It is not known how much of this target was tested, `
+          + 'and that is not the same as clean.');
+      },
+    });
   }, [activeTarget, notify]);
 
-  useEffect(() => { loadTriageRunStatus(); }, [loadTriageRunStatus]);
+  // Read again when the reflection passes start or end, because the triage run is chained behind them.
+  useEffect(() => { loadTriageRunStatus(); }, [loadTriageRunStatus, isProbingReflection]);
 
   const triageRunning = !!(triageRunStatus && triageRunStatus.running);
-  useEffect(() => {
-    if (!activeTarget) return undefined;
-    // Polled through the whole of Investigate: while the reflection passes are still going, while
-    // the chained triage run has not appeared yet, and while it is running.
-    if (!isProbingReflection && !triageAwaiting && !triageRunning) return undefined;
-    const timer = setInterval(() => { loadTriageRunStatus(); }, 3000);
-    return () => clearInterval(timer);
-  }, [activeTarget, isProbingReflection, triageAwaiting, triageRunning, loadTriageRunStatus]);
 
   // ONE LINE ON THE CARD, in the same strip the reflection progress already uses. Never absent: a
   // target whose classifiers have never run says exactly that, because never having asked is the
@@ -6845,8 +5912,8 @@ function App() {
     ? {
       running: true,
       unknown: true,
-      text: 'Investigate is on its reflection passes. The classifier pass has not started yet, so '
-        + 'nothing has been measured for this run.',
+      text: 'Investigate checks first which values come back in a response. The attack checks '
+        + 'start after that.',
     }
     : triageCardLine(triageRunStatus);
 
@@ -6888,7 +5955,7 @@ function App() {
       }
       await loadAttackVectorCounts();
       notify('Attack vectors consolidated', data.summary
-        || `${data.total ?? 0} unique vectors across ${data.hosts ?? 0} host(s).`);
+        || `${countOf(data.total ?? 0, 'unique vectors')} on ${countOf(data.hosts ?? 0, 'hosts')}.`);
     } catch (err) {
       notify('Consolidation failed', err.message, 'warning');
     } finally {
@@ -6930,8 +5997,13 @@ function App() {
 
   useEffect(() => {
     if (!activeTarget || !anyVectorToolRunning) return undefined;
-    const timer = setInterval(() => {
-      VECTOR_TOOL_CATEGORY.forEach((_category, key) => loadVectorToolStatus(key));
+    // On a large target a round can take longer than the pause between two, so rounds never overlap.
+    let asking = false;
+    const timer = setInterval(async () => {
+      if (asking) return;
+      asking = true;
+      await Promise.all([...VECTOR_TOOL_CATEGORY.keys()].map(loadVectorToolStatus));
+      asking = false;
     }, 3000);
     return () => clearInterval(timer);
   }, [activeTarget, anyVectorToolRunning, loadVectorToolStatus]);
@@ -6939,9 +6011,13 @@ function App() {
   const startVectorToolScan = async (tool) => {
     const category = VECTOR_TOOL_CATEGORY.get(tool.key);
     if (!activeTarget || !category) return null;
-    const data = await apiPost(`/api/${category}/${activeTarget.id}/${tool.key}/scan`, {});
-    if (activeTargetRef.current?.id === activeTarget.id) await loadVectorToolStatus(tool.key);
-    return data;
+    // Also after a refusal: "already running" means another window or an assistant started it, and the
+    // card has to show that run.
+    try {
+      return await apiPost(`/api/${category}/${activeTarget.id}/${tool.key}/scan`, {});
+    } finally {
+      if (activeTargetRef.current?.id === activeTarget.id) await loadVectorToolStatus(tool.key);
+    }
   };
 
   const handleAttackToolAction = (action, tool) => {
@@ -7114,7 +6190,6 @@ function App() {
   };
   const handleHeaderCookieAction = (action) => {
     // Placeholder - Header/Cookie Enumeration (fuzzing, investigate, results) will be built here soon.
-    console.log('[Header/Cookie Enumeration] action:', action);
   };
   // Per-category count of documented auth flows for the active target, shown on the Authentication card.
   const fetchAuthFlowCounts = async (targetId) => {
@@ -7216,21 +6291,6 @@ function App() {
     } catch (error) { console.error('Error fetching security controls count:', error); }
     setThreatModelCounts(counts);
   };
-  // steps and security_controls are stored as JSON TEXT and come back from the API as strings, so
-  // they are parsed once here rather than in the render. A row whose JSON is malformed keeps the
-  // rest of the threat: losing a whole finding because one column will not parse is worse than
-  // showing it with an empty step list.
-  const parseThreatJSON = (value, fallback) => {
-    if (!value) return fallback;
-    if (Array.isArray(value)) return value;
-    try {
-      const parsed = JSON.parse(value);
-      return Array.isArray(parsed) ? parsed : fallback;
-    } catch (error) {
-      console.error('Error parsing threat model JSON column:', error);
-      return fallback;
-    }
-  };
   // threatModelResults is keyed by STRIDE category, so the total is the sum of the six buckets.
   const threatModelResultCount = Object.values(threatModelResults || {})
     .reduce((total, list) => total + (Array.isArray(list) ? list.length : 0), 0);
@@ -7289,8 +6349,8 @@ function App() {
           if (!grouped[key]) grouped[key] = [];
           grouped[key].push({
             ...threat,
-            steps: parseThreatJSON(threat.steps, []),
-            security_controls: parseThreatJSON(threat.security_controls, []),
+            steps: threatSteps(threat.steps),
+            security_controls: threatControls(threat.security_controls),
           });
         });
       }
@@ -7699,7 +6759,28 @@ function App() {
     if (activeTarget) {
       try {
         // Refresh individual tool scan data to update domain counts on cards
-        
+
+        // The Trim window also deletes network ranges, and the server takes what was trimmed
+        // out of both consolidated lists.
+        monitorAmassIntelScanStatus(
+          activeTarget,
+          setAmassIntelScans,
+          setMostRecentAmassIntelScan,
+          setIsAmassIntelScanning,
+          setMostRecentAmassIntelScanStatus,
+          setAmassIntelNetworkRanges
+        );
+        monitorMetabigorCompanyScanStatus(
+          activeTarget,
+          setMetabigorCompanyScans,
+          setMostRecentMetabigorCompanyScan,
+          setIsMetabigorCompanyScanning,
+          setMostRecentMetabigorCompanyScanStatus,
+          setMetabigorNetworkRanges
+        );
+        fetchConsolidatedNetworkRanges(activeTarget, setConsolidatedNetworkRanges, setConsolidatedNetworkRangesCount);
+        fetchConsolidatedCompanyDomains(activeTarget, setConsolidatedCompanyDomains, setConsolidatedCompanyDomainsCount);
+
         // Refresh Google Dorking domains
         await fetchGoogleDorkingDomains();
         
@@ -7752,71 +6833,24 @@ function App() {
         );
         
         // Refresh DNSx Company scans
-        const fetchDNSxCompanyScansRefresh = async () => {
-          try {
-            const response = await targetFetch(
-              `/api/scopetarget/${activeTarget.id}/scans/dnsx-company`
-            );
-            if (!response.ok) {
-              throw new Error('Failed to fetch DNSx Company scans');
-            }
-            const scans = await response.json();
-            if (Array.isArray(scans)) {
-              setDnsxCompanyScans(scans);
-              if (scans.length > 0) {
-                const mostRecentScan = scans[0];
-                setMostRecentDNSxCompanyScan(mostRecentScan);
-                setMostRecentDNSxCompanyScanStatus(mostRecentScan.status);
-              }
-            }
-          } catch (error) {
-            console.error('[DNSX-COMPANY] Error refreshing scans:', error);
-          }
-        };
-        fetchDNSxCompanyScansRefresh();
-        
+        monitorDNSxCompanyScans(
+          activeTarget,
+          setDnsxCompanyScans,
+          setMostRecentDNSxCompanyScan,
+          setIsDNSxCompanyScanning,
+          setMostRecentDNSxCompanyScanStatus,
+          setDnsxCompanyDnsRecords
+        );
+
         // Refresh Katana Company scans
-        const fetchKatanaCompanyScansRefresh = async () => {
-          try {
-            const response = await targetFetch(
-              `/api/scopetarget/${activeTarget.id}/scans/katana-company`
-            );
-            if (!response.ok) {
-              throw new Error('Failed to fetch Katana Company scans');
-            }
-            const scans = await response.json();
-            if (Array.isArray(scans)) {
-              setKatanaCompanyScans(scans);
-              if (scans.length > 0) {
-                const mostRecentScan = scans[0];
-                setMostRecentKatanaCompanyScan(mostRecentScan);
-                setMostRecentKatanaCompanyScanStatus(mostRecentScan.status);
-                
-                // Fetch accumulated cloud assets for the card count
-                try {
-                  const assetsResponse = await targetFetch(
-                    `/api/katana-company/target/${activeTarget.id}/cloud-assets`
-                  );
-                  if (assetsResponse.ok) {
-                    const assets = await assetsResponse.json();
-                    setKatanaCompanyCloudAssets(assets || []);
-                  } else {
-                    setKatanaCompanyCloudAssets([]);
-                  }
-                } catch (error) {
-                  console.error('[KATANA-COMPANY] Error fetching cloud assets:', error);
-                  setKatanaCompanyCloudAssets([]);
-                }
-              } else {
-                setKatanaCompanyCloudAssets([]);
-              }
-            }
-          } catch (error) {
-            console.error('[KATANA-COMPANY] Error refreshing scans:', error);
-          }
-        };
-        fetchKatanaCompanyScansRefresh();
-        
+        monitorKatanaCompanyScanStatus(
+          activeTarget,
+          setKatanaCompanyScans,
+          setMostRecentKatanaCompanyScan,
+          setIsKatanaCompanyScanning,
+          setMostRecentKatanaCompanyScanStatus,
+          setKatanaCompanyCloudAssets
+        );
       } catch (error) {
         console.error('Error refreshing individual tool scan data after deletion:', error);
       }
@@ -7881,7 +6915,7 @@ function App() {
                 for (const wildcardTarget of wildcardTargets) {
                   try {
                     const liveWebServersResponse = await targetFetch(
-                      `/api/api/scope-targets/${wildcardTarget.id}/target-urls`
+                      `/api/api/scope-targets/${wildcardTarget.id}/target-urls?lean=true`
                     );
                     
                     if (liveWebServersResponse.ok) {
@@ -8513,7 +7547,7 @@ function App() {
         const msg = await res.text().catch(() => '');
         throw new Error(msg || `Failed to switch workflow (${res.status})`);
       }
-      await Promise.all([fetchScopeTargets({ keepOpen: true }), fetchCustomWorkflows()]);
+      await Promise.all([fetchScopeTargets(), fetchCustomWorkflows()]);
       return true;
     },
     [fetchCustomWorkflows]
@@ -8672,11 +7706,13 @@ function App() {
     getNucleiImpactfulFindings,
     getNucleiSelectedTargetsCount,
     getNucleiSelectedTemplatesCount,
+    nucleiConfig,
     getNucleiTotalFindings,
     getResultLength,
     getWildcardNucleiImpactfulFindings,
     getWildcardNucleiSelectedTargetsCount,
     getWildcardNucleiSelectedTemplatesCount,
+    wildcardNucleiConfig,
     getWildcardNucleiTotalFindings,
     googleDorkingDomains,
     handleAddAttackVectorManually,
@@ -8811,6 +7847,7 @@ function App() {
     hasSecurityTrailsApiKey,
     hasShodanApiKey,
     httpxScans,
+    isAdmin,
     isAmassEnumCompanyScanning,
     isAmassIntelScanning,
     isArjunScanning,
@@ -9102,6 +8139,7 @@ function App() {
         errorMessage={errorMessage}
         scopeTargets={scopeTargets}
         customWorkflows={customWorkflows}
+        practiceOpen={practiceOpen}
       /></Suspense>)}
 
       {showAccountSecurityModal && (<Suspense fallback={null}><AccountSecurityModal
@@ -9125,7 +8163,7 @@ function App() {
         show={showSettingsModal}
         handleClose={handleCloseSettingsModal}
         initialTab={settingsModalInitialTab}
-        onApiKeyDeleted={handleApiKeyDeleted}
+        onApiKeyDeleted={refreshApiKeys}
         onApiKeySelected={handleApiKeySelected}
         onOpenImport={() => {
           handleCloseSettingsModal();
@@ -9161,7 +8199,7 @@ function App() {
         <ConfigUploadModal
           show={showConfigUploadModal}
           handleClose={handleCloseConfigUploadModal}
-          onSuccess={handleConfigUploadSuccess}
+          onSuccess={handleScopeImportSuccess}
           initialFileType={configUploadFileType}
         />
       </Suspense>
@@ -9170,7 +8208,7 @@ function App() {
         <APIIntegrationModal
           show={showAPIIntegrationModal}
           handleClose={handleCloseAPIIntegrationModal}
-          onSuccess={handleAPIIntegrationSuccess}
+          onSuccess={handleScopeImportSuccess}
         />
       </Suspense>
 
@@ -9208,7 +8246,7 @@ function App() {
         show={Boolean(amassResultsTab)}
         onHide={handleCloseAmassResults}
         scopeTarget={activeTarget?.scope_target || ''}
-        scan={mostRecentAmassScan}
+        scan={resultRun(mostRecentAmassScan, amassScans)}
         subdomains={subdomains}
         dnsRecords={dnsRecords}
         cloudDomains={cloudDomains}
@@ -9225,7 +8263,7 @@ function App() {
       {showAmassIntelResultsModal && (<Suspense fallback={null}><AmassIntelResultsModal
         showAmassIntelResultsModal={showAmassIntelResultsModal}
         handleCloseAmassIntelResultsModal={handleCloseAmassIntelResultsModal}
-        amassIntelResults={mostRecentAmassIntelScan}
+        amassIntelResults={resultRun(mostRecentAmassIntelScan, amassIntelScans)}
         setShowToast={setShowToast}
       /></Suspense>)}
 
@@ -9238,38 +8276,38 @@ function App() {
       {showHttpxResultsModal && (<Suspense fallback={null}><HttpxResultsModal
         showHttpxResultsModal={showHttpxResultsModal}
         handleCloseHttpxResultsModal={handleCloseHttpxResultsModal}
-        httpxResults={mostRecentHttpxScan}
+        httpxResults={resultRun(mostRecentHttpxScan, httpxScans)}
         onPopulateBurp={handleOpenToolsWithUrls}
       /></Suspense>)}
 
       {showGauResultsModal && (<Suspense fallback={null}><GauResultsModal
         showGauResultsModal={showGauResultsModal}
         handleCloseGauResultsModal={handleCloseGauResultsModal}
-        gauResults={mostRecentGauScan}
+        gauResults={resultRun(mostRecentGauScan, gauScans)}
       /></Suspense>)}
 
       {showSublist3rResultsModal && (<Suspense fallback={null}><Sublist3rResultsModal
         showSublist3rResultsModal={showSublist3rResultsModal}
         handleCloseSublist3rResultsModal={handleCloseSublist3rResultsModal}
-        sublist3rResults={mostRecentSublist3rScan}
+        sublist3rResults={resultRun(mostRecentSublist3rScan, sublist3rScans)}
       /></Suspense>)}
 
       {showAssetfinderResultsModal && (<Suspense fallback={null}><AssetfinderResultsModal
         showAssetfinderResultsModal={showAssetfinderResultsModal}
         handleCloseAssetfinderResultsModal={handleCloseAssetfinderResultsModal}
-        assetfinderResults={mostRecentAssetfinderScan}
+        assetfinderResults={resultRun(mostRecentAssetfinderScan, assetfinderScans)}
       /></Suspense>)}
 
       {showCTLResultsModal && (<Suspense fallback={null}><CTLResultsModal
         showCTLResultsModal={showCTLResultsModal}
         handleCloseCTLResultsModal={handleCloseCTLResultsModal}
-        ctlResults={mostRecentCTLScan}
+        ctlResults={resultRun(mostRecentCTLScan, ctlScans)}
       /></Suspense>)}
 
       {showCTLCompanyResultsModal && (<Suspense fallback={null}><CTLCompanyResultsModal
         showCTLCompanyResultsModal={showCTLCompanyResultsModal}
         handleCloseCTLCompanyResultsModal={handleCloseCTLCompanyResultsModal}
-        ctlCompanyResults={mostRecentCTLCompanyScan}
+        ctlCompanyResults={resultRun(mostRecentCTLCompanyScan, ctlCompanyScans)}
         setShowToast={setShowToast}
       /></Suspense>)}
 
@@ -9282,7 +8320,7 @@ function App() {
       {showCloudEnumResultsModal && (<Suspense fallback={null}><CloudEnumResultsModal
         showCloudEnumResultsModal={showCloudEnumResultsModal}
         handleCloseCloudEnumResultsModal={handleCloseCloudEnumResultsModal}
-        cloudEnumResults={mostRecentCloudEnumScan}
+        cloudEnumResults={resultRun(mostRecentCloudEnumScan, cloudEnumScans)}
         setShowToast={setShowToast}
       /></Suspense>)}
 
@@ -9296,7 +8334,7 @@ function App() {
         show={showAmassEnumCompanyResultsModal}
         handleClose={handleCloseAmassEnumCompanyResultsModal}
         activeTarget={activeTarget}
-        mostRecentAmassEnumCompanyScan={mostRecentAmassEnumCompanyScan}
+        mostRecentAmassEnumCompanyScan={resultRun(mostRecentAmassEnumCompanyScan, amassEnumCompanyScans)}
       /></Suspense>)}
 
       {showAmassEnumCompanyHistoryModal && (<Suspense fallback={null}><AmassEnumCompanyHistoryModal
@@ -9309,7 +8347,7 @@ function App() {
         show={showDNSxCompanyResultsModal}
         handleClose={handleCloseDNSxCompanyResultsModal}
         activeTarget={activeTarget}
-        mostRecentDNSxCompanyScan={mostRecentDNSxCompanyScan}
+        mostRecentDNSxCompanyScan={resultRun(mostRecentDNSxCompanyScan, dnsxCompanyScans)}
       /></Suspense>)}
 
       {showDNSxCompanyHistoryModal && (<Suspense fallback={null}><DNSxCompanyHistoryModal
@@ -9321,28 +8359,28 @@ function App() {
       {showSubfinderResultsModal && (<Suspense fallback={null}><SubfinderResultsModal
         showSubfinderResultsModal={showSubfinderResultsModal}
         handleCloseSubfinderResultsModal={handleCloseSubfinderResultsModal}
-        subfinderResults={mostRecentSubfinderScan}
+        subfinderResults={resultRun(mostRecentSubfinderScan, subfinderScans)}
       /></Suspense>)}
 
       {showShuffleDNSResultsModal && (<Suspense fallback={null}><ShuffleDNSResultsModal
         showShuffleDNSResultsModal={showShuffleDNSResultsModal}
         handleCloseShuffleDNSResultsModal={handleCloseShuffleDNSResultsModal}
-        shuffleDNSResults={mostRecentShuffleDNSScan}
+        shuffleDNSResults={resultRun(mostRecentShuffleDNSScan, shuffleDNSScans)}
       /></Suspense>)}
 
       {showReconResultsModal && (<Suspense fallback={null}><ReconResultsModal
         showReconResultsModal={showReconResultsModal}
         handleCloseReconResultsModal={handleCloseReconResultsModal}
         amassResults={{ status: mostRecentAmassScan?.status, result: subdomains, execution_time: mostRecentAmassScan?.execution_time }}
-        sublist3rResults={mostRecentSublist3rScan}
-        assetfinderResults={mostRecentAssetfinderScan}
-        gauResults={mostRecentGauScan}
-        ctlResults={mostRecentCTLScan}
-        subfinderResults={mostRecentSubfinderScan}
-        shuffleDNSResults={mostRecentShuffleDNSScan}
-        gospiderResults={mostRecentGoSpiderScan}
-        subdomainizerResults={mostRecentSubdomainizerScan}
-        cewlResults={mostRecentShuffleDNSCustomScan}
+        sublist3rResults={resultRun(mostRecentSublist3rScan, sublist3rScans)}
+        assetfinderResults={resultRun(mostRecentAssetfinderScan, assetfinderScans)}
+        gauResults={resultRun(mostRecentGauScan, gauScans)}
+        ctlResults={resultRun(mostRecentCTLScan, ctlScans)}
+        subfinderResults={resultRun(mostRecentSubfinderScan, subfinderScans)}
+        shuffleDNSResults={resultRun(mostRecentShuffleDNSScan, shuffleDNSScans)}
+        gospiderResults={resultRun(mostRecentGoSpiderScan, gospiderScans)}
+        subdomainizerResults={resultRun(mostRecentSubdomainizerScan, subdomainizerScans)}
+        cewlResults={resultRun(mostRecentShuffleDNSCustomScan, shuffleDNSCustomScans)}
       /></Suspense>)}
 
       {showUniqueSubdomainsModal && (<Suspense fallback={null}><UniqueSubdomainsModal
@@ -9362,19 +8400,19 @@ function App() {
       {showCeWLResultsModal && (<Suspense fallback={null}><CeWLResultsModal
         showCeWLResultsModal={showCeWLResultsModal}
         handleCloseCeWLResultsModal={handleCloseCeWLResultsModal}
-        cewlResults={mostRecentShuffleDNSCustomScan}
+        cewlResults={resultRun(mostRecentShuffleDNSCustomScan, shuffleDNSCustomScans)}
       /></Suspense>)}
 
       {showGoSpiderResultsModal && (<Suspense fallback={null}><GoSpiderResultsModal
         showGoSpiderResultsModal={showGoSpiderResultsModal}
         handleCloseGoSpiderResultsModal={handleCloseGoSpiderResultsModal}
-        gospiderResults={mostRecentGoSpiderScan}
+        gospiderResults={resultRun(mostRecentGoSpiderScan, gospiderScans)}
       /></Suspense>)}
 
       {showSubdomainizerResultsModal && (<Suspense fallback={null}><SubdomainizerResultsModal
         showSubdomainizerResultsModal={showSubdomainizerResultsModal}
         handleCloseSubdomainizerResultsModal={handleCloseSubdomainizerResultsModal}
-        subdomainizerResults={mostRecentSubdomainizerScan}
+        subdomainizerResults={resultRun(mostRecentSubdomainizerScan, subdomainizerScans)}
       /></Suspense>)}
 
       <AppShell
@@ -9383,6 +8421,7 @@ function App() {
         lastWorkspaceHash={lastWorkspaceHash}
         toolsInitialUrls={toolsInitialUrls}
         onToolsInitialUrlsUsed={clearToolsInitialUrls}
+        settingsOpen={showSettingsModal}
       >
         {activeTarget?.type === 'Company' && <CompanyWorkflow />}
         {activeTarget?.type === 'Wildcard' && <WildcardWorkflow />}
@@ -9410,8 +8449,6 @@ function App() {
           targetURLs={configureMetaDataQuery.data}
           loading={configureMetaDataQuery.isLoading}
           error={configureMetaDataQuery.isLoadingError ? configureMetaDataQuery.error : null}
-          onSaveConfig={handleSaveMetaDataConfig}
-          currentConfig={activeTarget ? metaDataScanConfigs[activeTarget.id] : null}
         />
       </Suspense>
       <Suspense fallback={<div />}>
@@ -9439,7 +8476,7 @@ function App() {
       {showMetabigorCompanyResultsModal && (<Suspense fallback={null}><MetabigorCompanyResultsModal
         showMetabigorCompanyResultsModal={showMetabigorCompanyResultsModal}
         handleCloseMetabigorCompanyResultsModal={handleCloseMetabigorCompanyResultsModal}
-        metabigorCompanyResults={mostRecentMetabigorCompanyScan}
+        metabigorCompanyResults={resultRun(mostRecentMetabigorCompanyScan, metabigorCompanyScans)}
         setShowToast={setShowToast}
       /></Suspense>)}
 
@@ -9493,7 +8530,7 @@ function App() {
         <Suspense fallback={null}><SecurityTrailsCompanyResultsModal
           show={showSecurityTrailsCompanyResultsModal}
           handleClose={handleCloseSecurityTrailsCompanyResultsModal}
-          scan={mostRecentSecurityTrailsCompanyScan}
+          scan={resultRun(mostRecentSecurityTrailsCompanyScan, securityTrailsCompanyScans)}
         /></Suspense>
       )}
 
@@ -9506,7 +8543,7 @@ function App() {
       {showCensysCompanyResultsModal && (<Suspense fallback={null}><CensysCompanyResultsModal
         show={showCensysCompanyResultsModal}
         handleClose={handleCloseCensysCompanyResultsModal}
-        scan={mostRecentCensysCompanyScan}
+        scan={resultRun(mostRecentCensysCompanyScan, censysCompanyScans)}
         setShowToast={setShowToast}
       /></Suspense>)}
 
@@ -9518,7 +8555,7 @@ function App() {
       {showGitHubReconResultsModal && (<Suspense fallback={null}><GitHubReconResultsModal
         show={showGitHubReconResultsModal}
         handleClose={handleCloseGitHubReconResultsModal}
-        scan={mostRecentGitHubReconScan}
+        scan={resultRun(mostRecentGitHubReconScan, gitHubReconScans)}
         setShowToast={setShowToast}
       /></Suspense>)}
       {showGitHubReconHistoryModal && (<Suspense fallback={null}><GitHubReconHistoryModal
@@ -9529,7 +8566,7 @@ function App() {
       {showShodanCompanyResultsModal && (<Suspense fallback={null}><ShodanCompanyResultsModal
         show={showShodanCompanyResultsModal}
         handleClose={handleCloseShodanCompanyResultsModal}
-        scan={mostRecentShodanCompanyScan}
+        scan={resultRun(mostRecentShodanCompanyScan, shodanCompanyScans)}
         setShowToast={setShowToast}
       /></Suspense>)}
       {showShodanCompanyHistoryModal && (<Suspense fallback={null}><ShodanCompanyHistoryModal
@@ -9541,7 +8578,6 @@ function App() {
         show={showAddWildcardTargetsModal}
         handleClose={handleCloseAddWildcardTargetsModal}
         consolidatedCompanyDomains={consolidatedCompanyDomains}
-        onAddWildcardTarget={handleAddWildcardTarget}
         scopeTargets={scopeTargets}
         fetchScopeTargets={fetchScopeTargets}
         investigateResults={mostRecentInvestigateScan?.result ? JSON.parse(mostRecentInvestigateScan.result) : []}
@@ -9582,7 +8618,6 @@ function App() {
         show={showCloudEnumConfigModal}
         handleClose={handleCloseCloudEnumConfigModal}
         activeTarget={activeTarget}
-        onSaveConfig={handleCloudEnumConfigSave}
       /></Suspense>)}
 
       {showNucleiConfigModal && (<Suspense fallback={null}><NucleiConfigModal
@@ -9609,7 +8644,6 @@ function App() {
         handleClose={handleCloseKatanaCompanyConfigModal}
         activeTarget={activeTarget}
         consolidatedCompanyDomains={consolidatedCompanyDomains}
-        onSaveConfig={handleKatanaCompanyConfigSave}
       /></Suspense>)}
 
       {showKatanaCompanyResultsModal && (<Suspense fallback={null}><KatanaCompanyResultsModal
@@ -9779,6 +8813,7 @@ function App() {
       {showRefreshSessionModal && (<Suspense fallback={null}><RefreshSessionModal
         show={showRefreshSessionModal}
         handleClose={handleCloseRefreshSessionModal}
+        onManageSessions={() => { handleCloseRefreshSessionModal(); handleOpenManageSessionsModal(); }}
         scopeTargetId={activeTarget?.id}
         scopeTargetUrl={activeTarget?.scope_target}
       /></Suspense>)}

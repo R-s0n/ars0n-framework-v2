@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateInvestigateScan = async (
   activeTarget,
@@ -28,14 +28,9 @@ const initiateInvestigateScan = async (
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate investigate scan');
-    }
+    await throwIfRefused(response);
 
     setIsInvestigateScanning(true);
-    
-    const responseData = await response.json();
-    console.log('Investigate scan initiated:', responseData);
 
     monitorInvestigateScanStatus(
       activeTarget,
@@ -46,7 +41,7 @@ const initiateInvestigateScan = async (
     );
 
   } catch (error) {
-    notifyScanError('Investigate scan', error);
+    notifyScanError('investigate', error, activeTarget?.id);
     console.error('Error initiating investigate scan:', error);
     setIsInvestigateScanning(false);
     return false;

@@ -119,7 +119,7 @@ test('the summary status is the most interesting one, in the contract ranking', 
   // from the one analytics cookie that was sent and summarised as not_reflected. Go's
   // reflectionStatusRanking is the authority; this asserts the three layers still match it.
   assert.deepStrictEqual(reflection.STATUSES, [
-    'reflected_raw', 'reflected_observed', 'reflected_encoded', 'blocked', 'error',
+    'reflected_raw', 'reflected_in_location', 'reflected_observed', 'reflected_encoded', 'blocked', 'error',
     'is_credential', 'probe_refused', 'not_reflected', 'needs_browser', 'not_probed',
   ]);
   // The ones that mean "something happened worth reading" keep their RELATIVE order and stay

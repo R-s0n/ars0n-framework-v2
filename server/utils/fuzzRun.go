@@ -144,8 +144,8 @@ func RunFuzzFlow(w http.ResponseWriter, r *http.Request) {
 			"refused":         true,
 			"acknowledgeable": true,
 			"estimate":        totalEstimate,
-			"reason": fmt.Sprintf("This flow is about %s requests across %d step(s). Send "+
-				"acknowledge:true to run it anyway.", formatCount(totalEstimate), len(runnable)),
+			"reason": fmt.Sprintf("This flow sends about %s requests in %s. Send "+
+				"acknowledge:true to run it anyway.", formatCount(totalEstimate), plural(len(runnable), "step")),
 		})
 		return
 	}
@@ -249,9 +249,21 @@ func executeFuzzFlow(runID, scopeTargetID, flowID string, steps []FuzzStep) {
 			continue
 		}
 
-		if err := os.WriteFile(reqFile, []byte(rendered.Raw), 0o644); err != nil {
+		err := os.WriteFile(reqFile, []byte(rendered.Raw), 0o644)
+		if err == nil {
+			err = writeFuzzLists(rendered)
+		}
+		if err != nil {
 			updateFuzzStepRun(ctx, stepRunID, "error", 0, "could not write the request file: "+err.Error(), "")
 			failures = append(failures, stepLabel(step))
+			done++
+			bumpFuzzRun(ctx, runID, done, newFindings)
+			continue
+		}
+
+		if silent := fuzzHostSilent(ctx, runID, scopeTargetID, step, dir, scope); silent != "" {
+			updateFuzzStepRun(ctx, stepRunID, "error", 0, silent, "")
+			failures = append(failures, stepLabel(step)+": "+silent)
 			done++
 			bumpFuzzRun(ctx, runID, done, newFindings)
 			continue
@@ -289,6 +301,9 @@ func executeFuzzFlow(runID, scopeTargetID, flowID string, steps []FuzzStep) {
 				killFfufForRun(runID)
 			}
 			detail := fmt.Sprintf("ffuf exited with %v", runErr)
+			if line := ffufErrorLine(string(out)); line != "" {
+				detail = "ffuf could not run this step: " + line
+			}
 			if timedOut {
 				detail = fmt.Sprintf("timed out after %s; the ffuf process was signalled inside its "+
 					"container so it could not keep sending requests", fuzzStepTimeout)
@@ -317,8 +332,8 @@ func executeFuzzFlow(runID, scopeTargetID, flowID string, steps []FuzzStep) {
 		if interrupted {
 			cancelled = true
 			updateFuzzStepRun(ctx, stepRunID, "cancelled", res.New, fmt.Sprintf(
-				"Cancelled while this step was running. ffuf stopped early and wrote what it had, so "+
-					"the %d finding(s) here are real but the step did not cover its whole wordlist.",
+				"Cancelled while this step was running, so it did not use its whole word list. "+
+					"New findings before that: %d.",
 				res.New), string(out))
 			done++
 			bumpFuzzRun(ctx, runID, done, newFindings)
@@ -380,9 +395,24 @@ func executeFuzzFlow(runID, scopeTargetID, flowID string, steps []FuzzStep) {
 		// stop, which is not the same as something going wrong.
 		status = "cancelled"
 		failures = append(failures, fmt.Sprintf(
-			"cancelled by the operator after %d of %d step(s)", done, len(steps)))
+			"cancelled after %d of %s", done, plural(len(steps), "step")))
 	}
 	finishFuzzRun(ctx, runID, status, done, newFindings, started, strings.Join(failures, " | "))
+}
+
+// ffufErrorLine finds what ffuf said went wrong. It prints its reasons as a short list and then a
+// hundred lines of help, so the exit status alone sends the reader looking for a needle.
+func ffufErrorLine(out string) string {
+	_, after, found := strings.Cut(out, "Encountered error(s)")
+	if !found {
+		return ""
+	}
+	for _, line := range strings.Split(after, "\n") {
+		if reason, isReason := strings.CutPrefix(strings.TrimSpace(line), "* "); isReason {
+			return firstLineOf(reason)
+		}
+	}
+	return ""
 }
 
 // fuzzStoreOutcome is what one step's report amounted to, so the caller can report the MEASUREMENT
@@ -699,8 +729,8 @@ func (s fuzzSignature) describe() string {
 	if s.kind == "size" {
 		return fmt.Sprintf("%d with %d bytes", s.status, s.size)
 	}
-	return fmt.Sprintf("%d with %d word(s) and %d line(s), its length tracking the payload",
-		s.status, s.words, s.lines)
+	return fmt.Sprintf("%d with %s and %s, its length following the payload",
+		s.status, plural(s.words, "word"), plural(s.lines, "line"))
 }
 
 // recommend is the options patch that would have excluded this signature at source.
@@ -861,16 +891,14 @@ func fuzzStepDetail(res fuzzStoreOutcome) string {
 		// and that reads as "the wall was everything" when the wall was exactly what was excluded.
 		kept := res.Parsed - res.Suppressed
 		detail := fmt.Sprintf(
-			"%d of %d responses were identical (%s), so they are this endpoint's baseline rather than "+
-				"findings and were not stored. %d exception(s) kept.",
+			"%d of %d responses were identical (%s). This is the normal answer of the endpoint, so they "+
+				"were not stored as findings. Other responses kept: %d.",
 			res.Suppressed, res.Parsed, res.Signature, kept)
 		if res.Recommend != "" {
-			detail += fmt.Sprintf(" Set %s on this step to exclude it at source and spend the next "+
-				"run's requests on something else.", res.Recommend)
+			detail += fmt.Sprintf(" Set %s on this step to filter it out in the next run.", res.Recommend)
 		} else {
 			// No filter excludes this wall without discarding something kept alongside it.
-			detail += " No response filter excludes that group without also discarding one of the " +
-				"exceptions, so it is left to the noise guard rather than pushed into ffuf."
+			detail += " No filter removes that answer without also removing one of the others."
 		}
 		return detail
 	case res.Parsed == 0:
@@ -878,13 +906,12 @@ func fuzzStepDetail(res fuzzStoreOutcome) string {
 		// asserted that no matcher was configured, and printed that against a step whose options
 		// carried both -mc all and -fw 6, which is the kind of confident wrong explanation that costs
 		// an operator an hour.
-		return "ffuf completed and nothing survived this step's matchers and filters. On a step whose " +
-			"filters were derived from a previous run that is the intended outcome: it means every " +
-			"response looked like the baseline being excluded. Widen the wordlist rather than the " +
-			"filters, or check the filters against option_reference if that is unexpected."
+		return "ffuf finished, but no response passed the matchers and filters of this step. If you set " +
+			"the filters from an earlier run, this means every response was the normal answer. Try a " +
+			"longer word list, or check the filters."
 	case res.New == 0:
-		return fmt.Sprintf("%d response(s) matched, all of them already known from an earlier run.",
-			res.Parsed)
+		return fmt.Sprintf("%s matched, all known from an earlier run.",
+			plural(res.Parsed, "response"))
 	}
 	return ""
 }
@@ -893,7 +920,7 @@ func updateFuzzStepRun(ctx context.Context, id, status string, found int, detail
 	if id == "" {
 		return
 	}
-	dbPool.Exec(ctx, `
+	SaveScanRow(`
 		UPDATE fuzz_step_runs SET status = $1, findings_new = $2, detail = NULLIF($3,''),
 		    stdout = NULLIF($4,'') WHERE id = $5`, status, found, detail, clipText(stdout, 20000), id)
 }
@@ -905,7 +932,7 @@ func bumpFuzzRun(ctx context.Context, runID string, done, found int) {
 
 func finishFuzzRun(ctx context.Context, runID, status string, done, found int,
 	started time.Time, errText string) {
-	dbPool.Exec(ctx, `
+	SaveScanRow(`
 		UPDATE fuzz_runs SET status = $1, steps_done = $2, findings_new = $3,
 		    execution_time = $4, error = NULLIF($5,'') WHERE id = $6`,
 		status, done, found, time.Since(started).String(), errText, runID)
@@ -950,8 +977,8 @@ func GetFuzzRunStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if stepsBlocked > 0 {
 		out["blocked_warning"] = fmt.Sprintf(
-			"%d step(s) were refused before this run started and did not send anything. This run "+
-				"covers %d step(s), not %d.", stepsBlocked, stepsTotal, stepsTotal+stepsBlocked)
+			"This run covers %d of %s. The others could not start and sent nothing.",
+			stepsTotal, plural(stepsTotal+stepsBlocked, "step"))
 	}
 	if errText != nil {
 		out["error"] = *errText

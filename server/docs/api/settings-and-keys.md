@@ -7,25 +7,29 @@ summary: Rate limits, headers, keys and webhooks.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **95** (from 801 registered API bindings).
+Total endpoints in this group: **102** (from 813 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |
 | `GET` | `/api/admin/audit-log` | Admin only |
-| `GET` | `/api/admin/invites` | Admin only |
-| `POST` | `/api/admin/invites` | Admin only |
-| `DELETE` | `/api/admin/invites/{id}` | Admin only |
-| `GET` | `/api/admin/users` | Admin only |
-| `PATCH` | `/api/admin/users/{id}` | Admin only |
-| `POST` | `/api/api-populator/process` | Signed-in user (api:write) |
+| `GET` | `/api/admin/invites` | Admin only, from a signed-in browser |
+| `POST` | `/api/admin/invites` | Admin only, from a signed-in browser |
+| `DELETE` | `/api/admin/invites/{id}` | Admin only, from a signed-in browser |
+| `GET` | `/api/admin/users` | Admin only, from a signed-in browser |
+| `PATCH` | `/api/admin/users/{id}` | Admin only, from a signed-in browser |
+| `POST` | `/api/admin/users/{id}/reset-password` | Admin only, from a signed-in browser |
+| `POST` | `/api/admin/users/{id}/reset-two-factor` | Admin only, from a signed-in browser |
+| `POST` | `/api/api-populator/process` | Admin only |
 | `GET` | `/api/api/ai-api-keys` | Admin only |
 | `POST` | `/api/api/ai-api-keys` | Admin only |
 | `DELETE` | `/api/api/ai-api-keys/{id}` | Admin only |
 | `PUT` | `/api/api/ai-api-keys/{id}` | Admin only |
 | `GET` | `/api/api/api-keys` | Admin only |
 | `POST` | `/api/api/api-keys` | Admin only |
+| `GET` | `/api/api/api-keys/status` | Signed-in user (api:read) |
 | `DELETE` | `/api/api/api-keys/{id}` | Admin only |
 | `PUT` | `/api/api/api-keys/{id}` | Admin only |
+| `PUT` | `/api/api/api-keys/{id}/select` | Admin only |
 | `GET` | `/api/api/auto-scan-config` | Signed-in user (api:read) |
 | `POST` | `/api/api/auto-scan-config` | Admin only |
 | `GET` | `/api/api/auto-scan-state/{target_id}` | Target viewer, editor, owner, or admin (api:read) |
@@ -65,10 +69,13 @@ Total endpoints in this group: **95** (from 801 registered API bindings).
 | `GET` | `/api/api/target-urls/{id}` | Target viewer, editor, owner, or admin (api:read) |
 | `PUT` | `/api/api/target-urls/{id}/roi-score` | Target editor, owner, or admin (api:write) |
 | `GET` | `/api/api/target-urls/{id}/screenshot` | Target viewer, editor, owner, or admin (api:read) |
+| `GET` | `/api/assistant/events` | Signed-in user (api:read) |
+| `POST` | `/api/assistant/events` | Signed-in user (api:write) |
 | `GET` | `/api/attack-surface-asset-counts/{scope_target_id}` | Target viewer, editor, owner, or admin (api:read) |
 | `GET` | `/api/discovered-endpoints/{scan_id}` | Target viewer, editor, owner, or admin (api:read) |
 | `GET` | `/api/dnsx-config/{scope_target_id}` | Target viewer, editor, owner, or admin (api:read) |
 | `POST` | `/api/dnsx-config/{scope_target_id}` | Target editor, owner, or admin (api:write) |
+| `GET` | `/api/encryption-status` | Admin only |
 | `POST` | `/api/endpoint-investigation/{scope_target_id}` | Target editor, owner, or admin (api:write) |
 | `GET` | `/api/endpoint-investigation/{scope_target_id}/results` | Target viewer, editor, owner, or admin (api:read) |
 | `GET` | `/api/endpoint-investigation/{scope_target_id}/status/{scan_id}` | Target viewer, editor, owner, or admin (api:read) |
@@ -112,7 +119,7 @@ Total endpoints in this group: **95** (from 801 registered API bindings).
 
 | Field | Value | Meaning |
 | --- | --- | --- |
-| `amass_rate_limit`, `httpx_rate_limit`, `ctl_rate_limit`, etc. | Integer | Per-tool rate limit stored in global settings. |
+| `amass_rate_limit`, `httpx_rate_limit`, `nuclei_rate_limit`, etc. | Integer | Per-tool rate limit stored in global settings. |
 | `custom_user_agent`, `custom_header` | String | Optional HTTP headers sent by HTTP-capable tools. |
 
 ## Examples

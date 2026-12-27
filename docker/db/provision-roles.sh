@@ -187,7 +187,9 @@ DECLARE
         'arjun_scans',
         'x8_scans',
         'waf_probe_scans',
-        'vector_scans'
+        'vector_scans',
+        'endpoint_scan_runs',
+        'mcp_server_config'
     ];
 BEGIN
     FOREACH tbl IN ARRAY allowed_tables LOOP

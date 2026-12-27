@@ -972,7 +972,8 @@ module.exports = {
       + 'named lead and never a proof of impact until it is reproduced by hand.',
     lies: 'The template set decides what could ever appear here, so an empty result says those '
       + 'templates matched nothing rather than that the target is clean. Rows accumulate across '
-      + 'every successful scan, so a re-run adds to this rather than replacing it.',
+      + 'every scan that saved results, so a re-run adds to this rather than replacing it. partial '
+      + 'means one of them was stopped early.',
     next: 'get_nuclei_finding_summary, list_nuclei_templates, manage_redirect',
     learn: 'kb://reports/rejected/false-positives',
     derived: true,
@@ -980,11 +981,11 @@ module.exports = {
 
   get_nuclei_finding_summary: {
     step: S_SCANNING,
-    tool: 'Severity-grouped counts and entries across every successful nuclei scan on this target.',
+    tool: 'Severity-grouped counts and entries across every nuclei scan of this target that saved '
+      + 'results. partial means one of them was stopped early.',
     vuln: 'The critical and high groups are where a template matched something with a known exploit; '
       + 'the info group is almost always a fingerprint rather than a finding.',
-    lies: 'The counts and the lists are not the same population: info is returned as a count only '
-      + 'and low is capped at 25 entries. The totals aggregate every scan ever run, so they climb on '
+    lies: 'info is returned as a count only. The totals aggregate every scan ever run, so they climb on '
       + 're-runs without the target changing.',
     next: 'query_nuclei_findings, manage_threat_model',
     derived: true,

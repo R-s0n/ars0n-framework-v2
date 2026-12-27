@@ -102,6 +102,8 @@ func LoadProbeContext(scopeTargetID string) ProbeContext {
 		WHERE scope_target_id = $1
 		  AND status IN ('success','partial','aborted')
 		  AND result IS NOT NULL
+		  -- A probe of a host that was down measured nothing, so an earlier one still counts.
+		  AND COALESCE(posture, '') <> 'UNREACHABLE'
 		ORDER BY created_at DESC
 		LIMIT 1`, scopeTargetID).Scan(&scanID, &status, &resultJSON, &createdAt)
 	if err != nil || resultJSON == nil {
@@ -255,9 +257,9 @@ func LoadProbeContext(scopeTargetID string) ProbeContext {
 		if aw.Verdict == "credentials_not_honoured" {
 			// Running now would fingerprint the login wall and call it the application. Every
 			// verdict would be wrong in the same direction, which is worse than no verdicts.
-			pc.Refuse = "The probe found this target's saved credentials are not being accepted. " +
-				"Validate would measure the login wall rather than the application. Refresh the " +
-				"session in the FFUF configuration, or recapture with the manual crawl, then retry."
+			pc.Refuse = "The WAF probe found that this target no longer accepts the saved session. This step " +
+				"would then test the sign-in page and not the application. Refresh the session or record " +
+				"the login again, and then run the probe again."
 		}
 	}
 
@@ -289,9 +291,9 @@ func LoadProbeContext(scopeTargetID string) ProbeContext {
 	// ---- posture-driven refusals and brakes ----------------------------------------------
 	switch pc.Posture {
 	case "INCONCLUSIVE":
-		pc.Refuse = "The probe's control arm was blocked, meaning this target refuses benign " +
-			"traffic. Nothing Validate measured would describe the application. Investigate why " +
-			"the probe's control requests were blocked before running this."
+		pc.Refuse = "The WAF probe was blocked even with harmless requests. The results of this step can " +
+			"then describe the block and not the application. Look at the WAF probe results first, or " +
+			"run the probe again."
 	case "DEFENDED":
 		pc.SafeRPS = pc.SafeRPS / 2
 		pc.Assumptions = append(pc.Assumptions,

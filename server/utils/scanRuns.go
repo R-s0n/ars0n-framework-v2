@@ -154,7 +154,7 @@ func BeginScanRun(kind, runID string) (context.Context, func()) {
 	scanRunsMu.Lock()
 	e := scanRuns[runID]
 	if e == nil {
-		ctx, cancel := context.WithCancelCause(context.Background())
+		ctx, cancel := context.WithCancelCause(withRunTargetHTTP(context.Background(), kind, runID))
 		e = &scanRunEntry{
 			kind:      kind,
 			runID:     runID,
@@ -209,6 +209,7 @@ func BeginScanRun(kind, runID string) (context.Context, func()) {
 				scanProgressMu.Lock()
 				delete(scanProgressLast, runID)
 				scanProgressMu.Unlock()
+				startRowCheck(kind, runID)
 				return
 			}
 			scanRunsMu.Unlock()
@@ -309,7 +310,7 @@ func ScanStopCauseOf(ctx context.Context) (*StopCause, bool) {
 }
 
 // ScanStopped reports whether the run has been stopped either via ctx cancellation or via a
-// 'cancelled' status written to its database row.
+// 'cancelled' status written to its database row. It waits while the database is away.
 func ScanStopped(ctx context.Context, kindKey, runID string) bool {
 	if ctx != nil && ctx.Err() != nil {
 		return true
@@ -326,12 +327,15 @@ func ScanStopped(ctx context.Context, kindKey, runID string) bool {
 		return false
 	}
 	var cancelled bool
-	err := dbPool.QueryRow(context.Background(), fmt.Sprintf(
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	err := readRunValue(ctx, fmt.Sprintf(
 		`SELECT %s = 'cancelled' FROM %s WHERE %s = $1::uuid`,
 		kind.statusCol(), kind.Table, kind.idCol(),
-	), runID).Scan(&cancelled)
+	), runID, &cancelled)
 	if err != nil {
-		return false
+		return ctx.Err() != nil
 	}
 	if cancelled {
 		log.Printf("[INFO] %s scan %s was cancelled; stopping before the next step", kind.Key, runID)
@@ -532,6 +536,16 @@ func ReportScanProgress(ctx context.Context, kindKey, runID string, done, total 
 	if _, err := dbPool.Exec(writeCtx, q, done, totalVal, nullableTextParam(label), nullableTextParam(item), runID); err != nil {
 		log.Printf("[WARN] ReportScanProgress(%s, %s) failed: %v", kind.Key, runID, err)
 	}
+}
+
+// ReportScanStep is ReportScanProgress without the limit of one write per second. It is for scans with
+// few, long steps that run side by side: two can end in the same second, and the count would then stay
+// wrong until the next one ends.
+func ReportScanStep(ctx context.Context, kindKey, runID string, done, total int, label, item string) {
+	scanProgressMu.Lock()
+	delete(scanProgressLast, strings.TrimSpace(runID))
+	scanProgressMu.Unlock()
+	ReportScanProgress(ctx, kindKey, runID, done, total, label, item)
 }
 
 // sleepCtx sleeps for d or returns early with ctx.Err() if ctx is cancelled.

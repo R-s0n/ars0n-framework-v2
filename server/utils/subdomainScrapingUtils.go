@@ -104,29 +104,19 @@ type SubfinderScanStatus struct {
 func RunSublist3rScan(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[INFO] Received request to run Sublist3r scan")
 	var requestData struct {
+		ScopeTargetID     string  `json:"scope_target_id,omitempty"`
 		FQDN              string  `json:"fqdn"`
 		AutoScanSessionID *string `json:"auto_scan_session_id,omitempty"`
 	}
-
 	if err := json.NewDecoder(r.Body).Decode(&requestData); err != nil {
-		log.Printf("[ERROR] Failed to decode request body: %v", err)
 		http.Error(w, "Invalid request body", http.StatusBadRequest)
 		return
 	}
 
-	domain := requestData.FQDN
-	wildcardDomain := "*." + domain
-	log.Printf("[INFO] Processing Sublist3r scan request for domain: %s", domain)
-
-	query := `SELECT id FROM scope_targets WHERE type = 'Wildcard' AND scope_target = $1`
-	var scopeTargetID string
-	err := dbPool.QueryRow(context.Background(), query, wildcardDomain).Scan(&scopeTargetID)
-	if err != nil {
-		log.Printf("[ERROR] No matching wildcard scope target found for domain %s: %v", domain, err)
-		http.Error(w, "No matching wildcard scope target found.", http.StatusBadRequest)
+	scopeTargetID, domain, ok := wildcardRunTarget(w, r, requestData.ScopeTargetID, requestData.FQDN)
+	if !ok {
 		return
 	}
-	log.Printf("[INFO] Found matching scope target ID: %s", scopeTargetID)
 
 	scanID := uuid.New().String()
 	log.Printf("[INFO] Generated new scan ID: %s", scanID)
@@ -140,7 +130,7 @@ func RunSublist3rScan(w http.ResponseWriter, r *http.Request) {
 		insertQuery = `INSERT INTO sublist3r_scans (scan_id, domain, status, scope_target_id) VALUES ($1, $2, $3, $4)`
 		args = []interface{}{scanID, domain, "pending", scopeTargetID}
 	}
-	_, err = dbPool.Exec(context.Background(), insertQuery, args...)
+	_, err := dbPool.Exec(context.Background(), insertQuery, args...)
 	if err != nil {
 		log.Printf("[ERROR] Failed to create Sublist3r scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
@@ -379,7 +369,7 @@ func parseHackerTargetSubdomains(body, domain string) ([]string, error) {
 func UpdateSublist3rScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating Sublist3r scan status for scan ID %s to %s", scanID, status)
 	query := `UPDATE sublist3r_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Sublist3r scan status: %v", err)
 		return
@@ -505,23 +495,17 @@ func GetSublist3rScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 
 func RunAssetfinderScan(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
-		FQDN              string  `json:"fqdn" binding:"required"`
+		ScopeTargetID     string  `json:"scope_target_id,omitempty"`
+		FQDN              string  `json:"fqdn"`
 		AutoScanSessionID *string `json:"auto_scan_session_id,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.FQDN == "" {
-		http.Error(w, "Invalid request body. `fqdn` is required.", http.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
 		return
 	}
 
-	domain := payload.FQDN
-	wildcardDomain := fmt.Sprintf("*.%s", domain)
-
-	query := `SELECT id FROM scope_targets WHERE type = 'Wildcard' AND scope_target = $1`
-	var scopeTargetID string
-	err := dbPool.QueryRow(context.Background(), query, wildcardDomain).Scan(&scopeTargetID)
-	if err != nil {
-		log.Printf("[ERROR] No matching wildcard scope target found for domain %s", domain)
-		http.Error(w, "No matching wildcard scope target found.", http.StatusBadRequest)
+	scopeTargetID, domain, ok := wildcardRunTarget(w, r, payload.ScopeTargetID, payload.FQDN)
+	if !ok {
 		return
 	}
 
@@ -535,7 +519,7 @@ func RunAssetfinderScan(w http.ResponseWriter, r *http.Request) {
 		insertQuery = `INSERT INTO assetfinder_scans (scan_id, domain, status, scope_target_id) VALUES ($1, $2, $3, $4)`
 		args = []interface{}{scanID, domain, "pending", scopeTargetID}
 	}
-	_, err = dbPool.Exec(context.Background(), insertQuery, args...)
+	_, err := dbPool.Exec(context.Background(), insertQuery, args...)
 	if err != nil {
 		log.Printf("[ERROR] Failed to create scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
@@ -594,7 +578,7 @@ func ExecuteAndParseAssetfinderScan(scanID, domain string) {
 	if err != nil && !limited {
 		log.Printf("[ERROR] Assetfinder scan failed for %s: %v", domain, err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
-		UpdateAssetfinderScanStatus(scanID, "error", "", stderr.String(), cmd.String(), execTime)
+		UpdateAssetfinderScanStatus(scanID, "error", "", toolErrorText(err, stderr.String()), cmd.String(), execTime)
 		return
 	}
 
@@ -619,7 +603,7 @@ func ExecuteAndParseAssetfinderScan(scanID, domain string) {
 func UpdateAssetfinderScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating Assetfinder scan status for %s to %s", scanID, status)
 	query := `UPDATE assetfinder_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Assetfinder scan status for %s: %v", scanID, err)
 	} else {
@@ -745,24 +729,17 @@ func GetAssetfinderScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 
 func RunGauScan(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
-		FQDN              string  `json:"fqdn" binding:"required"`
+		ScopeTargetID     string  `json:"scope_target_id,omitempty"`
+		FQDN              string  `json:"fqdn"`
 		AutoScanSessionID *string `json:"auto_scan_session_id,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.FQDN == "" {
-		http.Error(w, "Invalid request body. `fqdn` is required.", http.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
 		return
 	}
 
-	domain := payload.FQDN
-	wildcardDomain := fmt.Sprintf("*.%s", domain)
-
-	// Get the scope target ID
-	query := `SELECT id FROM scope_targets WHERE type = 'Wildcard' AND scope_target = $1`
-	var scopeTargetID string
-	err := dbPool.QueryRow(context.Background(), query, wildcardDomain).Scan(&scopeTargetID)
-	if err != nil {
-		log.Printf("[ERROR] No matching wildcard scope target found for domain %s", domain)
-		http.Error(w, "No matching wildcard scope target found.", http.StatusBadRequest)
+	scopeTargetID, domain, ok := wildcardRunTarget(w, r, payload.ScopeTargetID, payload.FQDN)
+	if !ok {
 		return
 	}
 
@@ -776,7 +753,7 @@ func RunGauScan(w http.ResponseWriter, r *http.Request) {
 		insertQuery = `INSERT INTO gau_scans (scan_id, domain, status, scope_target_id) VALUES ($1, $2, $3, $4)`
 		args = []interface{}{scanID, domain, "pending", scopeTargetID}
 	}
-	_, err = dbPool.Exec(context.Background(), insertQuery, args...)
+	_, err := dbPool.Exec(context.Background(), insertQuery, args...)
 	if err != nil {
 		log.Printf("[ERROR] Failed to create scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
@@ -795,12 +772,7 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 	log.Printf("[INFO] Starting GAU scan for domain %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
 
-	// Get rate limit and custom HTTP settings
-	rateLimit := GetGauRateLimit()
-	_, _ = GetCustomHTTPSettings() // GAU doesn't support custom headers or user agent
-	log.Printf("[INFO] Using rate limit of %d for GAU scan", rateLimit)
-	log.Printf("[DEBUG] Note: GAU does not support custom headers or user agent")
-
+	// GAU asks archives, not the target, so it never gets the custom header or User-Agent.
 	// The operator's stored Wildcard configuration for gau, if any. Absent is the normal case and
 	// leaves the command line below byte-identical to what it was before this store existed.
 	gauSettings := wildcardStoredSettings(ctx,
@@ -863,7 +835,7 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 		gauCancel()
 		log.Printf("[ERROR] GAU scan failed for %s: %v", domain, err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
-		UpdateGauScanStatus(scanID, "error", "", wildcardAnnotatedStderr(stderr.String(), configNotes), cmd.String(), execTime)
+		UpdateGauScanStatus(scanID, "error", "", wildcardAnnotatedStderr(toolErrorText(err, stderr.String()), configNotes), cmd.String(), execTime)
 		return
 	}
 	gauCancel()
@@ -882,6 +854,7 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 			"gau",
 			domain,
 			"--providers", "wayback,otx,urlscan",
+			"--json",
 			"--subs",
 			"--threads", "5",
 			"--timeout", "30",
@@ -901,7 +874,9 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 		stdout.Reset()
 		stderr.Reset()
 		retryCtx, retryCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(45*time.Minute))
-		cmd, stopRetry := NewTaggedDockerCommand(retryCtx, scanID, dockerCmd)
+		// The stored command is the one whose results are stored, so this replaces the first attempt's.
+		var stopRetry func()
+		cmd, stopRetry = NewTaggedDockerCommand(retryCtx, scanID, dockerCmd)
 		log.Printf("[INFO] No results from first attempt, trying second attempt with command: %s", cmd.String())
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
@@ -917,9 +892,11 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 				UpdateGauScanStatus(scanID, "cancelled", "", wildcardAnnotatedStderr(stderr.String(), configNotes), cmd.String(), time.Since(startTime).String())
 				return
 			}
-			if retryLimited {
-				result = partial
+			if !retryLimited {
+				UpdateGauScanStatus(scanID, "error", "", wildcardAnnotatedStderr(stderr.String(), configNotes), cmd.String(), time.Since(startTime).String())
+				return
 			}
+			result = partial
 		} else {
 			retryCancel()
 			result = stdout.String()
@@ -1022,7 +999,7 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 func UpdateGauScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating GAU scan status for %s to %s", scanID, status)
 	query := `UPDATE gau_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update GAU scan status for %s: %v", scanID, err)
 	} else {
@@ -1149,29 +1126,19 @@ func GetGauScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 func RunCTLScan(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[INFO] Starting CTL scan request handling")
 	var payload struct {
-		FQDN              string  `json:"fqdn" binding:"required"`
+		ScopeTargetID     string  `json:"scope_target_id,omitempty"`
+		FQDN              string  `json:"fqdn"`
 		AutoScanSessionID *string `json:"auto_scan_session_id,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.FQDN == "" {
-		log.Printf("[ERROR] Invalid request body: %v", err)
-		http.Error(w, "Invalid request body. `fqdn` is required.", http.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
 		return
 	}
 
-	domain := payload.FQDN
-	log.Printf("[INFO] Processing CTL scan for domain: %s", domain)
-	wildcardDomain := fmt.Sprintf("*.%s", domain)
-	log.Printf("[DEBUG] Constructed wildcard domain: %s", wildcardDomain)
-
-	query := `SELECT id FROM scope_targets WHERE type = 'Wildcard' AND scope_target = $1`
-	var scopeTargetID string
-	err := dbPool.QueryRow(context.Background(), query, wildcardDomain).Scan(&scopeTargetID)
-	if err != nil {
-		log.Printf("[ERROR] No matching wildcard scope target found for domain %s: %v", domain, err)
-		http.Error(w, "No matching wildcard scope target found.", http.StatusBadRequest)
+	scopeTargetID, domain, ok := wildcardRunTarget(w, r, payload.ScopeTargetID, payload.FQDN)
+	if !ok {
 		return
 	}
-	log.Printf("[INFO] Found scope target ID: %s for domain: %s", scopeTargetID, domain)
 
 	scanID := uuid.New().String()
 	log.Printf("[INFO] Generated new scan ID: %s", scanID)
@@ -1184,7 +1151,7 @@ func RunCTLScan(w http.ResponseWriter, r *http.Request) {
 		insertQuery = `INSERT INTO ctl_scans (scan_id, domain, status, scope_target_id) VALUES ($1, $2, $3, $4)`
 		args = []interface{}{scanID, domain, "pending", scopeTargetID}
 	}
-	_, err = dbPool.Exec(context.Background(), insertQuery, args...)
+	_, err := dbPool.Exec(context.Background(), insertQuery, args...)
 	if err != nil {
 		log.Printf("[ERROR] Failed to create scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
@@ -1239,15 +1206,13 @@ func ExecuteAndParseCTLScan(scanID, domain string) {
 	configNotes = append(configNotes, policyNotes...)
 
 	if cfg.minResultsWarn > 0 && len(subdomains) < cfg.minResultsWarn {
-		warning := fmt.Sprintf("Only %d subdomains were returned, below the configured warning threshold of %d. "+
-			"Source: %s. An unauthenticated certspotter fallback returns single-digit counts for domains with "+
-			"hundreds, so check the source before trusting this result.", len(subdomains), cfg.minResultsWarn, source)
+		warning := fmt.Sprintf("Only %d subdomains were found, fewer than the %d you asked to be warned about. "+
+			"The source was %s.", len(subdomains), cfg.minResultsWarn, source)
 		log.Printf("[CTL] [WARN] %s", warning)
 		configNotes = append(configNotes, warning)
 	}
 	if cfg.failOnZeroResults && len(subdomains) == 0 {
-		failure := "failOnZeroResults is on and this scan returned no subdomains, so it is recorded as an " +
-			"error rather than a success. Source: " + source
+		failure := "No subdomains were found, and this tool is set to report that as an error. The source was " + source + "."
 		log.Printf("[CTL] [ERROR] %s", failure)
 		UpdateCTLScanStatus(scanID, "error", "", wildcardAnnotatedStderr(failure, configNotes), source, time.Since(startTime).String())
 		return
@@ -1336,7 +1301,7 @@ func filterCTSubdomains(names []string, domain string) []string {
 	unique := make(map[string]bool)
 	for _, name := range names {
 		sub := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(name), "*."))
-		if sub != "" && (sub == domain || strings.HasSuffix(sub, "."+domain)) {
+		if sub != "" && hostWithinDomain(sub, domain) {
 			unique[sub] = true
 		}
 	}
@@ -1444,7 +1409,7 @@ func UpdateCTLScanStatus(scanID, status, result, stderr, command, execTime strin
 	log.Printf("[INFO] Updating CTL scan status for scan ID %s to %s", scanID, status)
 	query := `UPDATE ctl_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update CTL scan status for scan ID %s: %v", scanID, err)
 		log.Printf("[ERROR] Update attempted with: status=%s, result_length=%d, stderr_length=%d, command_length=%d, execTime=%s",
@@ -1583,23 +1548,17 @@ func GetCTLScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 
 func RunSubfinderScan(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
-		FQDN              string  `json:"fqdn" binding:"required"`
+		ScopeTargetID     string  `json:"scope_target_id,omitempty"`
+		FQDN              string  `json:"fqdn"`
 		AutoScanSessionID *string `json:"auto_scan_session_id,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.FQDN == "" {
-		http.Error(w, "Invalid request body. `fqdn` is required.", http.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
 		return
 	}
 
-	domain := payload.FQDN
-	wildcardDomain := fmt.Sprintf("*.%s", domain)
-
-	query := `SELECT id FROM scope_targets WHERE type = 'Wildcard' AND scope_target = $1`
-	var scopeTargetID string
-	err := dbPool.QueryRow(context.Background(), query, wildcardDomain).Scan(&scopeTargetID)
-	if err != nil {
-		log.Printf("[ERROR] No matching wildcard scope target found for domain %s", domain)
-		http.Error(w, "No matching wildcard scope target found.", http.StatusBadRequest)
+	scopeTargetID, domain, ok := wildcardRunTarget(w, r, payload.ScopeTargetID, payload.FQDN)
+	if !ok {
 		return
 	}
 
@@ -1613,7 +1572,7 @@ func RunSubfinderScan(w http.ResponseWriter, r *http.Request) {
 		insertQuery = `INSERT INTO subfinder_scans (scan_id, domain, status, scope_target_id) VALUES ($1, $2, $3, $4)`
 		args = []interface{}{scanID, domain, "pending", scopeTargetID}
 	}
-	_, err = dbPool.Exec(context.Background(), insertQuery, args...)
+	_, err := dbPool.Exec(context.Background(), insertQuery, args...)
 	if err != nil {
 		log.Printf("[ERROR] Failed to create scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
@@ -1674,7 +1633,7 @@ func ExecuteAndParseSubfinderScan(scanID, domain string) {
 	if err != nil && !limited {
 		log.Printf("[ERROR] Subfinder scan failed for %s: %v", domain, err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
-		UpdateSubfinderScanStatus(scanID, "error", "", stderr.String(), cmd.String(), execTime)
+		UpdateSubfinderScanStatus(scanID, "error", "", toolErrorText(err, stderr.String()), cmd.String(), execTime)
 		return
 	}
 
@@ -1705,7 +1664,7 @@ func ExecuteAndParseSubfinderScan(scanID, domain string) {
 func UpdateSubfinderScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating Subfinder scan status for %s to %s", scanID, status)
 	query := `UPDATE subfinder_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Subfinder scan status for %s: %v", scanID, err)
 	} else {

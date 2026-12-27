@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateCeWLScan = async (
   activeTarget,
@@ -17,7 +17,7 @@ const initiateCeWLScan = async (
     // Extract the domain from the scope target (remove the wildcard if present)
     const domain = activeTarget.scope_target.replace(/^\*\./, '');
 
-    const body = { fqdn: domain };
+    const body = { scope_target_id: activeTarget.id, fqdn: domain };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
 
     const response = await targetFetch(
@@ -31,9 +31,7 @@ const initiateCeWLScan = async (
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate CeWL scan');
-    }
+    await throwIfRefused(response);
 
     const data = await response.json();
     const scanId = data.scan_id;
@@ -50,7 +48,7 @@ const initiateCeWLScan = async (
     };
 
   } catch (error) {
-    notifyScanError('Ce WL scan', error);
+    notifyScanError('cewl', error, activeTarget?.id);
     console.error('Error initiating CeWL scan:', error);
     setIsCeWLScanning(false);
     return false;

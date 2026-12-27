@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -54,23 +56,17 @@ type CeWLScanStatus struct {
 
 func RunShuffleDNSScan(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
-		FQDN              string  `json:"fqdn" binding:"required"`
+		ScopeTargetID     string  `json:"scope_target_id,omitempty"`
+		FQDN              string  `json:"fqdn"`
 		AutoScanSessionID *string `json:"auto_scan_session_id,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.FQDN == "" {
-		http.Error(w, "Invalid request body. `fqdn` is required.", http.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
 		return
 	}
 
-	domain := payload.FQDN
-	wildcardDomain := fmt.Sprintf("*.%s", domain)
-
-	query := `SELECT id FROM scope_targets WHERE type = 'Wildcard' AND scope_target = $1`
-	var scopeTargetID string
-	err := dbPool.QueryRow(context.Background(), query, wildcardDomain).Scan(&scopeTargetID)
-	if err != nil {
-		log.Printf("[ERROR] No matching wildcard scope target found for domain %s", domain)
-		http.Error(w, "No matching wildcard scope target found.", http.StatusBadRequest)
+	scopeTargetID, domain, ok := wildcardRunTarget(w, r, payload.ScopeTargetID, payload.FQDN)
+	if !ok {
 		return
 	}
 
@@ -84,7 +80,7 @@ func RunShuffleDNSScan(w http.ResponseWriter, r *http.Request) {
 		insertQuery = `INSERT INTO shuffledns_scans (scan_id, domain, status, scope_target_id) VALUES ($1, $2, $3, $4)`
 		args = []interface{}{scanID, domain, "pending", scopeTargetID}
 	}
-	_, err = dbPool.Exec(context.Background(), insertQuery, args...)
+	_, err := dbPool.Exec(context.Background(), insertQuery, args...)
 	if err != nil {
 		log.Printf("[ERROR] Failed to create scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
@@ -212,6 +208,16 @@ func ExecuteAndParseShuffleDNSWithWordlist(scanID, domain, wordlist string) {
 		return
 	}
 
+	scope := shuffleDNSScope(ctx, scanID)
+	allowedNames := "/tmp/shuffledns-" + scanID + "-in-scope.txt"
+	wordlistInScope, leftOut, err := shuffleDNSWordlistInScope(ctx, scope, domain, containerWordlist, allowedNames)
+	if err != nil {
+		UpdateShuffleDNSScanStatus(scanID, "error", "", err.Error(), "", time.Since(startTime).String())
+		return
+	}
+	defer removeShuffleDNSFile(ctx, allowedNames)
+	defer noteOnRun("shuffledns", scanID, namesLeftOut(leftOut))
+
 	runCtx, runCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(60*time.Minute))
 	defer runCancel()
 	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, []string{
@@ -221,7 +227,7 @@ func ExecuteAndParseShuffleDNSWithWordlist(scanID, domain, wordlist string) {
 		"shuffledns",
 		"-duc", // runner-owned: no update check (phone-home) on any run
 		"-d", domain,
-		"-w", containerWordlist,
+		"-w", wordlistInScope,
 		"-r", "/app/wordlists/resolvers.txt",
 		"-silent",
 		"-massdns", "/usr/local/bin/massdns",
@@ -235,7 +241,7 @@ func ExecuteAndParseShuffleDNSWithWordlist(scanID, domain, wordlist string) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	err := cmd.Run()
+	err = cmd.Run()
 	stopWatch()
 	execTime := time.Since(startTime).String()
 
@@ -254,7 +260,7 @@ func ExecuteAndParseShuffleDNSWithWordlist(scanID, domain, wordlist string) {
 	if err != nil && !limited {
 		log.Printf("[ERROR] ShuffleDNS scan failed for wordlist: %v", err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
-		UpdateShuffleDNSScanStatus(scanID, "error", "", stderr.String(), cmd.String(), execTime)
+		UpdateShuffleDNSScanStatus(scanID, "error", "", toolErrorText(err, stderr.String()), cmd.String(), execTime)
 		return
 	}
 
@@ -340,8 +346,7 @@ func ExecuteAndParseShuffleDNSScan(scanID, domain string) {
 
 	if _, ok := shuffleSettings["concurrency"]; ok {
 		configNotes = append(configNotes, fmt.Sprintf(
-			"concurrency (per-target Wildcard setting) took precedence over user_settings.shuffledns_rate_limit, "+
-				"which is %d. Note that -t is in-flight concurrency, not queries per second.", rateLimit))
+			"This target's own concurrency was used instead of the limit of %d from Settings.", rateLimit))
 	}
 	for _, note := range configNotes {
 		log.Printf("[WARN] [ShuffleDNS config] %s", note)
@@ -350,6 +355,14 @@ func ExecuteAndParseShuffleDNSScan(scanID, domain string) {
 	if ScanStopped(ctx, "shuffledns", scanID) {
 		return
 	}
+	allowedNames := "/tmp/shuffledns-" + scanID + "-in-scope.txt"
+	leftOut, err := keepShuffleDNSInScope(ctx, shuffleDNSScope(ctx, scanID), domain, argv, allowedNames)
+	if err != nil {
+		UpdateShuffleDNSScanStatus(scanID, "error", "", err.Error(), "", time.Since(startTime).String())
+		return
+	}
+	defer removeShuffleDNSFile(ctx, allowedNames)
+	defer noteOnRun("shuffledns", scanID, namesLeftOut(leftOut))
 	runCtx, runCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(60*time.Minute))
 	defer runCancel()
 	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
@@ -360,7 +373,7 @@ func ExecuteAndParseShuffleDNSScan(scanID, domain string) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	err := cmd.Run()
+	err = cmd.Run()
 	stopWatch()
 	execTime := time.Since(startTime).String()
 
@@ -379,7 +392,7 @@ func ExecuteAndParseShuffleDNSScan(scanID, domain string) {
 	if err != nil && !limited {
 		log.Printf("[ERROR] ShuffleDNS scan failed for %s: %v", domain, err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
-		UpdateShuffleDNSScanStatus(scanID, "error", "", wildcardAnnotatedStderr(stderr.String(), configNotes), cmd.String(), execTime)
+		UpdateShuffleDNSScanStatus(scanID, "error", "", wildcardAnnotatedStderr(toolErrorText(err, stderr.String()), configNotes), cmd.String(), execTime)
 		return
 	}
 
@@ -404,7 +417,7 @@ func ExecuteAndParseShuffleDNSScan(scanID, domain string) {
 func UpdateShuffleDNSScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating ShuffleDNS scan status for %s to %s", scanID, status)
 	query := `UPDATE shuffledns_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update ShuffleDNS scan status for %s: %v", scanID, err)
 	} else {
@@ -529,24 +542,17 @@ func GetShuffleDNSScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 
 func RunCeWLScan(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
-		FQDN              string  `json:"fqdn" binding:"required"`
+		ScopeTargetID     string  `json:"scope_target_id,omitempty"`
+		FQDN              string  `json:"fqdn"`
 		AutoScanSessionID *string `json:"auto_scan_session_id,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.FQDN == "" {
-		http.Error(w, "Invalid request body. `fqdn` is required.", http.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
 		return
 	}
 
-	domain := payload.FQDN
-	wildcardDomain := fmt.Sprintf("*.%s", domain)
-
-	// Get the scope target ID
-	query := `SELECT id FROM scope_targets WHERE type = 'Wildcard' AND scope_target = $1`
-	var scopeTargetID string
-	err := dbPool.QueryRow(context.Background(), query, wildcardDomain).Scan(&scopeTargetID)
-	if err != nil {
-		log.Printf("[ERROR] No matching wildcard scope target found for domain %s", domain)
-		http.Error(w, "No matching wildcard scope target found.", http.StatusBadRequest)
+	scopeTargetID, domain, ok := wildcardRunTarget(w, r, payload.ScopeTargetID, payload.FQDN)
+	if !ok {
 		return
 	}
 
@@ -560,7 +566,7 @@ func RunCeWLScan(w http.ResponseWriter, r *http.Request) {
 		insertQuery = `INSERT INTO cewl_scans (scan_id, url, status, scope_target_id) VALUES ($1, $2, $3, $4)`
 		args = []interface{}{scanID, domain, "pending", scopeTargetID}
 	}
-	_, err = dbPool.Exec(context.Background(), insertQuery, args...)
+	_, err := dbPool.Exec(context.Background(), insertQuery, args...)
 	if err != nil {
 		log.Printf("[ERROR] Failed to create scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
@@ -571,6 +577,100 @@ func RunCeWLScan(w http.ResponseWriter, r *http.Request) {
 
 	w.WriteHeader(http.StatusAccepted)
 	json.NewEncoder(w).Encode(map[string]string{"scan_id": scanID})
+}
+
+// cewlArgs crawls exactly the address httpx found. A site that sends the bare domain to its www name
+// gives no words when it is crawled without the www, because CeWL does not leave the host it was given.
+func cewlArgs(siteURL string) []string {
+	return []string{
+		"docker", "exec",
+		"ars0n-framework-v2-cewl-1",
+		"timeout", "600",
+		"ruby", "/app/cewl.rb",
+		siteURL,
+		"-d", "2",
+		"-m", "5",
+		"-c",
+		"--with-numbers",
+	}
+}
+
+// cewlWords reads the usable words out of CeWL's output. message is what CeWL printed besides words:
+// it exits normally and says so there when it could not reach a site.
+func cewlWords(output string) (words []string, message string) {
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+
+		parts := strings.Split(line, ",")
+		if message == "" && !strings.HasPrefix(line, "CeWL ") {
+			if _, err := strconv.Atoi(strings.TrimSpace(parts[len(parts)-1])); err != nil {
+				message = line
+			}
+		}
+
+		word := strings.ToLower(strings.TrimSpace(parts[0]))
+		word = strings.Map(func(r rune) rune {
+			if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+				return r
+			}
+			return -1
+		}, word)
+
+		if len(word) >= 3 && len(word) <= 20 &&
+			!strings.Contains(word, "http") &&
+			!strings.Contains(word, "www") {
+			words = append(words, word)
+		}
+	}
+	return words, message
+}
+
+// cewlCrawls keeps one line for each site CeWL was started on, so a run without words says why.
+type cewlCrawls struct {
+	lines  []string
+	failed int
+}
+
+func (c *cewlCrawls) addWords(siteURL string, count int, message string) {
+	switch {
+	case count > 0:
+		c.lines = append(c.lines, fmt.Sprintf("%s: %d words", siteURL, count))
+	case message != "":
+		c.failed++
+		c.lines = append(c.lines, siteURL+": failed. "+message)
+	default:
+		c.lines = append(c.lines, siteURL+": no words found")
+	}
+}
+
+func (c *cewlCrawls) addFailure(siteURL string, err error, stderr string) {
+	c.failed++
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && (exit.ExitCode() == 124 || exit.ExitCode() == 143) {
+		c.lines = append(c.lines, siteURL+": stopped at the 10 minute limit for one site")
+		return
+	}
+	reason := shortReason(stderr)
+	if toolWasKilled(err) {
+		reason = toolKilledReason
+	} else if reason == "" {
+		reason = err.Error()
+	}
+	c.lines = append(c.lines, siteURL+": failed. "+reason)
+}
+
+func (c *cewlCrawls) report() string { return strings.Join(c.lines, "\n") }
+
+// emptyOutcome is the status and text of a run that found no words. It is a failure when no site
+// could be read.
+func (c *cewlCrawls) emptyOutcome() (status, message string) {
+	if len(c.lines) > 0 && c.failed == len(c.lines) {
+		return "error", "CeWL could not read any of the web servers, so there are no words to brute force with.\n" + c.report()
+	}
+	return "completed", "CeWL found no words, so there was nothing to brute force with.\n" + c.report()
 }
 
 func ExecuteAndParseCeWLScan(scanID, domain string) {
@@ -584,35 +684,23 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 		return
 	}
 
-	// Get custom HTTP settings
-	customUserAgent, _ := GetCustomHTTPSettings() // CeWL only supports user agent
-	log.Printf("[DEBUG] Custom User Agent: %s", customUserAgent)
-
 	scopeTargetID := wildcardScopeTargetID(ctx,
 		`SELECT scope_target_id::text FROM cewl_scans WHERE scan_id = $1`, scanID)
 	cewlSettings := wildcardStoredSettings(ctx, scopeTargetID, "cewl")
 	shuffleSettings := wildcardStoredSettings(ctx, scopeTargetID, "shuffledns")
 
 	// First, get all live web servers from the latest httpx scan
-	var httpxResults string
-	err := dbPool.QueryRow(ctx, `
-		SELECT result FROM httpx_scans 
-		WHERE scope_target_id = (
-			SELECT scope_target_id FROM cewl_scans WHERE scan_id = $1
-		)
-		AND status = 'success'
-		ORDER BY created_at DESC 
-		LIMIT 1`, scanID).Scan(&httpxResults)
-
+	urls, leftOut, err := LiveWebServersInScope(ctx, scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get httpx results: %v", err)
-		UpdateCeWLScanStatus(scanID, "error", "", "Failed to get httpx results", "", time.Since(startTime).String())
+		UpdateCeWLScanStatus(scanID, "error", "", noLiveServersReason(err), "", time.Since(startTime).String())
 		return
 	}
 
-	log.Printf("[DEBUG] Found httpx results length: %d bytes", len(httpxResults))
+	defer NoteLeftOut("cewl", scanID, leftOut)
+	scope := LoadScanScope(scopeTargetID)
+	typedPaths, _ := cewlSettings["allowed"].(string)
 
-	urls := strings.Split(httpxResults, "\n")
 	log.Printf("[DEBUG] Processing %d URLs from httpx results", len(urls))
 
 	tempDir := "/tmp/cewl-" + scanID
@@ -633,8 +721,7 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 			excludeFile := filepath.Join(tempDir, "cewl-exclude.txt")
 			containerExclude := "/tmp/cewl-exclude-" + scanID + ".txt"
 			if err := os.WriteFile(excludeFile, []byte(strings.Join(paths, "\n")+"\n"), 0644); err != nil {
-				configNotes = append(configNotes, "excludePaths was NOT applied: the exclusion file could not be "+
-					"written on the host ("+err.Error()+"), so the crawl ran without it.")
+				configNotes = append(configNotes, "The paths to leave out could not be saved ("+err.Error()+"), so they were crawled too.")
 			} else {
 				cpCtx, cpCancel := scanHousekeepingCtx(ctx)
 				copyExclude := exec.CommandContext(cpCtx, "docker", "cp", excludeFile,
@@ -642,8 +729,7 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 				cpErr := copyExclude.Run()
 				cpCancel()
 				if cpErr != nil {
-					configNotes = append(configNotes, "excludePaths was NOT applied: the exclusion file could not "+
-						"be copied into the CeWL container ("+cpErr.Error()+"), so the crawl ran without it.")
+					configNotes = append(configNotes, "The paths to leave out could not be passed to CeWL ("+cpErr.Error()+"), so they were crawled too.")
 				} else {
 					excludeArgs = []string{"--exclude", containerExclude}
 					log.Printf("[DEBUG] CeWL exclusion list written with %d paths", len(paths))
@@ -653,48 +739,20 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 	}
 
 	var executedCommands []string
+	var crawls cewlCrawls
 
 	// Process each URL
-	for _, line := range urls {
-		if line == "" {
-			continue
-		}
+	for _, siteURL := range urls {
 		if ScanStopped(ctx, "cewl", scanID) {
 			return
 		}
 
-		var result struct {
-			URL string `json:"url"`
-		}
-		if err := json.Unmarshal([]byte(line), &result); err != nil {
-			log.Printf("[WARN] Failed to parse httpx result line: %v", err)
-			continue
-		}
-
-		if result.URL == "" {
-			continue
-		}
-
-		cleanURL := strings.Replace(result.URL, "www.", "", 1)
-
-		baseArgs := []string{
-			"docker", "exec",
-			"ars0n-framework-v2-cewl-1",
-			"timeout", "600",
-			"ruby", "/app/cewl.rb",
-			cleanURL,
-			"-d", "2",
-			"-m", "5",
-			"-c",
-			"--with-numbers",
-		}
-
-		if customUserAgent != "" {
-			baseArgs = append(baseArgs, "--ua", customUserAgent)
-		}
-		baseArgs = append(baseArgs, excludeArgs...)
+		baseArgs := append(cewlArgs(siteURL), excludeArgs...)
 
 		cmdArgs, urlNotes := wildcardCommandWithSettings(baseArgs, "cewl", cewlSettings)
+		cmdArgs = append(cmdArgs, cewlScopeArgs(scope, siteURL, typedPaths)...)
+		cmdArgs, httpNotes, _ := targetHTTPCommand(ctx, cmdArgs)
+		urlNotes = append(urlNotes, httpNotes...)
 		if len(executedCommands) == 0 {
 			for _, note := range urlNotes {
 				log.Printf("[WARN] [CeWL config] %s", note)
@@ -710,7 +768,7 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
 
-		log.Printf("[DEBUG] Running CeWL on URL: %s", cleanURL)
+		log.Printf("[DEBUG] Running CeWL on URL: %s", siteURL)
 		err := cmd.Run()
 		stopCewl()
 		cewlCancel()
@@ -718,43 +776,19 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 			if ScanRunCancelled(ctx) {
 				return
 			}
-			log.Printf("[WARN] CeWL failed for URL %s: %v", cleanURL, err)
+			log.Printf("[WARN] CeWL failed for URL %s: %v", siteURL, err)
 			log.Printf("[WARN] stderr: %s", stderr.String())
+			crawls.addFailure(siteURL, err, stderr.String())
 			continue
 		}
 
-		output := stdout.String()
-
-		// Process CeWL output
-		words := strings.Split(output, "\n")
-		wordCount := 0
-		for _, line := range words {
-			line = strings.TrimSpace(line)
-			if line == "" {
-				continue
-			}
-
-			parts := strings.Split(line, ",")
-			word := strings.TrimSpace(parts[0])
-
-			word = strings.ToLower(word)
-			word = strings.Map(func(r rune) rune {
-				if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-					return r
-				}
-				return -1
-			}, word)
-
-			if word != "" && len(word) >= 3 && len(word) <= 20 &&
-				!strings.ContainsAny(word, " \t") &&
-				!strings.Contains(word, "http") &&
-				!strings.Contains(word, "www") {
-				wordSet[word] = true
-				wordCount++
-			}
+		words, message := cewlWords(stdout.String())
+		for _, word := range words {
+			wordSet[word] = true
 		}
+		crawls.addWords(siteURL, len(words), message)
 
-		log.Printf("[DEBUG] Processed %d words from URL %s", wordCount, cleanURL)
+		log.Printf("[DEBUG] Processed %d words from URL %s", len(words), siteURL)
 	}
 
 	var wordlist []string
@@ -763,13 +797,22 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 	}
 	sort.Strings(wordlist)
 
-	if len(wordlist) > 0 {
-		previewSize := 10
-		if len(wordlist) < previewSize {
-			previewSize = len(wordlist)
+	// Without words there is nothing to brute force, so the run ends here and says why.
+	if len(wordlist) == 0 {
+		if ScanStopped(ctx, "cewl", scanID) {
+			return
 		}
-		log.Printf("[DEBUG] First %d words: %v", previewSize, wordlist[:previewSize])
+		status, message := crawls.emptyOutcome()
+		UpdateCeWLScanStatus(scanID, status, "", wildcardAnnotatedStderr(message, configNotes),
+			strings.Join(executedCommands, "\n"), time.Since(startTime).String())
+		return
 	}
+
+	previewSize := 10
+	if len(wordlist) < previewSize {
+		previewSize = len(wordlist)
+	}
+	log.Printf("[DEBUG] First %d words: %v", previewSize, wordlist[:previewSize])
 
 	if err := os.WriteFile(wordlistFile, []byte(strings.Join(wordlist, "\n")), 0644); err != nil {
 		log.Printf("[ERROR] Failed to write combined wordlist: %v", err)
@@ -818,7 +861,7 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 	}
 
 	UpdateCeWLScanStatus(scanID, "success", strings.Join(wordlist, "\n"),
-		wildcardAnnotatedStderr("", configNotes), strings.Join(executedCommands, "\n"),
+		wildcardAnnotatedStderr(crawls.report(), configNotes), strings.Join(executedCommands, "\n"),
 		time.Since(startTime).String())
 
 	// Start ShuffleDNS custom scan
@@ -832,7 +875,7 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 
 	log.Printf("[DEBUG] Found scope target ID: %s", scopeTargetID)
 
-	_, err = dbPool.Exec(context.Background(),
+	_, err = SaveScanRow(
 		`INSERT INTO shufflednscustom_scans (scan_id, domain, status, scope_target_id) VALUES ($1, $2, $3, $4)`,
 		shuffleDNSScanID, domain, "pending", scopeTargetID)
 	if err != nil {
@@ -870,9 +913,7 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 			trimmed[k] = v
 		}
 		cewlShuffleSettings = trimmed
-		shuffleNotes = append(shuffleNotes, "The stored shuffledns wordlist was NOT applied to this run: "+
-			"this invocation brute forces the wordlist CeWL just generated (/tmp/wordlist.txt), which is "+
-			"what the CeWL step exists to produce. It applies to the standalone ShuffleDNS scan instead.")
+		shuffleNotes = append(shuffleNotes, "This run tries the words that CeWL collected, so the word list from the ShuffleDNS settings was not used.")
 	}
 
 	baseShuffleArgv := []string{
@@ -892,6 +933,14 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 	for _, note := range shuffleNotes {
 		log.Printf("[WARN] [ShuffleDNS config] CeWL-fed run: %s", note)
 	}
+	allowedNames := "/tmp/shuffledns-" + shuffleDNSScanID + "-in-scope.txt"
+	namesOut, err := keepShuffleDNSInScope(shuffleBaseCtx, scope, domain, shuffleArgv, allowedNames)
+	if err != nil {
+		UpdateShuffleDNSCustomScanStatus(shuffleDNSScanID, "error", "", err.Error(), "", time.Since(startTime).String())
+		return
+	}
+	defer removeShuffleDNSFile(shuffleBaseCtx, allowedNames)
+	defer noteOnRun("shufflednscustom", shuffleDNSScanID, namesLeftOut(namesOut))
 
 	if ScanStopped(shuffleBaseCtx, "shufflednscustom", shuffleDNSScanID) {
 		return
@@ -925,7 +974,7 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 		log.Printf("[ERROR] ShuffleDNS custom scan failed: %v", err)
 		log.Printf("[DEBUG] ShuffleDNS stderr: %s", shuffleStderr.String())
 		log.Printf("[DEBUG] ShuffleDNS stdout: %s", shuffleStdout.String())
-		UpdateShuffleDNSCustomScanStatus(shuffleDNSScanID, "error", "", wildcardAnnotatedStderr(shuffleStderr.String(), shuffleNotes), shuffleCmd.String(), shuffleExecTime)
+		UpdateShuffleDNSCustomScanStatus(shuffleDNSScanID, "error", "", wildcardAnnotatedStderr(toolErrorText(err, shuffleStderr.String()), shuffleNotes), shuffleCmd.String(), shuffleExecTime)
 		return
 	}
 
@@ -952,7 +1001,7 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 func UpdateCeWLScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating CeWL scan status for %s to %s", scanID, status)
 	query := `UPDATE cewl_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update CeWL scan status for %s: %v", scanID, err)
 	} else {
@@ -1078,7 +1127,7 @@ func GetCeWLScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 func UpdateShuffleDNSCustomScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating ShuffleDNS custom scan status for %s to %s", scanID, status)
 	query := `UPDATE shufflednscustom_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update ShuffleDNS custom scan status for %s: %v", scanID, err)
 	} else {

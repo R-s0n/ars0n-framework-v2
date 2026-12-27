@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 import { monitorActiveScan } from './monitorKatanaURLScanStatus.js';
 
@@ -22,18 +22,14 @@ export const initiateKatanaURLScan = async (
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: activeTarget.scope_target }),
+        body: JSON.stringify({ scope_target_id: activeTarget.id, url: activeTarget.scope_target }),
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate Katana URL scan');
-    }
+    await throwIfRefused(response);
 
     const result = await response.json();
     const scanId = result.scan_id;
-
-    console.log('[KATANA-URL] Katana URL scan initiated with ID:', scanId);
 
     monitorActiveScan(
       scanId,
@@ -45,7 +41,7 @@ export const initiateKatanaURLScan = async (
     );
 
   } catch (error) {
-    notifyScanError('Katana URL scan', error);
+    notifyScanError('katana-url', error, activeTarget?.id);
     console.error('[KATANA-URL] Error initiating Katana URL scan:', error);
     setIsKatanaURLScanning(false);
     return false;

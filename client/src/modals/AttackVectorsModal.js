@@ -10,8 +10,11 @@ import {
   Spin,
   Tabs,
   standardRowActions,
+  useTypedForm,
 } from '../components/ui';
 import ReflectionResultsPanel, { survivedSummary } from './ReflectionResultsPanel';
+import ReflectionTag from '../components/ReflectionTag';
+import { insertionPointLabel } from '../workspace/shared/threatHelpers';
 import {
   reflectionBadge,
   vectorGrade,
@@ -21,46 +24,15 @@ import {
   matchesReflectionFilter,
   GRADE_LABEL,
 } from '../data/reflectionGrades';
-import { formatCount } from '../utils/formatters';
+import { countOf, formatCount } from '../utils/formatters';
 
 const SIGNAL_LABEL = {
-  jwt: ['JWT', 'Carries a JSON Web Token. Algorithm confusion, an unverified signature and a swapped subject all live here.'],
-  uuid: ['ID', 'Carries an object identifier. Swapping it for one belonging to another account is the access-control test.'],
-  numeric_id: ['NUM ID', 'Carries a numeric identifier, which is enumerable as well as swappable.'],
-  high_entropy: ['TOKEN', 'Carries a high-entropy value, so it identifies or authorises something.'],
-  custom_header: ['CUSTOM', 'Headers the application invented rather than the browser, so the application reads them back.'],
+  jwt: ['JWT', 'Carries a JSON Web Token. Test the signature, the algorithm and the subject.'],
+  uuid: ['Object ID', 'Carries the ID of an object. Swap it for one of another account to test access control.'],
+  numeric_id: ['Number ID', 'Carries a number as an ID. Swap it for another one, or count up, to test access control.'],
+  high_entropy: ['Token', 'Carries a long random value, so it probably identifies or authorizes somebody.'],
+  custom_header: ['Own header', 'A header that this application made up, so the application reads it.'],
 };
-
-const POINT_TONE = {
-  query: 'is-danger',
-  body: 'is-danger',
-  header: 'is-muted',
-  cookie: 'is-muted',
-  path: 'is-muted',
-  fragment: 'is-warning',
-};
-
-function ReflectionBadge({ vector }) {
-  const b = reflectionBadge(vector);
-  return (
-    <span
-      title={b.why}
-      style={{
-        display: 'inline-block',
-        fontSize: 'var(--font-size-12)',
-        lineHeight: 1.4,
-        padding: '1px 6px',
-        borderRadius: 'var(--radius-sm)',
-        border: `1px solid ${b.border}`,
-        background: b.background,
-        color: b.color,
-        whiteSpace: 'nowrap',
-      }}
-    >
-      {b.label}
-    </span>
-  );
-}
 
 function Assumed({ when, children }) {
   if (!when) return null;
@@ -94,7 +66,7 @@ export function VectorDetail({ vector, request, note, onNoteChange, onSaveNote, 
         accessor: (p) => p.parameter || (p.insertion_point === 'path' ? 'path segment' : 'value'),
         render: (p) => (
           <div>
-            <code>{p.parameter || (p.insertion_point === 'path' ? 'path segment' : 'value')}</code>
+            <span className="af-rq-mono">{p.parameter || (p.insertion_point === 'path' ? 'path segment' : 'value')}</span>
             {p.detail && (
               <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
                 {p.detail}
@@ -109,7 +81,7 @@ export function VectorDetail({ vector, request, note, onNoteChange, onSaveNote, 
         type: 'text',
         sortable: false,
         accessor: (p) => reflectionBadge(probeAsVector(p)).label,
-        render: (p) => <ReflectionBadge vector={probeAsVector(p)} />,
+        render: (p) => <ReflectionTag vector={probeAsVector(p)} />,
       },
       {
         key: 'how',
@@ -128,14 +100,14 @@ export function VectorDetail({ vector, request, note, onNoteChange, onSaveNote, 
           const surv = survivedSummary(p.survived, p.status);
           return {
             title: surv.note,
-            style: { color: surv.markup ? 'var(--severity-critical)' : 'var(--text-secondary)' },
+            style: { color: surv.markup ? 'var(--warning-text)' : 'var(--text-secondary)' },
           };
         },
         render: (p) => {
           const surv = survivedSummary(p.survived, p.status);
           return (
             <span>
-              <code style={{ color: 'inherit' }}>{surv.chars.join(' ') || '-'}</code>
+              <span className="af-mono">{surv.chars.join(' ') || '-'}</span>
               {surv.markup && surv.chars.length > 0 && (
                 <span className="ms-1" style={{ fontSize: 'var(--font-size-12)' }}>opens a tag</span>
               )}
@@ -143,7 +115,7 @@ export function VectorDetail({ vector, request, note, onNoteChange, onSaveNote, 
                 <span className="ms-1" style={{ fontSize: 'var(--font-size-12)' }}>quotes only</span>
               )}
               {!surv.measured && (
-                <span className="ms-1" style={{ fontSize: 'var(--font-size-12)', color: 'var(--warning-text)' }}>
+                <span className="ms-1" style={{ fontSize: 'var(--font-size-12)' }}>
                   not measured
                 </span>
               )}
@@ -196,7 +168,7 @@ export function VectorDetail({ vector, request, note, onNoteChange, onSaveNote, 
                 <mark
                   key={i}
                   className="af-a2-mark"
-                  title={p.param ? `${p.param} is user-controlled` : 'user-controlled'}
+                  title={p.param ? `Attack vector: ${p.param}` : 'Attack vector'}
                 >
                   {p.text}
                 </mark>
@@ -241,6 +213,7 @@ export function VectorDetail({ vector, request, note, onNoteChange, onSaveNote, 
         <strong style={{ fontSize: 'var(--font-size-13)' }}>Notes</strong>
         <Form.Control
           as="textarea"
+          size="sm"
           rows={6}
           placeholder="What you tried, what came back, what to test next."
           value={note}
@@ -248,7 +221,7 @@ export function VectorDetail({ vector, request, note, onNoteChange, onSaveNote, 
         />
         <div className="d-flex justify-content-between align-items-center">
           <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--font-size-12)' }}>
-            {vector.sources?.length ? `Found by ${vector.sources.join(', ')}` : ''}
+            {vector.sources?.length ? `Found by ${vector.sources.join(', ').replace(/_/g, ' ')}` : ''}
           </span>
           <Button tier="primary" size="sm" onClick={onSaveNote} disabled={saving}>
             {saving ? 'Saving\u2026' : 'Save note'}
@@ -271,7 +244,7 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
   const [sourceFilter, setSourceFilter] = useState('');
   const [signalFilter, setSignalFilter] = useState('');
   const [reflectionFilter, setReflectionFilter] = useState('');
-  const [editing, setEditing] = useState(null);
+  const [editing, setEditing, { dirty: editDirty, load: openEditor }] = useTypedForm(null);
   const [busy, setBusy] = useState(false);
   const [requests, setRequests] = useState({});
   const [noteDrafts, setNoteDrafts] = useState({});
@@ -347,14 +320,16 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
       });
       if (!res.ok) {
         setError('That note could not be saved.');
-        return;
+        return false;
       }
       setVectors((prev) => prev.map((x) => (
         x.id === v.id ? { ...x, notes: noteDrafts[v.id] } : x
       )));
       if (onChanged) onChanged();
+      return true;
     } catch (err) {
       setError(err.message);
+      return false;
     } finally {
       setSavingNote('');
     }
@@ -368,6 +343,7 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         method: editing.method,
+        scheme: editing.scheme,
         domain: editing.domain,
         path: editing.path,
         insertion_point: editing.insertion_point,
@@ -377,7 +353,8 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
         notes: editing.notes,
       }),
     }));
-    if (ok) setEditing(null);
+    if (ok) openEditor(null);
+    return ok;
   };
 
   const tally = (values) => {
@@ -388,7 +365,7 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
 
   const pointOptions = useMemo(() => [
     { value: '', label: 'Any insertion point' },
-    ...tally(vectors.map((v) => v.insertion_point)).map(([p, n]) => ({ value: p, label: p, count: n })),
+    ...tally(vectors.map((v) => v.insertion_point)).map(([p, n]) => ({ value: p, label: insertionPointLabel(p), count: n })),
   ], [vectors]);
 
   const reflectionOptions = useMemo(() => [
@@ -436,14 +413,14 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
     () => [
       {
         key: 'method',
-        label: 'Verb',
+        label: 'Method',
         type: 'method',
         accessor: (v) => v.method || '',
         render: (v) => (
           <span>
             <span className="af-mono">{v.method}</span>
             <Assumed when={v.method_confidence === 'implied'}>
-              No tool observed a verb for this row, so GET was assumed.
+              No tool saw the method, so this is a guess.
             </Assumed>
           </span>
         ),
@@ -463,22 +440,20 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
         render: (v) => (
           <span className="af-mono">
             {v.path}
-            {v.fragment ? <span style={{ color: 'var(--warning-text)' }}>#{v.fragment}</span> : null}
+            {v.fragment ? `#${v.fragment}` : null}
           </span>
         ),
       },
       {
         key: 'insertion_point',
-        label: 'Insertion',
+        label: 'Insertion point',
         type: 'text',
-        accessor: (v) => v.insertion_point || '',
+        accessor: (v) => insertionPointLabel(v.insertion_point),
         render: (v) => (
           <span>
-            <span className={`af-a2-badge ${POINT_TONE[v.insertion_point] || 'is-muted'}`}>
-              {v.insertion_point}
-            </span>
+            <span className="af-tag">{insertionPointLabel(v.insertion_point)}</span>
             <Assumed when={v.insertion_confidence === 'implied'}>
-              Arjun derives the place from the verb rather than measuring it.
+              Arjun concluded this from the method. It was not measured.
             </Assumed>
           </span>
         ),
@@ -490,7 +465,7 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
         accessor: (v) => reflectionBadge(v).label,
         render: (v) => (
           <div>
-            <ReflectionBadge vector={v} />
+            <ReflectionTag vector={v} />
             {v.reflection_content_type && vectorReflectionStatus(v).startsWith('reflected_') && (
               <div style={{ color: 'var(--text-secondary)', fontSize: 'var(--font-size-12)' }}>
                 {String(v.reflection_content_type).split(';')[0]}
@@ -507,13 +482,10 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
         accessor: (v) => (v.parameters || []).join(', ') || 'none',
         render: (v) => (
           <span>
-            <code>{(v.parameters || []).join(', ') || 'none'}</code>
+            <span className="af-rq-mono">{(v.parameters || []).join(', ') || 'none'}</span>
             {v.parameters_origin === 'union' && (
-              <span
-                className="af-a2-badge is-warning ms-1"
-                title="Every parameter ever seen on this endpoint, pooled. Not a combination observed together in one request."
-              >
-                union {'\u00b7'} not seen together
+              <span className="af-tag ms-1" title="These parameters were seen on this address, but maybe never in the same request.">
+                From several requests
               </span>
             )}
           </span>
@@ -521,7 +493,7 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
       },
       {
         key: 'signals_sources',
-        label: 'Signals / Sources',
+        label: 'Signals and sources',
         type: 'text',
         defaultHidden: true,
         accessor: (v) => `${(v.signals || []).join(' ')} ${(v.sources || []).join(', ')}`,
@@ -529,17 +501,12 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
           <span className="d-inline-flex flex-wrap gap-1 align-items-center">
             {(v.signals || []).map((sig) => {
               const [label, why] = SIGNAL_LABEL[sig] || [sig, sig];
-              const strong = sig === 'jwt' || sig === 'uuid' || sig === 'numeric_id';
-              return (
-                <span key={sig} title={why} className={`af-a2-badge ${strong ? 'is-danger' : 'is-muted'}`}>
-                  {label}
-                </span>
-              );
+              return <span key={sig} title={why} className="af-tag">{label}</span>;
             })}
             <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--font-size-12)' }}>
               {(v.sources || []).join(', ')}
             </span>
-            {v.manual_added && <span className="af-a2-badge is-danger">by hand</span>}
+            {v.manual_added && <span className="af-tag">Added by hand</span>}
           </span>
         ),
       },
@@ -550,20 +517,20 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
   const rowActions = useMemo(
     () =>
       standardRowActions({
-        copy: (v) => `${v.method} https://${v.domain}${v.path}`,
+        copy: (v) => `${v.method} ${v.scheme || 'https'}://${v.domain}${v.path}`,
         extra: (v) => [
           {
             key: 'edit',
             label: 'Edit',
             icon: 'bi-pencil',
-            onSelect: () => setEditing({ ...v, parametersText: (v.parameters || []).join(', ') }),
+            onSelect: () => openEditor({ ...v, parametersText: (v.parameters || []).join(', ') }),
           },
         ],
         onDelete: (v) => remove(v),
         deleteLabel: 'Delete vector',
         deleteConfirm: (v) => ({
           title: 'Delete this attack vector?',
-          body: `Remove ${v.method} ${v.domain}${v.path} (${v.insertion_point})? This cannot be undone.`,
+          body: `Remove ${v.method} ${v.domain}${v.path} (${insertionPointLabel(v.insertion_point).toLowerCase()})? This cannot be undone.`,
           confirmLabel: 'Delete vector',
           tone: 'danger',
         }),
@@ -576,9 +543,11 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
     { key: 'probes', label: 'Reflection results' },
   ];
 
+  const changedNotes = vectors.filter((v) => v.id in noteDrafts && noteDrafts[v.id] !== (v.notes || ''));
+
   const leadParts = [];
   if (counts.hosts) leadParts.push(`${formatCount(counts.hosts)} host${counts.hosts === 1 ? '' : 's'}`);
-  if (counts.manual) leadParts.push(`${formatCount(counts.manual)} by hand`);
+  if (counts.manual) leadParts.push(`${formatCount(counts.manual)} added by hand`);
   if (highCandidates > 0) leadParts.push(`${formatCount(highCandidates)} ${GRADE_LABEL.xss_candidate_high}`);
 
   return (
@@ -588,7 +557,15 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
         onHide={handleClose}
         size="xl"
         title="Attack vectors"
-        lead={leadParts.join(' \u00b7 ') || 'Consolidated attack vectors and per-input reflection probe results'}
+        dirty={changedNotes.length > 0}
+        onSaveFromGuard={async () => {
+          for (const v of changedNotes) {
+            // eslint-disable-next-line no-await-in-loop
+            if (!await saveNote(v)) return false;
+          }
+          return true;
+        }}
+        lead={leadParts.join(' \u00b7 ') || 'Every input of the target that can be attacked, and what came back when it was probed.'}
         headerActions={
           <Button
             tier="ghost"
@@ -605,7 +582,7 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
         }
         tabs={<Tabs tabs={tabs} active={tab} onChange={setTab} />}
         closeInFooter
-        footerMeta={footerMeta || `${formatCount(vectors.length)} vectors`}
+        footerMeta={footerMeta || countOf(vectors.length, 'vectors')}
       >
         {tab === 'probes' && (
           <ReflectionResultsPanel key={reloadKey} activeTarget={activeTarget} />
@@ -660,12 +637,12 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
                 },
               }}
               rowActions={rowActions}
-              copyAccessor={(v) => `${v.method} https://${v.domain}${v.path}`}
+              copyAccessor={(v) => `${v.method} ${v.scheme || 'https'}://${v.domain}${v.path}`}
               exportFilename="attack-vectors"
               onFooterMetaChange={setFooterMeta}
               empty={{
                 title: 'No attack vectors yet',
-                description: 'Run Consolidate to build them from crawls, archives, Arjun, x8, and ffuf, or add one by hand.',
+                description: 'Run Consolidate to build them from the crawls, the archives, Arjun, x8 and ffuf, or add one by hand.',
               }}
             />
           </div>
@@ -674,26 +651,28 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
 
       <AppModal
         show={Boolean(editing)}
-        onHide={() => setEditing(null)}
+        onHide={() => openEditor(null)}
         size="md"
         title="Edit attack vector"
-        lead="Saving marks this vector as manually curated so future consolidations keep your changes."
-        footerActions={
+        dirty={editDirty}
+        onSaveFromGuard={saveEdit}
+        lead="After you save, the vector counts as added by hand, so the next Consolidate keeps your changes."
+        footerActions={({ requestClose }) => (
           <>
             <Button tier="primary" onClick={saveEdit} disabled={busy}>
               {busy ? 'Saving\u2026' : 'Save'}
             </Button>
-            <Button tier="link" onClick={() => setEditing(null)} disabled={busy}>
+            <Button tier="link" onClick={requestClose} disabled={busy}>
               Cancel
             </Button>
           </>
-        }
+        )}
       >
         {editing && (
           <div className="d-flex flex-column gap-3">
             <div className="row g-2">
-              <div className="col-4">
-                <FormField label="Verb" htmlFor="edit-vec-method">
+              <div className="col-3">
+                <FormField label="Method" htmlFor="edit-vec-method">
                   <Form.Select
                     id="edit-vec-method"
                     value={editing.method}
@@ -705,7 +684,19 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
                   </Form.Select>
                 </FormField>
               </div>
-              <div className="col-8">
+              <div className="col-3">
+                <FormField label="Scheme" htmlFor="edit-vec-scheme">
+                  <Form.Select
+                    id="edit-vec-scheme"
+                    value={editing.scheme || 'https'}
+                    onChange={(e) => setEditing({ ...editing, scheme: e.target.value })}
+                  >
+                    <option value="https">https</option>
+                    <option value="http">http</option>
+                  </Form.Select>
+                </FormField>
+              </div>
+              <div className="col-6">
                 <FormField label="Host" htmlFor="edit-vec-domain">
                   <Form.Control
                     id="edit-vec-domain"
@@ -733,7 +724,7 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
                     onChange={(e) => setEditing({ ...editing, insertion_point: e.target.value })}
                   >
                     {['query', 'body', 'header', 'cookie', 'path', 'fragment'].map((p) => (
-                      <option key={p} value={p}>{p}</option>
+                      <option key={p} value={p}>{insertionPointLabel(p)}</option>
                     ))}
                   </Form.Select>
                 </FormField>
@@ -752,9 +743,9 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
 
             {editing.insertion_point === 'fragment' && (
               <FormField
-                label="Fragment"
+                label="Hash"
                 htmlFor="edit-vec-fragment"
-                hint="The part after #, as the browser holds it. Required for domdig."
+                hint="The part of the address after #. domdig needs it."
               >
                 <Form.Control
                   id="edit-vec-fragment"

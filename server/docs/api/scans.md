@@ -7,11 +7,12 @@ summary: Start, watch and stop scans.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **7** (from 801 registered API bindings).
+Total endpoints in this group: **8** (from 813 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |
 | `GET` | `/api/activity` | Signed-in user (api:read) |
+| `GET` | `/api/activity/history` | Signed-in user (api:read) |
 | `GET` | `/api/scan-hosts/{tool}/{scope_target_id}` | Target viewer, editor, owner, or admin (api:read) |
 | `DELETE` | `/api/scans/{tool}/{scan_id}` | Target editor, owner, or admin (api:write) |
 | `POST` | `/api/scans/{tool}/{scan_id}/cancel` | Target editor, owner, or admin (api:write) |

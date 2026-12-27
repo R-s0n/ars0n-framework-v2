@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { Button, Callout } from '../components/ui';
 import { TARGET_TYPES } from '../data/targetTypes';
 import { ADD_TARGET_METHODS } from '../data/addTargetMethods';
+import { PRACTICE_TARGETS } from '../data/practiceTargets';
 import { useAuth } from '../contexts/AuthContext';
 
 function joinPhrases(items) {
@@ -66,7 +67,7 @@ export default function EmptyWorkspace({
           <h3>Add a scope target</h3>
           <p className="af-empty-card-line">Type it in as written in the program&apos;s scope.</p>
           <div className="af-empty-card-action">
-            <Button tier="primary" size="lg" onClick={onAddTarget}>
+            <Button tier="primary" size="lg" onClick={() => onAddTarget?.()}>
               Add scope target
             </Button>
           </div>
@@ -103,6 +104,19 @@ export default function EmptyWorkspace({
               onClick={() => onOpenMethodChooser?.('platform')}
             >
               Connect a platform
+            </Button>
+          </div>
+        </article>
+
+        <article className="af-empty-card">
+          <div className="af-empty-card-tags">{PRACTICE_TARGETS.slice(0, 2).map((p) => p.name).join(' \u00b7 ')}</div>
+          <h3>Practice first</h3>
+          <p className="af-empty-card-line">
+            No program yet? Scan a site whose owner invites everyone to test on it.
+          </p>
+          <div className="af-empty-card-action">
+            <Button tier="secondary" size="lg" onClick={() => onAddTarget?.({ practice: true })}>
+              Choose a practice site
             </Button>
           </div>
         </article>

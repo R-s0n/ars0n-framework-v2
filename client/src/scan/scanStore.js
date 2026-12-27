@@ -3,7 +3,7 @@ import {
   LIVE_STATUS_KEYS,
   TERMINAL_STATUS_KEYS,
   isLiveStatus,
-  formatCount,
+  countOf,
 } from '../utils/formatters';
 import { TOOL_NAMES, toolName, jobLabel, defaultSectionLabelFor } from '../data/toolNames';
 import { sectionKeyForTool } from '../data/workflowCards';
@@ -74,6 +74,7 @@ function makeDefaultSnapshot(toolKey, targetId) {
     stop: null,
     startedBy: null,
     partialReason: null,
+    statusLabel: null,
     autoScanSessionId: null,
     canCancel: false,
     source: 'legacy-row',
@@ -163,6 +164,7 @@ export function createScanStore() {
     }
 
     const canCancel = Boolean(isLive && hasCancelRoute(toolKey));
+    const statusLabel = ov?.status ? null : (base.statusLabel || null);
     const effectivePhase = ov?.phase !== undefined ? ov.phase : base.phase;
     const meta = base.runId ? runMeta.get(`${toolKey}:${base.runId}`) : null;
 
@@ -176,7 +178,8 @@ export function createScanStore() {
       targetType: base.targetId === '*' ? null : (targetType || null),
       name,
       jobLabel: computedJobLabel,
-      label: statusInfo.label,
+      statusLabel,
+      label: statusLabel || statusInfo.label,
       tone: statusInfo.tone,
       isLive,
       isBusy,
@@ -217,7 +220,7 @@ export function createScanStore() {
     }
 
     const resultSummary = decorated.resultCount !== null && decorated.resultNoun
-      ? `${formatCount(decorated.resultCount)} ${decorated.resultNoun}`
+      ? countOf(decorated.resultCount, decorated.resultNoun)
       : null;
 
     const record = {
@@ -243,6 +246,7 @@ export function createScanStore() {
       newCount: decorated.newCount,
       error: decorated.error,
       partialReason: decorated.partialReason,
+      statusLabel: decorated.statusLabel,
       stop: decorated.stop,
       startedBy: decorated.startedBy,
       batchId,
@@ -408,6 +412,10 @@ export function createScanStore() {
       startErrors.clear();
       // Keep `recent` in sessionStorage across target switches (2.18 check 14) and emit no transitions.
       notify();
+    },
+
+    getTargetId() {
+      return currentTargetId;
     },
 
     setOverride(toolKey, statusOrObj, ttlMs = null) {

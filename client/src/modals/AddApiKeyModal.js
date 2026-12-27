@@ -14,12 +14,13 @@ import { matchesQuery } from '../utils/formatters';
 /**
  * AddApiKeyModal (BUILD-SPEC 3.15.1 row 122a, 3.20.3).
  * A7 form dialog drawing providers and fields from KEY_PROVIDERS.
+ * With replaceKey, a row of the key list, it stores new values in that key instead of adding one.
  */
 export default function AddApiKeyModal({
   show,
   onHide,
   initialProvider = null,
-  existingKeys = [],
+  replaceKey = null,
   onSaved = null,
 }) {
   const resolvedInitial = useMemo(() => {
@@ -41,11 +42,11 @@ export default function AddApiKeyModal({
     if (show) {
       setProviderId(resolvedInitial);
       setProviderSearch('');
-      setKeyName('');
+      setKeyName(replaceKey?.name || '');
       setFieldValues({});
       setError('');
     }
-  }, [show, resolvedInitial]);
+  }, [show, resolvedInitial, replaceKey]);
 
   const provider = useMemo(
     () => keyProviderById(providerId) || KEY_PROVIDERS[0],
@@ -87,8 +88,8 @@ export default function AddApiKeyModal({
       }
 
       const isReconStore = provider.store === 'api-keys';
-      const endpoint = isReconStore ? '/api/api/api-keys' : '/api/api/ai-api-keys';
-      const payload = isReconStore
+      const endpoint = `/api/api/${provider.store}${replaceKey ? `/${replaceKey.rawId}` : ''}`;
+      let payload = isReconStore
         ? {
             tool_name: provider.toolName,
             api_key_name: keyName.trim(),
@@ -99,24 +100,18 @@ export default function AddApiKeyModal({
             api_key_name: keyName.trim(),
             key_values: keyValues,
           };
+      if (replaceKey && isReconStore) {
+        payload = { api_key_name: keyName.trim(), api_key_value: JSON.stringify(keyValues) };
+      }
 
       const res = await fetch(endpoint, {
-        method: 'POST',
+        method: replaceKey ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         throw new Error(data.message || `Could not save API key (HTTP ${res.status})`);
-      }
-
-      // Single-key auto-select for recon providers
-      if (isReconStore) {
-        const sameProvider = existingKeys.filter((k) => k.tool_name === provider.toolName);
-        const curSelected = localStorage.getItem(`selectedApiKey_${provider.toolName}`);
-        if (sameProvider.length === 0 || !curSelected) {
-          localStorage.setItem(`selectedApiKey_${provider.toolName}`, keyName.trim());
-        }
       }
 
       await onSaved?.(provider, keyName.trim());
@@ -136,9 +131,15 @@ export default function AddApiKeyModal({
       onHide={onHide}
       size="md"
       centered
-      title="Add API key"
-      lead="The provider decides which fields you fill in."
-      footerActions={
+      title={replaceKey ? `Replace ${provider.name} key` : 'Add API key'}
+      lead={
+        replaceKey
+          ? 'The saved values cannot be read with the current encryption key. The new ones take their place.'
+          : 'The provider decides which fields you fill in.'
+      }
+      dirty={keyName !== (replaceKey?.name || '')
+        || Object.values(fieldValues).some((text) => String(text).trim() !== '')}
+      footerActions={({ requestClose }) => (
         <>
           <Button
             tier="primary"
@@ -148,15 +149,16 @@ export default function AddApiKeyModal({
             disabled={missingRequired || saving}
             onClick={handleSubmit}
           >
-            Add API key
+            {replaceKey ? 'Replace key' : 'Add API key'}
           </Button>
-          <Button tier="link" size="lg" disabled={saving} onClick={onHide}>
+          <Button tier="link" size="lg" disabled={saving} onClick={requestClose}>
             Cancel
           </Button>
         </>
-      }
+      )}
     >
       <Form className="af-form-stack" onSubmit={handleSubmit}>
+        {!replaceKey && (
         <div className="af-a5-stack">
           <div className="af-a5-split-head">
             <Form.Label htmlFor="af-addkey-search" className="af-a5-muted mb-0">
@@ -217,6 +219,7 @@ export default function AddApiKeyModal({
             ))}
           </div>
         </div>
+        )}
 
         <Form.Group controlId="af-addkey-name">
           <Form.Label className="af-a5-muted mb-1">Key name</Form.Label>
@@ -230,6 +233,7 @@ export default function AddApiKeyModal({
         </Form.Group>
 
         <div className="af-a5-stack">
+          {provider.note && <Callout tone="info" compact>{provider.note}</Callout>}
           {provider.fields.map((field) => (
             <Form.Group key={field.name} controlId={`af-addkey-field-${field.name}`}>
               <Form.Label className="af-a5-muted mb-1">
@@ -239,7 +243,7 @@ export default function AddApiKeyModal({
               <Form.Control
                 type={field.secret ? 'password' : 'text'}
                 autoComplete="off"
-                placeholder={`Enter ${field.label.toLowerCase()}`}
+                placeholder="Paste it here"
                 value={fieldValues[field.name] || ''}
                 onChange={(e) =>
                   setFieldValues((prev) => ({ ...prev, [field.name]: e.target.value }))

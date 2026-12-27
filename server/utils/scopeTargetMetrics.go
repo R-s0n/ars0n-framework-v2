@@ -119,7 +119,8 @@ func GetScopeTargetMetrics(w http.ResponseWriter, r *http.Request) {
 	// For a Wildcard target the live web servers ARE the target URLs: httpx results are promoted into
 	// that table, which is also what the workflow's own Live Web Servers count reads.
 	countInto("live_servers",
-		`SELECT scope_target_id::text, count(*) FROM target_urls GROUP BY 1`)
+		`SELECT scope_target_id::text, count(*) FROM target_urls
+		 WHERE NOT COALESCE(no_longer_live, false) GROUP BY 1`)
 	countInto("endpoints",
 		`SELECT scope_target_id::text, count(*) FROM consolidated_url_endpoints
 		 WHERE deleted_at IS NULL GROUP BY 1`)
@@ -162,11 +163,12 @@ func GetScopeTargetMetrics(w http.ResponseWriter, r *http.Request) {
 
 	// Nuclei stores its report as a JSON array in a TEXT column, so the counting happens here rather
 	// than in SQL: a malformed report must cost that one target its number and nothing else.
-	// DISTINCT ON takes only the most recent successful scan, which is the one the workflow displays.
+	// DISTINCT ON takes only the most recent scan that saved results, which is the one the workflow
+	// displays. A cancelled scan keeps what it found before it stopped.
 	if rows, err := dbPool.Query(ctx, `
 		SELECT DISTINCT ON (scope_target_id) scope_target_id::text, result
 		FROM nuclei_scans
-		WHERE status = 'success' AND result IS NOT NULL AND result <> ''
+		WHERE status IN ('success', 'cancelled') AND result IS NOT NULL AND result <> ''
 		ORDER BY scope_target_id, created_at DESC`); err == nil {
 		defer rows.Close()
 		for rows.Next() {

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -22,8 +23,14 @@ type vectorFile struct {
 			Host string `json:"host"`
 			Port int    `json:"port"`
 			IsIP bool   `json:"isIP"`
+			Path string `json:"path"`
 		} `json:"expect"`
 	} `json:"authorities"`
+
+	Paths []struct {
+		Input  string `json:"input"`
+		Expect string `json:"expect"`
+	} `json:"paths"`
 
 	Rules []struct {
 		Typed  string `json:"typed"`
@@ -34,12 +41,15 @@ type vectorFile struct {
 			Value  string  `json:"value"`
 			Port   *int    `json:"port"`
 			Within *string `json:"within"`
+			Path   string  `json:"path"`
 			Blast  string  `json:"blast"`
 		} `json:"expect"`
 	} `json:"rules"`
 
 	Decisions []struct {
 		Rules         []string `json:"rules"`
+		ParentRules   []string `json:"parentRules"`
+		Boundary      []string `json:"boundary"`
 		Subject       string   `json:"subject"`
 		AdmitObserved bool     `json:"admitObserved"`
 		Observed      []string `json:"observed"`
@@ -83,10 +93,23 @@ func TestScopeVectorsAuthorities(t *testing.T) {
 			t.Errorf("NormalizeAuthority(%q, %q) rejected, want %+v", v.Input, v.Scheme, *v.Expect)
 			continue
 		}
-		if got.Host != v.Expect.Host || got.Port != v.Expect.Port || got.IsIP != v.Expect.IsIP {
-			t.Errorf("NormalizeAuthority(%q, %q) = {%s %d %v}, want {%s %d %v}",
-				v.Input, v.Scheme, got.Host, got.Port, got.IsIP,
-				v.Expect.Host, v.Expect.Port, v.Expect.IsIP)
+		if got.Host != v.Expect.Host || got.Port != v.Expect.Port || got.IsIP != v.Expect.IsIP ||
+			got.Path != v.Expect.Path {
+			t.Errorf("NormalizeAuthority(%q, %q) = {%s %d %v %s}, want {%s %d %v %s}",
+				v.Input, v.Scheme, got.Host, got.Port, got.IsIP, got.Path,
+				v.Expect.Host, v.Expect.Port, v.Expect.IsIP, v.Expect.Path)
+		}
+	}
+}
+
+func TestScopeVectorsPaths(t *testing.T) {
+	vf := loadVectors(t)
+	if len(vf.Paths) == 0 {
+		t.Fatal("no path vectors")
+	}
+	for _, v := range vf.Paths {
+		if got := NormalizeScopePath(v.Input); got != v.Expect {
+			t.Errorf("NormalizeScopePath(%q) = %q, want %q", v.Input, got, v.Expect)
 		}
 	}
 }
@@ -118,10 +141,16 @@ func TestScopeVectorsRules(t *testing.T) {
 		}
 		if string(got.Effect) != v.Expect.Effect || string(got.Kind) != v.Expect.Kind ||
 			got.Value != v.Expect.Value || got.Port != wantPort ||
-			got.Within != wantWithin || string(got.Blast) != v.Expect.Blast {
-			t.Errorf("ParseScopeRule(%q)\n got  effect=%s kind=%s value=%s port=%d within=%s blast=%s\n want effect=%s kind=%s value=%s port=%d within=%s blast=%s",
-				v.Typed, got.Effect, got.Kind, got.Value, got.Port, got.Within, got.Blast,
-				v.Expect.Effect, v.Expect.Kind, v.Expect.Value, wantPort, wantWithin, v.Expect.Blast)
+			got.Within != wantWithin || got.Path != v.Expect.Path || string(got.Blast) != v.Expect.Blast {
+			t.Errorf("ParseScopeRule(%q)\n got  effect=%s kind=%s value=%s port=%d within=%s path=%s blast=%s\n want effect=%s kind=%s value=%s port=%d within=%s path=%s blast=%s",
+				v.Typed, got.Effect, got.Kind, got.Value, got.Port, got.Within, got.Path, got.Blast,
+				v.Expect.Effect, v.Expect.Kind, v.Expect.Value, wantPort, wantWithin, v.Expect.Path, v.Expect.Blast)
+		}
+		if text := CanonicalScopeText(got); text != "" {
+			again, err := ParseScopeRule(text)
+			if err != nil || CanonicalScopeText(again) != text {
+				t.Errorf("the stored form %q of %q does not read back as itself: %v", text, v.Typed, err)
+			}
 		}
 	}
 }
@@ -134,14 +163,17 @@ func TestScopeVectorsDecisions(t *testing.T) {
 	for _, v := range vf.Decisions {
 		rules := make([]ScopeRule, 0, len(v.Rules))
 		bad := false
-		for _, typed := range v.Rules {
-			r, err := ParseScopeRule(typed)
-			if err != nil {
-				t.Errorf("vector rule %q did not parse: %v", typed, err)
-				bad = true
-				break
+		for level, typedRules := range [][]string{v.Rules, v.ParentRules} {
+			for _, typed := range typedRules {
+				r, err := ParseScopeRule(typed)
+				if err != nil {
+					t.Errorf("vector rule %q did not parse: %v", typed, err)
+					bad = true
+					break
+				}
+				r.Level = level
+				rules = append(rules, r)
 			}
-			rules = append(rules, r)
 		}
 		if bad {
 			continue
@@ -154,12 +186,18 @@ func TestScopeVectorsDecisions(t *testing.T) {
 				in.Observed[o] = true
 			}
 		}
+		if len(v.Boundary) > 0 {
+			domains := v.Boundary
+			in.Boundary = func(host string) bool {
+				return slices.ContainsFunc(domains, func(d string) bool { return WithinDomain(host, d) })
+			}
+		}
 
 		auth, ok := NormalizeAuthority(v.Subject, "")
 		got := DecideScope(rules, auth, ok, in)
 		if got.Allowed != v.Expect.Allowed || got.Reason != v.Expect.Reason || got.Auth != v.Expect.Auth {
-			t.Errorf("DecideScope(%v, %q) = {allowed=%v auth=%v reason=%s}, want {allowed=%v auth=%v reason=%s}",
-				v.Rules, v.Subject, got.Allowed, got.Auth, got.Reason, v.Expect.Allowed, v.Expect.Auth, v.Expect.Reason)
+			t.Errorf("DecideScope(%v, parent %v, %q) = {allowed=%v auth=%v reason=%s}, want {allowed=%v auth=%v reason=%s}",
+				v.Rules, v.ParentRules, v.Subject, got.Allowed, got.Auth, got.Reason, v.Expect.Allowed, v.Expect.Auth, v.Expect.Reason)
 		}
 	}
 }

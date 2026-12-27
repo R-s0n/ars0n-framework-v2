@@ -31,6 +31,9 @@ def preflight_baseline(ctx):
     for i in range(samples):
         r = ctx.rec.get(url, phase="preflight", label=f"baseline#{i + 1}", allow_redirects=False)
         observations.append(r)
+        # Three silent attempts settle it. Each further one can cost a full timeout.
+        if i >= 2 and not any(o.status for o in observations):
+            break
         if i < samples - 1:
             time.sleep(jitter(interval, ctx.g["jitter_pct"]))
 
@@ -40,7 +43,8 @@ def preflight_baseline(ctx):
             "verdict": "unreachable",
             "reachable": False,
             "error": observations[0].error if observations else "no response",
-            "note": "The target did not answer. Nothing below this line can be measured.",
+            "note": "Nothing else was checked. Check the address, its DNS record and the network path, "
+                    "then run the probe again.",
         }
 
     # Sample 1 pays the TLS handshake and connection setup; including it would inflate every

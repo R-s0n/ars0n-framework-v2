@@ -41,7 +41,17 @@ type VectorOptionMeta struct {
 	// Repeatable options are passed once per value rather than comma joined. dalfox's -H and sqlmap's
 	// --tamper differ here, and comma joining a header produces one header whose value has a comma.
 	Repeatable bool `json:"repeatable,omitempty"`
+	// Hidden options are left out of the settings window: they only stop the tool or change output
+	// nobody reads. A stored value still applies.
+	Hidden bool `json:"hidden,omitempty"`
+	// OwnFile is a path that the tool creates, or looks up in folders of its own, so a file that is not
+	// there is no mistake. Every other path has to be there, see missingToolFiles.
+	OwnFile bool `json:"-"`
 }
+
+// wordlistFolderHelp says where a file has to be, because a person cannot see into a tool's container.
+const wordlistFolderHelp = "Put the file in the framework's wordlists folder and write its path as " +
+	"/app/wordlists/name."
 
 // VectorFinding is one result, normalised across tools that agree on nothing.
 type VectorFinding struct {
@@ -117,6 +127,10 @@ type VectorTool struct {
 	// reads that file back out of the shared /tmp volume.
 	UsesReportFile bool `json:"-"`
 
+	// StartsBrowser gives every run its own temp folder, which is removed with its other files. A browser
+	// leaves its profile behind, up to 100 MB in the memory of the container, also when it is stopped.
+	StartsBrowser bool `json:"-"`
+
 	Compose    VectorComposer      `json:"-"`
 	Parse      VectorParser        `json:"-"`
 	SkipReason func(string) string `json:"-"`
@@ -144,6 +158,10 @@ type VectorTool struct {
 	// skips meta lines, so the reason was read and thrown away. The operator saw 53 clean vectors on
 	// an application whose own /vulnerabilities page lists four separate XSS.
 	Incomplete func(stdout, report string) string `json:"-"`
+
+	// Inconclusive reports, from the tool's own output, that the run finished without settling this
+	// vector, and why. Like Incomplete it keeps the vector from being stored as clean.
+	Inconclusive func(stdout string, row vectorRow) string `json:"-"`
 
 	// VectorEligible refuses an INDIVIDUAL vector, with a reason, where the insertion point alone is
 	// not the whole story.
@@ -202,11 +220,9 @@ type VectorTool struct {
 	// Timeout bounds one run. Zero means the default.
 	Timeout time.Duration `json:"-"`
 
-	// TimeoutIsNormal marks a tool that does not exit on its own. CacheBoom's deception mode blocks
-	// forever on task_queue.join(), because its workers return on the found flag without calling
-	// task_done() for the items still queued: it finds the bug, prints it, and never terminates.
-	// Killing it is the expected end of a successful run, not an error to report.
-	TimeoutIsNormal bool `json:"-"`
+	// Needs says what a target must have before this tool finds anything to scan, for a tool with its
+	// own RowSource that the operator does not fill in by hand.
+	Needs string `json:"needs,omitempty"`
 }
 
 // VectorInsertionPoints is every insertion point an attack vector can carry. Kept here so an

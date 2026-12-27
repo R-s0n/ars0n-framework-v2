@@ -60,26 +60,21 @@ type CloudEnumConfig struct {
 func RunCloudEnumScan(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[CLOUD-ENUM] [INFO] Starting Cloud Enum scan request handling")
 	var payload struct {
-		CompanyName       string  `json:"company_name" binding:"required"`
+		ScopeTargetID     string  `json:"scope_target_id"`
+		CompanyName       string  `json:"company_name"`
 		AutoScanSessionID *string `json:"auto_scan_session_id,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.CompanyName == "" {
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		log.Printf("[CLOUD-ENUM] [ERROR] Invalid request body: %v", err)
-		http.Error(w, "Invalid request body. `company_name` is required.", http.StatusBadRequest)
+		http.Error(w, "Invalid request body. Send `scope_target_id` or `company_name`.", http.StatusBadRequest)
 		return
 	}
 
-	companyName := payload.CompanyName
+	scopeTargetID, companyName, ok := companyRunTarget(w, r, payload.ScopeTargetID, payload.CompanyName)
+	if !ok {
+		return
+	}
 	log.Printf("[CLOUD-ENUM] [INFO] Processing Cloud Enum scan for company: %s", companyName)
-
-	query := `SELECT id FROM scope_targets WHERE type = 'Company' AND scope_target = $1`
-	var scopeTargetID string
-	err := dbPool.QueryRow(context.Background(), query, companyName).Scan(&scopeTargetID)
-	if err != nil {
-		log.Printf("[CLOUD-ENUM] [ERROR] No matching company scope target found for company %s: %v", companyName, err)
-		http.Error(w, "No matching company scope target found.", http.StatusBadRequest)
-		return
-	}
 	log.Printf("[CLOUD-ENUM] [INFO] Found scope target ID: %s for company: %s", scopeTargetID, companyName)
 
 	scanID := uuid.New().String()
@@ -94,7 +89,7 @@ func RunCloudEnumScan(w http.ResponseWriter, r *http.Request) {
 		insertQuery = `INSERT INTO cloud_enum_scans (scan_id, company_name, status, scope_target_id) VALUES ($1, $2, $3, $4)`
 		args = []interface{}{scanID, companyName, "pending", scopeTargetID}
 	}
-	_, err = dbPool.Exec(context.Background(), insertQuery, args...)
+	_, err := dbPool.Exec(context.Background(), insertQuery, args...)
 	if err != nil {
 		log.Printf("[CLOUD-ENUM] [ERROR] Failed to create scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
@@ -119,9 +114,9 @@ func ExecuteAndParseCloudEnumScan(scanID, companyName string) {
 	}
 
 	// Get scope target ID for config lookup
-	query := `SELECT id FROM scope_targets WHERE type = 'Company' AND scope_target = $1`
+	query := `SELECT scope_target_id::text FROM cloud_enum_scans WHERE scan_id = $1`
 	var scopeTargetID string
-	err := dbPool.QueryRow(context.Background(), query, companyName).Scan(&scopeTargetID)
+	err := dbPool.QueryRow(context.Background(), query, scanID).Scan(&scopeTargetID)
 	if err != nil {
 		log.Printf("[CLOUD-ENUM] [ERROR] Failed to find scope target for company %s: %v", companyName, err)
 		UpdateCloudEnumScanStatus(scanID, "error", "", fmt.Sprintf("Failed to find scope target: %v", err), "", time.Since(startTime).String())
@@ -133,8 +128,25 @@ func ExecuteAndParseCloudEnumScan(scanID, companyName string) {
 	log.Printf("[CLOUD-ENUM] [INFO] Loaded config for company %s: keywords=%v, dns_mode=%s, resolver_config=%s",
 		companyName, config.Keywords, config.DNSResolverMode, config.ResolverConfig)
 
-	containerName := "ars0n-framework-v2-cloud_enum-1"
+	containerName := cloudEnumContainer
 	logFile := fmt.Sprintf("/tmp/cloud_enum_%s.json", scanID)
+
+	// The lists of this scan are copied in under its own name, and one that cannot be copied stops the scan.
+	listFile := func(kind string) string { return fmt.Sprintf("/tmp/custom_%s_%s.txt", kind, scanID) }
+	defer func() {
+		rmCtx, rmCancel := scanHousekeepingCtx(ctx)
+		defer rmCancel()
+		_ = exec.CommandContext(rmCtx, "docker", "exec", containerName, "rm", "-f",
+			listFile("resolvers"), listFile("mutations"), listFile("brute"), fmt.Sprintf("/tmp/hybrid_resolvers_%s.txt", scanID)).Run()
+	}()
+	useList := func(path, kind string) bool {
+		err := copyCloudEnumFile(ctx, path, listFile(kind))
+		if err != nil {
+			log.Printf("[CLOUD-ENUM] [ERROR] Scan %s: %v", scanID, err)
+			UpdateCloudEnumScanStatus(scanID, "error", "", "Cloud Enum did not run: "+err.Error()+".", "", time.Since(startTime).String())
+		}
+		return err == nil
+	}
 
 	// Build base command
 	command := []string{
@@ -158,13 +170,22 @@ func ExecuteAndParseCloudEnumScan(scanID, companyName string) {
 		if config.ResolverConfig == "default" {
 			// Use built-in resolver file
 			command = append(command, "-nsf", "/app/resolvers.txt")
-		} else if config.ResolverConfig == "custom" && config.ResolverFilePath != "" {
-			// Copy custom resolver file to container
-			copyResolverFile(containerName, config.ResolverFilePath, scanID)
-			command = append(command, "-nsf", fmt.Sprintf("/tmp/custom_resolvers_%s.txt", scanID))
+		} else if config.ResolverConfig == "custom" {
+			if config.ResolverFilePath == "" {
+				UpdateCloudEnumScanStatus(scanID, "error", "", "Cloud Enum did not run: the settings ask for your own resolvers, but no file was uploaded. Upload one or choose another resolver pool.", "", time.Since(startTime).String())
+				return
+			}
+			if !useList(config.ResolverFilePath, "resolvers") {
+				return
+			}
+			command = append(command, "-nsf", listFile("resolvers"))
 		} else if config.ResolverConfig == "hybrid" {
 			// Create hybrid resolver file
-			createHybridResolverFile(containerName, config.AdditionalResolvers, scanID)
+			if err := createHybridResolverFile(containerName, config.AdditionalResolvers, scanID); err != nil {
+				log.Printf("[CLOUD-ENUM] [ERROR] Scan %s: %v", scanID, err)
+				UpdateCloudEnumScanStatus(scanID, "error", "", "Cloud Enum did not run: your resolvers could not be added to the built-in ones. "+err.Error(), "", time.Since(startTime).String())
+				return
+			}
 			command = append(command, "-nsf", fmt.Sprintf("/tmp/hybrid_resolvers_%s.txt", scanID))
 		}
 	} else if config.DNSResolverMode == "single" && config.CustomDNSServer != "" {
@@ -195,14 +216,18 @@ func ExecuteAndParseCloudEnumScan(scanID, companyName string) {
 
 	// Add custom mutation file if available
 	if config.MutationsFilePath != "" {
-		copyMutationFile(containerName, config.MutationsFilePath, scanID)
-		command = append(command, "-m", fmt.Sprintf("/tmp/custom_mutations_%s.txt", scanID))
+		if !useList(config.MutationsFilePath, "mutations") {
+			return
+		}
+		command = append(command, "-m", listFile("mutations"))
 	}
 
 	// Add custom brute force file if available
 	if config.BruteFilePath != "" {
-		copyBruteFile(containerName, config.BruteFilePath, scanID)
-		command = append(command, "-b", fmt.Sprintf("/tmp/custom_brute_%s.txt", scanID))
+		if !useList(config.BruteFilePath, "brute") {
+			return
+		}
+		command = append(command, "-b", listFile("brute"))
 	}
 
 	// Add service selection flags
@@ -261,10 +286,11 @@ func ExecuteAndParseCloudEnumScan(scanID, companyName string) {
 	// unchanged; only the stored copy is redacted. (They are still visible in the container's process
 	// table for the duration of the scan - passing them by environment variable is the runner change
 	// that fixes that, and it is not this one.)
-	storedCommand := cloudEnumRedactCredentials(strings.Join(command, " "), settings)
+	storedCommand := strings.Join(command, " ")
 	if preamble := companySettingsPreamble(tool, scopeTargetID, settings, notes); preamble != "" {
 		storedCommand += "\n" + preamble
 	}
+	storedCommand = cloudEnumRedactCredentials(storedCommand, settings)
 
 	if ScanStopped(ctx, "cloud_enum", scanID) {
 		return
@@ -301,8 +327,7 @@ func ExecuteAndParseCloudEnumScan(scanID, companyName string) {
 	log.Printf("[CLOUD-ENUM] [DEBUG] Command stdout length: %d bytes, stderr length: %d bytes", len(stdoutStr), len(stderrStr))
 
 	combinedLog := stdoutStr + "\n" + stderrStr
-	rateLimited := strings.Contains(combinedLog, "AWS RATE LIMITING DETECTED") ||
-		strings.Contains(combinedLog, "Skipping S3 HTTP enumeration")
+	s3Note := cloudEnumS3Problem(combinedLog)
 
 	catCtx, catCancel := scanHousekeepingCtx(ctx)
 	catCmd := exec.CommandContext(catCtx, "docker", "exec", containerName, "cat", logFile)
@@ -350,24 +375,35 @@ func ExecuteAndParseCloudEnumScan(scanID, companyName string) {
 		return
 	}
 
-	log.Printf("[CLOUD-ENUM] [DEBUG] Processed %d cloud resources (rateLimited=%v)", len(cloudEnumResults), rateLimited)
-	if rateLimited {
-		rateNote := "AWS S3 HTTP rate limiting detected during cloud_enum; S3 enumeration was skipped or partial."
+	log.Printf("[CLOUD-ENUM] [DEBUG] Processed %d cloud resources (S3 problem: %q)", len(cloudEnumResults), s3Note)
+	if s3Note != "" {
 		if stderrStr != "" {
-			stderrStr = rateNote + "\n" + stderrStr
+			stderrStr = s3Note + "\n" + stderrStr
 		} else {
-			stderrStr = rateNote
+			stderrStr = s3Note
 		}
 		if len(cloudEnumResults) == 0 {
-			updateCloudEnumScanStatusFull(scanID, "error", string(resultJSON), rateNote, stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
+			updateCloudEnumScanStatusFull(scanID, "error", string(resultJSON), s3Note, stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
 			return
 		}
-		updateCloudEnumScanStatusFull(scanID, "success", string(resultJSON), rateNote, stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
+		updateCloudEnumScanStatusFull(scanID, "success", string(resultJSON), s3Note, stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
 		return
 	}
 
 	updateCloudEnumScanStatusFull(scanID, "success", string(resultJSON), "", stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
 	log.Printf("[CLOUD-ENUM] [INFO] Cloud Enum scan completed and results stored successfully for company %s", companyName)
+}
+
+// cloudEnumS3Problem returns why cloud_enum did not check S3 bucket names, or "" when it did. The tool
+// exits 0 either way and says it only in its output.
+func cloudEnumS3Problem(output string) string {
+	switch {
+	case strings.Contains(output, "AWS S3 COULD NOT BE REACHED"):
+		return "Cloud Enum could not reach AWS S3, so no S3 bucket names were checked. Check the internet connection and run it again."
+	case strings.Contains(output, "AWS RATE LIMITING DETECTED"), strings.Contains(output, "Skipping S3 HTTP enumeration"):
+		return "AWS S3 is limiting requests from this address, so S3 bucket names were skipped or only partly checked. Wait 15 minutes and run it again, or add AWS keys in the tool's settings."
+	}
+	return ""
 }
 
 func UpdateCloudEnumScanStatus(scanID, status, result, errText, command, execTime string) {
@@ -378,7 +414,7 @@ func updateCloudEnumScanStatusFull(scanID, status, result, errText, stdout, stde
 	log.Printf("[CLOUD-ENUM] [INFO] Updating Cloud Enum scan status for scan ID %s to %s", scanID, status)
 	query := `UPDATE cloud_enum_scans SET status = $1, result = $2, error = $3, stdout = $4, stderr = $5, command = $6, execution_time = $7 WHERE scan_id = $8` + scanStatusGuardParam
 
-	_, err := dbPool.Exec(context.Background(), query, status, result, errText, stdout, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, errText, stdout, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[CLOUD-ENUM] [ERROR] Failed to update Cloud Enum scan status for scan ID %s: %v", scanID, err)
 		log.Printf("[CLOUD-ENUM] [ERROR] Update attempted with: status=%s, result_length=%d, error_length=%d, command_length=%d, execTime=%s",
@@ -589,76 +625,21 @@ func loadCloudEnumConfig(scopeTargetID string) CloudEnumConfig {
 	return config
 }
 
-// copyResolverFile copies a custom resolver file to the container
-func copyResolverFile(containerName, sourcePath, scanID string) {
-	if !IsSafeIdentifier(scanID) {
-		log.Printf("[CLOUD-ENUM] [ERROR] Refusing unsafe scanID in copyResolverFile: %q", scanID)
-		return
-	}
-	destPath := fmt.Sprintf("/tmp/custom_resolvers_%s.txt", scanID)
-
-	// Copy file to container
-	copyCmd := exec.Command("docker", "cp", sourcePath, fmt.Sprintf("%s:%s", containerName, destPath))
-	if err := copyCmd.Run(); err != nil {
-		log.Printf("[CLOUD-ENUM] [ERROR] Failed to copy resolver file to container: %v", err)
-	} else {
-		log.Printf("[CLOUD-ENUM] [INFO] Copied resolver file to container: %s", destPath)
-	}
-}
-
 // createHybridResolverFile creates a hybrid resolver file combining defaults with additional resolvers
-func createHybridResolverFile(containerName, additionalResolvers, scanID string) {
+func createHybridResolverFile(containerName, additionalResolvers, scanID string) error {
 	if !IsSafeIdentifier(scanID) {
-		log.Printf("[CLOUD-ENUM] [ERROR] Refusing unsafe scanID in createHybridResolverFile: %q", scanID)
-		return
+		return fmt.Errorf("unsafe scan id %q", scanID)
 	}
 	destPath := fmt.Sprintf("/tmp/hybrid_resolvers_%s.txt", scanID)
 
 	// Read default resolvers without shell interpolation, combine in Go, and stream over stdin.
 	baseBytes, err := exec.Command("docker", "exec", containerName, "cat", "/app/resolvers.txt").Output()
 	if err != nil {
-		log.Printf("[CLOUD-ENUM] [ERROR] Failed to read default resolvers from container: %v", err)
-		return
+		return err
 	}
 	combined := BuildHybridResolverContent(string(baseBytes), additionalResolvers)
 
 	cmd := exec.Command("docker", "exec", "-i", containerName, "sh", "-c", `cat > "$1"`, "_", destPath)
 	cmd.Stdin = strings.NewReader(combined)
-	if err := cmd.Run(); err != nil {
-		log.Printf("[CLOUD-ENUM] [ERROR] Failed to create hybrid resolver file: %v", err)
-	} else {
-		log.Printf("[CLOUD-ENUM] [INFO] Created hybrid resolver file: %s", destPath)
-	}
-}
-
-// copyMutationFile copies a custom mutation file to the container
-func copyMutationFile(containerName, sourcePath, scanID string) {
-	if !IsSafeIdentifier(scanID) {
-		log.Printf("[CLOUD-ENUM] [ERROR] Refusing unsafe scanID in copyMutationFile: %q", scanID)
-		return
-	}
-	destPath := fmt.Sprintf("/tmp/custom_mutations_%s.txt", scanID)
-
-	copyCmd := exec.Command("docker", "cp", sourcePath, fmt.Sprintf("%s:%s", containerName, destPath))
-	if err := copyCmd.Run(); err != nil {
-		log.Printf("[CLOUD-ENUM] [ERROR] Failed to copy mutation file to container: %v", err)
-	} else {
-		log.Printf("[CLOUD-ENUM] [INFO] Copied mutation file to container: %s", destPath)
-	}
-}
-
-// copyBruteFile copies a custom brute force file to the container
-func copyBruteFile(containerName, sourcePath, scanID string) {
-	if !IsSafeIdentifier(scanID) {
-		log.Printf("[CLOUD-ENUM] [ERROR] Refusing unsafe scanID in copyBruteFile: %q", scanID)
-		return
-	}
-	destPath := fmt.Sprintf("/tmp/custom_brute_%s.txt", scanID)
-
-	copyCmd := exec.Command("docker", "cp", sourcePath, fmt.Sprintf("%s:%s", containerName, destPath))
-	if err := copyCmd.Run(); err != nil {
-		log.Printf("[CLOUD-ENUM] [ERROR] Failed to copy brute file to container: %v", err)
-	} else {
-		log.Printf("[CLOUD-ENUM] [INFO] Copied brute file to container: %s", destPath)
-	}
+	return cmd.Run()
 }

@@ -8,9 +8,8 @@ const { apiGet, apiPost, apiPut, apiDelete } = require('../api');
 // but there is no tool to modify it.
 
 const RATE_LIMIT_KEYS = [
-  'amass_rate_limit', 'httpx_rate_limit', 'subfinder_rate_limit', 'gau_rate_limit',
-  'sublist3r_rate_limit', 'ctl_rate_limit', 'shuffledns_rate_limit', 'cewl_rate_limit',
-  'gospider_rate_limit', 'subdomainizer_rate_limit', 'nuclei_screenshot_rate_limit',
+  'amass_rate_limit', 'subfinder_rate_limit', 'shuffledns_rate_limit', 'httpx_rate_limit',
+  'katana_rate_limit', 'nuclei_rate_limit', 'nuclei_screenshot_rate_limit', 'ffuf_rate_limit',
 ];
 
 // Show only the last 4 characters of a secret (mirrors the Go API's masking).
@@ -54,7 +53,7 @@ async function getSettings() {
     oob_webhook: oobWebhook?.settings || null,
     mcp_server_config: {
       ...(mcpConfig || {}),
-      _note: 'Read-only via MCP. Change the MCP Server settings in the web UI (Settings > MCP Server).',
+      _note: 'Change these with manage_mcp_config, or in the web UI under Settings, MCP server.',
     },
   };
 }
@@ -64,16 +63,13 @@ async function getSettings() {
 // row (omitted fields reset to defaults), so we read the current settings and merge before POSTing.
 const updateSettingsSchema = z.object({
   amass_rate_limit: z.number().int().min(1).optional(),
-  httpx_rate_limit: z.number().int().min(1).optional(),
-  subfinder_rate_limit: z.number().int().min(1).optional(),
-  gau_rate_limit: z.number().int().min(1).optional(),
-  sublist3r_rate_limit: z.number().int().min(1).optional(),
-  ctl_rate_limit: z.number().int().min(1).optional(),
+  subfinder_rate_limit: z.number().int().min(0).optional(),
   shuffledns_rate_limit: z.number().int().min(1).optional(),
-  cewl_rate_limit: z.number().int().min(1).optional(),
-  gospider_rate_limit: z.number().int().min(1).optional(),
-  subdomainizer_rate_limit: z.number().int().min(1).optional(),
-  nuclei_screenshot_rate_limit: z.number().int().min(1).optional(),
+  httpx_rate_limit: z.number().int().min(1).optional(),
+  katana_rate_limit: z.number().int().min(1).optional(),
+  nuclei_rate_limit: z.number().int().min(1).optional(),
+  nuclei_screenshot_rate_limit: z.number().int().min(1).max(20).optional(),
+  ffuf_rate_limit: z.number().int().min(0).optional(),
   custom_user_agent: z.string().optional(),
   custom_header: z.string().optional(),
   burp_proxy_ip: z.string().optional(),
@@ -97,16 +93,12 @@ const setApiKeySchema = z.object({
   tool_name: z.string().describe('Tool the key is for (e.g. "SecurityTrails", "Shodan", "GitHub", "Censys")'),
   api_key_name: z.string().describe('A label for this key (unique per tool)'),
   api_key: z.string().describe('The API key value'),
-  app_id: z.string().optional().describe('App ID - only for providers like Censys that use ID/secret pairs'),
-  app_secret: z.string().optional().describe('App Secret - only for providers like Censys'),
+  organization_id: z.string().optional().describe('Organization ID. Censys needs it with a personal access token, and only gives one to paid plans.'),
 });
 
 async function setApiKey(params) {
-  const keyValues = {
-    api_key: params.api_key,
-    app_id: params.app_id || '',
-    app_secret: params.app_secret || '',
-  };
+  const keyValues = { api_key: params.api_key };
+  if (params.organization_id) keyValues.organization_id = params.organization_id;
   const existing = (await apiGet('/api/api-keys').catch(() => [])) || [];
   const match = existing.find(
     (k) => k.tool_name === params.tool_name && k.api_key_name === params.api_key_name
@@ -215,7 +207,8 @@ async function deleteAiApiKey(params) {
 // === Global Out-of-Band (OOB) & Webhook Receiver Config ===
 const manageOobWebhookSchema = z.object({
   action: z.enum(['get', 'save', 'test', 'sync_rs0n', 'create_rs0n_collector']).describe(
-    'get: read global OOB/webhook config (secrets masked). save: update global provider/URLs/credentials. ' +
+    'get: read global OOB/webhook config (secrets masked). save: change the provider, URLs or ' +
+    'credentials you send and keep the rest. Changing the provider drops the old one\'s URLs. ' +
     'test: verify inbox readability and run a live canary round-trip. sync_rs0n: fetch active *.rs0n.observer ' +
     'subdomains using the configured or supplied rs0n.io API key. create_rs0n_collector: provision a new ' +
     'server-mode collector subdomain on rs0n.io.'),
@@ -234,24 +227,39 @@ const manageOobWebhookSchema = z.object({
   send_canary: z.boolean().optional().describe('For action=test: send a live canary GET and verify round-trip delivery (default true).'),
 });
 
+const OOB_FIELDS = ['listening_url', 'results_url', 'collector_label', 'collector_host', 'poll_after_param'];
+
+// The server stores every field it is sent, so a field that is left out here has to be sent back as it
+// is stored, or saving one setting empties the others. The secrets are the exception: they come back
+// masked, and the server keeps the stored ones when they are empty.
+async function saveOobWebhook(params) {
+  const { settings } = await apiGet('/oob-webhook');
+  const provider = params.provider ?? settings.provider ?? '';
+  // The addresses belong to the provider they were set for.
+  const kept = provider === (settings.provider ?? '') ? settings : {};
+  const wildcard = params.wildcard_dns ?? kept.wildcard_dns;
+  const body = {
+    provider,
+    auth_header: params.auth_header ?? '',
+    api_key: params.api_key ?? '',
+    ...(wildcard !== undefined ? { wildcard_dns: wildcard } : {}),
+    clear_api_key: Boolean(params.clear_api_key),
+    clear_auth_header: Boolean(params.clear_auth_header),
+  };
+  for (const field of OOB_FIELDS) body[field] = params[field] ?? kept[field] ?? '';
+  // Another collector has another name, host and address. The server works the address out from the host.
+  if (body.collector_host !== (kept.collector_host ?? '') || body.collector_label !== (kept.collector_label ?? '')) {
+    for (const field of ['collector_label', 'collector_host', 'listening_url']) body[field] = params[field] ?? '';
+  }
+  return apiPost('/oob-webhook', body);
+}
+
 async function manageOobWebhook(params) {
   switch (params.action) {
     case 'get':
       return apiGet('/oob-webhook');
     case 'save':
-      return apiPost('/oob-webhook', {
-        provider: params.provider ?? '',
-        listening_url: params.listening_url ?? '',
-        results_url: params.results_url ?? '',
-        auth_header: params.auth_header ?? '',
-        api_key: params.api_key ?? '',
-        collector_label: params.collector_label ?? '',
-        collector_host: params.collector_host ?? '',
-        ...(params.wildcard_dns !== undefined ? { wildcard_dns: params.wildcard_dns } : {}),
-        poll_after_param: params.poll_after_param ?? '',
-        clear_api_key: Boolean(params.clear_api_key),
-        clear_auth_header: Boolean(params.clear_auth_header),
-      });
+      return saveOobWebhook(params);
     case 'test':
       return apiPost('/oob-webhook/test', {
         ...(params.provider ? { provider: params.provider } : {}),

@@ -10,7 +10,7 @@ import {
   SettingsPane,
   useConfigDraft,
 } from '../components/ui';
-import { formatCount } from '../utils/formatters';
+import { countOf, formatCount } from '../utils/formatters';
 
 const MODE_HELP = {
   GET: 'Candidates go in the query string. Every GET endpoint lands here.',
@@ -27,14 +27,14 @@ const MODE_FIELDS = [
     key: 'chunkSize',
     label: 'Chunk size',
     type: 'number',
-    help: 'Arjun forces 500 for every non-GET mode, so this only affects GET.',
+    help: 'How many parameters are tried in one request. Only for GET. Other methods always use 500.',
   },
-  { key: 'wordlist', label: 'Wordlist path', type: 'text', help: 'Inside the arjun container.' },
+  { key: 'wordlist', label: 'Wordlist path', type: 'text', help: 'A file inside the Arjun container.' },
   {
     key: 'stableDetection',
     label: 'Stable detection',
     type: 'bool',
-    help: 'Forces one thread and sleeps 3-9s per request. Measured at 5.7s each.',
+    help: 'Sends one request at a time and waits 3 to 9 seconds between them. Use it when the answers change from request to request.',
   },
 ];
 
@@ -181,9 +181,16 @@ export const ArjunConfigModal = ({ show, handleClose, activeTarget }) => {
   const modeOverrides = config.modeOverrides || {};
 
   const allPasses = preview?.passes || [];
-  const pass = allPasses.find((p) => p.mode === mode) || allPasses[0] || null;
-  const rows = pass?.requests || [];
+  // A mode has one pass per host, so that a host's credentials go to that host only.
+  const modes = [...new Set(allPasses.map((p) => p.mode))];
+  const shownMode = modes.includes(mode) ? mode : modes[0];
+  const passesHere = useMemo(
+    () => (preview?.passes || []).filter((p) => p.mode === shownMode),
+    [preview, shownMode]
+  );
+  const rows = useMemo(() => passesHere.flatMap((p) => p.requests || []), [passesHere]);
   const inspected = rows.find((r) => String(r.endpoint_id) === String(inspectId)) || rows[0] || null;
+  const pass = passesHere.find((p) => (p.requests || []).includes(inspected)) || passesHere[0] || null;
 
   const setVerbOverride = (verbKey, fieldKey, value) => {
     const verbs = { ...(config.verbs || {}) };
@@ -333,9 +340,11 @@ export const ArjunConfigModal = ({ show, handleClose, activeTarget }) => {
                   setMode(m);
                   setInspectId(null);
                 }}
-                options={allPasses.map((p) => ({
-                  value: p.mode,
-                  label: `${p.mode} (${p.endpoint_count})`,
+                options={modes.map((m) => ({
+                  value: m,
+                  label: `${m} (${allPasses
+                    .filter((p) => p.mode === m)
+                    .reduce((n, p) => n + (p.endpoint_count || 0), 0)})`,
                 }))}
               />
             )}
@@ -530,7 +539,7 @@ export const ArjunConfigModal = ({ show, handleClose, activeTarget }) => {
         },
       }}
       saveLabel={`Save (${formatCount(draft.selection.size)} ${draft.selection.size === 1 ? 'endpoint' : 'endpoints'})`}
-      metaText={`${formatCount(draft.selection.size)} endpoints selected`}
+      metaText={countOf(draft.selection.size, 'endpoints selected')}
     />
   );
 };

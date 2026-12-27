@@ -61,7 +61,7 @@ const FFUF_FIELDS = {
   headerFuzzValue: 'Value paired with each fuzzed header name. A unique canary makes a reflected or honoured header easy to spot.',
   cookieFuzzValue: 'Value paired with each fuzzed cookie name.',
   http2: 'Send over HTTP/2 (-http2).',
-  followRedirects: 'Follow redirects (-r), default on. Off reports the redirect itself, which is what you want when everything 302s to a login page and you need to see that.',
+  followRedirects: 'When the target redirects to another host that is in scope, scan that one. Default on. ffuf itself never follows a redirect, because it cannot check where one leads, and reports the redirect.',
   timeout: 'Per-request timeout in seconds.',
   wordlistId: 'Wordlist for the endpoint phase: builtin-default, builtin-small, builtin-large, or an id from manage_wordlists.',
   customWordlist: 'Inline wordlist path, legacy. Prefer wordlistId.',
@@ -81,7 +81,7 @@ const FFUF_FIELDS = {
   filterRegex: 'Drop responses matching this regex (-fr).',
   filterMode: 'How multiple filters combine: "or" or "and".',
   threads: 'Concurrent requests (-t). Shared with the probe.',
-  rateLimit: 'Requests per second cap (-rate), 0 for uncapped. Shared with the probe.',
+  rateLimit: 'Requests per second (-rate). 0 uses the rate of the target, then the slider in Settings. Shared with the probe.',
   delay: 'Delay between requests (-p), e.g. "0.1" or a range "0.1-2.0". String, not a number.',
   maxTime: 'Hard stop for the whole run in seconds, 0 for none.',
   verbose: 'Verbose ffuf output.',
@@ -98,7 +98,7 @@ const FFUF_FIELDS = {
 
 const ARJUN_FIELDS = {
   method: 'IGNORED. The verb now comes from the verb groups of the scan; use `verbs` instead.',
-  headers: 'Headers sent with each probe. See the headers note on manage_tool_config.',
+  headers: 'Headers sent with each probe. Sent only to the target\'s own host and its subdomains. See the headers note on manage_tool_config.',
   threads: 'Concurrent requests. Shared with the probe.',
   delay: 'Delay between requests within a thread, in seconds. Combines with threads to set the aggregate rate, so it cannot express a ceiling on its own. Prefer rateLimit when you have a measured budget.',
   rateLimit: 'Hard ceiling on requests per second, mapping to arjun --rate-limit. 0 leaves it uncapped, which is arjun default of 9999. Unlike delay and threads, this states a budget directly rather than as a product of two knobs and the target latency. Set it from the safe_rps the Routing and WAF Probe measured: arjun full default wordlist runs about 15 req/s against a 53ms target, so a probe reporting safe_rps 5 is overrun threefold unless this is set.',
@@ -121,7 +121,7 @@ const ARJUN_FIELDS = {
 // every field an agent could actually set was reported back as unrecognised while the ones it was
 // told to use were silently discarded on save.
 const X8_FIELDS = {
-  headers: 'Headers sent with every request, and the only way an x8 scan reaches an authenticated endpoint. See the headers note on manage_tool_config. Send session cookies as a header named Cookie: on the cookies place x8 appends its candidates to that header rather than replacing it.',
+  headers: 'Headers sent with every request, and the only way an x8 scan reaches an authenticated endpoint. See the headers note on manage_tool_config. Send session cookies as a header named Cookie: on the cookies place x8 appends its candidates to that header rather than replacing it. Sent only to the target\'s own host and its subdomains.',
   bodyType: 'x8 -t, how body parameters are encoded: json or urlencoded. Only sent for the body place, because x8 uses it as the parameter template and it would otherwise write JSON into the URL. Note x8 accepts "urlencoded", not the "urlencode" its own --help prints.',
   bodyTemplate: 'x8 -b, e.g. {"data":{%s}}. The %s marks where candidates go, which is how you reach parameters nested under a wrapper object. Ignored without the marker, and only sent for the body place.',
   wordlist: 'Path to a parameter-name wordlist inside the x8 container, which mounts the repo wordlists directory at /app/wordlists. Empty falls back per place: param-names.txt for query and body, ffuf-headers.txt for headers, ffuf-cookies.txt for cookies. x8 ships NO wordlist and reads stdin when -w is absent, so an empty path with no fallback tests only its 11 built-in custom parameter names.',
@@ -134,7 +134,7 @@ const X8_FIELDS = {
   reflectedOnly: 'x8 --reflected-only, which DISABLES page comparison, x8\'s primary detector, and searches for reflected values only. Leave false unless reflection is all you want.',
   verify: 'x8 --verify, re-check each hit before reporting it.',
   strict: 'x8 --strict, only report parameters that changed a different part of the page.',
-  followRedirects: 'x8 -L, follow redirects.',
+  followRedirects: 'Test a GET address that redirects on the page it leads to, when that is in scope and on the same host. x8 itself never follows a redirect, because it cannot check where one leads.',
   disableCustomParameters: 'x8 --disable-custom-parameters. x8 also tests admin, bot, captcha, debug, disable, encryption, env, show, sso, test and waf with non-random values like true and 1. Setting this true removes them, leaving the wordlist only.',
   mimicBrowser: 'x8 --mimic-browser, add the default headers a browser sends.',
   disableColors: 'x8 --disable-colors, keep ANSI escapes out of the stored output.',
@@ -147,32 +147,33 @@ const X8_FIELDS = {
 // object. advanced_config is a map on the Go side, so keys outside this list survive a round trip,
 // unlike every other tool here.
 const NUCLEI_FIELDS = {
-  targets: 'Attack-surface asset ids to scan. Empty means the target mode decides.',
-  templates: 'Template categories to run: cves, vulnerabilities, exposures, technologies, misconfiguration, takeovers, network, dns, headless. ' +
+  targets: 'What to scan: attack-surface asset ids in "attack_surface" mode, plain URLs in "httpx" mode. ' +
+    'Empty means the scan picks them when it starts: the live web servers of a Wildcard target, the address and valid endpoints of a URL target, every attack-surface asset of a Company target.',
+  templates: 'Template categories to run: cves, vulnerabilities, exposures, technologies, misconfiguration, takeovers, network, dns, headless, and custom for the uploaded templates. ' +
     'Defaults to cves, vulnerabilities, exposures, misconfiguration and takeovers. The other four are off by default because network and dns duplicate the port and DNS enumeration stages, technologies is fingerprinting rather than a vulnerability class, and headless needs a browser per template.',
-  severities: 'Severities to report: critical, high, medium, low, info. ' +
+  severities: 'Severities of the category templates to run: critical, high, medium, low, info. Uploaded and picked templates always run. ' +
     'Defaults to everything except info, which is the bulk of Nuclei output and buries the actionable findings.',
-  uploaded_templates: 'Custom templates uploaded through the UI. Objects, passed through untouched.',
-  target_mode: '"attack_surface" (URL and Company workflows) or "httpx" (Wildcard, scan the live web servers). Empty saves as attack_surface.',
-  template_ids: 'Individual template ids to run, which narrows far harder than a category.',
-  exclude_ids: 'Template ids to skip. Reach for this when one noisy template floods the findings.',
-  exclude_tags: 'Template tags to skip.',
+  uploaded_templates: 'Custom templates uploaded through the UI. Objects, passed through untouched. They run next to the categories when templates contains custom, or when templates is empty.',
+  target_mode: 'How to read targets: "attack_surface" for asset ids (Company), "httpx" for plain URLs (Wildcard and URL). Empty saves as attack_surface. It does not matter when targets is empty.',
+  template_ids: 'Individual template ids to run next to the categories. To run only these, set templates to [].',
+  exclude_ids: 'Template ids to leave out of the categories. Reach for this when one noisy template floods the findings.',
+  exclude_tags: 'Template tags to leave out of the categories.',
   advanced_config: 'Nested object of runtime settings, merged key by key rather than replaced. See the advanced_config keys below.',
-  'advanced_config.rate_limit': 'Requests per second (-rl). Shared with the probe.',
+  'advanced_config.rate_limit': 'Requests per second (-rl). Leave it out to use the rate of the target, then the slider in Settings. Shared with the probe.',
   'advanced_config.bulk_size': 'Hosts analysed in parallel (-bs). Shared with the probe.',
   'advanced_config.concurrency': 'Templates run in parallel (-c). Shared with the probe.',
   'advanced_config.timeout': 'Per-request timeout in seconds. Shared with the probe.',
   'advanced_config.retries': 'Retries per request. Shared with the probe.',
   'advanced_config.max_host_error': 'Errors tolerated per host before it is skipped. Shared with the probe.',
-  'advanced_config.follow_redirects': 'Follow redirects (-fr).',
-  'advanced_config.follow_host_redirects': 'Follow same-host redirects only (-fhr).',
+  'advanced_config.follow_redirects': 'Has no effect. Nuclei always follows redirects on the same host, and never to another one.',
+  'advanced_config.follow_host_redirects': 'Has no effect, because it is always on.',
   'advanced_config.max_redirects': 'Redirect hop limit.',
   'advanced_config.custom_headers': 'Headers as an array of raw "Name: value" strings, not name/value objects. Shared with the probe.',
   'advanced_config.proxy': 'Upstream proxy, e.g. http://127.0.0.1:8080.',
   'advanced_config.no_interactsh': 'Disable out-of-band detection (-ni). Turning this on silently removes every blind SSRF and blind RCE template\'s ability to confirm anything.',
   'advanced_config.interactsh_server': 'Self-hosted interactsh server URL.',
   'advanced_config.interactsh_token': 'Auth token for that server.',
-  'advanced_config.headless': 'Enable headless browser templates.',
+  'advanced_config.headless': 'Also run the browser templates of the chosen categories. The category headless, and picked or uploaded browser templates, turn the browser on by themselves.',
   'advanced_config.headless_bulk_size': 'Headless hosts in parallel.',
   'advanced_config.headless_concurrency': 'Headless templates in parallel.',
   'advanced_config.scan_strategy': 'auto, host-spray or template-spray.',
@@ -180,7 +181,6 @@ const NUCLEI_FIELDS = {
   'advanced_config.protocol_types': 'Restrict to these protocols, e.g. ["http","dns"].',
   'advanced_config.template_condition': 'DSL filter over template metadata, e.g. contains(tags,\'cve\').',
   'advanced_config.author_filter': 'Only templates by these authors.',
-  'advanced_config.system_resolvers': 'Use the system resolvers (-sr).',
   'advanced_config.leave_default_ports': 'Keep :80 and :443 in the URL (-ldp).',
 };
 
@@ -202,7 +202,7 @@ const CRAWLER_HOST_FIELDS = {
 const KATANA_FIELDS = {
   ...CRAWLER_HOST_FIELDS,
   baseUrl: 'scheme://host[:port] to crawl. Empty uses the scope target. The probe sets this when the configured URL redirects somewhere else.',
-  rateLimit: 'Requests per second (-rl), 0 for katana\'s own default of 150/s. Shared with the probe.',
+  rateLimit: 'Requests per second (-rl). 0 uses the rate of the target, then the slider in Settings. Shared with the probe.',
   concurrency: 'Concurrent fetchers (-c). Shared with the probe.',
   parallelism: 'Inputs processed concurrently (-p).',
   depth: 'Crawl depth.',
@@ -219,10 +219,8 @@ const KATANA_FIELDS = {
   automaticFormFill: 'Fill and submit forms found while crawling.',
   headless: 'Crawl with a real browser. Slower, and the only way to see a client-rendered route.',
   xhrExtraction: 'Record XHR requests the page makes, which is where the API surface of an SPA is.',
-  cache_bust: 'Append a cache-busting parameter. The probe sets this when it finds a cache in front of the target.',
-  reuse_session: 'Keep one connection across requests.',
   proxy: 'Upstream proxy.',
-  headers: 'Extra headers as [{name, value}].',
+  headers: 'Extra headers as [{name, value}]. Sent only to the target\'s own host and its subdomains.',
   useFFUFAuth: 'Send the target\'s saved FFUF headers and cookie so the crawler sees the application rather than its login page.',
 };
 
@@ -241,17 +239,15 @@ const GOSPIDER_FIELDS = {
   includeSubs: 'Include subdomains found in those third-party sources.',
   includeOtherSource: 'Actually crawl the third-party URLs too (-r), not just list them.',
   js: 'Parse JavaScript for endpoints.',
-  noRedirect: 'Do not follow redirects.',
+  noRedirect: 'Always on, whatever is saved here: GoSpider cannot check where a redirect leads. The first page\'s redirects are followed for it, inside the scope.',
   blacklist: 'Regex of URLs to skip.',
-  whitelist: 'Regex of URLs to keep.',
+  whitelist: 'Regex of URLs to keep. A pattern that starts with ^ or names a scheme or another host is used as it is, and the crawl then sends no headers, cookies or saved session.',
   whitelistDomain: 'Domain to restrict the crawl to.',
   userAgent: 'User-Agent string.',
-  cookie: 'Cookie header value.',
+  cookie: 'Cookie header value. Sent only to the target\'s own host and its subdomains.',
   proxy: 'Upstream proxy.',
-  headers: 'Extra headers as [{name, value}].',
+  headers: 'Extra headers as [{name, value}]. Sent only to the target\'s own host and its subdomains.',
   useFFUFAuth: 'Send the target\'s saved FFUF headers and cookie.',
-  cache_bust: 'Append a cache-busting parameter.',
-  reuse_session: 'Keep one connection across requests.',
 };
 
 const LINKFINDER_FIELDS = {
@@ -265,7 +261,7 @@ const LINKFINDER_FIELDS = {
   requestDelayMs: 'Milliseconds between files. LinkFinder has no pacing of its own, so the framework waits this long, and this is what the probe writes.',
   timeout: 'Per-request timeout in seconds.',
   regexFilter: 'Only keep endpoints matching this regex (-r), e.g. ^/api/.',
-  cookies: 'Cookie header value. LinkFinder takes cookies but not headers, so a bearer token in an Authorization header cannot be given to it.',
+  cookies: 'Cookie header value. Sent only to the target\'s own host and its subdomains. LinkFinder takes cookies but not headers, so a bearer token in an Authorization header cannot be given to it.',
   useFFUFAuth: 'Reuse the saved FFUF session, cookies only for this tool.',
   includeRelative: 'Keep relative hits such as v1/users, resolved against the file they were found in rather than the site root.',
   headers: 'Present in the config for symmetry, but LinkFinder does not send headers.',
@@ -283,10 +279,8 @@ const PROBE_FIELDS = {
   nuclei: ['advanced_config.rate_limit', 'advanced_config.concurrency', 'advanced_config.bulk_size',
            'advanced_config.timeout', 'advanced_config.retries', 'advanced_config.max_host_error',
            'advanced_config.custom_headers'],
-  katana: ['rateLimit', 'concurrency', 'baseUrl', 'cache_bust', 'reuse_session', 'timeout',
-           'delay', 'headers', 'method'],
-  gospider: ['delay', 'concurrent', 'baseUrl', 'cache_bust', 'reuse_session', 'timeout', 'headers',
-             'method'],
+  katana: ['rateLimit', 'concurrency', 'baseUrl', 'timeout', 'delay', 'headers', 'method'],
+  gospider: ['delay', 'concurrent', 'baseUrl', 'timeout', 'headers', 'method'],
   linkfinder: ['requestDelayMs', 'inputSource', 'baseUrl', 'timeout', 'headers', 'method'],
 };
 
@@ -330,19 +324,18 @@ const SEED_DEFAULTS = {
 const HTTPX_FIELDS = {
   ports: 'Ports to probe, as an array of integers. This is the single most consequential setting here: everything downstream only sees what httpx found.',
   threads: 'Concurrent workers (-threads).',
-  rateLimit: 'Requests per second (-rate-limit). Shared with the Routing & WAF Probe.',
+  rateLimit: 'Requests per second (-rate-limit). 0 uses the rate of the target, then the slider in Settings. Shared with the Routing & WAF Probe.',
   timeout: 'Per-request timeout in seconds.',
   retries: 'Retries per host.',
   matchCodes: 'Status codes to keep, comma separated, e.g. "200,204,301,302,401,403".',
   probes: 'Nested object of what to record per host: statusCode, title, techDetect, server, contentLength, location, favicon, jarm, responseTime, lineCount, wordCount, method, websocket, ip, cname, asn, cdn, probe. Merged key by key.',
   filters: 'Nested object: filterCode, filterLength, filterLineCount, filterWordCount, filterString, filterRegex, filterCdn, filterResponseTime, filterCondition, filterDuplicates.',
   matchers: 'Nested object: matchLength, matchLineCount, matchWordCount, matchString, matchRegex, matchCdn, matchResponseTime, matchCondition, matchFavicon.',
-  misc: 'Nested object: followRedirects, maxRedirects, probeAllIps, tlsProbe, cspProbe, tlsGrab, pipeline, http2, vhost, noFallback, noFallbackScheme, maxHostError.',
-  headless: 'Nested object: screenshot, screenshotTimeout. Headless costs a browser per host.',
+  misc: 'Nested object: followRedirects (on the same host only), maxRedirects, probeAllIps, tlsGrab, pipeline, http2, vhost, noFallback, noFallbackScheme, maxHostError.',
   extractors: 'Nested object: extractRegex, extractPreset, extractFqdn.',
   customHeaders: 'Extra headers as [{name, value}].',
   proxy: 'Upstream proxy.',
-  resolvers: 'Custom DNS resolvers.',
+  resolvers: 'DNS servers to ask, comma separated. Leave it out to use the DNS of this computer, which also knows the names of a private network.',
   requestMethods: 'HTTP methods to probe with.',
   requestBody: 'Body to send when probing with a write method.',
 };
@@ -378,15 +371,18 @@ const CLOUD_ENUM_FIELDS = {
   keywords: 'Brute-force keywords, usually the company and brand names. Array.',
   threads: 'Concurrent workers.',
   enabled_platforms: 'Which clouds to enumerate, as an object keyed aws / azure / gcp with boolean values.',
-  selected_services: 'Which service types within those clouds to try. Array.',
-  selected_regions: 'Regions to try. Array.',
-  mutations_file_path: 'Mutation wordlist applied to each keyword.',
-  brute_file_path: 'Wordlist used for the brute-force pass.',
+  selected_services: 'Which service types to try, as an object with one array per cloud, e.g. {"aws": ["s3"]}.',
+  selected_regions: 'Regions to try, as an object with one array per cloud.',
+  mutations_file_path: 'Mutation wordlist applied to each keyword. Read only: it is set by an upload in the app.',
+  brute_file_path: 'Wordlist used for the brute-force pass. Read only: it is set by an upload in the app.',
   dns_resolver_mode: 'How DNS is resolved during enumeration.',
   custom_dns_server: 'A specific resolver to use.',
-  additional_resolvers: 'Extra resolvers. Array.',
+  additional_resolvers: 'Extra resolvers, as one string.',
   resolver_config: 'Resolver configuration blob.',
-  resolver_file_path: 'Path to a resolver list.',
+  resolver_file_path: 'Path to a resolver list. Read only: it is set by an upload in the app.',
+  remove_mutations_file: 'true stops using the uploaded mutation wordlist and goes back to the built-in one.',
+  remove_brute_file: 'true stops using the uploaded brute-force wordlist and goes back to the built-in one.',
+  remove_resolver_file: 'true stops using the uploaded resolver list. Refused while resolver_config is "custom".',
 };
 
 
@@ -438,7 +434,7 @@ const TOOLS = {
   cloud_enum: { path: 'cloud-enum-config', fields: CLOUD_ENUM_FIELDS, headerShape: 'none' },
   httpx: {
     path: 'httpx-config', fields: HTTPX_FIELDS, headerShape: 'pair',
-    nested: ['probes', 'filters', 'matchers', 'misc', 'headless', 'extractors'],
+    nested: ['probes', 'filters', 'matchers', 'misc', 'extractors'],
   },
   ffuf: { path: 'ffuf-config', fields: FFUF_FIELDS, headerShape: 'pair' },
   arjun: { path: 'arjun-config', fields: ARJUN_FIELDS, headerShape: 'map', nested: ['verbs'] },
@@ -665,12 +661,12 @@ async function manageWordlists(params) {
 
 // Returns the stored config plus whether anything was actually stored. The config routes answer a
 // missing row with {} for ffuf, arjun and x8, and with a fully populated default object
-// for the crawlers and nuclei, so "empty object" is the only signal that nothing exists yet.
+// for the crawlers and nuclei. nuclei marks its defaults with created_at null.
 async function readConfig(spec, path) {
   const raw = await apiGet(path);
   const cfg = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const stored = Object.keys(cfg).length > 0;
-  if (stored) return { stored: true, config: cfg };
+  if (stored) return { stored: cfg.created_at !== null, config: cfg };
 
   const seed = SEED_DEFAULTS[toolNameFor(spec)];
   return { stored: false, config: seed ? { ...seed } : {} };

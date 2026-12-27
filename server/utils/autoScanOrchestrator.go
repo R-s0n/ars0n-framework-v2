@@ -58,6 +58,7 @@ type autoScanRun struct {
 	config       autoScanConfigValues
 	stepsRun     []string
 	skippedSteps []AutoScanSkippedStep
+	failedSteps  map[string]string // step key to a short reason
 }
 
 // autoScanConfigValues mirrors the JSON getAutoScanConfig returns.
@@ -235,7 +236,11 @@ func RunAutoScanSync(ctx context.Context, sessionID, targetID string, completed 
 }
 
 func runAutoScan(ctx context.Context, sessionID, targetID string, completed []string) {
-	scopeTarget, err := autoScanScopeTarget(targetID)
+	scopeTarget, err := autoScanScopeTarget(ctx, targetID)
+	if ctx.Err() != nil {
+		finishAutoScanSession(sessionID, targetID, "cancelled", "")
+		return
+	}
 	if err != nil {
 		log.Printf("[AUTO-SCAN] %s: cannot read scope target: %v", sessionID, err)
 		finishAutoScanSession(sessionID, targetID, "error", "Could not read the scope target for this session.")
@@ -253,7 +258,9 @@ func runAutoScan(ctx context.Context, sessionID, targetID string, completed []st
 		done[name] = true
 	}
 
-	run := &autoScanRun{ctx: ctx, sessionID: sessionID, targetID: targetID, domain: domain, stepsRun: completed}
+	// A resumed session keeps the failures recorded before the restart: those steps do not run again.
+	run := &autoScanRun{ctx: ctx, sessionID: sessionID, targetID: targetID, domain: domain, stepsRun: completed,
+		failedSteps: loadAutoScanFailedSteps(sessionID)}
 	if len(completed) > 0 {
 		log.Printf("[AUTO-SCAN] session %s RESUMING for %s, %d step(s) already done", sessionID, domain, len(completed))
 	} else {
@@ -264,9 +271,14 @@ func runAutoScan(ctx context.Context, sessionID, targetID string, completed []st
 		// Config is re-read before every step ON PURPOSE. The browser loop read it once per run,
 		// but each step's gate was evaluated against the config object the step closure captured at
 		// build time, and the steps were rebuilt per iteration -- so editing the config mid-scan
-		// did affect the remaining steps. Re-reading preserves that.
-		cfg, err := loadAutoScanConfigValues()
-		if err != nil {
+		// did affect the remaining steps. Re-reading preserves that. The read is also where the run
+		// waits when the database is away, so no step is started that could not store its scan.
+		var cfg autoScanConfigValues
+		err := untilDatabaseAnswers(ctx, 0, func() (err error) {
+			cfg, err = loadAutoScanConfigValues()
+			return err
+		})
+		if err != nil && ctx.Err() == nil {
 			log.Printf("[AUTO-SCAN] %s: cannot read config: %v", sessionID, err)
 			finishAutoScanSession(sessionID, targetID, "error", "Could not read the auto scan configuration.")
 			return
@@ -276,16 +288,14 @@ func runAutoScan(ctx context.Context, sessionID, targetID string, completed []st
 		stop, reason := run.shouldStop()
 		if stop {
 			log.Printf("[AUTO-SCAN] %s stopping before %s: %s", sessionID, step.Name, reason)
-			setAutoScanState(targetID, "completed", false, false)
-			finishAutoScanSession(sessionID, targetID, "completed", "")
+			finishAutoScanSession(sessionID, targetID, "cancelled", "")
 			return
 		}
 		if run.paused() {
 			// Paused means "hold here", not "give up". The browser polled every 2s waiting for the
 			// operator to resume, and so does this.
 			if !run.waitWhilePaused(step.Name) {
-				setAutoScanState(targetID, "completed", false, false)
-				finishAutoScanSession(sessionID, targetID, "completed", "")
+				finishAutoScanSession(sessionID, targetID, "cancelled", "")
 				return
 			}
 		}
@@ -325,11 +335,9 @@ func runAutoScan(ctx context.Context, sessionID, targetID string, completed []st
 			}
 		}
 
-		// All three columns are written together, exactly as the browser helper did with its
-		// false,false defaults. That blanket write is the ONLY thing in the repository that clears
-		// is_cancelled -- Resume clears is_paused alone -- so writing current_step by itself would
-		// latch a cancel forever and make the target permanently unstartable.
-		setAutoScanState(targetID, step.Name, false, false)
+		// Only the step is written. A pause or cancel pressed a moment ago stays set, and the check
+		// before the next step acts on it.
+		setAutoScanStep(targetID, step.Name)
 		log.Printf("[AUTO-SCAN] %s step %s", sessionID, step.Name)
 
 		if err := step.Run(run); err != nil {
@@ -339,27 +347,28 @@ func runAutoScan(ctx context.Context, sessionID, targetID string, completed []st
 				run.stepsRun = append(run.stepsRun, step.Name)
 				recordAutoScanStep(sessionID, run.stepsRun)
 				if !run.waitWhilePaused(step.Name) {
-					setAutoScanState(targetID, "completed", false, false)
-					finishAutoScanSession(sessionID, targetID, "completed", "")
+					finishAutoScanSession(sessionID, targetID, "cancelled", "")
 					return
 				}
 				continue
 			}
 			if err == errAutoScanStopped || ctx.Err() != nil {
-				setAutoScanState(targetID, "completed", false, false)
-				finishAutoScanSession(sessionID, targetID, "completed", "")
+				finishAutoScanSession(sessionID, targetID, "cancelled", "")
 				return
 			}
-			// A failing tool does not end the run. The browser's waiter treated 'failed' and
-			// 'error' exactly like success and moved on, and several steps depend on later ones
-			// running regardless.
-			log.Printf("[AUTO-SCAN] %s step %s reported: %v (continuing)", sessionID, step.Name, err)
+			// A failing tool does not end the run: the later steps work with what the others found.
+			// The failure is kept on the session, so the run does not read as clean.
+			run.recordFailure(step.Name, err)
 		}
 		run.stepsRun = append(run.stepsRun, step.Name)
 		recordAutoScanStep(sessionID, run.stepsRun)
 	}
 
-	setAutoScanState(targetID, "completed", false, false)
-	finishAutoScanSession(sessionID, targetID, "completed", "")
+	// A cancel that arrived during the last step has no later step to stop at.
+	if stop, _ := run.shouldStop(); stop {
+		finishAutoScanSession(sessionID, targetID, "cancelled", "")
+		return
+	}
+	finishAutoScanSession(sessionID, targetID, "completed", run.failureSummary())
 	log.Printf("[AUTO-SCAN] session %s finished", sessionID)
 }

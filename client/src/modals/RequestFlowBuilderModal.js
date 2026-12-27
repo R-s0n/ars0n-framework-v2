@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Form, InputGroup, Spinner, Badge, OverlayTrigger, Tooltip } from 'react-bootstrap';
-import { AppModal, InlineConfirm, confirmDialog } from '../components/ui';
+import {
+  AppModal, Button, Callout, EmptyState, FilterBar, FormField, HttpStatusCode, InlineConfirm, LoadingState,
+  SegmentedControl, Spin, StatusPill, Tabs, confirmDialog,
+} from '../components/ui';
+import BuiltFlowRunMap from '../components/BuiltFlowRunMap';
+import RequestOptions from '../components/RequestOptions';
+import { countOf, formatAbsoluteTime } from '../utils/formatters';
+import { flowKindOf, flowTitle, givenFlowName } from '../utils/flowNames';
+import { applyTextEdit } from '../utils/rawRequestText';
 
 // Request Flow Builder: the operator assembles a flow by hand.
 //
@@ -9,12 +16,8 @@ import { AppModal, InlineConfirm, confirmDialog } from '../components/ui';
 // into step three, and I want to change the third one". That is what this screen is for, and it is
 // the shape almost every access-control and business-logic test actually takes.
 //
-// Three columns, left to right, in the order the work happens:
-//
-//   FLOWS   the builder flows on this target. Two ways to make one: start empty, or copy a detected
-//           flow in as editable steps. The second is the one that gets used.
-//   STEPS   the ordered requests. Add, move, duplicate, delete, arm and disarm.
-//   STEP    the selected step's raw bytes in a monospace editor, its variables, and its response.
+// Four panes, left to right, in the order the work happens: the flows of this target, the steps of the
+// selected flow, the request of the selected step with its values and conditions, and what came back.
 //
 // Four things this file exists to protect:
 //
@@ -27,8 +30,8 @@ import { AppModal, InlineConfirm, confirmDialog } from '../components/ui';
 //
 //   2. WHAT IS IN THE EDITOR IS WHAT GETS SAVED. Nothing here reformats, re-orders headers or trims
 //      whitespace. The one exception is the line terminator, because a browser textarea normalises
-//      every terminator in its value to a bare LF; handleBufferChange puts the CRs back to match the
-//      style the step was loaded with. Same rule, and the same reason, as the repeater.
+//      every terminator in its value to a bare LF; applyTextEdit keeps the ones that were not
+//      touched. Same rule, and the same reason, as the repeater.
 //
 //   3. UNSAVED BYTES ARE NOT THROWN AWAY BY A CLICK. Selecting another step, another flow, or
 //      closing the modal with an edited buffer asks first.
@@ -45,8 +48,6 @@ import { AppModal, InlineConfirm, confirmDialog } from '../components/ui';
 
 const BUILDER = '/api/request-flow-builder';
 
-const MONO = 'Menlo, Consolas, "Courier New", monospace';
-
 const DETECTED_FLOW_LIMIT = 200;
 const CAPTURE_LIMIT = 300;
 
@@ -57,8 +58,19 @@ const CAPTURE_LIMIT = 300;
 // panel exists to catch.
 const VAR_PATTERN = /\{\{af:([A-Za-z0-9_]{1,64})(?:\|(raw|url|json))?\}\}/g;
 
-const EXTRACTION_SOURCES = ['body', 'header', 'cookie'];
-const EXTRACTION_DECODINGS = ['none', 'html', 'url'];
+const EXTRACTION_SOURCES = [
+  { value: 'body', label: 'Body' },
+  { value: 'header', label: 'Header' },
+  { value: 'cookie', label: 'Cookie' },
+];
+const EXTRACTION_DECODINGS = [
+  { value: 'none', label: 'No decoding' },
+  { value: 'html', label: 'HTML' },
+  { value: 'url', label: 'URL' },
+];
+
+// How a flow was made, by the source the server stores with it.
+const FLOW_SOURCES = { detected_flow: 'Built from detected flow', captures: 'Built from recorded requests' };
 
 // ---------------------------------------------------------------------------
 // Conditions: the vocabulary
@@ -83,13 +95,14 @@ const EXTRACTION_DECODINGS = ['none', 'html', 'url'];
 // ---------------------------------------------------------------------------
 
 const CONDITION_FIELDS = [
-  { value: 'status', label: 'status', hint: 'the response status code' },
-  { value: 'header', label: 'header', hint: 'one response header, by name' },
-  { value: 'body', label: 'body', hint: 'the response body' },
-  { value: 'size', label: 'body size', hint: 'the response body length in bytes' },
-  { value: 'time_ms', label: 'response time', hint: 'milliseconds the response took' },
-  { value: 'raw', label: 'raw expression', hint: 'the escape hatch: an expression the server parses' },
+  { value: 'status', label: 'Status', hint: 'The status code of the response' },
+  { value: 'header', label: 'Header', hint: 'One header of the response, by its name' },
+  { value: 'body', label: 'Body', hint: 'The body of the response' },
+  { value: 'size', label: 'Body size', hint: 'The size of the body in bytes' },
+  { value: 'time_ms', label: 'Response time', hint: 'How long the response took, in milliseconds' },
+  { value: 'raw', label: 'Expression', hint: 'A test that you write yourself, for what the lists cannot say' },
 ];
+const VALUE_EXAMPLES = { status: '200', size: 'bytes', time_ms: 'ms' };
 
 const CONDITION_OPS = [
   { value: '==', label: 'is', needsValue: true },
@@ -100,7 +113,7 @@ const CONDITION_OPS = [
   { value: '<=', label: '<=', needsValue: true },
   { value: 'contains', label: 'contains', needsValue: true },
   { value: 'not_contains', label: 'does not contain', needsValue: true },
-  { value: 'matches', label: 'matches (RE2)', needsValue: true },
+  { value: 'matches', label: 'matches (regex)', needsValue: true },
   { value: 'exists', label: 'is present', needsValue: false },
 ];
 
@@ -135,11 +148,11 @@ const OP_FROM_WIRE = {
 const EXISTS_PATTERN = '(?s).*';
 
 const CONDITION_ACTIONS = [
-  { value: 'continue', label: 'continue', variant: 'secondary', describe: () => 'continue to the next step' },
-  { value: 'goto', label: 'go to step', variant: 'info', describe: null },
-  { value: 'retry', label: 'retry this step', variant: 'warning', describe: () => 'retry this step' },
-  { value: 'stop', label: 'stop the run', variant: 'secondary', describe: null },
-  { value: 'fail', label: 'fail the run', variant: 'danger', describe: null },
+  { value: 'continue', label: 'Continue' },
+  { value: 'goto', label: 'Go to step' },
+  { value: 'retry', label: 'Retry this step' },
+  { value: 'stop', label: 'Stop the run' },
+  { value: 'fail', label: 'Fail the run' },
 ];
 
 // The loop protection the server enforces, mirrored here so it can be PRINTED next to the run
@@ -165,70 +178,20 @@ const CAP_FIELDS = {
   wall_clock_s: 'wall_clock_s',
 };
 
-// Which cap fired, in the words the operator has to be told. Keyed by the server's own stop_reason
-// codes (FlowStop* in flowConditions.go) so a run that stopped says the same thing the run bar
-// promised it would say.
-const CAP_LABELS = {
-  max_executed_steps: 'executed-step budget',
-  per_step_execution_cap: 'per-step execution cap',
-  retry_cap: 'retry cap',
-  wall_clock: 'wall-clock limit',
-  engagement_request_budget: "programme's request budget",
-};
-
-// The stop reasons that are NOT caps: the flow did what it was told. These must not be rendered as
-// "this run hit a cap", which would send the operator hunting for a loop that is not there.
-const NON_CAP_STOPS = {
-  completed: '',
-  stopped_by_condition: 'A condition stopped the run.',
-  failed_by_condition: 'A condition failed the run.',
-  goto_target_missing: 'A goto named a step that is not in this flow, so the run could not continue.',
-};
-
 const STATUS_MIN = 100;
 const STATUS_MAX = 599;
 
 const EMPTY_RULES = [];
 
-// One text style shared by the editor and every raw pane, so bytes look the same wherever they are.
-const MONO_STYLE = {
-  fontFamily: MONO,
-  fontSize: '0.78rem',
-  lineHeight: '1.35',
-  padding: '0.5rem',
-  margin: 0,
-  border: 'none',
-  letterSpacing: 'normal',
-  tabSize: 4,
-  whiteSpace: 'pre',
-};
-
 const EMPTY_STEPS = [];
 
-function statusVariant(status) {
-  const code = Number(status);
-  if (!code) return 'secondary';
-  if (code < 300) return 'success';
-  if (code < 400) return 'info';
-  if (code < 500) return 'warning';
-  return 'danger';
-}
+// The server writes some reasons in lower case, because they also stand inside longer texts.
+const asSentence = (text) => {
+  const said = String(text || '').trim();
+  return said.charAt(0).toUpperCase() + said.slice(1);
+};
 
-function statusClassVariant(key) {
-  const first = String(key || '').trim().charAt(0);
-  if (first === '2') return 'success';
-  if (first === '3') return 'info';
-  if (first === '4') return 'warning';
-  if (first === '5') return 'danger';
-  return 'secondary';
-}
-
-function formatTimestamp(value) {
-  if (!value) return null;
-  const at = new Date(value);
-  if (Number.isNaN(at.getTime())) return String(value);
-  return at.toLocaleString();
-}
+const formatWait = (ms) => (ms % 1000 === 0 ? countOf(ms / 1000, 'seconds') : `${ms} ms`);
 
 function byteLength(text) {
   if (!text) return 0;
@@ -358,15 +321,15 @@ function referenceProblem(ref) {
     case 'ok':
       return '';
     case 'optional':
-      return `captured by ${at}, by a rule marked optional. If it does not match, this step is refused rather than sent with a blank value.`;
+      return `From ${at}, where it can be missing. If it is missing, this step is not sent.`;
     case 'provider_off':
-      return `the only step that captures this is ${at}, and that step is turned OFF, so it never runs. Turn it on.`;
+      return `Only ${at} reads this value, and it is turned off. Turn it on.`;
     case 'self':
-      return 'this step captures this value out of its OWN response, which does not exist yet when the request is sent. Capture it on an earlier step.';
+      return 'This step reads the value from its own response, so it does not exist yet. Read it in an earlier step.';
     case 'too_late':
-      return `captured by ${at}, which runs AFTER this one. Move that step earlier.`;
+      return `It is read by ${at}, which is sent after this one. Move that step up.`;
     default:
-      return 'nothing in this flow captures this value. The replay refuses this step rather than sending the literal placeholder at the target.';
+      return 'No step reads this value, so this step is not sent. Read it in an earlier step.';
   }
 }
 
@@ -399,10 +362,6 @@ function fieldSpec(field) {
 
 function opSpec(op) {
   return CONDITION_OPS.find((o) => o.value === op) || null;
-}
-
-function actionSpec(action) {
-  return CONDITION_ACTIONS.find((a) => a.value === action) || CONDITION_ACTIONS[0];
 }
 
 function opsForField(field) {
@@ -576,29 +535,29 @@ function canonicalConditions(rules) {
 }
 
 function stepLabel(step) {
-  if (!step) return 'a step that is not in this flow';
+  if (!step) return 'a deleted step';
   const name = step.name || parseRequestLine(step.raw_request).target || '';
   return `step ${step.step_order}${name ? ` (${name})` : ''}`;
 }
 
 function describeWhen(rule) {
   if (!rule) return '';
-  if (rule.otherwise) return 'OTHERWISE';
-  if (rule.field === 'raw') return `WHEN ${rule.expr || '(no expression)'}`;
+  if (rule.otherwise) return 'Otherwise';
+  if (rule.field === 'raw') return `If ${rule.expr || '(nothing written yet)'}`;
   const spec = opSpec(rule.op);
   const left = rule.field === 'header'
     ? `header ${rule.key || '(no name)'}`
-    : fieldSpec(rule.field).label;
-  if (spec && !spec.needsValue) return `WHEN ${left} ${spec.label}`;
+    : fieldSpec(rule.field).label.toLowerCase();
+  if (spec && !spec.needsValue) return `If ${left} ${spec.label}`;
   const value = (rule.value == null || rule.value === '') ? '(no value)' : rule.value;
-  return `WHEN ${left} ${rule.op || '?'} ${value}`;
+  return `If ${left} ${spec ? spec.label : '?'} ${value}`;
 }
 
 function describeThen(rule, labelOf) {
   if (!rule) return '';
   switch (rule.action) {
     case 'goto':
-      return `go to ${rule.goto_step_id ? labelOf(rule.goto_step_id) : '(no step picked)'}`;
+      return `go to ${rule.goto_step_id ? labelOf(rule.goto_step_id) : '(no step yet)'}`;
     case 'retry':
       return 'retry this step';
     case 'stop':
@@ -611,7 +570,7 @@ function describeThen(rule, labelOf) {
 }
 
 function describeCondition(rule, labelOf) {
-  return `${describeWhen(rule)} THEN ${describeThen(rule, labelOf)}`;
+  return `${describeWhen(rule)}, ${describeThen(rule, labelOf)}`;
 }
 
 // Every status code this rule matches, as a flat mask over 100..599. Null when the rule cannot be
@@ -682,41 +641,39 @@ function analyzeConditionRules(rules, stepsById, selfStepId) {
     // ---- validity ----------------------------------------------------------
     if (rule.otherwise) {
       if (catchAllAt >= 0) {
-        add(index, 'error', `A flow step can only have one OTHERWISE. Rule ${catchAllAt + 1} is already it, `
-          + 'and this one can never run. Delete one of them.');
+        add(index, 'error', 'A step can have only one Otherwise. Remove this one.');
       } else {
         catchAllAt = index;
         if (index !== list.length - 1) {
-          add(index, 'error', `OTHERWISE has to be the LAST rule, because it always matches. `
-            + `Rule${list.length - index > 2 ? 's' : ''} ${index + 2}${list.length - index > 2 ? `-${list.length}` : ''} below it can never run. Move it to the bottom.`);
+          add(index, 'error', 'Otherwise always matches, so the conditions below it are never checked. Move it to the end.');
         }
       }
     } else if (rule.field === 'raw') {
       if (!String(rule.expr || '').trim()) {
-        add(index, 'error', 'This rule is a raw expression with nothing in it.');
+        add(index, 'error', 'Write the expression.');
       }
     } else {
       if (rule.field === 'header' && !String(rule.key || '').trim()) {
-        add(index, 'error', 'This rule tests a header but does not say which header.');
+        add(index, 'error', 'Enter the name of the header.');
       }
       if (!spec) {
-        add(index, 'error', `"${rule.op}" is not an operator this field understands.`);
+        add(index, 'error', `"${rule.op}" does not work with this field. Pick another comparison.`);
       } else if (spec.needsValue && String(rule.value == null ? '' : rule.value).trim() === '') {
-        add(index, 'error', 'This rule has nothing to compare against. Fill in the value.');
+        add(index, 'error', 'Enter the value to compare with.');
       } else if (spec.needsValue && ['>', '<', '>=', '<='].includes(rule.op)
         && !Number.isFinite(Number(String(rule.value).trim()))) {
         // The server refuses this at save time. Caught here so the reason arrives while the
         // operator is still looking at the box, rather than as a 400 after they press Save.
-        add(index, 'error', `${rule.op} only compares numbers, and "${String(rule.value).trim()}" is `
-          + 'not one. Use "is" or "contains" to compare text.');
+        add(index, 'error', `${rule.op} compares numbers, and "${String(rule.value).trim()}" is not a number. `
+          + 'Use "is" or "contains" for text.');
       }
       if (spec && rule.op === 'matches' && String(rule.value || '').trim()) {
         try {
           // eslint-disable-next-line no-new
           new RegExp(String(rule.value));
         } catch (err) {
-          add(index, 'warn', `This pattern does not parse as a regular expression here (${err.message}). `
-            + 'The server uses RE2, which is close but not identical, so check it before you rely on it.');
+          add(index, 'warn', `This may not be a valid regular expression (${err.message}). The server uses RE2, `
+            + 'which differs a little, so check it before you rely on it.');
         }
       }
     }
@@ -724,49 +681,43 @@ function analyzeConditionRules(rules, stepsById, selfStepId) {
     // ---- the action --------------------------------------------------------
     if (rule.action === 'goto') {
       if (!rule.goto_step_id) {
-        add(index, 'error', 'This rule says go to a step but no step is picked.');
+        add(index, 'error', 'Pick the step to go to.');
       } else if (!stepsById.has(rule.goto_step_id)) {
-        add(index, 'error', 'This rule points at a step that is not in this flow any more. It was '
-          + 'probably deleted. Pick a step that exists, or delete the rule.');
+        add(index, 'error', 'The step to go to was deleted. Pick another one.');
       } else {
         const target = stepsById.get(rule.goto_step_id);
         if (!target.enabled) {
-          add(index, 'warn', `${stepLabel(target)} is turned OFF, so jumping there sends nothing and its `
-            + 'captures never fire. Arm it, or pick a different step.');
+          add(index, 'warn', `The run goes to ${stepLabel(target)}, which is turned off, so that step is not sent.`);
         }
         if (rule.goto_step_id === selfStepId) {
-          add(index, 'warn', 'This goes to the step it is on, which is a loop. The per-step execution '
-            + 'cap will stop it, mid-flow, rather than it running forever. Use "retry this step" if a '
-            + 'bounded retry is what you meant: that one is capped on purpose and waits between tries.');
+          add(index, 'warn', 'This goes to the same step again, until the run reaches one of its limits. To try '
+            + 'again a few times, use "Retry this step".');
         }
       }
     }
     if ((rule.action === 'fail' || rule.action === 'stop') && !String(rule.message || '').trim()) {
-      add(index, 'warn', 'No reason given. A run that stops here will say so with nothing to say why, '
-        + 'which reads like the target broke rather than like your rule fired.');
+      add(index, 'warn', 'Enter a reason. The run shows it when it ends here.');
     }
 
     // ---- reachability ------------------------------------------------------
     if (blanketAt >= 0) {
-      add(index, 'warn', `This rule can never run: rule ${blanketAt + 1} above it matches everything.`, 'unreachable');
+      add(index, 'warn', `Never checked: condition ${blanketAt + 1} above it always matches.`, 'unreachable');
     } else {
       const dupeAt = seenTests.get(ruleTestKey(rule));
       if (dupeAt != null) {
-        add(index, 'warn', `This rule can never run: rule ${dupeAt + 1} above it asks exactly the same `
-          + 'question, and the first match wins.', 'unreachable');
+        add(index, 'warn', `Never used: condition ${dupeAt + 1} above it checks the same.`, 'unreachable');
       } else if (rule.field === 'status' && spec) {
         const mask = statusMask(rule.op, rule.value);
         if (mask && !maskIsEmpty(mask)) {
           if (maskCoveredBy(mask, statusCover)) {
             const single = statusRules.find((prior) => maskCoveredBy(mask, prior.mask));
             add(index, 'warn', single
-              ? `This rule can never run: rule ${single.index + 1} (${describeWhen(single.rule).replace(/^WHEN /, '')}) `
-                + 'already matches every status this one could.'
-              : 'This rule can never run: the status rules above it already match every status this one could.',
+              ? `Never used: condition ${single.index + 1} above it already matches these statuses.`
+              : 'Never used: the conditions above it already match these statuses.',
             'unreachable');
           }
         } else if (mask && maskIsEmpty(mask)) {
-          add(index, 'warn', 'This rule matches no status code at all, so it can never fire.', 'unreachable');
+          add(index, 'warn', 'No status code matches this, so it is never used.', 'unreachable');
         }
       }
     }
@@ -900,146 +851,6 @@ function buildConditionModel(steps, selectedStepId, liveRules) {
   return { byStep, cycles, cyclesByStep, errorSteps, warnSteps, ruleCount, labelOf, steps: projected };
 }
 
-// ---------------------------------------------------------------------------
-// The trace
-//
-// A branching run is unexplainable without one. The server sends it; this normalises whatever it
-// sent into one shape, and when it sent nothing, reconstructs what it can from the step rows and
-// SAYS that is what it did rather than presenting a guess as a record.
-// ---------------------------------------------------------------------------
-
-function pick(row, ...names) {
-  for (let i = 0; i < names.length; i += 1) {
-    const value = row[names[i]];
-    if (value !== undefined && value !== null) return value;
-  }
-  return null;
-}
-
-function normalizeTrace(data, steps) {
-  const byId = new Map(steps.map((step) => [step.id, step]));
-  // Resolved against the steps THIS RUN returned, so the record keeps naming what it named at the
-  // time even after the flow is edited underneath it.
-  const labelOf = (id) => stepLabel(byId.get(id));
-
-  // THE TRACE IS UNDER `run`. The replay answers with {flow, steps, refused_hosts, scope_boundary,
-  // run, outcome, stop_reason, stop_detail}; the executions are run.trace. The top level is searched
-  // too, because outcome/stop_reason/stop_detail ARE lifted out of run for exactly this reason.
-  const runPart = (data && data.run && typeof data.run === 'object') ? data.run : {};
-  const rawRows = Array.isArray(runPart.trace) ? runPart.trace
-    : Array.isArray(data && data.trace) ? data.trace
-      : Array.isArray(data && data.executions) ? data.executions : null;
-
-  // stop_reason is the CODE (max_executed_steps, per_step_execution_cap, retry_cap, wall_clock,
-  // engagement_request_budget, and the non-cap endings) and stop_detail is the sentence that names
-  // it in words. Both are carried: the code decides which explanation to draw, the sentence is the
-  // explanation the server itself wrote.
-  const capCode = String(pick(data || {}, 'stop_reason', 'stopped_reason', 'cap_hit', 'stopped_by')
-    || pick(runPart, 'stop_reason') || '');
-  const stopReason = String(pick(data || {}, 'stop_detail', 'stopped_detail')
-    || pick(runPart, 'stop_detail') || '');
-  const outcome = String(pick(data || {}, 'outcome') || pick(runPart, 'outcome') || '');
-
-  const rows = (rawRows || []).map((row, i) => {
-    const stepId = String(pick(row, 'step_id', 'stepId') || '');
-    const step = byId.get(stepId) || null;
-    // `matched_condition` is the INDEX of the rule that fired, and -1 when none did. It is not the
-    // rule object: the rule the server evaluated reaches this screen as `matched_when`, the
-    // expression text, which is why the row below carries that rather than a reconstructed rule.
-    const matchedIndexRaw = pick(row, 'matched_condition', 'matched_condition_index',
-      'condition_index', 'matched_index', 'rule_index');
-    const matchedIndex = matchedIndexRaw == null ? null : Number(matchedIndexRaw);
-    const { method, target } = parseRequestLine(step ? step.raw_request : '');
-    return {
-      matchedWhen: String(pick(row, 'matched_when') || ''),
-      conditionProblems: Array.isArray(row.condition_problems) ? row.condition_problems : EMPTY_RULES,
-      seq: Number(pick(row, 'seq', 'sequence', 'n') || i + 1),
-      stepId,
-      stepOrder: Number(pick(row, 'step_order', 'stepOrder') || (step ? step.step_order : 0)),
-      stepName: String(pick(row, 'name', 'step_name') || (step ? step.name : '') || ''),
-      method: String(pick(row, 'method') || method || ''),
-      target: String(pick(row, 'target', 'path', 'url') || target || ''),
-      attempt: Number(pick(row, 'attempt', 'try') || 1),
-      status: pick(row, 'status', 'response_status', 'status_code'),
-      timeMs: pick(row, 'time_ms', 'response_time_ms', 'duration_ms'),
-      skipped: !!pick(row, 'skipped'),
-      skipReason: String(pick(row, 'skip_reason', 'refusal', 'reason') || ''),
-      error: String(pick(row, 'error') || ''),
-      matchedIndex: Number.isFinite(matchedIndex) && matchedIndex >= 0 ? matchedIndex : null,
-      action: String(pick(row, 'action') || ''),
-      // `action_target` is the step a goto went to. `action_target_name` is its name at the time,
-      // which is what the row falls back to when the step has since been deleted and there is
-      // nothing left to look up.
-      gotoStepId: String(pick(row, 'action_target', 'goto_step_id', 'next_step_id') || ''),
-      gotoStepName: String(pick(row, 'action_target_name') || ''),
-      message: String(pick(row, 'message', 'note') || ''),
-      delayMs: pick(row, 'delay_ms', 'waited_ms'),
-    };
-  });
-
-  // Only a CAP gets the "this run hit a cap" panel. "completed", a condition that stopped or failed
-  // the run, and a goto with no destination are endings, not caps, and drawing them as a loop that
-  // ran out of budget sends the operator looking for a loop that is not there.
-  const capLabel = CAP_LABELS[capCode] || '';
-
-  if (rawRows) {
-    return {
-      at: new Date().toISOString(),
-      rows,
-      reconstructed: false,
-      capCode,
-      capLabel,
-      outcome,
-      stopReason,
-      stopNote: NON_CAP_STOPS[capCode] || '',
-      labelOf,
-    };
-  }
-
-  // No trace came back. Rather than an empty panel that reads as "the run did nothing", show what
-  // the step rows do prove: which steps ran, in order, and what they answered. Labelled as what it
-  // is, because a reconstruction that is presented as a record is worse than no record.
-  const reconstructed = steps
-    .filter((step) => step.enabled || step.skipped || step.response_status || step.error)
-    .map((step, i) => {
-      const { method, target } = parseRequestLine(step.raw_request);
-      return {
-        seq: i + 1,
-        stepId: step.id,
-        stepOrder: step.step_order,
-        stepName: step.name || '',
-        method,
-        target,
-        attempt: 1,
-        status: step.response_status,
-        timeMs: step.response_time_ms,
-        skipped: !!step.skipped,
-        skipReason: step.skipped ? 'skipped by the run' : '',
-        error: step.error || '',
-        matchedIndex: null,
-        matchedWhen: '',
-        conditionProblems: EMPTY_RULES,
-        action: '',
-        gotoStepId: '',
-        gotoStepName: '',
-        message: '',
-        delayMs: null,
-      };
-    });
-
-  return {
-    at: new Date().toISOString(),
-    rows: reconstructed,
-    reconstructed: true,
-    capCode,
-    capLabel,
-    outcome,
-    stopReason,
-    stopNote: NON_CAP_STOPS[capCode] || '',
-    labelOf,
-  };
-}
-
 // Pulls a human message out of whatever the framework returned. Every handler in this feature answers
 // a failure with {error: code, message: text}, so message comes first.
 async function apiJSON(url, options) {
@@ -1105,13 +916,6 @@ function canonicalExtractions(rules) {
   })));
 }
 
-const SectionHeading = ({ children, right }) => (
-  <div className="af-a6-pane-head flex-shrink-0">
-    <span>{children}</span>
-    {right && <div className="ms-auto d-flex align-items-center gap-2">{right}</div>}
-  </div>
-);
-
 // initialFlowId is the receiving end of "Edit as flow" in the Request Flows modal: that screen
 // creates a built flow out of a detected one and hands the new id over, so the operator arrives
 // looking at their flow rather than at a list they have to find it in. Ignored when absent, which is
@@ -1167,8 +971,9 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
   const [busy, setBusy] = useState('');
   const [lastRun, setLastRun] = useState(null);
   const [dryRun, setDryRun] = useState(null);
-  const [trace, setTrace] = useState(null);
-  const [traceOpen, setTraceOpen] = useState(true);
+  // The last run from this window, and whether the right pane shows it or the response of the step.
+  const [flowRun, setFlowRun] = useState(null);
+  const [answerTab, setAnswerTab] = useState('response');
 
   // Seed picker.
   const [detectedQuery, setDetectedQuery] = useState('');
@@ -1238,9 +1043,9 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
   const confirmDiscard = useCallback(async () => {
     if (!dirtyRef.current) return true;
     return confirmDialog({
-      title: 'Discard Unsaved Changes',
-      message: 'This step has unsaved edits. Discard them?',
-      confirmLabel: 'Discard',
+      title: 'Discard your changes?',
+      message: 'The changes of this step are not saved.',
+      confirmLabel: 'Discard changes',
       variant: 'warning',
     });
   }, []);
@@ -1275,7 +1080,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
   const conditionBlocker = useMemo(() => {
     if (!stepConditions || stepConditions.errors === 0) return '';
     const first = stepConditions.issues.find((issue) => issue.level === 'error');
-    return first ? `Rule ${first.index + 1}: ${first.text}` : '';
+    return first ? `Condition ${first.index + 1}: ${first.text}` : '';
   }, [stepConditions]);
 
   const previewByStep = useMemo(() => {
@@ -1356,7 +1161,8 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         setDetectedError(data.error);
         return;
       }
-      setDetectedFlows(Array.isArray(data && data.flows) ? data.flows : []);
+      // The list also holds the built flows, and only a detected one can be copied.
+      setDetectedFlows((Array.isArray(data && data.flows) ? data.flows : []).filter((flow) => flowKindOf(flow) !== 'built'));
       setDetectedError('');
     } catch (err) {
       if (seq === detectedSeq.current) setDetectedError(err.message);
@@ -1419,8 +1225,8 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
     setActionError('');
     setLastRun(null);
     setDryRun(null);
-    setTrace(null);
-    setTraceOpen(true);
+    setFlowRun(null);
+    setAnswerTab('response');
     setDetectedFlows([]);
     setDetectedQuery('');
     setSeedFlowId(null);
@@ -1527,7 +1333,8 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
     setDryRun(null);
     // A trace belongs to the flow that produced it. Left on screen across a flow change it is a
     // record of somebody else's run wearing this flow's name.
-    setTrace(null);
+    setFlowRun(null);
+    setAnswerTab('response');
   };
 
   const selectStep = async (stepId) => {
@@ -1539,20 +1346,20 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
   const createBlankFlow = () => run('create', async () => {
     const name = newFlowName.trim();
     if (!name) {
-      setActionError('A flow needs a name. The list is how you find it again.');
+      setActionError('Enter a name for the flow.');
       return;
     }
     const flow = await apiJSON(`${BUILDER}/${targetId}/flows`, jsonPost({ name, description: '', base_url: '' }));
     setCreating(false);
     setNewFlowName('');
-    setNotice('Empty flow created. Set a Base URL on it, then add steps from the capture list or by hand.');
+    setNotice('The flow is ready. Set its base URL, then add steps.');
     setSelectedStepId(null);
     await loadFlows(flow && flow.id);
   });
 
   const seedFromDetectedFlow = () => run('seed', async () => {
     if (!seedFlowId) {
-      setActionError('Pick a detected flow to copy.');
+      setActionError('Pick a flow to copy.');
       return;
     }
     const data = await apiJSON(`${BUILDER}/${targetId}/from-flow`, jsonPost({
@@ -1568,7 +1375,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
     setNewFlowName('');
     setSelectedStepId(null);
     // Whatever the server says about the seed goes on screen and stays until dismissed.
-    setNotice((data && data.note) || 'Flow copied in. Every step is editable.');
+    setNotice((data && data.note) || 'The flow was copied. You can change every step.');
     await loadFlows(data && data.flow && data.flow.id);
   });
 
@@ -1617,8 +1424,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
     let host = '';
     try { host = new URL(baseUrl).host; } catch (err) { host = ''; }
     if (!host) {
-      setActionError('Set this flow\'s Base URL first. A step needs a Host header, and a blank step '
-        + 'takes it from there.');
+      setActionError('Set the base URL first. An empty step takes its host from there.');
       return;
     }
     const raw = `GET / HTTP/1.1\r\nHost: ${host}\r\nAccept: */*\r\n\r\n`;
@@ -1656,7 +1462,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
       }));
       await loadFlowDetail(selectedFlowId);
       selectNewStep(data && data.step);
-      setNotice('The copy was added at the END of the flow. Move it where you want it.');
+      setNotice('The copy is at the end of the flow. Move it where you want it.');
     });
   };
 
@@ -1733,17 +1539,16 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
       refused_hosts: (data && data.refused_hosts) || [],
       scope_boundary: data && data.scope_boundary,
     });
-    // The trace is the record of what the run DID, execution by execution. Opened automatically,
-    // because it is the answer to the question the operator just asked by pressing the button, and a
-    // branching run read without it is a list of statuses in an order nobody can account for.
-    setTrace(normalizeTrace(data, Array.isArray(data && data.steps) ? data.steps : EMPTY_STEPS));
-    setTraceOpen(true);
+    // The pane switches by itself, because the run is the answer to the button that was just pressed.
+    setFlowRun((data && data.run) || null);
+    setAnswerTab('run');
     await loadFlows();
   });
 
   const replayStep = (step) => run('replay-step', async () => {
     const data = await apiJSON(`${BUILDER}/steps/${step.id}/replay`, jsonPost({}));
     await loadFlowDetail(selectedFlowId);
+    setAnswerTab('response');
     if (data && data.replay_error) {
       setActionError(`${data.replay_error} ${data.replay_note || ''}`.trim());
     }
@@ -1753,14 +1558,11 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
   // Editor plumbing
   // -------------------------------------------------------------------------
 
-  // The browser hands back an LF-only value no matter what the buffer held, so the CRs go back in to
-  // match the terminator style the step was loaded with. Without this, the first keystroke in a CRLF
-  // request silently rewrites every line ending in it.
+  // The browser gives every line break back as \n. applyTextEdit puts the edit into the text it was
+  // made in, so nothing changes except what was typed.
   const handleBufferChange = (event) => {
     const typed = event.target.value;
-    setBuffer(eol === 'CRLF'
-      ? typed.replace(/\r\n|\r|\n/g, '\r\n')
-      : typed.replace(/\r\n|\r/g, '\n'));
+    setBuffer((prev) => applyTextEdit(prev, typed, eol === 'CRLF' ? '\r\n' : '\n'));
   };
 
   const changeEol = (next) => {
@@ -1779,7 +1581,9 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
     }
     const start = area.selectionStart;
     const end = area.selectionEnd;
-    setBuffer((prev) => prev.slice(0, start) + token + prev.slice(end));
+    // The cursor counts a line break as one character, the buffer may hold two.
+    const typed = area.value.slice(0, start) + token + area.value.slice(end);
+    setBuffer((prev) => applyTextEdit(prev, typed, eol === 'CRLF' ? '\r\n' : '\n'));
     window.requestAnimationFrame(() => {
       area.focus();
       area.setSelectionRange(start + token.length, start + token.length);
@@ -1873,90 +1677,96 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
     });
   };
 
-  const requestClose = async () => {
-    if (!(await confirmDiscard())) return;
-    handleClose();
-  };
-
   // -------------------------------------------------------------------------
-  // Render: left column, the flows
+  // Flows
   // -------------------------------------------------------------------------
 
   const renderFlowRow = (flow) => {
     const selected = flow.id === selectedFlowId;
+    const off = Number(flow.step_count) - Number(flow.enabled_count);
     return (
       <div
         key={flow.id}
-        className="rfb-row px-2 py-2 border-bottom border-secondary"
-        style={{
-          cursor: 'pointer',
-          borderLeft: `3px solid ${selected ? 'var(--danger-icon)' : 'transparent'}`,
-          backgroundColor: selected ? 'var(--flow-card-bg-alt)' : 'transparent',
-        }}
+        className={`af-rq-item rfb-row${selected ? ' is-active' : ''}`}
         onClick={() => selectFlow(flow.id)}
       >
-        <div className="d-flex align-items-start">
-          <div className="flex-grow-1" style={{ minWidth: 0 }}>
-            <div className="text-light text-truncate" style={{ fontSize: '0.78rem' }} title={flow.name}>
-              {flow.name}
-            </div>
-            <div className="text-white-50 mt-1" style={{ fontSize: '0.75rem' }}>
-              {flow.step_count} step{flow.step_count === 1 ? '' : 's'}
-              {flow.step_count > 0 && (
-                <span className={flow.enabled_count < flow.step_count ? 'text-warning ms-1' : 'ms-1'}>
-                  · {flow.enabled_count} armed
-                </span>
-              )}
-            </div>
-            <div className="mt-1">
-              <Badge
-                bg="dark"
-                className="border border-secondary text-white-50"
-                style={{ fontSize: 'var(--font-size-12)' }}
-                title={flow.source === 'detected_flow'
-                  ? `Copied from the detected flow ${flow.seeded_from_flow_id || ''}`
-                  : 'How this flow was made'}
-              >
-                {flow.source === 'detected_flow' ? 'from detected flow'
-                  : flow.source === 'captures' ? 'from captures' : 'built by hand'}
-              </Badge>
-            </div>
-            <div className="text-white-50 mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
-              {formatTimestamp(flow.updated_at)}
-            </div>
-          </div>
+        <div className="af-rq-line is-tight">
+          <button type="button" className="af-rq-open af-rq-name af-rq-clip" aria-current={selected ? 'true' : undefined} title={flow.name}>
+            {flow.name}
+          </button>
           <Button
+            tier="icon"
             size="sm"
-            variant="dark"
-            className="border-0 ms-1 flex-shrink-0"
+            className="af-rq-end"
+            icon="bi-trash"
+            aria-label={`Delete ${flow.name}`}
             title="Delete this flow"
             onClick={(e) => { e.stopPropagation(); deleteFlow(flow); }}
-          >
-            <i className="bi bi-trash" style={{ fontSize: 'var(--font-size-12)' }} />
-          </Button>
+          />
         </div>
+        <div className="af-rq-line af-rq-meta">
+          <span>{countOf(flow.step_count, 'steps')}</span>
+          {off > 0 && <span title="Steps that are turned off are not sent.">{off} turned off</span>}
+        </div>
+        <span
+          className="af-rq-meta"
+          title={flow.seeded_from_flow_id ? `Copied from the detected flow ${flow.seeded_from_flow_id}` : undefined}
+        >
+          {FLOW_SOURCES[flow.source] || 'Built by hand'}
+        </span>
+        <span className="af-rq-meta">Changed {formatAbsoluteTime(flow.updated_at, { empty: '' })}</span>
       </div>
     );
   };
 
   const renderFlowsColumn = () => (
-    <div
-      className="d-flex flex-column border border-secondary rounded me-2"
-      style={{ width: '19%', minWidth: '235px', minHeight: 0 }}
-    >
-      <SectionHeading
-        right={flowsLoading ? <Spinner animation="border" size="sm" variant="danger" /> : null}
-      >
-        Flows
-      </SectionHeading>
+    <section className="af-rq-pane is-side" aria-label="Flows">
+      <div className="af-rq-head">
+        <h3 className="af-rq-title">Flows</h3>
+        <span className="af-rq-meta">{flows.length}</span>
+        {flowsLoading && <Spin size={14} />}
+        {!creating && (
+          <Button tier="secondary" size="sm" className="af-rq-end" icon="bi-plus-lg" onClick={() => setCreating(true)}>
+            New flow
+          </Button>
+        )}
+      </div>
+
+      {creating && (
+        <div className="af-rq-section">
+          <FormField label="Name">
+            {(field) => (
+              <input
+                {...field}
+                type="text"
+                className="af-rq-field w-100"
+                value={newFlowName}
+                onChange={(e) => setNewFlowName(e.target.value)}
+                placeholder="Checkout as another user"
+              />
+            )}
+          </FormField>
+          <Button tier="primary" size="sm" onClick={() => { setSeedName(newFlowName.trim()); setMode('seed'); }}>
+            Copy a detected flow
+          </Button>
+          <div className="af-rq-line">
+            <Button tier="secondary" size="sm" busy={busy === 'create'} busyLabel="Creating" onClick={createBlankFlow}>
+              Start empty
+            </Button>
+            <Button tier="ghost" size="sm" onClick={() => { setCreating(false); setNewFlowName(''); }}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
 
       {pendingDeleteFlow && (
-        <div className="p-2 border-bottom border-secondary">
+        <div className="af-rq-section">
           <InlineConfirm
             open
             tone="danger"
             title={`Delete "${pendingDeleteFlow.name}"?`}
-            body={`This deletes the flow and its ${pendingDeleteFlow.step_count} step(s). This cannot be undone.`}
+            body={`This deletes the flow and its ${countOf(pendingDeleteFlow.step_count, 'steps')}. This cannot be undone.`}
             confirmLabel="Delete flow"
             pending={busy === 'delete-flow'}
             onCancel={() => setPendingDeleteFlow(null)}
@@ -1965,75 +1775,25 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         </div>
       )}
 
-      <div className="p-2 border-bottom border-secondary">
-        {!creating ? (
-          <Button size="sm" variant="light" className="af-btn-primary w-100" onClick={() => setCreating(true)}>
-            <i className="bi bi-plus-lg me-2" />New flow
-          </Button>
-        ) : (
-          <>
-            <Form.Control
-              size="sm"
-              value={newFlowName}
-              onChange={(e) => setNewFlowName(e.target.value)}
-              placeholder="Name it"
-              style={{ fontSize: '0.75rem' }}
-              data-bs-theme="dark"
-            />
-            <div className="d-grid gap-1 mt-2">
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={busy === 'create'}
-                onClick={createBlankFlow}
-              >
-                {busy === 'create'
-                  ? <Spinner animation="border" size="sm" />
-                  : <><i className="bi bi-file-earmark me-2" />Start empty</>}
-              </Button>
-              {/* The path that will actually get used. The operator has already looked at a diagram
-                  of the flow they want; this copies it in rather than making them rebuild it. */}
-              <Button
-                size="sm"
-                variant="light"
-                className="af-btn-primary"
-                onClick={() => { setSeedName(newFlowName.trim()); setMode('seed'); }}
-              >
-                <i className="bi bi-diagram-3 me-2" />Build from a detected flow
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => { setCreating(false); setNewFlowName(''); }}
-              >
-                Cancel
-              </Button>
-            </div>
-          </>
-        )}
-        {flowsError && (
-          <div className="text-danger mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
-            <i className="bi bi-exclamation-triangle me-1" />{flowsError}
-          </div>
-        )}
-      </div>
+      {flowsError && <Callout tone="danger" compact className="m-3">{flowsError}</Callout>}
 
-      <div className="flex-grow-1" style={{ overflowY: 'auto', overflowX: 'hidden', minHeight: 0 }}>
-        {flows.length === 0 ? (
-          <div className="text-white-50 small p-3">
-            {flowsLoading
-              ? 'Loading.'
-              : 'No flows on this target yet. Build one from a detected flow: it copies that flow\'s requests in as editable steps.'}
-          </div>
-        ) : (
-          flows.map(renderFlowRow)
+      <div className="af-rq-scroll">
+        {flows.map(renderFlowRow)}
+        {flows.length === 0 && flowsLoading && <LoadingState message="Loading flows" />}
+        {flows.length === 0 && !flowsLoading && !flowsError && (
+          <EmptyState
+            icon="bi-diagram-3"
+            title="No flows yet"
+            body="Choose New flow and copy a detected flow. Its requests become steps that you can change."
+            className="p-3"
+          />
         )}
       </div>
-    </div>
+    </section>
   );
 
   // -------------------------------------------------------------------------
-  // Render: middle column, the steps
+  // Steps. The number is the order in which they are sent.
   // -------------------------------------------------------------------------
 
   const renderStepRow = (step) => {
@@ -2041,267 +1801,218 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
     const { method, target } = parseRequestLine(step.raw_request);
     const vars = variableModel.byStep.get(step.id);
     const rules = conditionModel.byStep.get(step.id);
-    const inCycle = (conditionModel.cyclesByStep.get(step.id) || EMPTY_RULES).length > 0;
+    const loops = conditionModel.cyclesByStep.get(step.id) || EMPTY_RULES;
     const preview = previewByStep.get(step.id);
-    const outOfScope = preview && !preview.in_scope;
+    const reads = (step.extractions || []).map((rule) => rule.name).filter(Boolean);
+    const problems = rules ? rules.errors + rules.warnings : 0;
     return (
       <div
         key={step.id}
-        className="rfb-row px-2 py-2 border-bottom border-secondary"
-        style={{
-          cursor: 'pointer',
-          borderLeft: `3px solid ${selected ? 'var(--danger-icon)' : 'transparent'}`,
-          backgroundColor: selected ? 'var(--flow-card-bg-alt)' : 'transparent',
-          opacity: step.enabled ? 1 : 0.65,
-        }}
+        className={`af-rq-item rfb-row${selected ? ' is-active' : ''}${step.enabled ? '' : ' is-hidden'}`}
         onClick={() => selectStep(step.id)}
+        title={step.source_capture_id ? 'Copied from a recorded request.' : undefined}
       >
-        <div className="d-flex align-items-center">
-          <span className="text-white-50 me-2" style={{ fontSize: '0.75rem', minWidth: '16px' }}>
-            {step.step_order}
-          </span>
-          <span
-            className="me-2"
-            onClick={(e) => e.stopPropagation()}
+        <div className="af-rq-line is-tight">
+          <span className="af-rq-meta">{step.step_order}</span>
+          <input
+            type="checkbox"
+            className="form-check-input m-0 flex-shrink-0"
+            aria-label={`Send step ${step.step_order}`}
             title={step.enabled
-              ? 'Armed. This step is sent when the flow is replayed.'
-              : 'Turned off. This step keeps its place and is skipped, and its captures never fire.'}
+              ? 'This step is sent when the flow runs. Clear the box to skip it.'
+              : 'Turned off. A run skips this step and reads no values from it.'}
+            checked={!!step.enabled}
+            disabled={busy === 'toggle'}
+            onClick={(e) => e.stopPropagation()}
+            onChange={() => toggleStep(step)}
+          />
+          <button
+            type="button"
+            className="af-rq-open af-rq-clip af-rq-mono"
+            aria-current={selected ? 'true' : undefined}
+            title={`${method} ${target}`}
           >
-            <Form.Check
-              type="switch"
-              id={`rfb-step-${step.id}`}
-              checked={!!step.enabled}
-              disabled={busy === 'toggle'}
-              onChange={() => toggleStep(step)}
-            />
+            <span className="af-rq-meta af-rq-mono">{method || '?'}</span> {target || '/'}
+          </button>
+          <span className="af-rq-end">
+            {step.response_status
+              ? <HttpStatusCode code={step.response_status} />
+              : <span className="af-rq-meta">Not sent yet</span>}
           </span>
-          <span className="fw-bold text-warning me-1" style={{ fontFamily: MONO, fontSize: 'var(--font-size-12)' }}>
-            {method || '?'}
-          </span>
-          <span
-            className="text-info flex-grow-1 text-truncate"
-            style={{ fontFamily: MONO, fontSize: 'var(--font-size-12)' }}
-            title={target}
-          >
-            {target || '/'}
-          </span>
-          {step.response_status ? (
-            <Badge bg={statusVariant(step.response_status)} className="ms-1" style={{ fontSize: 'var(--font-size-12)' }}>
-              {step.response_status}
-            </Badge>
-          ) : (
-            <Badge bg="dark" className="border border-secondary text-white-50 ms-1" style={{ fontSize: 'var(--font-size-12)' }}>
-              not run
-            </Badge>
-          )}
         </div>
 
         {step.name && step.name !== `${method} ${target}` && (
-          <div className="text-white-50 text-truncate ps-4" style={{ fontSize: '0.75rem' }}>
-            {step.name}
+          <span className="af-rq-text af-rq-clip">{step.name}</span>
+        )}
+
+        {(reads.length > 0 || (rules && rules.rules.length > 0) || step.skipped) && (
+          <div className="af-rq-line af-rq-meta">
+            {reads.length > 0 && <span title="Values that this step reads from its response.">Reads {reads.join(', ')}</span>}
+            {rules && rules.rules.length > 0 && (
+              <span
+                title={rules.rules
+                  .map((rule, i) => `${i + 1}. ${describeCondition(rule, conditionModel.labelOf)}`)
+                  .join('\n')}
+              >
+                {countOf(rules.rules.length, 'conditions')}
+              </span>
+            )}
+            {step.skipped && <span>Skipped in the last run</span>}
           </div>
         )}
 
-        <div className="ps-4 mt-1 d-flex flex-wrap gap-1">
-          {vars && vars.broken > 0 && (
-            <Badge bg="warning" text="dark" style={{ fontSize: 'var(--font-size-12)' }}>
-              <i className="bi bi-exclamation-triangle me-1" />
-              {vars.broken} unresolved
-            </Badge>
-          )}
-          {(step.extractions || []).length > 0 && (
-            <Badge bg="info" style={{ fontSize: 'var(--font-size-12)' }}>
-              <i className="bi bi-download me-1" />
-              captures {(step.extractions || []).map((r) => r.name).filter(Boolean).join(', ')}
-            </Badge>
-          )}
-          {rules && rules.rules.length > 0 && (
-            <Badge
-              bg={rules.errors > 0 ? 'danger' : rules.warnings > 0 ? 'warning' : 'dark'}
-              text={rules.errors === 0 && rules.warnings > 0 ? 'dark' : undefined}
-              className={rules.errors === 0 && rules.warnings === 0 ? 'border border-secondary text-white-50' : ''}
-              style={{ fontSize: 'var(--font-size-12)' }}
-              title={rules.rules
-                .map((rule, i) => `${i + 1}. ${describeCondition(rule, conditionModel.labelOf)}`)
-                .join('\n')}
-            >
-              <i className="bi bi-signpost-split me-1" />
-              {rules.rules.length} rule{rules.rules.length === 1 ? '' : 's'}
-            </Badge>
-          )}
-          {inCycle && (
-            <Badge
-              bg="warning"
-              text="dark"
-              style={{ fontSize: 'var(--font-size-12)' }}
-              title={(conditionModel.cyclesByStep.get(step.id) || EMPTY_RULES).map((c) => c.text).join('\n')}
-            >
-              <i className="bi bi-arrow-repeat me-1" />in a loop
-            </Badge>
-          )}
-          {outOfScope && (
-            <Badge bg="danger" style={{ fontSize: 'var(--font-size-12)' }}>out of scope</Badge>
-          )}
-          {step.source_capture_id && (
-            <Badge bg="dark" className="border border-secondary text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
-              recorded
-            </Badge>
-          )}
-          {step.error && (
-            <Badge bg="danger" style={{ fontSize: 'var(--font-size-12)' }} title={step.error}>
-              <i className="bi bi-x-octagon me-1" />error
-            </Badge>
-          )}
-          {step.skipped && (
-            <Badge bg="secondary" style={{ fontSize: 'var(--font-size-12)' }}>skipped last run</Badge>
-          )}
-        </div>
+        {((preview && !preview.in_scope) || step.error || problems > 0 || loops.length > 0 || (vars && vars.broken > 0)) && (
+          <div className="af-rq-line">
+            {preview && !preview.in_scope && (
+              <span title={preview.refusal || undefined}><StatusPill label="Out of scope" tone="warning" /></span>
+            )}
+            {vars && vars.broken > 0 && (
+              <StatusPill label={`${countOf(vars.broken, 'values')} missing`} tone="warning" />
+            )}
+            {problems > 0 && (
+              <StatusPill label="Check the conditions" tone={rules.errors > 0 ? 'danger' : 'warning'} />
+            )}
+            {loops.length > 0 && (
+              <span title={loops.map((loop) => loop.text).join('\n')}><StatusPill label="In a loop" tone="warning" /></span>
+            )}
+            {step.error && <span title={step.error}><StatusPill label="Failed" tone="danger" /></span>}
+          </div>
+        )}
       </div>
     );
   };
 
   const renderStepsColumn = () => (
-    <div
-      className="d-flex flex-column border border-secondary rounded me-2"
-      style={{ width: '25%', minWidth: '300px', minHeight: 0 }}
-    >
-      <SectionHeading right={detailLoading ? <Spinner animation="border" size="sm" variant="danger" /> : null}>
-        Steps
-      </SectionHeading>
-
-      {pendingDeleteStep && (
-        <div className="p-2 border-bottom border-secondary">
-          <InlineConfirm
-            open
-            tone="danger"
-            title={`Delete step ${pendingDeleteStep.step_order}?`}
-            body={`Delete step ${pendingDeleteStep.step_order} (${pendingDeleteStep.name || 'unnamed'})?`}
-            confirmLabel="Delete step"
-            pending={busy === 'delete-step'}
-            onCancel={() => setPendingDeleteStep(null)}
-            onConfirm={confirmDeleteStep}
-          />
-        </div>
-      )}
+    <section className="af-rq-pane is-side" aria-label="Steps">
+      <div className="af-rq-head">
+        <h3 className="af-rq-title">Steps</h3>
+        {selectedFlowId && <span className="af-rq-meta">{steps.length}</span>}
+        {detailLoading && <Spin size={14} />}
+      </div>
 
       {!selectedFlowId ? (
-        <div className="text-white-50 small p-3 fst-italic">
-          Pick a flow on the left, or make one.
-        </div>
+        <EmptyState icon="bi-list-ol" title="No flow selected" body="Pick a flow on the left, or make a new one." className="p-3" />
       ) : (
         <>
-          <div className="p-2 border-bottom border-secondary">
-            <InputGroup size="sm" className="mb-2">
-              <InputGroup.Text className="bg-dark border-secondary text-white-50" style={{ fontSize: '0.75rem' }}>
-                Base URL
-              </InputGroup.Text>
-              <Form.Control
-                value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder="https://host"
-                spellCheck={false}
-                style={{ fontFamily: MONO, fontSize: 'var(--font-size-12)' }}
-                data-bs-theme="dark"
-              />
+          <div className="af-rq-section">
+            <FormField label="Base URL" hint="Where a step without a Host header is sent.">
+              {(field) => (
+                <div className="af-rq-line is-tight">
+                  <input
+                    {...field}
+                    type="text"
+                    className="af-rq-field is-mono is-grow"
+                    value={baseUrl}
+                    onChange={(e) => setBaseUrl(e.target.value)}
+                    placeholder="https://app.example.com"
+                    spellCheck={false}
+                  />
+                  <Button
+                    tier="secondary"
+                    size="sm"
+                    disabled={baseUrl === loadedBaseUrl}
+                    busy={busy === 'base-url'}
+                    busyLabel="Saving"
+                    onClick={saveBaseUrl}
+                  >
+                    Save
+                  </Button>
+                </div>
+              )}
+            </FormField>
+            <div className="af-rq-line">
               <Button
-                variant={baseUrl !== loadedBaseUrl ? 'light' : 'secondary'}
-                className={baseUrl !== loadedBaseUrl ? 'af-btn-primary' : undefined}
-                disabled={baseUrl === loadedBaseUrl || busy === 'base-url'}
-                onClick={saveBaseUrl}
-                title="Where a step with no Host header is sent. A step's own Host header always wins, so a flow that crosses hosts still works."
-              >
-                <i className="bi bi-check-lg" />
-              </Button>
-            </InputGroup>
-
-            <div className="d-flex gap-1">
-              <Button
+                tier="secondary"
                 size="sm"
-                variant="secondary"
-                className="flex-grow-1"
+                icon="bi-plus-lg"
                 disabled={busy === 'add-step'}
                 onClick={() => setMode('capture')}
-                title="Pick a recorded request and copy its bytes in as a new step."
+                title="Pick a recorded request and copy it as a new step."
               >
-                <i className="bi bi-clipboard-plus me-1" />From capture
+                Recorded request
               </Button>
               <Button
+                tier="secondary"
                 size="sm"
-                variant="secondary"
+                icon="bi-plus-lg"
                 disabled={busy === 'add-step'}
                 onClick={addBlankStep}
-                title="Add an empty GET against this flow's Base URL, to type by hand."
+                title="Add a GET request to the base URL and write it yourself."
               >
-                <i className="bi bi-plus-lg" />
+                Empty step
               </Button>
             </div>
           </div>
 
-          <div className="flex-grow-1" style={{ overflowY: 'auto', overflowX: 'hidden', minHeight: 0 }}>
-            {steps.length === 0 ? (
-              <div className="text-white-50 small p-3">
-                {detailLoading ? 'Loading.' : 'No steps yet. Add one from the capture list, or by hand.'}
-              </div>
-            ) : (
-              steps.map(renderStepRow)
+          {pendingDeleteStep && (
+            <div className="af-rq-section">
+              <InlineConfirm
+                open
+                tone="danger"
+                title={`Delete step ${pendingDeleteStep.step_order}?`}
+                body={`This deletes ${pendingDeleteStep.name || 'this step'} from the flow. This cannot be undone.`}
+                confirmLabel="Delete step"
+                pending={busy === 'delete-step'}
+                onCancel={() => setPendingDeleteStep(null)}
+                onConfirm={confirmDeleteStep}
+              />
+            </div>
+          )}
+
+          <div className="af-rq-scroll">
+            {steps.map(renderStepRow)}
+            {steps.length === 0 && detailLoading && <LoadingState message="Loading the steps" />}
+            {steps.length === 0 && !detailLoading && (
+              <EmptyState icon="bi-list-ol" title="No steps yet" body="Add a recorded request, or an empty step to write yourself." className="p-3" />
             )}
           </div>
 
-          {/* Reordering and the destructive actions, on the step that is selected. Up and down
-              rather than drag: the order is the flow's meaning and a mis-drop is expensive. */}
-          <div className="d-flex align-items-center gap-1 px-2 py-2 border-top border-secondary flex-shrink-0">
+          <div className="af-rq-foot">
             <Button
+              tier="icon"
               size="sm"
-              variant="secondary"
+              icon="bi-arrow-up"
+              aria-label="Move this step up"
+              title="Send this step one place earlier"
               disabled={!selectedStep || selectedStep.step_order <= 1 || busy === 'move'}
               onClick={() => selectedStep && moveStep(selectedStep, -1)}
-              title="Move this step one earlier"
-            >
-              <i className="bi bi-arrow-up" />
-            </Button>
+            />
             <Button
+              tier="icon"
               size="sm"
-              variant="secondary"
+              icon="bi-arrow-down"
+              aria-label="Move this step down"
+              title="Send this step one place later"
               disabled={!selectedStep || selectedStep.step_order >= steps.length || busy === 'move'}
               onClick={() => selectedStep && moveStep(selectedStep, 1)}
-              title="Move this step one later"
-            >
-              <i className="bi bi-arrow-down" />
-            </Button>
+            />
             <Button
+              tier="icon"
               size="sm"
-              variant="secondary"
+              icon="bi-files"
+              aria-label="Copy this step"
+              title="Copy this step to the end of the flow"
               disabled={!selectedStep || busy === 'duplicate'}
               onClick={() => selectedStep && duplicateStep(selectedStep)}
-              title="Copy this step to the end of the flow."
-            >
-              <i className="bi bi-files" />
-            </Button>
+            />
             <Button
+              tier="icon"
               size="sm"
-              variant="secondary"
+              className="af-rq-end"
+              icon="bi-trash"
+              aria-label="Delete this step"
+              title="Delete this step"
               disabled={!selectedStep || busy === 'delete-step'}
               onClick={() => selectedStep && deleteStep(selectedStep)}
-              title="Delete this step"
-            >
-              <i className="bi bi-trash" />
-            </Button>
-            <span className="text-white-50 ms-auto" style={{ fontSize: '0.75rem' }}>
-              {steps.length} step{steps.length === 1 ? '' : 's'}
-            </span>
+            />
           </div>
         </>
       )}
-    </div>
+    </section>
   );
 
   // -------------------------------------------------------------------------
-  // Render: the variables panel
-  //
-  // The reason this feature exists. A flow is a list of requests plus the values carried between
-  // them, and a carried value that does not arrive is the failure mode that looks like a working
-  // flow: the request goes out, the target answers 403, and the operator spends an hour on the
-  // target instead of on the flow.
+  // Values. A step can read a value from its response, and a later step can use it.
   // -------------------------------------------------------------------------
 
   const renderVariablesBody = () => {
@@ -2310,338 +2021,217 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
     const available = (vars && vars.available) || [];
     return (
       <>
-        <div className="px-2 py-1 border-bottom border-secondary text-white-50" style={{ fontSize: '0.75rem' }}>
-          values carried between steps as <code className="text-danger">{'{{af:NAME}}'}</code>
-        </div>
-
-        <div className="p-2">
-          <div className="text-light fw-bold mb-1" style={{ fontSize: 'var(--font-size-12)' }}>
-            This step sends
-          </div>
-          {!selectedStep ? (
-            <div className="text-white-50 fst-italic mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
-              No step selected.
-            </div>
-          ) : refs.length === 0 ? (
-            <div className="text-white-50 fst-italic mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
-              No placeholders in these bytes. This step sends exactly what is in the editor.
-            </div>
-          ) : (
-            <div className="mb-2">
-              {refs.map((ref) => {
-                const good = ref.state === 'ok';
-                const soft = ref.state === 'optional';
-                const variant = good ? 'success' : soft ? 'info' : 'warning';
-                return (
-                  <div key={ref.name} className="d-flex mb-1" style={{ fontSize: 'var(--font-size-12)' }}>
-                    <Badge bg={variant} text={variant === 'warning' ? 'dark' : undefined}
-                           className="me-2 flex-shrink-0" style={{ fontSize: 'var(--font-size-12)' }}>
-                      <i className={`bi ${good ? 'bi-check-lg' : 'bi-exclamation-triangle'} me-1`} />
-                      {`{{af:${ref.name}}}`}
-                    </Badge>
-                    <span className={good ? 'text-white-50' : soft ? 'text-info' : 'text-warning'}>
-                      {good
-                        ? `filled in from step ${ref.provider.order}${ref.provider.stepName ? ` (${ref.provider.stepName})` : ''}`
-                        : referenceProblem(ref)}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
+        <div className="af-rq-section">
+          <h4 className="af-rq-title">Used in this request</h4>
+          {refs.length === 0 && (
+            <p className="af-rq-meta">
+              No values. To use one, put {'{{af:NAME}}'} where it belongs in the request.
+            </p>
           )}
-
-          <div className="text-light fw-bold mb-1" style={{ fontSize: 'var(--font-size-12)' }}>
-            Available here
-          </div>
-          {available.length === 0 ? (
-            <div className="text-white-50 fst-italic mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
-              No earlier armed step captures anything yet. Add a capture below, on the step whose
-              response holds the value.
+          {refs.map((ref) => (
+            <div key={ref.name} className="af-rq-line">
+              <code className="af-tag">{`{{af:${ref.name}}}`}</code>
+              {ref.state !== 'ok' && ref.state !== 'optional' && <StatusPill label="Missing" tone="warning" />}
+              <span className="af-rq-meta">
+                {ref.state === 'ok'
+                  ? `From step ${ref.provider.order}${ref.provider.stepName ? ` (${ref.provider.stepName})` : ''}`
+                  : referenceProblem(ref)}
+              </span>
             </div>
-          ) : (
-            <div className="mb-2">
+          ))}
+          {available.length > 0 && (
+            <div className="af-rq-line">
+              <span className="af-rq-meta">Click to insert:</span>
               {available.map((entry) => (
-                <code
+                <button
                   key={entry.name}
-                  className="text-info me-2"
-                  style={{ fontSize: 'var(--font-size-12)', cursor: 'pointer' }}
-                  title={`Captured by step ${entry.order}${entry.optional ? ', by an optional rule' : ''}. Click to insert at the caret.`}
+                  type="button"
+                  className="af-tag af-rq-insert"
+                  title={`Read by step ${entry.order}${entry.optional ? '. It can be missing' : ''}. Click to put it at the cursor.`}
                   onClick={() => insertPlaceholder(entry.name)}
                 >
-                  {`{{af:${entry.name}}}`}
-                </code>
+                  {entry.name}
+                </button>
               ))}
             </div>
           )}
+        </div>
 
-          <div className="d-flex align-items-center mb-1">
-            <span className="text-light fw-bold" style={{ fontSize: 'var(--font-size-12)' }}>
-              This step captures
-            </span>
-            <Button
-              size="sm"
-              variant="secondary"
-              className="ms-auto py-0"
-              style={{ fontSize: '0.75rem' }}
-              disabled={!selectedStep}
-              onClick={addExtraction}
-            >
-              <i className="bi bi-plus-lg me-1" />Add capture
+        <div className="af-rq-section">
+          <div className="af-rq-line">
+            <h4 className="af-rq-title">Read from the response</h4>
+            <Button tier="secondary" size="sm" className="af-rq-end" icon="bi-plus-lg" disabled={!selectedStep} onClick={addExtraction}>
+              Add value
             </Button>
           </div>
-
-          {extractions.length === 0 ? (
-            <div className="text-white-50 fst-italic" style={{ fontSize: 'var(--font-size-12)' }}>
-              Nothing. Add a rule to take a value out of this step's response and make it available to
-              every later step.
-            </div>
-          ) : (
-            extractions.map((rule, index) => (
-              <div key={index} className="border border-secondary rounded p-2 mb-2">
-                <div className="d-flex gap-1 mb-1">
-                  <Form.Control
-                    size="sm"
-                    value={rule.name || ''}
-                    onChange={(e) => updateExtraction(index, { name: e.target.value })}
-                    placeholder="NAME"
-                    spellCheck={false}
-                    style={{ fontFamily: MONO, fontSize: 'var(--font-size-12)', width: '150px' }}
-                    data-bs-theme="dark"
-                    title="What later steps refer to as {{af:NAME}}. Letters, digits and underscore."
-                  />
-                  <Form.Select
-                    size="sm"
-                    value={rule.source || 'body'}
-                    onChange={(e) => updateExtraction(index, { source: e.target.value })}
-                    style={{ fontSize: 'var(--font-size-12)', width: '95px' }}
-                    data-bs-theme="dark"
-                  >
-                    {EXTRACTION_SOURCES.map((source) => (
-                      <option key={source} value={source}>{source}</option>
-                    ))}
-                  </Form.Select>
-                  {(rule.source === 'header' || rule.source === 'cookie') && (
-                    <Form.Control
-                      size="sm"
-                      value={rule.source_key || ''}
-                      onChange={(e) => updateExtraction(index, { source_key: e.target.value })}
-                      placeholder={rule.source === 'cookie' ? 'cookie name' : 'header name'}
-                      spellCheck={false}
-                      style={{ fontFamily: MONO, fontSize: 'var(--font-size-12)' }}
-                      data-bs-theme="dark"
-                    />
-                  )}
-                  <Form.Select
-                    size="sm"
-                    value={rule.decode_as || 'none'}
-                    onChange={(e) => updateExtraction(index, { decode_as: e.target.value })}
-                    style={{ fontSize: 'var(--font-size-12)', width: '85px' }}
-                    data-bs-theme="dark"
-                    title="Decoding applied to the captured value. none is the default, because html decoding corrupts URL shaped values."
-                  >
-                    {EXTRACTION_DECODINGS.map((decoding) => (
-                      <option key={decoding} value={decoding}>{decoding}</option>
-                    ))}
-                  </Form.Select>
-                  <Button
-                    size="sm"
-                    variant="dark"
-                    className="border-0"
-                    onClick={() => removeExtraction(index)}
-                    title="Remove this capture"
-                  >
-                    <i className="bi bi-x-lg" />
-                  </Button>
-                </div>
-                <Form.Control
-                  size="sm"
-                  value={rule.pattern || ''}
-                  onChange={(e) => updateExtraction(index, { pattern: e.target.value })}
-                  placeholder={'name="csrf" value="([^"]+)"'}
+          {extractions.length === 0 && (
+            <p className="af-rq-meta">
+              Nothing yet. Add a value, for example a token, and later steps can use it.
+            </p>
+          )}
+          {extractions.map((rule, index) => (
+            <div key={index} className="af-rq-rule">
+              <div className="af-rq-line">
+                <input
+                  type="text"
+                  className="af-rq-field is-mono is-grow"
+                  aria-label="Name of the value"
+                  value={rule.name || ''}
+                  onChange={(e) => updateExtraction(index, { name: e.target.value })}
+                  placeholder="csrf_token"
                   spellCheck={false}
-                  style={{ fontFamily: MONO, fontSize: 'var(--font-size-12)' }}
-                  data-bs-theme="dark"
-                  title="RE2. Capture group 1 is the value. Required for a body capture, optional for a header or cookie."
+                  title="Later steps use it as {{af:NAME}}. Letters, digits and underscores."
                 />
-                <Form.Check
-                  type="switch"
+                <select
+                  className="af-filter-select"
+                  aria-label="Where to read it"
+                  value={rule.source || 'body'}
+                  onChange={(e) => updateExtraction(index, { source: e.target.value })}
+                >
+                  {EXTRACTION_SOURCES.map((source) => <option key={source.value} value={source.value}>{source.label}</option>)}
+                </select>
+                {(rule.source === 'header' || rule.source === 'cookie') && (
+                  <input
+                    type="text"
+                    className="af-rq-field is-mono is-grow"
+                    aria-label={rule.source === 'cookie' ? 'Cookie name' : 'Header name'}
+                    value={rule.source_key || ''}
+                    onChange={(e) => updateExtraction(index, { source_key: e.target.value })}
+                    placeholder={rule.source === 'cookie' ? 'Cookie name' : 'Header name'}
+                    spellCheck={false}
+                  />
+                )}
+                <select
+                  className="af-filter-select"
+                  aria-label="Decoding"
+                  value={rule.decode_as || 'none'}
+                  onChange={(e) => updateExtraction(index, { decode_as: e.target.value })}
+                  title="Decode the value before it is used. HTML decoding can break a value that looks like a URL."
+                >
+                  {EXTRACTION_DECODINGS.map((decoding) => (
+                    <option key={decoding.value} value={decoding.value}>{decoding.label}</option>
+                  ))}
+                </select>
+                <Button
+                  tier="icon"
+                  size="sm"
+                  icon="bi-x-lg"
+                  aria-label="Remove this value"
+                  title="Remove this value"
+                  onClick={() => removeExtraction(index)}
+                />
+              </div>
+              <input
+                type="text"
+                className="af-rq-field is-mono"
+                aria-label="Regular expression"
+                value={rule.pattern || ''}
+                onChange={(e) => updateExtraction(index, { pattern: e.target.value })}
+                placeholder={'name="csrf" value="([^"]+)"'}
+                spellCheck={false}
+                title="A regular expression (RE2). The first group in parentheses is the value. A header or a cookie does not need one."
+              />
+              <label className="af-rq-option" htmlFor={`rfb-optional-${index}`}>
+                <input
+                  type="checkbox"
+                  className="form-check-input"
                   id={`rfb-optional-${index}`}
-                  className="text-white-50 mt-1"
-                  style={{ fontSize: '0.75rem' }}
-                  label="optional: may legitimately match nothing"
                   checked={!!rule.optional}
                   onChange={(e) => updateExtraction(index, { optional: e.target.checked })}
                 />
-              </div>
-            ))
-          )}
+                <span>Can be missing</span>
+              </label>
+            </div>
+          ))}
         </div>
       </>
     );
   };
 
   // -------------------------------------------------------------------------
-  // Render: the conditions panel
-  //
-  // The other half of what makes a flow a flow. Variables carry values forward; conditions decide
-  // whether the flow goes forward at all, or somewhere else, or stops. Every control is a dropdown
-  // over a closed set, so the shapes that exist are the shapes the server can evaluate.
+  // Conditions. They are checked from top to bottom, and the first match decides. "Otherwise" always
+  // matches, so it is always the last one.
   // -------------------------------------------------------------------------
-
-  const renderConditionIssues = (index) => {
-    const list = (stepConditions && stepConditions.byIndex.get(index)) || EMPTY_RULES;
-    if (list.length === 0) return null;
-    return (
-      <div className="mt-1 ps-3">
-        {list.map((issue, i) => (
-          <div
-            key={`${issue.level}-${i}`}
-            className={issue.level === 'error' ? 'text-danger' : 'text-warning'}
-            style={{ fontSize: '0.75rem' }}
-          >
-            <i className={`bi ${issue.level === 'error' ? 'bi-x-octagon' : 'bi-exclamation-triangle'} me-1`} />
-            {issue.text}
-          </div>
-        ))}
-      </div>
-    );
-  };
 
   const renderConditionRule = (rule, index) => {
     const issues = (stepConditions && stepConditions.byIndex.get(index)) || EMPTY_RULES;
-    const hasError = issues.some((issue) => issue.level === 'error');
-    const hasWarn = issues.some((issue) => issue.level === 'warn');
     const isCatchAll = !!rule.otherwise;
     const spec = opSpec(rule.op);
     const needsValue = !spec || spec.needsValue;
-    const action = actionSpec(rule.action);
-    // Dimmed, not hidden: a rule that can never run is still a rule the operator wrote, and hiding
-    // it removes the only clue about why the branch they expected never happened.
+    // A condition that can never match is dimmed. Its message says which one above it is in the way.
     const dead = issues.some((issue) => issue.kind === 'unreachable');
-
+    const lastBeforeOtherwise = catchAllIndex >= 0 && index === catchAllIndex - 1;
     return (
-      <div
-        key={index}
-        className="border rounded p-2 mb-2"
-        style={{
-          borderColor: hasError ? 'var(--danger-icon)' : hasWarn ? 'var(--flow-warn-border-strong)' : 'var(--flow-border)',
-          backgroundColor: isCatchAll ? 'var(--flow-panel-deep)' : 'transparent',
-          opacity: dead ? 0.72 : 1,
-        }}
-      >
-        <div className="d-flex align-items-center gap-1 flex-wrap">
-          <Badge
-            bg={hasError ? 'danger' : 'dark'}
-            className={hasError ? '' : 'border border-secondary text-white-50'}
-            style={{ fontSize: 'var(--font-size-12)', minWidth: '20px' }}
-            title="Rules are tried top to bottom and the first one that matches wins."
-          >
-            {index + 1}
-          </Badge>
-
+      <div key={index} className={`af-rq-rule${dead ? ' is-hidden' : ''}`}>
+        <div className="af-rq-line">
+          <span className="af-rq-meta">{index + 1}</span>
           {isCatchAll ? (
             <>
-              <span
-                className="text-white-50 fw-bold"
-                style={{ fontSize: 'var(--font-size-12)', letterSpacing: '0.04em' }}
-                title="Matches when nothing above it did. It can only be the last rule, so nothing can be added below it."
-              >
-                OTHERWISE
-              </span>
+              <span className="af-rq-label" title="Matches when no condition above it did.">Otherwise</span>
               {index !== conditions.length - 1 && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  className="py-0"
-                  style={{ fontSize: '0.75rem' }}
-                  onClick={moveCatchAllLast}
-                >
-                  <i className="bi bi-arrow-bar-down me-1" />Move to the bottom
-                </Button>
+                <Button tier="secondary" size="sm" onClick={moveCatchAllLast}>Move to the end</Button>
               )}
             </>
           ) : (
             <>
-              <span className="text-white-50" style={{ fontSize: '0.75rem' }}>WHEN</span>
-              <Form.Select
-                size="sm"
+              <span className="af-rq-label">If</span>
+              <select
+                className="af-filter-select"
+                aria-label="What to check"
                 value={rule.field || 'status'}
                 onChange={(e) => changeConditionField(index, e.target.value)}
-                style={{ fontSize: 'var(--font-size-12)', width: '128px' }}
-                data-bs-theme="dark"
                 title={fieldSpec(rule.field).hint}
               >
-                {CONDITION_FIELDS.map((field) => (
-                  <option key={field.value} value={field.value}>{field.label}</option>
-                ))}
-              </Form.Select>
-
+                {CONDITION_FIELDS.map((field) => <option key={field.value} value={field.value}>{field.label}</option>)}
+              </select>
               {rule.field === 'header' && (
-                <Form.Control
-                  size="sm"
+                <input
+                  type="text"
+                  className="af-rq-field is-mono is-grow"
+                  aria-label="Header name"
                   value={rule.key || ''}
                   onChange={(e) => updateCondition(index, { key: e.target.value })}
                   placeholder="Location"
                   spellCheck={false}
-                  style={{ fontFamily: MONO, fontSize: 'var(--font-size-12)', width: '130px' }}
-                  data-bs-theme="dark"
                 />
               )}
-
               {rule.field === 'raw' ? (
-                <Form.Control
-                  size="sm"
+                <input
+                  type="text"
+                  className="af-rq-field is-mono is-grow"
+                  aria-label="Expression"
                   value={rule.expr || ''}
                   onChange={(e) => updateCondition(index, { expr: e.target.value })}
                   placeholder="step.Login.header.Location ~ /dashboard"
                   spellCheck={false}
-                  style={{ fontFamily: MONO, fontSize: 'var(--font-size-12)', flex: '1 1 240px', minWidth: '180px' }}
-                  data-bs-theme="dark"
-                  title={'The escape hatch, for a test the dropdowns cannot say. The server parses this, '
-                    + 'so a typo here IS a syntax error and it is reported when the flow is saved.\n\n'
-                    + 'ONE test per rule; there is no "and" or "or". Write the second test as a second '
-                    + 'rule.\n\n'
-                    + 'fields: status, body, size, time_ms, header.<name>, and any of those against an '
-                    + 'earlier step as step.<name-or-id>.<field> - quote a step name with spaces: '
-                    + 'step."GET /login".status\n'
-                    + 'operators: == != > < >= <= (numbers), ~ !~ (contains, case-insensitive), '
-                    + '=~ (RE2 regular expression)'}
+                  title={'One test, for what the lists cannot say. For a second test, add a second condition.\n\n'
+                    + 'Fields: status, body, size, time_ms, header.<name>. For an earlier step, write '
+                    + 'step.<name or id>.<field>, and put a name with spaces in quotes: step."GET /login".status\n'
+                    + 'Operators: == != > < >= <= compare, ~ and !~ look for a text, =~ is a regular expression (RE2).'}
                 />
               ) : (
                 <>
-                  <Form.Select
-                    size="sm"
+                  <select
+                    className="af-filter-select"
+                    aria-label="How to compare"
                     value={rule.op || ''}
                     onChange={(e) => updateCondition(index, { op: e.target.value })}
-                    style={{ fontSize: 'var(--font-size-12)', width: '140px' }}
-                    data-bs-theme="dark"
                     title={rule.field === 'header'
-                      ? 'There is no "is absent". A header the target did not send is ABSENT, and '
-                        + 'absent matches nothing at all - not even "is not" or "does not contain". '
-                        + 'Test that it IS present, and put the missing case in an OTHERWISE row.'
+                      ? 'A header that was not sent matches nothing, not even "is not". Check that it is present, '
+                        + 'and handle the missing header with Otherwise.'
                       : undefined}
                   >
-                    {opsForField(rule.field).map((op) => (
-                      <option key={op.value} value={op.value}>{op.label}</option>
-                    ))}
-                  </Form.Select>
+                    {opsForField(rule.field).map((op) => <option key={op.value} value={op.value}>{op.label}</option>)}
+                  </select>
                   {needsValue && (
-                    <Form.Control
-                      size="sm"
+                    <input
+                      type="text"
+                      className="af-rq-field is-mono af-rq-value"
+                      aria-label="Value"
                       value={rule.value == null ? '' : rule.value}
                       onChange={(e) => updateCondition(index, { value: e.target.value })}
-                      placeholder={rule.field === 'status' ? '200'
-                        : rule.field === 'time_ms' ? '2000'
-                          : rule.field === 'size' ? '0' : 'text'}
+                      placeholder={VALUE_EXAMPLES[rule.field] || 'text'}
                       spellCheck={false}
-                      style={{
-                        fontFamily: MONO,
-                        fontSize: 'var(--font-size-12)',
-                        width: rule.field === 'status' || rule.field === 'time_ms' || rule.field === 'size'
-                          ? '84px'
-                          : '160px',
-                      }}
-                      data-bs-theme="dark"
                     />
                   )}
                 </>
@@ -2649,1159 +2239,593 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             </>
           )}
 
-          <span className="text-white-50 ms-1" style={{ fontSize: '0.75rem' }}>THEN</span>
-          <Form.Select
-            size="sm"
+          <span className="af-rq-label">then</span>
+          <select
+            className="af-filter-select"
+            aria-label="What the run does"
             value={rule.action || 'continue'}
             onChange={(e) => updateCondition(index, { action: e.target.value })}
-            className={`border-${action.variant}`}
-            style={{ fontSize: 'var(--font-size-12)', width: '140px' }}
-            data-bs-theme="dark"
           >
-            {CONDITION_ACTIONS.map((entry) => (
-              <option key={entry.value} value={entry.value}>{entry.label}</option>
-            ))}
-          </Form.Select>
+            {CONDITION_ACTIONS.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
+          </select>
 
-          {/* Never a free-text id. The operator picks a step out of this flow, so the only way to
-              get a dangling goto is to delete the step it points at, and that is reported. */}
+          {/* A list and not a text field, so a condition can only name a step that exists. */}
           {rule.action === 'goto' && (
-            <Form.Select
-              size="sm"
+            <select
+              className="af-filter-select af-rq-pick"
+              aria-label="Step to go to"
               value={rule.goto_step_id || ''}
               onChange={(e) => updateCondition(index, { goto_step_id: e.target.value })}
-              style={{ fontSize: 'var(--font-size-12)', maxWidth: '260px' }}
-              data-bs-theme="dark"
             >
-              <option value="">pick a step</option>
-              {steps.map((step) => (
-                <option key={step.id} value={step.id}>{stepLabel(step)}</option>
-              ))}
-            </Form.Select>
+              <option value="">Pick a step</option>
+              {steps.map((step) => <option key={step.id} value={step.id}>{stepLabel(step)}</option>)}
+            </select>
           )}
-
           {(rule.action === 'fail' || rule.action === 'stop') && (
-            <Form.Control
-              size="sm"
+            <input
+              type="text"
+              className="af-rq-field is-grow"
+              aria-label="Reason"
               value={rule.message || ''}
               onChange={(e) => updateCondition(index, { message: e.target.value })}
-              placeholder="why, e.g. login rejected"
-              style={{ fontSize: 'var(--font-size-12)', flex: '1 1 160px', minWidth: '140px' }}
-              data-bs-theme="dark"
-              title="What the run says when it stops here. Without it the trace says the run ended and nothing else."
+              placeholder="Reason, for example: login refused"
+              title="The run shows this reason when it ends here."
             />
           )}
-
           {rule.action === 'retry' && (
-            <span className="text-white-50" style={{ fontSize: '0.75rem' }}>
-              up to {limits.max_retries}x, {limits.retry_delay_ms}ms apart
+            <span className="af-rq-meta">
+              At most {countOf(limits.max_retries, 'times')}, {formatWait(limits.retry_delay_ms)} apart
             </span>
           )}
 
-          <div className="ms-auto d-flex gap-1 flex-shrink-0">
+          <span className="af-rq-line is-tight af-rq-end">
             <Button
+              tier="icon"
               size="sm"
-              variant="dark"
-              className="border-0 py-0"
+              icon="bi-arrow-up"
+              aria-label={`Move condition ${index + 1} up`}
+              title="Check this condition earlier"
               disabled={isCatchAll || index === 0}
               onClick={() => moveCondition(index, -1)}
-              title="Try this rule earlier"
-            >
-              <i className="bi bi-arrow-up" style={{ fontSize: '0.75rem' }} />
-            </Button>
+            />
             <Button
+              tier="icon"
               size="sm"
-              variant="dark"
-              className="border-0 py-0"
-              disabled={isCatchAll
-                || index === conditions.length - 1
-                || (catchAllIndex >= 0 && index === catchAllIndex - 1)}
+              icon="bi-arrow-down"
+              aria-label={`Move condition ${index + 1} down`}
+              title={lastBeforeOtherwise ? 'Otherwise always stays last' : 'Check this condition later'}
+              disabled={isCatchAll || index === conditions.length - 1 || lastBeforeOtherwise}
               onClick={() => moveCondition(index, 1)}
-              title={catchAllIndex >= 0 && index === catchAllIndex - 1
-                ? 'This is already the last rule that can be tried. OTHERWISE has to stay at the bottom.'
-                : 'Try this rule later'}
-            >
-              <i className="bi bi-arrow-down" style={{ fontSize: '0.75rem' }} />
-            </Button>
+            />
             <Button
+              tier="icon"
               size="sm"
-              variant="dark"
-              className="border-0 py-0"
+              icon="bi-x-lg"
+              aria-label={`Remove condition ${index + 1}`}
+              title="Remove this condition"
               onClick={() => removeCondition(index)}
-              title="Delete this rule"
-            >
-              <i className="bi bi-x-lg" style={{ fontSize: '0.75rem' }} />
-            </Button>
-          </div>
+            />
+          </span>
         </div>
-
-        {renderConditionIssues(index)}
+        {issues.map((issue) => (
+          <p key={issue.text} className={issue.level === 'error' ? 'af-rq-error' : 'af-rq-warn'}>{issue.text}</p>
+        ))}
       </div>
     );
   };
 
   const renderConditionsBody = () => (
-    <>
-      <div className="px-2 py-1 border-bottom border-secondary text-white-50" style={{ fontSize: '0.75rem' }}>
-        Tried top to bottom, first match wins. A step with no rules, or whose rules all miss, just
-        continues to the next step.
-      </div>
-
-      <div className="p-2">
-        {!selectedStep ? (
-          <div className="text-white-50 fst-italic" style={{ fontSize: 'var(--font-size-12)' }}>
-            No step selected.
-          </div>
-        ) : (
-          <>
-            {/* The cycle warning, on the step whose goto closed it, the moment it was picked.
-                Not blocked: a bounded retry loop is a legitimate thing to build. */}
-            {stepCycles.length > 0 && (
-              <div
-                className="border border-warning rounded p-2 mb-2 text-warning"
-                style={{ fontSize: '0.75rem', backgroundColor: 'var(--flow-warn-surface)' }}
-              >
-                <div className="fw-bold mb-1">
-                  <i className="bi bi-arrow-repeat me-1" />
-                  This step is in a loop. A goto in this flow points back into it:
-                </div>
-                {stepCycles.map((cycle, i) => (
-                  <div key={i} className="text-light mb-1" style={{ fontFamily: MONO, fontSize: '0.75rem' }}>
-                    {cycle.text}
-                  </div>
-                ))}
-                <div className="text-white-50">
-                  A run can go round this. It is allowed, because a bounded retry loop is a real thing
-                  to build, and the caps below the run button will stop it. But it will stop MID-FLOW
-                  and the rest of the flow will not run. If a retry is what you meant, the
-                  "retry this step" action is capped on purpose and waits between tries.
-                </div>
-              </div>
-            )}
-
-            {conditions.length === 0 ? (
-              <div className="text-white-50 fst-italic mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
-                No rules. This step always continues to the next one. Add a rule to branch on what
-                came back: a 302 to a login page and a 200 with the data on it are different answers
-                and a flow that treats them the same tests nothing.
-              </div>
-            ) : (
-              conditions.map(renderConditionRule)
-            )}
-
-            <div className="d-flex gap-1">
-              <Button
-                size="sm"
-                variant="secondary"
-                className="py-0"
-                style={{ fontSize: '0.75rem' }}
-                onClick={addCondition}
-              >
-                <i className="bi bi-plus-lg me-1" />Add rule
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                className="py-0"
-                style={{ fontSize: '0.75rem' }}
-                disabled={catchAllIndex >= 0}
-                onClick={addCatchAll}
-                title={catchAllIndex >= 0
-                  ? `This step already has an OTHERWISE, as rule ${catchAllIndex + 1}. There can only be one, and it is always last.`
-                  : 'Add the catch-all: what to do when none of the rules above matched. It goes at the bottom and stays there.'}
-              >
-                <i className="bi bi-three-dots me-1" />Add OTHERWISE
-              </Button>
-            </div>
-          </>
-        )}
-      </div>
-    </>
+    <div className="af-rq-section">
+      <p className="af-rq-meta">
+        Checked from top to bottom. The first match decides. Without a match, the run goes on with the next step.
+      </p>
+      {selectedStep && stepCycles.length > 0 && (
+        <Callout tone="warning" compact title="This step is in a loop.">
+          {stepCycles.map((cycle) => cycle.text).join('. ')}. A run repeats it until it reaches one of its limits,
+          and then the steps after it are not sent. To send one step again, use &quot;retry this step&quot;.
+        </Callout>
+      )}
+      {conditions.map(renderConditionRule)}
+      {selectedStep && (
+        <div className="af-rq-line">
+          <Button tier="secondary" size="sm" icon="bi-plus-lg" onClick={addCondition}>Add condition</Button>
+          <Button
+            tier="secondary"
+            size="sm"
+            icon="bi-plus-lg"
+            disabled={catchAllIndex >= 0}
+            onClick={addCatchAll}
+            title={catchAllIndex >= 0
+              ? 'This step already has an Otherwise.'
+              : 'What the run does when no condition above matched. It stays at the end.'}
+          >
+            Add otherwise
+          </Button>
+        </div>
+      )}
+    </div>
   );
 
   const renderStepPanels = () => {
     const vars = selectedStepId ? variableModel.byStep.get(selectedStepId) : null;
-    const brokenVars = (vars && vars.broken) || 0;
-    const ruleErrors = (stepConditions && stepConditions.errors) || 0;
-    const ruleWarnings = ((stepConditions && stepConditions.warnings) || 0) + stepCycles.length;
-
-    const tab = (key, label, count, errorCount, warnCount) => (
-      <button
-        type="button"
-        className={`btn btn-sm border-0 rounded-0 px-3 py-1 ${stepPanel === key ? 'text-light' : 'text-white-50'}`}
-        style={{
-          fontSize: 'var(--font-size-12)',
-          letterSpacing: '0.04em',
-          borderBottom: `2px solid ${stepPanel === key ? 'var(--danger-icon)' : 'transparent'}`,
-          backgroundColor: 'transparent',
-        }}
-        onClick={() => setStepPanel(key)}
-      >
-        {label}
-        {count > 0 && <span className="text-white-50 ms-1">({count})</span>}
-        {errorCount > 0 && (
-          <i className="bi bi-x-octagon-fill text-danger ms-1" style={{ fontSize: 'var(--font-size-12)' }} />
-        )}
-        {errorCount === 0 && warnCount > 0 && (
-          <i className="bi bi-exclamation-triangle-fill text-warning ms-1" style={{ fontSize: 'var(--font-size-12)' }} />
-        )}
-      </button>
-    );
-
+    const missing = (vars && vars.broken) || 0;
+    const issues = ((stepConditions && stepConditions.issues.length) || 0) + stepCycles.length;
+    const mark = (count) => (count > 0
+      ? <i className="bi bi-exclamation-triangle af-rq-warn ms-1" role="img" aria-label="Needs your attention" />
+      : null);
     return (
-      <div className="border-top border-secondary flex-shrink-0" style={{ maxHeight: '44%', overflowY: 'auto' }}>
-        {/* Both counts live on the tabs, so a problem in the panel that is hidden is still visible. */}
+      <div className="af-rq-lower">
+        <Tabs
+          ariaLabel="Step"
+          idPrefix="rfb-step"
+          active={stepPanel}
+          onChange={setStepPanel}
+          tabs={[
+            { id: 'variables', label: <>Values{mark(missing)}</>, count: extractions.length || null },
+            { id: 'conditions', label: <>Conditions{mark(issues)}</>, count: conditions.length || null },
+          ]}
+        />
         <div
-          className="d-flex align-items-center border-bottom border-secondary position-sticky top-0"
-          style={{ backgroundColor: 'var(--flow-card-bg)', zIndex: 2 }}
+          className="af-rq-scroll"
+          role="tabpanel"
+          id={`rfb-step-panel-${stepPanel}`}
+          aria-labelledby={`rfb-step-tab-${stepPanel}`}
         >
-          {tab('variables', 'VARIABLES', (extractions || []).length, 0, brokenVars)}
-          {tab('conditions', 'CONDITIONS', conditions.length, ruleErrors, ruleWarnings)}
+          {stepPanel === 'conditions' ? renderConditionsBody() : renderVariablesBody()}
         </div>
-        {stepPanel === 'conditions' ? renderConditionsBody() : renderVariablesBody()}
       </div>
     );
   };
 
   // -------------------------------------------------------------------------
-  // Render: right column, the step
+  // The selected step: its request on the left, what came back on the right.
   // -------------------------------------------------------------------------
 
-  const renderStepColumn = () => {
+  const renderRequestColumn = () => {
     const preview = selectedStepId ? previewByStep.get(selectedStepId) : null;
-    const responseText = renderRawResponse(selectedStep);
     return (
-      <div className="d-flex flex-grow-1" style={{ minWidth: 0, minHeight: 0 }}>
-        {/* The bytes. */}
-        <div
-          className="d-flex flex-column border border-secondary rounded me-2"
-          style={{ width: '55%', minWidth: 0, minHeight: 0 }}
-        >
-          <div className="d-flex align-items-center px-2 py-1 border-bottom border-secondary flex-shrink-0">
-            <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>REQUEST</span>
-            {dirty && <span className="text-warning ms-2" style={{ fontSize: '0.75rem' }}>unsaved</span>}
-            <Form.Control
-              size="sm"
+      <section className="af-rq-pane" aria-label="Request">
+        <div className="af-rq-head">
+          <h3 className="af-rq-title">Request</h3>
+          {dirty && <span className="af-tag">Not saved</span>}
+          {selectedStep && (
+            <input
+              type="text"
+              className="af-rq-field is-grow"
+              aria-label="Name of this step"
               value={stepName}
               onChange={(e) => setStepName(e.target.value)}
-              placeholder="step name"
-              disabled={!selectedStep}
-              className="ms-auto"
-              style={{ fontSize: 'var(--font-size-12)', width: '220px' }}
-              data-bs-theme="dark"
+              placeholder="Name of this step"
             />
-          </div>
-
-          {preview && preview.refusal && (
-            <div
-              className="text-warning px-2 py-1 border-bottom border-secondary flex-shrink-0"
-              style={{ fontSize: 'var(--font-size-12)', backgroundColor: 'var(--flow-warn-surface)' }}
-            >
-              <i className="bi bi-exclamation-triangle me-1" />
-              {preview.refusal}
-            </div>
           )}
+        </div>
 
-          <div className="flex-grow-1" style={{ position: 'relative', minHeight: 0, backgroundColor: 'var(--flow-editor-bg)' }}>
-            <textarea
-              ref={editorRef}
-              value={buffer}
-              onChange={handleBufferChange}
-              disabled={!selectedStep}
-              wrap="off"
-              spellCheck={false}
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="off"
-              placeholder="Select a step on the left, or add one."
-              style={{
-                ...MONO_STYLE,
-                position: 'absolute',
-                top: 0, left: 0, right: 0, bottom: 0,
-                width: '100%',
-                height: '100%',
-                resize: 'none',
-                outline: 'none',
-                overflow: 'auto',
-                backgroundColor: 'transparent',
-                color: 'var(--syn-light)',
-                caretColor: 'var(--syn-caret)',
-              }}
-            />
-          </div>
+        {preview && preview.refusal && <p className="af-rq-note af-rq-warn">{asSentence(preview.refusal)}</p>}
 
-          {renderStepPanels()}
-
-          <div className="d-flex align-items-center gap-2 px-2 py-2 border-top border-secondary flex-wrap flex-shrink-0">
-            {/* The block, and the reason, in one place. A rule with no goto target or nothing to
-                compare against is not a rule yet, and saving it puts a half-written decision in front
-                of a live target. Enforced here rather than left to the server's rejection, which
-                arrives after the operator has moved on. */}
-            <Button
-              size="sm"
-              variant={dirty && !conditionBlocker ? 'light' : 'secondary'}
-              className={dirty && !conditionBlocker ? 'af-btn-primary' : undefined}
-              disabled={!selectedStep || !dirty || !!conditionBlocker || busy === 'save-step'}
-              onClick={saveStep}
-              title={conditionBlocker || 'Save this step\'s bytes, captures and conditions.'}
-            >
-              {busy === 'save-step'
-                ? <><Spinner animation="border" size="sm" className="me-2" />Saving</>
-                : <><i className="bi bi-save me-2" />Save step</>}
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={!selectedStep || !selectedStep.enabled || dirty || busy === 'replay-step'}
-              onClick={() => selectedStep && replayStep(selectedStep)}
-              title={selectedStep && !selectedStep.enabled
-                ? 'This step is turned off, so it is not sent.'
-                : 'Send just this step. Cookies and captured values come from the responses the earlier steps already recorded, so nothing earlier is re-sent. Conditions are NOT evaluated: one step is one request, and there is nowhere to branch to.'}
-            >
-              {busy === 'replay-step'
-                ? <><Spinner animation="border" size="sm" className="me-2" />Sending</>
-                : <><i className="bi bi-send me-2" />Replay step</>}
-            </Button>
-
-            <OverlayTrigger
-              placement="top"
-              overlay={(
-                <Tooltip>
-                  Raw mode saves the bytes exactly as typed, without repairing the headers or
-                  recomputing Content-Length. Required for a deliberate Content-Length /
-                  Transfer-Encoding disagreement, and wrong for everything else.
-                </Tooltip>
-              )}
-            >
-              <span>
-                <Form.Check
-                  type="switch"
-                  id="rfb-raw-mode"
-                  className={rawMode ? 'text-warning' : 'text-white-50'}
-                  style={{ fontSize: 'var(--font-size-12)' }}
-                  label="Raw mode"
-                  checked={rawMode}
-                  onChange={(e) => setRawMode(e.target.checked)}
-                />
-              </span>
-            </OverlayTrigger>
-
-            <Form.Select
-              size="sm"
-              value={eol}
-              onChange={(e) => changeEol(e.target.value)}
-              disabled={!selectedStep}
-              style={{ width: '90px', fontSize: 'var(--font-size-12)' }}
-              data-bs-theme="dark"
-              title="The terminator every line in this buffer carries. A browser textarea cannot hold a bare CR, so edits are written back in the style chosen here."
-            >
-              <option value="CRLF">CRLF</option>
-              <option value="LF">LF</option>
-            </Form.Select>
-
-            <span className="text-white-50 ms-auto" style={{ fontSize: '0.75rem' }}>
-              {byteLength(buffer).toLocaleString()} bytes
-            </span>
-
-            {/* A disabled button does not raise a tooltip, so the reason it is disabled is printed. */}
+        {selectedStep ? (
+          <>
+            <div className="af-rq-code">
+              <textarea
+                ref={editorRef}
+                className="af-rq-editor is-plain"
+                aria-label="Request"
+                value={buffer}
+                onChange={handleBufferChange}
+                wrap="off"
+                spellCheck={false}
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+              />
+            </div>
+            {renderStepPanels()}
+            <div className="af-rq-foot">
+              <Button
+                tier={dirty && !conditionBlocker ? 'primary' : 'secondary'}
+                size="sm"
+                disabled={!dirty || !!conditionBlocker}
+                busy={busy === 'save-step'}
+                busyLabel="Saving"
+                onClick={saveStep}
+                title={conditionBlocker || 'Save the request, the values and the conditions of this step.'}
+              >
+                Save step
+              </Button>
+              <Button
+                tier="secondary"
+                size="sm"
+                icon="bi-send"
+                disabled={!selectedStep.enabled || dirty}
+                busy={busy === 'replay-step'}
+                busyLabel="Sending"
+                onClick={() => replayStep(selectedStep)}
+                title={!selectedStep.enabled
+                  ? 'This step is turned off.'
+                  : dirty
+                    ? 'Save the step first.'
+                    : 'Send only this step. Cookies and values come from the last answers of the earlier steps. Conditions are not checked.'}
+              >
+                Send step
+              </Button>
+              <RequestOptions>
+                <label className="af-rq-option" htmlFor="rfb-raw-mode">
+                  <input
+                    type="checkbox"
+                    className="form-check-input"
+                    id="rfb-raw-mode"
+                    checked={rawMode}
+                    onChange={(e) => setRawMode(e.target.checked)}
+                  />
+                  <span>Raw mode</span>
+                  <span className="af-rq-meta">
+                    Saves exactly what you typed and does not correct Content-Length or other headers. Use it for
+                    request smuggling tests.
+                  </span>
+                </label>
+                <div className="af-rq-option">
+                  <label className="af-rq-option-name" htmlFor="rfb-eol">Line endings</label>
+                  <select id="rfb-eol" className="af-filter-select" value={eol} onChange={(e) => changeEol(e.target.value)}>
+                    <option value="CRLF">\r\n (CRLF)</option>
+                    <option value="LF">\n (LF)</option>
+                  </select>
+                  <span className="af-rq-meta">Rewrites every line break in the request, also in the body.</span>
+                </div>
+              </RequestOptions>
+              <span className="af-rq-meta af-rq-end">{countOf(byteLength(buffer), 'bytes')}</span>
+            </div>
             {conditionBlocker && (
-              <div className="w-100 text-danger" style={{ fontSize: '0.75rem' }}>
-                <i className="bi bi-x-octagon me-1" />
-                Cannot save: {conditionBlocker}{' '}
-                <Button
-                  size="sm"
-                  variant="link"
-                  className="text-danger p-0 align-baseline"
-                  style={{ fontSize: '0.75rem' }}
-                  onClick={() => setStepPanel('conditions')}
-                >
-                  Show it
-                </Button>
-              </div>
+              <p className="af-rq-note af-rq-error">
+                This step cannot be saved yet. {conditionBlocker}{' '}
+                <Button tier="link" size="sm" onClick={() => setStepPanel('conditions')}>Show the condition</Button>
+              </p>
             )}
-          </div>
-        </div>
+          </>
+        ) : (
+          <EmptyState icon="bi-pencil-square" title="No step selected" body="Pick a step to read and change its request." className="py-5" />
+        )}
+      </section>
+    );
+  };
 
-        {/* The response. */}
-        <div
-          className="d-flex flex-column border border-secondary rounded"
-          style={{ width: '45%', minWidth: 0, minHeight: 0 }}
-        >
-          <div className="d-flex align-items-center px-2 py-1 border-bottom border-secondary flex-shrink-0">
-            <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>LAST RESPONSE</span>
-            {selectedStep && selectedStep.response_status ? (
-              <Badge bg={statusVariant(selectedStep.response_status)} className="ms-2" style={{ fontSize: 'var(--font-size-12)' }}>
-                {selectedStep.response_status}
-              </Badge>
-            ) : null}
-            {selectedStep && selectedStep.response_time_ms != null && (
-              <span className="text-white-50 ms-2" style={{ fontSize: '0.75rem' }}>
-                {Math.round(selectedStep.response_time_ms).toLocaleString()} ms
-              </span>
-            )}
+  const renderStepResponse = () => {
+    if (!selectedStep) {
+      return <EmptyState icon="bi-reply" title="No step selected" body="Pick a step to see its last response." className="py-5" />;
+    }
+    const responseText = renderRawResponse(selectedStep);
+    const filled = Array.isArray(selectedStep.substituted) ? selectedStep.substituted : EMPTY_RULES;
+    const read = Array.isArray(selectedStep.captured) ? selectedStep.captured : EMPTY_RULES;
+    return (
+      <>
+        {selectedStep.error && <Callout tone="danger" compact className="m-3">{asSentence(selectedStep.error)}</Callout>}
+        {/* Only known after a run in this window, because the values are not stored. A value is printed
+            in full: it is often a token, and a shortened one would be a wrong one. */}
+        {(filled.length > 0 || read.length > 0) && (
+          <div className="af-rq-section">
+            {filled.length > 0 && <p className="af-rq-meta">Filled in: {filled.join(', ')}</p>}
+            {read.map((outcome) => (
+              <p key={outcome.name} className={outcome.matched ? 'af-rq-meta' : 'af-rq-warn'}>
+                {outcome.name}:{' '}
+                {outcome.matched
+                  ? <span className="af-rq-mono af-rq-strong text-break">{outcome.value || 'read'}</span>
+                  : (outcome.problem || 'nothing matched')}
+              </p>
+            ))}
           </div>
-
-          {selectedStep && selectedStep.error && (
-            <div
-              className="text-danger px-2 py-1 border-bottom border-secondary flex-shrink-0"
-              style={{ fontSize: 'var(--font-size-12)', backgroundColor: 'var(--flow-danger-surface)', maxHeight: '20%', overflowY: 'auto' }}
-            >
-              <i className="bi bi-exclamation-octagon me-1" />
-              {selectedStep.error}
-            </div>
+        )}
+        {responseText
+          ? <pre className="af-rq-plain">{responseText}</pre>
+          : !selectedStep.error && (
+            <EmptyState icon="bi-reply" title="Not sent yet" body="Send this step or run the flow to see the response." className="py-5" />
           )}
+      </>
+    );
+  };
 
-          {/* What the last run actually did with this step's placeholders and captures. Stored
-              nowhere, so it only appears after a replay in this session, and it says which values
-              were substituted rather than leaving "did the token arrive" to be inferred. */}
-          {selectedStep && (selectedStep.captured || selectedStep.substituted) && (
-            <div className="px-2 py-1 border-bottom border-secondary flex-shrink-0" style={{ fontSize: '0.75rem' }}>
-              {Array.isArray(selectedStep.substituted) && selectedStep.substituted.length > 0 && (
-                <div className="text-white-50">
-                  filled in:{' '}
-                  {selectedStep.substituted.map((name) => (
-                    <code key={name} className="text-success me-1">{`{{af:${name}}}`}</code>
-                  ))}
-                </div>
+  const renderResponseColumn = () => {
+    const tab = flowRun ? answerTab : 'response';
+    return (
+      <section className="af-rq-pane" aria-label="Response">
+        <div className="af-rq-head">
+          {flowRun ? (
+            <SegmentedControl
+              size="sm"
+              ariaLabel="Response or last run"
+              options={[{ value: 'response', label: 'Response' }, { value: 'run', label: 'Last run' }]}
+              value={tab}
+              onChange={setAnswerTab}
+            />
+          ) : (
+            <h3 className="af-rq-title">Response</h3>
+          )}
+          {tab === 'response' && selectedStep && (
+            <span className="af-rq-line is-tight af-rq-end">
+              {selectedStep.response_time_ms != null && selectedStep.response_status > 0 && (
+                <span className="af-rq-meta">{Math.round(selectedStep.response_time_ms).toLocaleString()} ms</span>
               )}
-              {/* The captured value whole. It is usually a token or an id that the next step
-                  substitutes, so a shortened one is not a shorter credential, it is a wrong one,
-                  and this is the only place it is printed. */}
-              {Array.isArray(selectedStep.captured) && selectedStep.captured.map((outcome) => (
-                <div key={outcome.name} className={outcome.matched ? 'text-success' : 'text-warning'}
-                     style={{ wordBreak: 'break-all' }}>
-                  <i className={`bi ${outcome.matched ? 'bi-check-lg' : 'bi-exclamation-triangle'} me-1`} />
-                  {outcome.name}: {outcome.matched
-                    ? `captured ${outcome.value ? `"${outcome.value}"` : 'a value'}`
-                    : (outcome.problem || 'matched nothing')}
-                </div>
-              ))}
-            </div>
+              {selectedStep.response_status > 0 && <HttpStatusCode code={selectedStep.response_status} />}
+            </span>
           )}
-
-          <div className="flex-grow-1" style={{ overflow: 'auto', minHeight: 0, backgroundColor: 'var(--flow-editor-bg)' }}>
-            {responseText ? (
-              <pre style={{ ...MONO_STYLE, color: 'var(--syn-light)' }}>{responseText}</pre>
-            ) : (
-              <div className="text-white-50 p-3" style={{ fontSize: '0.75rem' }}>
-                {selectedStep
-                  ? 'This step has not run yet. Replay the step, or the whole flow.'
-                  : 'No step selected.'}
-              </div>
-            )}
-          </div>
         </div>
-      </div>
+        <div className={tab === 'run' ? 'af-rq-scroll' : 'af-rq-code'}>
+          {tab === 'run'
+            ? <BuiltFlowRunMap run={flowRun} steps={steps} selectedStepId={selectedStepId} onSelect={selectStep} />
+            : renderStepResponse()}
+        </div>
+      </section>
     );
   };
 
   // -------------------------------------------------------------------------
-  // Render: the seed picker
+  // Pickers. Both replace the panes until something is picked.
   // -------------------------------------------------------------------------
+
+  const renderPickerHead = (title, text) => (
+    <div className="af-rq-bar">
+      <Button tier="ghost" size="sm" icon="bi-arrow-left" onClick={() => setMode('build')}>Back</Button>
+      <h3 className="af-rq-title">{title}</h3>
+      <span className="af-rq-meta">{text}</span>
+    </div>
+  );
+
+  const renderDetectedRow = (flow) => {
+    const selected = flow.id === seedFlowId;
+    const facts = [
+      flow.host,
+      countOf(flow.request_count, 'requests'),
+      Number(flow.hidden_count) > 0 && `${flow.hidden_count} hidden`,
+      ...Object.entries(flow.status_summary || {})
+        .filter(([, count]) => Number(count) > 0)
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([key, count]) => `${key} ${count}`),
+      formatAbsoluteTime(flow.started_at, { empty: '' }),
+    ].filter(Boolean);
+    return (
+      <button
+        key={flow.id}
+        type="button"
+        className={`af-rq-item rfb-row${selected ? ' is-active' : ''}`}
+        aria-pressed={selected}
+        onClick={() => setSeedFlowId(flow.id)}
+      >
+        <span className={`af-rq-clip ${givenFlowName(flow) ? 'af-rq-name' : 'af-rq-mono'}`}>{flowTitle(flow)}</span>
+        <span className="af-rq-line af-rq-meta">{facts.map((fact) => <span key={fact}>{fact}</span>)}</span>
+      </button>
+    );
+  };
 
   const renderSeedPicker = () => (
-    <div className="d-flex flex-column flex-grow-1 p-3" style={{ minHeight: 0 }}>
-      <div className="d-flex align-items-center mb-2 flex-shrink-0">
-        <Button size="sm" variant="secondary" onClick={() => setMode('build')}>
-          <i className="bi bi-arrow-left me-2" />Back
-        </Button>
-        <div className="ms-3">
-          <div className="text-light" style={{ fontSize: '0.85rem' }}>Build from a detected flow</div>
-          <div className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
-            The flow's requests are copied in as editable steps, in the order the browser made them.
-            Nothing is sent by copying.
-          </div>
-        </div>
-      </div>
-
-      <div className="d-flex flex-grow-1" style={{ minHeight: 0 }}>
-        <div
-          className="d-flex flex-column border border-secondary rounded me-3 flex-grow-1"
-          style={{ minWidth: 0, minHeight: 0 }}
-        >
-          <div className="p-2 border-bottom border-secondary">
-            <InputGroup size="sm">
-              <InputGroup.Text className="bg-dark border-secondary text-white-50">
-                {detectedLoading
-                  ? <Spinner animation="border" size="sm" variant="danger" />
-                  : <i className="bi bi-search" />}
-              </InputGroup.Text>
-              <Form.Control
-                value={detectedQuery}
-                onChange={(e) => setDetectedQuery(e.target.value)}
-                placeholder="method = POST AND status >= 400"
-                spellCheck={false}
-                style={{ fontFamily: MONO, fontSize: '0.75rem' }}
-                data-bs-theme="dark"
-              />
-            </InputGroup>
-            {detectedError && (
-              <div className="text-danger mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
-                <i className="bi bi-exclamation-triangle me-1" />{detectedError}
-              </div>
-            )}
-            <div className="text-white-50 mt-1" style={{ fontSize: '0.75rem' }}>
-              The query matches requests; a flow containing a match is listed whole. Same language as
-              the Replay Requests search box.
-            </div>
-          </div>
-
-          <div className="flex-grow-1" style={{ overflowY: 'auto', minHeight: 0 }}>
-            {detectedFlows.length === 0 ? (
-              <div className="text-white-50 small p-3">
-                {detectedLoading
-                  ? 'Loading flows.'
-                  : 'No detected flows. They are built out of manual crawl captures, so run a crawl on this target first.'}
-              </div>
-            ) : (
-              detectedFlows.map((flow) => {
-                const selected = flow.id === seedFlowId;
-                return (
-                  <div
-                    key={flow.id}
-                    className="rfb-row px-2 py-2 border-bottom border-secondary"
-                    style={{
-                      cursor: 'pointer',
-                      borderLeft: `3px solid ${selected ? 'var(--danger-icon)' : 'transparent'}`,
-                      backgroundColor: selected ? 'var(--flow-card-bg-alt)' : 'transparent',
-                    }}
-                    onClick={() => setSeedFlowId(flow.id)}
-                  >
-                    <div className="text-truncate" style={{ fontFamily: MONO, fontSize: '0.75rem' }}>
-                      <span className="text-info">{flow.label}</span>
-                    </div>
-                    <div className="text-white-50 text-truncate" style={{ fontSize: '0.75rem' }}>
-                      {flow.host || 'unknown host'}
-                    </div>
-                    <div className="mt-1">
-                      {Object.entries(flow.status_summary || {})
-                        .filter(([, count]) => Number(count) > 0)
-                        .sort((a, b) => a[0].localeCompare(b[0]))
-                        .map(([key, count]) => (
-                          <span
-                            key={key}
-                            className={`badge bg-${statusClassVariant(key)} me-1`}
-                            style={{ fontSize: 'var(--font-size-12)' }}
-                          >
-                            {key} {count}
-                          </span>
-                        ))}
-                    </div>
-                    <div className="text-white-50 mt-1" style={{ fontSize: '0.75rem' }}>
-                      {flow.request_count} request{flow.request_count === 1 ? '' : 's'}
-                      {Number(flow.hidden_count) > 0 && (
-                        <span className="text-warning ms-1">
-                          ({flow.shown_count} significant, {flow.hidden_count} subresources)
-                        </span>
-                      )}
-                      <span className="ms-1">· {formatTimestamp(flow.started_at)}</span>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-
-        <div
-          className="d-flex flex-column border border-secondary rounded p-2"
-          style={{ width: '360px', flexShrink: 0, overflowY: 'auto' }}
-        >
-          <div className="text-white-50 mb-2" style={{ fontSize: 'var(--font-size-12)', letterSpacing: '0.04em' }}>
-            THE NEW FLOW
-          </div>
-
-          <Form.Control
-            size="sm"
-            value={seedName}
-            onChange={(e) => setSeedName(e.target.value)}
-            placeholder="Name (blank takes the flow's own label)"
-            className="mb-2"
-            style={{ fontSize: '0.75rem' }}
-            data-bs-theme="dark"
-          />
-
-          <Form.Check
-            type="switch"
-            id="rfb-include-all"
-            className="text-white-50 mb-2"
-            style={{ fontSize: 'var(--font-size-12)' }}
-            label="Include subresources"
-            checked={seedIncludeAll}
-            onChange={(e) => setSeedIncludeAll(e.target.checked)}
-          />
-          <div className="text-white-50 mb-3" style={{ fontSize: '0.75rem' }}>
-            Off, this copies the requests the diagram shows: the navigation and the significant
-            requests. On, it also brings in the images, stylesheets and fonts, which is usually noise.
-          </div>
-
-          <Button
-            variant="light"
-            className="af-btn-primary"
-            disabled={!seedFlowId || busy === 'seed'}
-            onClick={seedFromDetectedFlow}
-          >
-            {busy === 'seed'
-              ? <><Spinner animation="border" size="sm" className="me-2" />Copying</>
-              : <><i className="bi bi-diagram-3 me-2" />Copy this flow in</>}
-          </Button>
-          {actionError && (
-            <div className="text-danger mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
-              <i className="bi bi-exclamation-triangle me-1" />{actionError}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-
-  // -------------------------------------------------------------------------
-  // Render: the capture picker
-  // -------------------------------------------------------------------------
-
-  const renderCapturePicker = () => (
-    <div className="d-flex flex-column flex-grow-1 p-3" style={{ minHeight: 0 }}>
-      <div className="d-flex align-items-center mb-2 flex-shrink-0">
-        <Button size="sm" variant="secondary" onClick={() => setMode('build')}>
-          <i className="bi bi-arrow-left me-2" />Back
-        </Button>
-        <div className="ms-3">
-          <div className="text-light" style={{ fontSize: '0.85rem' }}>Add a step from a recorded request</div>
-          <div className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
-            The request's bytes are copied to the end of the flow, exactly as they were recorded.
-          </div>
-        </div>
-      </div>
-
-      <div className="d-flex flex-column border border-secondary rounded flex-grow-1" style={{ minHeight: 0 }}>
-        <div className="p-2 border-bottom border-secondary">
-          <InputGroup size="sm">
-            <InputGroup.Text className="bg-dark border-secondary text-white-50">
-              {capturesLoading
-                ? <Spinner animation="border" size="sm" variant="danger" />
-                : <i className="bi bi-search" />}
-            </InputGroup.Text>
-            <Form.Control
-              value={captureQuery}
-              onChange={(e) => setCaptureQuery(e.target.value)}
-              placeholder="path ^= /api AND method = POST"
-              spellCheck={false}
-              style={{ fontFamily: MONO, fontSize: '0.75rem' }}
-              data-bs-theme="dark"
-            />
-          </InputGroup>
-          {capturesError && (
-            <div className="text-danger mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
-              <i className="bi bi-exclamation-triangle me-1" />{capturesError}
-            </div>
-          )}
-          {/* A refused add leaves the operator on THIS screen, because the mode only switches back
-              once the step exists. So the reason has to be readable from here. */}
-          {actionError && (
-            <div className="text-danger mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
-              <i className="bi bi-exclamation-octagon me-1" />{actionError}
-            </div>
-          )}
-          {busy === 'add-step' && (
-            <div className="text-white-50 mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
-              <Spinner animation="border" size="sm" variant="danger" className="me-2" />
-              Adding the step.
-            </div>
-          )}
-        </div>
-
-        <div className="flex-grow-1" style={{ overflowY: 'auto', minHeight: 0 }}>
-          {captures.length === 0 ? (
-            <div className="text-white-50 small p-3">
-              {capturesLoading
-                ? 'Searching.'
-                : 'Nothing matched. Captures come from the manual crawl, so run one on this target first.'}
-            </div>
-          ) : (
-            captures.map((capture) => (
-              <div
-                key={capture.id}
-                className="rfb-row d-flex align-items-center px-2 py-1 border-bottom border-secondary"
-                style={{ cursor: 'pointer' }}
-                onClick={() => addStepFromCapture(capture.id)}
-                title="Add this request as a step"
-              >
-                <Badge
-                  bg="dark"
-                  className="border border-secondary text-white-50 me-2"
-                  style={{ fontSize: 'var(--font-size-12)', minWidth: '46px' }}
-                >
-                  {(capture.method || 'GET').toUpperCase()}
-                </Badge>
-                <code className="flex-grow-1 text-truncate text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
-                  {capture.url}
-                </code>
-                <Badge
-                  bg={statusVariant(capture.status_code != null ? capture.status_code : capture.status)}
-                  className="ms-2"
-                  style={{ fontSize: 'var(--font-size-12)' }}
-                >
-                  {capture.status_code != null ? capture.status_code : (capture.status || '?')}
-                </Badge>
-              </div>
-            ))
-          )}
-        </div>
-      </div>
-    </div>
-  );
-
-  // -------------------------------------------------------------------------
-  // Render: the build screen
-  // -------------------------------------------------------------------------
-
-  const renderBanners = () => (
     <>
-      {detailError && (
-        <div className="text-danger px-3 py-1 border-bottom border-secondary" style={{ fontSize: 'var(--font-size-12)' }}>
-          <i className="bi bi-exclamation-triangle me-1" />{detailError}
-        </div>
-      )}
-      {actionError && (
-        <div className="d-flex align-items-start text-danger px-3 py-1 border-bottom border-secondary"
-             style={{ fontSize: 'var(--font-size-12)', backgroundColor: 'var(--flow-danger-surface)' }}>
-          <i className="bi bi-exclamation-octagon me-2 mt-1" />
-          <div className="flex-grow-1">{actionError}</div>
-          <Button size="sm" variant="link" className="text-white-50 py-0" onClick={() => setActionError('')}>
-            <i className="bi bi-x-lg" />
-          </Button>
-        </div>
-      )}
-      {notice && (
-        <div className="d-flex align-items-start text-warning px-3 py-2 border-bottom border-secondary"
-             style={{ fontSize: 'var(--font-size-12)', backgroundColor: 'var(--flow-warn-surface)' }}>
-          <i className="bi bi-info-circle me-2 mt-1" />
-          <div className="flex-grow-1">{notice}</div>
-          <Button size="sm" variant="link" className="text-white-50 py-0" onClick={() => setNotice('')}>
-            <i className="bi bi-x-lg" />
-          </Button>
-        </div>
-      )}
-      {dryRun && (
-        <div className="d-flex align-items-start text-info px-3 py-2 border-bottom border-secondary"
-             style={{ fontSize: 'var(--font-size-12)', backgroundColor: 'var(--flow-info-surface)' }}>
-          <i className="bi bi-eye me-2 mt-1" />
-          <div className="flex-grow-1">
-            Dry run: <strong>{dryRun.request_count}</strong> request(s) would be sent
-            {Array.isArray(dryRun.hosts) && dryRun.hosts.length > 0 && <> to {dryRun.hosts.join(', ')}</>}
-            , <strong>{dryRun.skipped_count}</strong> would not.
-            {dryRun.scope_boundary && (
-              <span className="text-white-50 ms-1">In scope: {dryRun.scope_boundary}.</span>
-            )}
-            {/* ON A BRANCHING FLOW THAT COUNT IS ONE PATH, NOT A TOTAL. The preview cannot know
-                which steps run, because that depends on responses that have not happened, and the
-                server says so in branch_note. Shown in full: a number presented as a total when it
-                is really an upper bound on one path is how a run planned against a rate cap
-                exceeds it. */}
-            {dryRun.branch_note && (
-              <div className="text-warning mt-1">
-                <i className="bi bi-diagram-3 me-1" />
-                {dryRun.branch_note}
-              </div>
-            )}
-            {Array.isArray(dryRun.cycle_warnings) && dryRun.cycle_warnings.length > 0 && (
-              <div className="text-warning mt-1">
-                <i className="bi bi-arrow-repeat me-1" />
-                {dryRun.cycle_warnings.join(' ')}
-              </div>
-            )}
-            {Array.isArray(dryRun.steps) && dryRun.steps.filter((s) => s.refusal).length > 0 && (
-              <ul className="mb-0 mt-1 ps-3">
-                {dryRun.steps.filter((s) => s.refusal).map((s) => (
-                  <li key={s.step_id} className="text-white-50">
-                    Step {s.step_order} {s.name ? `(${s.name})` : ''}: {s.refusal}
-                  </li>
-                ))}
-              </ul>
+      {renderPickerHead('Copy a detected flow', 'Its requests become steps that you can change. Nothing is sent.')}
+      <div className="af-rq-panes af-rq-panes--pick">
+        <section className="af-rq-pane is-side" aria-label="Detected flows">
+          <div className="af-rq-top">
+            <FilterBar
+              preset="query"
+              placeholder="method = POST AND status >= 400"
+              queryLanguage={{ value: detectedQuery, onChange: setDetectedQuery, error: detectedError, presets: [] }}
+              extraActions={detectedLoading && <Spin size={14} />}
+            />
+          </div>
+          <div className="af-rq-scroll">
+            {detectedFlows.map(renderDetectedRow)}
+            {detectedFlows.length === 0 && detectedLoading && <LoadingState message="Loading flows" />}
+            {detectedFlows.length === 0 && !detectedLoading && !detectedError && (
+              <EmptyState
+                icon="bi-diagram-3"
+                title={detectedQuery.trim() ? 'No flow matches' : 'No detected flows'}
+                body={detectedQuery.trim()
+                  ? 'A flow is listed when one of its requests matches the query.'
+                  : 'Flows come from recorded requests. Run a manual crawl on this target first.'}
+                className="py-5"
+              />
             )}
           </div>
-          <Button size="sm" variant="link" className="text-white-50 py-0" onClick={() => setDryRun(null)}>
-            <i className="bi bi-x-lg" />
-          </Button>
-        </div>
-      )}
-      {lastRun && Array.isArray(lastRun.refused_hosts) && lastRun.refused_hosts.length > 0 && (
-        <div className="text-danger px-3 py-1 border-bottom border-secondary" style={{ fontSize: 'var(--font-size-12)' }}>
-          <i className="bi bi-shield-exclamation me-1" />
-          Refused, outside this target's scope: {lastRun.refused_hosts.join(', ')}.
-          {lastRun.scope_boundary && <span className="text-white-50 ms-1">In scope: {lastRun.scope_boundary}.</span>}
-        </div>
-      )}
+        </section>
+        <section className="af-rq-pane is-side" aria-label="New flow">
+          <div className="af-rq-head"><h3 className="af-rq-title">New flow</h3></div>
+          <div className="af-rq-section">
+            <FormField label="Name" hint="Leave it empty to use the name of the detected flow.">
+              {(field) => (
+                <input {...field} type="text" className="af-rq-field w-100" value={seedName} onChange={(e) => setSeedName(e.target.value)} />
+              )}
+            </FormField>
+            <label className="af-rq-option" htmlFor="rfb-include-all">
+              <input
+                type="checkbox"
+                className="form-check-input"
+                id="rfb-include-all"
+                checked={seedIncludeAll}
+                onChange={(e) => setSeedIncludeAll(e.target.checked)}
+              />
+              <span>Include page resources</span>
+              <span className="af-rq-meta">Also copies images, stylesheets and fonts. Most tests do not need them.</span>
+            </label>
+            <Button tier="primary" disabled={!seedFlowId} busy={busy === 'seed'} busyLabel="Copying" onClick={seedFromDetectedFlow}>
+              Copy this flow
+            </Button>
+            {actionError && <Callout tone="danger" compact>{asSentence(actionError)}</Callout>}
+          </div>
+        </section>
+      </div>
     </>
   );
+
+  const renderCaptureRow = (capture) => {
+    const status = capture.status_code != null ? capture.status_code : capture.status;
+    return (
+      <button
+        key={capture.id}
+        type="button"
+        className="af-rq-item rfb-row"
+        disabled={busy === 'add-step'}
+        onClick={() => addStepFromCapture(capture.id)}
+        title={capture.url}
+      >
+        <span className="af-rq-line is-tight">
+          <span className="af-rq-method">{(capture.method || 'GET').toUpperCase()}</span>
+          <span className="af-rq-mono af-rq-clip">{capture.url}</span>
+          <span className="af-rq-end">
+            {Number(status) > 0 ? <HttpStatusCode code={status} /> : <span className="af-rq-meta">No status</span>}
+          </span>
+        </span>
+      </button>
+    );
+  };
+
+  const renderCapturePicker = () => (
+    <>
+      {renderPickerHead('Add a recorded request', 'Pick a request. It is copied to the end of the flow, as it was recorded.')}
+      <div className="af-rq-top">
+        <FilterBar
+          preset="query"
+          placeholder="path ^= /api AND method = POST"
+          queryLanguage={{ value: captureQuery, onChange: setCaptureQuery, error: capturesError, presets: [] }}
+          extraActions={(capturesLoading || busy === 'add-step') && <Spin size={14} />}
+        />
+      </div>
+      {/* The window goes back to the steps only after the step was added, so an error has to show here. */}
+      {actionError && <Callout tone="danger" compact className="m-3">{asSentence(actionError)}</Callout>}
+      <div className="af-rq-scroll">
+        {captures.map(renderCaptureRow)}
+        {captures.length === 0 && capturesLoading && <LoadingState message="Loading requests" />}
+        {captures.length === 0 && !capturesLoading && !capturesError && (
+          <EmptyState
+            title={captureQuery.trim() ? 'No request matches' : 'No recorded requests'}
+            body={captureQuery.trim() ? 'Change the query to see more.' : 'Run a manual crawl on this target first.'}
+            className="py-5"
+          />
+        )}
+      </div>
+    </>
+  );
+
+  // -------------------------------------------------------------------------
+  // The run bar, and what a dry run or a run has to say
+  // -------------------------------------------------------------------------
+
+  const renderNotes = () => {
+    const refused = dryRun && Array.isArray(dryRun.steps) ? dryRun.steps.filter((row) => row.refusal) : EMPTY_RULES;
+    const notes = [
+      detailError && <Callout key="detail" tone="danger" compact>{asSentence(detailError)}</Callout>,
+      actionError && (
+        <Callout key="action" tone="danger" compact action={{ label: 'Close', onClick: () => setActionError('') }}>
+          {asSentence(actionError)}
+        </Callout>
+      ),
+      notice && <Callout key="notice" tone="info" compact onDismiss={() => setNotice('')}>{notice}</Callout>,
+      dryRun && (
+        <Callout
+          key="dry"
+          tone="info"
+          compact
+          title="Dry run."
+          onDismiss={() => setDryRun(null)}
+          details={refused.length > 0
+            ? refused.map((row) => <div key={row.step_id}>Step {row.step_order}: {asSentence(row.refusal)}</div>)
+            : null}
+          detailsLabel="Show what is skipped"
+          hideDetailsLabel="Hide what is skipped"
+        >
+          {countOf(dryRun.request_count, 'requests')} would be sent
+          {Array.isArray(dryRun.hosts) && dryRun.hosts.length > 0 && ` to ${dryRun.hosts.join(', ')}`}
+          , {dryRun.skipped_count} skipped. {dryRun.branch_note}{' '}
+          {Array.isArray(dryRun.cycle_warnings) && dryRun.cycle_warnings.join(' ')}
+        </Callout>
+      ),
+      lastRun && lastRun.refused_hosts.length > 0 && (
+        <Callout key="refused" tone="warning" compact>
+          Not sent, because these hosts are out of scope: {lastRun.refused_hosts.join(', ')}.
+        </Callout>
+      ),
+      variableModel.brokenSteps > 0 && (
+        <Callout key="values" tone="warning" compact>
+          {countOf(variableModel.brokenSteps, 'steps')} will not be sent, because no earlier step reads a value
+          that {variableModel.brokenSteps === 1 ? 'it needs' : 'they need'}.
+        </Callout>
+      ),
+      conditionModel.errorSteps > 0 && (
+        <Callout key="conditions" tone="danger" compact>
+          {countOf(conditionModel.errorSteps, 'steps')} with an unfinished condition. Choose the step to go to, or
+          enter the value to compare with.
+        </Callout>
+      ),
+      conditionModel.cycles.length > 0 && (
+        <Callout key="loops" tone="warning" compact>
+          This flow can repeat itself: {conditionModel.cycles[0].text}
+          {conditionModel.cycles.length > 1 && `, and ${countOf(conditionModel.cycles.length - 1, 'more loops')}`}.
+          A run stops when it reaches one of its limits.
+        </Callout>
+      ),
+    ].filter(Boolean);
+    return notes.length > 0 ? <div className="af-rq-section is-side af-rq-notes">{notes}</div> : null;
+  };
 
   const renderRunBar = () => {
     if (!selectedFlowId) return null;
     return (
-      <div className="d-flex align-items-center gap-2 px-3 py-2 border-bottom border-secondary flex-shrink-0 flex-wrap">
+      <div className="af-rq-bar">
         <Button
+          tier="primary"
           size="sm"
-          variant="secondary"
-          disabled={steps.length === 0 || busy === 'preview'}
-          onClick={previewFlow}
-          title="Ask the framework exactly what a replay would send, without sending anything."
-        >
-          {busy === 'preview'
-            ? <><Spinner animation="border" size="sm" className="me-2" />Checking</>
-            : <><i className="bi bi-eye me-2" />Dry run</>}
-        </Button>
-        <Button
-          size="sm"
-          variant="light"
-          className="af-btn-primary"
-          disabled={steps.length === 0 || sendSummary.willSend === 0 || busy === 'replay-flow'}
+          icon="bi-play-fill"
+          disabled={steps.length === 0 || sendSummary.willSend === 0}
+          busy={busy === 'replay-flow'}
+          busyLabel="Running"
           onClick={replayFlow}
         >
-          {busy === 'replay-flow'
-            ? <><Spinner animation="border" size="sm" className="me-2" />Replaying</>
-            : <><i className="bi bi-play-fill me-2" />Replay flow</>}
+          Run flow
         </Button>
-
-        {/* What the button will do, spelled out next to it rather than discovered afterwards. */}
-        <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
-          sends <strong className="text-light">{sendSummary.willSend}</strong> of {steps.length} step(s)
-          {sendSummary.skipped > 0 && <span className="ms-1">· {sendSummary.skipped} skipped</span>}
-          {sendSummary.hosts.length > 0 && <span className="ms-1">· {sendSummary.hosts.join(', ')}</span>}
-        </span>
-
-        {trace && !traceOpen && (
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => setTraceOpen(true)}
-            title="What the last run actually did, execution by execution."
-          >
-            <i className="bi bi-list-ol me-2" />Trace
-          </Button>
-        )}
-
-        {variableModel.brokenSteps > 0 && (
-          <span className="text-warning" style={{ fontSize: 'var(--font-size-12)' }}>
-            <i className="bi bi-exclamation-triangle me-1" />
-            {variableModel.brokenSteps} step(s) reference a value nothing earlier captures. Those steps
-            are refused rather than sent with the placeholder in them.
-          </span>
-        )}
-
-        {conditionModel.errorSteps > 0 && (
-          <span className="text-danger" style={{ fontSize: 'var(--font-size-12)' }}>
-            <i className="bi bi-x-octagon me-1" />
-            {conditionModel.errorSteps} step(s) have a condition that is not finished: a goto with no
-            target, or a test with nothing to compare against.
-          </span>
-        )}
-
-        {conditionModel.cycles.length > 0 && (
-          <span
-            className="text-warning"
-            style={{ fontSize: 'var(--font-size-12)' }}
-            title={conditionModel.cycles.map((cycle) => cycle.text).join('\n')}
-          >
-            <i className="bi bi-arrow-repeat me-1" />
-            {conditionModel.cycles.length} loop{conditionModel.cycles.length === 1 ? '' : 's'} in this
-            flow's gotos: {conditionModel.cycles[0].text}
-            {conditionModel.cycles.length > 1 && <> and {conditionModel.cycles.length - 1} more</>}.
-            A run that goes round one stops on a cap, mid-flow.
-          </span>
-        )}
-
-        {detail && detail.scope_boundary && (
-          <span className="text-white-50 ms-auto" style={{ fontSize: '0.75rem' }}>
-            in scope: {detail.scope_boundary}
-          </span>
-        )}
-
-        {/* The loop protection in force, as plain fact, next to the button that will hit it. Not
-            settings: there is no control here that turns one off, because a flow that loops against a
-            live programme is a denial of service and that is out of scope on every programme this
-            framework is pointed at. An operator who cannot see the limits writes a flow that hits one
-            and concludes the tool is broken. */}
-        <div className="w-100 d-flex align-items-center gap-2 text-white-50" style={{ fontSize: '0.75rem' }}>
-          <i className="bi bi-shield-check" />
-          <span>
-            Loop protection, always on:{' '}
-            <strong className="text-light">{limits.max_executed_steps}</strong> executed steps per run
-            {' · '}<strong className="text-light">{limits.max_per_step}</strong> executions of any one step
-            {' · '}<strong className="text-light">{limits.max_retries}</strong> retries, {limits.retry_delay_ms}ms apart.
-          </span>
-          <OverlayTrigger
-            placement="bottom"
-            overlay={(
-              <Tooltip>
-                The budget counts EXECUTIONS, not steps: a four-step flow that loops is four
-                definitions and unbounded executions, and it is the executions that reach the target.
-                A run that hits any of these stops there and the trace names which one it hit. The
-                engagement rate limit applies to every request either way. None of it is configurable.
-              </Tooltip>
-            )}
-          >
-            <i className="bi bi-question-circle" style={{ cursor: 'help' }} />
-          </OverlayTrigger>
-        </div>
-      </div>
-    );
-  };
-
-  // -------------------------------------------------------------------------
-  // Render: the trace
-  //
-  // A branching run is unexplainable without this. Each execution in the order it happened, with the
-  // step, the attempt, the status, WHICH condition matched and what that condition did. The matched
-  // condition is the loud element on the row, because it is the answer to the only question a
-  // branching run raises: why did it go there.
-  //
-  // A run that stopped on a cap says which cap, in the same words the run bar used. "Flow ended" with
-  // no reason is how an operator concludes the target is broken when it was their own flow.
-  // -------------------------------------------------------------------------
-
-  const renderTraceRow = (row) => {
-    const action = row.action ? actionSpec(row.action) : null;
-    // WHAT MATCHED, IN THE SERVER'S OWN WORDS. The execution carries `matched_when`, the expression
-    // text as it was evaluated, and not the rule object: rebuilding a rule from a shape the server
-    // never sends produced an empty "WHEN ? THEN continue" on every row that branched. When the
-    // expression is there it is shown verbatim; when it is not, the row says which rule number
-    // fired, which is still an answer.
-    const matchedText = row.matchedWhen
-      ? `WHEN ${row.matchedWhen}`
-      : (row.matchedIndex != null ? `rule ${row.matchedIndex + 1} matched` : '');
-    const jumpedTo = row.gotoStepId
-      ? (trace.labelOf(row.gotoStepId) || row.gotoStepName || 'another step')
-      : (row.gotoStepName || '');
-    const outcome = !row.action ? ''
-      : row.action === 'goto'
-        ? `went to ${jumpedTo || 'another step'}`
-        : row.action === 'retry'
-          ? `retried this step${row.delayMs ? ` after ${row.delayMs}ms` : ''}`
-          : row.action === 'fail'
-            ? `failed the run${row.message ? `: "${row.message}"` : ''}`
-            : row.action === 'stop'
-              ? `stopped the run${row.message ? `: "${row.message}"` : ''}`
-              : 'continued to the next step';
-
-    return (
-      <div
-        key={`${row.seq}-${row.stepId}-${row.attempt}`}
-        className="d-flex align-items-baseline gap-2 px-2 py-1 border-bottom border-secondary"
-        style={{ fontSize: 'var(--font-size-12)', opacity: row.skipped ? 0.7 : 1 }}
-      >
-        <span className="text-white-50 flex-shrink-0" style={{ width: '30px' }}>#{row.seq}</span>
-        <span className="text-white-50 flex-shrink-0" style={{ width: '52px' }}>step {row.stepOrder}</span>
-        <span className="fw-bold text-warning flex-shrink-0" style={{ fontFamily: MONO, width: '52px' }}>
-          {row.method || '?'}
+        <Button
+          tier="secondary"
+          size="sm"
+          disabled={steps.length === 0}
+          busy={busy === 'preview'}
+          busyLabel="Checking"
+          onClick={previewFlow}
+          title="Shows what a run would send. Nothing is sent."
+        >
+          Dry run
+        </Button>
+        <span className="af-rq-text">
+          Sends {sendSummary.willSend} of {countOf(steps.length, 'steps')}
+          {sendSummary.hosts.length > 0 && ` to ${sendSummary.hosts.join(', ')}`}
         </span>
         <span
-          className="text-info text-truncate"
-          style={{ fontFamily: MONO, flex: '1 1 160px', minWidth: 0 }}
-          title={`${row.target}${row.stepName ? ` - ${row.stepName}` : ''}`}
+          className="af-rq-meta af-rq-end"
+          title={'These limits protect the target from a flow that repeats itself. A step that runs three times '
+            + `counts three times. They cannot be turned off.${
+              detail && detail.scope_boundary ? `\n\nIn scope: ${detail.scope_boundary}` : ''}`}
         >
-          {row.target || '/'}
+          A run stops after {countOf(limits.max_executed_steps, 'steps')}, or when one step ran{' '}
+          {countOf(limits.max_per_step, 'times')}
         </span>
-
-        {row.attempt > 1 ? (
-          <Badge bg="warning" text="dark" className="flex-shrink-0" style={{ fontSize: 'var(--font-size-12)' }}>
-            attempt {row.attempt}
-          </Badge>
-        ) : (
-          <span className="text-white-50 flex-shrink-0" style={{ width: '58px', fontSize: 'var(--font-size-12)' }}>
-            attempt 1
-          </span>
-        )}
-
-        {row.skipped ? (
-          <Badge bg="secondary" className="flex-shrink-0" style={{ fontSize: 'var(--font-size-12)' }}>skipped</Badge>
-        ) : (
-          <Badge bg={statusVariant(row.status)} className="flex-shrink-0" style={{ fontSize: 'var(--font-size-12)', minWidth: '34px' }}>
-            {row.status || '-'}
-          </Badge>
-        )}
-
-        <span className="text-white-50 flex-shrink-0 text-end" style={{ width: '58px', fontSize: 'var(--font-size-12)' }}>
-          {row.timeMs == null ? '' : `${Math.round(row.timeMs).toLocaleString()} ms`}
-        </span>
-
-        <span className="text-white-50 flex-shrink-0">→</span>
-
-        {/* The reason this panel exists. */}
-        <span style={{ flex: '2 1 280px', minWidth: 0 }}>
-          {row.skipped ? (
-            <span className="text-secondary fst-italic">
-              {row.skipReason || 'skipped: this step was turned off, or the run refused it'}
-            </span>
-          ) : row.matchedIndex != null ? (
-            <>
-              <Badge
-                bg={action ? action.variant : 'secondary'}
-                text={action && action.variant === 'warning' ? 'dark' : undefined}
-                className="me-1"
-                style={{ fontSize: 'var(--font-size-12)' }}
-              >
-                rule {row.matchedIndex + 1}
-              </Badge>
-              {/* The test and what it did, side by side. The server sends them as two fields
-                  (matched_when and action/action_target/message) and neither is the whole answer:
-                  the expression without the outcome does not say where the run went. */}
-              {matchedText && (
-                <code className="text-light me-1" style={{ fontSize: '0.75rem' }}>{matchedText}</code>
-              )}
-              <span className="text-light">{outcome || 'matched'}</span>
-              {row.delayMs != null && row.action === 'retry' && (
-                <span className="text-white-50 ms-1">- waited {Math.round(row.delayMs)}ms</span>
-              )}
-            </>
-          ) : (
-            <span className="text-white-50 fst-italic">
-              no rule matched{row.action ? ` - ${outcome}` : ' - continued to the next step'}
-            </span>
-          )}
-          {/* A condition that could NOT be judged - a regex that will not compile, a number
-              compared against text, a reference to a step that never ran. Shown because a rule that
-              silently never matches looks exactly like one whose case never happened. */}
-          {row.conditionProblems && row.conditionProblems.length > 0 && (
-            <span
-              className="text-warning ms-2"
-              title={row.conditionProblems.join('\n')}
-            >
-              <i className="bi bi-exclamation-triangle me-1" />
-              {row.conditionProblems.length} condition
-              {row.conditionProblems.length === 1 ? '' : 's'} could not be judged
-            </span>
-          )}
-          {row.error && (
-            <span className="text-danger ms-2">
-              <i className="bi bi-exclamation-octagon me-1" />{row.error}
-            </span>
-          )}
-        </span>
-      </div>
-    );
-  };
-
-  const renderTracePanel = () => {
-    if (!trace || !traceOpen) return null;
-    const distinctSteps = new Set(trace.rows.map((row) => row.stepId)).size;
-    return (
-      <div
-        className="d-flex flex-column border-bottom border-secondary flex-shrink-0"
-        style={{ maxHeight: '42%', minHeight: 0, backgroundColor: 'var(--flow-panel-deep)' }}
-      >
-        <div className="d-flex align-items-center px-3 py-1 border-bottom border-secondary flex-shrink-0">
-          <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)', letterSpacing: '0.04em' }}>
-            RUN TRACE
-          </span>
-          <span className="text-white-50 ms-2" style={{ fontSize: 'var(--font-size-12)' }}>
-            {trace.rows.length} execution{trace.rows.length === 1 ? '' : 's'} across {distinctSteps} step
-            {distinctSteps === 1 ? '' : 's'} · {formatTimestamp(trace.at)}
-          </span>
-          {trace.reconstructed && (
-            <Badge
-              bg="dark"
-              className="border border-secondary text-white-50 ms-2"
-              style={{ fontSize: 'var(--font-size-12)' }}
-              title="The framework returned no trace for this run, so this is what the step results prove: which steps have a response and what it was. It is not a record of the order things happened in, and it cannot show which condition matched."
-            >
-              reconstructed, not recorded
-            </Badge>
-          )}
-          <Button
-            size="sm"
-            variant="link"
-            className="text-white-50 py-0 ms-auto"
-            onClick={() => setTraceOpen(false)}
-            title="Collapse the trace. It stays available from the Trace button."
-          >
-            <i className="bi bi-chevron-up" />
-          </Button>
-          <Button
-            size="sm"
-            variant="link"
-            className="text-white-50 py-0"
-            onClick={() => setTrace(null)}
-            title="Discard this trace"
-          >
-            <i className="bi bi-x-lg" />
-          </Button>
-        </div>
-
-        <div className="flex-grow-1" style={{ overflowY: 'auto', overflowX: 'hidden', minHeight: 0 }}>
-          {trace.rows.length === 0 ? (
-            <div className="text-white-50 p-3" style={{ fontSize: 'var(--font-size-12)' }}>
-              The run sent nothing. Every step was turned off, or refused before it was sent.
-            </div>
-          ) : (
-            trace.rows.map(renderTraceRow)
-          )}
-        </div>
-
-        {/* A run that hit a cap says which one, in the words the run bar used. `capLabel` is set
-            only for the five stop codes that ARE caps; a run stopped by its own condition, or by a
-            goto with no destination, is an ending and not a loop, and gets the second panel. */}
-        {trace.capLabel ? (
-          <div
-            className="px-3 py-2 border-top border-secondary text-danger flex-shrink-0"
-            style={{ fontSize: 'var(--font-size-12)', backgroundColor: 'var(--flow-danger-surface)' }}
-          >
-            <i className="bi bi-stop-circle me-2" />
-            <strong>STOPPED: this run hit the {trace.capLabel}.</strong>{' '}
-            {trace.capCode === 'retry_cap'
-              ? `A step retried ${limits.max_retries} times and still matched its retry rule.`
-              : trace.capCode === 'per_step_execution_cap'
-                ? `One step was executed ${limits.max_per_step} times, which is the most any single step may run.`
-                : trace.capCode === 'wall_clock'
-                  ? `A run may not last longer than ${limits.wall_clock_s} seconds, however slowly it is paced.`
-                  : trace.capCode === 'engagement_request_budget'
-                    ? 'That is this programme\'s own request budget for one run, not the framework\'s: '
-                      + 'lowering it is a change to the engagement config for this target.'
-                    : `${limits.max_executed_steps} executions is the budget for one run, and it counts executions rather than steps.`}
-            {trace.capCode !== 'engagement_request_budget' && trace.capCode !== 'wall_clock' && (
-              <>
-                {' '}The rest of the flow did NOT run. This is a loop in the flow, not a fault in the
-                target: follow the gotos above and find the one that goes backwards.
-              </>
-            )}
-            {/* The server's own sentence, verbatim. It names the step and the number. */}
-            {trace.stopReason && <div className="text-white-50 mt-1">{trace.stopReason}</div>}
-          </div>
-        ) : (trace.stopReason || trace.stopNote) ? (
-          <div
-            className="px-3 py-2 border-top border-secondary text-warning flex-shrink-0"
-            style={{ fontSize: 'var(--font-size-12)', backgroundColor: 'var(--flow-warn-surface)' }}
-          >
-            <i className="bi bi-info-circle me-2" />
-            {trace.stopNote && <span className="me-1">{trace.stopNote}</span>}
-            {trace.stopReason || `The run ended: ${trace.capCode.replace(/_/g, ' ')}.`}
-          </div>
-        ) : null}
       </div>
     );
   };
 
   const renderBuild = () => {
     if (!targetId) {
-      return <div className="text-white-50 small p-3">No target selected.</div>;
+      return (
+        <EmptyState title="No target selected" body="Pick a scope target first. Its flows are then listed here." className="py-5" />
+      );
     }
     return (
       <>
         {renderRunBar()}
-        {renderBanners()}
-        {renderTracePanel()}
-        <div className="d-flex flex-grow-1 p-2" style={{ minHeight: 0 }}>
+        {renderNotes()}
+        <div className="af-rq-panes af-rq-panes--builder">
           {renderFlowsColumn()}
           {renderStepsColumn()}
-          {renderStepColumn()}
+          {renderRequestColumn()}
+          {renderResponseColumn()}
         </div>
       </>
     );
   };
 
-  const flowTitle = detail && detail.flow ? detail.flow.name : null;
   const builderLead = [
     activeTarget?.scope_target || '',
-    flowTitle && mode === 'build' ? flowTitle : '',
+    mode === 'build' && detail && detail.flow ? detail.flow.name : '',
   ]
     .filter(Boolean)
     .join(' / ');
@@ -3823,12 +2847,8 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         return true;
       }}
     >
-      <div className="af-a6-body">
-        {mode === 'seed'
-          ? renderSeedPicker()
-          : mode === 'capture'
-            ? renderCapturePicker()
-            : renderBuild()}
+      <div className="af-rq">
+        {mode === 'seed' ? renderSeedPicker() : mode === 'capture' ? renderCapturePicker() : renderBuild()}
       </div>
     </AppModal>
   );

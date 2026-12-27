@@ -5,9 +5,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os/exec"
 	"strings"
 	"time"
@@ -36,26 +38,21 @@ type GitHubReconScanStatus struct {
 func RunGitHubReconScan(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[GITHUB-RECON] [INFO] Starting GitHub Recon scan request handling")
 	var payload struct {
-		CompanyName       string  `json:"company_name" binding:"required"`
+		ScopeTargetID     string  `json:"scope_target_id"`
+		CompanyName       string  `json:"company_name"`
 		AutoScanSessionID *string `json:"auto_scan_session_id,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.CompanyName == "" {
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		log.Printf("[GITHUB-RECON] [ERROR] Invalid request body: %v", err)
-		http.Error(w, "Invalid request body. `company_name` is required.", http.StatusBadRequest)
+		http.Error(w, "Invalid request body. Send `scope_target_id` or `company_name`.", http.StatusBadRequest)
 		return
 	}
 
-	companyName := payload.CompanyName
+	scopeTargetID, companyName, ok := companyRunTarget(w, r, payload.ScopeTargetID, payload.CompanyName)
+	if !ok {
+		return
+	}
 	log.Printf("[GITHUB-RECON] [INFO] Processing GitHub Recon scan for company: %s", companyName)
-
-	query := `SELECT id FROM scope_targets WHERE type = 'Company' AND scope_target = $1`
-	var scopeTargetID string
-	err := dbPool.QueryRow(context.Background(), query, companyName).Scan(&scopeTargetID)
-	if err != nil {
-		log.Printf("[GITHUB-RECON] [ERROR] No matching company scope target found for company %s: %v", companyName, err)
-		http.Error(w, "No matching company scope target found.", http.StatusBadRequest)
-		return
-	}
 	log.Printf("[GITHUB-RECON] [INFO] Found scope target ID: %s for company: %s", scopeTargetID, companyName)
 
 	scanID := uuid.New().String()
@@ -70,7 +67,7 @@ func RunGitHubReconScan(w http.ResponseWriter, r *http.Request) {
 		insertQuery = `INSERT INTO github_recon_scans (scan_id, company_name, status, scope_target_id) VALUES ($1, $2, $3, $4)`
 		args = []interface{}{scanID, companyName, "pending", scopeTargetID}
 	}
-	_, err = dbPool.Exec(context.Background(), insertQuery, args...)
+	_, err := dbPool.Exec(context.Background(), insertQuery, args...)
 	if err != nil {
 		log.Printf("[GITHUB-RECON] [ERROR] Failed to create scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
@@ -85,6 +82,60 @@ func RunGitHubReconScan(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"scan_id": scanID})
 }
 
+// gitHubAPIBase is replaced by tests, which never contact GitHub.
+var gitHubAPIBase = "https://api.github.com"
+
+var gitHubService = keyedService{
+	Name:         "GitHub",
+	Key:          "token",
+	Noun:         "files",
+	Denied:       "This GitHub token may not search code (%d). Create one that can read public repositories, save it in Settings, API keys, and run the scan again.",
+	NothingFound: "Choose another search term in the settings of this tool.",
+}
+
+func askGitHub(ctx context.Context, token, path string, answer any) error {
+	client := &http.Client{Timeout: 15 * time.Second}
+	return gitHubService.ask(ctx, client, token, 0, 0, func() (*http.Request, error) {
+		req, err := http.NewRequest(http.MethodGet, gitHubAPIBase+path, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Accept", "application/vnd.github+json")
+		return req, nil
+	}, answer)
+}
+
+// checkGitHubToken returns an error if GitHub refuses the token or has no code search left for it. This
+// question does not count against any limit.
+func checkGitHubToken(ctx context.Context, token string) error {
+	var answer struct {
+		Resources struct {
+			CodeSearch struct {
+				Limit     int `json:"limit"`
+				Remaining int `json:"remaining"`
+			} `json:"code_search"`
+		} `json:"resources"`
+	}
+	if err := askGitHub(ctx, token, "/rate_limit", &answer); err != nil {
+		return err
+	}
+	if left := answer.Resources.CodeSearch; left.Limit > 0 && left.Remaining == 0 {
+		return &keyedAPIError{Refusal: refusedLimit, Text: "GitHub allows only a few code searches each minute, and they are used up. Wait a minute and run the scan again."}
+	}
+	return nil
+}
+
+// gitHubFilesFound asks GitHub how many files the search of the script finds. The script prints nothing
+// when it finds nothing and also when GitHub refuses, so an empty scan needs this answer.
+func gitHubFilesFound(ctx context.Context, token string, plan githubReconPlan) (int, error) {
+	var answer struct {
+		TotalCount int `json:"total_count"`
+	}
+	err := askGitHub(ctx, token, "/search/code?per_page=1&q="+url.QueryEscape(githubReconSearchTerm(plan)), &answer)
+	return answer.TotalCount, err
+}
+
 func ExecuteGitHubReconScan(scanID, companyName string) {
 	log.Printf("[GITHUB-RECON] [INFO] Starting GitHub Recon scan execution for company %s (scan ID: %s)", companyName, scanID)
 	startTime := time.Now()
@@ -94,43 +145,24 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 		return
 	}
 
-	// Get GitHub API key from database
-	var keyRowID, rawKeyValue string
-	err := dbPool.QueryRow(context.Background(),
-		`SELECT id, api_key_value FROM api_keys WHERE tool_name = 'GitHub' ORDER BY created_at DESC LIMIT 1`).Scan(&keyRowID, &rawKeyValue)
+	key, err := loadToolAPIKey(ctx, "GitHub")
 	if err != nil {
-		if err == pgx.ErrNoRows {
-			log.Printf("[GITHUB-RECON] [ERROR] No GitHub API key found in database")
-			UpdateGitHubReconScanStatus(scanID, "error", "", "", "No GitHub API key configured", "", time.Since(startTime).String())
-			return
-		}
-		log.Printf("[GITHUB-RECON] [ERROR] Failed to get GitHub API key: %v", err)
-		UpdateGitHubReconScanStatus(scanID, "error", "", "", fmt.Sprintf("Failed to get GitHub API key: %v", err), "", time.Since(startTime).String())
+		log.Printf("[GITHUB-RECON] [ERROR] %v", err)
+		UpdateGitHubReconScanStatus(scanID, "error", "", "", err.Error(), "", time.Since(startTime).String())
 		return
 	}
-	apiKeyJSON, derr := DecryptSecretString("api_keys", keyRowID, "api_key_value", rawKeyValue)
-	if derr != nil {
-		log.Printf("[GITHUB-RECON] [ERROR] Failed to decrypt GitHub API key: %v", derr)
-		UpdateGitHubReconScanStatus(scanID, "error", "", "", "Failed to decrypt GitHub API key", "", time.Since(startTime).String())
-		return
-	}
-
-	// Parse the API key JSON to extract the actual key
-	var keyData map[string]interface{}
-	if err := json.Unmarshal([]byte(apiKeyJSON), &keyData); err != nil {
-		log.Printf("[GITHUB-RECON] [ERROR] Failed to parse API key JSON: %v", err)
-		UpdateGitHubReconScanStatus(scanID, "error", "", "", fmt.Sprintf("Failed to parse API key JSON: %v", err), "", time.Since(startTime).String())
-		return
-	}
-
-	apiKey, ok := keyData["api_key"].(string)
-	if !ok || apiKey == "" {
-		log.Printf("[GITHUB-RECON] [ERROR] GitHub API key is empty")
-		UpdateGitHubReconScanStatus(scanID, "error", "", "", "GitHub API key is empty", "", time.Since(startTime).String())
-		return
-	}
+	apiKey := key.APIKey
 
 	log.Printf("[GITHUB-RECON] [INFO] Successfully retrieved GitHub API key")
+
+	// The search script prints nothing and exits 0 with a token that GitHub refuses, which would be
+	// saved as a company without anything on GitHub.
+	if err := checkGitHubToken(ctx, apiKey); keyedRefusalOf(err) != refusedOther {
+		UpdateGitHubReconScanStatus(scanID, "error", "", "", err.Error(), "", time.Since(startTime).String())
+		return
+	} else if err != nil {
+		log.Printf("[GITHUB-RECON] [WARN] Could not check the GitHub token, scanning anyway: %v", err)
+	}
 
 	// The per-target Company settings, from the ONE store the Settings screen and the MCP company tool
 	// both write. Absent is the normal case and produces the exact argv this runner has always built,
@@ -253,17 +285,16 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 		storedCommand += "\n" + preamble
 	}
 
-	if cause, ok := ScanStopCauseOf(scanCtx); ok && cause.By == "limit" {
-		RecordScanStop(context.Background(), "github_recon", scanID, cause)
-		UpdateGitHubReconScanStatus(scanID, "cancelled", "", stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
-		return
-	}
 	if ScanStopped(ctx, "github_recon", scanID) {
 		UpdateGitHubReconScanStatus(scanID, "cancelled", "", stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
 		return
 	}
-
+	found, limited := stdoutStr, false
 	if err != nil {
+		found, limited = resultsAtTimeLimit(ctx, scanCtx, "github_recon", scanID, stdoutStr)
+	}
+
+	if err != nil && !limited {
 		log.Printf("[GITHUB-RECON] [ERROR] Failed to execute GitHub Recon scan: %v", err)
 		log.Printf("[GITHUB-RECON] [ERROR] Command that failed: %s", storedCommand)
 		UpdateGitHubReconScanStatus(scanID, "error", "", "", stderrStr, storedCommand, time.Since(startTime).String())
@@ -279,10 +310,10 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 	// the whole filter is a PURE function with tests. Its default path is this runner's original code
 	// unchanged, with one stated deviation: the returned list is SORTED, where the original ranged a
 	// map and produced a different order on every run for the same input.
-	lines := strings.Split(stdoutStr, "\n")
+	lines := strings.Split(found, "\n")
 	log.Printf("[GITHUB-RECON] [DEBUG] Processing %d lines of output", len(lines))
 
-	extracted, extractNotes := githubReconExtractDomains(plan, stdoutStr)
+	extracted, extractNotes := githubReconExtractDomains(plan, found)
 	notes = append(notes, extractNotes...)
 	companyLogNotes("GITHUB-RECON", extractNotes)
 
@@ -296,37 +327,19 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 
 	log.Printf("[GITHUB-RECON] [DEBUG] Processed %d lines, found %d unique valid domains", len(lines), len(domains))
 
-	// THE ANTI-SILENT-NOTHING CONTROL, off by default. MEASURED: running the installed script with a
-	// syntactically valid but INVALID token produced exit code 0, zero bytes on stdout AND zero bytes
-	// on stderr, so the runner sees err == nil, extracts nothing and stores 'success'. A revoked,
-	// expired or wrongly-scoped PAT is indistinguishable from a company with no GitHub footprint, and
-	// an exhausted rate limit takes the identical path.
-	if plan.FailOnZeroDomains && len(domains) == 0 {
-		errorMsg := fmt.Sprintf("GitHub Recon extracted zero domains from %d bytes of stdout. "+
-			"failOnZeroDomains is on, so it is recorded as an error rather than as a clean result. Note "+
-			"that an INVALID or rate-limited GitHub token exits 0 with EMPTY stdout and stderr, which is "+
-			"exactly this shape; a MISSING key fails loudly instead.", len(stdoutStr))
-		UpdateGitHubReconScanStatus(scanID, "error", "", stdoutStr, errorMsg, storedCommand, time.Since(startTime).String())
+	if limited && len(domains) == 0 {
+		UpdateGitHubReconScanStatus(scanID, "cancelled", "", stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
 		return
 	}
-
-	// Create result object
-	result := map[string]interface{}{
-		"domains": domains,
-		"meta": map[string]interface{}{
-			"total":         len(domains),
-			"raw_lines":     len(lines),
-			"domains_found": len(extracted),
-		},
+	reading := keyedReading{Read: len(extracted), Total: len(extracted)}
+	var searchErr error
+	if limited {
+		searchErr = errors.New("The scan reached its time limit, so the list is incomplete. Raise the time limit in the settings of this tool.")
+	} else if len(domains) == 0 {
+		reading.Total, searchErr = gitHubFilesFound(ctx, apiKey, plan)
+		reading.Read = reading.Total
 	}
-
-	// Convert result to JSON
-	resultJSON, err := json.Marshal(result)
-	if err != nil {
-		log.Printf("[GITHUB-RECON] [ERROR] Failed to marshal result: %v", err)
-		UpdateGitHubReconScanStatus(scanID, "error", "", fmt.Sprintf("Failed to marshal result: %v", err), "", "", time.Since(startTime).String())
-		return
-	}
+	status, resultJSON, message := keyedScanOutcome(gitHubService, companyName, domains, len(domains), reading, searchErr, plan.FailOnZeroDomains)
 
 	// Update scan status with success.
 	//
@@ -342,15 +355,24 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 		return
 	}
 
-	UpdateGitHubReconScanStatus(scanID, "success", string(resultJSON), string(stdoutStr), "", successCommand, time.Since(startTime).String())
-	log.Printf("[GITHUB-RECON] [INFO] Successfully completed GitHub Recon scan for company %s (scan ID: %s)", companyName, scanID)
+	UpdateGitHubReconScanStatus(scanID, status, resultJSON, stdoutStr, message, successCommand, time.Since(startTime).String())
+	log.Printf("[GITHUB-RECON] [INFO] GitHub Recon scan for company %s ended as %s (scan ID: %s)", companyName, status, scanID)
 }
 
 func UpdateGitHubReconScanStatus(scanID, status, result, stdout, stderr, command, execTime string) {
 	log.Printf("[GITHUB-RECON] [INFO] Updating GitHub Recon scan status for scan ID %s to %s", scanID, status)
-	query := `UPDATE github_recon_scans SET status = $1, result = $2, stdout = $3, stderr = $4, command = $5, execution_time = $6 WHERE scan_id = $7` + scanStatusGuardParam
+	// The scan cards show the error column. A finished scan has one if a part of it is missing.
+	errText := ""
+	if status == "error" || status == "success" {
+		errText = strings.TrimSpace(stderr)
+	}
+	if status == "error" && errText == "" {
+		errText = "GitHub Recon stopped without an error message. Check that its container is running, then run the scan again."
+	}
+	query := `UPDATE github_recon_scans SET status = $1, result = $2, stdout = $3, stderr = $4, command = $5, execution_time = $6,
+		error = COALESCE(NULLIF($8, ''), error) WHERE scan_id = $7` + scanStatusGuardParam
 
-	_, err := dbPool.Exec(context.Background(), query, status, result, stdout, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stdout, stderr, command, execTime, scanID, errText)
 	if err != nil {
 		log.Printf("[GITHUB-RECON] [ERROR] Failed to update GitHub Recon scan status for scan ID %s: %v", scanID, err)
 		log.Printf("[GITHUB-RECON] [ERROR] Update attempted with: status=%s, result_length=%d, stdout_length=%d, stderr_length=%d, command_length=%d, execTime=%s",

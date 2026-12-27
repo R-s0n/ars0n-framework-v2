@@ -10,7 +10,7 @@ ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOPROXY=https://proxy.golang.org CGO
 
 # httpx stays on v1.10.0 (v1.11 makes -kb opt-in). It is built from the committed wrapper module in
 # pin/, which raises the vulnerable dependencies v1.10.0 compiles in: golang.org/x/net v0.60.0,
-# x/crypto v0.57.0, yuin/goldmark v1.7.17 and klauspost/compress v1.18.7. `go install pkg@version`
+# x/crypto v0.57.0, yuin/goldmark v1.7.17 and klauspost/compress v1.20.2. `go install pkg@version`
 # would ignore those overrides.
 COPY pin/ /build/
 WORKDIR /build

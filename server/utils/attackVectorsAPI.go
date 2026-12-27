@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"sort"
@@ -108,15 +110,11 @@ func GetAttackVectorCoverage(w http.ResponseWriter, r *http.Request) {
 // learns only that the framework does not know.
 func insertionPointGapConsequence(point string) string {
 	if point == "fragment" {
-		return "No fragment vectors exist. A fragment never leaves the browser, so this is not a " +
-			"gap the other sections share: domdig is the only tool that can test one, and only " +
-			"where a fragment was actually observed. On an application that uses history routing " +
-			"rather than hash routing, and whose captured URLs carry no hash, zero is the correct " +
-			"count and not a hole in coverage."
+		return "There are no attack vectors in the hash, the part of a URL after #. It never leaves the " +
+			"browser, so only domdig can test it. If this site has no links with #, zero is the correct count."
 	}
-	return "No " + point + " vectors exist, so every tool in every section will report nothing " +
-		"wrong with " + point + " input on this target. That is a gap in coverage, not a clean " +
-		"result."
+	return "There are no " + point + " vectors, so no tool tests " + point + " input on this target. That is " +
+		"a gap in coverage, not a clean result."
 }
 
 // insertionPointGapReason explains why a point is usually empty, in terms of how this framework
@@ -124,30 +122,23 @@ func insertionPointGapConsequence(point string) string {
 func insertionPointGapReason(point string) string {
 	switch point {
 	case "header":
-		return "Header vectors only come from a manual crawl, and a browser sends an unremarkable " +
-			"set of headers, so a crawl rarely produces one. Endpoint discovery cannot produce them " +
-			"at all. Add them by hand on endpoints that log, cache, or build URLs from a header."
+		return "Header vectors only come from a manual crawl, and a browser sends few headers that matter. " +
+			"Add them by hand on pages that log, cache or build links from a header."
 	case "cookie":
-		return "Cookie vectors come only from a manual crawl. Endpoint discovery cannot produce " +
-			"them. Look for any response cookie whose value echoes a request parameter: that is the " +
-			"same input arriving by a second route that nothing has tested."
+		return "Cookie vectors only come from a manual crawl. Look for a cookie in a response that repeats " +
+			"the value of a parameter, and add it by hand."
 	case "path":
-		return "Path vectors need a segment that was observed varying. Add them by hand on routes " +
-			"that end in an identifier, a filename or a template name."
+		return "Path vectors need a part of the path that changes between requests. Add them by hand on paths " +
+			"that end in an id, a file name or a template name."
 	case "fragment":
-		return "Fragment vectors are only produced where a fragment was actually observed: a " +
-			"captured URL carrying one, or a client route consolidation recognised. A fragment " +
-			"never reaches the server, so no crawler, archive or parameter miner can find one, and " +
-			"an application using history routing rather than hash routing genuinely has none. " +
-			"Zero here is usually the truth rather than a gap. Where it is not, the fragment is " +
-			"where DOM XSS lives and domdig is the only tool that can test it."
+		return "Hash vectors are only made when a recorded URL has a # or the app builds pages from it. No " +
+			"crawler or archive can find them, because the hash never reaches the server. Zero is usually " +
+			"correct. If it is not, look for DOM XSS there with domdig, the only tool that can test it."
 	case "body":
-		return "Body vectors come from requests that were actually submitted. A form nobody " +
-			"submitted during the crawl produces none, and neither does a widget that posts JSON " +
-			"without being a form element."
+		return "Body vectors come from requests that were really sent. Submit the forms of the site during a " +
+			"crawl to get them."
 	default:
-		return "Query vectors are the easiest to discover, so an empty count here usually means " +
-			"consolidation has not been run rather than that the target has no query parameters."
+		return "Query vectors are the easiest to find, so zero usually means that Consolidate has not run yet."
 	}
 }
 
@@ -415,25 +406,45 @@ func CreateAttackVector(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if strings.TrimSpace(req.Scheme) == "" {
+		hostHeader := req.Domain
+		if req.Port > 0 {
+			hostHeader = fmt.Sprintf("%s:%d", req.Domain, req.Port)
+		}
+		if raw := strings.ReplaceAll(req.RawRequest, "\r\n", "\n"); strings.TrimSpace(raw) != "" {
+			hostHeader = headerValue(strings.Split(raw, "\n"), "host")
+		}
+		req.Scheme = schemeForHost(ctx, scopeTargetID, hostHeader)
+	}
 	candidates, errs := attackVectorsFromRequest(req)
 	if len(errs) > 0 {
 		writeJSONError(w, http.StatusBadRequest, "invalid_vector", strings.Join(errs, " "))
 		return
 	}
 
-	added, existing := 0, 0
+	added, updated, existing := 0, 0, 0
 	for _, v := range candidates {
 		v.ManualAdded = true
 		v.Sources = []string{"manual"}
 		v.Notes = req.Notes
+		var changes bool
+		_ = dbPool.QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM attack_vectors
+			WHERE scope_target_id = $1 AND vector_key = $2 AND deleted_at IS NULL
+			  AND (scheme <> $3 OR ($4 <> '' AND COALESCE(raw_request,'') <> $4)
+			       OR ($5 <> '' AND COALESCE(evidence_url,'') <> $5)))`,
+			scopeTargetID, v.key(), v.Scheme, v.RawRequest, v.EvidenceURL).Scan(&changes)
 		ins, err := upsertAttackVector(ctx, scopeTargetID, v)
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
 			return
 		}
-		if ins {
+		switch {
+		case ins:
 			added++
-		} else {
+		case changes:
+			updated++
+		default:
 			existing++
 		}
 		// A vector added by hand is the operator's, even where consolidation found it first.
@@ -448,11 +459,61 @@ func CreateAttackVector(w http.ResponseWriter, r *http.Request) {
 	}
 
 	total, hosts, manual, withNotes := attackVectorTotals(ctx, scopeTargetID)
+	summary := fmt.Sprintf("%s added, %d already present.", plural(added, "vector"), existing)
+	if updated > 0 {
+		summary = fmt.Sprintf("%s added, %d updated with this request, %d already present.",
+			plural(added, "vector"), updated, existing)
+	}
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"added": added, "already_present": existing, "vectors": len(candidates),
+		"added": added, "updated": updated, "already_present": existing, "vectors": len(candidates),
 		"total": total, "hosts": hosts, "manual": manual, "with_notes": withNotes,
-		"summary": fmt.Sprintf("%d vector(s) added, %d already present.", added, existing),
+		"summary": summary,
 	})
+}
+
+// schemeForHost says whether a request that names only its host goes over http or https. hostHeader is
+// the Host header's value, port included. The scope target knows best, then whatever was already seen
+// on that host, then resolveBaseURL's rule for a host nobody has seen yet.
+func schemeForHost(ctx context.Context, scopeTargetID, hostHeader string) string {
+	host, portText, _ := strings.Cut(strings.ToLower(strings.TrimSpace(hostHeader)), ":")
+	port, _ := strconv.Atoi(strings.TrimSpace(portText))
+	switch {
+	case port == 80:
+		return "http"
+	case port == 443 || host == "" || dbPool == nil:
+		return "https"
+	}
+
+	// Read here and not through ScopeTargetBase, which answers https for a target saved as a bare
+	// domain. That is a default and not something anybody said.
+	var target string
+	_ = dbPool.QueryRow(ctx, `SELECT scope_target FROM scope_targets WHERE id = $1`,
+		scopeTargetID).Scan(&target)
+	if u, err := url.Parse(strings.TrimSpace(target)); err == nil && strings.EqualFold(u.Hostname(), host) &&
+		(u.Scheme == "http" || u.Scheme == "https") {
+		if _, targetPort := splitHostPort(u); targetPort == port {
+			return u.Scheme
+		}
+	}
+
+	var seen string
+	if dbPool.QueryRow(ctx, `
+		SELECT scheme FROM (
+			SELECT 1 AS rank, scheme, domain, port FROM consolidated_url_endpoints
+			WHERE scope_target_id = $1 AND deleted_at IS NULL
+			UNION ALL
+			SELECT 2, scheme, domain, port FROM attack_vectors
+			WHERE scope_target_id = $1 AND deleted_at IS NULL
+		) known
+		WHERE lower(domain) = $2 AND scheme IN ('http','https')
+		  AND (CASE WHEN COALESCE(port,0) IN (80,443) THEN 0 ELSE COALESCE(port,0) END) = $3
+		ORDER BY rank, scheme DESC LIMIT 1`, scopeTargetID, host, port).Scan(&seen) == nil {
+		return seen
+	}
+	if strings.HasPrefix(resolveBaseURL("GET / HTTP/1.1\r\nHost: "+hostHeader+"\r\n\r\n", target), "http://") {
+		return "http"
+	}
+	return "https"
 }
 
 // attackVectorsFromRequest turns one submission into the vectors it describes.
@@ -464,8 +525,12 @@ func CreateAttackVector(w http.ResponseWriter, r *http.Request) {
 func attackVectorsFromRequest(req attackVectorRequest) ([]attackVector, []string) {
 	var errs []string
 
+	req.Scheme = strings.ToLower(strings.TrimSpace(req.Scheme))
+	if msg := vectorSchemeError(req.Scheme); msg != "" {
+		return nil, []string{msg}
+	}
 	if strings.TrimSpace(req.RawRequest) != "" {
-		parsed, perrs := parseRawAttackRequest(req.RawRequest)
+		parsed, perrs := parseRawAttackRequest(req.RawRequest, req.Scheme)
 		if len(perrs) > 0 {
 			return nil, perrs
 		}
@@ -514,6 +579,8 @@ func attackVectorsFromRequest(req attackVectorRequest) ([]attackVector, []string
 			if v.Path == "" {
 				v.Path = "/"
 			}
+			// The values typed in the URL are what a tool starts from.
+			v.EvidenceURL = u
 			// A query string in the URL names the parameters, so the operator does not have to twice.
 			//
 			// Not when the operator explicitly asked for the fragment. The names in a query string
@@ -581,6 +648,9 @@ func attackVectorsFromRequest(req attackVectorRequest) ([]attackVector, []string
 	if v.Path == "" {
 		v.Path = "/"
 	}
+	if msg := vectorSchemeError(strings.ToLower(v.Scheme)); msg != "" {
+		errs = append(errs, msg)
+	}
 	if v.Domain == "" {
 		errs = append(errs, "A vector needs a host. Give a full URL, or fill in the domain.")
 	}
@@ -601,8 +671,19 @@ func attackVectorsFromRequest(req attackVectorRequest) ([]attackVector, []string
 	return []attackVector{v}, errs
 }
 
-// parseRawAttackRequest reads a pasted HTTP request into the vectors it contains.
-func parseRawAttackRequest(raw string) ([]attackVector, []string) {
+// vectorSchemeError refuses a scheme no tool can send. Empty is fine: it means the caller did not say.
+func vectorSchemeError(scheme string) string {
+	switch scheme {
+	case "", "http", "https":
+		return ""
+	}
+	return "The scheme has to be http or https."
+}
+
+// parseRawAttackRequest reads a pasted HTTP request into the vectors it contains. A raw request does
+// not say whether it was sent over TLS, so the caller supplies the scheme; empty means https unless
+// the Host header names port 80.
+func parseRawAttackRequest(raw, scheme string) ([]attackVector, []string) {
 	text := strings.ReplaceAll(raw, "\r\n", "\n")
 	head, body, _ := strings.Cut(text, "\n\n")
 	lines := strings.Split(head, "\n")
@@ -630,20 +711,17 @@ func parseRawAttackRequest(raw string) ([]attackVector, []string) {
 	}
 
 	port := 0
-	scheme := "https"
-	for _, line := range lines[1:] {
-		if name, value, ok := strings.Cut(line, ":"); ok &&
-			strings.EqualFold(strings.TrimSpace(name), "host") {
-			if _, p, found := strings.Cut(strings.TrimSpace(value), ":"); found {
-				if n, err := strconv.Atoi(strings.TrimSpace(p)); err == nil {
-					if n == 80 {
-						scheme = "http"
-					} else if n != 443 {
-						port = n
-					}
-				}
-			}
+	if _, p, found := strings.Cut(headerValue(lines[1:], "host"), ":"); found {
+		port, _ = strconv.Atoi(strings.TrimSpace(p))
+	}
+	if scheme == "" {
+		scheme = "https"
+		if port == 80 {
+			scheme = "http"
 		}
+	}
+	if isDefaultPort(scheme, port) {
+		port = 0
 	}
 
 	path, query, _ := strings.Cut(target, "?")
@@ -656,6 +734,11 @@ func parseRawAttackRequest(raw string) ([]attackVector, []string) {
 		Path: path, InsertionConfidence: "observed", ParametersOrigin: "observed",
 		RawRequest: raw,
 	}
+	authority := host
+	if port > 0 {
+		authority = fmt.Sprintf("%s:%d", host, port)
+	}
+	base.EvidenceURL = scheme + "://" + authority + "/" + strings.TrimPrefix(target, "/")
 
 	var out []attackVector
 	if keys := queryKeys(query); len(keys) > 0 {
@@ -712,7 +795,7 @@ func queryKeys(rawQuery string) []string {
 	return attackVectorSetKeys(seen)
 }
 
-// bodyKeys reads parameter names out of a JSON or form-encoded body. Nested JSON contributes its
+// bodyKeys reads parameter names out of a JSON, multipart or form-encoded body. Nested JSON contributes its
 // top-level keys only, which is the same thing the manual crawl capture stores.
 func bodyKeys(body, contentType string) []string {
 	body = strings.TrimSpace(body)
@@ -721,6 +804,18 @@ func bodyKeys(body, contentType string) []string {
 	}
 	if strings.Contains(strings.ToLower(contentType), "json") || strings.HasPrefix(body, "{") {
 		return jsonObjectKeys(body)
+	}
+	if media, params, err := mime.ParseMediaType(contentType); err == nil && media == "multipart/form-data" {
+		seen := map[string]bool{}
+		for parts := multipart.NewReader(strings.NewReader(body), params["boundary"]); ; {
+			part, err := parts.NextPart()
+			if err != nil {
+				return attackVectorSetKeys(seen)
+			}
+			if name := strings.TrimSpace(part.FormName()); name != "" {
+				seen[name] = true
+			}
+		}
 	}
 	return queryKeys(body)
 }
@@ -790,7 +885,11 @@ func UpdateAttackVector(w http.ResponseWriter, r *http.Request) {
 	if v := strings.TrimSpace(req.Path); v != "" {
 		cur.Path = v
 	}
-	if v := strings.TrimSpace(req.Scheme); v != "" {
+	if v := strings.ToLower(strings.TrimSpace(req.Scheme)); v != "" {
+		if msg := vectorSchemeError(v); msg != "" {
+			writeJSONError(w, http.StatusBadRequest, "invalid_vector", msg)
+			return
+		}
 		cur.Scheme = v
 	}
 	wasPoint := cur.InsertionPoint
@@ -890,9 +989,14 @@ func DeleteAttackVector(w http.ResponseWriter, r *http.Request) {
 	if restore {
 		clause = "deleted_at = NULL"
 	}
-	if _, err := dbPool.Exec(context.Background(),
-		`UPDATE attack_vectors SET `+clause+` WHERE id = $1`, id); err != nil {
+	tag, err := dbPool.Exec(context.Background(),
+		`UPDATE attack_vectors SET `+clause+` WHERE id = $1`, id)
+	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		writeJSONError(w, http.StatusNotFound, "unknown_vector", "There is no attack vector with this id.")
 		return
 	}
 	json.NewEncoder(w).Encode(map[string]interface{}{"deleted": !restore, "restored": restore})

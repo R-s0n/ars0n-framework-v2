@@ -18,8 +18,9 @@
  */
 
 const DOMAIN_REGEX = /^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
-const URL_REGEX = /^(https?:\/\/)?[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(\/[a-zA-Z0-9._/-]*)?$/;
-const COMPANY_REGEX = /^[a-zA-Z0-9\s.-]+$/;
+const URL_REGEX = /^(https?:\/\/)?([a-zA-Z0-9._-]+\.[a-zA-Z][a-zA-Z0-9-]*|(\d{1,3}\.){3}\d{1,3})(:\d{1,5})?(\/[^\s"'`<>\\]*)?$/;
+// The same rule as normalizeCompanyTarget on the server.
+const COMPANY_REGEX = /^[\p{L}\p{N}][^\p{Cc}`$;|<>"\\{}]*$/u;
 
 /** @type {TargetTypeRecord[]} */
 export const TARGET_TYPES = [
@@ -31,15 +32,15 @@ export const TARGET_TYPES = [
     phrase: 'a company',
     oneLine: 'An organization and everything it owns.',
     unlocks: 'Unlocks network ranges, root domains and cloud assets.',
-    inputHint: 'Organization name. Letters, numbers, spaces, dots and hyphens.',
+    inputHint: 'The name of the organization, as it writes it itself.',
     placeholder: 'Northwind Group',
     validate: (raw) => {
       const val = String(raw || '').trim();
-      if (!val || !COMPANY_REGEX.test(val)) {
+      if (!val || val.length > 200 || !COMPANY_REGEX.test(val)) {
         return {
           valid: false,
           message:
-            'Invalid Company name. Only letters, numbers, spaces, dots, and hyphens are allowed. Example: Google Inc',
+            'Start with a letter or a number, and use at most 200 characters. These are not allowed: ` $ ; | < > " \\ { }',
         };
       }
       return { valid: true, message: '' };
@@ -64,13 +65,13 @@ export const TARGET_TYPES = [
     validate: (raw) => {
       let val = String(raw || '').trim();
       if (!val) {
-        return { valid: false, message: 'Invalid Wildcard format. Example: *.google.com' };
+        return { valid: false, message: 'This is not a valid wildcard. Example: *.example.com' };
       }
       if (!val.startsWith('*.')) {
         val = `*.${val}`;
       }
       if (!DOMAIN_REGEX.test(val.slice(2))) {
-        return { valid: false, message: 'Invalid Wildcard format. Example: *.google.com' };
+        return { valid: false, message: 'This is not a valid wildcard. Example: *.example.com' };
       }
       return { valid: true, message: '' };
     },
@@ -93,25 +94,29 @@ export const TARGET_TYPES = [
     phrase: 'a single URL',
     oneLine: 'One web application at a single address.',
     unlocks: 'Unlocks crawling, attack vectors and the attack tools.',
-    inputHint: 'Full origin or path, starting with https:// or http://.',
+    inputHint: 'Full address with https:// or http://, and the port if it has one. Tools may also send requests to other hosts of the same domain. To keep to this host, add it under Scope rules with = in front.',
     placeholder: 'https://app.northwind.example',
     validate: (raw) => {
       const val = String(raw || '').trim();
       if (!val || !URL_REGEX.test(val)) {
         return {
           valid: false,
-          message: 'Invalid URL. Example: https://example.google.com/path',
+          message: 'This is not a valid URL. Example: https://app.example.com/path',
         };
       }
       return { valid: true, message: '' };
     },
     identityKey: (raw) => {
-      const trimmed = String(raw || '').trim().toLowerCase().replace(/\/+$/, '');
-      const withScheme =
-        trimmed.startsWith('http://') || trimmed.startsWith('https://')
-          ? trimmed
-          : `https://${trimmed}`;
-      return `URL:${withScheme}`;
+      const trimmed = String(raw || '').trim();
+      const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+      let address = withScheme;
+      try {
+        // Like the server: a default port is left out, and a path keeps its case.
+        address = new URL(withScheme).href;
+      } catch {
+        // Not an address yet. It is compared as typed.
+      }
+      return `URL:${address.replace(/\/+$/, '')}`;
     },
     workflow: 'url',
     headlineMetric: { key: 'attack_vectors', noun: 'attack vectors', nounOne: 'attack vector' },
@@ -195,6 +200,9 @@ export const TARGET_TYPES_BY_ID = Object.fromEntries(
 export function targetTypeById(typeId) {
   return TARGET_TYPES_BY_ID[typeId] || null;
 }
+
+/** The form two addresses share when they are the same URL target. */
+export const urlTargetKey = (address) => targetTypeById('URL').identityKey(address);
 
 export function workflowForTargetType(typeId) {
   return TARGET_TYPES_BY_ID[typeId]?.workflow || 'wildcard';

@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateCTLScan = async (
   activeTarget,
@@ -14,7 +14,7 @@ const initiateCTLScan = async (
   const domain = activeTarget.scope_target.replace('*.', '');
 
   try {
-    const body = { fqdn: domain };
+    const body = { scope_target_id: activeTarget.id, fqdn: domain };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
     const response = await targetFetch(
       `/api/ctl/run`,
@@ -27,9 +27,7 @@ const initiateCTLScan = async (
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate CTL scan');
-    }
+    await throwIfRefused(response);
 
     const data = await response.json();
     setIsCTLScanning(true);
@@ -46,7 +44,7 @@ const initiateCTLScan = async (
 
     return data;
   } catch (error) {
-    notifyScanError('CTL scan', error);
+    notifyScanError('ctl', error, activeTarget?.id);
     console.error('Error initiating CTL scan:', error);
     setIsCTLScanning(false);
     return false;

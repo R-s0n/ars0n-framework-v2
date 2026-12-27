@@ -41,6 +41,17 @@ const DOMAIN_SOURCES = [
   { key: 'live_web_servers', label: TOOL_NAMES.live_web_servers?.name || 'Live web servers (ASN)' },
 ];
 
+// The consolidation reads every successful scan, so the window has to list them all. A range that
+// several scans found is one row: deleting it removes every copy.
+function mergeRanges(lists) {
+  const seen = new Map();
+  lists.flat().forEach((item) => {
+    const key = `${item.cidr_block}|${item.asn || ''}`;
+    if (!seen.has(key)) seen.set(key, item);
+  });
+  return Array.from(seen.values());
+}
+
 /**
  * TrimRecordsModal (BUILD-SPEC 3.13.2).
  * Unified A5 sheet for trimming network ranges and root domains before downstream steps run.
@@ -90,23 +101,26 @@ export default function TrimRecordsModal({
     await Promise.all(
       RANGE_SOURCES.map(async (src) => {
         nextRanges[src.key] = [];
-        nextScanIds[src.key] = null;
+        nextScanIds[src.key] = [];
         try {
           const scansRes = await fetch(src.scansPath(activeTarget.id));
           if (!scansRes.ok) return;
           const scans = await scansRes.json();
-          if (!Array.isArray(scans) || scans.length === 0) return;
-          const latest = scans[0];
-          const scanId = latest?.scan_id || latest?.id;
-          if (!scanId) return;
-          nextScanIds[src.key] = scanId;
-          const netRes = await fetch(src.networksPath(scanId));
-          if (!netRes.ok) return;
-          const payload = await netRes.json();
-          const list = Array.isArray(payload)
-            ? payload
-            : (payload?.network_ranges || payload?.ranges || []);
-          nextRanges[src.key] = list.map((item) => ({
+          if (!Array.isArray(scans)) return;
+          const scanIds = scans
+            .filter((scan) => scan?.status === 'success')
+            .map((scan) => scan.scan_id || scan.id)
+            .filter(Boolean);
+          const lists = await Promise.all(scanIds.map(async (scanId) => {
+            const netRes = await fetch(src.networksPath(scanId));
+            if (!netRes.ok) return [];
+            const payload = await netRes.json();
+            return Array.isArray(payload)
+              ? payload
+              : (payload?.network_ranges || payload?.ranges || []);
+          }));
+          nextScanIds[src.key] = scanIds.filter((_, i) => lists[i].length > 0);
+          nextRanges[src.key] = mergeRanges(lists).map((item) => ({
             ...item,
             _source: src.key,
             _sourceLabel: src.label,
@@ -279,10 +293,12 @@ export default function TrimRecordsModal({
       if (useDeleteAll) {
         setDeletingProgress({ done: 1, total });
         if (kind === 'network_ranges') {
-          const scanId = rangeScanIds[rangeSource];
-          if (!scanId) throw new Error('No active scan found for this source.');
-          const res = await fetch(currentRangeSrcObj.deleteAllPath(scanId), { method: 'DELETE' });
-          if (!res.ok) throw new Error(`Failed to delete ranges (HTTP ${res.status})`);
+          const scanIds = rangeScanIds[rangeSource] || [];
+          if (scanIds.length === 0) throw new Error('No finished scan found for this source.');
+          for (const scanId of scanIds) {
+            const res = await fetch(currentRangeSrcObj.deleteAllPath(scanId), { method: 'DELETE' });
+            if (!res.ok) throw new Error(`Failed to delete ranges (HTTP ${res.status})`);
+          }
           setRangeData((prev) => ({ ...prev, [rangeSource]: [] }));
         } else {
           const res = await fetch(

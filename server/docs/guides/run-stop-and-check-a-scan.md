@@ -16,7 +16,7 @@ summary: What the states mean and what happens when you stop.
 
 1. Navigate to the step in the left rail and locate the tool card.
 2. Optional: click **Configure** on the card to adjust per-tool options (such as depth, concurrency, wordlist, or custom flags) or click `?` to open that tool's reference page in the right Help panel.
-3. Click **Start** on the tool card.
+3. Click the first button on the tool card. It says what the tool does: **Scan**, **Probe**, **Capture** or **Consolidate**.
 
 ### 2. Watch live progress
 
@@ -31,6 +31,8 @@ You can monitor running scans in two places:
 | --- | --- |
 | **Pending / Running** | The API queued the job and `docker-broker` is executing the allowlisted scanner container (auto-starting the container first if it was stopped). |
 | **Completed / Success** | The tool exited cleanly and results were saved to PostgreSQL (a run can finish cleanly with `0` results if nothing matched). |
+| **Partial** | The tool was stopped at its time limit, for all or some of its web servers. The results found up to then are saved, and the run names the web servers that did not finish. An attack tool also shows this when it could not test some of its vectors. |
+| **Nothing tested** | An attack tool finished without testing a single vector, so zero findings says nothing about the target. The card gives the reason. |
 | **Failed / Error** | The tool exited non-zero, timed out, hit a rate limit, or lacked required inputs/keys. Click **View details** for the raw output or **How to fix it** to open the matching fix in the Help panel. |
 | **Cancelled / Interrupted** | You stopped the scan manually, or an Auto scan was exported while running and imported quietly as interrupted. |
 

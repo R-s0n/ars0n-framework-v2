@@ -28,12 +28,12 @@ summary: Error-based SQL injection, flagged from database errors.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
-| Headers (`-H`) | Name: value, one per line. These are STATIC values, they are not fuzzed | string | Name: value, one per line. These are STATIC values, they are not fuzzed |
-| Proxy (`-p`) | http://127.0.0.1:8080 | string | http://127.0.0.1:8080 |
-| Timeout (`-t`) | 10 seconds | int | 10 seconds |
-| Threads (`-w`) | 10 | int | 10 |
+| Headers (`-H`) | Name: value | string | Sent with every request. The values are not tested. |
+| Proxy (`-p`) | http://127.0.0.1:8080 | string | Use an address the SQLiDetector container can reach. |
+| Request timeout (`-t`) | 10 seconds | int | 10 seconds |
+| Requests at the same time (`-w`) | 10 | int | 10 |
 <!-- /generated -->
 
 ## Read the results

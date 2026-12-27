@@ -3,8 +3,9 @@ import {
   AppModal,
   DataTable,
   EmptyState,
-  ErrorBanner,
+  RunErrorNote,
   RunHistorySheet,
+  OlderRunNote,
   StatusPill,
   standardRowActions,
 } from '../components/ui';
@@ -29,15 +30,9 @@ export const CensysCompanyResultsModal = ({ show, handleClose, scan }) => {
     []
   );
 
-  const friendlyError = scan?.error
-    ? scan.error.includes('401') || scan.error.includes('Unauthorized')
-      ? 'Censys API authentication failed. Check your Censys credentials in Settings.'
-      : scan.error
-    : null;
-
   const leadParts = [];
   if (scan?.company_name) leadParts.push(scan.company_name);
-  if (scan?.created_at) leadParts.push(`completed ${formatTimestamp(scan.created_at)}`);
+  if (scan?.created_at) leadParts.push(`started ${formatTimestamp(scan.created_at)}`);
 
   return (
     <AppModal
@@ -51,6 +46,7 @@ export const CensysCompanyResultsModal = ({ show, handleClose, scan }) => {
       showDefaultClose
       footerMeta={scan ? footerMeta : null}
     >
+      <OlderRunNote run={scan} />
       {scan ? (
         <>
           <div className="af-metric-grid mb-3">
@@ -76,7 +72,7 @@ export const CensysCompanyResultsModal = ({ show, handleClose, scan }) => {
             </div>
           </div>
 
-          {friendlyError && <ErrorBanner error={friendlyError} />}
+          <RunErrorNote run={scan} />
 
           <DataTable
             tableId="censys-company-domains"

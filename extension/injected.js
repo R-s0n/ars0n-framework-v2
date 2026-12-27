@@ -333,6 +333,8 @@
             const requestBody = truncate((await bodyPromise) || '');
             report({
               url,
+              // Where the answer came from when the request was redirected on the way.
+              finalUrl: response.redirected ? response.url : '',
               method,
               statusCode: response.status,
               headers: requestHeaders,
@@ -461,6 +463,7 @@
           const requestBody = truncate((await readRequestBody(xhr[CAPTURE_BODY])) || '');
           report({
             url: current.url,
+            finalUrl: xhr.responseURL || '',
             method: current.method,
             statusCode: errorMessage ? 0 : xhr.status,
             headers: current.headers,

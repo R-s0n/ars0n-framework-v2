@@ -42,36 +42,19 @@ func canonicalChildType(raw string) (string, bool) {
 	}
 }
 
+// normalizeChildValue returns the target value for something a parent found, or false when no target
+// can be made of it. A wildcard may come as a whole address: only its host counts.
 func normalizeChildValue(childType, raw string) (string, bool) {
-	val := strings.TrimSpace(raw)
-	if val == "" {
-		return "", false
-	}
 	switch childType {
 	case "Wildcard":
-		// Strip accidental scheme/path/leading *. and re-prefix with *.
-		v := strings.ToLower(val)
-		if strings.Contains(v, "://") {
-			if parsed, err := url.Parse(v); err == nil && parsed.Hostname() != "" {
-				v = parsed.Hostname()
-			}
-		}
-		v = strings.TrimPrefix(v, "*.")
-		v = strings.TrimSuffix(v, "/")
-		if idx := strings.IndexByte(v, '/'); idx >= 0 {
-			v = v[:idx]
-		}
-		v = strings.TrimSpace(v)
-		if v == "" || strings.ContainsAny(v, " \t\r\n") {
+		domain, err := NormalizeCompanyDomain(strings.TrimPrefix(strings.TrimSpace(raw), "*."))
+		if err != nil {
 			return "", false
 		}
-		return "*." + v, true
+		return "*." + domain, true
 	case "URL":
-		parsed, err := url.Parse(val)
-		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-			return "", false
-		}
-		return val, true
+		value, err := NormalizeScopeTargetValue("URL", raw)
+		return value, err == nil
 	default:
 		return "", false
 	}
@@ -96,8 +79,20 @@ func hostMatchesWildcard(host, wildcardScope string) bool {
 	return host == base || strings.HasSuffix(host, "."+base)
 }
 
+// normalizeURLMatchKey is the form two addresses share when they are the same site. httpx writes the
+// default port out and people leave it off. A path keeps its case, because servers tell them apart.
 func normalizeURLMatchKey(raw string) string {
-	return strings.TrimRight(strings.ToLower(strings.TrimSpace(raw)), "/")
+	raw = strings.TrimSpace(raw)
+	if !strings.Contains(raw, "://") {
+		raw = "https://" + raw
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return strings.TrimRight(strings.ToLower(raw), "/")
+	}
+	parsed.Scheme = strings.ToLower(parsed.Scheme)
+	parsed.Host = withoutDefaultPort(parsed.Scheme, strings.ToLower(parsed.Host))
+	return strings.TrimRight(parsed.String(), "/")
 }
 
 func isLiveScanStatus(status string) bool {
@@ -113,6 +108,7 @@ type scopeTargetChildItem struct {
 	Name        string         `json:"name"`
 	TargetID    *string        `json:"target_id"`
 	Linked      bool           `json:"linked"`
+	LinkedTo    string         `json:"linked_to,omitempty"` // the other parent it belongs to
 	WorkflowID  *string        `json:"workflow_id,omitempty"`
 	Status      string         `json:"status"`
 	CurrentStep string         `json:"current_step"`
@@ -125,6 +121,7 @@ type existingChildRow struct {
 	Type        string
 	ScopeTarget string
 	ParentID    string
+	ParentName  string
 	WorkflowID  string
 }
 
@@ -181,31 +178,14 @@ func collectParentCandidates(ctx context.Context, parentID, parentType, childTyp
 		}
 
 	case strings.EqualFold(parentType, "Wildcard") && childType == "URL":
-		// Pull URLs from the latest successful httpx scan first, then any promoted target_urls.
-		var raw sql.NullString
-		err := dbPool.QueryRow(ctx, `
-			SELECT result FROM httpx_scans
-			 WHERE scope_target_id = $1 AND status = 'success' AND result IS NOT NULL AND result <> ''
-			 ORDER BY created_at DESC LIMIT 1`, parentID).Scan(&raw)
-		if err == nil && raw.Valid {
-			for _, line := range strings.Split(raw.String, "\n") {
-				line = strings.TrimSpace(line)
-				if line == "" {
-					continue
-				}
-				if strings.HasPrefix(line, "{") {
-					var obj struct {
-						URL string `json:"url"`
-					}
-					if json.Unmarshal([]byte(line), &obj) == nil && obj.URL != "" {
-						add(obj.URL)
-						continue
-					}
-				}
-				add(line)
+		// Pull URLs from the latest finished httpx scan first, then any promoted target_urls that still
+		// answer.
+		if live, err := LatestLiveWebServers(ctx, parentID); err == nil {
+			for _, address := range live {
+				add(address)
 			}
 		}
-		if rows, qerr := dbPool.Query(ctx, `SELECT DISTINCT url FROM target_urls WHERE scope_target_id = $1 AND url IS NOT NULL AND url <> '' ORDER BY url ASC`, parentID); qerr == nil {
+		if rows, qerr := dbPool.Query(ctx, `SELECT DISTINCT url FROM target_urls WHERE scope_target_id = $1 AND url IS NOT NULL AND url <> '' AND NOT COALESCE(no_longer_live, false) ORDER BY url ASC`, parentID); qerr == nil {
 			defer rows.Close()
 			for rows.Next() {
 				var u string
@@ -256,19 +236,25 @@ func collectChildMetricsAndStatus(ctx context.Context, childType string, targetI
 		runGrouped("subdomains",
 			`SELECT scope_target_id::text, count(*)::int FROM consolidated_subdomains WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 1`)
 		runGrouped("live_servers",
-			`SELECT scope_target_id::text, count(*)::int FROM target_urls WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 1`)
+			`SELECT scope_target_id::text, count(*)::int FROM target_urls WHERE scope_target_id = ANY($1::uuid[]) AND NOT COALESCE(no_longer_live, false) GROUP BY 1`)
 
 		if rows, err := dbPool.Query(ctx, `
-			SELECT DISTINCT ON (scope_target_id) scope_target_id::text, result
+			SELECT DISTINCT ON (scope_target_id) scope_target_id::text, result,
+			       bool_or(status = 'success') OVER (PARTITION BY scope_target_id)
 			  FROM nuclei_scans
-			 WHERE scope_target_id = ANY($1::uuid[]) AND status = 'success'
-			 ORDER BY scope_target_id, created_at DESC`, targetIDs); err == nil {
+			 WHERE scope_target_id = ANY($1::uuid[])
+			   AND (status = 'success' OR (status = 'cancelled' AND COALESCE(result, '') <> ''))
+			 ORDER BY scope_target_id, created_at DESC`, targetIDs); err != nil {
+			log.Printf("[CHILDREN] latest nuclei scans: %v", err)
+		} else {
 			defer rows.Close()
 			for rows.Next() {
 				var id string
 				var res sql.NullString
-				if rows.Scan(&id, &res) == nil {
-					finished[id] = true
+				var completed bool
+				if rows.Scan(&id, &res, &completed) == nil {
+					// A cancelled scan keeps the findings it saved, but it did not finish.
+					finished[id] = completed
 					if res.Valid && res.String != "" {
 						total, impactful := nucleiSeverityCounts(res.String)
 						addCount(id, "findings", total)
@@ -285,7 +271,9 @@ func collectChildMetricsAndStatus(ctx context.Context, childType string, targetI
 			SELECT DISTINCT ON (scope_target_id) scope_target_id::text, COALESCE(status, '')
 			  FROM auto_scan_sessions
 			 WHERE scope_target_id = ANY($1::uuid[])
-			 ORDER BY scope_target_id, created_at DESC`, targetIDs); err == nil {
+			 ORDER BY scope_target_id, started_at DESC`, targetIDs); err != nil {
+			log.Printf("[CHILDREN] latest auto scans: %v", err)
+		} else {
 			defer rows.Close()
 			for rows.Next() {
 				var id, st string
@@ -381,10 +369,12 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 
 	// Load accessible targets of childType.
 	rows, err := dbPool.Query(ctx, `
-		SELECT id::text, type, scope_target, COALESCE(parent_id::text, ''), COALESCE(workflow_id::text, '')
-		  FROM scope_targets
-		 WHERE type = $1
-		 ORDER BY created_at ASC`, childType)
+		SELECT st.id::text, st.type, st.scope_target, COALESCE(st.parent_id::text, ''), COALESCE(p.scope_target, ''),
+		       COALESCE(st.workflow_id::text, '')
+		  FROM scope_targets st
+		  LEFT JOIN scope_targets p ON p.id = st.parent_id
+		 WHERE st.type = $1
+		 ORDER BY st.created_at ASC`, childType)
 	if err != nil {
 		log.Printf("[CHILDREN] list targets of type %s: %v", childType, err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
@@ -395,11 +385,14 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 	var accessible []existingChildRow
 	for rows.Next() {
 		var row existingChildRow
-		if rows.Scan(&row.ID, &row.Type, &row.ScopeTarget, &row.ParentID, &row.WorkflowID) != nil {
+		if rows.Scan(&row.ID, &row.Type, &row.ScopeTarget, &row.ParentID, &row.ParentName, &row.WorkflowID) != nil {
 			continue
 		}
 		if allowedIDs != nil && !allowedIDs[row.ID] {
 			continue
+		}
+		if allowedIDs != nil && !allowedIDs[row.ParentID] {
+			row.ParentName = ""
 		}
 		accessible = append(accessible, row)
 	}
@@ -422,6 +415,7 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 
 	matchedByKey := map[string]existingChildRow{}
 	linkedTargets := make([]existingChildRow, 0)
+	var elsewhere []existingChildRow
 	for _, t := range accessible {
 		k := matchKey(t.ScopeTarget)
 		if t.ParentID == parentID {
@@ -430,6 +424,7 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if t.ParentID != "" {
+			elsewhere = append(elsewhere, t)
 			continue
 		}
 		// Unlinked target matching by name so existing installs work immediately.
@@ -448,7 +443,16 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Build unified target list (explicitly linked + name-matched unlinked) and collect their IDs.
+	// Two parents can share a child, and a target has one parent. Where the other parent holds it, the
+	// row still has to open it: offering to add it again would change nothing.
+	for _, t := range elsewhere {
+		k := matchKey(t.ScopeTarget)
+		if _, exists := matchedByKey[k]; !exists && candidateKeys[k] {
+			matchedByKey[k] = t
+		}
+	}
+
+	// Build unified target list (explicitly linked + name-matched) and collect their IDs.
 	includedTargetByID := map[string]existingChildRow{}
 	for _, t := range linkedTargets {
 		includedTargetByID[t.ID] = t
@@ -510,10 +514,16 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		linkedTo := ""
+		if t.ParentID != parentID {
+			linkedTo = t.ParentName
+		}
+
 		return scopeTargetChildItem{
 			Name:        t.ScopeTarget,
 			TargetID:    &idCopy,
 			Linked:      t.ParentID == parentID,
+			LinkedTo:    linkedTo,
 			WorkflowID:  wfPtr,
 			Status:      status,
 			CurrentStep: currentStep,
@@ -693,40 +703,24 @@ func HandleCreateScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Validate optional workflow_id against custom_workflows.
-	var workflowIDParam interface{}
 	var workflowIDStr string
 	if wfID := strings.TrimSpace(req.WorkflowID); wfID != "" {
 		var wfBase string
-		if err := tx.QueryRow(ctx, `SELECT base FROM custom_workflows WHERE id = $1`, wfID).Scan(&wfBase); err != nil {
+		err := tx.QueryRow(ctx, `SELECT base FROM custom_workflows WHERE id = $1`, wfID).Scan(&wfBase)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			// The parent's step can still name a workflow that has been deleted. The step shows the
+			// default one then, so that is what the child gets.
+			log.Printf("[CHILDREN] workflow %s no longer exists; children of %s get the default", wfID, parentID)
+		case err != nil:
 			http.Error(w, "Selected workflow was not found", http.StatusBadRequest)
 			return
-		}
-		if !strings.EqualFold(wfBase, childType) {
+		case !strings.EqualFold(wfBase, childType):
 			http.Error(w, "Selected workflow does not match child type", http.StatusBadRequest)
 			return
+		default:
+			workflowIDStr = wfID
 		}
-		workflowIDParam = wfID
-		workflowIDStr = wfID
-	}
-
-	// Read parent's collaborator ACL rows so newly created children inherit identical access.
-	type memberRow struct {
-		userID    string
-		role      string
-		grantedBy sql.NullString
-	}
-	var parentMembers []memberRow
-	if mRows, merr := tx.Query(ctx, `
-		SELECT user_id::text, access_role, granted_by::text
-		  FROM scope_target_members
-		 WHERE scope_target_id = $1`, parentID); merr == nil {
-		for mRows.Next() {
-			var m memberRow
-			if mRows.Scan(&m.userID, &m.role, &m.grantedBy) == nil {
-				parentMembers = append(parentMembers, m)
-			}
-		}
-		mRows.Close()
 	}
 
 	// Load existing targets of childType so we can reuse any accessible match without duplicating.
@@ -757,11 +751,9 @@ func HandleCreateScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 		eRows.Close()
 	}
 
-	var callerID interface{}
+	callerID := parentCreatedBy.String
 	if user != nil && user.ID != "" {
 		callerID = user.ID
-	} else if parentCreatedBy.Valid && parentCreatedBy.String != "" {
-		callerID = parentCreatedBy.String
 	}
 
 	results := make([]childCreateResult, 0, len(values))
@@ -808,46 +800,21 @@ func HandleCreateScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		var newID string
-		err := tx.QueryRow(ctx, `
-			INSERT INTO scope_targets (type, mode, scope_target, active, created_by, visibility, parent_id, workflow_id)
-			VALUES ($1, 'Passive', $2, false, $3, $4, $5, $6)
-			RETURNING id::text`,
-			childType, val, callerID, parentVisibility, parentID, workflowIDParam).Scan(&newID)
+		// The parent's members get the same access, so a restricted parent has restricted children.
+		newID, err := newScopeTarget{
+			Type:       childType,
+			Mode:       "Passive",
+			Value:      val,
+			Visibility: parentVisibility,
+			CreatedBy:  callerID,
+			ParentID:   parentID,
+			WorkflowID: workflowIDStr,
+			AccessFrom: parentID,
+		}.insert(ctx, tx)
 		if err != nil {
 			log.Printf("[CHILDREN] insert child %s for parent %s: %v", val, parentID, err)
 			http.Error(w, "Failed to create child scope target", http.StatusInternalServerError)
 			return
-		}
-
-		// Copy parent's collaborator ACL rows to the new child so restricted parents stay restricted.
-		for _, m := range parentMembers {
-			var gb interface{}
-			if m.grantedBy.Valid && m.grantedBy.String != "" {
-				gb = m.grantedBy.String
-			} else if callerID != nil {
-				gb = callerID
-			}
-			if _, merr := tx.Exec(ctx, `
-				INSERT INTO scope_target_members (scope_target_id, user_id, access_role, granted_by)
-				VALUES ($1, $2, $3, $4)
-				ON CONFLICT (scope_target_id, user_id) DO NOTHING`,
-				newID, m.userID, m.role, gb); merr != nil {
-				log.Printf("[CHILDREN] copy member %s to %s: %v", m.userID, newID, merr)
-				http.Error(w, "Failed to copy target members", http.StatusInternalServerError)
-				return
-			}
-		}
-		if user != nil && user.ID != "" {
-			if _, merr := tx.Exec(ctx, `
-				INSERT INTO scope_target_members (scope_target_id, user_id, access_role, granted_by)
-				VALUES ($1, $2, 'owner', $2)
-				ON CONFLICT (scope_target_id, user_id) DO NOTHING`,
-				newID, user.ID); merr != nil {
-				log.Printf("[CHILDREN] add creator member %s to %s: %v", user.ID, newID, merr)
-				http.Error(w, "Failed to assign target owner", http.StatusInternalServerError)
-				return
-			}
 		}
 
 		pCopy := parentID

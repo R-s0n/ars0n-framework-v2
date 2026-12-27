@@ -9,6 +9,8 @@ import {
   SettingsPane,
   useConfigDraft,
 } from '../components/ui';
+import { attackClassName } from '../data/attackClasses';
+import { insertionPointLabel } from '../workspace/shared/threatHelpers';
 
 export const SELECTION_KEYS = ['vectors', 'selected', 'eligible', 'total', 'scan_will_run'];
 
@@ -72,6 +74,41 @@ export const problemsByField = (validation) => {
 
 export const RISK_ORDER = ['R0', 'R1', 'R2', 'R3'];
 
+// The saved values stay short codes. These are the words for them, the same as in the server's
+// own messages. An unknown code is shown as it is.
+const RISK_WORDS = {
+  R0: 'Only read',
+  R1: 'Save a harmless value',
+  R2: 'Create or change records',
+  R3: 'Damage data or slow the server down',
+};
+export const riskLabel = (r) => RISK_WORDS[r] || r;
+
+const DEPTH_ORDER = ['reduced', 'full', 'opt_in'];
+const DEPTH_WORDS = { reduced: 'Quick', full: 'Full', opt_in: 'Everything' };
+export const depthLabel = (t) => DEPTH_WORDS[t] || t;
+const depthChoices = (tiers) => {
+  const rank = (t) => (DEPTH_ORDER.includes(t) ? DEPTH_ORDER.indexOf(t) : DEPTH_ORDER.length);
+  return [...tiers].sort((a, b) => rank(a) - rank(b));
+};
+const DEPTH_WIDTH = '8rem';
+const RISK_WIDTH = '15rem';
+
+const OOB_MODE_WORDS = {
+  '': 'None',
+  wildcard_dns: 'Host name (sees DNS and HTTP)',
+  http_path: 'Web address (sees HTTP only)',
+};
+
+const ENCODING_WORDS = { utf8: 'Text', base64: 'Base64' };
+
+const TEST_WORD_PLACES = {
+  prefix: 'Before the payload',
+  suffix: 'After the payload',
+  inline: 'Inside the payload',
+  none: 'Not added',
+};
+
 export const riskChoicesFor = (c, stored) => {
   const rank = (r) => {
     const i = RISK_ORDER.indexOf(r);
@@ -82,13 +119,24 @@ export const riskChoicesFor = (c, stored) => {
   return [...set].sort((a, b) => rank(a) - rank(b) || String(a).localeCompare(String(b)));
 };
 
+// Every class stores its own depth, so changing only the default would change nothing. The classes
+// still on the old default follow it, where they have probes at the new depth.
+export const withDefaultDepth = (cfg, classes, tier) => {
+  const next = { ...cfg.classes };
+  classes.forEach((c) => {
+    const cs = next[c.key];
+    if (cs && cs.tier === cfg.tier && c.tiers.includes(tier)) next[c.key] = { ...cs, tier };
+  });
+  return { ...cfg, tier, classes: next };
+};
+
 export const renewalSeconds = (n) => `${Math.round(Number(n) || 0)}s`;
 
 export const renewalUsableOptions = (gate) => ((gate && gate.options) || []).filter((o) => o.usable);
 
 export const renewalGateSentence = (gate) => {
   if (!gate || !gate.evaluated) {
-    return 'Whether this session can actually be refreshed could not be checked, so automatic renewal is not offered. An unchecked gate has proven nothing.';
+    return 'The framework could not check if this session can be renewed, so automatic renewal is not available. Reload the page to try again.';
   }
   return gate.reason || '';
 };
@@ -113,20 +161,20 @@ export const renewalProofAction = (option) => {
   if (!RENEWAL_PROVABLE_CODES.has(option.code)) return null;
   return {
     tokenId: option.token_id,
-    label: option.code === 'never_proven' ? 'Prove the refresh now' : 'Take a fresh proof now',
+    label: option.code === 'never_proven' ? 'Test the renewal now' : 'Test the renewal again',
     what:
       option.code === 'never_proven'
-        ? `Replays the recorded login for ${option.name || option.token_id} once and asks the server to judge what came back. What it observed is shown here, whether or not it counts as a proof.`
-        : `Replays the recorded login for ${option.name || option.token_id} once and asks the server to judge what came back, to replace the standing proof with a current one. The old one is on record and no longer describes what happens now.`,
+        ? `Runs the recorded login for ${option.name || option.token_id} once and shows here if a new session came back that works.`
+        : `Runs the recorded login for ${option.name || option.token_id} once more, because the last test is too old or a later renewal failed. The result is shown here.`,
   };
 };
 
 export const renewalProofSentence = (proof) => {
   if (!proof) return '';
   const detail = proof.detail || '';
-  if (!proof.attempted) return `NOTHING WAS SENT. ${detail}`.trim();
-  if (proof.proven) return `A refresh was performed. ${detail}`.trim();
-  return `A refresh was performed and NO PROOF WAS RECORDED, so automatic renewal is still refused. ${detail}`.trim();
+  if (!proof.attempted) return `Nothing was sent. ${detail}`.trim();
+  if (proof.proven) return `The renewal works. ${detail}`.trim();
+  return `The test did not show that the new session works, so automatic renewal stays off. ${detail}`.trim();
 };
 
 const Problems = ({ index, field }) => {
@@ -160,8 +208,27 @@ const NumberField = ({ label, field, value, step, onChange, index, help }) => (
       onChange={(e) => onChange(e.target.value === '' ? 0 : Number(e.target.value))}
       aria-label={label}
     />
-    {help && <div className="af-option-hint">{help}</div>}
+    {help && <div className="af-field-hint">{help}</div>}
     <Problems index={index} field={field} />
+  </div>
+);
+
+// One of the two switches for requests that may change data, with what it leaves out.
+const WriteSwitch = ({ id, label, help, checked, count, onChange }) => (
+  <div>
+    <Form.Check
+      type="switch"
+      id={id}
+      label={label}
+      checked={checked}
+      onChange={(e) => onChange(e.target.checked)}
+    />
+    <div className="af-field-hint">
+      {help}
+      {count === 0 && ' None of the chosen inputs needs this.'}
+      {count > 0 && ` ${count} of the chosen inputs ${count === 1 ? 'is' : 'are'} ${
+        checked ? 'tested this way.' : 'left out because this is off.'}`}
+    </div>
   </div>
 );
 
@@ -225,10 +292,10 @@ const PayloadEditor = ({ payload, index, vocabulary, check, fieldIndex, onChange
             onChange={(e) => set({ class: e.target.value, points: [] })}
             aria-label={`Attack class for ${payload.id}`}
           >
-            <option value="">Choose one class</option>
+            <option value="">Choose one</option>
             {classes.map((c) => (
               <option key={c.key} value={c.key}>
-                {c.name} ({c.probe_count} probes)
+                {attackClassName(c.name)} ({c.probe_count} {c.probe_count === 1 ? 'test' : 'tests'})
               </option>
             ))}
           </Form.Select>
@@ -260,29 +327,29 @@ const PayloadEditor = ({ payload, index, vocabulary, check, fieldIndex, onChange
           size="sm"
           value={payload.payload || ''}
           onChange={(e) => set({ payload: e.target.value })}
-          aria-label={`Payload bytes for ${payload.id}`}
+          aria-label={`Payload text for ${payload.id}`}
         />
         <Problems index={fieldIndex} field={`${field}.payload`} />
       </div>
 
       <div className="d-flex gap-3 flex-wrap">
         <div className="af-option-field" style={{ minWidth: '8rem' }}>
-          <label className="af-option-label" htmlFor={`cp-enc-${payload.id}`}>Encoding</label>
+          <label className="af-option-label" htmlFor={`cp-enc-${payload.id}`}>Written as</label>
           <Form.Select
             id={`cp-enc-${payload.id}`}
             size="sm"
             value={payload.encoding || 'utf8'}
             onChange={(e) => set({ encoding: e.target.value })}
-            aria-label={`Encoding for ${payload.id}`}
+            aria-label={`Payload ${payload.id} is written as`}
           >
             {((vocabulary && vocabulary.encodings) || []).map((e) => (
-              <option key={e} value={e}>{e}</option>
+              <option key={e} value={e}>{ENCODING_WORDS[e] || e}</option>
             ))}
           </Form.Select>
         </div>
 
         <div className="af-option-field" style={{ minWidth: '10rem' }}>
-          <label className="af-option-label" htmlFor={`cp-encoder-${payload.id}`}>Encoder</label>
+          <label className="af-option-label" htmlFor={`cp-encoder-${payload.id}`}>Encoded for</label>
           <Form.Select
             id={`cp-encoder-${payload.id}`}
             size="sm"
@@ -291,56 +358,56 @@ const PayloadEditor = ({ payload, index, vocabulary, check, fieldIndex, onChange
             aria-label={`Encoder for ${payload.id}`}
           >
             {((vocabulary && vocabulary.encoders) || []).map((e) => (
-              <option key={e || 'default'} value={e}>{e || "the slot's default"}</option>
+              <option key={e || 'default'} value={e}>{e || 'The input it is sent in'}</option>
             ))}
           </Form.Select>
         </div>
 
         <div className="af-option-field" style={{ minWidth: '8rem' }}>
-          <label className="af-option-label" htmlFor={`cp-marker-${payload.id}`}>Marker</label>
+          <label className="af-option-label" htmlFor={`cp-marker-${payload.id}`}>Test word</label>
           <Form.Select
             id={`cp-marker-${payload.id}`}
             size="sm"
-            value={payload.marker_pos || 'prefix'}
+            value={payload.marker_pos || (payload.detection?.mode === 'reflect' ? 'prefix' : 'none')}
             onChange={(e) => set({ marker_pos: e.target.value })}
-            aria-label={`Marker position for ${payload.id}`}
+            aria-label={`Place of the test word for ${payload.id}`}
           >
             {((vocabulary && vocabulary.marker_positions) || []).map((m) => (
-              <option key={m} value={m}>{m}</option>
+              <option key={m} value={m}>{TEST_WORD_PLACES[m] || m}</option>
             ))}
           </Form.Select>
           <Problems index={fieldIndex} field={`${field}.marker_pos`} />
         </div>
 
         <div className="af-option-field" style={{ minWidth: '8rem' }}>
-          <label className="af-option-label" htmlFor={`cp-tier-${payload.id}`}>Tier</label>
+          <label className="af-option-label" htmlFor={`cp-tier-${payload.id}`}>Sent at depth</label>
           <Form.Select
             id={`cp-tier-${payload.id}`}
             size="sm"
             value={payload.tier || ''}
             onChange={(e) => set({ tier: e.target.value })}
-            aria-label={`Tier for ${payload.id}`}
+            aria-label={`Depth for ${payload.id}`}
           >
-            <option value="">opt_in</option>
+            <option value="">{`Default (${depthLabel('opt_in')})`}</option>
             {((vocabulary && vocabulary.tiers) || []).map((t) => (
-              <option key={t} value={t}>{t}</option>
+              <option key={t} value={t}>{depthLabel(t)}</option>
             ))}
           </Form.Select>
           <Problems index={fieldIndex} field={`${field}.tier`} />
         </div>
 
         <div className="af-option-field" style={{ minWidth: '7rem' }}>
-          <label className="af-option-label" htmlFor={`cp-risk-${payload.id}`}>Risk</label>
+          <label className="af-option-label" htmlFor={`cp-risk-${payload.id}`}>What it may do</label>
           <Form.Select
             id={`cp-risk-${payload.id}`}
             size="sm"
             value={payload.risk || ''}
             onChange={(e) => set({ risk: e.target.value })}
-            aria-label={`Risk for ${payload.id}`}
+            aria-label={`What ${payload.id} may do`}
           >
-            <option value="">R1</option>
+            <option value="">{`Default (${riskLabel('R1')})`}</option>
             {((vocabulary && vocabulary.risks) || []).map((r) => (
-              <option key={r} value={r}>{r}</option>
+              <option key={r} value={r}>{riskLabel(r)}</option>
             ))}
           </Form.Select>
           <Problems index={fieldIndex} field={`${field}.risk`} />
@@ -348,7 +415,7 @@ const PayloadEditor = ({ payload, index, vocabulary, check, fieldIndex, onChange
       </div>
 
       <div className="af-option-field">
-        <span className="af-option-label">Insertion points</span>
+        <span className="af-option-label">Inputs to test</span>
         <div className="d-flex gap-3 flex-wrap">
           {((vocabulary && vocabulary.slot_kinds) || []).map((k) => {
             const why = info && info.unreachable ? info.unreachable[k] : '';
@@ -357,7 +424,7 @@ const PayloadEditor = ({ payload, index, vocabulary, check, fieldIndex, onChange
                 key={k}
                 type="checkbox"
                 id={`cp-point-${payload.id}-${k}`}
-                label={k}
+                label={insertionPointLabel(k)}
                 disabled={!info || !!why}
                 title={why || ''}
                 checked={(payload.points || []).includes(k)}
@@ -378,7 +445,7 @@ const PayloadEditor = ({ payload, index, vocabulary, check, fieldIndex, onChange
       <div className="d-flex gap-3 flex-wrap">
         <div className="af-option-field flex-grow-1" style={{ minWidth: '16rem' }}>
           <label className="af-option-label" htmlFor={`cp-det-${payload.id}`}>
-            How a hit is told from a miss
+            What counts as a hit
           </label>
           <Form.Select
             id={`cp-det-${payload.id}`}
@@ -410,7 +477,7 @@ const PayloadEditor = ({ payload, index, vocabulary, check, fieldIndex, onChange
         )}
         {mode && mode.requires === 'statuses' && (
           <div className="af-option-field" style={{ minWidth: '12rem' }}>
-            <label className="af-option-label" htmlFor={`cp-stat-${payload.id}`}>Statuses</label>
+            <label className="af-option-label" htmlFor={`cp-stat-${payload.id}`}>Status codes</label>
             <Form.Control
               id={`cp-stat-${payload.id}`}
               size="sm"
@@ -452,9 +519,9 @@ const PayloadEditor = ({ payload, index, vocabulary, check, fieldIndex, onChange
           {check.delivery.map((d, i) => (
             <div key={`${d.point}-${d.media}-${i}`} style={{ fontSize: 'var(--font-size-12)' }}>
               <span style={{ color: 'var(--text-secondary)' }}>
-                {d.point}{d.media ? ` (${d.media})` : ''} via {d.encoder || 'default'}:
+                {insertionPointLabel(d.point)}{d.media ? ` (${d.media})` : ''}{d.encoder ? `, encoded as ${d.encoder}` : ''}:
               </span>{' '}
-              <span style={{ color: d.proven ? 'var(--success-text)' : 'var(--warning-text)' }}>
+              <span style={{ color: d.proven ? 'var(--text)' : 'var(--warning-text)' }}>
                 {d.proven
                   ? `arrives ${d.survived}`
                   : `${d.survived || 'not delivered'}${d.detail ? `, ${d.detail}` : ''}`}
@@ -499,9 +566,7 @@ const SessionRenewalSection = ({ gate, value, onChange, fieldIndex, onProve, pro
 
       {renewalWasRevoked(renewal, gate) && (
         <Callout tone="warning" compact>
-          This was configured ON and is no longer permitted, so it is shown off and will be
-          recorded off when you next save. Nothing renewed in the meantime: the runner asks the
-          same gate.
+          Automatic renewal is no longer allowed, so it is shown off. Saving keeps it off.
         </Callout>
       )}
 
@@ -511,7 +576,7 @@ const SessionRenewalSection = ({ gate, value, onChange, fieldIndex, onProve, pro
 
       {gate && gate.run_estimate_basis && (
         <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-tertiary)' }}>
-          Run length used for these comparisons: {gate.run_estimate_basis}.
+          Expected length of the run: {gate.run_estimate_basis}.
         </div>
       )}
 
@@ -531,8 +596,8 @@ const SessionRenewalSection = ({ gate, value, onChange, fieldIndex, onProve, pro
           {renewalProofSentence(proof)}
           {proof.mint_hosts && proof.mint_hosts.length > 0 && (
             <div style={{ color: 'var(--text-secondary)', fontSize: 'var(--font-size-12)' }}>
-              Mint host(s): {proof.mint_hosts.join(', ')}
-              {proof.mint_in_scope ? ', inside this engagement' : ', OUTSIDE this engagement'}.
+              The new session comes from {proof.mint_hosts.join(', ')}
+              {proof.mint_in_scope ? ', which is in scope' : ', which is out of scope'}.
             </div>
           )}
         </div>
@@ -544,13 +609,13 @@ const SessionRenewalSection = ({ gate, value, onChange, fieldIndex, onProve, pro
         <div className="af-settings-grid mt-1">
           <div className="af-option-field">
             <label className="af-option-label" htmlFor="session-renewal-token">
-              Credential to renew
+              Session to renew
             </label>
             <Form.Select
               id="session-renewal-token"
               size="sm"
               value={selectedId}
-              aria-label="Credential to renew"
+              aria-label="Session to renew"
               onChange={(e) => onChange({ ...renewal, token_id: e.target.value })}
             >
               {usable.map((o) => (
@@ -561,8 +626,7 @@ const SessionRenewalSection = ({ gate, value, onChange, fieldIndex, onProve, pro
             </Form.Select>
             {storedId && !storedIsUsable && (
               <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--warning-text)' }}>
-                The credential this was configured for is no longer available for renewal, so it is
-                listed below with the reason instead of being selected here.
+                The session you selected before can no longer be renewed. The list below says why.
               </div>
             )}
             <Problems index={fieldIndex} field="session_renewal.token_id" />
@@ -574,7 +638,7 @@ const SessionRenewalSection = ({ gate, value, onChange, fieldIndex, onProve, pro
             value={renewal.interval_seconds || 0}
             index={fieldIndex}
             onChange={(v) => onChange({ ...renewal, interval_seconds: v })}
-            help="Zero uses the interval derived from the measured lifetime."
+            help="0 uses the measured lifetime of the session."
           />
         </div>
       )}
@@ -604,29 +668,27 @@ const SessionRenewalSection = ({ gate, value, onChange, fieldIndex, onProve, pro
             <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
               {selected.survives_known
                 ? `Without renewal: ${selected.survives_why}.`
-                : `Whether it would last the run is UNKNOWN: ${selected.survives_why}.`}
+                : `It is not known if the session lasts for the whole run: ${selected.survives_why}.`}
             </div>
           )}
           <div style={{ fontSize: 'var(--font-size-13)' }}>
             {(renewal.interval_seconds || 0) > 0 ? (
               <span style={{ color: 'var(--text-secondary)' }}>
-                Renewing every {renewalSeconds(renewal.interval_seconds)}, the interval you set rather
-                than one derived from a measurement.
+                Renewed every {renewalSeconds(renewal.interval_seconds)}, as you set it.
               </span>
             ) : selected.interval_known ? (
               <span style={{ color: 'var(--text-secondary)' }}>
-                Renewing every {renewalSeconds(selected.interval_seconds)}: {selected.interval_basis}.
+                Renewed every {renewalSeconds(selected.interval_seconds)}: {selected.interval_basis}.
               </span>
             ) : (
               <span style={{ color: 'var(--warning-text)' }}>
-                No interval can be derived: {selected.interval_basis}. Type one above and it is
-                recorded as your figure.
+                Enter a time above, because no lifetime was measured: {selected.interval_basis}.
               </span>
             )}
           </div>
           {selected.proof_window_basis && (
             <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-tertiary)' }}>
-              Refresh proof: {selected.reason}
+              Last test: {selected.reason}
             </div>
           )}
           {(selected.warnings || []).map((wmsg, i) => (
@@ -668,7 +730,7 @@ const SessionRenewalSection = ({ gate, value, onChange, fieldIndex, onProve, pro
                       disabled={!!proving}
                       onClick={() => onProve && onProve(o.token_id)}
                     >
-                      {proving === o.token_id ? 'Refreshing...' : action.label}
+                      {proving === o.token_id ? 'Testing...' : action.label}
                     </Button>
                     <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
                       {action.what}
@@ -718,7 +780,7 @@ export const EndpointSelection = ({
     try {
       const res = await fetch(`/api/attack-vectors/${targetId}/selection`);
       if (!res.ok) {
-        setLocalError(`Could not load the endpoint list (HTTP ${res.status}).`);
+        setLocalError(`Could not load the attack vectors (HTTP ${res.status}).`);
         setLocalData(null);
         return;
       }
@@ -731,7 +793,7 @@ export const EndpointSelection = ({
       }
       setLocalData(body);
     } catch (err) {
-      setLocalError(`Could not load the endpoint list: ${err.message}`);
+      setLocalError(`Could not load the attack vectors: ${err.message}`);
     } finally {
       setLocalLoading(false);
     }
@@ -806,7 +868,7 @@ export const EndpointSelection = ({
   };
 
   if (loading && !data) {
-    return <LoadingState label="Loading endpoints..." />;
+    return <LoadingState label="Loading attack vectors..." />;
   }
 
   if (error && !data) {
@@ -820,8 +882,8 @@ export const EndpointSelection = ({
   if (!data || !data.total) {
     return (
       <Callout tone="info">
-        No attack vectors yet for this target. Consolidate endpoints and build the attack vector
-        table first, and every vector it produces is selected for Investigate by default.
+        This target has no attack vectors yet. Run Consolidate first. Every new vector is then
+        selected for Investigate.
       </Callout>
     );
   }
@@ -839,28 +901,20 @@ export const EndpointSelection = ({
           borderRadius: 'var(--radius-md)',
         }}
       >
-        <div className="d-flex align-items-baseline gap-2 flex-wrap">
-          <span
-            className="af-tabular"
-            style={{ fontSize: 'var(--font-size-20)', fontWeight: 600, color: 'var(--text)' }}
-          >
-            {data.eligible}
-          </span>
-          <span style={{ fontSize: 'var(--font-size-14)', color: 'var(--text)' }}>
-            {data.scan_will_run || `of ${data.total} vectors will be scanned`}
-          </span>
+        <div className="af-tabular" style={{ fontSize: 'var(--font-size-16)', fontWeight: 600, color: 'var(--text)' }}>
+          {data.scan_will_run || `${data.eligible} of ${data.total} vectors`} will be tested
         </div>
         <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
           <span>
-            {data.selected} of {data.total} selected
-            {switchedOff > 0 ? `, ${switchedOff} switched off here.` : '.'}
+            {data.selected} selected
+            {switchedOff > 0 ? `, ${switchedOff} switched off.` : '.'}
           </span>{' '}
           {gap > 0 ? (
             <span style={{ color: 'var(--warning-text)' }}>
-              {gap} selected {gap === 1 ? 'vector' : 'vectors'} will not be sent. Each one below says why.
+              {gap} selected {gap === 1 ? 'vector' : 'vectors'} cannot be tested. The list says why.
             </span>
           ) : (
-            <span>Every selected vector will be sent.</span>
+            <span>Every selected vector can be tested.</span>
           )}
         </div>
         {reading && (
@@ -874,13 +928,13 @@ export const EndpointSelection = ({
 
       <PickerTable
         tableId="attack-vector-endpoints"
-        noun={{ one: 'endpoint', many: 'endpoints' }}
+        noun={{ one: 'vector', many: 'vectors' }}
         rows={vectors}
         rowKey={(v) => String(v.vector_id)}
         selection={selectedSet}
         onSelectionChange={(next) => applySelection(next)}
         searchPlaceholder="Filter by host, path, parameter or method"
-        searchLabel="Filter endpoints"
+        searchLabel="Filter vectors"
         rowCheckboxLabel={(v) => `${v.method} ${v.url} ${v.insertion_point}`}
         tbodyTestId="endpoint-rows"
         extraToolbar={
@@ -959,11 +1013,11 @@ export const EndpointSelection = ({
         columns={[
           {
             key: 'endpoint',
-            label: 'Endpoint',
+            label: 'Attack vector',
             type: 'text',
             accessor: (v) => `${v.method} ${v.url} ${v.insertion_point} ${v.parameters || ''}`,
             render: (v) => (
-              <div className="d-flex flex-column gap-1" style={{ minWidth: 0 }}>
+              <div className="d-flex flex-column gap-1 py-2" style={{ minWidth: 0 }}>
                 <div className="d-flex align-items-baseline gap-2 flex-wrap">
                   <span
                     className="af-mono"
@@ -982,7 +1036,7 @@ export const EndpointSelection = ({
                   </span>
                 </div>
                 <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-                  {v.insertion_point}
+                  {insertionPointLabel(v.insertion_point)}
                   {v.parameters ? `: ${v.parameters}` : ''}
                   {v.reason && (
                     <span
@@ -990,7 +1044,7 @@ export const EndpointSelection = ({
                         color: v.deselected_by_operator ? 'var(--text-secondary)' : 'var(--warning-text)',
                       }}
                     >
-                      {' '}{v.reason}
+                      {' \u00b7 '}{v.reason}
                     </span>
                   )}
                 </div>
@@ -1018,6 +1072,7 @@ export const InvestigateSettings = ({
   const [localValidation, setLocalValidation] = useState(null);
   const [localRetired, setLocalRetired] = useState([]);
   const [localRenewalGate, setLocalRenewalGate] = useState(null);
+  const [localWriteInputs, setLocalWriteInputs] = useState(null);
   const [localLoading, setLocalLoading] = useState(false);
   const [localSaving, setLocalSaving] = useState(false);
   const [localError, setLocalError] = useState('');
@@ -1043,6 +1098,7 @@ export const InvestigateSettings = ({
       setLocalValidation(body.validation || null);
       setLocalRetired(body.retired_classes || []);
       setLocalRenewalGate(body.renewal_gate || null);
+      setLocalWriteInputs(body.write_inputs || null);
     } catch (err) {
       setLocalError(`Could not load the Investigate settings: ${err.message}`);
     } finally {
@@ -1060,6 +1116,7 @@ export const InvestigateSettings = ({
   const validation = isControlled ? controlled.validation : localValidation;
   const retired = isControlled ? controlled.retired : localRetired;
   const renewalGate = isControlled ? controlled.renewalGate : localRenewalGate;
+  const writeInputs = (isControlled ? controlled.writeInputs : localWriteInputs) || {};
   const loading = isControlled ? controlled.loading : localLoading;
   const error = isControlled ? controlled.error : localError;
   const proving = isControlled ? controlled.proving : localProving;
@@ -1087,11 +1144,11 @@ export const InvestigateSettings = ({
         if (!res.ok && !(body && body.refresh_proof)) {
           setLocalError(
             (body && (body.message || body.error)) ||
-              `The refresh could not be attempted (HTTP ${res.status}).`
+              `The renewal could not be tested (HTTP ${res.status}).`
           );
         }
       } catch (err) {
-        setLocalError(`The refresh could not be attempted: ${err.message}`);
+        setLocalError(`The renewal could not be tested: ${err.message}`);
       } finally {
         setLocalProving('');
       }
@@ -1191,17 +1248,18 @@ export const InvestigateSettings = ({
       {!isControlled && error && <Callout tone="danger" compact>{error}</Callout>}
       {!isControlled && localSaved && !error && (
         <Callout tone="success" compact>
-          Saved. {enabledCount} {enabledCount === 1 ? 'class' : 'classes'} will run.
+          Saved. {enabledCount} attack {enabledCount === 1 ? 'class' : 'classes'} will run.
         </Callout>
       )}
       {retired.length > 0 && (
         <Callout tone="info" compact>
-          Removed from this document because nothing would run them: {retired.join(', ')}.
+          Removed from these settings, because the app no longer has these checks: {retired.join(', ')}.
         </Callout>
       )}
 
       <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
-        Investigate runs its two reflection passes first and then the classifiers configured here.
+        Investigate first checks which values come back in a response. Then it runs the attack checks
+        below.
       </div>
 
       <SettingsPane
@@ -1221,14 +1279,19 @@ export const InvestigateSettings = ({
                     <Form.Select
                       id="triage-default-depth"
                       size="sm"
+                      style={{ width: DEPTH_WIDTH }}
                       value={cfg.tier || ''}
-                      onChange={(e) => setCfg({ ...cfg, tier: e.target.value })}
+                      onChange={(e) => setCfg(withDefaultDepth(cfg, classes, e.target.value))}
                       aria-label="Default depth"
                     >
                       {((vocabulary && vocabulary.tiers) || []).map((t) => (
-                        <option key={t} value={t}>{t}</option>
+                        <option key={t} value={t}>{depthLabel(t)}</option>
                       ))}
                     </Form.Select>
+                    <div className="af-field-hint">
+                      Quick finds plain bugs with few requests. Full tests more and takes much longer.
+                      Everything also sends tests that are noisy or can change data.
+                    </div>
                     <Problems index={fieldIndex} field="tier" />
                   </div>
                 </div>
@@ -1236,9 +1299,18 @@ export const InvestigateSettings = ({
                 <Problems index={fieldIndex} field="classes" />
 
                 <div className="d-flex flex-column">
+                  <div
+                    className="d-none d-lg-flex gap-2 pb-1 justify-content-end"
+                    style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}
+                  >
+                    <span style={{ width: DEPTH_WIDTH }}>Depth</span>
+                    <span style={{ width: RISK_WIDTH }}>What a test may do</span>
+                  </div>
                   {classes.map((c) => {
                     const cs = cfg.classes[c.key] || {};
                     const riskChoices = riskChoicesFor(c, cs.max_risk);
+                    const name = attackClassName(c.name);
+                    const impossible = Object.keys(c.unreachable || {});
                     return (
                       <div
                         key={c.key}
@@ -1250,81 +1322,65 @@ export const InvestigateSettings = ({
                           id={`class-${c.key}`}
                           checked={!!cs.enabled}
                           onChange={(e) => setClass(c.key, { enabled: e.target.checked })}
-                          aria-label={`Enable ${c.name}`}
+                          aria-label={`Enable ${name}`}
                         />
-                        <span style={{ fontSize: 'var(--font-size-14)', fontWeight: 600, minWidth: '6.5rem', color: 'var(--text)' }}>
-                          {c.name}
-                        </span>
-                        <span style={{ fontSize: 'var(--font-size-12)', minWidth: '5rem', color: 'var(--text-secondary)' }}>
-                          {c.probe_count} probes
-                        </span>
+                        <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+                          <div className="d-flex align-items-baseline gap-2 flex-wrap">
+                            <span style={{ fontSize: 'var(--font-size-14)', fontWeight: 600, color: 'var(--text)' }}>
+                              {name}
+                            </span>
+                            {name !== c.name && (
+                              <span style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-tertiary)' }}>
+                                {c.name}
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
+                            {c.probe_count} {c.probe_count === 1 ? 'test' : 'tests'}
+                            {impossible.length > 0 && (
+                              <span
+                                title={impossible
+                                  .map((p) => `${insertionPointLabel(p)}: ${c.unreachable[p]}`)
+                                  .join('\n')}
+                              >
+                                {' \u00b7 '}Not possible in:{' '}
+                                {impossible.map((p) => insertionPointLabel(p).toLowerCase()).join(', ')}
+                              </span>
+                            )}
+                          </div>
+                        </div>
                         {c.tiers.length > 1 ? (
                           <Form.Select
                             size="sm"
-                            style={{ width: 'auto' }}
+                            style={{ width: DEPTH_WIDTH }}
                             value={cs.tier || ''}
                             onChange={(e) => setClass(c.key, { tier: e.target.value })}
-                            aria-label={`Depth for ${c.name}`}
+                            aria-label={`Depth for ${name}`}
                           >
-                            {c.tiers.map((t) => (
-                              <option key={t} value={t}>{t}</option>
+                            {depthChoices(c.tiers).map((t) => (
+                              <option key={t} value={t}>{depthLabel(t)}</option>
                             ))}
                           </Form.Select>
                         ) : (
-                          <span style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-                            {c.tiers[0] || 'no tier'}
+                          <span style={{ width: DEPTH_WIDTH, fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
+                            {c.tiers.length ? `${depthLabel(c.tiers[0])} only` : ''}
                           </span>
                         )}
                         {riskChoices.length > 1 ? (
                           <Form.Select
                             size="sm"
-                            style={{ width: 'auto' }}
+                            style={{ width: RISK_WIDTH }}
                             value={cs.max_risk || ''}
                             onChange={(e) => setClass(c.key, { max_risk: e.target.value })}
-                            aria-label={`Maximum risk for ${c.name}`}
+                            aria-label={`What a test may do for ${name}`}
                           >
                             {riskChoices.map((r) => (
-                              <option key={r} value={r}>up to {r}</option>
+                              <option key={r} value={r}>{riskLabel(r)}</option>
                             ))}
                           </Form.Select>
                         ) : (
-                          <span style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-                            {riskChoices.length ? `up to ${riskChoices[0]}` : 'no risk tier'}
-                          </span>
+                          <span style={{ width: RISK_WIDTH }} />
                         )}
-                        <span className="d-flex gap-1 flex-wrap">
-                          {(c.points || []).map((p) => (
-                            <span
-                              key={p}
-                              className="af-mono"
-                              style={{
-                                fontSize: 'var(--font-size-12)',
-                                padding: '0 var(--space-1)',
-                                border: '1px solid var(--border-subtle)',
-                                borderRadius: 'var(--radius-sm)',
-                                color: 'var(--text-secondary)',
-                              }}
-                            >
-                              {p}
-                            </span>
-                          ))}
-                          {Object.keys(c.unreachable || {}).map((p) => (
-                            <span
-                              key={p}
-                              className="af-mono"
-                              style={{
-                                fontSize: 'var(--font-size-12)',
-                                padding: '0 var(--space-1)',
-                                border: '1px solid var(--border-hairline)',
-                                borderRadius: 'var(--radius-sm)',
-                                color: 'var(--text-tertiary)',
-                              }}
-                              title={c.unreachable[p]}
-                            >
-                              {p} never
-                            </span>
-                          ))}
-                        </span>
                         <Problems index={fieldIndex} field={`classes.${c.key}.tier`} />
                         <Problems index={fieldIndex} field={`classes.${c.key}.max_risk`} />
                       </div>
@@ -1335,8 +1391,33 @@ export const InvestigateSettings = ({
             ),
           },
           {
+            key: 'writes',
+            title: 'Requests that change data',
+            fullWidth: true,
+            content: (
+              <>
+                <WriteSwitch
+                  id="triage-allow-writes"
+                  label="Also test POST, PUT and PATCH (this writes to the target)"
+                  help="Each check sends the request many times with changed values, so expect many new or changed records. A POST that only reads, such as a search, is always tested."
+                  checked={!!cfg.pacing.allow_writes}
+                  count={writeInputs.writes}
+                  onChange={(on) => setPacing({ allow_writes: on })}
+                />
+                <WriteSwitch
+                  id="triage-allow-deletes"
+                  label="Also test DELETE (this deletes data on the target)"
+                  help="The recorded DELETE requests are sent for real, so the objects they name are gone afterwards."
+                  checked={!!cfg.pacing.allow_deletes}
+                  count={writeInputs.deletes}
+                  onChange={(on) => setPacing({ allow_deletes: on })}
+                />
+              </>
+            ),
+          },
+          {
             key: 'pacing',
-            title: 'Pacing',
+            title: 'Speed and limits',
             content: (
               <>
                 <NumberField
@@ -1347,46 +1428,29 @@ export const InvestigateSettings = ({
                   index={fieldIndex}
                   onChange={(v) => setPacing({ requests_per_second: v })}
                 />
+
                 <NumberField
-                  label="Concurrency"
-                  field="pacing.concurrency"
-                  value={cfg.pacing.concurrency}
-                  index={fieldIndex}
-                  onChange={(v) => setPacing({ concurrency: v })}
-                />
-                <NumberField
-                  label="Probes per slot"
+                  label="Requests per input"
                   field="pacing.per_slot_probes"
                   value={cfg.pacing.per_slot_probes}
                   index={fieldIndex}
                   onChange={(v) => setPacing({ per_slot_probes: v })}
+                  help="The most test requests that one attack class sends to one input."
                 />
                 <NumberField
-                  label="Probes per run"
+                  label="Requests per run"
                   field="pacing.per_run_probes"
                   value={cfg.pacing.per_run_probes}
                   index={fieldIndex}
                   onChange={(v) => setPacing({ per_run_probes: v })}
+                  help="The most test requests in one run. Normal requests for comparison are not counted."
                 />
-                <NumberField
-                  label="Mutating allowance"
-                  field="pacing.mutating_allowance"
-                  value={cfg.pacing.mutating_allowance}
-                  index={fieldIndex}
-                  onChange={(v) => setPacing({ mutating_allowance: v })}
-                />
-                <NumberField
-                  label="Browser allowance"
-                  field="pacing.browser_allowance"
-                  value={cfg.pacing.browser_allowance}
-                  index={fieldIndex}
-                  onChange={(v) => setPacing({ browser_allowance: v })}
-                />
+
                 <div style={{ gridColumn: '1 / -1' }}>
                   <Form.Check
                     type="switch"
                     id="respect-target-budget"
-                    label="Pace to the target's own rate-limit headers"
+                    label="Use the rate measured by the WAF probe when it is lower"
                     checked={!!cfg.pacing.respect_target_budget}
                     onChange={(e) => setPacing({ respect_target_budget: e.target.checked })}
                   />
@@ -1413,50 +1477,59 @@ export const InvestigateSettings = ({
           },
           {
             key: 'oob',
-            title: 'Out-of-band callbacks',
+            title: 'Callback server (OOB)',
             content: (
               <>
                 <div className="af-option-field">
-                  <label className="af-option-label" htmlFor="triage-oob-mode">Collaborator</label>
+                  <label className="af-option-label" htmlFor="triage-oob-mode">Type</label>
                   <Form.Select
                     id="triage-oob-mode"
                     size="sm"
                     value={cfg.oob.mode || ''}
                     onChange={(e) => setOOB({ mode: e.target.value })}
-                    aria-label="Collaborator mode"
+                    aria-label="Type of callback server"
                   >
                     {((vocabulary && vocabulary.oob_modes) || []).map((m) => (
-                      <option key={m || 'none'} value={m}>{m || 'none'}</option>
+                      <option key={m || 'none'} value={m}>{OOB_MODE_WORDS[m] || m}</option>
                     ))}
                   </Form.Select>
+                  <div className="af-field-hint">
+                    Some checks make the target call a server of yours. Look there for the calls,
+                    because Investigate does not read them yet.
+                  </div>
                   <Problems index={fieldIndex} field="oob.mode" />
                 </div>
                 <div className="af-option-field">
-                  <label className="af-option-label" htmlFor="triage-oob-base">Base host</label>
+                  <label className="af-option-label" htmlFor="triage-oob-base">Address</label>
                   <Form.Control
                     id="triage-oob-base"
                     size="sm"
                     value={cfg.oob.base || ''}
                     onChange={(e) => setOOB({ base: e.target.value })}
-                    aria-label="Collaborator base host"
+                    aria-label="Address of the callback server"
                   />
+                  <div className="af-field-hint">
+                    The address that the target calls, for example oob.example.com.
+                  </div>
                   <Problems index={fieldIndex} field="oob.base" />
                 </div>
                 <NumberField
-                  label="Grace (seconds)"
+                  label="Wait for callbacks (seconds)"
                   field="oob.grace_seconds"
                   value={cfg.oob.grace_seconds}
                   index={fieldIndex}
                   onChange={(v) => setOOB({ grace_seconds: v })}
+                  help="How long a callback still counts after the last request."
                 />
-                <div className="d-flex align-items-center">
+                <div>
                   <Form.Check
                     type="switch"
                     id="oob-serves-content"
-                    label="The collaborator serves content"
+                    label="The callback server can return a file"
                     checked={!!cfg.oob.serves_content}
                     onChange={(e) => setOOB({ serves_content: e.target.checked })}
                   />
+                  <div className="af-field-hint">Remote file inclusion needs a file that the target can load.</div>
                 </div>
               </>
             ),
@@ -1470,7 +1543,7 @@ export const InvestigateSettings = ({
               <div className="d-flex flex-column gap-3">
                 <div className="d-flex justify-content-between align-items-center gap-2">
                   <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
-                    A payload belongs to exactly one class and declares how a hit is told from a miss.
+                    Each payload belongs to one attack class and says what counts as a hit.
                   </div>
                   <Button
                     tier="secondary"
@@ -1488,7 +1561,8 @@ export const InvestigateSettings = ({
                           encoder: '',
                           tier: '',
                           risk: '',
-                          marker_pos: 'prefix',
+                          // Empty follows the detection: only "reflect" needs the marker.
+                          marker_pos: '',
                           detection: { mode: '' },
                           enabled: true,
                           notes: '',
@@ -1519,16 +1593,9 @@ export const InvestigateSettings = ({
 
       {validation && (validation.registry_violations || []).length > 0 && (
         <Callout tone="danger" compact>
-          The shipped probe registry has {validation.registry_violations.length} isolation
-          {validation.registry_violations.length === 1 ? ' violation' : ' violations'}. A run
-          refuses to start until they are fixed.
+          {validation.registry_violations.length} of the built-in tests can affect each other, so a
+          run cannot start. Update the app.
         </Callout>
-      )}
-      {validation && (validation.isolation_checks_not_run || []).length > 0 && (
-        <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-tertiary)' }}>
-          {validation.isolation_checks_not_run.length} isolation checks are not implemented yet, so
-          they have not passed.
-        </div>
       )}
     </div>
   );
@@ -1545,6 +1612,7 @@ function AttackVectorConfigureModal({ show, handleClose, activeTarget }) {
   const [validation, setValidation] = useState(null);
   const [retired, setRetired] = useState([]);
   const [renewalGate, setRenewalGate] = useState(null);
+  const [writeInputs, setWriteInputs] = useState(null);
   const [settingsError, setSettingsError] = useState('');
   const [proving, setProving] = useState('');
   const [refreshProof, setRefreshProof] = useState(null);
@@ -1576,10 +1644,10 @@ function AttackVectorConfigureModal({ show, handleClose, activeTarget }) {
       let selSet = new Set();
       if (selRes.__err) {
         setSelectionData(null);
-        setSelectionError(`Could not load the endpoint list: ${selRes.__err.message}`);
+        setSelectionError(`Could not load the attack vectors: ${selRes.__err.message}`);
       } else if (!selRes.ok) {
         setSelectionData(null);
-        setSelectionError(`Could not load the endpoint list (HTTP ${selRes.status}).`);
+        setSelectionError(`Could not load the attack vectors (HTTP ${selRes.status}).`);
       } else {
         const body = await selRes.json();
         const bad = assertSelectionShape(body);
@@ -1608,6 +1676,7 @@ function AttackVectorConfigureModal({ show, handleClose, activeTarget }) {
         setValidation(body.validation || null);
         setRetired(body.retired_classes || []);
         setRenewalGate(body.renewal_gate || null);
+        setWriteInputs(body.write_inputs || null);
       }
 
       return {
@@ -1719,7 +1788,7 @@ function AttackVectorConfigureModal({ show, handleClose, activeTarget }) {
         return {
           ok: true,
           values: body && body.settings ? { cfg: body.settings } : undefined,
-          notice: `Saved. ${enabledNow} ${enabledNow === 1 ? 'class' : 'classes'} will run.`,
+          notice: `Saved. ${enabledNow} attack ${enabledNow === 1 ? 'class' : 'classes'} will run.`,
         };
       }
 
@@ -1756,11 +1825,11 @@ function AttackVectorConfigureModal({ show, handleClose, activeTarget }) {
         if (!res.ok && !(body && body.refresh_proof)) {
           draft.setSaveError(
             (body && (body.message || body.error)) ||
-              `The refresh could not be attempted (HTTP ${res.status}).`
+              `The renewal could not be tested (HTTP ${res.status}).`
           );
         }
       } catch (err) {
-        draft.setSaveError(`The refresh could not be attempted: ${err.message}`);
+        draft.setSaveError(`The renewal could not be tested: ${err.message}`);
       } finally {
         setProving('');
       }
@@ -1818,6 +1887,7 @@ function AttackVectorConfigureModal({ show, handleClose, activeTarget }) {
                 vocabulary,
                 validation,
                 retired,
+                writeInputs,
                 renewalGate,
                 loading: draft.status === 'loading',
                 error: settingsError,

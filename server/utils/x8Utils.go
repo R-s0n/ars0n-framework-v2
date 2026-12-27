@@ -175,13 +175,12 @@ func ExecuteX8Scan(scanID, scopeTargetID string) {
 		_ = UnmarshalConfigTolerant(configJSON, &config)
 	}
 
-	// Same reasoning as the arjun runner: x8 read only its own configured headers, so it was the
-	// other half of the one blind spot in the framework's credential handling. See ParamAuthHeaders.
+	// The stored credentials, asked for one host at a time as each pass starts. See ParamAuthHeaders.
 	//
 	// Note for the headers place specifically: x8 --headers replaces the header NAMES it is fuzzing,
 	// not the static headers passed with -H, so an overlaid Authorization still authenticates a
 	// header-name sweep rather than being clobbered by it.
-	config.Headers = ParamAuthHeaders(scopeTargetID, config.Headers)
+	auth := LoadScopedAuthContext(scopeTargetID)
 
 	sel, err := SelectParamEnumTargets(ctx, scopeTargetID,
 		ParamTargetOptions{Tool: "x8", IncludeScripts: config.IncludeScripts})
@@ -208,6 +207,7 @@ func ExecuteX8Scan(scanID, scopeTargetID string) {
 		return
 	}
 
+	scope := LoadScanScope(scopeTargetID)
 	groups := PlanVerbGroups("x8", sel.Targets)
 	total := TotalGroupWork(groups)
 	dbPool.Exec(ctx, `UPDATE x8_scans SET total_endpoints = $1 WHERE scan_id = $2`, total, scanID)
@@ -226,7 +226,7 @@ func ExecuteX8Scan(scanID, scopeTargetID string) {
 			cancelled = true
 			break
 		}
-		gr, out, cmdStr, n := runX8Group(ctx, scanID, scopeTargetID, config, g)
+		gr, out, cmdStr, n := runX8Group(ctx, scanID, scopeTargetID, config, auth, scope, g)
 		found += n
 		processed += len(g.Targets)
 		results = append(results, gr)
@@ -281,7 +281,7 @@ func ExecuteX8Scan(scanID, scopeTargetID string) {
 			len(failed), len(results), strings.Join(details, " | "))
 	}
 
-	dbPool.Exec(context.WithoutCancel(ctx), `
+	SaveScanRow(`
 		UPDATE x8_scans
 		SET status = $1, processed_endpoints = $2, parameters_found = $3,
 		    execution_time = $4, command = $5, stdout = $6, result = $7, error = $8
@@ -456,8 +456,38 @@ func DefaultX8Config() X8Config {
 
 const x8GroupTimeout = 2 * time.Hour
 
+// x8RedirectNote says what a configured "follow redirects" does.
+const x8RedirectNote = "x8 cannot check where a redirect leads, so it follows none itself. A GET address " +
+	"that redirects is tested on the page it leads to, when that is in scope and on the same host."
+
+// followX8Redirects finds that page for each address of a pass. What x8 finds there is stored against the
+// endpoint the redirect came from, as it was when x8 followed redirects itself.
+func followX8Redirects(ctx context.Context, g VerbGroup, headers []map[string]string, scope *ScanScope) []ParamTarget {
+	var auth crawlAuth
+	for _, line := range ParamHeaderLines(headers) {
+		name, value, _ := strings.Cut(line, ":")
+		auth.Headers = append(auth.Headers, NameVal{Name: name, Value: strings.TrimSpace(value)})
+	}
+	targets := append([]ParamTarget{}, g.Targets...)
+	for i, t := range targets {
+		if ctx.Err() != nil {
+			break
+		}
+		page, _ := crawlStart(ctx, t.RequestURL(), scope, func(host string) crawlAuth {
+			if strings.EqualFold(host, g.Host) {
+				return auth
+			}
+			return crawlAuth{}
+		})
+		if strings.EqualFold(extractDomain(page), g.Host) {
+			targets[i].ObservedURL = page
+		}
+	}
+	return targets
+}
+
 func runX8Group(ctx context.Context, scanID, scopeTargetID string, config X8Config,
-	g VerbGroup) (paramEnumGroupResult, string, string, int) {
+	auth *ScopedAuthContext, scope *ScanScope, g VerbGroup) (paramEnumGroupResult, string, string, int) {
 
 	res := paramEnumGroupResult{Label: g.Label, Mode: g.Mode, Endpoints: len(g.Targets)}
 
@@ -465,8 +495,14 @@ func runX8Group(ctx context.Context, scanID, scopeTargetID string, config X8Conf
 	// both pick up the same POST overrides, which is the intent: they are one decision about
 	// how hard to hit body routes, not two.
 	config = config.ForPlace(g.Mode)
+	// After the per-place settings, which can replace the headers.
+	typed, typedNote := ParamTypedHeaders(scopeTargetID, g.Host, config.Headers)
+	config.Headers = ParamAuthHeaders(auth, g.Host, typed)
+	if config.FollowRedirects && strings.EqualFold(g.Verb, "GET") {
+		g.Targets = followX8Redirects(ctx, g, config.Headers, scope)
+	}
 
-	safeLabel := strings.NewReplacer(" ", "_", "(", "", ")", "").Replace(g.Label)
+	safeLabel := safeGroupLabel(g.Label)
 	urlsFile := fmt.Sprintf("/tmp/x8_urls_%s_%s.txt", scanID, safeLabel)
 	outputFile := fmt.Sprintf("/tmp/x8_output_%s_%s.json", scanID, safeLabel)
 	defer func() {
@@ -477,7 +513,7 @@ func runX8Group(ctx context.Context, scanID, scopeTargetID string, config X8Conf
 
 	urls := make([]string, 0, len(g.Targets))
 	for _, t := range g.Targets {
-		urls = append(urls, t.URL)
+		urls = append(urls, t.RequestURL())
 	}
 	if err := writeContainerFile(ctx, "ars0n-framework-v2-x8-1", urlsFile, strings.Join(urls, "\n")+"\n"); err != nil {
 		res.Failed, res.Detail = true, fmt.Sprintf("could not write URL list: %v", err)
@@ -496,13 +532,13 @@ func runX8Group(ctx context.Context, scanID, scopeTargetID string, config X8Conf
 	}
 	sort.Strings(verbs)
 
-	args := buildX8Args(config, g.Mode, urlsFile, outputFile, verbs)
-	cmdStr := "docker exec ars0n-framework-v2-x8-1 x8 " + strings.Join(args, " ")
+	argv := withTargetHTTPArgs(ctx, append([]string{"docker", "exec", "ars0n-framework-v2-x8-1", "x8"},
+		buildX8Args(config, g.Mode, urlsFile, outputFile, verbs)...))
+	cmdStr := auth.MaskedCommand(argv)
 
 	runCtx, cancel := context.WithTimeout(ctx, x8GroupTimeout)
 	defer cancel()
-	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID,
-		append([]string{"docker", "exec", "ars0n-framework-v2-x8-1", "x8"}, args...))
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
 	output, err := cmd.CombinedOutput()
 	stopWatch()
 
@@ -555,8 +591,12 @@ func runX8Group(ctx context.Context, scanID, scopeTargetID string, config X8Conf
 		res.Failed = true
 		res.Detail = parseErr.Error()
 	case found == 0:
-		res.Detail = "x8 completed and reported no hidden parameters for this pass"
+		res.Detail = "x8 completed and reported no hidden parameters for this pass."
 	}
+	if config.FollowRedirects {
+		res.Detail = strings.TrimSpace(res.Detail + " " + x8RedirectNote)
+	}
+	res.Detail = strings.TrimSpace(res.Detail + " " + typedNote)
 	return res, string(output), cmdStr, found
 }
 
@@ -685,9 +725,7 @@ func buildX8Args(config X8Config, mode, urlsFile, outputFile string, verbs []str
 	if config.MimicBrowser {
 		args = append(args, "--mimic-browser")
 	}
-	if config.FollowRedirects {
-		args = append(args, "--follow-redirects")
-	}
+	// --follow-redirects is never sent, whatever the settings say. See x8RedirectNote.
 	if config.Verify {
 		args = append(args, "--verify")
 	}
@@ -816,8 +854,9 @@ func parseX8OutputBytes(ctx context.Context, data []byte, scanID, scopeTargetID 
 			continue
 		}
 
+		endpointURL := g.EndpointURL(r.URL)
 		for _, h := range hits {
-			if StoreParameterFinding(ctx, scanID, "x8", scopeTargetID, r.URL, method,
+			if StoreParameterFinding(ctx, scanID, "x8", scopeTargetID, endpointURL, method,
 				g.Label, h.name, x8ParamType(g.Mode, r.InjectionPlace),
 				x8Confidence(h.reason), h.value, h.reason) {
 				found++
@@ -957,7 +996,7 @@ func x8ParamType(mode, injectionPlace string) string {
 
 func UpdateX8ScanStatus(scanID, status, stdout, errorMsg string) {
 	query := `UPDATE x8_scans SET status = $1, stdout = $2, error = $3 WHERE scan_id = $4` + scanStatusGuardParam
-	dbPool.Exec(context.Background(), query, status, stdout, errorMsg, scanID)
+	SaveScanRow(query, status, stdout, errorMsg, scanID)
 }
 
 func GetX8ScanStatus(w http.ResponseWriter, r *http.Request) {

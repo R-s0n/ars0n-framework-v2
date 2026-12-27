@@ -28,25 +28,23 @@ summary: DOM XSS in a headless Chromium.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
-| Cookies (`-c`) | name=value; name2=value2, or JSON, or a readable file path | string | name=value; name2=value2, or JSON, or a readable file path |
-| Disable stored XSS check (`-S`) | Tool default | On or off | Passed to tool runner. |
-| Disable template injection check (`-T`) | Tool default | On or off | Passed to tool runner. |
-| Dry run, crawl only (`-D`) | payloads are sent | On or off | payloads are sent |
-| Exclude URLs matching (`-X`) | regex, e.g. .*logout.* | string | regex, e.g. .*logout.* |
-| Extra headers (`-E`) | foo=bar, or JSON. These are STATIC values, they are not fuzzed | string | foo=bar, or JSON. These are STATIC values, they are not fuzzed |
-| Run Chromium headful (`-l`) | headless. Headful needs a display, which this container does not have | On or off | headless. Headful needs a display, which this container does not have |
-| HTTP auth (`-A`) | username:password | string | username:password |
-| Login sequence (JSON) (`-s`) | a JSON array of actions, or a readable file path | string | a JSON array of actions, or a readable file path |
-| Modes (`-m`) | both. domscan injects into DOM inputs, fuzz injects into the query string and hash | domscan, fuzz | both. domscan injects into DOM inputs, fuzz injects into the query string and hash |
-| Seconds per payload (`-x`) | Tool default | int | Passed to tool runner. |
-| Payload file (JSON) (`-P`) | domdig's built in set. Custom payloads must call window.___xssSink({0}) rather than alert(1) | path | domdig's built in set. Custom payloads must call window.___xssSink({0}) rather than alert(1) |
-| Print XHR/fetch/websocket requests (`-r`) | Tool default | On or off | Passed to tool runner. |
-| Proxy (`-p`) | protocol:host:port, where protocol is http or socks5 | string | protocol:host:port, where protocol is http or socks5 |
+| Cookies (`-c`) | name=value; name2=value2, or JSON, or a readable file path | string | Sent with every page. JSON or the path of a file inside the container also works. |
+| Skip the stored XSS check (`-S`) | off | On or off | off |
+| Skip the template injection check (`-T`) | off | On or off | off |
+| Leave out URLs that match (`-X`) | .*logout.* | string | A regular expression. |
+| Extra headers (`-E`) | foo=bar | string | Sent with every request. JSON also works. The values are not tested. |
+| HTTP login (`-A`) | username:password | string | username:password |
+| Steps before the scan (`-s`) | JSON | string | Actions such as a login, as a JSON list or the path of a file inside the container. |
+| Modes (`-m`) | both | domscan, fuzz | Domscan fills in the inputs on the page. Fuzz tests the query string and the fragment, so the scan needs it. |
+| Time for each payload (`-x`) | Tool default | int | In seconds. Raise it if the page is slow. |
+| Payload file (`-P`) | the built-in payloads | path | A JSON file. Payloads must call window.___xssSink({0}) instead of alert(1). Put the file in the framework's wordlists folder and write its path as /app/wordlists/name. |
+| Show the requests of the page (`-r`) | off | On or off | Adds the XHR, fetch and WebSocket requests to the output. |
+| Proxy (`-p`) | http:127.0.0.1:8080 | string | As protocol:host:port. The protocol is http or socks5. |
 | Referer (`-R`) | Tool default | string | Passed to tool runner. |
-| Do not crawl cross origin frames (`-O`) | Tool default | On or off | Passed to tool runner. |
-| Local/session storage (`-g`) | L:foo=bar or S:bar=foo, or JSON | string | L:foo=bar or S:bar=foo, or JSON |
+| Leave out frames from other sites (`-O`) | off | On or off | off |
+| Local and session storage (`-g`) | L:name=value | string | Use S: for session storage. JSON also works. |
 | User agent (`-U`) | Tool default | string | Passed to tool runner. |
 <!-- /generated -->
 

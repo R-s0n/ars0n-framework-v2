@@ -16,6 +16,7 @@ import monitorNucleiScanStatus from '../utils/monitorNucleiScanStatus';
 import initiateSubfinderScan from '../utils/initiateSubfinderScan';
 import { useScanBridge } from './useScanBridge';
 import { cancelAllScanPolls } from '../utils/scanPolling';
+import { notifyScanError } from '../utils/apiClient';
 import { AUTO_SCAN_STEP_LABELS } from '../utils/autoScanConstants';
 
 beforeEach(() => {
@@ -167,6 +168,17 @@ describe('scanSources bridge completeness', () => {
     });
     expect(started).toEqual({ ok: false, skipped: 'not_started' });
     expect(store.get('dnsx-company').isBusy).toBe(false);
+  });
+
+  test('a refused start keeps its reason on the card, but only on the target it was for', () => {
+    const store = createScanStore();
+    render(<ToastProvider><ScanStateProvider store={store} targetId="t-1" targetType="Wildcard" /></ToastProvider>);
+    act(() => {
+      notifyScanError('gau', new Error('Another scan of this target is running.'), 't-1');
+      notifyScanError('ctl', new Error('No.'), 't-2');
+    });
+    expect(store.get('gau').startError).toMatchObject({ summary: 'Another scan of this target is running.', detail: null });
+    expect(store.get('ctl').startError).toBeNull();
   });
 
   test('Cancel stops a WAF probe over several endpoints by its run id', async () => {

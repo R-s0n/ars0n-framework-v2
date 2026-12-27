@@ -15,12 +15,22 @@
 # the scripts also retry transient failures and clear a corrupted build cache.
 # FUTURE WORK: a shared base image / prebuilt GHCR images to remove the duplicate-compile load.
 # ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+# Without a limit Docker keeps every line a container ever printed, until the disk is full.
+x-logging: &log-limit
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   nginx:
     container_name: ars0n-framework-v2-nginx-1
+    logging: *log-limit
     build: ./nginx
     ports:
-      - "80:8080"
+      # Another port: put ARS0N_HTTP_PORT=8080 in .env. An override file would only add a second port.
+      - "${ARS0N_HTTP_PORT:-80}:8080"
     depends_on:
       - api
       - client
@@ -37,29 +47,40 @@ services:
 
   # Isolated Docker Execution Broker: the ONLY container mounting /var/run/docker.sock.
   # Lives exclusively on control-net (internal: true) and enforces strict container/flag allowlists.
+  # It starts as root only to join the group that owns the socket, which differs per host, and then
+  # becomes uid 1000 before it accepts a request (docker/docker-broker/privileges_linux.go).
   docker-broker:
     container_name: ars0n-framework-v2-docker-broker-1
+    logging: *log-limit
     build: ./docker/docker-broker
+    user: "0:0"
     environment:
-      ARS0N_BROKER_TOKEN: ${ARS0N_BROKER_TOKEN:-ars0n-local-dev-broker-token-change-in-prod}
-      BROKER_SCANNER_NETWORK: ars0n-framework-v2_scanner-net
+      # Empty means: use the random token that the broker makes for this install on its first start.
+      ARS0N_BROKER_TOKEN: ${ARS0N_BROKER_TOKEN:-}
+      ARS0N_BROKER_TOKEN_FILE: /run/broker/token
+      BROKER_SCANNER_NETWORK: ${COMPOSE_PROJECT_NAME}_scanner-net
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-    group_add:
-      - "${DOCKER_SOCK_GID:-0}"
+      - broker_token:/run/broker
     cap_drop:
       - ALL
+    cap_add:
+      - SETUID
+      - SETGID
     security_opt:
       - no-new-privileges:true
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
-    pids_limit: 128
+    # Counts threads. Each running tool holds about a dozen here; the broker queues past 96 tools.
+    pids_limit: 2048
     restart: unless-stopped
     networks:
       - control-net
 
   api:
     container_name: ars0n-framework-v2-api-1
+    logging: *log-limit
+    init: true
     build: ./server
     depends_on:
       db:
@@ -71,8 +92,13 @@ services:
     environment:
       ARS0N_CANARY_HOST: "oracle:8000"
       ARS0N_PUBLIC_MODE: ${ARS0N_PUBLIC_MODE:-false}
+      ARS0N_ALLOW_PRIVATE_TARGETS: ${ARS0N_ALLOW_PRIVATE_TARGETS:-false}
       ARS0N_BROKER_URL: http://docker-broker:23750
-      ARS0N_BROKER_TOKEN: ${ARS0N_BROKER_TOKEN:-ars0n-local-dev-broker-token-change-in-prod}
+      ARS0N_BROKER_TOKEN: ${ARS0N_BROKER_TOKEN:-}
+      ARS0N_BROKER_TOKEN_FILE: /run/broker/token
+      ARS0N_MASTER_KEY: ${ARS0N_MASTER_KEY:-}
+      ARS0N_BOOTSTRAP_TOKEN: ${ARS0N_BOOTSTRAP_TOKEN:-}
+      ARS0N_ALLOWED_ORIGINS: ${ARS0N_ALLOWED_ORIGINS:-}
       ARS0N_KEEPER_IPC_ROOT: /run/session-keeper
       DATABASE_URL: postgres://ars0n_app:${DB_APP_PASSWORD:-ars0n_app_dev}@db:5432/ars0n
       DB_HOST: db
@@ -85,6 +111,7 @@ services:
       # Holds the generated encryption key. Without a volume every update made a new key, and saved
       # API keys and two-factor secrets could no longer be read.
       - api_secrets:/app/temp
+      - broker_token:/run/broker:ro
       - ffuf_ipc:/run/ffuf
       - session_keeper_ipc:/run/session-keeper
       - ./wordlists:/app/wordlists
@@ -107,6 +134,7 @@ services:
 
   db:
     container_name: ars0n-framework-v2-db-1
+    logging: *log-limit
     # NEVER CHANGE THE MAJOR. Pinned to PostgreSQL 18.6-trixie by multi-arch digest.
     image: postgres:18.6-trixie@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
     shm_size: 512m
@@ -146,6 +174,7 @@ services:
   # api nor mcp-server ever receives PostgreSQL superuser credentials.
   db-init:
     container_name: ars0n-framework-v2-db-init-1
+    logging: *log-limit
     image: postgres:18.6-trixie@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
     depends_on:
       db:
@@ -172,6 +201,7 @@ services:
 
   client:
     container_name: ars0n-framework-v2-client-1
+    logging: *log-limit
     build: ./client
     depends_on:
       - api
@@ -186,6 +216,8 @@ services:
 
   mcp-server:
     container_name: ars0n-framework-v2-mcp-server-1
+    logging: *log-limit
+    init: true
     build: ./docker/mcp-server
     depends_on:
       db:
@@ -195,7 +227,7 @@ services:
       api:
         condition: service_started
     ports:
-      - "127.0.0.1:3001:3001"
+      - "127.0.0.1:${ARS0N_MCP_PORT:-3001}:3001"
     environment:
       DATABASE_URL: postgres://ars0n_mcp_ro:${DB_MCP_RO_PASSWORD:-ars0n_mcp_ro_dev}@db:5432/ars0n
       MCP_PORT: "3001"
@@ -214,12 +246,17 @@ services:
       - edge-net
       - control-net
 
+  # Tool containers idle in "sleep infinity" and tools are started in them with docker exec. Processes a
+  # tool leaves behind go to PID 1, and sleep never cleans them up, so init: true puts a small init
+  # there. Without it they pile up until the container can start nothing more.
   assetfinder:
     container_name: ars0n-framework-v2-assetfinder-1
+    logging: *log-limit
     build: ./docker/assetfinder
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -231,10 +268,12 @@ services:
 
   metabigor:
     container_name: ars0n-framework-v2-metabigor-1
+    logging: *log-limit
     build: ./docker/metabigor
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -246,10 +285,12 @@ services:
 
   subfinder:
     container_name: ars0n-framework-v2-subfinder-1
+    logging: *log-limit
     build: ./docker/subfinder
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -261,12 +302,14 @@ services:
 
   shuffledns:
     container_name: ars0n-framework-v2-shuffledns-1
+    logging: *log-limit
     build: ./docker/shuffledns
     volumes:
       - ./docker/shuffledns/wordlists:/app/wordlists:ro
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -278,10 +321,12 @@ services:
 
   cewl:
     container_name: ars0n-framework-v2-cewl-1
+    logging: *log-limit
     build: ./docker/cewl
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -293,6 +338,7 @@ services:
 
   gospider:
     container_name: ars0n-framework-v2-gospider-1
+    logging: *log-limit
     build:
       context: .
       dockerfile: docker/gospider/Dockerfile
@@ -308,6 +354,7 @@ services:
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -318,12 +365,14 @@ services:
 
   subdomainizer:
     container_name: ars0n-framework-v2-subdomainizer-1
+    logging: *log-limit
     build:
       context: .
       dockerfile: docker/subdomainizer/Dockerfile
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -335,19 +384,23 @@ services:
 
   nuclei:
     container_name: ars0n-framework-v2-nuclei-1
+    logging: *log-limit
     build: ./docker/nuclei
     depends_on:
       - api
+    volumes:
+      - ./wordlists:/app/wordlists:ro
     tmpfs:
       - /tmp:rw,exec,nosuid,nodev,mode=1777,size=1g
     entrypoint: ["sleep", "infinity"]
+    init: true
     shm_size: '2g'
     restart: "no"
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
-    pids_limit: 512
+    pids_limit: 2048
     networks:
       - scanner-net
 
@@ -359,7 +412,9 @@ services:
   # session warm; shm_size so Chromium does not die as "target closed".
   session-keeper:
     container_name: ars0n-framework-v2-session-keeper-1
+    logging: *log-limit
     build: ./docker/session-keeper
+    init: true
     depends_on:
       - api
     environment:
@@ -379,6 +434,7 @@ services:
 
   katana:
     container_name: ars0n-framework-v2-katana-1
+    logging: *log-limit
     build:
       context: ./docker/katana
       dockerfile: Dockerfile
@@ -394,6 +450,7 @@ services:
     tmpfs:
       - /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
+    init: true
     shm_size: '1gb'
     restart: unless-stopped
     cap_drop:
@@ -405,12 +462,14 @@ services:
 
   httpx:
     container_name: ars0n-framework-v2-httpx-1
+    logging: *log-limit
     build: ./docker/httpx
     depends_on:
       - api
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -422,10 +481,12 @@ services:
 
   dnsx:
     container_name: ars0n-framework-v2-dnsx-1
+    logging: *log-limit
     build: ./docker/dnsx
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -437,6 +498,7 @@ services:
 
   ffuf:
     container_name: ars0n-framework-v2-ffuf-1
+    logging: *log-limit
     build: ./docker/ffuf
     depends_on:
       - api
@@ -446,6 +508,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -457,10 +520,12 @@ services:
 
   waf-probe:
     container_name: ars0n-framework-v2-waf-probe-1
+    logging: *log-limit
     build: ./docker/waf-probe
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -472,10 +537,12 @@ services:
 
   github-recon:
     container_name: ars0n-framework-v2-github-recon-1
+    logging: *log-limit
     build: ./docker/github-recon
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -487,12 +554,14 @@ services:
 
   cloud_enum:
     container_name: ars0n-framework-v2-cloud_enum-1
+    logging: *log-limit
     build:
       context: .
       dockerfile: docker/cloud_enum/Dockerfile
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -504,10 +573,12 @@ services:
 
   linkfinder:
     container_name: ars0n-framework-v2-linkfinder-1
+    logging: *log-limit
     build: ./docker/linkfinder
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -519,10 +590,12 @@ services:
 
   waybackurls:
     container_name: ars0n-framework-v2-waybackurls-1
+    logging: *log-limit
     build: ./docker/waybackurls
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -534,10 +607,12 @@ services:
 
   gau:
     container_name: ars0n-framework-v2-gau-1
+    logging: *log-limit
     build: ./docker/gau
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -549,6 +624,7 @@ services:
 
   arjun:
     container_name: ars0n-framework-v2-arjun-1
+    logging: *log-limit
     build: ./docker/arjun
     depends_on:
       - api
@@ -566,6 +642,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -577,6 +654,7 @@ services:
 
   x8:
     container_name: ars0n-framework-v2-x8-1
+    logging: *log-limit
     build: ./docker/x8
     depends_on:
       - api
@@ -588,6 +666,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -601,6 +680,7 @@ services:
   # they idle here rather than running anything of their own, same as every other tool container.
   dalfox:
     container_name: ars0n-framework-v2-dalfox-1
+    logging: *log-limit
     build: ./docker/dalfox
     depends_on:
       - api
@@ -612,6 +692,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -623,15 +704,19 @@ services:
 
   domdig:
     container_name: ars0n-framework-v2-domdig-1
+    logging: *log-limit
     build: ./docker/domdig
     depends_on:
       - api
+    volumes:
+      - ./wordlists:/app/wordlists:ro
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     # Chromium needs more than the default 64MB of shared memory or tabs crash on pages of any size,
     # and the crash reads as "target closed" rather than as anything about memory.
     shm_size: "1gb"
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -643,6 +728,7 @@ services:
 
   xssfuzz:
     container_name: ars0n-framework-v2-xssfuzz-1
+    logging: *log-limit
     build: ./docker/xssfuzz
     depends_on:
       - api
@@ -652,6 +738,7 @@ services:
       - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     shm_size: "1gb"
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -665,6 +752,7 @@ services:
   # `docker exec`, so they idle here like every other tool container.
   sqlmap:
     container_name: ars0n-framework-v2-sqlmap-1
+    logging: *log-limit
     build: ./docker/sqlmap
     depends_on:
       - api
@@ -675,6 +763,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -686,6 +775,7 @@ services:
 
   ghauri:
     container_name: ars0n-framework-v2-ghauri-1
+    logging: *log-limit
     build: ./docker/ghauri
     depends_on:
       - api
@@ -694,6 +784,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -705,12 +796,14 @@ services:
 
   sqlidetector:
     container_name: ars0n-framework-v2-sqlidetector-1
+    logging: *log-limit
     build: ./docker/sqlidetector
     depends_on:
       - api
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -724,6 +817,7 @@ services:
   # per distinct URL rather than once per attack vector.
   wcvs:
     container_name: ars0n-framework-v2-wcvs-1
+    logging: *log-limit
     build: ./docker/wcvs
     depends_on:
       - api
@@ -732,6 +826,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -743,12 +838,14 @@ services:
 
   cacheboom:
     container_name: ars0n-framework-v2-cacheboom-1
+    logging: *log-limit
     build: ./docker/cacheboom
     depends_on:
       - api
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -761,6 +858,7 @@ services:
   # Command injection and server-side template injection.
   commix:
     container_name: ars0n-framework-v2-commix-1
+    logging: *log-limit
     build: ./docker/commix
     depends_on:
       - api
@@ -769,6 +867,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -780,12 +879,14 @@ services:
 
   sstimap:
     container_name: ars0n-framework-v2-sstimap-1
+    logging: *log-limit
     build: ./docker/sstimap
     depends_on:
       - api
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -797,14 +898,18 @@ services:
 
   tinja:
     container_name: ars0n-framework-v2-tinja-1
+    logging: *log-limit
     build: ./docker/tinja
     depends_on:
       - api
+    volumes:
+      - ./wordlists:/app/wordlists:ro
     tmpfs:
       - /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m
     # --csti starts a headless Chromium, which needs more than the default 64MB of shared memory.
     shm_size: "1gb"
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -818,12 +923,14 @@ services:
   # exists; these two only have work to do once it has found something.
   recollapse:
     container_name: ars0n-framework-v2-recollapse-1
+    logging: *log-limit
     build: ./docker/recollapse
     depends_on:
       - api
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -835,12 +942,14 @@ services:
 
   ssrfmap:
     container_name: ars0n-framework-v2-ssrfmap-1
+    logging: *log-limit
     build: ./docker/ssrfmap
     depends_on:
       - api
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -853,6 +962,7 @@ services:
   # Local file inclusion.
   lfimap:
     container_name: ars0n-framework-v2-lfimap-1
+    logging: *log-limit
     build: ./docker/lfimap
     depends_on:
       - api
@@ -861,6 +971,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -872,12 +983,14 @@ services:
 
   lfihunt:
     container_name: ars0n-framework-v2-lfihunt-1
+    logging: *log-limit
     build: ./docker/lfihunt
     depends_on:
       - api
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -889,12 +1002,16 @@ services:
 
   smugglex:
     container_name: ars0n-framework-v2-smugglex-1
+    logging: *log-limit
     build: ./docker/smugglex
     depends_on:
       - api
+    volumes:
+      - ./wordlists:/app/wordlists:ro
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -906,12 +1023,14 @@ services:
 
   http2smugl:
     container_name: ars0n-framework-v2-http2smugl-1
+    logging: *log-limit
     build: ./docker/http2smugl
     depends_on:
       - api
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -923,6 +1042,7 @@ services:
 
   nomore403:
     container_name: ars0n-framework-v2-nomore403-1
+    logging: *log-limit
     build: ./docker/nomore403
     depends_on:
       - api
@@ -931,6 +1051,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -942,6 +1063,7 @@ services:
 
   forbidden:
     container_name: ars0n-framework-v2-forbidden-1
+    logging: *log-limit
     build: ./docker/forbidden
     depends_on:
       - api
@@ -950,6 +1072,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -961,6 +1084,7 @@ services:
 
   graphql-cop:
     container_name: ars0n-framework-v2-graphql-cop-1
+    logging: *log-limit
     build: ./docker/graphql-cop
     depends_on:
       - api
@@ -969,6 +1093,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -980,6 +1105,7 @@ services:
 
   clairvoyance:
     container_name: ars0n-framework-v2-clairvoyance-1
+    logging: *log-limit
     build: ./docker/clairvoyance
     depends_on:
       - api
@@ -988,6 +1114,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -999,6 +1126,7 @@ services:
 
   graphw00f:
     container_name: ars0n-framework-v2-graphw00f-1
+    logging: *log-limit
     build: ./docker/graphw00f
     depends_on:
       - api
@@ -1007,6 +1135,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -1018,6 +1147,7 @@ services:
 
   git-dumper:
     container_name: ars0n-framework-v2-git-dumper-1
+    logging: *log-limit
     build: ./docker/git-dumper
     depends_on:
       - api
@@ -1026,6 +1156,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=1g
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -1037,6 +1168,7 @@ services:
 
   gittools:
     container_name: ars0n-framework-v2-gittools-1
+    logging: *log-limit
     build: ./docker/gittools
     depends_on:
       - api
@@ -1045,6 +1177,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=1g
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -1056,6 +1189,7 @@ services:
 
   snallygaster:
     container_name: ars0n-framework-v2-snallygaster-1
+    logging: *log-limit
     build: ./docker/snallygaster
     depends_on:
       - api
@@ -1064,6 +1198,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -1075,6 +1210,7 @@ services:
 
   mantra:
     container_name: ars0n-framework-v2-mantra-1
+    logging: *log-limit
     build: ./docker/mantra
     depends_on:
       - api
@@ -1083,6 +1219,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -1094,6 +1231,7 @@ services:
 
   trufflehog:
     container_name: ars0n-framework-v2-trufflehog-1
+    logging: *log-limit
     build: ./docker/trufflehog
     depends_on:
       - api
@@ -1102,6 +1240,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -1113,6 +1252,7 @@ services:
 
   upload-bypass:
     container_name: ars0n-framework-v2-upload-bypass-1
+    logging: *log-limit
     build: ./docker/upload-bypass
     depends_on:
       - api
@@ -1121,6 +1261,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -1132,6 +1273,7 @@ services:
 
   jwt-tool:
     container_name: ars0n-framework-v2-jwt-tool-1
+    logging: *log-limit
     build: ./docker/jwt-tool
     depends_on:
       - api
@@ -1140,6 +1282,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -1151,6 +1294,7 @@ services:
 
   pphack:
     container_name: ars0n-framework-v2-pphack-1
+    logging: *log-limit
     build: ./docker/pphack
     depends_on:
       - api
@@ -1159,6 +1303,7 @@ services:
     tmpfs:
       - /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
+    init: true
     shm_size: '1gb'
     restart: "no"
     cap_drop:
@@ -1185,6 +1330,8 @@ services:
   # nowhere else, so a deliberately vulnerable service is not exposed to the host or the LAN.
   oracle:
     container_name: ars0n-framework-v2-oracle-1
+    logging: *log-limit
+    init: true
     build: ./docker/oracle
     restart: unless-stopped
     environment:
@@ -1203,6 +1350,7 @@ volumes:
   postgres_data:
   api_temp:
   api_secrets:
+  broker_token:
   ffuf_ipc:
   session_keeper_ipc:
   mcp_exports:

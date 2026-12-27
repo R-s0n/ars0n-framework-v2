@@ -28,25 +28,25 @@ summary: GraphQL misconfigurations such as introspection and batching.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
-| Alias overloading (sends 101 aliases in one query) [load generating] | Tool default | On or off | Passed to tool runner. |
-| Query batching (sends a batched array) [load generating] | Tool default | On or off | Passed to tool runner. |
-| Circular introspection query [load generating] | Tool default | On or off | Passed to tool runner. |
-| GraphiQL console exposed | Tool default | On or off | Passed to tool runner. |
-| Directive overloading [load generating] | Tool default | On or off | Passed to tool runner. |
-| GraphQL endpoints (one per line) | https://target/graphql | csv | https://target/graphql |
-| Field suggestions enabled | Tool default | On or off | Passed to tool runner. |
-| Scan even when GraphQL is not detected (`-f`) | Tool default | On or off | Passed to tool runner. |
-| Mutations accepted over GET | Tool default | On or off | Passed to tool runner. |
-| Queries accepted over GET | Tool default | On or off | Passed to tool runner. |
-| Header JSON (`-H`) | {"Authorization": "Bearer ey..."} | string | {"Authorization": "Bearer ey..."} |
-| Introspection enabled | Tool default | On or off | Passed to tool runner. |
-| POST based CSRF (form content type accepted) | Tool default | On or off | Passed to tool runner. |
-| Proxy (`-x`) | http://127.0.0.1:8080 | string | http://127.0.0.1:8080 |
-| Trace mode / debug enabled | Tool default | On or off | Passed to tool runner. |
-| Unhandled error disclosure | Tool default | On or off | Passed to tool runner. |
-| Custom GraphQL endpoint wordlist (`-w`) | Tool default | path | Passed to tool runner. |
+| Many aliases in one query | Tool default | On or off | Puts load on the server: one query with 101 aliases. |
+| Many queries in one request | Tool default | On or off | Puts load on the server. |
+| Nested introspection query | Tool default | On or off | Puts load on the server. |
+| Open GraphiQL console | Tool default | On or off | Passed to tool runner. |
+| Many directives in one query | Tool default | On or off | Puts load on the server. |
+| GraphQL URLs | https://example.com/graphql | csv | One per line. Only these URLs are tested. |
+| Errors suggest field names | Tool default | On or off | Passed to tool runner. |
+| Scan even if GraphQL is not found (`-f`) | off | On or off | off |
+| Mutations with GET | Tool default | On or off | Passed to tool runner. |
+| Queries with GET | Tool default | On or off | Passed to tool runner. |
+| Headers (`-H`) | {"Authorization": "Bearer token"} | string | As JSON. Sent with every request. |
+| Introspection is on | Tool default | On or off | Passed to tool runner. |
+| Form requests are accepted | Tool default | On or off | These can make CSRF possible. |
+| Proxy (`-x`) | http://127.0.0.1:8080 | string | Use an address the graphql-cop container can reach. |
+| Trace or debug mode is on | Tool default | On or off | Passed to tool runner. |
+| Detailed error messages | Tool default | On or off | Passed to tool runner. |
+| List of GraphQL paths (`-w`) | /app/wordlists/... | path | Used if a URL has no path. Put the file in the framework's wordlists folder and write its path as /app/wordlists/name. |
 <!-- /generated -->
 
 ## Read the results

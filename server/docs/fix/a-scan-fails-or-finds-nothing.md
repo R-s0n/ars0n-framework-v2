@@ -23,18 +23,22 @@ Most failed or empty scans come from one of six causes: missing prerequisite dat
 ### 2. Check prerequisite inputs
 
 - **httpx, Screenshots, Metadata, or Nuclei found nothing:** Confirm **Consolidate** ran in the current round and produced subdomains or live web servers first.
-- **URL crawlers or attack steps found nothing:** Confirm you ran **Manual Crawl** or **Target URL endpoints > Consolidate** and **Consolidate attack vectors** so endpoints and insertion points exist.
+- **"The last httpx run found no live web servers":** Later tools use the newest finished **httpx** run, also when it found nothing. Check the ports and filters under **Configure** on the **httpx** card, then run it again.
+- **A server is missing from Metadata or the ROI report:** It did not answer the last **httpx** run. Turn on **Show servers that are no longer live** to see it.
+- **"N of M pages gave no screenshot":** These pages did not load in time, also not on a second try alone. Open one in your browser. If it loads there, run **Screenshots** again.
+- **Nuclei says that templates did not run:** The scan names them and the reason. Change your choice under **Configure** on the **Nuclei** card.
+- **URL crawlers or attack steps found nothing:** Confirm you ran **Manual crawling** or **Target URL endpoints > Consolidate** and **Consolidate attack vectors** so endpoints and insertion points exist.
 
 ### 3. Check API keys and provider quotas
 
-- Tools under **Root domains (API key)** (**SecurityTrails**, **GitHub Recon Tools**, **Shodan CLI / API**, **Censys**) require valid keys under **Settings > API keys**.
-- **CTL** queries `crt.sh`, which occasionally returns `429` or `503` under heavy load. Lower the **CTL** rate limit in **Settings > Rate limits** and retry after a few minutes.
+- Tools under **Root domains (API key)** (**SecurityTrails**, **GitHub Recon Tools**, **Shodan CLI / API**, **Censys**) require valid keys under **Settings > API keys**. The card says whether the service refused the key, the plan or the number of requests, or does not know the company. **Shodan** and **Censys** only let paid plans search.
+- **CTL** queries `crt.sh`, which occasionally returns `429` or `503` under heavy load. Retry after a few minutes.
 
 ### 4. Check target rate limiting, WAF blocking, and sessions
 
 - Run [Routing and WAF probe](../tools/routing-and-waf-probe.md) on URL targets to find a safe request rate before fuzzing or crawling.
 - Lower tool rate limits under **Settings > Rate limits** or the tool card's **Configure** dialog. See [Slow down or speed up](../guides/slow-down-or-speed-up.md).
-- For authenticated URL targets, check the **Authentication** step to confirm your session token has not expired (or start **Session Keeper**). See [Keep a session alive](../guides/keep-a-session-alive.md).
+- For authenticated URL targets, check the **Authentication** step to confirm your session token has not expired (or add a session keeper). See [Keep a session alive](../guides/keep-a-session-alive.md).
 
 ### 5. Check container availability and private-IP guards
 
@@ -42,7 +46,7 @@ Most failed or empty scans come from one of six causes: missing prerequisite dat
   ```bash
   docker compose build <service-name>
   ```
-- If you are intentionally scanning an authorized local or private lab (`127.0.0.1`, `10.x`, `192.168.x`), remember that private IPs are blocked by default unless `ARS0N_ALLOW_PRIVATE_TARGETS=true` is set on `api` and `session-keeper`.
+- If you are intentionally scanning an authorized local or private lab (`127.0.0.1`, `10.x`, `192.168.x`), remember that a server install refuses private addresses until you put `ARS0N_ALLOW_PRIVATE_TARGETS=true` in `.env` and run `docker compose up -d`.
 - If an active vector tool withholds a clean verdict, check whether the internal canary `oracle` container is healthy (`docker ps --filter name=oracle`).
 
 ## Still stuck

@@ -11,9 +11,10 @@ import {
   SettingsPane,
   useConfigDraft,
 } from '../components/ui';
+import { countOf } from '../utils/formatters';
 
 const RATE_HELP = {
-  katana: "Sent as -rl. Zero means no cap, which is katana's own default of 150/s.",
+  katana: 'Zero uses the rate of the target, then the one from Settings.',
   gospider: 'GoSpider has no rate flag. Its offered rate is concurrency divided by delay.',
   linkfinder: 'LinkFinder has no pacing of its own. The framework waits this long between JavaScript files.',
 };
@@ -243,7 +244,6 @@ export const CrawlerConfigModal = ({ show, handleClose, activeTarget, tool, onSa
               {switchField('otherSource', 'Third-party sources (-a)')}
               {switchField('includeSubs', 'Include subdomains from third parties')}
               {switchField('includeOtherSource', 'Crawl third-party URLs too (-r)')}
-              {switchField('noRedirect', 'Disable redirects')}
             </>
           ),
         },
@@ -510,7 +510,7 @@ export const CrawlerConfigModal = ({ show, handleClose, activeTarget, tool, onSa
       tabs={tabs}
       draft={draft}
       showReset={false}
-      metaText={hasHostPicker ? `${customHosts ? draft.selection.size : hostTargets.length} hosts` : undefined}
+      metaText={hasHostPicker ? countOf(customHosts ? draft.selection.size : hostTargets.length, 'hosts') : undefined}
     />
   );
 };

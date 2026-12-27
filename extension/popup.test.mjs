@@ -579,7 +579,7 @@ section('a bad line in a block is kept for fixing while the good ones apply');
     'not a host!!: "not a host!!" is not a valid host');
 }
 
-section('a wide rule in a block is confirmed once, then stored');
+section('a rule that needs a confirmation is confirmed once, then stored');
 {
   const posted = [];
   let confirmShown = '';
@@ -595,7 +595,7 @@ section('a wide rule in a block is confirmed once, then stored');
         return {
           ok: false,
           status: 428,
-          text: async () => 'the rule can admit hosts nobody has seen yet. confirm by sending confirm_wide exactly as "~jivo", or bound it.',
+          text: async () => '"~jivo" can admit hosts nobody has seen yet. It has not been saved. To save it anyway, confirm by sending confirm_wide exactly as "~jivo", or bound it.',
           json: async () => ({}),
         };
       }
@@ -618,6 +618,37 @@ section('a wide rule in a block is confirmed once, then stored');
   check('the operator was prompted once', confirmShown.includes('~jivo'), true);
   check('everything applied, so the box is cleared', input.value, '');
   check('summary counts all as added', context.elements.get('scopeRulePreview').textContent, '2 added');
+}
+
+section('a scope rule that was not removed says so');
+
+{
+  const context = buildContext(async () => ({ ok: true }));
+  let answer = { ok: false, status: 403, json: async () => ({ message: 'You do not have permission to access this scope target' }) };
+  context.fetch = async (url, init = {}) => {
+    if (init.method === 'DELETE') {
+      if (answer instanceof Error) throw answer;
+      return answer;
+    }
+    return { ok: true, status: 200, json: async () => ({ rules: [], rules_active: false }) };
+  };
+  const shown = () => context.elements.get('scopeRulePreview')?.textContent || '';
+
+  await context.removeScopeRule('rule-1');
+  check('the popup shows why the framework refused', shown(), 'You do not have permission to access this scope target');
+
+  answer = { ok: false, status: 502, json: async () => { throw new Error('not JSON'); } };
+  await context.removeScopeRule('rule-1');
+  check('a refusal without a reason still shows', shown(), 'The framework did not remove this rule (HTTP 502).');
+
+  answer = new Error('offline');
+  await context.removeScopeRule('rule-1');
+  check('an unreachable framework shows', shown().startsWith('Could not reach the framework'), true);
+
+  context.document.getElementById('scopeRulePreview').textContent = '';
+  answer = { ok: true, status: 200, json: async () => ({}) };
+  await context.removeScopeRule('rule-1');
+  check('a removed rule shows no problem', shown(), '');
 }
 
 /* ------------------------------------------------------------------ */

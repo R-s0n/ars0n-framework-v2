@@ -9,6 +9,7 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -144,23 +145,25 @@ type SessionToken struct {
 	// AutoRefresh opts this token into unattended refresh as it nears expiry, applied only when its flow
 	// is fully automatable and a refresh has worked before. Off by default. See sessionAutoRefreshLoop.
 	AutoRefresh bool `json:"auto_refresh"`
+	// AutoRefreshStopped says why auto-refresh switched itself off, "" when it did not.
+	AutoRefreshStopped string `json:"auto_refresh_stopped,omitempty"`
 	// KeeperName is the session-keeper account this token belongs to (session_keepers.name); '' = not
 	// assigned to any keeper. A keeper seeds only the cookies tagged with its own name. See keeperCookieSeed.
 	KeeperName string `json:"keeper_name"`
 	// OAuth access/refresh-token model (docs/OAUTH_REFRESH_DESIGN.md). All optional; empty means unset.
 	// RefreshTokenID / RefreshFlowID are stored as UUID strings ('' = NULL), like AuthFlowID.
-	RefreshTokenID     string    `json:"refresh_token_id"`     // the refresh-role row that renews this one
-	RefreshFlowID      string    `json:"refresh_flow_id"`      // the headless REFRESH flow (auth_flow_id stays creation)
-	RefreshStrategy    string    `json:"refresh_strategy"`     // oauth_refresh_grant | replay_request | browser_recapture | none
-	RefreshTransport   string    `json:"refresh_transport"`    // headless | browser_only | unknown (capability, not a gate)
-	RefreshMaterialKey string    `json:"refresh_material_key"` // optional writeback JSON key override
+	RefreshTokenID     string `json:"refresh_token_id"`     // the refresh-role row that renews this one
+	RefreshFlowID      string `json:"refresh_flow_id"`      // the headless REFRESH flow (auth_flow_id stays creation)
+	RefreshStrategy    string `json:"refresh_strategy"`     // oauth_refresh_grant | replay_request | browser_recapture | none
+	RefreshTransport   string `json:"refresh_transport"`    // headless | browser_only | unknown (capability, not a gate)
+	RefreshMaterialKey string `json:"refresh_material_key"` // optional writeback JSON key override
 	// CredentialKind is the measured/assigned kind of the value (oauth_access_token, oauth_refresh_token,
 	// jwt, opaque_bearer, ...). It is the credential_kind column (also surfaced nested as profile.kind);
 	// read-only here so the UI and MCP can badge an OAuth token without loading the full profile. Written
 	// by captureOAuthTriad and the profiler, not by the generic token PUT.
 	CredentialKind string    `json:"credential_kind"`
 	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt          time.Time `json:"updated_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 
 	// Profile is what the token characterisation engine measured about this credential: its kind,
 	// its lifetime and the provenance of that lifetime, and whether the session can be refreshed.
@@ -208,7 +211,7 @@ const sessionTokenCols = `t.id::text, t.scope_target_id::text, COALESCE(t.auth_f
 	COALESCE(t.cookie_domain,''), COALESCE(t.cookie_secure,false), COALESCE(t.cookie_httponly,false),
 	COALESCE(t.cookie_samesite,''), t.expires_at, COALESCE(t.is_active,false), COALESCE(t.notes,''),
 	t.last_validated_at, COALESCE(t.last_validation_status,''), COALESCE(t.last_validation_detail,''),
-	t.last_refreshed_at, COALESCE(t.auto_refresh,false),
+	t.last_refreshed_at, COALESCE(t.auto_refresh,false), t.auto_refresh_stopped,
 	COALESCE(t.refresh_token_id::text,''), COALESCE(t.refresh_flow_id::text,''),
 	COALESCE(t.refresh_strategy,''), COALESCE(t.refresh_transport,''),
 	COALESCE(t.refresh_material_key,''), COALESCE(t.credential_kind,''), COALESCE(t.keeper_name,''),
@@ -247,6 +250,7 @@ type SessionTokenView struct {
 	LastValidationDetail string     `json:"last_validation_detail"`
 	LastRefreshedAt      *time.Time `json:"last_refreshed_at"`
 	AutoRefresh          bool       `json:"auto_refresh"`
+	AutoRefreshStopped   string     `json:"auto_refresh_stopped,omitempty"`
 	KeeperName           string     `json:"keeper_name"`
 	RefreshTokenID       string     `json:"refresh_token_id"`
 	RefreshFlowID        string     `json:"refresh_flow_id"`
@@ -319,6 +323,7 @@ func sessionTokenView(t SessionToken) SessionTokenView {
 		LastValidationDetail: t.LastValidationDetail,
 		LastRefreshedAt:      t.LastRefreshedAt,
 		AutoRefresh:          t.AutoRefresh,
+		AutoRefreshStopped:   t.AutoRefreshStopped,
 		KeeperName:           t.KeeperName,
 		RefreshTokenID:       t.RefreshTokenID,
 		RefreshFlowID:        t.RefreshFlowID,
@@ -474,7 +479,23 @@ func CreateSessionToken(w http.ResponseWriter, r *http.Request) {
 	// the engine can read in the time it takes the page to re-render.
 	ReprofileSessionToken(context.Background(), id)
 
-	writeSessionTokenJSON(w, http.StatusCreated, map[string]interface{}{"id": id})
+	writeSessionTokenJSON(w, http.StatusCreated, withRivals(id, map[string]interface{}{"id": id}))
+}
+
+// withRivals switches off the tokens this one replaces in scans, and adds that to the answer.
+func withRivals(tokenID string, answer map[string]interface{}) map[string]interface{} {
+	off, err := switchOffRivals(context.Background(), tokenID)
+	if err != nil {
+		log.Printf("[SESSION-TOKEN] Failed to switch off tokens replaced by %s: %v", tokenID, err)
+	}
+	if len(off) == 0 {
+		return answer
+	}
+	if token, err := loadSessionToken(tokenID); err == nil {
+		answer["detail"] = rivalNote(token, off)
+	}
+	answer["switched_off"] = off
+	return answer
 }
 
 // UpdateSessionToken handles PUT /session-tokens/{id}.
@@ -496,6 +517,7 @@ func UpdateSessionToken(w http.ResponseWriter, r *http.Request) {
 	// the token as it will end up, not as the request happened to describe it. Switching a token
 	// from header to cookie while omitting cookie_name would otherwise pass validation.
 	valueChanged := payload.TokenValue != nil && *payload.TokenValue != token.TokenValue
+	before := token
 	applySessionTokenPayload(&token, payload)
 	if strings.TrimSpace(token.Name) == "" {
 		http.Error(w, "Name is required", http.StatusBadRequest)
@@ -544,6 +566,9 @@ func UpdateSessionToken(w http.ResponseWriter, r *http.Request) {
 		  last_validation_status = $18, last_validation_detail = $19, token_role = $21,
 		  auto_refresh = $22, refresh_token_id = $23, refresh_flow_id = $24, refresh_strategy = $25,
 		  refresh_transport = $26, refresh_material_key = $27,
+		  activated_at = CASE WHEN $16 AND NOT is_active THEN NOW() ELSE activated_at END,
+		  keeper_harvested = keeper_harvested AND NOT $28,
+		  auto_refresh_stopped = CASE WHEN $29 THEN '' ELSE auto_refresh_stopped END,
 		  updated_at = NOW()
 		WHERE id = $20`,
 		nullUUID(token.AuthFlowID), token.Name, token.TokenType, token.HeaderName, token.CookieName,
@@ -552,7 +577,8 @@ func UpdateSessionToken(w http.ResponseWriter, r *http.Request) {
 		DeriveSessionTokenExpiry(token.TokenValue, expiresAt),
 		token.IsActive, token.Notes, validationStatus, validationDetail, tokenID, token.TokenRole,
 		token.AutoRefresh, nullUUID(token.RefreshTokenID), nullUUID(token.RefreshFlowID),
-		token.RefreshStrategy, token.RefreshTransport, token.RefreshMaterialKey)
+		token.RefreshStrategy, token.RefreshTransport, token.RefreshMaterialKey, valueChanged,
+		payload.AutoRefresh != nil)
 	if err != nil {
 		log.Printf("[SESSION-TOKEN] Failed to update token %s: %v", tokenID, err)
 		http.Error(w, "Failed to update session token", http.StatusInternalServerError)
@@ -565,8 +591,19 @@ func UpdateSessionToken(w http.ResponseWriter, r *http.Request) {
 	// The value may have been replaced, and a profile of the previous credential is worse than no
 	// profile at all, so it is re-measured rather than left to go stale.
 	ReprofileSessionToken(context.Background(), tokenID)
+	if token.AutoRefresh && !before.AutoRefresh {
+		// Failures before this moment no longer count against it.
+		recordSessionTokenEvent(tokenID, "auto_refresh", "on", "Auto-refresh was switched on.", nil)
+	}
 
-	writeSessionTokenJSON(w, http.StatusOK, map[string]interface{}{"updated": result.RowsAffected()})
+	answer := map[string]interface{}{"updated": result.RowsAffected()}
+	// Only when this edit switched the token on or moved it. Editing the notes must not change which
+	// account scans use.
+	if !before.IsActive || before.slot() != token.slot() || before.CookieDomain != token.CookieDomain ||
+		!slices.Equal(before.ScopeDomains, token.ScopeDomains) {
+		answer = withRivals(tokenID, answer)
+	}
+	writeSessionTokenJSON(w, http.StatusOK, answer)
 }
 
 // DeleteSessionToken handles DELETE /session-tokens/{id}.
@@ -589,10 +626,10 @@ func DeleteSessionToken(w http.ResponseWriter, r *http.Request) {
 
 // ActivateSessionToken handles POST /session-tokens/{id}/activate.
 //
-// Activating a token deliberately does not deactivate any other. A working session is frequently
-// more than one credential: a session cookie plus the CSRF header that has to accompany it, or a
-// bearer token plus a tenant header. Treating activation as a radio button would silently switch
-// off the second half of every one of those and turn a working setup into 403s.
+// Activating a token leaves every token that fills a different header or cookie on. A working session
+// is frequently more than one credential: a session cookie plus the CSRF header that has to accompany
+// it, or a bearer token plus a tenant header. A token that fills the SAME header or cookie on the same
+// host cannot be sent next to this one, so it is switched off and the answer names it.
 func ActivateSessionToken(w http.ResponseWriter, r *http.Request) {
 	tokenID := sessionTokenIDFrom(r)
 
@@ -606,7 +643,9 @@ func ActivateSessionToken(w http.ResponseWriter, r *http.Request) {
 	active := payload.Active == nil || *payload.Active
 
 	result, err := dbPool.Exec(context.Background(),
-		`UPDATE session_tokens SET is_active = $1, updated_at = NOW() WHERE id = $2`, active, tokenID)
+		`UPDATE session_tokens SET is_active = $1, updated_at = NOW(),
+		   activated_at = CASE WHEN $1 THEN NOW() ELSE activated_at END
+		 WHERE id = $2`, active, tokenID)
 	if err != nil {
 		log.Printf("[SESSION-TOKEN] Failed to set active on %s: %v", tokenID, err)
 		http.Error(w, "Failed to update session token", http.StatusInternalServerError)
@@ -621,10 +660,10 @@ func ActivateSessionToken(w http.ResponseWriter, r *http.Request) {
 	if active {
 		state = "activated"
 	}
-	recordSessionTokenEvent(tokenID, "activate", state,
-		"Set to "+state+" by the operator. Other tokens on this target were left alone.", nil)
+	recordSessionTokenEvent(tokenID, "activate", state, "Set to "+state+" by the operator.", nil)
 
-	writeSessionTokenJSON(w, http.StatusOK, map[string]interface{}{"updated": result.RowsAffected()})
+	writeSessionTokenJSON(w, http.StatusOK,
+		withRivals(tokenID, map[string]interface{}{"updated": result.RowsAffected()}))
 }
 
 // ---------------------------------------------------------------------------
@@ -859,6 +898,8 @@ func ParseSessionTokens(w http.ResponseWriter, r *http.Request) {
 		// name seeds exactly these cookies. Optional; '' leaves them unassigned (the single-account
 		// keeper still picks them up via its untagged fallback). See keeperCookieSeed.
 		KeeperName string `json:"keeper_name"`
+		// Host is where the values came from, for a login that runs on another host than the target.
+		Host string `json:"host"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		http.Error(w, "Invalid request body", http.StatusBadRequest)
@@ -868,24 +909,46 @@ func ParseSessionTokens(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "raw is required", http.StatusBadRequest)
 		return
 	}
-	parsed := ParseRawSessionTokens(payload.Raw, scopeTargetHost(scopeTargetID))
+	raw, host := payload.Raw, scopeTargetHost(scopeTargetID)
+	if h := strings.TrimSpace(payload.Host); h != "" {
+		host = h
+	}
+	if isCurlCommand(raw) {
+		lines, curlHost, err := curlCredentialLines(raw)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		raw = strings.Join(lines, "\n")
+		if curlHost != "" {
+			host = curlHost
+		}
+		if len(ParseRawSessionTokens(raw, host)) == 0 {
+			http.Error(w, "This curl command has no cookies and no Authorization header. Copy a request that "+
+				"was sent while you were signed in, then paste it again.", http.StatusBadRequest)
+			return
+		}
+	}
+	parsed := ParseRawSessionTokens(raw, host)
 	if len(parsed) == 0 {
 		http.Error(w, "Nothing in that paste looked like a cookie, a Cookie header or an "+
 			"Authorization header.", http.StatusBadRequest)
 		return
 	}
 
-	// Pasting a credential is an act of intent: the operator wants it used. Activating by default
-	// is safe here only because activation is additive, so this cannot switch anything else off.
+	// Pasting a credential is an act of intent: the operator wants it used. When it takes the place of
+	// another account's token in scans, the answer says so.
 	activate := payload.Activate == nil || *payload.Activate
 	explicitName := strings.TrimSpace(payload.Name)
 
 	tokens := []SessionToken{}
+	replaced, switchedOff, notes := []string{}, []string{}, []string{}
 	for i := range parsed {
 		token := parsed[i]
 		token.ScopeTargetID = scopeTargetID
 		token.AuthFlowID = strings.TrimSpace(payload.AuthFlowID)
 		token.IsActive = activate
+		token.KeeperName = strings.TrimSpace(payload.KeeperName)
 
 		if explicitName != "" {
 			// One name cannot label six cookies, so it becomes a prefix when the paste carried
@@ -901,10 +964,24 @@ func ParseSessionTokens(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		stored, err := upsertParsedSessionToken(token, explicitName != "")
+		stored, replacedValue, err := upsertParsedSessionToken(token, explicitName, "")
 		if err != nil {
 			log.Printf("[SESSION-TOKEN] Failed to store parsed token %q: %v", token.Name, err)
 			continue
+		}
+		if replacedValue && !slices.ContainsFunc(tokens, func(t SessionToken) bool { return t.ID == stored.ID }) {
+			replaced = append(replaced, stored.Name)
+			notes = append(notes, fmt.Sprintf("Replaced the stored value of %q.", stored.Name))
+		}
+		if activate {
+			off, err := switchOffRivals(r.Context(), stored.ID)
+			if err != nil {
+				log.Printf("[SESSION-TOKEN] Failed to switch off tokens replaced by %q: %v", stored.Name, err)
+			}
+			if note := rivalNote(stored, off); note != "" {
+				switchedOff = append(switchedOff, off...)
+				notes = append(notes, note)
+			}
 		}
 		if keeperName := strings.TrimSpace(payload.KeeperName); keeperName != "" && stored.TokenType == "cookie" && stored.ID != "" {
 			if _, err := dbPool.Exec(r.Context(),
@@ -923,7 +1000,10 @@ func ParseSessionTokens(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The same projection the list uses.
-	writeSessionTokenJSON(w, http.StatusOK, map[string]interface{}{"tokens": sessionTokenViews(tokens)})
+	writeSessionTokenJSON(w, http.StatusOK, map[string]interface{}{
+		"tokens": sessionTokenViews(tokens), "replaced": replaced, "switched_off": switchedOff,
+		"detail": strings.Join(notes, " "),
+	})
 }
 
 // cookieHeaderFromCaptureHeaders pulls the request-side Cookie header out of a stored capture's
@@ -963,10 +1043,11 @@ func sessionHostMatches(captureHost, tokenHost string) bool {
 // host, optionally only after `since`. This is what browser re-capture reads: the operator logs in in
 // their real browser (past Cloudflare, past the OAuth/IdP interactive steps) with the extension
 // recording, and the fresh session rides in the Cookie header of the requests it captured.
+//
+// Recorded logins count as much as crawl captures. Cookies that a later answer set are laid over the
+// header, because the login request itself still carries the cookie from before the login.
 func freshestCapturedCookieHeader(scopeTargetID, host, since string) (string, error) {
-	query := `SELECT COALESCE(url,''), headers FROM manual_crawl_captures
-	          WHERE scope_target_id = $1 AND headers IS NOT NULL AND headers::text ILIKE '%cookie%'`
-	args := []interface{}{scopeTargetID}
+	var newerThan interface{}
 	if s := strings.TrimSpace(since); s != "" {
 		// Fail CLOSED on a malformed since. The whole point of this filter is to reject a capture older
 		// than the moment the operator opened the panel, so if the timestamp cannot be parsed we must
@@ -980,30 +1061,75 @@ func freshestCapturedCookieHeader(scopeTargetID, host, since string) (string, er
 		if perr != nil {
 			return "", fmt.Errorf("since must be an RFC3339 timestamp (e.g. 2026-09-28T09:00:00Z), got %q", s)
 		}
-		query += ` AND timestamp > $2`
-		args = append(args, ts)
+		newerThan = ts
 	}
-	query += ` ORDER BY timestamp DESC LIMIT 500`
 
-	rows, err := dbPool.Query(context.Background(), query, args...)
+	rows, err := dbPool.Query(context.Background(), `
+		SELECT url, headers, response_headers FROM (
+			SELECT COALESCE(url,'') AS url, headers, response_headers, timestamp AS at, 0 AS seq
+			FROM manual_crawl_captures WHERE scope_target_id = $1
+			UNION ALL
+			SELECT r.url, r.request_headers, jsonb_build_object('set-cookie', r.set_cookies), r.occurred_at, r.seq
+			FROM auth_recorded_requests r JOIN auth_recordings a ON a.id = r.recording_id
+			WHERE a.scope_target_id = $1
+		) c
+		WHERE ($2::timestamp IS NULL OR at > $2::timestamp)
+		  AND (headers::text ILIKE '%cookie%' OR response_headers::text ILIKE '%set-cookie%')
+		ORDER BY at DESC, seq DESC LIMIT 500`, scopeTargetID, newerThan)
 	if err != nil {
 		return "", err
 	}
 	defer rows.Close()
+
+	names := []string{}
+	issued := map[string]string{} // "" for a cookie the app deleted
 	for rows.Next() {
 		var url string
-		var headers []byte
-		if rows.Scan(&url, &headers) != nil {
+		var requestHeaders, responseHeaders []byte
+		if rows.Scan(&url, &requestHeaders, &responseHeaders) != nil {
 			continue
 		}
 		if !sessionHostMatches(flowURLHost(url), host) {
 			continue
 		}
-		if ck := cookieHeaderFromCaptureHeaders(headers); strings.TrimSpace(ck) != "" {
-			return ck, nil
+
+		var answer map[string]interface{}
+		_ = json.Unmarshal(responseHeaders, &answer)
+		cookies := (&http.Response{Header: http.Header{"Set-Cookie": capturedSetCookies(answer)}}).Cookies()
+		for i := len(cookies) - 1; i >= 0; i-- {
+			c := cookies[i]
+			if _, newer := issued[c.Name]; newer {
+				continue
+			}
+			names = append(names, c.Name)
+			issued[c.Name] = c.Value
+			if c.MaxAge < 0 {
+				issued[c.Name] = ""
+			}
+		}
+
+		if sent := cookieHeaderFromCaptureHeaders(requestHeaders); strings.TrimSpace(sent) != "" {
+			return layCookiesOver(sent, names, issued), nil
 		}
 	}
-	return "", rows.Err()
+	return layCookiesOver("", names, issued), rows.Err()
+}
+
+// layCookiesOver replaces or adds the issued cookies in a Cookie header and leaves out the deleted ones.
+func layCookiesOver(header string, names []string, issued map[string]string) string {
+	kept := []string{}
+	for _, pair := range strings.Split(header, ";") {
+		name, _, _ := strings.Cut(strings.TrimSpace(pair), "=")
+		if _, replaced := issued[name]; name != "" && !replaced {
+			kept = append(kept, strings.TrimSpace(pair))
+		}
+	}
+	for _, name := range names {
+		if issued[name] != "" {
+			kept = append(kept, name+"="+issued[name])
+		}
+	}
+	return strings.Join(kept, "; ")
 }
 
 // RecaptureSessionToken handles POST /session-tokens/{id}/refresh-recapture. It refreshes a session
@@ -1039,7 +1165,7 @@ func RecaptureSessionToken(w http.ResponseWriter, r *http.Request) {
 
 	host := ""
 	if len(token.ScopeDomains) > 0 {
-		host = token.ScopeDomains[0]
+		host = strings.TrimPrefix(token.ScopeDomains[0], "*.")
 	}
 	if host == "" {
 		_, host, _ = ScopeTargetBase(token.ScopeTargetID)
@@ -1087,6 +1213,28 @@ func RecaptureSessionToken(w http.ResponseWriter, r *http.Request) {
 	}
 
 	parsed := ParseRawSessionTokens("Cookie: "+cookieHeader, host)
+	// A browser that is logged out sends cookies too. They must not replace a value that still works.
+	for _, t := range parsed {
+		if !strings.EqualFold(t.CookieName, token.CookieName) || t.TokenValue == token.TokenValue {
+			continue
+		}
+		candidate := token
+		candidate.TokenValue, candidate.ExpiresAt = t.TokenValue, t.ExpiresAt
+		if status, _, _ := runSessionTokenValidation(candidate); status == tokenStatusActive {
+			break
+		}
+		if stored, _, _ := runSessionTokenValidation(token); stored == tokenStatusActive {
+			detail := fmt.Sprintf("The captured %s cookie does not look signed in and the stored value still works, "+
+				"so the stored value was kept. Log in in your browser, then re-capture.", token.CookieName)
+			recordSessionTokenEvent(tokenID, "refresh", "login_failed", detail, nil)
+			writeSessionTokenJSON(w, http.StatusOK, map[string]interface{}{
+				"status": "login_failed", "detail": detail, "new_value_set": false,
+			})
+			return
+		}
+		break
+	}
+
 	updated := []SessionToken{}
 	skipped := 0
 	for i := range parsed {
@@ -1096,11 +1244,13 @@ func RecaptureSessionToken(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		t.ScopeTargetID = token.ScopeTargetID
-		t.IsActive = true
+		t.KeeperName = token.KeeperName
+		// Renewing a session must not change which account scans use.
+		t.IsActive = token.IsActive
 		if err := normalizeSessionTokenWiring(&t); err != nil {
 			continue
 		}
-		stored, err := upsertParsedSessionToken(t, false)
+		stored, _, err := upsertParsedSessionToken(t, "", token.ID)
 		if err != nil {
 			log.Printf("[SESSION-TOKEN] recapture upsert failed for %q: %v", t.Name, err)
 			continue
@@ -1116,11 +1266,10 @@ func RecaptureSessionToken(w http.ResponseWriter, r *http.Request) {
 
 	skippedNote := ""
 	if skipped > 0 {
-		skippedNote = fmt.Sprintf(" %d other cookie(s) in the jar (analytics / consent / tracking) were "+
-			"left alone.", skipped)
+		skippedNote = fmt.Sprintf(" Other cookies left alone, such as analytics or consent: %d.", skipped)
 	}
-	detail := fmt.Sprintf("Re-captured %d value(s) from the browser session on %s, credential and "+
-		"companions together.%s", len(updated), host, skippedNote)
+	detail := fmt.Sprintf("Captured %s again from the browser session on %s.%s",
+		plural(len(updated), "value"), host, skippedNote)
 	recordSessionTokenEvent(tokenID, "refresh", "recaptured", detail, nil)
 	writeSessionTokenJSON(w, http.StatusOK, map[string]interface{}{
 		"status": "recaptured", "detail": detail, "new_value_set": true,
@@ -1146,50 +1295,50 @@ func sinceSuffix(since string) string {
 	return " after you started this re-capture"
 }
 
-// upsertParsedSessionToken writes one parsed token, updating the row with the same identity on this
-// target rather than adding a second one.
+// upsertParsedSessionToken writes one parsed token. It renews the stored row when this is the same
+// session again, and adds a row when it is another one. replaced says a different stored value was
+// overwritten.
 //
 // Re-pasting is the normal case, not the edge case: the operator's session expires, they log in
 // again, copy the fresh Cookie header and paste it. Inserting a new row every time leaves the dead
-// value still marked active alongside the new one, both get sent, and the scan behaves as though
-// the paste never happened.
-func upsertParsedSessionToken(token SessionToken, overwriteName bool) (SessionToken, error) {
+// value next to the new one.
+//
+// The same session means the same cookie or header on the same host, and the same name when the
+// operator gave one. Without the name check, pasting Bob's cookie overwrote Alice's.
+// preferID is the row to renew when several match, for a caller that already knows it.
+func upsertParsedSessionToken(token SessionToken, givenName, preferID string) (stored SessionToken, replaced bool, err error) {
 	ctx := context.Background()
 
-	var existingID, existingFlowID string
-	err := dbPool.QueryRow(ctx, `
-		SELECT id::text, COALESCE(auth_flow_id::text,'')
-		FROM session_tokens
-		WHERE scope_target_id = $1 AND token_type = $2
-		  AND COALESCE(cookie_name,'') = $3
-		  AND COALESCE(header_name,'') = $4
-		  AND COALESCE(param_name,'') = $5
-		ORDER BY created_at ASC
-		LIMIT 1`,
-		token.ScopeTargetID, token.TokenType, token.CookieName, token.HeaderName,
-		token.ParamName).Scan(&existingID, &existingFlowID)
-
-	if err != nil || existingID == "" {
+	existing, err := findParsedSessionToken(ctx, token, givenName, preferID)
+	if err != nil {
+		return SessionToken{}, false, err
+	}
+	if existing == nil {
 		id, insertErr := insertSessionToken(token)
 		if insertErr != nil {
-			return SessionToken{}, insertErr
+			return SessionToken{}, false, insertErr
 		}
 		recordSessionTokenEvent(id, "parsed", "created",
 			fmt.Sprintf("Parsed from a raw paste as a %s token.", token.TokenType), nil)
 		ReprofileSessionToken(ctx, id)
-		return loadSessionToken(id)
+		stored, err = loadSessionToken(id)
+		return stored, false, err
 	}
+	existingID := existing.ID
+	replaced = existing.TokenValue != "" && existing.TokenValue != token.TokenValue
 
 	// A paste that did not name a flow must not unlink the one already attached: the link is what
 	// makes the token refreshable, and losing it is only noticed when refresh stops working.
 	flowID := token.AuthFlowID
 	if flowID == "" {
-		flowID = existingFlowID
+		flowID = existing.AuthFlowID
 	}
-
-	nameExpr := token.Name
-	if !overwriteName {
-		nameExpr = ""
+	if token.saysNothingAboutScope() {
+		// A Cookie or Authorization header carries only the value, so what was known about where the
+		// token belongs still holds.
+		token.ScopeDomains, token.CookieDomain, token.CookiePath = existing.ScopeDomains, existing.CookieDomain, existing.CookiePath
+		token.CookieSecure, token.CookieHTTPOnly = existing.CookieSecure, existing.CookieHTTPOnly
+		token.CookieSameSite = existing.CookieSameSite
 	}
 
 	// The verdict on file describes the value being replaced, so it is cleared rather than left to
@@ -1199,18 +1348,19 @@ func upsertParsedSessionToken(token SessionToken, overwriteName bool) (SessionTo
 		  token_value = $1, value_prefix = $2, scope_domains = $3, cookie_path = $4,
 		  cookie_domain = $5, cookie_secure = $6, cookie_httponly = $7, cookie_samesite = $8,
 		  expires_at = $9, auth_flow_id = $10,
-		  name = CASE WHEN $11 = '' THEN name ELSE $11 END,
-		  is_active = is_active OR $12,
+		  is_active = is_active OR $11,
+		  activated_at = CASE WHEN $11 THEN NOW() ELSE activated_at END,
+		  keeper_harvested = FALSE,
 		  last_validation_status = '', last_validation_detail = '', updated_at = NOW()
-		WHERE id = $13`,
+		WHERE id = $12`,
 		token.TokenValue, token.ValuePrefix, token.ScopeDomains, token.CookiePath,
 		token.CookieDomain, token.CookieSecure, token.CookieHTTPOnly, token.CookieSameSite,
 		// Same derivation as the insert path. Writing the raw value here set expires_at back to NULL
 		// whenever a bearer JWT was re-pasted, and a NULL expiry reads as "never expires" everywhere
 		// downstream, which is how a dead token kept passing every check.
 		DeriveSessionTokenExpiry(token.TokenValue, token.ExpiresAt),
-		nullUUID(flowID), nameExpr, token.IsActive, existingID); err != nil {
-		return SessionToken{}, err
+		nullUUID(flowID), token.IsActive, existingID); err != nil {
+		return SessionToken{}, false, err
 	}
 
 	recordSessionTokenEvent(existingID, "parsed", "updated",
@@ -1218,7 +1368,56 @@ func upsertParsedSessionToken(token SessionToken, overwriteName bool) (SessionTo
 	// A pasted value is a DIFFERENT credential, so the stored characterisation describes something
 	// that is no longer here. Re-measure before anybody reads it.
 	ReprofileSessionToken(ctx, existingID)
-	return loadSessionToken(existingID)
+	stored, err = loadSessionToken(existingID)
+	return stored, replaced, err
+}
+
+// saysNothingAboutScope reports whether a parsed token came without any cookie attribute, as every
+// Cookie header does.
+func (t SessionToken) saysNothingAboutScope() bool {
+	return t.CookieDomain == "" && !t.CookieSecure && !t.CookieHTTPOnly && t.CookieSameSite == "" &&
+		t.ExpiresAt == nil && (t.CookiePath == "" || t.CookiePath == "/")
+}
+
+// findParsedSessionToken finds the stored row a parsed token renews, or nil when it is a new session.
+func findParsedSessionToken(ctx context.Context, token SessionToken, givenName, preferID string) (*SessionToken, error) {
+	rows, err := dbPool.Query(ctx, `SELECT `+sessionTokenCols+sessionTokenFrom+`
+		WHERE t.scope_target_id = $1 AND t.token_type = $2
+		  AND COALESCE(t.cookie_name,'') = $3 AND COALESCE(t.header_name,'') = $4
+		  AND COALESCE(t.param_name,'') = $5
+		  -- A paste for one keeper account must not land on another account's row.
+		  AND ($6 = '' OR t.keeper_name IN ('', $6))
+		ORDER BY (t.id::text = $7) DESC, (t.keeper_name = $6) DESC, t.is_active DESC, t.activated_at DESC,
+		         t.created_at ASC`,
+		token.ScopeTargetID, token.TokenType, token.CookieName, token.HeaderName, token.ParamName,
+		token.KeeperName, preferID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	defaultDomain := RegistrableDomain(scopeTargetHost(token.ScopeTargetID))
+	scopes := normaliseTokenScopes(token.ScopeDomains, token.CookieDomain, defaultDomain)
+	// A paste of several cookies names each one "Alice (sid)", and a later paste of one says "Alice".
+	names := []string{givenName, token.Name, fmt.Sprintf("%s (%s)", givenName, token.CookieName+token.HeaderName)}
+	for rows.Next() {
+		row, err := scanSessionToken(rows)
+		if err != nil {
+			return nil, err
+		}
+		if givenName != "" && !slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, row.Name) }) {
+			continue
+		}
+		for _, stored := range normaliseTokenScopes(row.ScopeDomains, row.CookieDomain, defaultDomain) {
+			wide := token.saysNothingAboutScope() && tokenScopeIsDomain(stored, row.CookieDomain, row.KeeperName)
+			for _, scope := range scopes {
+				if stored == scope || (wide && hostWithinDomain(scope, strings.TrimPrefix(stored, "*."))) {
+					return &row, nil
+				}
+			}
+		}
+	}
+	return nil, rows.Err()
 }
 
 // ---------------------------------------------------------------------------
@@ -1289,7 +1488,7 @@ func runSessionTokenValidation(token SessionToken) (string, string, map[string]i
 				"succeeds with it, not an honoured/not-honoured check.", evidence
 	}
 
-	_, host, base := ScopeTargetBase(token.ScopeTargetID)
+	host, base := targetBaseURL(context.Background(), token.ScopeTargetID)
 	if host == "" || base == "" {
 		return tokenStatusError,
 			"Could not work out this scope target's base URL, so there was nowhere to send the " +
@@ -1433,10 +1632,35 @@ func runSessionTokenValidation(token SessionToken) (string, string, map[string]i
 	anonRefused := anon.Status == 401 || anon.Status == 403 ||
 		(anon.IsRedirect() && LooksLikeAuthRedirect(anon.Location))
 
-	// Both arms refused equivalently: the probe refuses everyone, so it says nothing about the
-	// session. Inconclusive (tokenStatusError, which SessionStillHonoured proceeds past), credential
-	// stays attached, the scan runs and reports what the target actually does.
+	// Both arms refused equivalently. A dead cookie gets the same answer as no cookie, so on an address
+	// that is known to let this session in, that is the end of the session.
+	//
+	// Anywhere else the probe may refuse everyone, so it says nothing about the session. Inconclusive
+	// (tokenStatusError, which SessionStillHonoured proceeds past), credential stays attached, the scan
+	// runs and reports what the target actually does.
 	if authedRefused && anonRefused && ResponsesEquivalent(authedFP, anonFP) {
+		switch probeWorkedFor(token, target) {
+		case probeWorkedInFlow:
+			// The flow sends every cookie of the session and this check sent one value, which may not be
+			// enough alone. What counts is whether a scan is still signed in, so ask with what a scan sends.
+			if whole := wholeSessionMaterial(token, host); whole != nil {
+				all := client.Do(ctx, ScanRequest{
+					URL: token.ApplyToURL(target), Method: http.MethodGet, Auth: whole, ReadBody: true})
+				if all.Err != nil || !ResponsesEquivalent(BuildFingerprint(all), anonFP) {
+					return tokenStatusError, fmt.Sprintf(
+						"%s refused this value on its own, but not together with the other saved values of "+
+							"this target, so this value alone cannot be graded. The scan will proceed.",
+						target), evidence
+				}
+			}
+			evidence["session_known_from"] = probeWorkedInFlow
+			return tokenStatusExpired, sessionEndedDetail(target, authed.Status, authedFP,
+				"let the linked auth flow in"), evidence
+		case probeWorkedBefore:
+			evidence["session_known_from"] = probeWorkedBefore
+			return tokenStatusExpired, sessionEndedDetail(target, authed.Status, authedFP,
+				"let this session in at an earlier check"), evidence
+		}
 		return tokenStatusError, fmt.Sprintf(
 			"Could not confirm the session from here: %s refused BOTH the authenticated request and the "+
 				"anonymous control the same way (%s both ways). An endpoint that refuses everyone - an "+
@@ -1468,6 +1692,7 @@ func runSessionTokenValidation(token SessionToken) (string, string, map[string]i
 		anonAuthChallenge := anon.Status == 401 ||
 			(anon.IsRedirect() && LooksLikeAuthRedirect(anon.Location))
 		if authed.Status == 403 && anonAuthChallenge {
+			rememberAcceptedProbe(token, target, anon.Status)
 			return tokenStatusActive, fmt.Sprintf(
 				"The authenticated request got 403 (forbidden) while the anonymous control got %s. A 403 is "+
 					"an authorization verdict, so the credential was ACCEPTED as an identity and then denied "+
@@ -1483,10 +1708,18 @@ func runSessionTokenValidation(token SessionToken) (string, string, map[string]i
 	}
 
 	if ResponsesEquivalent(authedFP, anonFP) {
+		// Neither was refused, but this address did tell the session from a stranger before. An error page
+		// is the same for everyone and says nothing.
+		if authed.Status < 400 && probeWorkedFor(token, target) == probeWorkedBefore {
+			evidence["session_known_from"] = probeWorkedBefore
+			return tokenStatusExpired, fmt.Sprintf(
+				"%s now answers the same way with the token as without it (%s both ways). At an earlier check "+
+					"it answered this session differently, so the session has ended. Refresh it or paste a new "+
+					"value.", target, FingerprintSummary(authedFP)), evidence
+		}
 		// The two arms matched and neither was refused. Against the base URL that is expected even for a
 		// live token (a static landing page or SPA shell answers identically signed in or out), so it is
-		// inconclusive rather than dead. Against a discriminating probe a match is real evidence the
-		// credential is not honoured. Return inconclusive for base_url (tokenStatusError, which
+		// inconclusive rather than dead. Return inconclusive for base_url (tokenStatusError, which
 		// SessionStillHonoured proceeds past) so the credential is still attached and the scan runs.
 		if probeSource == "base_url" {
 			return tokenStatusError, fmt.Sprintf(
@@ -1498,15 +1731,96 @@ func runSessionTokenValidation(token SessionToken) (string, string, map[string]i
 					"callers and the next check can settle it.",
 				FingerprintSummary(authedFP)), evidence
 		}
-		return tokenStatusNotHonoured, fmt.Sprintf(
-			"%s answered the same way with the token as without it (%s both ways), and that endpoint "+
-				"refuses anonymous callers, so the credential is not being honoured.",
+		// Some apps show the login form with a 200 on a protected page. Then a match does mean that the
+		// credential is not honoured. Any other match only says that this page is the same for everyone.
+		if looksLikeLoginBody(anon.Body) {
+			return tokenStatusNotHonoured, fmt.Sprintf(
+				"%s answered with its login form, with the token as well as without it (%s both ways), so the "+
+					"credential is not being honoured.", target, FingerprintSummary(authedFP)), evidence
+		}
+		return tokenStatusError, fmt.Sprintf(
+			"Could not confirm the session from here: %s answered the same way with the token as without it "+
+				"(%s both ways), and it does not ask anyone to log in, so it cannot tell a live session from a "+
+				"dead one. The credential is still attached and the scan will proceed.",
 			target, FingerprintSummary(authedFP)), evidence
 	}
 
+	if authed.Status < 400 {
+		rememberAcceptedProbe(token, target, anon.Status)
+	}
 	return tokenStatusActive, fmt.Sprintf(
 		"The target answered differently with the token (%s) than without it (%s), so it is being "+
 			"honoured.", FingerprintSummary(authedFP), FingerprintSummary(anonFP)), evidence
+}
+
+// How an address is known to let this session in while it is alive.
+const (
+	probeWorkedBefore = "earlier_check"  // a check of this very token was answered differently there
+	probeWorkedInFlow = "auth_flow_step" // the linked flow opened it with a 2xx when it last ran
+)
+
+// probeWorkedFor says how target is known to tell this session from a stranger, or "" when it is not.
+func probeWorkedFor(token SessionToken, target string) string {
+	var accepted string
+	if dbPool.QueryRow(context.Background(),
+		`SELECT accepted_probe_url FROM session_tokens WHERE id::text = $1`, token.ID).Scan(&accepted) == nil &&
+		accepted == target {
+		return probeWorkedBefore
+	}
+	if token.AuthFlowID == "" {
+		return ""
+	}
+	baseURL, err := getFlowBaseURL(token.AuthFlowID)
+	if err != nil {
+		return ""
+	}
+	steps, err := getStepsByFlow(token.AuthFlowID)
+	if err != nil {
+		return ""
+	}
+	for _, s := range steps {
+		if s.ResponseStatus != nil && *s.ResponseStatus >= 200 && *s.ResponseStatus < 300 &&
+			parseRawRequestParts(s.RawRequest).Method == http.MethodGet && stepURL(s, baseURL) == target {
+			return probeWorkedInFlow
+		}
+	}
+	return ""
+}
+
+// rememberAcceptedProbe stores the address where a check saw this session work. An anonymous answer that
+// was a rate limit or a server error differs from any page, so it proves nothing.
+func rememberAcceptedProbe(token SessionToken, target string, anonStatus int) {
+	if anonStatus == http.StatusTooManyRequests || anonStatus >= 500 {
+		return
+	}
+	if _, err := dbPool.Exec(context.Background(), `
+		UPDATE session_tokens SET accepted_probe_url = $1
+		WHERE id::text = $2 AND accepted_probe_url <> $1`, target, token.ID); err != nil {
+		log.Printf("[SESSION-TOKEN] Failed to store the accepted probe of %s: %v", token.ID, err)
+	}
+}
+
+// wholeSessionMaterial is what a scan would send to host, with this token's own value on top. nil when
+// the token is all there is.
+func wholeSessionMaterial(token SessionToken, host string) *ScopedAuthMaterial {
+	scan, _ := LoadScopedAuthContext(token.ScopeTargetID).For(host)
+	own := token.AuthMaterial(host)
+	whole := scan.merge(host, own)
+	if whole != nil && own != nil && whole.Cookies == own.Cookies && len(whole.Headers) == len(own.Headers) {
+		return nil
+	}
+	return whole
+}
+
+// sessionEndedDetail is the verdict on a page that used to let the session in and now refuses it.
+func sessionEndedDetail(target string, status int, fp ResponseFingerprint, before string) string {
+	detail := fmt.Sprintf(
+		"The session has ended: %s refused it the same way as a request without one (%s both ways), and that "+
+			"address %s. Refresh the session or paste a new value.", target, FingerprintSummary(fp), before)
+	if status == http.StatusForbidden {
+		detail += " If a new session gets the same answer, the target may be blocking the framework."
+	}
+	return detail
 }
 
 // ---------------------------------------------------------------------------
@@ -1612,13 +1926,14 @@ func refreshCompanionCookies(scopeTargetID, excludeTokenID string, setCookies []
 // The Set-Cookie lines the replay produced are written to issuedCookies when it is non-nil, so the
 // caller can refresh companion values out of the same login response that issued the credential.
 func replayFlowForToken(token SessionToken, issuedCookies *[]string) (string, *time.Time, map[string]interface{}, error) {
-	evidence := map[string]interface{}{"auth_flow_id": token.AuthFlowID}
+	flowID := refreshFlowIDFor(token)
+	evidence := map[string]interface{}{"auth_flow_id": flowID}
 
-	baseURL, err := getFlowBaseURL(token.AuthFlowID)
+	baseURL, err := getFlowBaseURL(flowID)
 	if err != nil {
 		return "", nil, evidence, fmt.Errorf("the linked auth flow no longer exists")
 	}
-	steps, err := getStepsByFlow(token.AuthFlowID)
+	steps, err := getStepsByFlow(flowID)
 	if err != nil {
 		return "", nil, evidence, fmt.Errorf("could not read the flow's steps: %w", err)
 	}
@@ -1635,6 +1950,8 @@ func replayFlowForToken(token SessionToken, issuedCookies *[]string) (string, *t
 	// per-request CSRF token could never be reissued: every refresh would re-send a stale token and
 	// be refused, and the operator would see a flow that works by hand and not on a refresh.
 	vars := map[string]string{}
+	seedStoredTokenVars(vars, token)
+	scope := LoadScanScope(token.ScopeTargetID)
 
 	for _, step := range steps {
 		request, _, refusal := prepareStepRequest(step.RawRequest, vars)
@@ -1650,8 +1967,8 @@ func replayFlowForToken(token SessionToken, issuedCookies *[]string) (string, *t
 			continue
 		}
 
-		effBase := resolveBaseURL(request, baseURL)
-		status, headers, body, ms, sendErr := sendRawRequest(request, effBase, jar)
+		effBase := resolveStepBaseURL(request, step.RecordedOrigin, baseURL)
+		status, headers, body, ms, sendErr := sendInScope(scope, token.ScopeTargetID, request, effBase, jar)
 
 		errStr := ""
 		if sendErr != nil {
@@ -1690,12 +2007,24 @@ func replayFlowForToken(token SessionToken, issuedCookies *[]string) (string, *t
 		return "", nil, evidence, fmt.Errorf("every step of the flow failed to send")
 	}
 
+	if reason := replayLoginFailure(flowID); reason != "" {
+		evidence["login_failure"] = reason
+	}
+	if grant, isGrant := lastTokenResponse(bodies); isGrant {
+		if note, _ := storeRotatedRefreshToken(token, grant); note != "" {
+			evidence["refresh_token"] = note
+		}
+	}
+
 	value, expires, source := extractRefreshedTokenValue(token, setCookies, bodies)
 	if source != "" {
 		evidence["source"] = source
 	}
 	return value, expires, evidence, nil
 }
+
+// sourceTokenEndpoint marks a value that came out of an OAuth token endpoint answer.
+const sourceTokenEndpoint = "the token endpoint response of the replayed flow"
 
 // extractRefreshedTokenValue pulls the fresh value for a token out of the Set-Cookie headers and the
 // response bodies one flow replay produced. Returns "" when nothing matched; source names where the
@@ -1705,11 +2034,19 @@ func replayFlowForToken(token SessionToken, issuedCookies *[]string) (string, *t
 // Cookies first for a cookie token and the body first for everything else, because that is where each
 // one is issued. The last occurrence wins in both: a flow that logs in and then rotates the session on
 // an MFA step issues the value twice, and the first is already dead by the time the flow finishes.
+//
+// A token endpoint answer comes before the search by name: it says which value is the access token and
+// how long it lives.
 func extractRefreshedTokenValue(token SessionToken, setCookies, bodies []string) (string, *time.Time, string) {
 	if token.TokenType == tokenTypeCookie {
 		if value, expires := cookieValueFromSetCookies(setCookies, token.CookieName); value != "" {
 			return value, expires, "the Set-Cookie header of the replayed flow"
 		}
+	}
+	if grant, ok := lastTokenResponse(bodies); ok {
+		return grant.AccessToken, ttlToExpiry(time.Now().UTC(), grant.ExpiresIn, grant.ExpiresInKnown), sourceTokenEndpoint
+	}
+	if token.TokenType == tokenTypeCookie {
 		if value := tokenValueFromBodies(bodies, sessionTokenBodyKeys(token)); value != "" {
 			return value, nil, "a response body of the replayed flow"
 		}
@@ -2103,12 +2440,15 @@ func scanSessionToken(row interface{ Scan(...interface{}) error }) (SessionToken
 		&t.HeaderName, &t.CookieName, &t.ParamName, &t.ValuePrefix, &t.TokenValue, &t.ScopeDomains,
 		&t.CookiePath, &t.CookieDomain, &t.CookieSecure, &t.CookieHTTPOnly, &t.CookieSameSite,
 		&t.ExpiresAt, &t.IsActive, &t.Notes, &t.LastValidatedAt, &t.LastValidationStatus,
-		&t.LastValidationDetail, &t.LastRefreshedAt, &t.AutoRefresh,
+		&t.LastValidationDetail, &t.LastRefreshedAt, &t.AutoRefresh, &t.AutoRefreshStopped,
 		&t.RefreshTokenID, &t.RefreshFlowID, &t.RefreshStrategy, &t.RefreshTransport, &t.RefreshMaterialKey,
 		&t.CredentialKind, &t.KeeperName,
 		&t.CreatedAt, &t.UpdatedAt)
 	if t.ScopeDomains == nil {
 		t.ScopeDomains = []string{}
+	}
+	if t.ExpiresAt != nil && !dateFitsJSON(*t.ExpiresAt) {
+		t.ExpiresAt = nil
 	}
 	return t, err
 }
@@ -2165,11 +2505,12 @@ func cookieExpiry(c *http.Cookie) *time.Time {
 	// Max-Age wins over Expires. That is RFC 6265's rule and also the practical one: a server that
 	// sends both is normally sending Expires for the benefit of ancient clients and means Max-Age.
 	if c.MaxAge > 0 {
-		expiry := time.Now().Add(time.Duration(c.MaxAge) * time.Second)
+		// UTC, because the column keeps no time zone.
+		expiry := time.Now().UTC().Add(lifetimeSeconds(int64(c.MaxAge)))
 		return &expiry
 	}
 	if !c.Expires.IsZero() {
-		expiry := c.Expires
+		expiry := c.Expires.UTC()
 		return &expiry
 	}
 	// A session cookie. It lives until the browser closes, which has no wall-clock answer, and
@@ -2190,9 +2531,16 @@ func sameSiteName(mode http.SameSite) string {
 }
 
 func writeSessionTokenJSON(w http.ResponseWriter, status int, payload interface{}) {
+	// Encoded first: once the status is out, a value that cannot be encoded leaves an empty 200.
+	body, err := json.Marshal(payload)
+	if err != nil {
+		log.Printf("[SESSION-TOKEN] Failed to encode response: %v", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal_error", "The answer could not be written. The api log says why.")
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(payload); err != nil {
+	if _, err := w.Write(append(body, '\n')); err != nil {
 		log.Printf("[SESSION-TOKEN] Failed to write response: %v", err)
 	}
 }
@@ -2244,55 +2592,62 @@ func authFlowProbeURL(authFlowID string) string {
 	if strings.TrimSpace(authFlowID) == "" {
 		return ""
 	}
-
-	rows, err := dbPool.Query(context.Background(), `
-		SELECT raw_request, COALESCE(response_headers, '{}'::jsonb)
-		FROM auth_flow_steps
-		WHERE auth_flow_id = $1 ORDER BY step_order DESC`, authFlowID)
+	baseURL, err := getFlowBaseURL(authFlowID)
 	if err != nil {
 		return ""
 	}
-	defer rows.Close()
-
-	type recordedStep struct {
-		raw     string
-		headers []byte
+	steps, err := getStepsByFlow(authFlowID)
+	if err != nil {
+		return ""
 	}
-	steps := []recordedStep{}
-	for rows.Next() {
-		var s recordedStep
-		if rows.Scan(&s.raw, &s.headers) != nil {
-			continue
-		}
-		steps = append(steps, s)
-	}
+	return probeURLFromSteps(steps, baseURL)
+}
 
+func probeURLFromSteps(steps []AuthFlowStep, baseURL string) string {
 	// Preferred: the place the flow ended up. A password login answers 302 and sends the browser to
 	// the account page, and that page is by construction something only an authenticated caller
 	// sees. The placeholder guard below deliberately does NOT apply here: a recorded Location is a
 	// fact from the last replay, so it is usable even though the step that produced it is not.
-	for _, s := range steps {
-		// rawRequestBaseURL, not rawRequestURL: the step that redirects is the login POST, and
-		// rawRequestURL refuses a POST by design. Its URL is wanted only as the base to resolve the
-		// Location against, and the resolved URL is then probed with GET like any other.
-		if dest := recordedRedirectTarget(s.headers, rawRequestBaseURL(s.raw)); dest != "" {
+	//
+	// A redirect to a login page is what a failed replay leaves behind. That page answers the same way
+	// signed in or out, so it is never used as the test page, here or below.
+	for i := len(steps) - 1; i >= 0; i-- {
+		headers, _ := json.Marshal(steps[i].ResponseHeaders)
+		if dest := recordedRedirectTarget(headers, stepURL(steps[i], baseURL)); dest != "" && !LooksLikeAuthRedirect(dest) {
 			return dest
 		}
 	}
 
-	for _, s := range steps {
+	for i := len(steps) - 1; i >= 0; i-- {
+		s := steps[i]
 		// A step whose request line or Host still holds a {{af:NAME}} placeholder cannot be probed:
 		// the URL would contain literal braces, the request would fail for a reason that has nothing
 		// to do with the session, and the token would be graded not_honoured on the strength of it.
 		// Fall through to an earlier step instead.
-		if len(authFlowVarNames(s.raw)) > 0 {
+		//
+		// Only safe verbs are worth probing with. A flow ending in POST /login would re-submit the login
+		// on every validation, which is a write and would burn rate limits and lockout counters.
+		if len(authFlowVarNames(s.RawRequest)) > 0 || parseRawRequestParts(s.RawRequest).Method != http.MethodGet {
 			continue
 		}
-		if u := rawRequestURL(s.raw); u != "" {
+		if u := stepURL(s, baseURL); u != "" && !LooksLikeAuthRedirect(u) {
 			return u
 		}
 	}
 	return ""
+}
+
+// stepURL is the absolute URL a step is sent to, on the same scheme and port the replay uses.
+func stepURL(step AuthFlowStep, flowBaseURL string) string {
+	target := parseRawRequestParts(step.RawRequest).Target
+	if lower := strings.ToLower(target); strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		return target
+	}
+	base := resolveStepBaseURL(step.RawRequest, step.RecordedOrigin, flowBaseURL)
+	if base == "" || target == "" {
+		return ""
+	}
+	return strings.TrimSuffix(base, "/") + "/" + strings.TrimPrefix(target, "/")
 }
 
 // loadCompanionMaterial gathers the active companion cookies on a target into auth material, and
@@ -2351,11 +2706,8 @@ func withCompanions(material, companions *ScopedAuthMaterial, host string) *Scop
 	}
 
 	merged := *material
-	if merged.Cookies == "" {
-		merged.Cookies = companions.Cookies
-	} else {
-		merged.Cookies = merged.Cookies + "; " + companions.Cookies
-	}
+	// The credential is laid on again last: a companion of the same name must not replace it.
+	merged.Cookies = mergeCookieHeaders(mergeCookieHeaders(material.Cookies, companions.Cookies), material.Cookies)
 	return &merged
 }
 
@@ -2433,75 +2785,6 @@ func recordedRedirectTarget(headersJSON []byte, stepURL string) string {
 	return resolved.String()
 }
 
-// rawRequestURL rebuilds an absolute URL from a raw HTTP request, for use as a probe target.
-//
-// Only safe verbs are worth probing with. A flow ending in POST /login would re-submit the login
-// on every validation, which is a write and would burn rate limits and lockout counters.
-func rawRequestURL(raw string) string {
-	parts := strings.Fields(strings.TrimSpace(strings.SplitN(
-		strings.ReplaceAll(raw, "\r\n", "\n"), "\n", 2)[0]))
-	if len(parts) < 2 || strings.ToUpper(parts[0]) != http.MethodGet {
-		return ""
-	}
-	return rawRequestBaseURL(raw)
-}
-
-// rawRequestBaseURL rebuilds the absolute URL a raw request was aimed at, whatever its verb.
-//
-// Split out from rawRequestURL because the two answer different questions. rawRequestURL asks
-// "may I send this again", and refuses anything but GET. This asks "where was this sent", which is
-// needed to resolve a relative Location out of the recorded response of a step that must never be
-// replayed: the login POST is exactly that step, and its Location is the one worth probing.
-// Resolving is not sending, and what finally gets probed is still fetched with GET.
-func rawRequestBaseURL(raw string) string {
-	raw = strings.ReplaceAll(raw, "\r\n", "\n")
-	lines := strings.Split(raw, "\n")
-	if len(lines) == 0 {
-		return ""
-	}
-
-	parts := strings.Fields(strings.TrimSpace(lines[0]))
-	if len(parts) < 2 {
-		return ""
-	}
-	path := parts[1]
-	if strings.HasPrefix(strings.ToLower(path), "http://") ||
-		strings.HasPrefix(strings.ToLower(path), "https://") {
-		return path
-	}
-
-	host, scheme := "", "https"
-	for _, line := range lines[1:] {
-		if strings.TrimSpace(line) == "" {
-			break
-		}
-		name, value, found := strings.Cut(line, ":")
-		if !found {
-			continue
-		}
-		switch strings.ToLower(strings.TrimSpace(name)) {
-		case "host":
-			host = strings.TrimSpace(value)
-		case "x-forwarded-proto":
-			if v := strings.TrimSpace(value); v != "" {
-				scheme = v
-			}
-		}
-	}
-	if host == "" {
-		return ""
-	}
-	// A bare host:port with a non-443 port is overwhelmingly plain HTTP in this framework's own
-	// test and staging targets, and guessing https there produces a TLS error rather than a verdict.
-	if strings.Contains(host, ":") && !strings.HasSuffix(host, ":443") {
-		scheme = "http"
-	}
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
-	}
-	return scheme + "://" + host + path
-}
-
 // SessionStillHonoured reports whether this target's stored credential is still being accepted.
 //
 // This exists because a long vector scan cannot tell a clean result from a dead session. sqlmap ran
@@ -2539,6 +2822,9 @@ func SessionStillHonoured(ctx context.Context, scopeTargetID string) (alive bool
 		return true, ""
 	}
 
+	// One credential that works is enough. A browser jar also holds cookies that never signed anyone in,
+	// and one of those must not end the run.
+	dead := ""
 	for _, token := range tokens {
 		status, detail, _ := runSessionTokenValidation(token)
 		switch status {
@@ -2553,9 +2839,10 @@ func SessionStillHonoured(ctx context.Context, scopeTargetID string) (alive bool
 		default:
 			// The reason aborts a scan and lands in the run record, so it names the row exactly as
 			// the operator labelled it and quotes the verdict as it was measured.
-			return false, fmt.Sprintf("the stored credential %q validated as %q: %s",
-				token.Name, status, detail)
+			if dead == "" {
+				dead = fmt.Sprintf("the stored credential %q validated as %q: %s", token.Name, status, detail)
+			}
 		}
 	}
-	return true, ""
+	return dead == "", dead
 }

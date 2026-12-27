@@ -364,27 +364,29 @@ func DefaultEncoderFor(s triage.Slot) triage.EncoderMode {
 	return triage.EncodeNone
 }
 
+// triageModeKinds is built once: planning a large target asks about it hundreds of thousands of times.
+var triageModeKinds = map[triage.EncoderMode][]triage.SlotKind{
+	triage.EncodeQuery:           {triage.KindQuery},
+	triage.EncodeLiteralPct:      {triage.KindQuery, triage.KindPath},
+	triage.EncodePctTwice:        {triage.KindQuery, triage.KindPath},
+	triage.EncodeNameSlot:        {triage.KindQuery, triage.KindBody},
+	triage.EncodePathSegment:     {triage.KindPath},
+	triage.EncodeCookie:          {triage.KindCookie},
+	triage.EncodeHeaderValue:     {triage.KindHeader},
+	triage.EncodeForm:            {triage.KindBody},
+	triage.EncodeJSONString:      {triage.KindBody},
+	triage.EncodeJSONNodeReplace: {triage.KindBody},
+	triage.EncodeXMLCDATA:        {triage.KindBody},
+	triage.EncodeXMLDocReplace:   {triage.KindBody},
+	triage.EncodeMultipartValue:  {triage.KindBody},
+	triage.EncodeMultipartName:   {triage.KindBody},
+	triage.EncodeIISUnicode:      {triage.KindPath, triage.KindQuery},
+}
+
 // triageModeFitsKind stops a probe declaring EncodeCookie on a query slot. The mismatch would
 // otherwise render into the wrong container and report on a slot nobody asked about.
 func triageModeFitsKind(mode triage.EncoderMode, kind triage.SlotKind) error {
-	allowed := map[triage.EncoderMode][]triage.SlotKind{
-		triage.EncodeQuery:           {triage.KindQuery},
-		triage.EncodeLiteralPct:      {triage.KindQuery, triage.KindPath},
-		triage.EncodePctTwice:        {triage.KindQuery, triage.KindPath},
-		triage.EncodeNameSlot:        {triage.KindQuery, triage.KindBody},
-		triage.EncodePathSegment:     {triage.KindPath},
-		triage.EncodeCookie:          {triage.KindCookie},
-		triage.EncodeHeaderValue:     {triage.KindHeader},
-		triage.EncodeForm:            {triage.KindBody},
-		triage.EncodeJSONString:      {triage.KindBody},
-		triage.EncodeJSONNodeReplace: {triage.KindBody},
-		triage.EncodeXMLCDATA:        {triage.KindBody},
-		triage.EncodeXMLDocReplace:   {triage.KindBody},
-		triage.EncodeMultipartValue:  {triage.KindBody},
-		triage.EncodeMultipartName:   {triage.KindBody},
-		triage.EncodeIISUnicode:      {triage.KindPath, triage.KindQuery},
-	}
-	ks, known := allowed[mode]
+	ks, known := triageModeKinds[mode]
 	if !known {
 		return nil // the dispatch switch names it; do not fail twice with two different reasons
 	}
@@ -1759,8 +1761,7 @@ func SendOrdered(ctx context.Context, t RequestTemplate) (*http.Response, error)
 	}
 	hostPort, serverName := triageDialTarget(scheme, authority)
 
-	d := net.Dialer{Timeout: triageOrderedDialTimeout}
-	conn, err := d.DialContext(ctx, "tcp", hostPort)
+	conn, err := TargetEgressDialContext(&net.Dialer{Timeout: triageOrderedDialTimeout})(ctx, "tcp", hostPort)
 	if err != nil {
 		return nil, fmt.Errorf("triage: ordered dial %s: %w", hostPort, err)
 	}

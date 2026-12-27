@@ -10,7 +10,7 @@
  *
  * Usage:
  *   node scripts/bump-version.mjs --check
- *   node scripts/bump-version.mjs --set 2.0.0-rc.1
+ *   node scripts/bump-version.mjs --set 2.0.0-beta.1
  */
 
 import fs from 'node:fs';

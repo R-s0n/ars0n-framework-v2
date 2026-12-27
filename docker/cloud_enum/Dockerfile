@@ -3,9 +3,8 @@
 # hash in docker/cloud_enum/requirements.txt (the fork's own unpinned requirements file is not used).
 # This image handles the operator's AWS keys.
 #
-# dnspython 2.9.0 is younger than the usual 14-day bar: it is the only release fixing HIGH
-# GHSA-45c3-73f7-pv4m, which is reachable here because cloud_enum parses replies from third-party
-# public resolvers (resolvers.txt). Same Trusted Publisher workflow as 2.8.0; recorded as an exception.
+# Keep dnspython current: cloud_enum parses replies from third-party public resolvers (resolvers.txt),
+# so flaws in reading an answer are reachable here.
 ARG ARS0N_BASE_PYTHON311=ars0n-base-python311:v2
 FROM ${ARS0N_BASE_PYTHON311}
 
@@ -20,12 +19,14 @@ RUN python -m pip install --no-cache-dir --no-deps --require-hashes --only-binar
 
 WORKDIR /app
 
+COPY docker/cloud_enum/s3-rate-limit-check.patch /tmp/
 RUN sha=bcbbc0e2fcf4e7d31afec4b2b9a5e7324ce742f6 \
     && git init -q /app \
     && git -C /app fetch -q --depth 1 https://github.com/R-s0n/cloud_enum.git "$sha" \
     && git -C /app checkout -q --detach FETCH_HEAD \
     && test "$(git -C /app rev-parse HEAD)" = "$sha" \
-    && rm -rf /app/.git \
+    && git -C /app apply --verbose /tmp/s3-rate-limit-check.patch \
+    && rm -rf /app/.git /tmp/s3-rate-limit-check.patch \
     && python cloud_enum.py --help > /dev/null
 
 COPY docker/shuffledns/wordlists/resolvers.txt /app/resolvers.txt

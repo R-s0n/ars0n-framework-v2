@@ -17,7 +17,19 @@ jobs:
   go-server:
     name: Go API (vet, build, test -race)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
+    services:
+      postgres:
+        # The same image as in docker-compose.yml. The database tests skip themselves without one.
+        image: postgres:18.6-trixie@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
+        env:
+          POSTGRES_PASSWORD: throwaway
+        ports:
+          - 127.0.0.1:55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,7 +50,9 @@ jobs:
         working-directory: server
         env:
           TRIAGE_ALLOW_UNMEASURED: "1"
-        run: go test -race -count=1 ./...
+          TRIAGE_TEST_DATABASE_URL: postgres://postgres:throwaway@127.0.0.1:55432/postgres?sslmode=disable
+        # One package at a time, because they share the database.
+        run: go test -race -count=1 -p 1 -timeout 35m ./...
 
   go-oracle:
     name: Go Oracle (vet, build, test -race)
@@ -116,6 +130,8 @@ jobs:
       - name: Run Session Keeper unit tests
         working-directory: docker/session-keeper
         run: node --test keeperLib.test.mjs egressProxy.test.mjs
+      - name: Run update script tests
+        run: node --test scripts/update.test.mjs
       - name: Run Chrome Extension unit tests
         working-directory: extension
         run: |
@@ -128,6 +144,7 @@ jobs:
           node lib/deepcapture.test.mjs
           node lib/captureStages.test.mjs
           node lib/auth.test.mjs
+          node background.test.mjs
 
   python-waf-probe:
     name: WAF Probe Python Unittest Suite

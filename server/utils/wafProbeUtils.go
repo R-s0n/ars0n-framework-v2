@@ -61,13 +61,13 @@ func RunWAFProbeScan(w http.ResponseWriter, r *http.Request) {
 	var foundID string
 	if err := dbPool.QueryRow(context.Background(), query, payload.URL, payload.ScopeTargetID).Scan(&foundID); err != nil {
 		log.Printf("[PROBE] No matching URL scope target for %s (id %s)", payload.URL, payload.ScopeTargetID)
-		http.Error(w, "No matching URL scope target found.", http.StatusBadRequest)
+		http.Error(w, "This target was not found. Reload the page.", http.StatusBadRequest)
 		return
 	}
 
 	cfgJSON, err := resolveProbeConfig(payload.ScopeTargetID, payload.URL, payload.Config)
 	if err != nil {
-		http.Error(w, "Failed to resolve probe config: "+err.Error(), http.StatusInternalServerError)
+		http.Error(w, "The settings of the probe could not be read: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 
@@ -77,7 +77,7 @@ func RunWAFProbeScan(w http.ResponseWriter, r *http.Request) {
 	if _, err := dbPool.Exec(context.Background(), insert, scanID, payload.URL, "pending",
 		payload.ScopeTargetID, cfgJSON); err != nil {
 		log.Printf("[PROBE] Failed to create scan record: %v", err)
-		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
+		http.Error(w, "The scan could not be started. Try again.", http.StatusInternalServerError)
 		return
 	}
 
@@ -131,12 +131,27 @@ func resolveProbeConfigForRun(scopeTargetID, url string, inline json.RawMessage,
 		cfg["target"] = target
 	}
 	target["url"] = url
+	// The probe asks paths of its own, such as /admin, so it gets the scope as patterns.
+	allow, deny := LoadScanScope(scopeTargetID).requestPatterns(url)
+	target["scope"] = map[string]interface{}{"allow": allow, "deny": deny}
 
 	if endpointCount > 1 {
 		divideRunBudgets(cfg, endpointCount)
 	}
 
 	attachFFUFAuth(scopeTargetID, target)
+	attachSavedSession(scopeTargetID, target)
+
+	engagement, err := LoadTargetHTTP(scopeTargetID)
+	if err != nil {
+		return nil, err
+	}
+	target["http"] = map[string]interface{}{
+		"header_name":  engagement.HeaderName,
+		"header_value": engagement.HeaderValue,
+		"user_agent":   engagement.UserAgent,
+		"max_rps":      engagement.MaxRPS,
+	}
 
 	return json.Marshal(cfg)
 }
@@ -228,10 +243,10 @@ func estimateProbeCost(cfgJSON []byte) (probeEstimate, []string, error) {
 
 	out, err := cmd.Output()
 	if err != nil {
-		return probeEstimate{}, nil, fmt.Errorf("probe container is not reachable for an estimate: %w", err)
+		return probeEstimate{}, nil, fmt.Errorf("the probe container does not answer: %w", err)
 	}
 	if err := json.Unmarshal(out, &est); err != nil {
-		return probeEstimate{}, nil, fmt.Errorf("could not read the probe estimate: %w", err)
+		return probeEstimate{}, nil, fmt.Errorf("the estimate could not be read: %w", err)
 	}
 	return est.Estimate, est.Problems, nil
 }
@@ -265,7 +280,8 @@ func tripBudgetProblem(perScanTrips, totalTrips, endpointCount, tripsRequired, t
 	// and the share IS the total, so the "split across" wording is always true when it prints.
 	if totalTrips >= 1 {
 		return fmt.Sprintf(
-			"trip_budget %d split across %d endpoints gives 0 deliberate blocks each, so every test that needs one would be skipped; raise trip_budget to at least %d or select fewer endpoints",
+			"the limit of %d blocked requests for %d endpoints gives 0 each, so some tests would be "+
+				"skipped. Raise it to at least %d or select fewer endpoints",
 			totalTrips, endpointCount, endpointCount)
 	}
 
@@ -276,7 +292,9 @@ func tripBudgetProblem(perScanTrips, totalTrips, endpointCount, tripsRequired, t
 	// run cannot classify the WAF.
 	if tripsRequired > 0 {
 		return fmt.Sprintf(
-			"trip_budget is 0, but %d of the %d enabled tests exist to provoke a deliberate block and would each skip themselves, so the run would report them as untested rather than measure anything; either raise trip_budget to at least %d, or disable those tests and accept that this run cannot classify the WAF",
+			"the limit of blocked requests is 0, but %d of the %d selected tests need to be blocked to "+
+				"measure anything. Raise it to at least %d, or turn these tests off. The firewall then "+
+				"cannot be identified",
 			tripsRequired, testsEnabled, endpointCount)
 	}
 
@@ -313,14 +331,15 @@ func planProbeRun(scopeTargetID string, requested []probeRunEndpoint, inline jso
 		  AND COALESCE(h.in_scope, TRUE)
 		  AND UPPER(c.method) <> 'OPTIONS'`, scopeTargetID)
 	if err != nil {
-		return nil, est, fmt.Errorf("could not read crawl endpoints: %w", err)
+		return nil, est, fmt.Errorf("the endpoints could not be read: %w", err)
 	}
 	defer rows.Close()
 
+	scope := LoadScanScope(scopeTargetID)
 	allowed := map[string]string{}
 	for rows.Next() {
 		var u, host string
-		if err := rows.Scan(&u, &host); err != nil {
+		if err := rows.Scan(&u, &host); err != nil || !scope.AllowsURL(u) {
 			continue
 		}
 		allowed[u] = host
@@ -334,7 +353,7 @@ func planProbeRun(scopeTargetID string, requested []probeRunEndpoint, inline jso
 		}
 		host, ok := allowed[ep.URL]
 		if !ok {
-			return nil, est, fmt.Errorf("endpoint is not a crawl-observed 200 response on an in-scope host: %s", ep.URL)
+			return nil, est, fmt.Errorf("this endpoint did not answer 200 during a crawl, or it is out of scope: %s", ep.URL)
 		}
 		seen[ep.URL] = true
 		ep.Host = host
@@ -344,7 +363,7 @@ func planProbeRun(scopeTargetID string, requested []probeRunEndpoint, inline jso
 		planned = append(planned, ep)
 	}
 	if len(planned) == 0 {
-		return nil, est, fmt.Errorf("no usable endpoints selected")
+		return nil, est, fmt.Errorf("none of the selected endpoints can be used")
 	}
 
 	n := len(planned)
@@ -384,18 +403,19 @@ func planProbeRun(scopeTargetID string, requested []probeRunEndpoint, inline jso
 		// a total and the run divided it. So name the division and the total that would clear it.
 		msg := strings.Join(problems, "; ")
 		if n == 1 {
-			return nil, est, fmt.Errorf("the probe would refuse this run: %s", msg)
+			return nil, est, fmt.Errorf("the probe cannot start: %s", msg)
 		}
 		detail := fmt.Sprintf(
-			"request_budget is split across the %d selected endpoints, so each scan gets 1/%d of the total you set",
+			"the request limit is shared by the %d selected endpoints, so each one gets 1/%d of it",
 			n, n)
 		perScan, okShare := numberFromConfig(probe.Global["request_budget"])
 		if total, ok := numberFromConfig(totals["request_budget"]); ok && okShare && est.Requests > 0 {
 			detail = fmt.Sprintf(
-				"request_budget %d is split across the %d selected endpoints, giving each scan %d; the %d enabled tests need about %d each, so the total must be at least %d",
+				"the request limit of %d is shared by the %d selected endpoints, so each one gets %d. The %d "+
+					"selected tests need about %d each, so set the limit to at least %d",
 				total, n, perScan, est.TestsEnabled, est.Requests, est.Requests*n)
 		}
-		return nil, est, fmt.Errorf("the probe would refuse this run: %s. %s; raise the budget, disable tests, or select fewer endpoints", msg, detail)
+		return nil, est, fmt.Errorf("the probe cannot start: %s. %s. Raise the limit, turn tests off or select fewer endpoints", msg, detail)
 	}
 
 	// Not a container rule: trip_budget is not one of the things validate_config refuses over, and the
@@ -468,7 +488,7 @@ func RunWAFProbeMultiScan(w http.ResponseWriter, r *http.Request) {
 	for _, ep := range planned {
 		cfgJSON, err := resolveProbeConfigForRun(payload.ScopeTargetID, ep.URL, payload.Config, len(planned))
 		if err != nil {
-			http.Error(w, "Failed to resolve probe config: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "The settings of the probe could not be read: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
 		scanID := uuid.New().String()
@@ -478,7 +498,7 @@ func RunWAFProbeMultiScan(w http.ResponseWriter, r *http.Request) {
 		if _, err := dbPool.Exec(context.Background(), insert, scanID, ep.URL, "pending",
 			payload.ScopeTargetID, cfgJSON, runID, ep.Label); err != nil {
 			log.Printf("[PROBE] Failed to create scan record for %s: %v", ep.URL, err)
-			http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
+			http.Error(w, "The scan could not be started. Try again.", http.StatusInternalServerError)
 			return
 		}
 		batch = append(batch, queued{scanID: scanID, ep: ep, cfg: cfgJSON})
@@ -529,6 +549,24 @@ func savedProbeTargets(scopeTargetID string) []probeRunEndpoint {
 		return nil
 	}
 	return cfg.Targets
+}
+
+// attachSavedSession signs the probe in like the crawlers, when the FFUF settings hold no session. Pages
+// that need a sign-in otherwise answer 401, and nothing is learned about the firewall.
+func attachSavedSession(scopeTargetID string, target map[string]interface{}) {
+	auth, _ := target["auth"].(map[string]interface{})
+	headers, _ := auth["headers"].([]map[string]string)
+	if cookies, _ := auth["cookies"].(string); auth["source"] != "ffuf_config" || len(headers) > 0 || cookies != "" {
+		return
+	}
+	address, _ := target["url"].(string)
+	saved := resolveCrawlAuth(scopeTargetID, extractDomain(address), true)
+	for _, h := range saved.Headers {
+		headers = append(headers, map[string]string{"name": h.Name, "value": h.Value})
+	}
+	if saved.sends() {
+		auth["headers"], auth["cookies"] = headers, saved.Cookie
+	}
 }
 
 // attachFFUFAuth reuses the target's saved FFUF headers and cookies so the probe characterises the
@@ -610,6 +648,10 @@ func ExecuteAndParseWAFProbeScan(scanID, targetURL, scopeTargetID string, cfgJSO
 
 	log.Printf("[PROBE] Starting probe for %s (scan %s)", targetURL, scanID)
 	start := time.Now()
+	if scope := LoadScanScope(scopeTargetID); !scope.AllowsURL(targetURL) {
+		UpdateWAFProbeScanStatus(scanID, "error", "", scope.NothingInScope(), "", "", "", "")
+		return
+	}
 
 	timeout := probeTimeout(cfgJSON)
 	checkpoint := fmt.Sprintf("/tmp/%s.partial.json", scanID)
@@ -637,7 +679,7 @@ func ExecuteAndParseWAFProbeScan(scanID, targetURL, scopeTargetID string, cfgJSO
 	// probe can also die without one while the abort still waits for it: the row says so then, not baseCtx.
 	if !json.Valid(stdout.Bytes()) && (baseCtx.Err() != nil || wafProbeAborted(scanID)) {
 		log.Printf("[PROBE] Probe aborted for %s (scan %s)", targetURL, scanID)
-		if partial := recoverCheckpoint(checkpoint, "aborted", "operator_kill", "stopped by the operator"); partial != "" {
+		if partial := recoverCheckpoint(checkpoint, "aborted", "operator_kill", "canceled"); partial != "" {
 			storeProbeResult(scanID, scopeTargetID, "aborted", partial, cmdStr, execTime, out, errOut)
 			return
 		}
@@ -650,19 +692,19 @@ func ExecuteAndParseWAFProbeScan(scanID, targetURL, scopeTargetID string, cfgJSO
 		// probe checkpointed and store it as a partial result instead.
 		log.Printf("[PROBE] Probe timed out for %s after %s", targetURL, timeout)
 		if partial := recoverCheckpoint(checkpoint, "partial", "backend_timeout",
-			"the backend timeout expired; this is what the probe had learned by then"); partial != "" {
+			"the time limit was reached. The results until then were kept"); partial != "" {
 			storeProbeResult(scanID, scopeTargetID, "partial", partial, cmdStr, execTime, out, errOut)
 			return
 		}
 		UpdateWAFProbeScanStatus(scanID, "error", "",
-			fmt.Sprintf("Probe timed out after %s and left no recoverable checkpoint", timeout),
+			fmt.Sprintf("The probe reached its time limit of %s without a result", timeout),
 			out, errOut, cmdStr, execTime)
 		return
 	}
 
 	if err != nil && strings.TrimSpace(out) == "" {
 		log.Printf("[PROBE] Probe failed for %s: %v", targetURL, err)
-		UpdateWAFProbeScanStatus(scanID, "error", "", "Probe failed: "+truncateForLog(errOut),
+		UpdateWAFProbeScanStatus(scanID, "error", "", "The probe failed: "+truncateForLog(errOut),
 			out, errOut, cmdStr, execTime)
 		return
 	}
@@ -671,7 +713,7 @@ func ExecuteAndParseWAFProbeScan(scanID, targetURL, scopeTargetID string, cfgJSO
 	if jsonErr := json.Unmarshal([]byte(strings.TrimSpace(out)), &parsed); jsonErr != nil {
 		log.Printf("[PROBE] Failed to parse probe output for %s: %v", targetURL, jsonErr)
 		UpdateWAFProbeScanStatus(scanID, "error", "",
-			"Failed to parse probe output: "+jsonErr.Error(), out, errOut, cmdStr, execTime)
+			"The result of the probe could not be read: "+jsonErr.Error(), out, errOut, cmdStr, execTime)
 		return
 	}
 
@@ -755,7 +797,7 @@ func storeProbeResult(scanID, scopeTargetID, status, result, cmdStr, execTime, s
 	              execution_time = $6, posture = $7, requests_sent = $8, trips_used = $9,
 	              schema_version = 2
 	          WHERE scan_id = $10`
-	if _, err := dbPool.Exec(context.Background(), query, status, result, truncateForLog(stdout),
+	if _, err := SaveScanRow(query, status, result, truncateForLog(stdout),
 		truncateForLog(stderr), cmdStr, execTime, posture, requests, trips, scanID); err != nil {
 		log.Printf("[PROBE] Failed to store result: %v", err)
 	}
@@ -816,7 +858,7 @@ func GetWAFProbeSchema(w http.ResponseWriter, r *http.Request) {
 		"python", "/app/waf_probe.py", "--print-defaults").Output()
 	if err != nil {
 		log.Printf("[PROBE] Failed to read probe schema: %v", err)
-		http.Error(w, "Probe container is not reachable. Is it running?", http.StatusServiceUnavailable)
+		http.Error(w, "The probe container does not answer. Check that it is running.", http.StatusServiceUnavailable)
 		return
 	}
 
@@ -894,7 +936,7 @@ func DryRunWAFProbe(w http.ResponseWriter, r *http.Request) {
 
 	out, err := cmd.Output()
 	if err != nil {
-		http.Error(w, "Probe container is not reachable", http.StatusServiceUnavailable)
+		http.Error(w, "The probe container does not answer. Check that it is running.", http.StatusServiceUnavailable)
 		return
 	}
 
@@ -994,7 +1036,7 @@ func GetWAFProbeScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 	          FROM waf_probe_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
 	rows, err := dbPool.Query(context.Background(), query, scopeTargetID)
 	if err != nil {
-		http.Error(w, "Failed to fetch scans", http.StatusInternalServerError)
+		http.Error(w, "The scans could not be loaded.", http.StatusInternalServerError)
 		return
 	}
 	defer rows.Close()
@@ -1053,7 +1095,7 @@ func GetWAFProbeRunResults(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := dbPool.Query(context.Background(), query, runID)
 	if err != nil {
-		http.Error(w, "Failed to fetch run", http.StatusInternalServerError)
+		http.Error(w, "The scan could not be loaded.", http.StatusInternalServerError)
 		return
 	}
 	defer rows.Close()
@@ -1108,7 +1150,7 @@ func UpdateWAFProbeScanStatus(scanID, status, result, errorMsg, stdout, stderr, 
 	query := `UPDATE waf_probe_scans SET status = $1, result = $2, error = $3, stdout = $4,
 	          stderr = $5, command = $6, execution_time = $7 WHERE scan_id = $8
 	          AND (status NOT IN ('aborted', 'cancelled') OR $1 IN ('aborted', 'cancelled'))`
-	if _, err := dbPool.Exec(context.Background(), query, status, result, errorMsg,
+	if _, err := SaveScanRow(query, status, result, errorMsg,
 		truncateForLog(stdout), truncateForLog(stderr), command, execTime, scanID); err != nil {
 		log.Printf("[PROBE] Failed to update scan status: %v", err)
 	}

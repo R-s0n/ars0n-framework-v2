@@ -695,14 +695,14 @@ func TestSurvivesDistinguishesNoFromUnknown(t *testing.T) {
 			profile:   SessionTokenProfile{ExpiresAt: now.Add(2 * time.Hour), ExpiryKnown: true},
 			wantOK:    true,
 			wantKnown: true,
-			mentions:  "of life left",
+			mentions:  " left, ",
 		},
 		{
 			name:      "an expiry inside the run is a measured no",
 			profile:   SessionTokenProfile{ExpiresAt: now.Add(10 * time.Minute), ExpiryKnown: true},
 			wantOK:    false,
 			wantKnown: true,
-			mentions:  "of life left",
+			mentions:  " left, ",
 		},
 		{
 			name:      "an expiry already passed is a measured no",
@@ -716,14 +716,14 @@ func TestSurvivesDistinguishesNoFromUnknown(t *testing.T) {
 			profile:   SessionTokenProfile{TTL: 15 * time.Minute, TTLKnown: true},
 			wantOK:    false,
 			wantKnown: true,
-			mentions:  "however fresh it is",
+			mentions:  "shorter than this run",
 		},
 		{
 			name:      "a lifetime longer than the run with no issue time is UNKNOWN",
 			profile:   SessionTokenProfile{TTL: 8 * time.Hour, TTLKnown: true},
 			wantOK:    false,
 			wantKnown: false,
-			mentions:  "we do not know when this value was issued",
+			mentions:  "not known when it was issued",
 		},
 		{
 			name:      "a floor and nothing else is UNKNOWN",
@@ -737,14 +737,14 @@ func TestSurvivesDistinguishesNoFromUnknown(t *testing.T) {
 			profile:   SessionTokenProfile{},
 			wantOK:    false,
 			wantKnown: false,
-			mentions:  "neither the expiry nor the lifetime",
+			mentions:  "not known when this credential expires",
 		},
 		{
 			name:      "measured non-expiring is a yes",
 			profile:   SessionTokenProfile{ExpiryStyle: ExpiryStyleNonExpiring, ExpiryProvenance: ProvProbed},
 			wantOK:    true,
 			wantKnown: true,
-			mentions:  "non-expiring",
+			mentions:  "does not expire",
 		},
 		{
 			// The same style with NOTHING behind it is not a yes. Nothing in this package can
@@ -754,7 +754,7 @@ func TestSurvivesDistinguishesNoFromUnknown(t *testing.T) {
 			profile:   SessionTokenProfile{ExpiryStyle: ExpiryStyleNonExpiring},
 			wantOK:    false,
 			wantKnown: false,
-			mentions:  "unmeasured claim",
+			mentions:  "nothing confirms it",
 		},
 	}
 
@@ -773,7 +773,7 @@ func TestASlidingExpiryIsSaidOutLoudWhenItWouldOtherwiseFail(t *testing.T) {
 	now := time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)
 	p := SessionTokenProfile{ExpiresAt: now.Add(10 * time.Minute), ExpiryKnown: true, ExpiryStyle: ExpiryStyleSliding}
 	_, _, why := p.Survives(29*time.Minute, now)
-	if !strings.Contains(why, "sliding") {
+	if !strings.Contains(why, "Using it can extend its life") {
 		t.Fatalf("a sliding expiry inside the run must be mentioned: %q", why)
 	}
 }
@@ -2482,13 +2482,13 @@ func TestTheSurvivalSentenceNamesHowTheFloorWasGot(t *testing.T) {
 	if known {
 		t.Fatalf("a floor answered a survival question: %q", why)
 	}
-	if strings.Contains(why, "corpus") {
-		t.Fatalf("a probed floor was described as the corpus: %q", why)
+	if strings.Contains(why, "captured traffic") {
+		t.Fatalf("a probed floor was described as captured traffic: %q", why)
 	}
 	observed := SessionTokenProfile{TTLFloor: 20 * time.Minute, TTLFloorKnown: true,
 		TTLFloorProvenance: ProvObserved}
-	if _, _, obsWhy := observed.Survives(time.Hour, now); !strings.Contains(obsWhy, "corpus") {
-		t.Fatalf("an observed floor stopped naming the corpus: %q", obsWhy)
+	if _, _, obsWhy := observed.Survives(time.Hour, now); !strings.Contains(obsWhy, "captured traffic") {
+		t.Fatalf("an observed floor stopped naming the captured traffic: %q", obsWhy)
 	}
 }
 
@@ -2927,7 +2927,7 @@ func TestADeadCredentialStillStatesTheLifetimeThatWasRead(t *testing.T) {
 	if !strings.Contains(why, "expired") {
 		t.Errorf("the sentence no longer says it is dead: %q", why)
 	}
-	if !strings.Contains(why, "lifetime is 5m") {
+	if !strings.Contains(why, "lives for 5m") {
 		t.Errorf("the sentence drops the measured lifetime of the application's session, which is "+
 			"the one thing this dead token still knows: %q", why)
 	}
@@ -3067,6 +3067,44 @@ func TestThePrincipalSegmentIsTheAccountItNames(t *testing.T) {
 	for _, n := range []string{"app_session", "PHPSESSID", pool + ".LastAuthUser", ""} {
 		if got := credentialNamePrincipalSegment(n); got != "" {
 			t.Errorf("%s was attributed to a principal (%q) on no segment that names one", n, got)
+		}
+	}
+}
+
+// These cookies hold the session themselves. They were all called "Server-side session id".
+func TestSignedCookiesAreNamedAsSuch(t *testing.T) {
+	now := time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)
+	issued := now.Add(-2 * time.Hour)
+	seconds := make([]byte, 4)
+	binary.BigEndian.PutUint32(seconds, uint32(issued.Unix()))
+	base62 := ""
+	for n := issued.Unix(); n > 0; n /= 62 {
+		base62 = string("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"[n%62]) + base62
+	}
+	sha1, sha256 := strings.Repeat("aB3", 9), strings.Repeat("x", 43)
+	body := "eyJ1c2VyIjoxfQ"
+	for name, c := range map[string]struct {
+		cookie, value string
+		signed, dated bool
+	}{
+		"flask":                     {"session", body + "." + b64url(seconds) + "." + sha1, true, true},
+		"flask, compressed":         {"session", "." + body + "." + b64url(seconds) + "." + sha1, true, true},
+		"flask shape, no date":      {"session", body + ".AAAAAA." + sha1, false, false},
+		"django":                    {"sessionid", body + ":" + base62 + ":" + sha256, true, true},
+		"rails, signed":             {"_shop_session", "BAh7B0kiD3Nlc3Npb25faWQ%3D--" + strings.Repeat("a1", 20), true, false},
+		"rails, encrypted":          {"_shop_session", "a1B2c3D4e5F6--" + strings.Repeat("Q", 16) + "--" + strings.Repeat("Z", 22) + "%3D%3D", true, false},
+		"express cookie-session":    {"session", "eyJ1c2VyIjoxfQ==", true, false},
+		"settings, not a session":   {"theme", "eyJ1c2VyIjoxfQ==", false, false},
+		"laravel, id on the server": {"laravel_session", base64.StdEncoding.EncodeToString([]byte(`{"iv":"a","value":"b","mac":"c"}`)), false, false},
+		"express, id on the server": {"connect.sid", "s%3Aabcdef0123456789." + sha256, false, false},
+		"an id":                     {"sid", "0f8b2c1d4e5a69788796a5b4c3d2e1f0", false, false},
+	} {
+		p := ProfileCredential(NewCredential(c.value), CredentialCarrier{Kind: "cookie", Name: c.cookie}, now)
+		if (p.Kind == CredentialKindSignedCookie) != c.signed || (!c.signed && p.Kind != CredentialKindSessionID) {
+			t.Errorf("%s: kind = %s (%s)", name, p.Kind, p.KindEvidence)
+		}
+		if p.IssuedAtKnown != c.dated || (c.dated && !p.IssuedAt.Equal(issued)) {
+			t.Errorf("%s: issued %v, want %v", name, p.IssuedAt, issued)
 		}
 	}
 }

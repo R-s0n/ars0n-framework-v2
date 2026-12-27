@@ -15,6 +15,7 @@ export default function AddAttackVectorModal({ show, handleClose, onHide, active
 
   const [mode, setMode] = useState('raw');
   const [raw, setRaw] = useState('');
+  const [scheme, setScheme] = useState('');
   const [method, setMethod] = useState('GET');
   const [url, setUrl] = useState('');
   const [insertionPoint, setInsertionPoint] = useState('');
@@ -39,7 +40,7 @@ export default function AddAttackVectorModal({ show, handleClose, onHide, active
     try {
       const body =
         mode === 'raw'
-          ? { raw_request: raw, insertion_point: insertionPoint, notes }
+          ? { raw_request: raw, scheme, insertion_point: insertionPoint, notes }
           : {
               method,
               url,
@@ -74,6 +75,9 @@ export default function AddAttackVectorModal({ show, handleClose, onHide, active
     }
   };
 
+  // The place and the notes stay after a vector was added, to be used for the next one.
+  const dirty = [raw, url, parameters, fragment, ...(result ? [] : [insertionPoint, notes])]
+    .some((text) => text.trim() !== '');
   const canSubmit = Boolean(activeTarget) && (mode === 'raw' ? Boolean(raw.trim()) : Boolean(url.trim()));
 
   return (
@@ -83,7 +87,8 @@ export default function AddAttackVectorModal({ show, handleClose, onHide, active
       size="md"
       title="Add an attack vector"
       lead="A vector is one request carrying user-controlled input and the place a payload goes."
-      footerActions={
+      dirty={dirty}
+      footerActions={({ requestClose }) => (
         <>
           <Button
             tier="primary"
@@ -95,11 +100,11 @@ export default function AddAttackVectorModal({ show, handleClose, onHide, active
           >
             Add vector
           </Button>
-          <Button tier="link" size="lg" disabled={busy} onClick={closeFn}>
+          <Button tier="link" size="lg" disabled={busy} onClick={requestClose}>
             Cancel
           </Button>
         </>
-      }
+      )}
     >
       <div className="af-form-stack">
         <SegmentedControl
@@ -140,6 +145,17 @@ export default function AddAttackVectorModal({ show, handleClose, onHide, active
             <div className="af-a5-hint mt-1">
               The Host header sets the host. Query string, body, and cookies are parsed for parameter names.
             </div>
+            <Form.Label htmlFor="af-aav-scheme" className="af-a5-muted mb-1 mt-2">Send it over</Form.Label>
+            <Form.Select
+              id="af-aav-scheme"
+              size="sm"
+              value={scheme}
+              onChange={(e) => setScheme(e.target.value)}
+            >
+              <option value="">Same as the target</option>
+              <option value="https">https</option>
+              <option value="http">http</option>
+            </Form.Select>
           </div>
         ) : (
           <div className="af-a5-stack">

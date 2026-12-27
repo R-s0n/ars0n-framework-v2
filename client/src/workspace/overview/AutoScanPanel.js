@@ -1,15 +1,16 @@
 import React, { useMemo, useState } from 'react';
-import { ActionBar, Button, InlineConfirm, MetricGrid, StatusPill } from '../../components/ui';
+import { ActionBar, Button, Callout, InlineConfirm, MetricGrid, StatusPill } from '../../components/ui';
 import { useNow } from '../../scan/useNow';
-import { AUTO_SCAN_SECTIONS, AUTO_SCAN_STEP_TOOL } from '../../utils/autoScanConstants';
+import { AUTO_SCAN_SECTIONS } from '../../utils/autoScanConstants';
 import {
-  formatCount,
-  formatElapsedClock,
+  countOf,
+    formatElapsedClock,
   formatExactTime,
   formatRelativeTime,
 } from '../../utils/formatters';
 import { useWorkspace } from '../WorkspaceContext';
 import { WORKFLOWS, headlineOf } from '../sections';
+import AutoScanSubsteps, { AUTO_SCAN_STATE_WORDS } from './AutoScanSubsteps';
 
 function statusPillProps(autoScan, nowMs) {
   const st = autoScan?.status || 'idle';
@@ -33,7 +34,7 @@ function sectionHeadlineString(sectionId, ws) {
   if (!sec) return null;
   const hl = headlineOf(sec, ws);
   if (hl.value === null || hl.value === undefined) return null;
-  return `${formatCount(hl.value)} ${hl.unit}`.trim();
+  return countOf(hl.value, hl.unit).trim();
 }
 
 /**
@@ -119,16 +120,21 @@ export default function AutoScanPanel({ autoScan: autoScanProp = null, ws: wsPro
       if (autoScan.startedAt) parts.push(formatElapsedClock(Math.max(0, nowMs - autoScan.startedAt)));
       return parts.join(' \u00b7 ');
     }
-    if (sec.state === 'done' || sec.state === 'partial') {
+    if (sec.state === 'not_reached') return 'Not reached';
+    if (sec.state === 'done' || sec.state === 'partial' || sec.state === 'failed') {
       const parts = [`${sec.stepsDone} of ${sec.stepsEnabled} done`];
-      if (sec.state === 'partial' && sec.failedCount > 0) {
+      if (sec.failedCount > 0) {
         parts.push(`${sec.failedCount} failed`);
       }
       if (hlText) parts.push(hlText);
       return parts.join(' \u00b7 ');
     }
-    return `Queued \u00b7 ${sec.stepsEnabled} ${sec.stepsEnabled === 1 ? 'step' : 'steps'}`;
+    const steps = countOf(sec.stepsEnabled, 'steps');
+    return status === 'idle' ? steps : `Queued \u00b7 ${steps}`;
   };
+
+  // Before the first run nothing waits for its turn.
+  const waitingWord = status === 'idle' ? 'Not started' : 'Queued';
 
   const cancelStepText = autoScan.label
     ? `Auto scan stops after the current step, ${autoScan.label}.`
@@ -150,6 +156,12 @@ export default function AutoScanPanel({ autoScan: autoScanProp = null, ws: wsPro
         <StatusPill {...pillProps} />
       </div>
 
+      {autoScan.endMessage && (
+        <Callout tone={status === 'failed' ? 'danger' : 'warning'} compact>
+          {autoScan.endMessage}
+        </Callout>
+      )}
+
       <MetricGrid metrics={metrics} variant="card" />
 
       {sections.length > 0 && (
@@ -157,16 +169,7 @@ export default function AutoScanPanel({ autoScan: autoScanProp = null, ws: wsPro
           {sections.map((sec) => {
             const expanded = isSectionExpanded(sec);
             const isCurrent = sec.state === 'current';
-            const stateWord =
-              sec.state === 'done'
-                ? 'Done'
-                : sec.state === 'partial'
-                  ? 'Partial'
-                  : sec.state === 'current'
-                    ? 'Running'
-                    : sec.state === 'skipped'
-                      ? 'Skipped'
-                      : 'Queued';
+            const stateWord = AUTO_SCAN_STATE_WORDS[sec.state] || waitingWord;
 
             return (
               <li
@@ -178,6 +181,7 @@ export default function AutoScanPanel({ autoScan: autoScanProp = null, ws: wsPro
                   <span className={`af-step-circle is-${sec.state}`}>
                     {sec.state === 'done' && <i className="bi bi-check" aria-hidden="true" />}
                     {sec.state === 'partial' && <i className="bi bi-exclamation" aria-hidden="true" />}
+                    {sec.state === 'failed' && <i className="bi bi-x" aria-hidden="true" />}
                     {sec.state === 'current' && <span className="af-rail-spin" aria-hidden="true" />}
                     <span className="visually-hidden">{stateWord}</span>
                   </span>
@@ -206,34 +210,7 @@ export default function AutoScanPanel({ autoScan: autoScanProp = null, ws: wsPro
                 </div>
 
                 {expanded && Array.isArray(sec.steps) && sec.steps.length > 0 && (
-                  <ol className="af-autoscan-substeps">
-                    {sec.steps.map((step, sIdx) => {
-                      const toolLabel = AUTO_SCAN_STEP_TOOL[step.key] || step.label || step.key;
-                      const stepMeta =
-                        step.state === 'skipped'
-                          ? step.skipText || 'Skipped: disabled in configuration'
-                          : step.state === 'done'
-                            ? 'Done'
-                            : step.state === 'current'
-                              ? 'Running'
-                              : 'Queued';
-                      return (
-                        <li key={step.key} className={`af-autoscan-substep is-${step.state}`}>
-                          <span className={`af-step-circle is-${step.state}`}>
-                            {step.state === 'done' ? (
-                              <i className="bi bi-check" aria-hidden="true" />
-                            ) : (
-                              <span aria-hidden="true">{sIdx + 1}</span>
-                            )}
-                          </span>
-                          <div className="af-autoscan-step-main">
-                            <span className="af-autoscan-substep-name">{toolLabel}</span>
-                            <span className="af-autoscan-step-meta">{stepMeta}</span>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ol>
+                  <AutoScanSubsteps steps={sec.steps} waitingWord={waitingWord} />
                 )}
               </li>
             );

@@ -15,10 +15,10 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -35,7 +35,7 @@ var (
 	dbPool       *pgxpool.Pool
 	shuttingDown atomic.Bool
 	// appVersion and appCommit may be overridden via -ldflags at build time.
-	appVersion = "2.0.0-rc.1"
+	appVersion = "2.0.0-beta.1"
 	appCommit  = "dev"
 )
 
@@ -59,6 +59,10 @@ func min(a, b int) int {
 }
 
 func main() {
+	if len(os.Args) > 1 {
+		os.Exit(runCommand(os.Args[1:], os.Stdout, os.Stderr))
+	}
+
 	connStr := os.Getenv("DATABASE_URL")
 	if connStr == "" {
 		log.Fatal("Environment variable DATABASE_URL is not set")
@@ -120,7 +124,13 @@ func main() {
 	createTables()
 
 	if err := utils.InitMasterKEK(); err != nil {
-		log.Fatalf("[SECURITY] Master KEK initialization failed: %v", err)
+		if utils.IsPublicMode() {
+			log.Fatalf("[SECURITY] Master KEK initialization failed: %v", err)
+		}
+		// Everything but the saved secrets works without a key, and an admin reads in the app what to do.
+		log.Printf("[SECURITY] Saved secrets cannot be read and new ones cannot be saved: %v", err)
+	} else {
+		utils.LogUnreadableSecrets(context.Background())
 	}
 	if err := utils.ValidatePublicModeSecurityPosture(connStr); err != nil {
 		log.Fatalf("[SECURITY] Startup blocked by public-mode security posture check: %v", err)
@@ -251,6 +261,8 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/users/collaborators", utils.HandleListWorkspaceUsers).Methods("GET", "OPTIONS")
 	r.HandleFunc("/admin/users", utils.HandleAdminListUsers).Methods("GET", "OPTIONS")
 	r.HandleFunc("/admin/users/{id}", utils.HandleAdminUpdateUser).Methods("PATCH", "OPTIONS")
+	r.HandleFunc("/admin/users/{id}/reset-password", utils.HandleAdminResetPassword).Methods("POST", "OPTIONS")
+	r.HandleFunc("/admin/users/{id}/reset-two-factor", utils.HandleAdminResetTwoFactor).Methods("POST", "OPTIONS")
 	r.HandleFunc("/admin/invites", utils.HandleAdminListInvites).Methods("GET", "OPTIONS")
 	r.HandleFunc("/admin/invites", utils.HandleAdminCreateInvite).Methods("POST", "OPTIONS")
 	r.HandleFunc("/admin/invites/{id}", utils.HandleAdminDeleteInvite).Methods("DELETE", "OPTIONS")
@@ -319,7 +331,6 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/metabigor/network-range/{id}", utils.DeleteMetabigorNetworkRange).Methods("DELETE", "OPTIONS")
 	r.HandleFunc("/metabigor/scan/{scan_id}/network-ranges", utils.DeleteAllMetabigorNetworkRanges).Methods("DELETE", "OPTIONS")
 	r.HandleFunc("/metabigor-company/{scan_id}/asn", utils.GetMetabigorASNData).Methods("GET", "OPTIONS")
-	r.HandleFunc("/metabigor-netd/run", utils.RunMetabigorNetdScan).Methods("POST", "OPTIONS")
 	r.HandleFunc("/metabigor-asn/run", utils.RunMetabigorASNScan).Methods("POST", "OPTIONS")
 	r.HandleFunc("/metabigor-ip/run", utils.RunMetabigorIPIntelligence).Methods("POST", "OPTIONS")
 	r.HandleFunc("/metabigor-ip/{scan_id}/intelligence", utils.GetMetabigorIPIntelligence).Methods("GET", "OPTIONS")
@@ -335,6 +346,9 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/scans/{tool}/{scan_id}", utils.DeleteDiscoveryScan).Methods("DELETE", "OPTIONS")
 	// Cross-target running and recently finished jobs for the Activity drawer and toolbar count.
 	r.HandleFunc("/activity", utils.GetActivity).Methods("GET", "OPTIONS")
+	r.HandleFunc("/activity/history", utils.GetActivityHistory).Methods("GET", "OPTIONS")
+	r.HandleFunc("/assistant/events", utils.GetAssistantEvents).Methods("GET", "OPTIONS")
+	r.HandleFunc("/assistant/events", utils.RecordAssistantEvent).Methods("POST", "OPTIONS")
 	// Every target's metrics in one response, with the per-type column definitions alongside them.
 	r.HandleFunc("/scope-target-metrics", utils.GetScopeTargetMetrics).Methods("GET", "OPTIONS")
 	// Per-target and global Turn off tool preferences (2.12).
@@ -517,6 +531,7 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/consolidated-network-ranges/{id}", utils.GetConsolidatedNetworkRanges).Methods("GET", "OPTIONS")
 	r.HandleFunc("/consolidate-attack-surface/{scope_target_id}", utils.ConsolidateAttackSurface).Methods("POST", "OPTIONS")
 	r.HandleFunc("/investigate-fqdns/{scope_target_id}", utils.InvestigateFQDNs).Methods("POST", "OPTIONS")
+	r.HandleFunc("/investigate-fqdns/{scope_target_id}", utils.GetFQDNInvestigation).Methods("GET", "OPTIONS")
 	r.HandleFunc("/attack-surface-asset-counts/{scope_target_id}", utils.GetAttackSurfaceAssetCounts).Methods("GET", "OPTIONS")
 	r.HandleFunc("/attack-surface-assets/{scope_target_id}", utils.GetAttackSurfaceAssets).Methods("GET", "OPTIONS")
 	r.HandleFunc("/attack-surface-assets/add", utils.AddAttackSurfaceAsset).Methods("POST", "OPTIONS")
@@ -582,8 +597,10 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/api/reverse-whois-domains/{domain_id}", deleteReverseWhoisDomain).Methods("DELETE", "OPTIONS")
 	r.HandleFunc("/api/api-keys", getAPIKeys).Methods("GET", "OPTIONS")
 	r.HandleFunc("/api/api-keys", createAPIKey).Methods("POST", "OPTIONS")
+	r.HandleFunc("/api/api-keys/status", utils.GetAPIKeyStatus).Methods("GET", "OPTIONS")
 	r.HandleFunc("/api/api-keys/{id}", updateAPIKey).Methods("PUT", "OPTIONS")
 	r.HandleFunc("/api/api-keys/{id}", deleteAPIKey).Methods("DELETE", "OPTIONS")
+	r.HandleFunc("/api/api-keys/{id}/select", utils.SelectAPIKey).Methods("PUT", "OPTIONS")
 	r.HandleFunc("/api/hackerone/test-key", utils.TestHackerOneAPIKey).Methods("POST", "OPTIONS")
 	r.HandleFunc("/api/hackerone/program", utils.GetHackerOneProgram).Methods("GET", "OPTIONS")
 	r.HandleFunc("/api/hackerone/programs", utils.ListHackerOnePrograms).Methods("GET", "OPTIONS")
@@ -605,6 +622,7 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/oob-webhook/rs0n/create", utils.CreateRs0nWebhookCollector).Methods("POST", "OPTIONS")
 
 	// AI API Keys routes
+	r.HandleFunc("/encryption-status", utils.HandleEncryptionStatus).Methods("GET", "OPTIONS")
 	r.HandleFunc("/api/ai-api-keys", getAiAPIKeys).Methods("GET", "OPTIONS")
 	r.HandleFunc("/api/ai-api-keys", createAiAPIKey).Methods("POST", "OPTIONS")
 	r.HandleFunc("/api/ai-api-keys/{id}", updateAiAPIKey).Methods("PUT", "OPTIONS")
@@ -678,6 +696,7 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/scopetarget/{id}/scans/nuclei/start", startNucleiScan).Methods("POST", "OPTIONS")
 	r.HandleFunc("/nuclei-scan/{scan_id}/status", getNucleiScanStatus).Methods("GET", "OPTIONS")
 	r.HandleFunc("/nuclei-templates", listNucleiTemplates).Methods("GET", "OPTIONS")
+	r.HandleFunc("/nuclei-templates/count", countNucleiTemplates).Methods("GET", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/wildcard-nuclei-targets", getWildcardNucleiTargets).Methods("GET", "OPTIONS")
 
 	// Katana Company scan routes
@@ -1030,6 +1049,7 @@ func buildRouter() *mux.Router {
 	// /{scope_target_id}/versions below and goes first for the reason given above: the two are the
 	// same shape with the literal in opposite positions, so declaration order is what separates them.
 	r.HandleFunc("/replay-request/versions/{id}/send", utils.SendReplayRequestVersion).Methods("POST", "OPTIONS")
+	r.HandleFunc("/replay-request/versions/{id}/response", utils.GetReplayRequestVersionResponse).Methods("GET", "OPTIONS")
 	r.HandleFunc("/replay-request/versions/{id}", utils.UpdateReplayRequestVersion).Methods("PUT", "OPTIONS")
 	r.HandleFunc("/replay-request/versions/{id}", utils.DeleteReplayRequestVersion).Methods("DELETE", "OPTIONS")
 	r.HandleFunc("/replay-request/{scope_target_id}/captures", utils.GetReplayRequestCaptures).Methods("GET", "OPTIONS")
@@ -1128,6 +1148,7 @@ func buildRouter() *mux.Router {
 	// allowed to affect anything.
 	r.HandleFunc("/scope-rules/{scope_target_id}", utils.GetScopeRules).Methods("GET", "OPTIONS")
 	r.HandleFunc("/scope-rules/preview", utils.PreviewScopeRule).Methods("POST", "OPTIONS")
+	r.HandleFunc("/scope-rules/from-import", utils.ScopeRulesFromImport).Methods("POST", "OPTIONS")
 	r.HandleFunc("/scope-rules", utils.CreateScopeRule).Methods("POST", "OPTIONS")
 	r.HandleFunc("/scope-rules/{rule_id}", utils.DeleteScopeRule).Methods("DELETE", "OPTIONS")
 	r.HandleFunc("/scope-rules/{rule_id}", utils.SetScopeRuleEnabled).Methods("PATCH", "OPTIONS")
@@ -1230,6 +1251,7 @@ func buildRouter() *mux.Router {
 	// handler ties up the connection until the client gives up.
 	r.HandleFunc("/consolidated-endpoints/{scope_target_id}/consolidate", utils.RunConsolidation).Methods("POST", "OPTIONS")
 	r.HandleFunc("/consolidated-endpoints/{scope_target_id}/status/{scan_id}", utils.GetConsolidationStatus).Methods("GET", "OPTIONS")
+	r.HandleFunc("/consolidated-endpoints/{scope_target_id}/count", utils.CountConsolidatedURLEndpoints).Methods("GET", "OPTIONS")
 	r.HandleFunc("/consolidated-endpoints/{scope_target_id}", utils.GetConsolidatedURLEndpoints).Methods("GET", "OPTIONS")
 
 	// Validate: confirm which consolidated endpoints address a distinct resource that exists.
@@ -1321,14 +1343,11 @@ func getUserSettings(w http.ResponseWriter, r *http.Request) {
 			amass_rate_limit,
 			httpx_rate_limit,
 			subfinder_rate_limit,
-			gau_rate_limit,
-			sublist3r_rate_limit,
-			ctl_rate_limit,
 			shuffledns_rate_limit,
-			cewl_rate_limit,
-			gospider_rate_limit,
-			subdomainizer_rate_limit,
+			nuclei_rate_limit,
 			nuclei_screenshot_rate_limit,
+			katana_rate_limit,
+			ffuf_rate_limit,
 			custom_user_agent,
 			custom_header,
 			burp_proxy_ip,
@@ -1340,9 +1359,8 @@ func getUserSettings(w http.ResponseWriter, r *http.Request) {
 		LIMIT 1
 	`)
 
-	var amassRateLimit, httpxRateLimit, subfinderRateLimit, gauRateLimit,
-		sublist3rRateLimit, ctlRateLimit, shufflednsRateLimit,
-		cewlRateLimit, gospiderRateLimit, subdomainizerRateLimit, nucleiScreenshotRateLimit,
+	var amassRateLimit, httpxRateLimit, subfinderRateLimit, shufflednsRateLimit,
+		nucleiRateLimit, nucleiScreenshotRateLimit, katanaRateLimit, ffufRateLimit,
 		burpProxyPort, burpApiPort int
 	var customUserAgent, customHeader, burpProxyIP, burpApiIP, burpApiKey sql.NullString
 
@@ -1350,14 +1368,11 @@ func getUserSettings(w http.ResponseWriter, r *http.Request) {
 		&amassRateLimit,
 		&httpxRateLimit,
 		&subfinderRateLimit,
-		&gauRateLimit,
-		&sublist3rRateLimit,
-		&ctlRateLimit,
 		&shufflednsRateLimit,
-		&cewlRateLimit,
-		&gospiderRateLimit,
-		&subdomainizerRateLimit,
+		&nucleiRateLimit,
 		&nucleiScreenshotRateLimit,
+		&katanaRateLimit,
+		&ffufRateLimit,
 		&customUserAgent,
 		&customHeader,
 		&burpProxyIP,
@@ -1373,15 +1388,12 @@ func getUserSettings(w http.ResponseWriter, r *http.Request) {
 		settings = map[string]interface{}{
 			"amass_rate_limit":             10,
 			"httpx_rate_limit":             150,
-			"subfinder_rate_limit":         20,
-			"gau_rate_limit":               10,
-			"sublist3r_rate_limit":         10,
-			"ctl_rate_limit":               10,
+			"subfinder_rate_limit":         0,
 			"shuffledns_rate_limit":        10000,
-			"cewl_rate_limit":              10,
-			"gospider_rate_limit":          5,
-			"subdomainizer_rate_limit":     5,
-			"nuclei_screenshot_rate_limit": 20,
+			"nuclei_rate_limit":            150,
+			"nuclei_screenshot_rate_limit": 5,
+			"katana_rate_limit":            150,
+			"ffuf_rate_limit":              0,
 			"custom_user_agent":            "",
 			"custom_header":                "",
 			"burp_proxy_ip":                "127.0.0.1",
@@ -1401,14 +1413,11 @@ func getUserSettings(w http.ResponseWriter, r *http.Request) {
 			"amass_rate_limit":             amassRateLimit,
 			"httpx_rate_limit":             httpxRateLimit,
 			"subfinder_rate_limit":         subfinderRateLimit,
-			"gau_rate_limit":               gauRateLimit,
-			"sublist3r_rate_limit":         sublist3rRateLimit,
-			"ctl_rate_limit":               ctlRateLimit,
 			"shuffledns_rate_limit":        shufflednsRateLimit,
-			"cewl_rate_limit":              cewlRateLimit,
-			"gospider_rate_limit":          gospiderRateLimit,
-			"subdomainizer_rate_limit":     subdomainizerRateLimit,
+			"nuclei_rate_limit":            nucleiRateLimit,
 			"nuclei_screenshot_rate_limit": nucleiScreenshotRateLimit,
+			"katana_rate_limit":            katanaRateLimit,
+			"ffuf_rate_limit":              ffufRateLimit,
 			"custom_user_agent":            customUserAgent.String,
 			"custom_header":                customHeader.String,
 			"burp_proxy_ip":                burpProxyIP.String,
@@ -1427,6 +1436,14 @@ func getUserSettings(w http.ResponseWriter, r *http.Request) {
 
 const maskedSecretPlaceholder = "********"
 
+// customHeaderRe is a header name, a colon, and a value with something in it and no line break or
+// other control character. Anything else is dropped or refused by the tools, without a word.
+var customHeaderRe = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+:[^\\x00-\\x08\\x0A-\\x1F\\x7F]*[^\\s\\x00-\\x1F\\x7F][^\\x00-\\x08\\x0A-\\x1F\\x7F]*$")
+
+func validCustomHeader(header string) bool {
+	return header == "" || customHeaderRe.MatchString(header)
+}
+
 func updateUserSettings(w http.ResponseWriter, r *http.Request) {
 	// Read the request body
 	var settings map[string]interface{}
@@ -1439,6 +1456,21 @@ func updateUserSettings(w http.ResponseWriter, r *http.Request) {
 	// Never log raw settings payloads: they may include burp_api_key or auth custom_header values.
 	log.Println("[SETTINGS] Updating user settings")
 
+	// Checked only when it changes, so an old bad value cannot block saving the other settings.
+	if header, ok := settings["custom_header"].(string); ok {
+		trimmed := strings.TrimSpace(header)
+		if !validCustomHeader(trimmed) {
+			stored := ""
+			_ = dbPool.QueryRow(r.Context(), `SELECT COALESCE(custom_header, '') FROM user_settings LIMIT 1`).Scan(&stored)
+			if header != stored {
+				utils.WriteError(w, http.StatusBadRequest, "invalid_custom_header",
+					"The custom header needs a name, a colon and a value on one line, such as X-Bug-Bounty: your-handle.")
+				return
+			}
+		}
+		settings["custom_header"] = trimmed
+	}
+
 	// Preserve the stored burp_api_key when the field is omitted or still holds the masked sentinel.
 	burpKeyParam := maskedSecretPlaceholder
 	if _, provided := settings["burp_api_key"]; provided {
@@ -1446,7 +1478,7 @@ func updateUserSettings(w http.ResponseWriter, r *http.Request) {
 		if rawKey != "" && rawKey != maskedSecretPlaceholder {
 			encKey, encErr := utils.EncryptSecretString("user_settings", "global", "burp_api_key", rawKey)
 			if encErr != nil {
-				http.Error(w, "Failed to encrypt Burp API key", http.StatusInternalServerError)
+				utils.WriteSecretNotSaved(w, encErr)
 				return
 			}
 			burpKeyParam = encKey
@@ -1462,34 +1494,28 @@ func updateUserSettings(w http.ResponseWriter, r *http.Request) {
 			amass_rate_limit = $1,
 			httpx_rate_limit = $2,
 			subfinder_rate_limit = $3,
-			gau_rate_limit = $4,
-			sublist3r_rate_limit = $5,
-			ctl_rate_limit = $6,
-			shuffledns_rate_limit = $7,
-			cewl_rate_limit = $8,
-			gospider_rate_limit = $9,
-			subdomainizer_rate_limit = $10,
-			nuclei_screenshot_rate_limit = $11,
-			custom_user_agent = $12,
-			custom_header = $13,
-			burp_proxy_ip = $14,
-			burp_proxy_port = $15,
-			burp_api_ip = $16,
-			burp_api_port = $17,
-			burp_api_key = CASE WHEN $18 = $19 THEN burp_api_key ELSE $18 END,
+			shuffledns_rate_limit = $4,
+			nuclei_rate_limit = $5,
+			nuclei_screenshot_rate_limit = $6,
+			katana_rate_limit = $7,
+			ffuf_rate_limit = $8,
+			custom_user_agent = $9,
+			custom_header = $10,
+			burp_proxy_ip = $11,
+			burp_proxy_port = $12,
+			burp_api_ip = $13,
+			burp_api_port = $14,
+			burp_api_key = CASE WHEN $15 = $16 THEN burp_api_key ELSE $15 END,
 			updated_at = NOW()
 	`,
 		getIntSetting(settings, "amass_rate_limit", 10),
 		getIntSetting(settings, "httpx_rate_limit", 150),
-		getIntSetting(settings, "subfinder_rate_limit", 20),
-		getIntSetting(settings, "gau_rate_limit", 10),
-		getIntSetting(settings, "sublist3r_rate_limit", 10),
-		getIntSetting(settings, "ctl_rate_limit", 10),
+		getIntSetting(settings, "subfinder_rate_limit", 0),
 		getIntSetting(settings, "shuffledns_rate_limit", 10000),
-		getIntSetting(settings, "cewl_rate_limit", 10),
-		getIntSetting(settings, "gospider_rate_limit", 5),
-		getIntSetting(settings, "subdomainizer_rate_limit", 5),
-		getIntSetting(settings, "nuclei_screenshot_rate_limit", 20),
+		getIntSetting(settings, "nuclei_rate_limit", 150),
+		getIntSetting(settings, "nuclei_screenshot_rate_limit", 5),
+		getIntSetting(settings, "katana_rate_limit", 150),
+		getIntSetting(settings, "ffuf_rate_limit", 0),
 		settings["custom_user_agent"],
 		settings["custom_header"],
 		getStringSetting(settings, "burp_proxy_ip", "127.0.0.1"),
@@ -1760,85 +1786,47 @@ func getAutoScanState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Flags left behind by a run that ended without clearing them do not mean a scan is paused.
+	if live, err := utils.AutoScanIsLive(r.Context(), targetID); err == nil && !live && state.CurrentStep != "idle" {
+		state.CurrentStep, state.IsPaused, state.IsCancelled = "completed", false, false
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(state)
 }
 
-// updateAutoScanState updates the current auto scan state for a target
+// updateAutoScanState pauses, resumes or cancels the Auto scan running on a target
 func updateAutoScanState(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	targetID := vars["target_id"]
+	targetID := mux.Vars(r)["target_id"]
 
+	// A caller may still send current_step. It is ignored: only the sequencer knows the step.
 	var requestData struct {
-		CurrentStep string `json:"current_step"`
-		IsPaused    bool   `json:"is_paused"`
-		IsCancelled bool   `json:"is_cancelled"`
+		IsPaused    bool `json:"is_paused"`
+		IsCancelled bool `json:"is_cancelled"`
 	}
-
-	err := json.NewDecoder(r.Body).Decode(&requestData)
-	if err != nil {
+	if err := json.NewDecoder(r.Body).Decode(&requestData); err != nil {
 		http.Error(w, "Invalid request body", http.StatusBadRequest)
 		return
 	}
 
-	if requestData.CurrentStep == "" {
-		http.Error(w, "Current step is required", http.StatusBadRequest)
-		return
-	}
-
-	// First check if columns exist
-	var hasPausedColumn, hasCancelledColumn bool
-	err = dbPool.QueryRow(context.Background(), `
-		SELECT 
-			EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='auto_scan_state' AND column_name='is_paused') as has_paused,
-			EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='auto_scan_state' AND column_name='is_cancelled') as has_cancelled
-	`).Scan(&hasPausedColumn, &hasCancelledColumn)
-
+	flags, running, err := utils.SetAutoScanFlags(r.Context(), targetID, requestData.IsPaused, requestData.IsCancelled)
 	if err != nil {
-		log.Printf("Error checking for columns: %v", err)
+		log.Printf("Error updating auto scan state: %v", err)
 		http.Error(w, "Failed to update auto scan state", http.StatusInternalServerError)
 		return
 	}
-
-	var execErr error
-	if hasPausedColumn && hasCancelledColumn {
-		// Use upsert with all columns
-		_, execErr = dbPool.Exec(context.Background(), `
-			INSERT INTO auto_scan_state (scope_target_id, current_step, is_paused, is_cancelled)
-			VALUES ($1, $2, $3, $4)
-			ON CONFLICT (scope_target_id)
-			DO UPDATE SET 
-				current_step = $2, 
-				is_paused = $3, 
-				is_cancelled = $4, 
-				updated_at = NOW()
-		`, targetID, requestData.CurrentStep, requestData.IsPaused, requestData.IsCancelled)
-	} else {
-		// Use upsert with only current_step
-		_, execErr = dbPool.Exec(context.Background(), `
-			INSERT INTO auto_scan_state (scope_target_id, current_step)
-			VALUES ($1, $2)
-			ON CONFLICT (scope_target_id)
-			DO UPDATE SET 
-				current_step = $2, 
-				updated_at = NOW()
-		`, targetID, requestData.CurrentStep)
-	}
-
-	if execErr != nil {
-		log.Printf("Error updating auto scan state: %v", execErr)
-		http.Error(w, "Failed to update auto scan state", http.StatusInternalServerError)
+	if !running {
+		http.Error(w, "No Auto scan is running on this target, so there is nothing to pause, resume or cancel.", http.StatusConflict)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"success":         true,
 		"scope_target_id": targetID,
-		"current_step":    requestData.CurrentStep,
-		"is_paused":       requestData.IsPaused,
-		"is_cancelled":    requestData.IsCancelled,
+		"current_step":    flags.CurrentStep,
+		"is_paused":       flags.IsPaused,
+		"is_cancelled":    flags.IsCancelled,
 	})
 }
 
@@ -2005,17 +1993,37 @@ func startAutoScanSession(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "scope_target_id is required", http.StatusBadRequest)
 		return
 	}
-	// config_snapshot is JSONB NOT NULL, so a caller that omits it gets a 500 from the database
-	// rather than an answer. The MCP start_auto_scan tool does exactly that today.
-	if req.ConfigSnapshot == nil {
+	var targetType string
+	err := dbPool.QueryRow(r.Context(), `SELECT type FROM scope_targets WHERE id::text = $1`, req.ScopeTargetID).Scan(&targetType)
+	if err == pgx.ErrNoRows {
+		http.Error(w, "This target does not exist. It may have been deleted.", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		log.Printf("[AUTO-SCAN] Could not read target %s: %v", req.ScopeTargetID, err)
+		http.Error(w, "Could not read this target. Try again.", http.StatusInternalServerError)
+		return
+	}
+	// Every step works on the subdomains of a domain, so on another target the whole run would fail.
+	if targetType != "Wildcard" {
+		http.Error(w, "Auto scan works on Wildcard targets only. This is a "+targetType+" target.", http.StatusBadRequest)
+		return
+	}
+
+	// A caller that sends no snapshot (the assistant does) still gets one, so the history can say
+	// which steps were on.
+	if snapshot, isObject := req.ConfigSnapshot.(map[string]interface{}); req.ConfigSnapshot == nil || (isObject && len(snapshot) == 0) {
 		req.ConfigSnapshot = map[string]interface{}{}
+		if config, cfgErr := utils.CurrentAutoScanConfig(); cfgErr == nil {
+			req.ConfigSnapshot = config
+		}
 	}
 
 	// Refuse a second live session rather than racing one, the same way RunFuzzFlow does. The
 	// database index is the real guard; this check exists to return an explanation instead of a
 	// constraint violation.
 	var liveSessionID string
-	err := dbPool.QueryRow(context.Background(), `
+	err = dbPool.QueryRow(context.Background(), `
 		SELECT id::text FROM auto_scan_sessions
 		WHERE scope_target_id = $1 AND status IN ('pending','running')
 		LIMIT 1`, req.ScopeTargetID).Scan(&liveSessionID)
@@ -2030,13 +2038,8 @@ func startAutoScanSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Clear the control flags as the run begins.
-	//
-	// is_cancelled is otherwise cleared ONLY as a side effect of the blanket false,false write the
-	// browser sends on every step transition. Nothing else in the repository clears it: Resume
-	// clears is_paused alone. So a target that was cancelled keeps the flag, and any orchestrator
-	// that checks it before each step would stop immediately on every future run, with no way out
-	// from the UI. Clearing it here makes the start of a run mean the same thing whoever asks for it.
+	// Clear the control flags as the run begins. The end of a run clears them too, but a flag left by
+	// a run that died would stop this one at its first step.
 	if _, err := dbPool.Exec(context.Background(), `
 		UPDATE auto_scan_state SET is_paused = false, is_cancelled = false, updated_at = NOW()
 		WHERE scope_target_id = $1`, req.ScopeTargetID); err != nil {
@@ -2076,7 +2079,7 @@ func getAutoScanSession(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	sessionID := vars["id"]
 	row := dbPool.QueryRow(context.Background(), `
-		SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, COALESCE(skipped_steps, '[]'::jsonb), error_message, final_consolidated_subdomains, final_live_web_servers
+		SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, COALESCE(skipped_steps, '[]'::jsonb), COALESCE(failed_steps, '{}'::jsonb), error_message, final_consolidated_subdomains, final_live_web_servers
 		FROM auto_scan_sessions WHERE id = $1
 	`, sessionID)
 	var session struct {
@@ -2088,11 +2091,12 @@ func getAutoScanSession(w http.ResponseWriter, r *http.Request) {
 		EndedAt                     *time.Time  `json:"ended_at"`
 		StepsRun                    interface{} `json:"steps_run"`
 		SkippedSteps                interface{} `json:"skipped_steps"`
+		FailedSteps                 interface{} `json:"failed_steps"`
 		ErrorMessage                *string     `json:"error_message"`
 		FinalConsolidatedSubdomains *int        `json:"final_consolidated_subdomains"`
 		FinalLiveWebServers         *int        `json:"final_live_web_servers"`
 	}
-	err := row.Scan(&session.ID, &session.ScopeTargetID, &session.ConfigSnapshot, &session.Status, &session.StartedAt, &session.EndedAt, &session.StepsRun, &session.SkippedSteps, &session.ErrorMessage, &session.FinalConsolidatedSubdomains, &session.FinalLiveWebServers)
+	err := row.Scan(&session.ID, &session.ScopeTargetID, &session.ConfigSnapshot, &session.Status, &session.StartedAt, &session.EndedAt, &session.StepsRun, &session.SkippedSteps, &session.FailedSteps, &session.ErrorMessage, &session.FinalConsolidatedSubdomains, &session.FinalLiveWebServers)
 	if err != nil {
 		http.Error(w, "Session not found", http.StatusNotFound)
 		return
@@ -2119,12 +2123,12 @@ func listAutoScanSessions(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		rows, err = dbPool.Query(ctx, `
-			SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, COALESCE(skipped_steps, '[]'::jsonb), error_message, final_consolidated_subdomains, final_live_web_servers
+			SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, COALESCE(skipped_steps, '[]'::jsonb), COALESCE(failed_steps, '{}'::jsonb), error_message, final_consolidated_subdomains, final_live_web_servers
 			FROM auto_scan_sessions WHERE scope_target_id = $1 ORDER BY started_at DESC
 		`, targetID)
 	} else if u != nil && !u.IsAdmin() {
 		rows, err = dbPool.Query(ctx, `
-			SELECT a.id, a.scope_target_id, a.config_snapshot, a.status, a.started_at, a.ended_at, a.steps_run, COALESCE(a.skipped_steps, '[]'::jsonb), a.error_message, a.final_consolidated_subdomains, a.final_live_web_servers
+			SELECT a.id, a.scope_target_id, a.config_snapshot, a.status, a.started_at, a.ended_at, a.steps_run, COALESCE(a.skipped_steps, '[]'::jsonb), COALESCE(a.failed_steps, '{}'::jsonb), a.error_message, a.final_consolidated_subdomains, a.final_live_web_servers
 			FROM auto_scan_sessions a
 			JOIN scope_targets st ON st.id = a.scope_target_id
 			WHERE COALESCE(st.visibility, 'workspace') = 'workspace'
@@ -2135,7 +2139,7 @@ func listAutoScanSessions(w http.ResponseWriter, r *http.Request) {
 		`, u.ID)
 	} else {
 		rows, err = dbPool.Query(ctx, `
-			SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, COALESCE(skipped_steps, '[]'::jsonb), error_message, final_consolidated_subdomains, final_live_web_servers
+			SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, COALESCE(skipped_steps, '[]'::jsonb), COALESCE(failed_steps, '{}'::jsonb), error_message, final_consolidated_subdomains, final_live_web_servers
 			FROM auto_scan_sessions ORDER BY started_at DESC LIMIT 100
 		`)
 	}
@@ -2155,11 +2159,12 @@ func listAutoScanSessions(w http.ResponseWriter, r *http.Request) {
 			EndedAt                     *time.Time  `json:"ended_at"`
 			StepsRun                    interface{} `json:"steps_run"`
 			SkippedSteps                interface{} `json:"skipped_steps"`
+			FailedSteps                 interface{} `json:"failed_steps"`
 			ErrorMessage                *string     `json:"error_message"`
 			FinalConsolidatedSubdomains *int        `json:"final_consolidated_subdomains"`
 			FinalLiveWebServers         *int        `json:"final_live_web_servers"`
 		}
-		err := rows.Scan(&session.ID, &session.ScopeTargetID, &session.ConfigSnapshot, &session.Status, &session.StartedAt, &session.EndedAt, &session.StepsRun, &session.SkippedSteps, &session.ErrorMessage, &session.FinalConsolidatedSubdomains, &session.FinalLiveWebServers)
+		err := rows.Scan(&session.ID, &session.ScopeTargetID, &session.ConfigSnapshot, &session.Status, &session.StartedAt, &session.EndedAt, &session.StepsRun, &session.SkippedSteps, &session.FailedSteps, &session.ErrorMessage, &session.FinalConsolidatedSubdomains, &session.FinalLiveWebServers)
 		if err == nil {
 			sessions = append(sessions, session)
 		}
@@ -2172,24 +2177,6 @@ func cancelAutoScanSession(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	sessionID := vars["id"]
 	log.Printf("Cancelling session %s", sessionID)
-
-	// Honour ?completed=true exactly as before for the completed code path.
-	if r.URL.Query().Get("completed") == "true" {
-		if utils.CancelAutoScanOrchestrator(sessionID) {
-			log.Printf("Signalled the running orchestrator for session %s", sessionID)
-		}
-		_, err := dbPool.Exec(context.Background(), `
-			UPDATE auto_scan_sessions SET status = 'completed', ended_at = NOW() WHERE id = $1
-		`, sessionID)
-		if err != nil {
-			log.Printf("Error completing session: %v", err)
-			http.Error(w, "Failed to cancel session", http.StatusInternalServerError)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"success": true, "status": "completed"}`))
-		return
-	}
 
 	res, statusCode, err := utils.CancelScan(
 		r.Context(),
@@ -2256,7 +2243,7 @@ func updateAutoScanSessionFinalStats(w http.ResponseWriter, r *http.Request) {
 		SET final_consolidated_subdomains = $1, 
 		    final_live_web_servers = $2, 
 		    ended_at = COALESCE(ended_at, NOW()),
-		    status = 'completed'
+		    status = CASE WHEN status IN ('pending','running') THEN 'completed' ELSE status END
 		WHERE id = $3
 	`, payload.FinalConsolidatedSubdomains, payload.FinalLiveWebServers, sessionID)
 
@@ -2295,10 +2282,19 @@ func createGoogleDorkingDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	domain, err := utils.NormalizeCompanyDomain(req.Domain)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"message": err.Error()})
+		return
+	}
+	req.Domain = domain
+
 	// Check if domain already exists for this scope target
 	var existingCount int
-	err := dbPool.QueryRow(context.Background(), `
-		SELECT COUNT(*) FROM google_dorking_domains 
+	err = dbPool.QueryRow(context.Background(), `
+		SELECT COUNT(*) FROM google_dorking_domains
 		WHERE scope_target_id = $1 AND LOWER(domain) = LOWER($2)
 	`, req.ScopeTargetID, req.Domain).Scan(&existingCount)
 
@@ -2395,6 +2391,27 @@ func getGoogleDorkingDomains(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(domains)
 }
 
+// deleteManualCompanyDomain deletes one row of a hand-made domain list, and the domain from the
+// consolidated list when nothing else holds it.
+func deleteManualCompanyDomain(table, domainID string) (int64, error) {
+	ctx := context.Background()
+	var scopeTargetID string
+	err := dbPool.QueryRow(ctx, `SELECT scope_target_id::text FROM `+table+` WHERE id = $1`, domainID).Scan(&scopeTargetID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var deleted int64
+	err = utils.TrimCompanyDomains(ctx, scopeTargetID, func() error {
+		result, err := dbPool.Exec(ctx, `DELETE FROM `+table+` WHERE id = $1`, domainID)
+		deleted = result.RowsAffected()
+		return err
+	})
+	return deleted, err
+}
+
 func deleteGoogleDorkingDomain(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	domainID := vars["domain_id"]
@@ -2404,17 +2421,13 @@ func deleteGoogleDorkingDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := dbPool.Exec(context.Background(), `
-		DELETE FROM google_dorking_domains WHERE id = $1
-	`, domainID)
-
+	rowsAffected, err := deleteManualCompanyDomain("google_dorking_domains", domainID)
 	if err != nil {
 		log.Printf("Error deleting Google dorking domain: %v", err)
 		http.Error(w, "Failed to delete domain", http.StatusInternalServerError)
 		return
 	}
 
-	rowsAffected := result.RowsAffected()
 	if rowsAffected == 0 {
 		http.Error(w, "Domain not found", http.StatusNotFound)
 		return
@@ -2444,10 +2457,19 @@ func createReverseWhoisDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	domain, err := utils.NormalizeCompanyDomain(req.Domain)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"message": err.Error()})
+		return
+	}
+	req.Domain = domain
+
 	// Check if domain already exists for this scope target
 	var existingCount int
-	err := dbPool.QueryRow(context.Background(), `
-		SELECT COUNT(*) FROM reverse_whois_domains 
+	err = dbPool.QueryRow(context.Background(), `
+		SELECT COUNT(*) FROM reverse_whois_domains
 		WHERE scope_target_id = $1 AND LOWER(domain) = LOWER($2)
 	`, req.ScopeTargetID, req.Domain).Scan(&existingCount)
 
@@ -2553,17 +2575,13 @@ func deleteReverseWhoisDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := dbPool.Exec(context.Background(), `
-		DELETE FROM reverse_whois_domains WHERE id = $1
-	`, domainID)
-
+	rowsAffected, err := deleteManualCompanyDomain("reverse_whois_domains", domainID)
 	if err != nil {
 		log.Printf("Error deleting reverse whois domain: %v", err)
 		http.Error(w, "Failed to delete domain", http.StatusInternalServerError)
 		return
 	}
 
-	rowsAffected := result.RowsAffected()
 	if rowsAffected == 0 {
 		http.Error(w, "Domain not found", http.StatusNotFound)
 		return
@@ -2579,7 +2597,7 @@ func deleteReverseWhoisDomain(w http.ResponseWriter, r *http.Request) {
 
 func getAPIKeys(w http.ResponseWriter, r *http.Request) {
 	rows, err := dbPool.Query(context.Background(), `
-		SELECT id, tool_name, api_key_name, api_key_value, created_at, updated_at
+		SELECT id, tool_name, api_key_name, api_key_value, is_selected, created_at, updated_at
 		FROM api_keys
 		ORDER BY tool_name, api_key_name
 	`)
@@ -2593,52 +2611,39 @@ func getAPIKeys(w http.ResponseWriter, r *http.Request) {
 	var apiKeys []map[string]interface{}
 	for rows.Next() {
 		var id, toolName, apiKeyName, apiKeyValue string
+		var isSelected bool
 		var createdAt, updatedAt time.Time
 
-		err := rows.Scan(&id, &toolName, &apiKeyName, &apiKeyValue, &createdAt, &updatedAt)
+		err := rows.Scan(&id, &toolName, &apiKeyName, &apiKeyValue, &isSelected, &createdAt, &updatedAt)
 		if err != nil {
 			log.Printf("Error scanning API key row: %v", err)
 			continue
 		}
 
-		decKeyValue, derr := utils.DecryptSecretString("api_keys", id, "api_key_value", apiKeyValue)
-		if derr != nil {
-			log.Printf("Error decrypting API key row %s: %v", id, derr)
-			continue
-		}
-
-		// Parse the key_values JSON
 		var keyValues struct {
-			APIKey    string `json:"api_key"`
-			AppID     string `json:"app_id"`
-			AppSecret string `json:"app_secret"`
+			APIKey         string `json:"api_key"`
+			OrganizationID string `json:"organization_id"`
+			AppID          string `json:"app_id"`
+			AppSecret      string `json:"app_secret"`
 		}
-		if err := json.Unmarshal([]byte(decKeyValue), &keyValues); err != nil {
-			log.Printf("Error parsing key values: %v", err)
-			continue
+		// A key that cannot be read is listed too, without its values. It is still there, and its name is taken.
+		unreadable := false
+		decKeyValue, derr := utils.DecryptSecretString("api_keys", id, "api_key_value", apiKeyValue)
+		if derr == nil {
+			derr = json.Unmarshal([]byte(decKeyValue), &keyValues)
+		}
+		if derr != nil {
+			log.Printf("Error reading API key row %s: %v", id, derr)
+			unreadable = true
 		}
 
 		// Mask sensitive values
-		if keyValues.APIKey != "" {
-			if len(keyValues.APIKey) > 4 {
-				keyValues.APIKey = strings.Repeat("*", len(keyValues.APIKey)-4) + keyValues.APIKey[len(keyValues.APIKey)-4:]
-			} else {
-				keyValues.APIKey = strings.Repeat("*", len(keyValues.APIKey))
+		for _, value := range []*string{&keyValues.APIKey, &keyValues.OrganizationID, &keyValues.AppID, &keyValues.AppSecret} {
+			shown := ""
+			if len(*value) > 4 {
+				shown = (*value)[len(*value)-4:]
 			}
-		}
-		if keyValues.AppID != "" {
-			if len(keyValues.AppID) > 4 {
-				keyValues.AppID = strings.Repeat("*", len(keyValues.AppID)-4) + keyValues.AppID[len(keyValues.AppID)-4:]
-			} else {
-				keyValues.AppID = strings.Repeat("*", len(keyValues.AppID))
-			}
-		}
-		if keyValues.AppSecret != "" {
-			if len(keyValues.AppSecret) > 4 {
-				keyValues.AppSecret = strings.Repeat("*", len(keyValues.AppSecret)-4) + keyValues.AppSecret[len(keyValues.AppSecret)-4:]
-			} else {
-				keyValues.AppSecret = strings.Repeat("*", len(keyValues.AppSecret))
-			}
+			*value = strings.Repeat("*", len(*value)-len(shown)) + shown
 		}
 
 		apiKeys = append(apiKeys, map[string]interface{}{
@@ -2646,6 +2651,8 @@ func getAPIKeys(w http.ResponseWriter, r *http.Request) {
 			"tool_name":    toolName,
 			"api_key_name": apiKeyName,
 			"key_values":   keyValues,
+			"unreadable":   unreadable,
+			"is_selected":  isSelected,
 			"created_at":   createdAt,
 			"updated_at":   updatedAt,
 		})
@@ -2655,14 +2662,17 @@ func getAPIKeys(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(apiKeys)
 }
 
+func keyNameTakenMessage(provider, name string) string {
+	return fmt.Sprintf("There is already a key named %q for %s. Use another name, or replace that key in Settings, API keys.", name, provider)
+}
+
 func createAPIKey(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		ToolName  string `json:"tool_name"`
 		KeyName   string `json:"api_key_name"`
 		KeyValues struct {
-			APIKey    string `json:"api_key"`
-			AppID     string `json:"app_id"`
-			AppSecret string `json:"app_secret"`
+			APIKey         string `json:"api_key"`
+			OrganizationID string `json:"organization_id,omitempty"`
 		} `json:"key_values"`
 	}
 
@@ -2683,18 +2693,15 @@ func createAPIKey(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Validate key values based on tool type
-	if request.ToolName == "Censys" {
-		if request.KeyValues.AppID == "" || request.KeyValues.AppSecret == "" {
-			log.Printf("[ERROR] Missing Censys credentials - App ID: %v, App Secret: %v", request.KeyValues.AppID == "", request.KeyValues.AppSecret == "")
-			http.Error(w, "Missing Censys credentials", http.StatusBadRequest)
-			return
-		}
-	} else {
-		if request.KeyValues.APIKey == "" {
-			log.Printf("[ERROR] Missing API key for tool: %s", request.ToolName)
-			http.Error(w, "Missing API key", http.StatusBadRequest)
-			return
-		}
+	if request.KeyValues.APIKey == "" {
+		log.Printf("[ERROR] Missing API key for tool: %s", request.ToolName)
+		http.Error(w, "Missing API key", http.StatusBadRequest)
+		return
+	}
+	if request.ToolName == "Censys" && request.KeyValues.OrganizationID == "" {
+		log.Printf("[ERROR] Missing Censys organization ID")
+		http.Error(w, "Missing organization ID. Censys gives one to paid plans, and a search needs it.", http.StatusBadRequest)
+		return
 	}
 
 	// Convert key_values to JSON string and encrypt at rest with row-bound AAD
@@ -2708,24 +2715,32 @@ func createAPIKey(w http.ResponseWriter, r *http.Request) {
 	rowID := uuid.New().String()
 	encKeyValue, encErr := utils.EncryptSecretString("api_keys", rowID, "api_key_value", string(keyValuesJSON))
 	if encErr != nil {
-		log.Printf("[ERROR] Failed to encrypt API key: %v", encErr)
-		http.Error(w, "Failed to encrypt API key", http.StatusInternalServerError)
+		utils.WriteSecretNotSaved(w, encErr)
 		return
 	}
 
 	log.Printf("[DEBUG] Storing API key in database: tool=%s key_name=%s", request.ToolName, request.KeyName)
 
-	// Try to insert the API key
-	_, err = dbPool.Exec(context.Background(), `
-		INSERT INTO api_keys (id, tool_name, api_key_name, api_key_value)
-		VALUES ($1, $2, $3, $4)
-	`, rowID, request.ToolName, request.KeyName, encKeyValue)
+	// The first key of a tool is chosen at once, so adding a second one later does not switch the scans to it.
+	// They do switch if the key they use now cannot work, such as an App ID and secret of Censys.
+	replace := !utils.ToolKeyUsable(r.Context(), request.ToolName)
+	err = pgx.BeginFunc(r.Context(), dbPool, func(tx pgx.Tx) error {
+		if replace {
+			if _, err := tx.Exec(r.Context(), `UPDATE api_keys SET is_selected = FALSE WHERE tool_name = $1 AND is_selected`, request.ToolName); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(r.Context(), `
+			INSERT INTO api_keys (id, tool_name, api_key_name, api_key_value, is_selected)
+			VALUES ($1, $2, $3, $4, $5)`, rowID, request.ToolName, request.KeyName, encKeyValue, replace)
+		return err
+	})
 
 	if err != nil {
 		// Check if this is a unique constraint violation
 		if strings.Contains(err.Error(), "unique constraint") {
 			log.Printf("[ERROR] API key with name '%s' already exists for tool '%s'", request.KeyName, request.ToolName)
-			http.Error(w, fmt.Sprintf("An API key with name '%s' already exists for %s", request.KeyName, request.ToolName), http.StatusConflict)
+			utils.WriteError(w, http.StatusConflict, "key_name_taken", keyNameTakenMessage(request.ToolName, request.KeyName))
 			return
 		}
 		// Any other database error
@@ -2760,8 +2775,7 @@ func updateAPIKey(w http.ResponseWriter, r *http.Request) {
 
 	encKeyValue, encErr := utils.EncryptSecretString("api_keys", id, "api_key_value", request.APIKeyValue)
 	if encErr != nil {
-		log.Printf("Error encrypting API key: %v", encErr)
-		http.Error(w, "Failed to encrypt API key", http.StatusInternalServerError)
+		utils.WriteSecretNotSaved(w, encErr)
 		return
 	}
 
@@ -2835,17 +2849,15 @@ func getAiAPIKeys(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		decJSON, derr := utils.DecryptSecretString("ai_api_keys", id, "key_values", keyValuesJSON)
-		if derr != nil {
-			log.Printf("Error decrypting AI key row %s: %v", id, derr)
-			continue
-		}
-
-		// Parse the key_values JSON
 		var keyValues map[string]interface{}
-		if err := json.Unmarshal([]byte(decJSON), &keyValues); err != nil {
-			log.Printf("Error parsing AI key values: %v", err)
-			continue
+		unreadable := false
+		decJSON, derr := utils.DecryptSecretString("ai_api_keys", id, "key_values", keyValuesJSON)
+		if derr == nil {
+			derr = json.Unmarshal([]byte(decJSON), &keyValues)
+		}
+		if derr != nil {
+			log.Printf("Error reading AI key row %s: %v", id, derr)
+			unreadable = true
 		}
 
 		// Mask sensitive values
@@ -2867,6 +2879,7 @@ func getAiAPIKeys(w http.ResponseWriter, r *http.Request) {
 			"provider":     provider,
 			"api_key_name": apiKeyName,
 			"key_values":   maskedKeyValues,
+			"unreadable":   unreadable,
 			"created_at":   createdAt,
 			"updated_at":   updatedAt,
 		})
@@ -2919,8 +2932,7 @@ func createAiAPIKey(w http.ResponseWriter, r *http.Request) {
 	rowID := uuid.New().String()
 	encKeyValues, encErr := utils.EncryptSecretString("ai_api_keys", rowID, "key_values", string(keyValuesJSON))
 	if encErr != nil {
-		log.Printf("[ERROR] Failed to encrypt AI key values: %v", encErr)
-		http.Error(w, "Failed to encrypt AI API key", http.StatusInternalServerError)
+		utils.WriteSecretNotSaved(w, encErr)
 		return
 	}
 
@@ -2939,7 +2951,7 @@ func createAiAPIKey(w http.ResponseWriter, r *http.Request) {
 		// Check if this is a unique constraint violation
 		if strings.Contains(err.Error(), "unique constraint") {
 			log.Printf("[ERROR] AI API key with name '%s' already exists for provider '%s'", request.KeyName, request.Provider)
-			http.Error(w, fmt.Sprintf("An API key with name '%s' already exists for %s", request.KeyName, request.Provider), http.StatusConflict)
+			utils.WriteError(w, http.StatusConflict, "key_name_taken", keyNameTakenMessage(request.Provider, request.KeyName))
 			return
 		}
 		// Any other database error
@@ -2966,6 +2978,12 @@ func updateAiAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Anything less would replace the stored key with nothing.
+	if apiKey, _ := request.KeyValues["api_key"].(string); apiKey == "" || request.APIKeyName == "" {
+		http.Error(w, "api_key_name and key_values.api_key are required", http.StatusBadRequest)
+		return
+	}
+
 	// Convert key_values to JSON string and encrypt at rest
 	keyValuesJSON, err := json.Marshal(request.KeyValues)
 	if err != nil {
@@ -2975,7 +2993,7 @@ func updateAiAPIKey(w http.ResponseWriter, r *http.Request) {
 
 	encKeyValues, encErr := utils.EncryptSecretString("ai_api_keys", id, "key_values", string(keyValuesJSON))
 	if encErr != nil {
-		http.Error(w, "Failed to encrypt AI key values", http.StatusInternalServerError)
+		utils.WriteSecretNotSaved(w, encErr)
 		return
 	}
 
@@ -3096,28 +3114,26 @@ func deleteCompanyDomainFromTool(w http.ResponseWriter, r *http.Request) {
 
 	log.Printf("[DOMAIN-API] [DEBUG] Processing individual delete for tool: %s, domain: '%s'", tool, domain)
 
-	switch tool {
-	case "google_dorking":
-		success, err = utils.DeleteGoogleDorkingDomainFromTool(scopeTargetID, domain)
-	case "reverse_whois":
-		success, err = utils.DeleteReverseWhoisDomainFromTool(scopeTargetID, domain)
-	case "ctl_company":
-		success, err = utils.DeleteCTLCompanyDomainFromTool(scopeTargetID, domain)
-	case "securitytrails_company":
-		success, err = utils.DeleteSecurityTrailsCompanyDomainFromTool(scopeTargetID, domain)
-	case "censys_company":
-		success, err = utils.DeleteCensysCompanyDomainFromTool(scopeTargetID, domain)
-	case "github_recon":
-		success, err = utils.DeleteGitHubReconDomainFromTool(scopeTargetID, domain)
-	case "shodan_company":
-		success, err = utils.DeleteShodanCompanyDomainFromTool(scopeTargetID, domain)
-	case "live_web_servers":
-		success, err = utils.DeleteLiveWebServerDomainFromTool(scopeTargetID, domain)
-	default:
+	deleteDomain, known := map[string]func(string, string) (bool, error){
+		"google_dorking":         utils.DeleteGoogleDorkingDomainFromTool,
+		"reverse_whois":          utils.DeleteReverseWhoisDomainFromTool,
+		"ctl_company":            utils.DeleteCTLCompanyDomainFromTool,
+		"securitytrails_company": utils.DeleteSecurityTrailsCompanyDomainFromTool,
+		"censys_company":         utils.DeleteCensysCompanyDomainFromTool,
+		"github_recon":           utils.DeleteGitHubReconDomainFromTool,
+		"shodan_company":         utils.DeleteShodanCompanyDomainFromTool,
+		"live_web_servers":       utils.DeleteLiveWebServerDomainFromTool,
+	}[tool]
+	if !known {
 		log.Printf("[DOMAIN-API] [ERROR] Invalid tool specified: %s", tool)
 		http.Error(w, "Invalid tool specified", http.StatusBadRequest)
 		return
 	}
+	err = utils.TrimCompanyDomains(context.Background(), scopeTargetID, func() error {
+		var err error
+		success, err = deleteDomain(scopeTargetID, domain)
+		return err
+	})
 
 	if err != nil {
 		log.Printf("[DOMAIN-API] [ERROR] Error deleting domain '%s' from tool %s: %v", domain, tool, err)
@@ -3160,29 +3176,26 @@ func deleteAllCompanyDomainsFromTool(w http.ResponseWriter, r *http.Request) {
 
 	log.Printf("[DOMAIN-API] [DEBUG] Processing delete all for tool: %s", tool)
 
-	switch tool {
-	case "google_dorking":
-		count, err = utils.DeleteAllGoogleDorkingDomainsFromTool(scopeTargetID)
-	case "reverse_whois":
-		count, err = utils.DeleteAllReverseWhoisDomainsFromTool(scopeTargetID)
-	case "ctl_company":
-		log.Printf("[DOMAIN-API] [DEBUG] Calling DeleteAllCTLCompanyDomainsFromTool")
-		count, err = utils.DeleteAllCTLCompanyDomainsFromTool(scopeTargetID)
-	case "securitytrails_company":
-		count, err = utils.DeleteAllSecurityTrailsCompanyDomainsFromTool(scopeTargetID)
-	case "censys_company":
-		count, err = utils.DeleteAllCensysCompanyDomainsFromTool(scopeTargetID)
-	case "github_recon":
-		count, err = utils.DeleteAllGitHubReconDomainsFromTool(scopeTargetID)
-	case "shodan_company":
-		count, err = utils.DeleteAllShodanCompanyDomainsFromTool(scopeTargetID)
-	case "live_web_servers":
-		count, err = utils.DeleteAllLiveWebServerDomainsFromTool(scopeTargetID)
-	default:
+	deleteAll, known := map[string]func(string) (int64, error){
+		"google_dorking":         utils.DeleteAllGoogleDorkingDomainsFromTool,
+		"reverse_whois":          utils.DeleteAllReverseWhoisDomainsFromTool,
+		"ctl_company":            utils.DeleteAllCTLCompanyDomainsFromTool,
+		"securitytrails_company": utils.DeleteAllSecurityTrailsCompanyDomainsFromTool,
+		"censys_company":         utils.DeleteAllCensysCompanyDomainsFromTool,
+		"github_recon":           utils.DeleteAllGitHubReconDomainsFromTool,
+		"shodan_company":         utils.DeleteAllShodanCompanyDomainsFromTool,
+		"live_web_servers":       utils.DeleteAllLiveWebServerDomainsFromTool,
+	}[tool]
+	if !known {
 		log.Printf("[DOMAIN-API] [ERROR] Invalid tool specified: %s", tool)
 		http.Error(w, "Invalid tool specified", http.StatusBadRequest)
 		return
 	}
+	err = utils.TrimCompanyDomains(context.Background(), scopeTargetID, func() error {
+		var err error
+		count, err = deleteAll(scopeTargetID)
+		return err
+	})
 
 	if err != nil {
 		log.Printf("[DOMAIN-API] [ERROR] Error deleting all domains from tool %s: %v", tool, err)
@@ -3604,31 +3617,11 @@ func getLiveWebServersCount(w http.ResponseWriter, r *http.Request) {
 
 	// If no results from IP/Port scans, try HTTPx scans (for Wildcard targets)
 	if count == 0 {
-		httpxQuery := `
-			SELECT COALESCE(
-				ARRAY_LENGTH(
-					ARRAY_REMOVE(
-						STRING_TO_ARRAY(TRIM(result), E'\n'), 
-						''
-					), 
-					1
-				), 
-				0
-			) as count
-			FROM httpx_scans 
-			WHERE scope_target_id = $1 
-			AND status = 'success' 
-			AND result IS NOT NULL 
-			AND TRIM(result) != ''
-			ORDER BY created_at DESC 
-			LIMIT 1
-		`
-
-		err = dbPool.QueryRow(context.Background(), httpxQuery, scopeTargetID).Scan(&count)
+		live, err := utils.LatestLiveWebServers(context.Background(), scopeTargetID)
 		if err != nil {
-			log.Printf("Error fetching live web servers count from HTTPx scans for scope target %s: %v", scopeTargetID, err)
-			count = 0
+			log.Printf("No live web servers from HTTPx scans for scope target %s: %v", scopeTargetID, err)
 		}
+		count = len(live)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -3644,7 +3637,8 @@ func populateBurpsuite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var requestBody struct {
-		URLs []string `json:"urls"`
+		URLs          []string `json:"urls"`
+		ScopeTargetID string   `json:"scope_target_id"`
 	}
 
 	err := json.NewDecoder(r.Body).Decode(&requestBody)
@@ -3657,6 +3651,14 @@ func populateBurpsuite(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "No URLs provided", http.StatusBadRequest)
 		return
 	}
+	leftOut := 0
+	if requestBody.ScopeTargetID != "" {
+		scope := utils.LoadScanScope(requestBody.ScopeTargetID)
+		if requestBody.URLs, leftOut = scope.Keep(requestBody.URLs); len(requestBody.URLs) == 0 {
+			http.Error(w, scope.NothingInScope(), http.StatusConflict)
+			return
+		}
+	}
 
 	result, err := utils.PopulateBurpsuiteWithContext(r.Context(), requestBody.URLs)
 	w.Header().Set("Content-Type", "application/json")
@@ -3664,9 +3666,10 @@ func populateBurpsuite(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[ERROR] Failed to populate Burpsuite: %v", err)
 		w.WriteHeader(http.StatusBadGateway)
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"status":  "error",
-			"error":   err.Error(),
-			"result":  result,
+			"status":       "error",
+			"error":        err.Error(),
+			"result":       result,
+			"out_of_scope": leftOut,
 		})
 		return
 	}
@@ -3678,56 +3681,39 @@ func populateBurpsuite(w http.ResponseWriter, r *http.Request) {
 		"failed":    result.Failed,
 		"skipped":   result.Skipped,
 		"attempted": result.Attempted,
-		"truncated": result.Truncated,
-		"errors":    result.Errors,
+
+		"out_of_scope": leftOut,
+		"truncated":    result.Truncated,
+		"errors":       result.Errors,
 	})
 }
 
 func processApiEndpoint(w http.ResponseWriter, r *http.Request) {
-	var requestBody struct {
-		Method            string                 `json:"method"`
-		Path              string                 `json:"path"`
-		BaseURL           string                 `json:"baseUrl"`
-		Body              interface{}            `json:"body"`
-		APIKey            string                 `json:"apiKey"`
-		ProxyIP           string                 `json:"proxyIP"`
-		ProxyPort         int                    `json:"proxyPort"`
-		Parameters        []interface{}          `json:"parameters"`
-		ManualInputValues map[string]interface{} `json:"manualInputValues"`
+	if utils.IsPublicMode() && strings.ToLower(strings.TrimSpace(os.Getenv("ARS0N_ENABLE_LOCAL_BURP"))) != "true" {
+		utils.WriteError(w, http.StatusForbidden, "local_burp_disabled", "Burp Suite local bridge is disabled when ARS0N_PUBLIC_MODE=true unless ARS0N_ENABLE_LOCAL_BURP=true")
+		return
 	}
-
-	err := json.NewDecoder(r.Body).Decode(&requestBody)
+	var in utils.BurpRequest
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		utils.WriteError(w, http.StatusBadRequest, "invalid_body", "Send JSON with method, url, headers and body.")
+		return
+	}
+	req, err := in.Build(r.Context())
 	if err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		utils.WriteError(w, http.StatusBadRequest, "invalid_request", "The request cannot be sent: "+err.Error())
 		return
 	}
 
-	if requestBody.Method == "" || requestBody.Path == "" {
-		http.Error(w, "Method and Path are required", http.StatusBadRequest)
-		return
-	}
-
-	err = utils.ProcessApiRequest(
-		requestBody.Method,
-		requestBody.Path,
-		requestBody.BaseURL,
-		requestBody.Body,
-		requestBody.APIKey,
-		requestBody.ProxyIP,
-		requestBody.ProxyPort,
-		requestBody.Parameters,
-		requestBody.ManualInputValues,
-	)
+	status, err := utils.SendRequestToBurp(req)
 	if err != nil {
-		log.Printf("[ERROR] Failed to process API endpoint: %v", err)
-		http.Error(w, fmt.Sprintf("Failed to process API endpoint: %v", err), http.StatusInternalServerError)
+		utils.WriteError(w, http.StatusBadGateway, "burp_request_failed", err.Error())
 		return
 	}
-
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{
-		"status":  "success",
-		"message": fmt.Sprintf("Successfully processed %s %s", requestBody.Method, requestBody.Path),
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":      "success",
+		"message":     fmt.Sprintf("Sent %s %s", req.Method, req.URL.Path),
+		"status_code": status,
 	})
 }
 
@@ -3748,6 +3734,9 @@ func getCloudEnumConfig(w http.ResponseWriter, r *http.Request) {
 		MutationsFilePath   string                 `json:"mutations_file_path"`
 		BruteFilePath       string                 `json:"brute_file_path"`
 		ResolverFilePath    string                 `json:"resolver_file_path"`
+		MutationsFile       *utils.CloudEnumFile   `json:"mutations_file"`
+		BruteFile           *utils.CloudEnumFile   `json:"brute_file"`
+		ResolverFile        *utils.CloudEnumFile   `json:"resolver_file"`
 		SelectedServices    map[string][]string    `json:"selected_services"`
 		SelectedRegions     map[string][]string    `json:"selected_regions"`
 	}
@@ -3817,9 +3806,25 @@ func getCloudEnumConfig(w http.ResponseWriter, r *http.Request) {
 		json.Unmarshal(servicesJSON, &config.SelectedServices)
 		json.Unmarshal(regionsJSON, &config.SelectedRegions)
 	}
+	config.MutationsFile = utils.DescribeCloudEnumFile(config.MutationsFilePath)
+	config.BruteFile = utils.DescribeCloudEnumFile(config.BruteFilePath)
+	config.ResolverFile = utils.DescribeCloudEnumFile(config.ResolverFilePath)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(config)
+}
+
+// cloudEnumConfigJSON reads the settings from either body the route takes: the settings screen sends
+// a form, because it can carry wordlist files, and an assistant sends plain JSON.
+func cloudEnumConfigJSON(w http.ResponseWriter, r *http.Request) (string, error) {
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+		return string(body), err
+	}
+	if err := r.ParseMultipartForm(10 << 20); err != nil { // 10 MB limit
+		return "", err
+	}
+	return r.FormValue("config"), nil
 }
 
 func saveCloudEnumConfig(w http.ResponseWriter, r *http.Request) {
@@ -3828,16 +3833,12 @@ func saveCloudEnumConfig(w http.ResponseWriter, r *http.Request) {
 
 	log.Printf("[CLOUD-ENUM-CONFIG] Saving configuration for scope target: %s", scopeTargetID)
 
-	// Parse multipart form
-	err := r.ParseMultipartForm(10 << 20) // 10 MB limit
+	configJSON, err := cloudEnumConfigJSON(w, r)
 	if err != nil {
-		log.Printf("[CLOUD-ENUM-CONFIG] Error parsing multipart form: %v", err)
+		log.Printf("[CLOUD-ENUM-CONFIG] Error reading the request: %v", err)
 		http.Error(w, "Error parsing form", http.StatusBadRequest)
 		return
 	}
-
-	// Get config JSON
-	configJSON := r.FormValue("config")
 	if configJSON == "" {
 		http.Error(w, "Config is required", http.StatusBadRequest)
 		return
@@ -3851,6 +3852,9 @@ func saveCloudEnumConfig(w http.ResponseWriter, r *http.Request) {
 		DNSResolverMode     string                 `json:"dns_resolver_mode"`
 		ResolverConfig      string                 `json:"resolver_config"`
 		AdditionalResolvers string                 `json:"additional_resolvers"`
+		RemoveMutationsFile bool                   `json:"remove_mutations_file"`
+		RemoveBruteFile     bool                   `json:"remove_brute_file"`
+		RemoveResolverFile  bool                   `json:"remove_resolver_file"`
 		SelectedServices    map[string][]string    `json:"selected_services"`
 		SelectedRegions     map[string][]string    `json:"selected_regions"`
 	}
@@ -3862,57 +3866,37 @@ func saveCloudEnumConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Handle file uploads
-	var mutationsFilePath, bruteFilePath, resolverFilePath string
-
-	// Create uploads directory if it doesn't exist
-	os.MkdirAll("/tmp/cloud_enum_configs", 0755)
-
-	// Handle mutations file
-	mutationsFile, _, err := r.FormFile("mutations_file")
-	if err == nil {
-		defer mutationsFile.Close()
-
-		mutationsFilePath = fmt.Sprintf("/tmp/cloud_enum_configs/mutations_%s.txt", scopeTargetID)
-		outFile, err := os.Create(mutationsFilePath)
-		if err != nil {
-			log.Printf("[CLOUD-ENUM-CONFIG] Error creating mutations file: %v", err)
-		} else {
-			defer outFile.Close()
-			io.Copy(outFile, mutationsFile)
-			log.Printf("[CLOUD-ENUM-CONFIG] Saved mutations file: %s", mutationsFilePath)
+	// A list stays until another one is uploaded or it is removed.
+	lists := map[string]*cloudEnumList{
+		"mutations": {remove: config.RemoveMutationsFile},
+		"brute":     {remove: config.RemoveBruteFile},
+		"resolver":  {remove: config.RemoveResolverFile},
+	}
+	err = dbPool.QueryRow(r.Context(), `
+		SELECT COALESCE(mutations_file_path, ''), COALESCE(brute_file_path, ''), COALESCE(resolver_file_path, '')
+		FROM cloud_enum_configs WHERE scope_target_id = $1`, scopeTargetID).Scan(
+		&lists["mutations"].old, &lists["brute"].old, &lists["resolver"].old)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		log.Printf("[CLOUD-ENUM-CONFIG] Error reading the stored lists: %v", err)
+		http.Error(w, "Database error", http.StatusInternalServerError)
+		return
+	}
+	for kind, list := range lists {
+		if file, header, err := r.FormFile(kind + "_file"); err == nil {
+			defer file.Close()
+			list.upload, list.name = file, header.Filename
 		}
 	}
-
-	// Handle brute force file
-	bruteFile, _, err := r.FormFile("brute_file")
-	if err == nil {
-		defer bruteFile.Close()
-
-		bruteFilePath = fmt.Sprintf("/tmp/cloud_enum_configs/brute_%s.txt", scopeTargetID)
-		outFile, err := os.Create(bruteFilePath)
-		if err != nil {
-			log.Printf("[CLOUD-ENUM-CONFIG] Error creating brute file: %v", err)
-		} else {
-			defer outFile.Close()
-			io.Copy(outFile, bruteFile)
-			log.Printf("[CLOUD-ENUM-CONFIG] Saved brute file: %s", bruteFilePath)
-		}
+	if resolvers := lists["resolver"]; config.DNSResolverMode == "multiple" && config.ResolverConfig == "custom" &&
+		resolvers.upload == nil && (resolvers.remove || resolvers.old == "") {
+		http.Error(w, "Upload a file with resolvers, or choose another resolver pool.", http.StatusBadRequest)
+		return
 	}
-
-	// Handle resolver file
-	resolverFile, _, err := r.FormFile("resolver_file")
-	if err == nil {
-		defer resolverFile.Close()
-
-		resolverFilePath = fmt.Sprintf("/tmp/cloud_enum_configs/resolvers_%s.txt", scopeTargetID)
-		outFile, err := os.Create(resolverFilePath)
-		if err != nil {
-			log.Printf("[CLOUD-ENUM-CONFIG] Error creating resolver file: %v", err)
-		} else {
-			defer outFile.Close()
-			io.Copy(outFile, resolverFile)
-			log.Printf("[CLOUD-ENUM-CONFIG] Saved resolver file: %s", resolverFilePath)
+	for kind, list := range lists {
+		if list.path, err = list.store(scopeTargetID, kind); err != nil {
+			log.Printf("[CLOUD-ENUM-CONFIG] Error saving the %s file: %v", kind, err)
+			http.Error(w, "The uploaded file could not be saved. Try again.", http.StatusInternalServerError)
+			return
 		}
 	}
 
@@ -3938,15 +3922,15 @@ func saveCloudEnumConfig(w http.ResponseWriter, r *http.Request) {
 			dns_resolver_mode = EXCLUDED.dns_resolver_mode,
 			resolver_config = EXCLUDED.resolver_config,
 			additional_resolvers = EXCLUDED.additional_resolvers,
-			mutations_file_path = COALESCE(NULLIF(EXCLUDED.mutations_file_path, ''), cloud_enum_configs.mutations_file_path),
-			brute_file_path = COALESCE(NULLIF(EXCLUDED.brute_file_path, ''), cloud_enum_configs.brute_file_path),
-			resolver_file_path = COALESCE(NULLIF(EXCLUDED.resolver_file_path, ''), cloud_enum_configs.resolver_file_path),
+			mutations_file_path = EXCLUDED.mutations_file_path,
+			brute_file_path = EXCLUDED.brute_file_path,
+			resolver_file_path = EXCLUDED.resolver_file_path,
 			selected_services = EXCLUDED.selected_services,
 			selected_regions = EXCLUDED.selected_regions,
 			updated_at = CURRENT_TIMESTAMP
 	`, scopeTargetID, config.Keywords, config.Threads, platformsJSON,
 		config.CustomDNSServer, config.DNSResolverMode, config.ResolverConfig, config.AdditionalResolvers,
-		mutationsFilePath, bruteFilePath, resolverFilePath, servicesJSON, regionsJSON)
+		lists["mutations"].path, lists["brute"].path, lists["resolver"].path, servicesJSON, regionsJSON)
 
 	if err != nil {
 		log.Printf("[CLOUD-ENUM-CONFIG] Error saving config: %v", err)
@@ -3955,9 +3939,33 @@ func saveCloudEnumConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	log.Printf("[CLOUD-ENUM-CONFIG] Configuration saved successfully for scope target: %s", scopeTargetID)
+	answer := map[string]interface{}{"status": "success"}
+	for kind, list := range lists {
+		if list.old != list.path {
+			utils.RemoveCloudEnumFile(scopeTargetID, list.old)
+		}
+		answer[kind+"_file"] = utils.DescribeCloudEnumFile(list.path)
+	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "success"})
+	json.NewEncoder(w).Encode(answer)
+}
+
+// cloudEnumList is one uploaded list while the settings are saved. path is the list that stays in use.
+type cloudEnumList struct {
+	old, path, name string
+	remove          bool
+	upload          io.Reader
+}
+
+func (l *cloudEnumList) store(scopeTargetID, kind string) (string, error) {
+	if l.upload != nil {
+		return utils.SaveCloudEnumFile(scopeTargetID, kind, l.name, l.upload)
+	}
+	if l.remove {
+		return "", nil
+	}
+	return l.old, nil
 }
 
 func buildWordlistFromDomains(w http.ResponseWriter, r *http.Request) {
@@ -4320,25 +4328,6 @@ func saveKatanaCompanyConfig(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"status": "success"})
 }
 
-// visibleTargetSQL limits scope_targets st to those the caller may open. $2 is configReader(r).
-const visibleTargetSQL = `($2::uuid IS NULL
-						OR COALESCE(st.visibility, 'workspace') = 'workspace'
-						OR st.created_by = $2::uuid
-						OR EXISTS (SELECT 1 FROM scope_target_members m WHERE m.scope_target_id = st.id AND m.user_id = $2::uuid))`
-
-// configReader returns the user id visibleTargetSQL filters by, or nil for an admin, who sees all.
-// A request without a user gets an id nobody has, so it sees shared targets only.
-func configReader(r *http.Request) interface{} {
-	u := utils.AuthUserFromContext(r.Context())
-	if u == nil {
-		return uuid.Nil.String()
-	}
-	if u.IsAdmin() {
-		return nil
-	}
-	return u.ID
-}
-
 // canWriteConfig reports whether the caller may write a config to targetID.
 func canWriteConfig(r *http.Request, targetID string) bool {
 	u := utils.AuthUserFromContext(r.Context())
@@ -4362,29 +4351,6 @@ func getHttpxConfig(w http.ResponseWriter, r *http.Request) {
 
 	if err != nil {
 		if err == pgx.ErrNoRows {
-			var scopeType string
-			typeErr := dbPool.QueryRow(context.Background(),
-				`SELECT type FROM scope_targets WHERE id = $1::uuid`, scopeTargetID).Scan(&scopeType)
-
-			if typeErr == nil && scopeType == "Wildcard" {
-				fallbackErr := dbPool.QueryRow(context.Background(),
-					`SELECT hc.config FROM httpx_configs hc
-					JOIN scope_targets st ON hc.scope_target_id = st.id
-					WHERE st.type = 'Wildcard' AND hc.scope_target_id != $1::uuid
-						AND `+visibleTargetSQL+`
-					ORDER BY hc.created_at DESC LIMIT 1`, scopeTargetID, configReader(r)).Scan(&configJSON)
-
-				var config map[string]interface{}
-				if fallbackErr == nil && json.Unmarshal(configJSON, &config) == nil {
-					// These can carry the other target's session, or belong to its hosts and DNS only.
-					for _, k := range []string{"customHeaders", "httpProxy", "proxy", "body", "requestMethods", "path", "resolvers"} {
-						delete(config, k)
-					}
-					json.NewEncoder(w).Encode(config)
-					return
-				}
-			}
-
 			json.NewEncoder(w).Encode(map[string]interface{}{})
 			return
 		}
@@ -4491,52 +4457,6 @@ func getNucleiConfig(w http.ResponseWriter, r *http.Request) {
 
 	if err != nil {
 		if err == pgx.ErrNoRows {
-			log.Printf("[INFO] No Nuclei config found for scope target %s, checking other wildcard targets", scopeTargetID)
-
-			var scopeType string
-			typeErr := dbPool.QueryRow(context.Background(),
-				`SELECT type FROM scope_targets WHERE id = $1::uuid`, scopeTargetID).Scan(&scopeType)
-
-			if typeErr == nil && scopeType == "Wildcard" {
-				fallbackErr := dbPool.QueryRow(context.Background(),
-					`SELECT nc.targets, nc.templates, nc.severities, nc.uploaded_templates, nc.created_at,
-						COALESCE(nc.target_mode, 'attack_surface'), COALESCE(nc.template_ids, '{}'),
-						COALESCE(nc.exclude_ids, '{}'), COALESCE(nc.exclude_tags, '{}'), COALESCE(nc.advanced_config, '{}')
-					FROM nuclei_configs nc
-					JOIN scope_targets st ON nc.scope_target_id = st.id
-					WHERE st.type = 'Wildcard' AND nc.scope_target_id != $1::uuid
-						AND `+visibleTargetSQL+`
-					ORDER BY nc.created_at DESC LIMIT 1`, scopeTargetID, configReader(r)).Scan(
-					&targets, &templates, &severities, &uploadedTemplates, &createdAt,
-					&targetMode, &templateIDs, &excludeIDs, &excludeTags, &advancedConfigJSON)
-
-				if fallbackErr == nil {
-					log.Printf("[INFO] Found fallback Nuclei config from another wildcard target")
-					var advConfig map[string]interface{}
-					if len(advancedConfigJSON) > 0 {
-						json.Unmarshal(advancedConfigJSON, &advConfig)
-					}
-					// These can carry the other target's session or send this target's traffic elsewhere.
-					// The uploaded templates stay behind too: they often hold a session or that target's URLs.
-					for _, k := range []string{"custom_headers", "proxy", "interactsh_server", "interactsh_token"} {
-						delete(advConfig, k)
-					}
-					json.NewEncoder(w).Encode(map[string]interface{}{
-						"targets":            []string{},
-						"templates":          templates,
-						"severities":         severities,
-						"uploaded_templates": []interface{}{},
-						"created_at":         nil,
-						"target_mode":        targetMode.String,
-						"template_ids":       templateIDs,
-						"exclude_ids":        excludeIDs,
-						"exclude_tags":       excludeTags,
-						"advanced_config":    advConfig,
-					})
-					return
-				}
-			}
-
 			json.NewEncoder(w).Encode(map[string]interface{}{
 				"targets":            []string{},
 				"templates":          utils.DefaultNucleiTemplates,
@@ -4778,15 +4698,28 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 		scopeTargetID).Scan(&targets, &templates, &severities, &uploadedTemplatesJSON,
 		&targetMode, &templateIDs, &excludeIDs, &excludeTags, &advancedConfigJSON)
 
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
+		templates, severities = utils.DefaultNucleiTemplates, utils.DefaultNucleiSeverities
+	} else if err != nil {
 		log.Printf("[ERROR] Failed to get Nuclei config: %v", err)
-		http.Error(w, "No Nuclei configuration found. Please configure targets and templates first.", http.StatusBadRequest)
+		http.Error(w, "Could not read the Nuclei settings of this target. Try again.", http.StatusInternalServerError)
 		return
 	}
 
+	message := "Nuclei scan started successfully"
 	if len(targets) == 0 {
-		http.Error(w, "No targets configured. Please configure targets first.", http.StatusBadRequest)
-		return
+		found, foundMode, reason, err := utils.NucleiTargetsWhenNoneChosen(r.Context(), scopeTargetID)
+		if err != nil {
+			log.Printf("[ERROR] Failed to work out the Nuclei targets of %s: %v", scopeTargetID, err)
+			http.Error(w, "Could not work out what to scan on this target. Try again.", http.StatusInternalServerError)
+			return
+		}
+		if len(found) == 0 {
+			http.Error(w, reason, http.StatusBadRequest)
+			return
+		}
+		targets, targetMode.String = found, foundMode
+		message = fmt.Sprintf("Nuclei scan started. No targets were chosen, so it runs on everything found so far: %d.", len(found))
 	}
 
 	var uploadedTemplates []map[string]interface{}
@@ -4830,7 +4763,7 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		_, err := dbPool.Exec(context.Background(), `
+		_, err := utils.SaveScanRow(`
 			UPDATE nuclei_scans SET status = 'running', updated_at = NOW() WHERE scan_id = $1 AND status IS DISTINCT FROM 'cancelled'
 		`, scanID)
 
@@ -4865,7 +4798,7 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				findingsJSON = []byte("[]")
 			}
-			_, _ = dbPool.Exec(context.Background(), `
+			_, _ = utils.SaveScanRow(`
 				UPDATE nuclei_scans SET
 					status = 'cancelled',
 					result = $1,
@@ -4882,14 +4815,25 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 
 		if scanErr != nil {
 			log.Printf("[ERROR] Nuclei scan failed: %v", scanErr)
-			_, updateErr := dbPool.Exec(context.Background(), `
+			var partial *string
+			if len(findings) > 0 {
+				if found, err := json.Marshal(findings); err == nil {
+					text := string(found)
+					partial = &text
+				}
+			}
+			if outputFile != "" {
+				os.Remove(outputFile)
+			}
+			_, updateErr := utils.SaveScanRow(`
 				UPDATE nuclei_scans SET 
 					status = 'failed', 
 					error = $1, 
 					execution_time = $2,
+					result = COALESCE($4, result),
 					updated_at = NOW() 
 				WHERE scan_id = $3 AND status IS DISTINCT FROM 'cancelled'
-			`, scanErr.Error(), executionTime.String(), scanID)
+			`, scanErr.Error(), executionTime.String(), scanID, partial)
 			if updateErr != nil {
 				log.Printf("[ERROR] Failed to update scan with error: %v", updateErr)
 			}
@@ -4905,7 +4849,7 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 			findingsJSON = []byte("[]")
 		}
 
-		_, err = dbPool.Exec(context.Background(), `
+		_, err = utils.SaveScanRow(`
 			UPDATE nuclei_scans SET 
 				status = 'success', 
 				result = $1, 
@@ -4928,7 +4872,7 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 	response := map[string]string{
 		"scan_id": scanID,
 		"status":  "pending",
-		"message": "Nuclei scan started successfully",
+		"message": message,
 	}
 
 	log.Printf("[INFO] Nuclei scan %s initiated for scope target %s", scanID, scopeTargetID)
@@ -4977,65 +4921,33 @@ func getNucleiScanStatus(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(response)
 }
 
-var nucleiTemplateCache struct {
-	mu          sync.RWMutex
-	templates   []map[string]interface{}
-	directories []map[string]interface{}
-	fetchedAt   time.Time
-}
-
+// listNucleiTemplates lists the templates a person can pick. Those that a scan can never run are left out.
 func listNucleiTemplates(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-
-	nucleiTemplateCache.mu.RLock()
-	cachedTemplates := nucleiTemplateCache.templates
-	cachedDirectories := nucleiTemplateCache.directories
-	cacheValid := cachedTemplates != nil && time.Since(nucleiTemplateCache.fetchedAt) < 30*time.Minute
-	nucleiTemplateCache.mu.RUnlock()
-
-	if cacheValid {
-		json.NewEncoder(w).Encode(map[string]interface{}{
-			"templates":   cachedTemplates,
-			"directories": cachedDirectories,
-			"cached":      true,
-		})
-		return
-	}
-
-	log.Printf("[INFO] Fetching Nuclei template list from container")
-
-	tlCtx, tlCancel := context.WithTimeout(r.Context(), 60*time.Second)
-	cmd := exec.CommandContext(tlCtx, "docker", "exec", "ars0n-framework-v2-nuclei-1", "nuclei", "-tl")
-	output, err := cmd.Output()
-	tlCancel()
+	all, err := utils.NucleiTemplates(r.Context())
 	if err != nil {
 		log.Printf("[ERROR] Failed to list Nuclei templates: %v", err)
 		http.Error(w, "Failed to list templates", http.StatusInternalServerError)
 		return
 	}
+	templates, directories := nucleiTemplateRows(all)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"templates":   templates,
+		"directories": directories,
+	})
+}
 
-	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
+func nucleiTemplateRows(all []utils.NucleiTemplate) (templates, directories []map[string]interface{}) {
 	dirMap := make(map[string]int)
-	var templates []map[string]interface{}
-
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
+	for _, template := range all {
+		if template.Blocked {
 			continue
 		}
-
-		parts := strings.Split(line, "/")
-		dir := ""
-		if len(parts) > 1 {
-			dir = strings.Join(parts[:len(parts)-1], "/")
-		}
-
-		templateID := strings.TrimSuffix(parts[len(parts)-1], ".yaml")
-		templateID = strings.TrimSuffix(templateID, ".yml")
-
+		parts := strings.Split(template.Path, "/")
+		dir := strings.Join(parts[:len(parts)-1], "/")
 		templates = append(templates, map[string]interface{}{
-			"id":        templateID,
-			"path":      line,
+			"id":        template.ID,
+			"path":      template.Path,
 			"directory": dir,
 		})
 
@@ -5050,27 +4962,39 @@ func listNucleiTemplates(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var directories []map[string]interface{}
 	for dir, count := range dirMap {
 		directories = append(directories, map[string]interface{}{
 			"path":  dir,
 			"count": count,
 		})
 	}
+	return templates, directories
+}
 
-	nucleiTemplateCache.mu.Lock()
-	nucleiTemplateCache.templates = templates
-	nucleiTemplateCache.directories = directories
-	nucleiTemplateCache.fetchedAt = time.Now()
-	nucleiTemplateCache.mu.Unlock()
-
-	log.Printf("[INFO] Found %d Nuclei templates in %d directories", len(templates), len(directories))
-
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"templates":   templates,
-		"directories": directories,
-		"cached":      false,
-	})
+// countNucleiTemplates answers how many templates the chosen categories stand for, for the settings window.
+func countNucleiTemplates(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	list := func(key string) []interface{} {
+		values := []interface{}{}
+		for _, value := range query[key] {
+			values = append(values, value)
+		}
+		return values
+	}
+	count, err := utils.CountNucleiCategoryTemplates(r.Context(), query["category"], query["severity"],
+		query["exclude_id"], query["exclude_tag"], map[string]interface{}{
+			"headless":           query.Get("headless") == "true",
+			"protocol_types":     list("protocol"),
+			"author_filter":      list("author"),
+			"template_condition": query.Get("condition"),
+		})
+	if err != nil {
+		log.Printf("[ERROR] Failed to count Nuclei templates: %v", err)
+		http.Error(w, "Could not count the templates. Check that the Nuclei container runs.", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]int{"count": count})
 }
 
 func getWildcardNucleiTargets(w http.ResponseWriter, r *http.Request) {
@@ -5085,50 +5009,21 @@ func getWildcardNucleiTargets(w http.ResponseWriter, r *http.Request) {
 
 	log.Printf("[INFO] Getting wildcard Nuclei targets (HTTPX results) for scope target: %s", scopeTargetID)
 
-	var result sql.NullString
-	err := dbPool.QueryRow(context.Background(), `
-		SELECT result FROM httpx_scans 
-		WHERE scope_target_id = $1::uuid AND status = 'success'
-		ORDER BY created_at DESC LIMIT 1
-	`, scopeTargetID).Scan(&result)
-
-	if err != nil {
-		if err == pgx.ErrNoRows {
-			json.NewEncoder(w).Encode(map[string]interface{}{
-				"targets": []interface{}{},
-				"count":   0,
-			})
-			return
-		}
+	live, err := utils.LatestLiveWebServers(r.Context(), scopeTargetID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, utils.ErrLastHttpxFoundNothing) {
 		log.Printf("[ERROR] Failed to get HTTPX results: %v", err)
 		http.Error(w, "Failed to get live web servers", http.StatusInternalServerError)
 		return
 	}
 
-	var targets []map[string]interface{}
-	if result.Valid && result.String != "" {
-		lines := strings.Split(result.String, "\n")
-		for i, line := range lines {
-			line = strings.TrimSpace(line)
-			if line == "" {
-				continue
-			}
-
-			var httpxResult map[string]interface{}
-			urlStr := line
-			if err := json.Unmarshal([]byte(line), &httpxResult); err == nil {
-				if u, ok := httpxResult["url"].(string); ok && u != "" {
-					urlStr = u
-				}
-			}
-
-			targets = append(targets, map[string]interface{}{
-				"id":               fmt.Sprintf("httpx-%d", i),
-				"url":              urlStr,
-				"asset_type":       "live_web_server",
-				"asset_identifier": urlStr,
-			})
-		}
+	targets := make([]map[string]interface{}, 0, len(live))
+	for i, address := range live {
+		targets = append(targets, map[string]interface{}{
+			"id":               fmt.Sprintf("httpx-%d", i),
+			"url":              address,
+			"asset_type":       "live_web_server",
+			"asset_identifier": address,
+		})
 	}
 
 	log.Printf("[INFO] Found %d live web server targets for wildcard scope target %s", len(targets), scopeTargetID)

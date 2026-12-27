@@ -47,6 +47,12 @@ func policyKindName(k PolicyKind) string {
 
 func policyAccessDescription(p RoutePolicy, method string) string {
 	write := isWriteMethod(method, p.Write)
+	if p.SessionOnly {
+		if p.Kind == PolicyAdmin {
+			return "Admin only, from a signed-in browser"
+		}
+		return "Signed-in user, from a browser only"
+	}
 	switch p.Kind {
 	case PolicyPublic:
 		return "Public (no sign-in required)"
@@ -131,6 +137,9 @@ func sortWildcardOptions(m map[string]utils.WildcardOptionMeta) []exportedOption
 	out := make([]exportedOption, 0, len(keys))
 	for _, k := range keys {
 		o := m[k]
+		if o.Hidden {
+			continue
+		}
 		out = append(out, exportedOption{
 			Key:         k,
 			Label:       o.Label,
@@ -151,7 +160,10 @@ func sortWildcardOptions(m map[string]utils.WildcardOptionMeta) []exportedOption
 
 func sortVectorOptions(m map[string]utils.VectorOptionMeta) []exportedOption {
 	keys := make([]string, 0, len(m))
-	for k := range m {
+	for k, o := range m {
+		if o.Hidden {
+			continue
+		}
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)

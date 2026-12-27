@@ -24,8 +24,10 @@ Click **Global scans** in the top bar (or open the toolbar menu on narrow screen
   4. Click **Start Wildfire**.
 - **Slowburn:**
   1. Select the **Slowburn** preset.
-  2. Test your HackerOne API key and choose whether to include **Bounty-paying programs only**.
+  2. Enter your HackerOne API key, click **Verify key**, and choose whether to use only programs that pay bounties.
   3. Click **Start Slowburn**. Slowburn continuously picks eligible HackerOne wildcard targets and runs Auto scan on each one until you cancel.
+
+Keep the tab open until the queue finishes. Wildfire and Slowburn start the next target from this tab, so closing or reloading it drops the targets that are still waiting. The Auto scan that is already running carries on.
 
 ### 3. Review aggregated findings across all targets
 

@@ -57,7 +57,7 @@ describe('Area 1a: Toolbar and Account menu', () => {
 });
 
 describe('Area 1a: EmptyWorkspace and AddTargetMethodChooser', () => {
-  it('renders three intent cards with generated lines and no coming-soon methods at go-live', () => {
+  it('renders the intent cards with generated lines and no coming-soon methods at go-live', () => {
     const onAddTarget = vi.fn();
     const onOpenMethodChooser = vi.fn();
 
@@ -82,6 +82,9 @@ describe('Area 1a: EmptyWorkspace and AddTargetMethodChooser', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Connect a platform' }));
     expect(onOpenMethodChooser).toHaveBeenCalledWith('platform');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Choose a practice site' }));
+    expect(onAddTarget).toHaveBeenLastCalledWith({ practice: true });
   });
 
   it('draws a coming-soon fixture method muted with no button', () => {
@@ -163,6 +166,22 @@ describe('Area 1a: TargetBar Auto scan states and progress', () => {
     expect(openConfigure).toHaveBeenCalledTimes(1);
 
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+  });
+
+  it('shows the end of an Auto scan in the bar for ten minutes only', () => {
+    const minutes = (n) => Date.now() - n * 60 * 1000;
+    const bar = (endedAt) => (
+      <TargetBar
+        activeTarget={{ id: 't1', type: 'Wildcard', scope_target: '*.example.com' }}
+        hasTargets
+        autoScan={{ status: 'cancelled', endedAt, actions: {} }}
+      />
+    );
+    const { rerender } = render(bar(minutes(2)));
+    expect(screen.getByText('Cancelled')).toBeInTheDocument();
+    rerender(bar(minutes(30)));
+    expect(screen.queryByText('Cancelled')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Auto scan' })).toBeEnabled();
   });
 
   it('follows a custom workflow in computeAutoScanProgress', () => {

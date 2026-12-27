@@ -17,6 +17,10 @@ const {
   assertTargetAccessForPrincipal,
 } = require('./security');
 const { registerOAuthRoutes } = require('./oauth');
+const { recordCalls } = require('./assistantEvents');
+const { createSessionStore } = require('./sessions');
+const { refreshSettings, TURNED_OFF } = require('./mcpSettings');
+const { toolSetFrom, inToolSet, toolSetNote } = require('./toolSets');
 
 // Existing query tools
 const { listTargetsSchema, listTargets, getTargetSummarySchema, getTargetSummary, getScanStatusSchema, getScanStatus } = require('./tools/targets');
@@ -128,14 +132,14 @@ function isEmptyResult(parsed) {
   if (parsed.count === 0 || parsed.total === 0 || parsed.clean === true) return true;
   // A results-like array that is empty counts as empty ONLY when nothing else in the body carries
   // content, so get_scope_overview (targets[] plus rich counts) and get_target_summary (rich count
-  // objects) are never mistaken for dead ends.
+  // objects) are never mistaken for dead ends. A summary with total 0 is no content either.
   const RESULT_ARRAYS = ['results', 'findings', 'rows', 'endpoints', 'vectors', 'data', 'targets',
     'hits', 'items', 'threats', 'issues', 'matches'];
   for (const k of RESULT_ARRAYS) {
     if (Array.isArray(parsed[k]) && parsed[k].length === 0) {
       const richElsewhere = Object.keys(parsed).some((kk) => kk !== k && (
         (Array.isArray(parsed[kk]) && parsed[kk].length > 0) ||
-        (parsed[kk] && typeof parsed[kk] === 'object' && !Array.isArray(parsed[kk]) &&
+        (parsed[kk] && typeof parsed[kk] === 'object' && !Array.isArray(parsed[kk]) && parsed[kk].total !== 0 &&
           Object.keys(parsed[kk]).length > 0)));
       if (!richElsewhere) return true;
     }
@@ -183,7 +187,11 @@ async function attachGuidance(toolName, params, extra, envelope, goalInfo) {
   // A handler that already speaks for itself with a guidance key keeps all of its own words, and we
   // do not even add the heartbeat: the few tools that do this are the teaching tools themselves, and
   // a reframe stapled onto a lesson about not stopping would be noise.
-  if (isPlainObject && Object.prototype.hasOwnProperty.call(parsed, 'guidance')) return envelope;
+  if (isPlainObject && Object.prototype.hasOwnProperty.call(parsed, 'guidance')) {
+    if (!isUntrustedReconTool(toolName)) return envelope;
+    const marked = { _security_boundary: UNTRUSTED_RECON_BOUNDARY, ...parsed };
+    return { ...envelope, content: [{ ...item, text: JSON.stringify(marked, null, 2) }] };
+  }
 
   const sessionId = guidanceSession.principalFor(extra, params);
 
@@ -293,25 +301,39 @@ const GATE_MODE = (() => {
 })();
 
 // Tools that SEND offensive traffic at the target. ALWAYS_HUNT are hunt-starts whatever the action;
-// ACTION_HUNT only send on action 'run', so their list/results/status/settings reads stay open (the
-// gate must never block reading a scan you already ran). Everything not listed - recon, reads,
-// replay_request, manage_goals, the session tools - is never gated.
+// HUNT_ACTIONS only send on the actions named, so their list/results/status/settings reads stay open
+// (the gate must never block reading a scan you already ran). Everything not listed - recon, reads,
+// replay_request, manage_goals, the session tools - is never gated. A test checks that every action
+// here exists, because a name that does not match gates nothing and nobody notices.
 const ALWAYS_HUNT = new Set(['run_scan', 'run_url_workflow', 'run_wildcard_workflow',
   'run_company_workflow', 'start_auto_scan', 'run_endpoint_scan', 'run_waf_probe',
   'enrich_company_assets']);
-const ACTION_HUNT = new Set(['manage_fuzz', 'manage_param_enum', 'manage_xss', 'manage_sqli',
-  'manage_cmdi', 'manage_redirect', 'manage_lfi', 'manage_cache', 'manage_smuggling',
-  'manage_access_bypass', 'manage_graphql', 'manage_sensitive_leak', 'manage_exposed_git',
-  'manage_misc', 'manage_flow_detection', 'manage_wildcard_tools', 'manage_company_tools']);
+const HUNT_ACTIONS = {
+  manage_fuzz: ['run'],
+  manage_xss: ['run'],
+  manage_sqli: ['run'],
+  manage_cmdi: ['run'],
+  manage_redirect: ['run'],
+  manage_lfi: ['run'],
+  manage_cache: ['run'],
+  manage_smuggling: ['run'],
+  manage_access_bypass: ['run'],
+  manage_graphql: ['run'],
+  manage_sensitive_leak: ['run'],
+  manage_exposed_git: ['run'],
+  manage_misc: ['run'],
+  manage_flow_detection: ['run'],
+  manage_detected_flows: ['run'],
+  manage_flow_builder: ['replay', 'replay_step'],
+  manage_attack_vectors: ['probe_reflection'],
+};
 
 function isHuntAction(toolName, params) {
   if (ALWAYS_HUNT.has(toolName)) return true;
   const action = params && typeof params.action === 'string' ? params.action : '';
-  if (ACTION_HUNT.has(toolName) && action === 'run') return true;
-  if (toolName === 'manage_detected_flows' && action === 'run' && params.dry_run === false) return true;
-  if (toolName === 'manage_flow_builder' && (action === 'replay' || action === 'replay_step')) return true;
-  if (toolName === 'manage_attack_vectors' && (action === 'investigate' || action === 'run_reflection_probe')) return true;
-  return false;
+  if (!(HUNT_ACTIONS[toolName] || []).includes(action)) return false;
+  // A detected flow runs dry unless the call says otherwise.
+  return toolName !== 'manage_detected_flows' || params.dry_run === false;
 }
 
 // The refusal a hard gate returns INSTEAD of running the tool. NON-isError on purpose: it is not a
@@ -383,13 +405,14 @@ function teach(toolName, handler) {
           content: [{ type: 'text', text: JSON.stringify({ error: cap.error, message: cap.message }, null, 2) }],
         };
       }
-      // 2. Enforce per-scope-target collaboration ACL for non-admin users before direct DB queries or API calls.
-      if (targetId) {
-        const acl = await assertTargetAccessForPrincipal(principal, targetId, query, isWriteToolCall(toolName, params));
+      // 2. Every target the call names must exist and be open to the caller, before direct DB queries or API calls.
+      const named = params && Array.isArray(params.scope_target_ids) ? params.scope_target_ids : [];
+      for (const id of targetId ? [targetId, ...named] : named) {
+        const acl = await assertTargetAccessForPrincipal(principal, id, query, isWriteToolCall(toolName, params));
         if (!acl.allowed) {
           return {
             isError: true,
-            content: [{ type: 'text', text: JSON.stringify({ error: acl.error, message: acl.message, target_id: targetId }, null, 2) }],
+            content: [{ type: 'text', text: JSON.stringify({ error: acl.error, message: acl.message, target_id: id }, null, 2) }],
           };
         }
       }
@@ -446,11 +469,11 @@ function teach(toolName, handler) {
   };
 }
 
-function createServer() {
+function createServer(toolSet = 'all') {
   const server = new McpServer({
     name: 'ars0n-framework',
     version: pkg.version,
-  }, { maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS });
+  }, { maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS, instructions: toolSetNote(toolSet) });
 
   // ONE change point for all 140 registrations, not 140 edits.
   //
@@ -471,9 +494,11 @@ function createServer() {
   const registerTool = server.tool.bind(server);
   server.tool = (...args) => {
     count += 1;
+    // A tool outside the set is not registered at all, so it cannot be called by name either.
+    if (!inToolSet(toolSet, args[0])) return undefined;
     const last = args.length - 1;
     if (typeof args[0] === 'string' && typeof args[last] === 'function') {
-      args[last] = teach(args[0], args[last]);
+      args[last] = recordCalls(args[0], teach(args[0], args[last]));
     }
     return registerTool(...args);
   };
@@ -481,7 +506,7 @@ function createServer() {
   // ============================================================
   // SCOPE & OVERVIEW (existing)
   // ============================================================
-  server.tool('list_targets', 'List all scope targets (Company, Wildcard, URL) with optional type filter', listTargetsSchema.shape, async (params) => {
+  server.tool('list_targets', 'List scope targets (Company, Wildcard, URL), newest first, with an optional type filter and name search', listTargetsSchema.shape, async (params) => {
     const result = await listTargets(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
@@ -648,7 +673,7 @@ function createServer() {
   // neither was reachable: check_scan_status wants a scan id the workflow does not hand back, and
   // most discovery status routes do not select stdout or stderr at all. This is the discovery
   // equivalent of the vector scanners' trace records.
-  server.tool('get_tool_output', 'What a discovery scan actually ran and actually printed: the exact command, stdout, stderr and error for one run, or every run a target has executed with a diagnosis on each. Use this when a tool produced no results and you need to know whether it failed, rejected its own arguments, or genuinely found nothing. Read-only: it runs nothing and re-runs nothing.', getToolOutputSchema.shape, async (params) => {
+  server.tool('get_tool_output', 'What a discovery scan actually ran and actually printed: the command with its credentials masked, stdout, stderr and error for one run, or every run a target has executed with a diagnosis on each. Use this when a tool produced no results and you need to know whether it failed, rejected its own arguments, or genuinely found nothing. Read-only: it runs nothing and re-runs nothing.', getToolOutputSchema.shape, async (params) => {
     const result = await getToolOutput(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
@@ -656,17 +681,17 @@ function createServer() {
   // ============================================================
   // WORKFLOWS (new)
   // ============================================================
-  server.tool('run_wildcard_workflow', 'Run the Wildcard recon workflow (subdomain discovery, consolidation, httpx probing, metadata, nuclei). Can run specific phases or all.', runWildcardWorkflowSchema.shape, async (params) => {
+  server.tool('run_wildcard_workflow', 'Start one phase of the Wildcard recon workflow (subdomain discovery, consolidation, httpx probing, metadata, nuclei). Each phase reads what the one before it found, so wait for it to finish; the answer says what to wait for and which phase comes next.', runWildcardWorkflowSchema.shape, async (params) => {
     const result = await runWildcardWorkflow(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('run_company_workflow', 'Run the Company recon workflow (network discovery, IP port scan, domain discovery, consolidation, httpx, metadata, nuclei). Can run specific phases or all.', runCompanyWorkflowSchema.shape, async (params) => {
+  server.tool('run_company_workflow', 'Start one phase of the Company recon workflow (network discovery, IP port scan, domain discovery, consolidation, metadata, nuclei). Each phase reads what the one before it found, so wait for it to finish; the answer says what to wait for and which phase comes next.', runCompanyWorkflowSchema.shape, async (params) => {
     const result = await runCompanyWorkflow(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('run_url_workflow', 'Run the URL recon workflow (URL discovery with katana/linkfinder/waybackurls/gau/gospider, endpoint consolidation, FFUF fuzzing, parameter discovery, nuclei). Can run specific phases or all.', runUrlWorkflowSchema.shape, async (params) => {
+  server.tool('run_url_workflow', 'Start one phase of the URL recon workflow (URL discovery, endpoint consolidation, endpoint validation, ffuf, parameter discovery, nuclei). Each phase reads what the one before it found, so wait for it to finish; the answer says what to wait for and which phase comes next.', runUrlWorkflowSchema.shape, async (params) => {
     const result = await runUrlWorkflow(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
@@ -676,7 +701,7 @@ function createServer() {
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('start_auto_scan', 'Start an automated scan session for a target (runs the full workflow automatically)', startAutoScanSchema.shape, async (params) => {
+  server.tool('start_auto_scan', 'Start the automatic scan of a Wildcard target: the server runs the whole Wildcard workflow in order. For URL and Company targets use run_url_workflow and run_company_workflow.', startAutoScanSchema.shape, async (params) => {
     const result = await startAutoScan(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
@@ -710,7 +735,7 @@ function createServer() {
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('manage_scope_rules', 'Author and read the scope rules for a target: the pattern-capable boundary that decides what the crawl records and what the scanners may contact. Supports exact hosts, whole subtrees, subdomains-only (*.example.com), substring and regex matches, and denies that beat every allow. Start with action:"syntax", and always action:"preview" a rule before adding it.', manageScopeRulesSchema.shape, async (params) => {
+  server.tool('manage_scope_rules', 'Author and read the scope rules for a target: the pattern-capable boundary that decides what the crawl records and what the scanners may contact. Supports exact hosts, whole subtrees, subdomains-only (*.example.com), substring and regex matches, paths, and denies that beat every allow. Start with action:"syntax", and always action:"preview" a rule before adding it.', manageScopeRulesSchema.shape, async (params) => {
     const result = await manageScopeRules(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
@@ -806,42 +831,36 @@ function createServer() {
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('manage_wildcard_tools', `Read and change how every tool in the Wildcard workflow is configured: amass, sublist3r, assetfinder, gau, ctl, subfinder, httpx, shuffledns, cewl, gospider, subdomainizer, nuclei-screenshot, metadata and nuclei. ONE STORE, TWO EDITORS: this writes the same rows the Wildcard Settings screen writes, and both render the server's own option vocabulary rather than a copy, so a change made here shows up there and the other way round and the two cannot drift. Start with action tools, then option_reference for the tool you want. Option keys are UI identifiers, not flags: send "timeoutMinutes", not "-timeout".
+  server.tool('manage_wildcard_tools', `Read and change the settings of every tool in the Wildcard workflow: amass, sublist3r, assetfinder, gau, ctl, subfinder, httpx, shuffledns, cewl, gospider, subdomainizer, nuclei-screenshot, metadata and nuclei. The Configure windows in the app read and write the same settings, so a change made here is visible there and the other way round. Start with action tools, then option_reference for the tool you want. Send option keys, not flags: "timeoutMinutes", not "-timeout".
 
-CHECK runner_reads_settings BEFORE YOU BELIEVE A SETTING TOOK EFFECT. The runners are being wired one at a time, so some tools read this store and some do not, and the field says which per tool rather than as a blanket claim that would go stale. Where it is false, the setting saves, validates and composes (the response shows would_add_args) while the next scan still runs the hardcoded command line: pending_wiring names exactly those tools on every read and every save, and for them a saved setting is a reviewed intention rather than applied scan behaviour.
+Read the danger text of an option before you change it. Most of these tools do not report an error when a value silences them: they finish normally with no output, and the scan then looks like a target that has nothing. Examples: a subfinder or gau proxy on 127.0.0.1 points at the container of the tool, not at your computer; cewl with a high minimum word length finds no words, so the brute force that follows has nothing to try; shuffledns with a missing or empty wordlist finds nothing.
 
-READ THE DANGER NOTES BEFORE CHANGING ANYTHING, because this workflow's tools do not fail loudly. The dominant failure is exit 0, empty output, and a row stored as a successful scan, which is indistinguishable from a target that genuinely had nothing. Measured examples: subfinder -recursive took a 23362-subdomain domain to exactly zero; a subfinder or gau proxy pointing at 127.0.0.1 means the CONTAINER, not your host, and returns zero with an empty stderr; gau --fp discards all output; gau --mc accepts one status code and returns zero for two; cewl -m 40 emits no words, so the brute force that follows runs on an empty wordlist; shuffledns exits 0 on a missing or empty wordlist; gospider --whitelist REPLACES the scope filter instead of narrowing it; nuclei -ni still reports 6824 templates loaded while excluding the entire blind class.
+Units differ from tool to tool and are part of every option. The amass time limit is in minutes, not seconds.
 
-AMASS SPECIFICALLY, all measured against the installed v4.2.0. -timeout is in MINUTES, not seconds, and the runner passes 60, meaning one hour: a value meant as seconds becomes a multi-hour scan. It also truncates silently, 15 results at -timeout 1 against 18 at -timeout 0, exit 0 both times with nothing marking the short run as partial. -silent is unreachable rather than merely off, because it produces zero bytes on stdout AND stderr and the runner stores that as status success. -exclude and -include parse and do nothing in this build, verified twice with all 45 sources still running, so there is deliberately no source picker. And amass runs as docker run --rm with no volume mount, so every file-path flag is unreachable and is owned with that reason.
+A flag that the framework sets itself is refused when you save it, and so are an unknown key and a value that is out of range. Action owned_flags lists these flags with the reason for each. save_settings returns the reason of a refusal in the server's own words. The settings response shows the arguments the saved values add (would_add_args), values that have no effect because of another setting (inert), and any tool that does not read its settings yet (pending_wiring).
 
-PROVENANCE IS ON EVERY OPTION AND MEANS THREE DIFFERENT THINGS. measured = probed against the real container with the behaviour observed. runner = the flag is on the command line the runner already executes, so the image accepts it, but what a different VALUE does was not measured. unverified = accepted, or read out of the installed source, with its semantics unproven. Do not treat the third as the first.
-
-OWNED FLAGS ARE NOT OPTIONS. A flag the runner sets itself is refused on save with the reason, because a setting that is stored and then displaced at run time is how someone comes to believe a scan did something it did not. Action owned_flags lists them; the reason says whether the flag is runner-set, blacklisted for what it does, broken in the installed build, or blocked on a volume mount that does not exist. An unknown key and an out-of-range value are refused the same way, and two target-aware refusals exist: an amass blacklist entry equal to or a parent of the scope target, and a subfinder proxy or resolver on loopback, both measured to empty a scan while it still exits 0. save_settings returns the server's refusal verbatim, which is the whole diagnostic.
-
-TWO TOOLS ARE DELIBERATELY DIFFERENT. httpx has NO vocabulary here and delegates to httpx_configs, which already exists and is already read by its runner; configure it with manage_tool_config. nuclei here is ENGINE FLAGS ONLY (pacing, timeouts, HTTP behaviour, OAST, headless); templates, tags, severities, exclusions and targets stay with nuclei_configs and its Configure modal. assetfinder and sublist3r have empty vocabularies as the measured answer rather than as a gap, and ctl has no command line at all, so its options need runner code and say so.`, manageWildcardToolsSchema.shape, async (params) => {
+Two tools are different. httpx has no options here: configure it with manage_tool_config. nuclei has its scan behaviour here (speed, timeouts, HTTP, callbacks, browser), while its templates, tags, severities and targets stay in its own Configure window. assetfinder and sublist3r have nothing to configure.`, manageWildcardToolsSchema.shape, async (params) => {
     const result = await manageWildcardTools(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('manage_company_tools', `Read and change how every tool in the Company workflow is configured: amass_intel, metabigor_company, ip_port_scan, ctl_company, securitytrails_company, github_recon, shodan_company, censys_company, amass_enum_company, dnsx_company, cloud_enum, katana_company and nuclei. ONE STORE, TWO EDITORS: this writes the same rows the Company Settings screen writes, and both render the server's own option vocabulary rather than a copy, so a change made here shows up there and the other way round and the two cannot drift. Start with action tools, then option_reference for the tool you want. Option keys are UI identifiers, not flags: send "timeoutMinutes", not "-timeout".
+  server.tool('manage_company_tools', `Read and change the settings of every tool in the Company workflow: amass_intel, metabigor_company, ip_port_scan, ctl_company, securitytrails_company, github_recon, shodan_company, censys_company, amass_enum_company, dnsx_company, cloud_enum, katana_company and nuclei. The Configure windows in the app read and write the same settings, so a change made here is visible there and the other way round. Start with action tools, then option_reference for the tool you want. Send option keys, not flags: "timeoutMinutes", not "-timeout".
 
-THE ON-PREM LIVE WEB SERVER SCAN (ip_port_scan) IS NOT NMAP AND HAS NO COMMAND LINE. It is first-party Go inside the api container doing TCP connect scans with net.DialTimeout, established four ways: docker-compose.yml contains no nmap, masscan, rustscan or naabu, none of the running containers is a port scanner, there is no exec of an nmap binary anywhere in server/, and ipPortScanUtils.go implements host discovery, port scanning and service identification itself. Do not try to set nmap flags; they do not exist. What this scanner does NOT have: no SYN scan, no ICMP, no UDP, no service or version detection beyond reading the Server and X-Powered-By headers, no OS detection, no scripts, no retries anywhere, no rate limiting, no randomisation of host or port order, and no way to cancel a running scan. Its eight options are the hardcoded ScanConfig and port-list literals the runner reads directly.
+The live web server scan (ip_port_scan) is not nmap and has no command line, so do not try to set nmap flags. It is a TCP connect scan with no SYN scan, no UDP, no ping, no scripts and no version detection apart from the Server and X-Powered-By headers.
 
-UNITS ARE NOT UNIFORM AND GETTING ONE WRONG IS EXPENSIVE. ip_port_scan's hostProbeTimeout, portScanTimeout and webServiceTimeout are MILLISECONDS (defaults 1000, 1000, 5000). amass_enum_company timeoutMinutes and amass_intel timeoutMinutes are MINUTES, and the amass enum runner hardcodes 300, which is FIVE HOURS PER DOMAIN in a sequential per-domain loop with no aggregate cap, so ten selected domains is a worst case of fifty hours while the modal estimates one minute per domain. katana_company crawlDurationSeconds is seconds; metabigor timeoutSeconds has a unit --help never states. Read the unit field, it is never dropped at either detail level.
+Units differ, and a wrong one is expensive. The three timeouts of ip_port_scan are in milliseconds (1000, 1000 and 5000 by default). The time limits of amass_intel and amass_enum_company are in minutes, and the one of amass_enum_company counts for each domain. crawlDurationSeconds of katana_company is in seconds. Read the unit field.
 
-A PORT LIST THAT IS TOO NARROW MAKES LIVE HOSTS READ AS DEAD, AND IT IS ALREADY HAPPENING AT THE DEFAULTS. hostDiscoveryPorts is the gate: an address that does not answer on one of those ten ports is never port scanned, never probed for a web service and never appears in discovered_live_ips. 8080, 8443 and 3000 are in the default webPorts and in NONE of the default hostDiscoveryPorts, so a host serving only on 8443 is discarded one phase before the scanner that would have found it, and adding ports to webPorts does not fix it. 445 and 3389 are absent too. The settings response reports that mismatch as an advisory, which fires even with nothing configured. maxIpsPerRange defaults to 254 and takes the FIRST 254 addresses, so a /23 loses its entire second half and a /16 loses 99.6%, while the scan reports total_network_ranges equal to processed_network_ranges, which reads as complete coverage.
+ip_port_scan first looks for live hosts on the ports in hostDiscoveryPorts. An address that answers on none of them is treated as offline and is not scanned further, and by default 8080, 8443 and 3000 are not on that list. To find hosts that only serve there, add the port to hostDiscoveryPorts as well as to webPorts. maxIpsPerRange is 254 by default, so only the first 254 addresses of a larger range are scanned until you raise it. The settings response reports both under advisories.
 
-READ THE DANGER NOTES BEFORE CHANGING ANYTHING, because these tools do not fail loudly. The dominant failure is exit 0, no output, and a row stored as a successful scan, indistinguishable from a company that genuinely had nothing. Measured: amass intel -org exited 0 with zero bytes on stdout AND stderr while metabigor found an ASN for the same company a second later; an invalid GitHub PAT produces exit 0 and zero bytes on both streams; shodan and censys do not percent-encode the query, so a TWO-WORD company returns HTTP 400 with an empty body on every query, all of which are swallowed, and the scan stores zero domains as success; cloud_enum's S3 enumeration is being SKIPPED on this host after its own rate-limit probe and still prints "All done, happy hacking!" and exits 0; ctl_company drops every domain containing the substring "inc" (principal.com, lincoln.com, incident.io, province.co.uk) and every TLD longer than 6 characters (.insurance, .technology); dnsx -retry 0 exits 1 and the runner skips the failed domain with continue, so a saved 0 would drop every domain and still store success; katana -fs notafield and -e ".*" both print nothing and exit 0; and shodan's root-domain reduction turns www.acme.co.uk into "co.uk", which consolidation will offer to promote into a Wildcard scope target.
+Read the danger text of an option before you change it. Most of these tools do not report an error when a value silences them: they finish normally with no output, and the scan then looks like a company that has nothing.
 
-FIVE TOOLS HAVE NO COMMAND LINE AT ALL: ip_port_scan plus crt.sh, SecurityTrails, Shodan and Censys, which are single HTTP requests from Go. Their options carry no flag, compose no arguments, and would_add_args is correctly empty. Many of those options are marked NOT IMPLEMENTED in their danger note, meaning the runner does not read them yet either; that is stated per option rather than left to be inferred.
+Five tools have no command line: ip_port_scan, ctl_company (crt.sh), securitytrails_company, shodan_company and censys_company. Their options carry no flag and would_add_args stays empty, which is normal.
 
-CHECK runner_reads_settings BEFORE YOU BELIEVE A SETTING TOOK EFFECT. nuclei is the ONLY Company tool whose runner reads this configuration today, and its settings deliberately live in wildcard_tool_settings rather than company_tool_settings, because one nuclei runner serves both workflows and loads by scope target id alone without reading the target's type; storing them anywhere else would leave the runner reading an empty row. Every response says which store it used. For the other twelve, settings save, validate and compose (the response shows would_add_args) while the next scan still runs the hardcoded behaviour, and pending_wiring names exactly those tools.
+The settings response shows the arguments the saved values add (would_add_args), values that have no effect because of another setting (inert), and any tool that does not read its settings yet (pending_wiring). nuclei shares its settings store with the Wildcard workflow; every response says which store it used.
 
-TARGET SELECTION IS A DIFFERENT STORE. Which domains, ranges or live servers a tool scans is answered by amass_enum_configs, dnsx_configs, katana_company_configs, amass_intel_configs, cloud_enum_configs or nuclei_configs, not here, and every flag those tables own is declared framework-owned so the same setting can never be written twice. cloud_enum is the one real overlap: twelve columns mapping to 23 flags, which is why its mutationsPreset and bruteListPreset carry no flag at all.
+Which domains, ranges or live servers a tool scans is set in another place: amass_enum_configs, dnsx_configs, katana_company_configs, amass_intel_configs, cloud_enum_configs or nuclei_configs. target_selection names it for each tool.
 
-PROVENANCE IS ON EVERY OPTION AND MEANS THREE DIFFERENT THINGS. measured = probed against the real container or live API with the behaviour observed. runner = the flag is on the command line the runner already executes, so it is accepted, but what a different VALUE does was not measured. unverified = accepted or read out of the installed source, semantics unproven. Four of these tools have no API key configured in this deployment and crt.sh answered 502 to every probe, so much of that vocabulary is unverified and says so. Do not treat the third as the first.
-
-OWNED FLAGS ARE NOT OPTIONS. Pass owned_flags true to option_reference; the reason on each says whether the flag is runner-set, blacklisted for what it does, absent from that subcommand (amass intel has no -silent and no -nocolor, both measured exiting 1, and copying the Wildcard amass vocabulary across would hard-error every intel scan), or measured to do nothing (amass -exclude and -include still queried every source; metabigor -x and --proxy were both silently ignored, and a dead proxy still returned full results). Unknown keys, out-of-range values and measured scan-killing values are refused the same way, with the reason verbatim.`, manageCompanyToolsSchema.shape, async (params) => {
+A flag that the framework sets itself is refused when you save it, and so are an unknown key and a value that is out of range or known to silence the scan. Pass owned_flags true to option_reference to read the reason for each flag. A refusal comes back in the server's own words.`, manageCompanyToolsSchema.shape, async (params) => {
     const result = await manageCompanyTools(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
@@ -942,7 +961,7 @@ OWNED FLAGS ARE NOT OPTIONS. Pass owned_flags true to option_reference; the reas
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('enrich_company_assets', 'Enrich the consolidated attack-surface FQDNs with DNS, SSL, whois and HTTP, or build a keyword wordlist from every domain discovered for the target.', enrichCompanyAssetsSchema.shape, async (params) => {
+  server.tool('enrich_company_assets', 'Enrich the consolidated attack-surface FQDNs with DNS, SSL, whois and HTTP, or build a keyword wordlist from every domain discovered for the target. The wordlist is returned, not saved.', enrichCompanyAssetsSchema.shape, async (params) => {
     const result = await enrichCompanyAssets(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
@@ -986,7 +1005,7 @@ OWNED FLAGS ARE NOT OPTIONS. Pass owned_flags true to option_reference; the reas
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('manage_mcp_config', 'Read or change the MCP server own settings: default result caps, truncation length, and (guarded) whether it runs and on which port.', manageMcpConfigSchema.shape, async (params) => {
+  server.tool('manage_mcp_config', 'Read or change the MCP server own settings: how many rows and how much scan output a tool returns when you do not ask for a number, and (guarded) whether it answers assistants at all.', manageMcpConfigSchema.shape, async (params) => {
     const result = await manageMcpConfig(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
@@ -1052,7 +1071,7 @@ OWNED FLAGS ARE NOT OPTIONS. Pass owned_flags true to option_reference; the reas
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('manage_attack_vectors', 'Unique Attack Vectors: consolidate the list from everything the other tools found, read it, and correct it. A vector is one HTTP verb, host, path, parameter SET and payload insertion point (query, body, header, cookie, path or fragment); two requests differing only in the VALUE sent are the same vector. A fragment vector is the URL hash: it never reaches the server, so no HTTP tool can test it and only domdig, which drives a browser, is eligible for one. Consolidate sends no traffic at the target, and never rebuilds a vector the operator edited or deleted. ALSO CARRIES THE REFLECTION PROBE, which is a separate step that DOES send traffic: probe_reflection puts a canary through every query, path, cookie, header and body input and records whether it came back and whether any of < > " \' survived unencoded; reflection reads the rows and the census; list filters by grade or reflection_status. It runs PASSIVE FIRST, reading the request/response pairs the crawl already stored and recording every input whose value comes back whole as reflected_observed with NO REQUEST SENT, then ACTIVE. Cookie and header probes stay GET and are idempotent; POST, PATCH, PUT and DELETE are never sent at any setting, so a body vector reads probe_refused on the active pass and is answered by the passive one. The grade is the XSS label and it is graded rather than boolean: xss_candidate_high is reflected raw into an HTML response at an input an attacker can put in a LINK, xss_candidate_chain is the same reflection at a cookie, header or body input, which renders and is self-XSS until a chain that sets the value is named, xss_candidate_low is reflected raw into a non-HTML one and is a real reflection that cannot be rendered (measured: /api/v1/echo returns <svg onload=alert(1)> byte for byte and is pinned to application/json), xss_candidate_none is escaped or absent, and xss_unknown is blocked, error, needs_browser, is_credential, probe_refused or not_probed, which means NOTHING IS KNOWN and never that the vector is safe. is_credential is the input BEING the session, so no request went out: measured on the reference target that is all 49 header vectors and 700 of 1655 cookie slots.', manageAttackVectorsSchema.shape, async (params) => {
+  server.tool('manage_attack_vectors', 'Unique Attack Vectors: consolidate the list from everything the other tools found, read it, and correct it. A vector is one HTTP verb, host, path, parameter SET and payload insertion point (query, body, header, cookie, path or fragment); two requests differing only in the VALUE sent are the same vector. A fragment vector is the URL hash: it never reaches the server, so no HTTP tool can test it and only domdig, which drives a browser, is eligible for one. Consolidate sends no traffic at the target, and never rebuilds a vector the operator edited or deleted. ALSO CARRIES THE REFLECTION PROBE, which is a separate step that DOES send traffic: probe_reflection puts a canary through every query, path, cookie, header and body input and records whether it came back and whether any of < > " \' survived unencoded; reflection reads the rows and the census; list filters by grade or reflection_status. It runs PASSIVE FIRST, reading the request/response pairs the crawl already stored and recording every input whose value comes back whole as reflected_observed with NO REQUEST SENT, then ACTIVE. Cookie and header probes stay GET and are idempotent; this pass never sends POST, PATCH, PUT or DELETE, so a body vector reads probe_refused on it and is answered by the passive one. The attack checks of Investigate run after it and send such requests only when the call sets allow_writes (POST, PUT, PATCH: writes to the target) or allow_deletes (DELETE: deletes data). The grade is the XSS label and it is graded rather than boolean: xss_candidate_high is reflected raw into an HTML response at an input an attacker can put in a LINK, xss_candidate_chain is the same reflection at a cookie, header or body input, which renders and is self-XSS until a chain that sets the value is named, xss_candidate_low is reflected raw into a non-HTML one and is a real reflection that cannot be rendered (measured: /api/v1/echo returns <svg onload=alert(1)> byte for byte and is pinned to application/json), xss_candidate_none is escaped or absent, and xss_unknown is blocked, error, needs_browser, is_credential, probe_refused or not_probed, which means NOTHING IS KNOWN and never that the vector is safe. is_credential is the input BEING the session, so no request went out: measured on the reference target that is all 49 header vectors and 700 of 1655 cookie slots.', manageAttackVectorsSchema.shape, async (params) => {
     const result = await manageAttackVectors(params);
     const guidance = await methodology.stepGuidance('consolidate-vectors');
     return { content: [{ type: 'text', text: JSON.stringify({ ...result, methodology: guidance }, null, 2) }] };
@@ -1214,7 +1233,7 @@ OWNED FLAGS ARE NOT OPTIONS. Pass owned_flags true to option_reference; the reas
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('find_unique_hosts', 'Find all unique hostnames across subdomains, target URLs, and company domains for a target', findUniqueHostsSchema.shape, async (params) => {
+  server.tool('find_unique_hosts', 'Find all unique hostnames across subdomains, stored pages, and company domains for a target', findUniqueHostsSchema.shape, async (params) => {
     const result = await findUniqueHosts(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
@@ -1229,26 +1248,26 @@ OWNED FLAGS ARE NOT OPTIONS. Pass owned_flags true to option_reference; the reas
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('search_global', 'Search across ALL scope targets for a term - searches subdomains, URLs, company domains, network ranges, and Nuclei findings', searchGlobalSchema.shape, async (params) => {
+  server.tool('search_global', 'Search across all scope targets you have access to for a term - searches subdomains, URLs, company domains, network ranges, and Nuclei findings', searchGlobalSchema.shape, async (params) => {
     const result = await searchGlobal(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
   // ============================================================
-  // SETTINGS (new) - parity with the web UI Settings modal. The MCP Server section is read-only
-  // (returned by get_settings, but there is no tool to modify it).
+  // SETTINGS (new) - parity with the web UI Settings modal. The MCP server section has its own
+  // tool, manage_mcp_config.
   // ============================================================
-  server.tool('get_settings', 'Read all framework settings: per-tool rate limits, custom HTTP (user-agent/header), Burp Suite config, recon API keys (masked), AI provider API keys (masked), and the read-only MCP server config.', getSettingsSchema.shape, async (params) => {
+  server.tool('get_settings', 'Read all framework settings: per-tool rate limits, custom HTTP (user-agent/header), Burp Suite config, recon API keys (masked), AI provider API keys (masked), and the MCP server config.', getSettingsSchema.shape, async (params) => {
     const result = await getSettings(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('update_settings', 'Update framework settings - per-tool rate limits, custom user-agent/header, and Burp Suite proxy/API config. Only pass the fields you want to change; the rest are preserved. Does NOT modify the MCP Server section.', updateSettingsSchema.shape, async (params) => {
+  server.tool('update_settings', 'Update framework settings - per-tool rate limits, custom user-agent/header, and Burp Suite proxy/API config. Only pass the fields you want to change; the rest are preserved. The MCP server section has its own tool, manage_mcp_config.', updateSettingsSchema.shape, async (params) => {
     const result = await updateSettings(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('set_api_key', 'Add or update a recon-tool API key (e.g. SecurityTrails, Shodan, GitHub, Censys). Idempotent by (tool_name, api_key_name). Use app_id/app_secret for providers like Censys.', setApiKeySchema.shape, async (params) => {
+  server.tool('set_api_key', 'Add or update a recon-tool API key (e.g. SecurityTrails, Shodan, GitHub, Censys). Idempotent by (tool_name, api_key_name). Censys needs a personal access token as api_key and an organization_id. It no longer accepts an App ID and secret.', setApiKeySchema.shape, async (params) => {
     const result = await setApiKey(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
@@ -1321,7 +1340,7 @@ OWNED FLAGS ARE NOT OPTIONS. Pass owned_flags true to option_reference; the reas
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('replay_auth_flow', 'Run an entire auth flow end-to-end in order using one shared cookie jar (session carries across steps), re-recording every step\'s response.', replayAuthFlowSchema.shape, async (params) => {
+  server.tool('replay_auth_flow', 'Run an entire auth flow end-to-end in order using one shared cookie jar (session carries across steps), re-recording every step\'s response. issued on a step lists the cookies and tokens it gave out, and login_problem says why the login did not work.', replayAuthFlowSchema.shape, async (params) => {
     const result = await replayAuthFlow(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
@@ -1400,14 +1419,31 @@ function sendAuthChallenge(req, res, authResult) {
   const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
   const host = String(req.headers['x-forwarded-host'] || req.headers.host || '127.0.0.1:3001').split(',')[0].trim();
   const origin = String(process.env.MCP_PUBLIC_URL || `${proto}://${host}`).replace(/\/+$/, '');
-  res.setHeader(
-    'WWW-Authenticate',
-    `Bearer realm="ars0n-mcp", resource_metadata="${origin}/.well-known/oauth-protected-resource"`
-  );
-  res.status(authResult.status || 401).json({
+  // Point at the document for the address the client used. See registerOAuthRoutes.
+  const reqPath = String(req.path || '');
+  const resourcePath = reqPath.startsWith('/mcp') ? '/mcp'
+    : (reqPath.startsWith('/sse') || reqPath.startsWith('/messages')) ? '/sse' : '';
+  const status = authResult.status || 401;
+  // Only a 401 asks for another sign-in.
+  if (status === 401) {
+    res.setHeader(
+      'WWW-Authenticate',
+      `Bearer realm="ars0n-mcp", resource_metadata="${origin}/.well-known/oauth-protected-resource${resourcePath}"`
+    );
+  }
+  res.status(status).json({
     error: authResult.error || 'unauthorized',
     message: authResult.message || 'Authentication required',
   });
+}
+
+// The on/off switch in Settings. Asked on every request, so turning it off also stops clients that
+// are already connected. /health keeps answering, because the switch is not a fault.
+async function refuseWhenTurnedOff(res) {
+  const settings = await refreshSettings();
+  if (settings.enabled) return false;
+  res.status(503).json({ jsonrpc: '2.0', error: { code: -32000, message: TURNED_OFF }, id: null });
+  return true;
 }
 
 async function main() {
@@ -1444,7 +1480,8 @@ async function main() {
   createServer();
 
   // Streamable HTTP sessions (/mcp): sessionId -> { transport, server, userId }
-  const streamableSessions = new Map();
+  const streamableSessions = createSessionStore();
+  streamableSessions.startSweep();
   // Legacy SSE sessions (/sse + /messages): sessionId -> { transport, userId }
   const sseTransports = new Map();
   const enableLegacySSE = String(process.env.MCP_ENABLE_LEGACY_SSE || 'true').toLowerCase() !== 'false';
@@ -1455,6 +1492,7 @@ async function main() {
       sendAuthChallenge(req, res, authResult);
       return;
     }
+    if (await refuseWhenTurnedOff(res)) return;
     const principal = authResult.principal;
     const sessionId = req.headers['mcp-session-id'];
 
@@ -1469,6 +1507,7 @@ async function main() {
         res.status(403).json({ error: 'session_owner_mismatch', message: 'Session belongs to a different user' });
         return;
       }
+      streamableSessions.track(sessionId, res);
       await runWithPrincipal(principal, () => existing.transport.handleRequest(req, res));
       if (req.method === 'DELETE') {
         streamableSessions.delete(String(sessionId));
@@ -1481,13 +1520,19 @@ async function main() {
       return;
     }
 
-    const server = createServer();
+    const toolSet = toolSetFrom(req);
+    if (toolSet.error) {
+      res.status(400).json({ error: 'unknown_tool_set', message: toolSet.error });
+      return;
+    }
+    const server = createServer(toolSet.name);
     let createdSessionId = null;
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => crypto.randomUUID(),
       onsessioninitialized: (sid) => {
         createdSessionId = sid;
-        streamableSessions.set(sid, { transport, server, userId: principal.userId });
+        streamableSessions.add(sid, { transport, server, userId: principal.userId });
+        streamableSessions.track(sid, res);
       },
     });
     transport.onclose = () => {
@@ -1525,8 +1570,14 @@ async function main() {
         sendAuthChallenge(req, res, authResult);
         return;
       }
+      if (await refuseWhenTurnedOff(res)) return;
       const principal = authResult.principal;
-      const server = createServer();
+      const toolSet = toolSetFrom(req);
+      if (toolSet.error) {
+        res.status(400).json({ error: 'unknown_tool_set', message: toolSet.error });
+        return;
+      }
+      const server = createServer(toolSet.name);
       const transport = new SSEServerTransport('/messages', res);
       sseTransports.set(transport.sessionId, { transport, userId: principal.userId });
 
@@ -1543,6 +1594,7 @@ async function main() {
         sendAuthChallenge(req, res, authResult);
         return;
       }
+      if (await refuseWhenTurnedOff(res)) return;
       const principal = authResult.principal;
       const sessionId = req.query.sessionId;
       const entry = sseTransports.get(sessionId);
@@ -1558,9 +1610,11 @@ async function main() {
     });
   }
 
-  app.get('/health', (_req, res) => {
+  app.get('/health', async (_req, res) => {
+    const { enabled } = await refreshSettings();
     res.json({
       status: 'ok',
+      enabled,
       version: pkg.version,
       tools: toolCount,
       transports: enableLegacySSE ? ['streamable-http', 'legacy-sse'] : ['streamable-http'],
@@ -1593,4 +1647,4 @@ if (require.main === module) {
   main().catch(console.error);
 }
 
-module.exports = { createServer, attachGuidance, teach, _resetGoalCache, isHuntAction };
+module.exports = { createServer, attachGuidance, teach, _resetGoalCache, isHuntAction, HUNT_ACTIONS, ALWAYS_HUNT, refuseWhenTurnedOff, sendAuthChallenge };

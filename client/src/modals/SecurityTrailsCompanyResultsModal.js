@@ -3,8 +3,9 @@ import {
   AppModal,
   DataTable,
   EmptyState,
-  ErrorBanner,
+  RunErrorNote,
   RunHistorySheet,
+  OlderRunNote,
   StatusPill,
   standardRowActions,
 } from '../components/ui';
@@ -42,15 +43,9 @@ export const SecurityTrailsCompanyResultsModal = ({ show, handleClose, scan }) =
     []
   );
 
-  const friendlyError = scan?.error
-    ? scan.error.includes('rate limit exceeded')
-      ? 'SecurityTrails API rate limit exceeded. Try again later or check your API plan.'
-      : scan.error
-    : null;
-
   const leadParts = [];
   if (scan?.company_name) leadParts.push(scan.company_name);
-  if (scan?.created_at) leadParts.push(`completed ${formatTimestamp(scan.created_at)}`);
+  if (scan?.created_at) leadParts.push(`started ${formatTimestamp(scan.created_at)}`);
 
   return (
     <AppModal
@@ -64,6 +59,7 @@ export const SecurityTrailsCompanyResultsModal = ({ show, handleClose, scan }) =
       showDefaultClose
       footerMeta={scan ? footerMeta : null}
     >
+      <OlderRunNote run={scan} />
       {scan ? (
         <>
           <div className="af-metric-grid mb-3">
@@ -89,7 +85,7 @@ export const SecurityTrailsCompanyResultsModal = ({ show, handleClose, scan }) =
             </div>
           </div>
 
-          {friendlyError && <ErrorBanner error={friendlyError} />}
+          <RunErrorNote run={scan} />
 
           <DataTable
             tableId="securitytrails-company-domains"

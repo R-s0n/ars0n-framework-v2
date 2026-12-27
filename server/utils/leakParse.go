@@ -2,6 +2,7 @@ package utils
 
 import (
 	"encoding/json"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -80,26 +81,42 @@ func parseSnallygasterOutput(stdout, report string, row vectorRow) []VectorFindi
 func snallygasterGrade(cause string) (severity, meaning string) {
 	switch cause {
 	case "git_dir", "svn_dir":
-		return "high", "the version control directory is served, so the source tree and its whole " +
-			"history can be reconstructed. Run the recovery tools in this section against it."
+		return "high", "The Git or SVN folder is open, so the source code and its history can be downloaded. " +
+			"Scan it with the exposed Git tools."
 	case "dotenv", "privatekey", "sshkey", "filezilla_xml", "winscp_ini", "wsftp_ini", "sftp_config",
 		"rails_database_yml", "symfony_databases_yml", "drupaldb", "magento_config", "composer":
-		return "high", "this file type normally contains credentials. Fetch it and check before reporting."
+		return "high", "This type of file usually contains passwords. Open it and check before you report it."
 	case "coredump", "sql_dump", "backup_archive", "backupfiles", "drupal_backup_migrate", "duplicator":
-		return "high", "a dump or backup is downloadable, which usually means data rather than just " +
-			"configuration."
+		return "high", "A backup or a dump can be downloaded. It usually contains data."
 	case "apache_server_status", "apache_server_info", "phpinfo", "djangodebug", "symfonydebug",
 		"wpdebug", "elmah", "telescope", "postdebug", "openelasticsearch", "openmonit", "adminer":
-		return "medium", "a debug or status interface is reachable, which discloses configuration and " +
-			"often internal paths, tokens or live requests."
+		return "medium", "A debug or status page is open. It shows settings and often internal paths or tokens."
 	case "ds_store", "thumbsdb", "desktopini", "idea", "deadjoe":
-		return "low", "an editor or operating system artefact, which leaks file names rather than " +
-			"contents. Useful for finding the next thing to look at."
+		return "low", "A file from an editor or operating system. It shows the names of other files."
 	case "optionsbleed", "cgiecho", "phpunit_eval", "citrix_rce", "lfm_php", "ilias_defaultpw":
-		return "critical", "this is a known exploitable condition rather than an information leak. " +
-			"Confirm by hand immediately."
+		return "critical", "This problem is known to be exploitable. Confirm it by hand."
 	}
-	return "medium", "snallygaster matched one of its checks for files that should not be served."
+	return "medium", "This file should not be public."
+}
+
+// leakIncomplete spots a run that never got the page. The tools then exit 0 like after a page without
+// secrets, or a server without a repository.
+func leakIncomplete(stdout, report string) string {
+	if manifestCount(splitManifest(report)["FILECOUNT"]) > 0 {
+		return ""
+	}
+	reason := ""
+	for _, line := range strings.Split(stripANSI(stdout), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "curl: ") || strings.HasPrefix(line, "requests.exceptions.") ||
+			strings.Contains(line, "Unable to make a request") {
+			reason = line
+		}
+	}
+	if reason == "" && !strings.Contains(stdout, nothingDownloaded) {
+		return ""
+	}
+	return strings.TrimSpace("The target did not answer. Check that it is up, then run it again. " + reason)
 }
 
 // parseGitDumperOutput and parseGitToolsOutput both read the manifest the composer wrote, because
@@ -120,10 +137,7 @@ func parseGitToolsOutput(stdout, report string, row vectorRow) []VectorFinding {
 // created and empty.
 func parseGitManifest(stdout, report string, row vectorRow, tool string) []VectorFinding {
 	sections := splitManifest(report)
-	fileCount := 0
-	if raw := strings.TrimSpace(strings.Join(sections["FILECOUNT"], "")); raw != "" {
-		fileCount, _ = strconv.Atoi(strings.Fields(raw)[0])
-	}
+	fileCount := manifestCount(sections["FILECOUNT"])
 
 	if fileCount == 0 {
 		// Nothing was recovered. Not a finding, and not an error either: most directories have no
@@ -148,17 +162,27 @@ func parseGitManifest(stdout, report string, row vectorRow, tool string) []Vecto
 	}
 
 	severity := "high"
-	confidence := "the repository was reconstructed, so the source tree and its history are readable. " +
-		"That is the finding: what it contains decides how bad it is."
+	confidence := "The repository was downloaded, so the source code and its history can be read."
+
+	if _, reported := sections["OBJECTS"]; reported && len(commits) == 0 && manifestCount(sections["OBJECTS"]) == 0 {
+		// Files came back but no git object did. If HEAD is a real one, .git is still exposed; if not,
+		// the site answers every path with the same page and there is nothing here.
+		head := strings.TrimSpace(strings.Join(sections["HEAD"], ""))
+		if !gitHeadPattern.MatchString(head) {
+			return nil
+		}
+		severity = "medium"
+		confidence = "The .git folder is open, but no source code could be downloaded. Read .git/config by " +
+			"hand, because it can contain a password."
+	}
 
 	// A credential in the history is the thing worth reporting, and it survives deletion: a secret
 	// committed and then removed in a later commit is still in the object store, so the manifest
 	// greps every blob rather than the checked-out tree.
 	if len(secrets) > 0 {
 		severity = "critical"
-		confidence = "the repository was reconstructed AND lines that look like credentials are present " +
-			"in its history. A secret deleted in a later commit is still recoverable, so check whether " +
-			"these are live before assuming the deletion fixed anything."
+		confidence = "The repository was downloaded, and its history contains text that looks like passwords " +
+			"or keys. Check if they still work, also the deleted ones."
 		// EVERY ONE OF THEM, not the first six. These lines are the finding: each is a candidate
 		// credential recovered from the target's own object store, and one that was cut off the end
 		// of the list cannot be checked, rotated or reported. The cap was six, so a repository with
@@ -184,6 +208,18 @@ func parseGitManifest(stdout, report string, row vectorRow, tool string) []Vecto
 		IsLeakTarget: row.IsLeakTarget,
 	}}
 	return findings
+}
+
+// gitHeadPattern is what .git/HEAD holds in every real repository: a branch or a commit hash.
+var gitHeadPattern = regexp.MustCompile(`^(ref: refs/|[0-9a-f]{40}([0-9a-f]{24})?$)`)
+
+func manifestCount(lines []string) int {
+	fields := strings.Fields(strings.Join(lines, " "))
+	if len(fields) == 0 {
+		return 0
+	}
+	n, _ := strconv.Atoi(fields[0])
+	return n
 }
 
 // splitManifest reads the "## NAME" sections the manifest script emits.
@@ -226,17 +262,9 @@ func trimList(values []string, limit int) []string {
 func parseMantraOutput(stdout, report string, row vectorRow) []VectorFinding {
 	var findings []VectorFinding
 	seen := map[string]bool{}
-	unreachable := false
 
 	for _, line := range strings.Split(stripANSI(stdout), "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if strings.Contains(line, "Unable to make a request") {
-			unreachable = true
-			continue
-		}
 		if !strings.HasPrefix(line, "[+]") {
 			continue
 		}
@@ -251,9 +279,8 @@ func parseMantraOutput(stdout, report string, row vectorRow) []VectorFinding {
 			Tool:     "mantra",
 			Kind:     "hardcoded-secret",
 			Severity: "medium",
-			Confidence: "Mantra matched a credential pattern in the content this endpoint served. That " +
-				"is pattern matching, not proof: run TruffleHog against the same endpoint to find out " +
-				"whether the key still works.",
+			Confidence: "The text looks like a key or password. Scan the same URL with TruffleHog to see if it " +
+				"works.",
 			InsertionPoint:  row.InsertionPoint,
 			Method:          "GET",
 			URL:             row.EvidenceURL,
@@ -263,22 +290,6 @@ func parseMantraOutput(stdout, report string, row vectorRow) []VectorFinding {
 		})
 	}
 
-	// An endpoint that could not be fetched is not an endpoint with no secrets in it.
-	if len(findings) == 0 && unreachable {
-		return []VectorFinding{{
-			VectorID:        row.ID,
-			Tool:            "mantra",
-			Kind:            "not-tested",
-			Severity:        "info",
-			Confidence:      "not a vulnerability: the endpoint could not be fetched, so nothing was read",
-			InsertionPoint:  row.InsertionPoint,
-			Method:          "GET",
-			URL:             row.EvidenceURL,
-			Evidence:        "Mantra could not request this endpoint, so its content was never scanned.",
-			DetectionMethod: "mantra",
-			IsGraphQLTarget: row.IsGraphQLTarget,
-		}}
-	}
 	return findings
 }
 
@@ -337,12 +348,11 @@ func parseTruffleHogOutput(stdout, report string, row vectorRow) []VectorFinding
 		}
 		seen[key] = true
 
-		severity, confidence := "medium", "TruffleHog's detector matched and parsed this, but could "+
-			"not confirm the credential works. Worth checking by hand."
+		severity, confidence := "medium", "This looks like a real secret, but it was not "+
+			"possible to check if it works. Check it by hand."
 		if result.Verified {
 			severity = "critical"
-			confidence = "VERIFIED: TruffleHog used this credential against the provider and it worked. " +
-				"This is a live secret, not a string that looks like one."
+			confidence = "Verified: TruffleHog tried this secret and it works."
 		}
 
 		findings = append(findings, VectorFinding{

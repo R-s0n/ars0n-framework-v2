@@ -1,7 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, test, expect } from 'vitest';
 import {
   SCAN_STATUS,
   STATUS_WORDS,
+  countOf,
   formatCount,
   formatCompact,
   formatOf,
@@ -185,6 +188,16 @@ describe('UI Formatters', () => {
     expect(isTerminalStatus('cancelled')).toBe(true);
   });
 
+  test('knows every status word the server stores for a run', () => {
+    const words = ['triageStore.go', 'flowDetectionActive.go', 'detectedFlowRun.go'].flatMap((file) => [
+      ...readFileSync(resolve(__dirname, '../../../server/utils', file), 'utf8')
+        .matchAll(/^\s*(?:TriageRun|flowRun|detectedFlowRun)[A-Z]\w*\s*=\s*"([a-z_]+)"/gm),
+    ].map((m) => m[1]));
+    expect(words).toContain('incomplete');
+    expect(words.filter((word) => normalizeScanStatus(word).unrecognized)).toEqual([]);
+    expect(normalizeScanStatus('incomplete')).toEqual(SCAN_STATUS.partial);
+  });
+
   test('matchesQuery and parseQuery implement every case of BUILD-SPEC 3.2', () => {
     const sep = '\u001f';
     expect(matchesQuery('api.example.com', 'api')).toBe(true);
@@ -237,6 +250,29 @@ describe('UI Formatters', () => {
     expect(compareByType('ip', '10.0.0.9', '10.0.0.10')).toBeLessThan(0);
     expect(compareByType('bytes', 2150, 1048576)).toBeLessThan(0);
     expect(compareByType('bytes', null, 1048576, 'desc')).toBeGreaterThan(0);
+  });
+
+  test('buildCsv makes text that starts a formula plain, and keeps numbers', () => {
+    const cell = (value) => buildCsv([{ key: 'v', label: 'V' }], [{ v: value }]).split('\r\n').slice(1).join('\r\n');
+    expect(cell('=HYPERLINK("http://evil.example/")')).toBe('"\'=HYPERLINK(""http://evil.example/"")"');
+    expect(cell('+1')).toBe("'+1");
+    expect(cell('-2+3')).toBe("'-2+3");
+    expect(cell('@SUM(A1)')).toBe("'@SUM(A1)");
+    expect(cell('\t=1')).toBe("'\t=1");
+    expect(cell('  =1')).toBe("'  =1");
+    expect(cell(-5)).toBe('-5');
+    expect(cell('-')).toBe('-');
+    expect(cell('a=b')).toBe('a=b');
+    expect(buildCsv([{ key: 'v', label: '=V' }], [])).toBe("'=V");
+  });
+
+  test('one of something reads in the singular', () => {
+    expect(countOf(1, 'live web servers')).toBe('1 live web server');
+    expect(countOf(1, 'servers profiled')).toBe('1 server profiled');
+    expect(countOf(1, 'entries')).toBe('1 entry');
+    expect(countOf(1, 'cookies')).toBe('1 cookie');
+    expect(countOf(0, 'findings')).toBe('0 findings');
+    expect(countOf(1204, 'endpoints')).toBe('1,204 endpoints');
   });
 
   test('buildCsv quotes values containing commas or quotes', () => {

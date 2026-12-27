@@ -9,10 +9,10 @@ summary: Endpoints read from crawled JavaScript files.
 <!-- generated:glance -->
 | Property | Details |
 | --- | --- |
-| Used in | Workspace workflow |
+| Used in | [URL: Archive and JavaScript mining](../workflows/url/archive-js-mining.md) |
 | Touches the target | Yes, sends traffic to the target |
 | Needs | No API key required |
-| Gives you | Results saved to target database |
+| Gives you | endpoints |
 | Upstream | https://github.com/GerbenJavado/LinkFinder |
 <!-- /generated -->
 
@@ -27,7 +27,7 @@ summary: Endpoints read from crawled JavaScript files.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Input source | `both` | both, discovered_js, target | Read target page, discovered JavaScript, or both. |
 | Max JS files (0 = no limit) | `0` | 0 to 5000 | Cap number of JS files scanned. Zero scans all. |

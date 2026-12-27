@@ -28,13 +28,12 @@ summary: HTTP/2 to HTTP/1.1 downgrade smuggling.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
-| Send to this address instead (`--connect-to`) | 10.0.0.1:443 | string | 10.0.0.1:443 |
-| Threads (`--threads`) | 100 | int | 100 |
-| Per-request timeout (`--timeout`) | 10s | string | 10s |
-| Try HTTP/3 as well (`--try-http3`) | Tool default | On or off | Passed to tool runner. |
-| Verbose (log timeouts and resets too) (`--verbose`) | Tool default | On or off | Passed to tool runner. |
+| Connect to this address (`--connect-to`) | 10.0.0.1:443 | string | Use it to test a server behind another host name. |
+| Requests at the same time (`--threads`) | 100 | int | Lower it for a fragile target. |
+| Request timeout (`--timeout`) | 10s | string | With a unit, such as 10s. |
+| Also try HTTP/3 (`--try-http3`) | off | On or off | off |
 <!-- /generated -->
 
 ## Read the results

@@ -127,44 +127,6 @@
   --af-cand-glow-far-hi: rgba(255, 92, 92, 0.52);
   --af-cand-glow-static: rgba(255, 92, 92, 0.85);
   --af-cand-glow-static-far: rgba(255, 92, 92, 0.45);
-  --flow-canvas-deep: #101418;
-  --flow-card-bg: #212529;
-  --flow-card-bg-alt: #2b3035;
-  --flow-border: #495057;
-  --flow-muted: #8a94a6;
-  --flow-cyan: #0dcaf0;
-  --flow-cyan-bg: #04252b;
-  --flow-purple: #b18ae0;
-  --flow-orange: #fd7e14;
-  --flow-slate: #565d66;
-  --flow-silver: #adb5bd;
-  --flow-code-bg: #0f1215;
-  --flow-code-bg-alt: #14181c;
-  --flow-diff-add-bg: rgba(25, 135, 84, 0.22);
-  --flow-diff-del-bg: rgba(220, 53, 69, 0.22);
-  --flow-diff-chg-bg: rgba(255, 193, 7, 0.18);
-  --flow-subtle-bg: rgba(255, 255, 255, 0.03);
-  --flow-subtle-border: rgba(255, 255, 255, 0.1);
-  --flow-info-bg: rgba(13, 202, 240, 0.12);
-  --flow-info-border: rgba(13, 202, 240, 0.35);
-  --flow-warn-bg: rgba(255, 193, 7, 0.12);
-  --flow-warn-border: rgba(255, 193, 7, 0.35);
-  --flow-success-bg: rgba(25, 135, 84, 0.16);
-  --flow-success-border: rgba(25, 135, 84, 0.45);
-  --flow-danger-bg: rgba(220, 53, 69, 0.16);
-  --flow-danger-border: rgba(220, 53, 69, 0.45);
-  --flow-purple-bg: rgba(177, 138, 224, 0.14);
-  --flow-purple-border: rgba(177, 138, 224, 0.4);
-  --flow-editor-bg: #1e1e1e;
-  --flow-panel-deep: #1b1e21;
-  --flow-panel-darker: #191c1f;
-  --flow-warn-surface: #2b2410;
-  --flow-warn-deep: #332701;
-  --flow-warn-amber: #5a4300;
-  --flow-warn-border-strong: #997404;
-  --flow-danger-surface: #2b1215;
-  --flow-info-surface: #11242b;
-  --flow-badge-light: #e9ecef;
 
   /* HTTP and JSON syntax highlighting tokens */
   --syn-method: #4ec9b0;
@@ -178,7 +140,6 @@
   --syn-dim: #6a6a6a;
   --syn-light: #d0d0d0;
   --syn-caret: #f8f9fa;
-  --syn-highlight-danger: rgba(255, 99, 99, 0.30);
 
   /* Type. Inter for the UI; JetBrains Mono only for technical values. */
   --font-ui: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
@@ -236,6 +197,11 @@
   /* Toolbar height */
   --toolbar-h: 60px;
 
+  /* The strip at the bottom that holds messages. ToastProvider writes its height, and --view-h is what
+     is left of the window. Use --view-h, never 100vh: that is how a message covers nothing. */
+  --notice-h: 0px;
+  --view-h: calc(100dvh - var(--notice-h));
+
   /* Framework layout, elevation, and progress tokens */
   --surface-sunken: #181818;
   --border-overlay-control: #a6a6a6;
@@ -262,6 +228,13 @@
   --z-toolbar: 1030;
   --z-menu: 1040;
   --z-drawer: 1045;
+
+  /* Tree lines (TreeGuides). A row sets --gd-mid to where its label is centred. */
+  --gd-line: var(--border-control);
+  --gd-gap: 2px;
+  --gd-mid: 50%;
+  --gd-reach: 2px;
+  --gd-stem-top: calc(100% - 5px);
 
   /* Data visualization tokens (rs0n-io palette, colour-blind safe on #272727) */
   --dv-offense: #d95926;
@@ -448,6 +421,18 @@
 /* ============================================================================
  * Base Document & Typography
  * ============================================================================ */
+html {
+  scroll-padding-bottom: var(--notice-h);
+}
+
+body {
+  padding-bottom: var(--notice-h);
+}
+
+.modal {
+  height: var(--view-h);
+}
+
 html,
 body {
   background-color: var(--af-surface-canvas);
@@ -455,6 +440,16 @@ body {
   font-family: var(--af-font-ui);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* The mono font would draw >=, != and // as one sign, which hides what a request or a query says. A form
+   control does not inherit this, so it is named here. */
+body,
+button,
+input,
+textarea,
+select {
+  font-variant-ligatures: none;
 }
 
 table,
@@ -885,6 +880,15 @@ html,
   white-space: nowrap;
 }
 
+.af-tag.is-warning {
+  color: var(--warning-text);
+}
+
+.af-tag.is-quiet {
+  background-color: transparent;
+  color: var(--text-tertiary);
+}
+
 /* Quiet semantic alerts */
 .alert-danger {
   background-color: var(--af-danger-bg);
@@ -960,6 +964,7 @@ html,
 }
 
 .form-check-input:checked,
+.form-check-input:indeterminate,
 .form-switch .form-check-input:checked {
   background-color: var(--af-red-tint);
   border-color: var(--af-red-tint);
@@ -969,6 +974,24 @@ html,
 .form-switch .form-check-input:focus {
   border-color: var(--af-focus-ring);
   box-shadow: 0 0 0 0.2rem var(--af-focus-shadow);
+}
+
+.form-range::-webkit-slider-thumb,
+.form-range::-webkit-slider-thumb:active {
+  background-color: var(--text);
+}
+
+.form-range::-moz-range-thumb,
+.form-range::-moz-range-thumb:active {
+  background-color: var(--text);
+}
+
+.form-range:focus::-webkit-slider-thumb {
+  box-shadow: 0 0 0 var(--focus-ring-offset) var(--surface-panel), 0 0 0 calc(var(--focus-ring-offset) + var(--focus-ring-width)) var(--focus-ring);
+}
+
+.form-range:focus::-moz-range-thumb {
+  box-shadow: 0 0 0 var(--focus-ring-offset) var(--surface-panel), 0 0 0 calc(var(--focus-ring-offset) + var(--focus-ring-width)) var(--focus-ring);
 }
 
 /* ============================================================================
@@ -1050,13 +1073,13 @@ html,
 .af-fullscreen-modal .modal-dialog {
   max-width: 100vw;
   width: 100vw;
-  height: 100vh;
+  height: var(--view-h);
   margin: 0;
 }
 
 .modal-dialog.modal-fullscreen .modal-content,
 .af-fullscreen-modal .modal-content {
-  height: 100vh;
+  height: var(--view-h);
   border-radius: 0;
   border: 0;
 }
@@ -1180,8 +1203,6 @@ html,
   color: var(--af-text-secondary);
   font-size: 0.75rem;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   border-bottom: 1px solid var(--af-border-subtle);
   padding: 0.6rem 0.75rem;
   white-space: nowrap;
@@ -1342,17 +1363,6 @@ html,
   background-color: var(--af-red-panel);
 }
 
-.srp-version-row:hover,
-.srp-hop-row:hover,
-.rfb-row:hover,
-.rfl-flow-row:hover {
-  background-color: var(--af-surface-raised);
-}
-
-.srp-version-row .btn-link:hover {
-  color: var(--af-red-tint);
-}
-
 .sortable-header:hover {
   background-color: var(--af-hover-header);
   transition: background-color 150ms ease-out;
@@ -1379,65 +1389,6 @@ html,
 
 .af-attack-surface-table tbody tr.new-item {
   animation: afSlideIn 0.25s ease;
-}
-
-.st-table {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-}
-
-.st-table th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--af-surface-raised);
-  border-bottom: 1px solid var(--af-border-subtle);
-  padding: 0.6rem 0.75rem;
-  font-size: var(--af-text-xs);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--af-text-secondary);
-  white-space: nowrap;
-  user-select: none;
-}
-
-.st-table th.sortable {
-  cursor: pointer;
-}
-
-.st-table th.sortable:hover {
-  color: var(--af-text);
-}
-
-.st-table td {
-  padding: 0.6rem 0.75rem;
-  border-bottom: 1px solid var(--af-border-hairline);
-  vertical-align: middle;
-}
-
-.st-row {
-  cursor: pointer;
-  transition: background-color 120ms ease;
-}
-
-.st-row:hover {
-  background-color: var(--af-hover-row);
-}
-
-.st-row.st-active {
-  background-color: var(--af-red-panel);
-}
-
-.st-row.st-active td:first-child {
-  box-shadow: inset 3px 0 0 var(--af-red-tint);
-}
-
-.st-num {
-  text-align: right;
-  font-family: var(--af-font-mono);
-  font-variant-numeric: tabular-nums;
 }
 
 .st-seg {
@@ -1512,18 +1463,48 @@ html,
 
 .af-toast-region {
   position: fixed;
-  top: 1rem;
-  right: 1rem;
-  z-index: 1090;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1210;
   display: flex;
-  flex-direction: column;
+  justify-content: flex-end;
+  align-items: flex-end;
   gap: 0.5rem;
-  width: min(24rem, calc(100vw - 2rem));
-  pointer-events: none;
+  padding: 0.5rem 1rem;
+  background-color: var(--af-surface-canvas);
+  border-top: 1px solid var(--af-border-hairline);
+}
+
+.af-toast-region:empty {
+  display: none;
+}
+
+.af-toast-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-height: 7rem;
+  overflow-y: auto;
+}
+
+@media (max-width: 719px) {
+  .af-toast-region {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .af-toast-region .af-toast-card {
+    flex: none;
+  }
+
+  .af-toast-text {
+    max-height: 4.5rem;
+  }
 }
 
 .af-toast-card {
-  pointer-events: auto;
+  flex: 0 1 24rem;
+  min-width: 0;
   display: flex;
   align-items: flex-start;
   gap: 0.65rem;

@@ -22,6 +22,7 @@ import (
 //  2. Session cookie (__Host-ars0n_session or ars0n_session) against auth_sessions
 //
 // Returns (nil, nil) when no credentials are provided, or (nil, err) when credentials are invalid/expired.
+// ErrDatabaseUnavailable says that they could not be checked.
 func AuthenticateRequest(ctx context.Context, r *http.Request) (*AuthUser, error) {
 	if dbPool == nil {
 		return nil, errors.New("database not initialized")
@@ -47,6 +48,9 @@ func AuthenticateRequest(ctx context.Context, r *http.Request) (*AuthUser, error
 			   AND t.revoked_at IS NULL
 			   AND (t.expires_at IS NULL OR t.expires_at > NOW())
 		`, HashSecretToken(rawTok)).Scan(&tokenID, &userID, &email, &displayName, &role, &totpEnabled, &disabledAt, &clientType, &scopes)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("%w: %w", ErrDatabaseUnavailable, err)
+		}
 		if err != nil || disabledAt != nil {
 			return nil, errors.New("invalid or expired API token")
 		}
@@ -85,6 +89,9 @@ func AuthenticateRequest(ctx context.Context, r *http.Request) (*AuthUser, error
 		   AND s.expires_at > NOW()
 		   AND s.absolute_expires_at > NOW()
 	`, HashSecretToken(rawSess)).Scan(&sessID, &userID, &email, &displayName, &role, &totpEnabled, &disabledAt, &csrfToken, &lastSeenAt)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("%w: %w", ErrDatabaseUnavailable, err)
+	}
 	if err != nil || disabledAt != nil {
 		return nil, errors.New("invalid or expired session")
 	}
@@ -208,9 +215,11 @@ func CanAccessScopeTarget(ctx context.Context, user *AuthUser, scopeTargetID str
 
 	isCreator := createdBy.Valid && createdBy.String == user.ID
 	var memberRole sql.NullString
-	_ = dbPool.QueryRow(ctx, `
+	if merr := dbPool.QueryRow(ctx, `
 		SELECT access_role FROM scope_target_members WHERE scope_target_id = $1 AND user_id = $2
-	`, scopeTargetID, user.ID).Scan(&memberRole)
+	`, scopeTargetID, user.ID).Scan(&memberRole); DatabaseUnavailable(merr) {
+		return false, "", false, merr
+	}
 
 	if user.IsAdmin() {
 		if isCreator {
@@ -262,24 +271,24 @@ func CanManageScopeTargetAccess(ctx context.Context, user *AuthUser, scopeTarget
 	return false, false, nil
 }
 
-// ResolveScopeTargetIDByDomain looks up a scope_targets.id from a domain/target string (used by
-// legacy scan launch routes that send {"fqdn":"example.com"} or {"company_name":"Acme"} in JSON).
-func ResolveScopeTargetIDByDomain(ctx context.Context, targetValue string) (string, error) {
-	if dbPool == nil || strings.TrimSpace(targetValue) == "" {
-		return "", pgx.ErrNoRows
+// ScopeTargetIDsByName returns every target a scan route could mean when it gets a domain, a company
+// name or a URL instead of an id. It has to match the way those handlers look a target up: by the
+// exact name, or for a Wildcard target by its domain in any case.
+func ScopeTargetIDsByName(ctx context.Context, targetType, name string) ([]string, error) {
+	if dbPool == nil || strings.TrimSpace(name) == "" {
+		return nil, nil
 	}
-	v := strings.TrimSpace(targetValue)
-	var id string
-	err := dbPool.QueryRow(ctx, `
+	rows, err := dbPool.Query(ctx, `
 		SELECT id::text
 		  FROM scope_targets
-		 WHERE scope_target = $1
-		    OR scope_target = '*.' || $1
-		    OR LTRIM(scope_target, '*.') = LTRIM($1, '*.')
-		 ORDER BY active DESC, created_at DESC
-		 LIMIT 1
-	`, v).Scan(&id)
-	return id, err
+		 WHERE type = $1
+		   AND (scope_target = $2 OR (type = 'Wildcard' AND LOWER(scope_target) = LOWER('*.' || $3::text)))
+		 ORDER BY created_at, id
+	`, targetType, name, strings.TrimPrefix(strings.TrimSpace(name), "*."))
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // ChildTargetLookup defines how a child resource row maps back to scope_targets.id.
@@ -288,9 +297,9 @@ type ChildTargetLookup struct {
 	IDColumn     string
 	TargetColumn string // defaults to "scope_target_id"
 	// Optional 2-hop join when the child table links to an intermediate parent carrying scope_target_id.
-	ParentTable  string
-	ParentFKCol  string
-	ParentIDCol  string
+	ParentTable string
+	ParentFKCol string
+	ParentIDCol string
 }
 
 // ResolveChildScopeTargetID looks up the owning scope_target_id for a child resource ID.

@@ -1,6 +1,7 @@
 const { z } = require('zod');
 const { apiPost, apiGet, apiDelete } = require('../api');
 const { query } = require('../db');
+const { getCurrentPrincipal, accessibleTargetSql } = require('../security');
 const { trimScanRecords } = require('../utils/truncate');
 
 // Mapping of tool names to their API run/status endpoints
@@ -40,8 +41,9 @@ const SCAN_TOOLS = {
   // which root domains get promoted to Wildcard scope targets. Without it that promotion is blind.
   investigate:  { run: '/investigate/run',  status: '/investigate/{scanID}',  scans: '/scopetarget/{id}/scans/investigate',  bodyKeys: ['scope_target_id'] },
   // The Company metadata scan runs over the live web servers the IP/port scan found, which is a
-  // different input set from the Wildcard `metadata` scan and a different route.
-  metadata_company: { run: '/metadata/run-company', status: '/metadata/{scanID}', scans: '/scopetarget/{id}/scans/metadata', bodyKeys: ['scope_target_id'] },
+  // different input set from the Wildcard `metadata` scan and a different route. Its rows have no
+  // status route by scan id, so they are read from their own table.
+  metadata_company: { run: '/metadata/run-company', table: 'company_metadata_scans', bodyKeys: ['scope_target_id', 'ip_port_scan_id'] },
 
   // Company Enumeration (path-based target_id)
   amass_enum_company: { run: '/amass-enum-company/run/{id}', status: '/amass-enum-company/status/{scanID}', scans: '/scopetarget/{id}/scans/amass-enum-company', bodyKeys: [] },
@@ -56,11 +58,11 @@ const SCAN_TOOLS = {
   nuclei:       { run: '/scopetarget/{id}/scans/nuclei/start', status: '/nuclei-scan/{scanID}/status', scans: '/scopetarget/{id}/scans/nuclei', bodyKeys: [] },
 
   // URL Workflow Tools
-  katana_url:   { run: '/katana-url/run',   status: '/katana-url/status/{scanID}',   scans: '/scopetarget/{id}/scans/katana-url',   bodyKeys: ['url'] },
-  linkfinder_url: { run: '/linkfinder-url/run', status: '/linkfinder-url/status/{scanID}', scans: '/scopetarget/{id}/scans/linkfinder-url', bodyKeys: ['url'] },
-  waybackurls:  { run: '/waybackurls/run',  status: '/waybackurls/status/{scanID}',  scans: '/scopetarget/{id}/scans/waybackurls',  bodyKeys: ['url'] },
-  gau_url:      { run: '/gau-url/run',      status: '/gau-url/status/{scanID}',      scans: '/scopetarget/{id}/scans/gau-url',      bodyKeys: ['url'] },
-  gospider_url: { run: '/gospider-url/run',  status: '/gospider-url/status/{scanID}', scans: '/scopetarget/{id}/scans/gospider-url', bodyKeys: ['url'] },
+  katana_url:   { run: '/katana-url/run',   status: '/katana-url/status/{scanID}',   scans: '/scopetarget/{id}/scans/katana-url',   bodyKeys: ['url', 'scope_target_id'] },
+  linkfinder_url: { run: '/linkfinder-url/run', status: '/linkfinder-url/status/{scanID}', scans: '/scopetarget/{id}/scans/linkfinder-url', bodyKeys: ['url', 'scope_target_id'] },
+  waybackurls:  { run: '/waybackurls/run',  status: '/waybackurls/status/{scanID}',  scans: '/scopetarget/{id}/scans/waybackurls',  bodyKeys: ['url', 'scope_target_id'] },
+  gau_url:      { run: '/gau-url/run',      status: '/gau-url/status/{scanID}',      scans: '/scopetarget/{id}/scans/gau-url',      bodyKeys: ['url', 'scope_target_id'] },
+  gospider_url: { run: '/gospider-url/run',  status: '/gospider-url/status/{scanID}', scans: '/scopetarget/{id}/scans/gospider-url', bodyKeys: ['url', 'scope_target_id'] },
   // RETIRED. The live ffuf is the fuzz flow, reachable through the manage_fuzz tool; this entry
   // drives a runner that now refuses to start. Kept listed so an agent that asks for it gets the
   // redirection in the response rather than an unknown-tool error that says nothing.
@@ -109,6 +111,8 @@ async function resolveRunBody(tool, targetId, provided) {
 
     if (key === 'scope_target_id') {
       out.scope_target_id = targetId;
+    } else if (key === 'ip_port_scan_id') {
+      out.ip_port_scan_id = await latestScanWithLiveServers(targetId);
     } else if (key === 'fqdn') {
       // Wildcard targets are stored as "*.example.com" and the handler rebuilds that itself, so it
       // wants the bare domain. Sending the stored form makes it look for "*.*.example.com".
@@ -118,6 +122,8 @@ async function resolveRunBody(tool, targetId, provided) {
           `Target ${targetId} is type ${targetType}.`);
       }
       out.fqdn = String(scopeTarget || '').replace(/^\*\./, '');
+      // Two people can each hold a target for the same domain, so the run also names its target.
+      if (!provided.scope_target_id) out.scope_target_id = targetId;
     } else if (key === 'url') {
       // URL targets are stored as the full origin, which is what these handlers want verbatim.
       out.url = scopeTarget;
@@ -131,19 +137,36 @@ async function resolveRunBody(tool, targetId, provided) {
           `Target ${targetId} is type ${targetType}.`);
       }
       out.company_name = scopeTarget;
+      if (!provided.scope_target_id) out.scope_target_id = targetId;
     }
   }
   return out;
 }
 
+// The Company metadata scan reads the web servers of one IP/port scan. A scan that found none would
+// only end in an error, so the newest finished one with web servers is used.
+async function latestScanWithLiveServers(targetId) {
+  const res = await query(
+    `SELECT ips.scan_id FROM ip_port_scans ips
+      WHERE ips.scope_target_id = $1
+        AND ips.status NOT IN ('pending', 'running')
+        AND EXISTS (SELECT 1 FROM live_web_servers lws WHERE lws.scan_id = ips.scan_id)
+      ORDER BY ips.created_at DESC LIMIT 1`, [targetId]);
+  if (!res.rows.length) {
+    throw new Error('No finished IP and port scan of this target found a live web server, so there is '
+      + 'nothing to read metadata from. Run ip_port_scan first and wait for it to finish.');
+  }
+  return res.rows[0].scan_id;
+}
+
 // === Run Scan ===
 const runScanSchema = z.object({
   target_id: z.string().uuid().describe('The scope target UUID to scan'),
-  tool: z.enum(TOOL_NAMES).describe('The scanning tool to run. Subdomain: amass, subfinder, sublist3r, assetfinder, gau, ctl, gospider, subdomainizer, shuffledns, cewl. HTTP: httpx. Company: amass_intel, metabigor_company, securitytrails_company, censys_company, shodan_company, github_recon, cloud_enum, amass_enum_company, dnsx_company, katana_company. Vuln: nuclei, nuclei_screenshot. URL: katana_url, linkfinder_url, waybackurls, gau_url, gospider_url, ffuf_url. Params: arjun, x8. Network: ip_port_scan. Meta: metadata.'),
+  tool: z.enum(TOOL_NAMES).describe('The scanning tool to run. Subdomain: amass, subfinder, sublist3r, assetfinder, gau, ctl, gospider, subdomainizer, shuffledns, cewl. HTTP: httpx. Company: amass_intel, metabigor_company, securitytrails_company, censys_company, shodan_company, github_recon, cloud_enum, amass_enum_company, dnsx_company, katana_company. Vuln: nuclei, nuclei_screenshot. URL: katana_url, linkfinder_url, waybackurls, gau_url, gospider_url, ffuf_url. Params: arjun, x8. Network: ip_port_scan. Meta: metadata, metadata_company (needs a finished ip_port_scan).'),
   extra_params: z.record(z.any()).optional().describe('Additional parameters to pass to the scan API (tool-specific options). ' +
     'httpx probes port 443 ONLY unless told otherwise: pass {"config":{"ports":[80,443],"rateLimit":25,"threads":10}} ' +
-    '(config also takes timeout, retries, matchCodes and probes) to widen or throttle it. A stored per-target httpx config, ' +
-    'when one exists, applies to workflow and auto-scan runs; a run_scan call without config uses the 443-only default.'),
+    '(config also takes timeout, retries, matchCodes and probes) to widen or throttle it. Without config, every run uses the ' +
+    'httpx settings saved for the target, and the 443-only default when none are saved.'),
 });
 
 async function runScan(params) {
@@ -180,6 +203,18 @@ async function runScan(params) {
   }
 }
 
+// Reads scan rows straight from their table. A scan id says nothing about whose target it belongs
+// to, so the caller's access is part of the query.
+async function scanRows(table, where, value, limit) {
+  const vis = accessibleTargetSql(getCurrentPrincipal(), 'st', 2);
+  const res = await query(
+    `SELECT s.scan_id, s.scope_target_id, s.status, s.error_message, s.execution_time, s.created_at
+       FROM ${table} s JOIN scope_targets st ON st.id = s.scope_target_id
+      WHERE ${where}${vis.clause ? ` AND ${vis.clause}` : ''}
+      ORDER BY s.created_at DESC LIMIT ${limit}`, [value, ...vis.params]);
+  return res.rows;
+}
+
 // === Check Scan Status ===
 const checkScanStatusSchema = z.object({
   tool: z.enum(TOOL_NAMES).describe('The scanning tool'),
@@ -190,8 +225,13 @@ async function checkScanStatus(params) {
   const tool = SCAN_TOOLS[params.tool];
   if (!tool) return { error: `Unknown tool: ${params.tool}` };
 
-  const statusPath = tool.status.replace('{scanID}', params.scan_id);
   try {
+    if (tool.table) {
+      const rows = await scanRows(tool.table, 's.scan_id = $1', params.scan_id, 1);
+      if (!rows.length) return { error: 'No scan with that id.', tool: params.tool };
+      return { tool: params.tool, ...rows[0] };
+    }
+    const statusPath = tool.status.replace('{scanID}', params.scan_id);
     // The status record inlines the full raw tool output; trim it so a status check doesn't
     // return hundreds of KB. Use get_scan_results for the actual output.
     const result = await apiGet(statusPath);
@@ -211,8 +251,12 @@ async function getScanHistory(params) {
   const tool = SCAN_TOOLS[params.tool];
   if (!tool) return { error: `Unknown tool: ${params.tool}` };
 
-  const scansPath = tool.scans.replace('{id}', params.target_id);
   try {
+    if (tool.table) {
+      const scans = await scanRows(tool.table, 's.scope_target_id = $1', params.target_id, 50);
+      return { tool: params.tool, target_id: params.target_id, scans };
+    }
+    const scansPath = tool.scans.replace('{id}', params.target_id);
     // Trim inline raw output on each historical scan record (can be hundreds of KB per scan).
     const result = await apiGet(scansPath);
     return { tool: params.tool, target_id: params.target_id, scans: trimScanRecords(result) };

@@ -219,7 +219,7 @@ func TestTheReportedReasonTellsTheOperatorWhatToDo(t *testing.T) {
 	if why == "" {
 		t.Fatal("the corpus's one throttled run is not reported")
 	}
-	for _, want := range []string{"479", "re-run", "rate", "line "} {
+	for _, want := range []string{"479", "run the scan again", "Lower the speed", "line "} {
 		if !strings.Contains(why, want) {
 			t.Fatalf("reason does not mention %q, so the operator cannot act on it: %s", want, why)
 		}

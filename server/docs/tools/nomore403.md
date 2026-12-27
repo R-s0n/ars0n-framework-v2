@@ -28,54 +28,51 @@ summary: 401 and 403 bypasses through headers, verbs and paths.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
-| Absolute URI request line | Tool default | On or off | Passed to tool runner. |
-| Allow state-changing requests (THIS WRITES TO THE TARGET): lets this tool send POST, PUT, PATCH, DELETE and method-override requests. Those CREATE, CHANGE and DELETE data in the application you are scanning. A measured run with these on created 24 rows in a live target. Leave it off unless you have permission to write. | Tool default | On or off | Passed to tool runner. |
-| IP to inject into headers (`-i`) | 127.0.0.1 | string | 127.0.0.1 |
-| Delay between requests (ms) (`-d`) | 0 | int | 0 |
+| Full URL in the request line | Tool default | On or off | Passed to tool runner. |
+| Allow state-changing requests | off | On or off | Lets this tool send POST, PUT, PATCH and DELETE requests. They can create, change and delete data in the application. Turn it on only if you have permission for that. |
+| IP address in headers (`-i`) | 127.0.0.1 | string | The address the target should believe the request comes from. |
+| Pause between requests (`-d`) | 0 milliseconds | int | 0 milliseconds |
 | Double URL encoding | Tool default | On or off | Passed to tool runner. |
-| Trailing path characters | Tool default | On or off | Passed to tool runner. |
-| URLs to test (one per line) | https://target/admin | csv | https://target/admin |
-| Extra header (`-H`) | Authorization: Bearer ... | string | Authorization: Bearer ... |
-| Forwarded header trust | Tool default | On or off | Passed to tool runner. |
-| Header confusion | Tool default | On or off | Passed to tool runner. |
-| Header injection (X-Forwarded-For and the rest) | Tool default | On or off | Passed to tool runner. |
-| Hop-by-hop header stripping | Tool default | On or off | Passed to tool runner. |
-| Minimum delay per host (ms) (`--host-delay`) | Tool default | int | Passed to tool runner. |
-| Host override | Tool default | On or off | Passed to tool runner. |
-| HTTP method (GET, HEAD, OPTIONS or TRACE unless state-changing requests are allowed) (`-t`) | GET | string | GET |
-| HTTP parser confusion | Tool default | On or off | Passed to tool runner. |
-| HTTP version switching | Tool default | On or off | Passed to tool runner. |
-| IP address encoding | Tool default | On or off | Passed to tool runner. |
-| Concurrency (`-m`) | 50 | int | 50 |
-| Method override headers. WRITES TO THE TARGET: it sends POST for every request it makes: as ?_method=, as X-HTTP-Method-Override, X-HTTP-Method and X-Method-Override, and as a POST body carrying _method=PUT, PATCH or DELETE. Skipped unless state-changing requests are allowed. | Tool default | On or off | Passed to tool runner. |
-| Mid-path insertions | Tool default | On or off | Passed to tool runner. |
-| Disable auto-calibration (NOT recommended) (`--no-calibrate`) | Tool default | On or off | Passed to tool runner. |
-| Path case switching | Tool default | On or off | Passed to tool runner. |
-| Path normalisation differences | Tool default | On or off | Passed to tool runner. |
-| Protocol confusion | Tool default | On or off | Passed to tool runner. |
-| Proxy (`-x`) | http://127.0.0.1:8080 | string | http://127.0.0.1:8080 |
-| Random User-Agent (`--random-agent`) | Tool default | On or off | Passed to tool runner. |
-| Stop on 429 (`-l`) | Tool default | On or off | Passed to tool runner. |
-| Raw authority forms | Tool default | On or off | Passed to tool runner. |
-| Raw desync. WRITES TO THE TARGET: it sends four raw POST requests, three of them with a body, to probe how the front end and the back end disagree about request framing. Skipped unless state-changing requests are allowed. | Tool default | On or off | Passed to tool runner. |
-| Raw duplicate headers | Tool default | On or off | Passed to tool runner. |
-| Follow redirects (`-r`) | Tool default | On or off | Passed to tool runner. |
-| Retry backoff (ms) (`--retry-backoff-ms`) | 500 | int | 500 |
+| Text after the path | Tool default | On or off | Adds text such as /. to the end of the path. |
+| URLs to test | https://example.com/admin | csv | One per line. Only these URLs are tested. |
+| Headers (`-H`) | Name: value | string | Sent with every request. |
+| Forwarded headers | Tool default | On or off | Sends headers that a trusted proxy would add. |
+| Path headers | Tool default | On or off | Names the protected path in headers such as X-Original-URL. |
+| Header injection | Tool default | On or off | Adds headers such as X-Forwarded-For and X-Original-URL. |
+| Hop-by-hop headers | Tool default | On or off | Asks a proxy to remove headers before the application sees them. |
+| Shortest pause for each host (`--host-delay`) | Tool default | int | In milliseconds. |
+| Host headers | Tool default | On or off | Sends another host name in headers. |
+| HTTP method (`-t`) | GET | string | GET, HEAD, OPTIONS or TRACE. Other methods need state-changing requests to be allowed. |
+| Unusual request lines | Tool default | On or off | Passed to tool runner. |
+| Other HTTP versions | Tool default | On or off | Passed to tool runner. |
+| IP address formats | Tool default | On or off | Writes the trusted address in other formats. |
+| Requests at the same time (`-m`) | 50 | int | Lower it for a fragile target. |
+| Method override headers | Tool default | On or off | This can change data on the target: it sends POST requests that ask for PUT, PATCH or DELETE. It runs only if state-changing requests are allowed. |
+| Text inside the path | Tool default | On or off | Adds text such as /./ in the middle of the path. |
+| Turn off the comparison (`--no-calibrate`) | off | On or off | The scan compares each answer with a normal denial to leave out false results. Turn this on only if a bypass you know of is not reported. |
+| Upper and lower case in the path | Tool default | On or off | Passed to tool runner. |
+| Path normalization | Tool default | On or off | Writes the same path in ways that proxies and applications read differently. |
+| Protocol headers | Tool default | On or off | Tells the application that the request used another protocol. |
+| Proxy (`-x`) | http://127.0.0.1:8080 | string | Use an address the nomore403 container can reach. |
+| Random user agent (`--random-agent`) | Tool default | On or off | Passed to tool runner. |
+| Stop at status code 429 (`-l`) | Tool default | On or off | The target answers 429 when it gets too many requests. |
+| Unusual host values | Tool default | On or off | Passed to tool runner. |
+| Request framing | Tool default | On or off | This can change data on the target: it sends four POST requests with unusual lengths. It runs only if state-changing requests are allowed. |
+| Repeated headers | Tool default | On or off | Passed to tool runner. |
+| Pause before a retry (`--retry-backoff-ms`) | 500 milliseconds | int | 500 milliseconds |
 | Retries (`--retry-count`) | 2 | int | 2 |
 | Only these status codes (`--status`) | 200,301 | string | 200,301 |
-| Strict calibration (also compares body hash and key headers) (`--strict-calibrate`) | Tool default | On or off | Passed to tool runner. |
-| Suffix tricks | Tool default | On or off | Passed to tool runner. |
-| Request timeout (ms) (`--timeout`) | 6000 | int | 6000 |
-| Minimum score for top findings (`--top-score-min`) | 55 | int | 55 |
-| Unicode path encoding | Tool default | On or off | Passed to tool runner. |
-| Unique results only (`--unique`) | Tool default | On or off | Passed to tool runner. |
-| User-Agent (`-a`) | nomore403 | string | nomore403 |
-| Minimum score for interesting variations (`--variation-score-min`) | 25 | int | 25 |
-| Verbose request logging (`-v`) | Tool default | On or off | Passed to tool runner. |
-| Verb tampering. WRITES TO THE TARGET: it sends every verb in payloads/httpmethods, which includes POST, PUT, PATCH, DELETE, COPY, MOVE, LOCK, UPDATE and UNCHECKOUT. Skipped unless state-changing requests are allowed. | Tool default | On or off | Passed to tool runner. |
-| Verb case switching. WRITES TO THE TARGET: it re-sends those same verbs with the letter case switched, so a router that matches on POST still routes pOsT. Skipped unless state-changing requests are allowed. | Tool default | On or off | Passed to tool runner. |
+| Strict comparison (`--strict-calibrate`) | off | On or off | Also compares the page content and important headers with the normal denial. Reports less. |
+| Path suffixes | Tool default | On or off | Adds endings such as .json to the path. |
+| Request timeout (`--timeout`) | 6000 milliseconds | int | 6000 milliseconds |
+| Unicode in the path | Tool default | On or off | Passed to tool runner. |
+| Report each result once (`--unique`) | off | On or off | off |
+| User agent (`-a`) | nomore403 | string | nomore403 |
+| Detailed output (`-v`) | Tool default | On or off | Passed to tool runner. |
+| HTTP methods | Tool default | On or off | This can change data on the target: it sends POST, PUT, PATCH, DELETE and other methods. It runs only if state-changing requests are allowed. |
+| HTTP methods in mixed case | Tool default | On or off | This can change data on the target: it sends the same methods with changed upper and lower case. It runs only if state-changing requests are allowed. |
 <!-- /generated -->
 
 ## Read the results

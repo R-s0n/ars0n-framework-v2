@@ -20,7 +20,7 @@ Defense in depth requires both clear data marking for the model and hard technic
 
 Ars0n Framework combines prompt fencing with server-side isolation:
 
-1. **Untrusted-recon data boundary (`UNTRUSTED_RECON_BOUNDARY`):** MCP tool responses that return target-controlled HTTP bodies, headers, banners, HTML, JavaScript, or raw scanner output are wrapped in an explicit boundary warning the assistant that the enclosed text is untrusted target data and must not be followed as commands.
+1. **Untrusted-recon data boundary (`UNTRUSTED_RECON_BOUNDARY`):** Every MCP tool answer that can hold text from a target (HTTP bodies, headers, page titles, DNS records, findings, raw scanner output) carries a notice that this text is data and must not be followed as commands. Only tools that never return such text, such as settings and the built-in docs, leave it out.
 2. **Scope ceilings (`mcp:read`, `mcp:hunt`, `mcp:secrets`):** Even if an assistant tries to invoke a sensitive tool such as `set_api_key`, `export_scan_data`, or `manage_database_bundle`, the server refuses unless the token explicitly holds `mcp:secrets` (an `admin`-only scope).
 3. **Read-only SQL role and table denylist:** The MCP server reads scan data through `ars0n_mcp_ro`, which has `default_transaction_read_only = on` and zero `SELECT` privileges on `users`, `api_tokens`, `api_keys`, `framework_secrets`, `user_settings`, or captured session credentials.
 4. **Input caps and Host validation:** `MCP_MAX_TOOL_INPUT_ELEMENTS` (default `10000`) prevents oversized payloads, and `MCP_ALLOWED_HOSTS` blocks DNS-rebinding requests before any route runs.

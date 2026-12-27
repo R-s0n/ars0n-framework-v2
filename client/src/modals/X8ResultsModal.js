@@ -117,7 +117,7 @@ export const X8ResultsModal = ({ show, handleClose, activeTarget, mostRecentX8Sc
       },
       { key: 'parameter_type', label: 'Where', type: 'tags', width: '100px' },
       { key: 'example_value', label: 'Value', type: 'text', mono: true },
-      { key: 'detection_reason', label: 'Why', type: 'text' },
+      { key: 'detection_reason', label: 'Why', type: 'text', wrap: true },
       { key: 'confidence', label: 'Confidence', type: 'tags', width: '105px' },
       { key: 'verb_group', label: 'Found by', type: 'text', defaultHidden: true },
     ],

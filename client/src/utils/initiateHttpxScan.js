@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateHttpxScan = async (
   activeTarget,
@@ -18,7 +18,7 @@ const initiateHttpxScan = async (
   }
   
   try {
-    const body = { fqdn };
+    const body = { scope_target_id: activeTarget.id, fqdn };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
     if (httpxConfig) body.config = httpxConfig;
     const response = await targetFetch(
@@ -32,12 +32,9 @@ const initiateHttpxScan = async (
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate httpx scan');
-    }
+    await throwIfRefused(response);
 
     const data = await response.json();
-    console.log(data);
     setIsHttpxScanning(true);
 
     if (monitorHttpxScanStatus) {
@@ -52,7 +49,7 @@ const initiateHttpxScan = async (
 
     return data;
   } catch (error) {
-    notifyScanError('Httpx scan', error);
+    notifyScanError('httpx', error, activeTarget?.id);
     console.error('Error initiating httpx scan:', error);
     setIsHttpxScanning(false);
     return false;

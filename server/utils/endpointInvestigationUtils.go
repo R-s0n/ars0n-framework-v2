@@ -226,7 +226,7 @@ func ExecuteEndpointInvestigation(scanID, scopeTargetID string) {
 	log.Printf("[INFO] Investigation confined to %s", scope.Describe())
 
 	query := `
-		SELECT id, url, method
+		SELECT id, url, COALESCE(NULLIF(observed_url, ''), url), method
 		FROM consolidated_url_endpoints
 		WHERE ` + InvestigationEligibilityIn(scope) + `
 		ORDER BY interest_score DESC, is_direct DESC, id`
@@ -243,16 +243,22 @@ func ExecuteEndpointInvestigation(scanID, scopeTargetID string) {
 		URL    string
 		Method string
 	}
+	// The list holds the address that was seen, which is the one to request: the canonical URL drops a
+	// trailing slash and parameters, and a server can answer 404 to that form. It is kept aside, so each
+	// result still names the endpoint the consolidated list knows.
+	canonicalURL := map[string]string{}
 	for rows.Next() {
 		var ep struct {
 			ID     string
 			URL    string
 			Method string
 		}
-		if err := rows.Scan(&ep.ID, &ep.URL, &ep.Method); err != nil {
+		var canonical string
+		if err := rows.Scan(&ep.ID, &canonical, &ep.URL, &ep.Method); err != nil {
 			log.Printf("[ERROR] Failed to scan endpoint: %v", err)
 			continue
 		}
+		canonicalURL[ep.ID] = canonical
 		endpoints = append(endpoints, ep)
 	}
 
@@ -288,13 +294,10 @@ func ExecuteEndpointInvestigation(scanID, scopeTargetID string) {
 	// The work list is rewritten to the URL that will actually be requested, so BOTH the Tier 0
 	// catalogue and the Tier 1 differential ask a parameterised route with a parameter. The Tier 1
 	// authorization comparison is worth nothing when both arms fetch a bare route that answers 400
-	// either way. The canonical URL is kept aside so each result still names the endpoint the
-	// consolidated list knows.
+	// either way.
 	observedQuery := loadObservedQueryParams(scopeTargetID)
-	canonicalURL := make(map[string]string, len(endpoints))
 	parameterised := 0
 	for i := range endpoints {
-		canonicalURL[endpoints[i].ID] = endpoints[i].URL
 		probe := probeURLWithObservedParams(endpoints[i].URL, observedQuery[endpoints[i].ID])
 		if probe != endpoints[i].URL {
 			parameterised++
@@ -320,7 +323,7 @@ func ExecuteEndpointInvestigation(scanID, scopeTargetID string) {
 		if ScanStopped(ctx, "endpoint_investigation", scanID) || investigationCancelled(scanID) {
 			partial, _ := json.Marshal(map[string]interface{}{"endpoints": results})
 			UpdateEndpointInvestigationStatus(scanID, "cancelled", len(endpoints), i, string(partial),
-				"Cancelled by operator; partial Tier 0 results saved.", time.Since(startTime).String())
+				"Cancelled by operator. The results until then were kept.", time.Since(startTime).String())
 			log.Printf("[INFO] Investigation %s cancelled at %d/%d; partial results saved", scanID, i, len(endpoints))
 			return
 		}
@@ -342,7 +345,7 @@ func ExecuteEndpointInvestigation(scanID, scopeTargetID string) {
 		if ScanStopped(ctx, "endpoint_investigation", scanID) || investigationCancelled(scanID) {
 			partial, _ := json.Marshal(map[string]interface{}{"endpoints": results})
 			UpdateEndpointInvestigationStatus(scanID, "cancelled", len(endpoints), i, string(partial),
-				"Cancelled by operator; partial Tier 0 results saved.", time.Since(startTime).String())
+				"Cancelled by operator. The results until then were kept.", time.Since(startTime).String())
 			log.Printf("[INFO] Investigation %s cancelled during endpoint %d/%d; partial results saved", scanID, i+1, len(endpoints))
 			return
 		}
@@ -368,7 +371,7 @@ func ExecuteEndpointInvestigation(scanID, scopeTargetID string) {
 	if ScanStopped(ctx, "endpoint_investigation", scanID) || investigationCancelled(scanID) {
 		partial, _ := json.Marshal(map[string]interface{}{"endpoints": results})
 		UpdateEndpointInvestigationStatus(scanID, "cancelled", len(endpoints), len(endpoints), string(partial),
-			"Cancelled by operator; Tier 0 results saved.", time.Since(startTime).String())
+			"Cancelled by operator. The results until then were kept.", time.Since(startTime).String())
 		return
 	}
 
@@ -553,6 +556,7 @@ func investigateEndpointCtx(ctx context.Context, endpointID, canonicalURL, probe
 	client := &http.Client{
 		Timeout: 30 * time.Second,
 		Transport: &http.Transport{
+			DialContext: TargetEgressDialContext(nil),
 			TLSClientConfig: &tls.Config{
 				InsecureSkipVerify: true,
 			},
@@ -568,6 +572,9 @@ func investigateEndpointCtx(ctx context.Context, endpointID, canonicalURL, probe
 						StatusCode: r.Response.StatusCode,
 					})
 				}
+			}
+			if !scope.AllowsURL(req.URL.String()) {
+				return http.ErrUseLastResponse
 			}
 			return nil
 		},
@@ -600,6 +607,11 @@ func investigateEndpointCtx(ctx context.Context, endpointID, canonicalURL, probe
 	}
 
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+	if err := labelRequest(ctx, req); err != nil {
+		log.Printf("[ERROR] %v", err)
+		return result
+	}
+	reqStart = time.Now()
 	if applied, _ := material.Apply(req); !applied {
 		// Recorded rather than assumed. A row that says authenticated when nothing went on the wire
 		// is worse than one that admits it was anonymous.
@@ -609,7 +621,7 @@ func investigateEndpointCtx(ctx context.Context, endpointID, canonicalURL, probe
 	// DoFollowing, not client.Do. This client DOES walk the chain, and net/http abandons the whole
 	// walk when any hop carries a Location it cannot parse: no response, no page, no analysis. The
 	// retry re-sends once without following so at least the hop that broke the chain is recorded.
-	resp, err := DoFollowing(client, req)
+	resp, err := DoFollowing(paceRedirects(ctx, client), req)
 	if err != nil {
 		log.Printf("[ERROR] Failed to request %s: %v", urlStr, err)
 		return result
@@ -951,8 +963,8 @@ func UpdateEndpointInvestigationProgress(scanID, status string, totalEndpoints, 
 // stop a running investigation - the dead-AbortNow defect).
 func investigationCancelled(scanID string) bool {
 	var status string
-	if err := dbPool.QueryRow(context.Background(),
-		`SELECT status FROM endpoint_investigation_scans WHERE scan_id = $1`, scanID).Scan(&status); err != nil {
+	if err := readRunValue(context.Background(),
+		`SELECT status FROM endpoint_investigation_scans WHERE scan_id = $1`, scanID, &status); err != nil {
 		return false
 	}
 	return status == "cancelled"
@@ -962,7 +974,7 @@ func UpdateEndpointInvestigationStatus(scanID, status string, totalEndpoints, pr
 	query := `UPDATE endpoint_investigation_scans 
 	          SET status = $1, total_endpoints = $2, processed_endpoints = $3, result = $4, error = $5, execution_time = $6 
 	          WHERE scan_id = $7` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, totalEndpoints, processedEndpoints, result, errorMsg, execTime, scanID)
+	_, err := SaveScanRow(query, status, totalEndpoints, processedEndpoints, result, errorMsg, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update endpoint investigation scan status: %v", err)
 	}

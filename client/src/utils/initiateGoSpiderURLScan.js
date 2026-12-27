@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 import { monitorActiveScan } from './monitorGoSpiderURLScanStatus.js';
 
@@ -22,18 +22,14 @@ export const initiateGoSpiderURLScan = async (
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: activeTarget.scope_target }),
+        body: JSON.stringify({ scope_target_id: activeTarget.id, url: activeTarget.scope_target }),
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate GoSpider URL scan');
-    }
+    await throwIfRefused(response);
 
     const result = await response.json();
     const scanId = result.scan_id;
-
-    console.log('[GOSPIDER-URL] GoSpider URL scan initiated with ID:', scanId);
 
     monitorActiveScan(
       scanId,
@@ -45,7 +41,7 @@ export const initiateGoSpiderURLScan = async (
     );
 
   } catch (error) {
-    notifyScanError('Go Spider URL scan', error);
+    notifyScanError('gospider-url', error, activeTarget?.id);
     console.error('[GOSPIDER-URL] Error initiating GoSpider URL scan:', error);
     setIsGoSpiderURLScanning(false);
     return false;

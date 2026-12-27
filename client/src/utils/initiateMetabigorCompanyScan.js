@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 export const initiateMetabigorCompanyScan = async (
   activeTarget,
@@ -12,14 +12,10 @@ export const initiateMetabigorCompanyScan = async (
 ) => {
   if (!activeTarget || activeTarget.type !== 'Company') return;
 
-  setMetabigorNetworkRanges([]);
-
   let companyName = activeTarget.scope_target;
 
-  console.log(`Initiating Metabigor Company scan for: ${companyName}`);
-
   try {
-    const body = { company_name: companyName };
+    const body = { scope_target_id: activeTarget.id, company_name: companyName };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
 
     const response = await targetFetch(
@@ -33,13 +29,9 @@ export const initiateMetabigorCompanyScan = async (
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate Metabigor Company scan');
-    }
+    await throwIfRefused(response);
 
-    const data = await response.json();
-    console.log('Metabigor Company scan initiated:', data);
-
+    setMetabigorNetworkRanges([]);
     setIsScanning(true);
     monitorScanStatus &&
       monitorScanStatus(
@@ -51,7 +43,7 @@ export const initiateMetabigorCompanyScan = async (
         setMetabigorNetworkRanges
       );
   } catch (error) {
-    notifyScanError('Metabigor Company scan', error);
+    notifyScanError('metabigor-company', error, activeTarget?.id);
     console.error('Error initiating Metabigor Company scan:', error);
     setIsScanning(false);
     return false;

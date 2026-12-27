@@ -21,6 +21,7 @@ const POSTURE = {
   OPEN: { tone: 'success', text: 'Open' },
   CHALLENGE_WALL: { tone: 'danger', text: 'Challenge wall' },
   INCONCLUSIVE: { tone: 'muted', text: 'Inconclusive' },
+  UNREACHABLE: { tone: 'danger', text: 'Not reachable' },
   UNKNOWN: { tone: 'muted', text: 'Unknown' },
   REFUSED: { tone: 'muted', text: 'Refused' },
 };
@@ -76,6 +77,14 @@ function formatAbortReason(reason) {
     reason.request_n ? `at request #${reason.request_n}` : '',
   ].filter(Boolean).join(' ');
   return where ? `${detail} (${where}).` : `${detail}.`;
+}
+
+function formatStoppedPhases(phases) {
+  return [...new Set(phases.map((p) => {
+    if (typeof p === 'string') return p;
+    const name = p.phase || p.rule_id || 'unknown';
+    return p.detail ? `${name} (${p.detail})` : name;
+  }))].join(', ');
 }
 
 function headerLines(headers) {
@@ -387,7 +396,7 @@ export const WAFProbeResultsModal = ({
               <Callout tone="warning" compact>
                 This run did not finish. Everything below was measured before it stopped and is valid.
                 {formatAbortReason(run.abort_reason) && <> Reason: {formatAbortReason(run.abort_reason)}</>}
-                {run.stopped_phases?.length > 0 && <> Stopped phases: {run.stopped_phases.join(', ')}.</>}
+                {run.stopped_phases?.length > 0 && <> Stopped phases: {formatStoppedPhases(run.stopped_phases)}.</>}
               </Callout>
             )}
 
@@ -452,7 +461,7 @@ export const WAFProbeResultsModal = ({
                       rows={probe.skipped.map((s, i) => ({ ...s, __key: `${s.id || s.name || 's'}-${i}` }))}
                       columns={[
                         { key: 'test', label: 'Test', type: 'text', accessor: (r) => r.name || r.test || r.id || '-' },
-                        { key: 'reason', label: 'Reason', type: 'text', accessor: (r) => r.reason || '-' },
+                        { key: 'reason', label: 'Reason', type: 'text', wrap: true, accessor: (r) => r.reason || '-' },
                       ]}
                       filter={false}
                       rowKey={(r) => r.__key}
@@ -599,7 +608,7 @@ export const WAFProbeResultsModal = ({
                           {
                             key: 'why',
                             label: 'Why',
-                            type: 'text',
+                            type: 'text', wrap: true,
                             accessor: (s) => s.why || '',
                             render: (s) => (
                               <span>
@@ -638,7 +647,7 @@ export const WAFProbeResultsModal = ({
                       rows={notes}
                       columns={[
                         { key: 'tool', label: 'Tool', type: 'text', accessor: (n) => n.tool },
-                        { key: 'why', label: 'Why', type: 'text', accessor: (n) => n.why || '' },
+                        { key: 'why', label: 'Why', type: 'text', wrap: true, wrap: true, accessor: (n) => n.why || '' },
                       ]}
                       filter={false}
                       rowKey={(n) => n.key}
@@ -657,7 +666,7 @@ export const WAFProbeResultsModal = ({
                       rows={suppressed.map((s, i) => ({ ...s, __key: `${s.field}-${i}` }))}
                       columns={[
                         { key: 'field', label: 'Field', type: 'text', mono: true, accessor: (s) => s.field },
-                        { key: 'reason', label: 'Reason', type: 'text', accessor: (s) => s.reason || '' },
+                        { key: 'reason', label: 'Reason', type: 'text', wrap: true, accessor: (s) => s.reason || '' },
                       ]}
                       filter={false}
                       rowKey={(s) => s.__key}
@@ -675,7 +684,7 @@ export const WAFProbeResultsModal = ({
                 columns={[
                   { key: 'id', label: 'Test', type: 'text', mono: true, accessor: (r) => r.id },
                   { key: 'verdict', label: 'Verdict', type: 'text', accessor: (r) => r.verdict || '-' },
-                  { key: 'note', label: 'Note', type: 'text', accessor: (r) => r.note || '-' },
+                  { key: 'note', label: 'Note', type: 'text', wrap: true, accessor: (r) => r.note || '-' },
                 ]}
                 columnCap={3}
                 rowKey={(r) => r.id}

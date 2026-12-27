@@ -37,7 +37,11 @@ export const isNumericKind = (kind) => kind === 'int' || kind === 'float';
 // browser does not reject 0.5 for a pause that means "no pause at all" at 0.
 export const stepFor = (meta) => (meta.kind === 'int' ? 1 : meta.kind === 'float' ? 'any' : undefined);
 
-const unitSuffix = (meta) => (meta.unit ? ` ${meta.unit}` : '');
+// "1 minute", but "2 minutes" and "1 request per second".
+const unitSuffix = (meta, n) => {
+  if (!meta.unit) return '';
+  return ` ${Number(n) === 1 ? meta.unit.replace(/^(\w*[^s\W])s\b/, '$1') : meta.unit}`;
+};
 
 const entries = (n) => `${n} entr${Number(n) === 1 ? 'y' : 'ies'}`;
 
@@ -70,10 +74,8 @@ export function validateOptionValue(meta, raw) {
     if (choices.length > 0) {
       const bad = items.filter((i) => !choices.some((c) => String(c).toLowerCase() === i.toLowerCase()));
       if (bad.length > 0) {
-        // Deliberately an error rather than a warning: the measured tools with a name list DROP an
-        // unrecognised name silently and still exit 0, so a typo here is a coverage change with no
-        // symptom anywhere.
-        return `${bad.join(', ')} ${bad.length === 1 ? 'is not a name' : 'are not names'} this tool knows. An unknown name is dropped silently, so the setting would not do what it says.`;
+        // An error, not a warning: the tool drops an unknown name without saying so.
+        return `${bad.join(', ')} ${bad.length === 1 ? 'is' : 'are'} not known to this tool. Remove ${bad.length === 1 ? 'it' : 'them'} or pick from the list.`;
       }
     }
     return '';
@@ -86,10 +88,10 @@ export function validateOptionValue(meta, raw) {
     if (!Number.isFinite(n)) return 'Needs to be a number.';
     if (meta.kind === 'int' && !Number.isInteger(n)) return 'Needs to be a whole number.';
     if (meta.min !== undefined && n < Number(meta.min)) {
-      return `Needs to be at least ${meta.min}${unitSuffix(meta)}.`;
+      return `Needs to be at least ${meta.min}${unitSuffix(meta, meta.min)}.`;
     }
     if (meta.max !== undefined && n > Number(meta.max)) {
-      return `Needs to be at most ${meta.max}${unitSuffix(meta)}.`;
+      return `Needs to be at most ${meta.max}${unitSuffix(meta, meta.max)}.`;
     }
     return '';
   }
@@ -173,9 +175,22 @@ export function attributeServerMessage(message, options) {
   const fields = {};
   starts.forEach((s, i) => {
     const end = i + 1 < starts.length ? starts[i + 1].at : text.length;
-    fields[s.key] = text.slice(s.at, end).trim();
+    // The label is right above the message, so the message does not repeat the key.
+    fields[s.key] = `This${text.slice(s.at + s.key.length, end)}`.trim();
   });
   return { fields, rest: text.slice(0, starts[0].at).trim() };
+}
+
+// The server names an option by its key. The window shows its label instead, but only where the key is
+// the subject of a sentence, because a key can also be an ordinary word.
+export function withLabels(message, options) {
+  let text = String(message || '');
+  Object.entries(options || {}).forEach(([key, meta]) => {
+    if (!meta?.label) return;
+    const re = new RegExp(`(^|[.!?]\\s+|\\b(?:but|unless|while)\\s+)${escapeRe(key)}(?=\\s+(?:is|must|needs|does|was)\\b)`, 'g');
+    text = text.replace(re, (whole, before) => `${before}"${meta.label}"`);
+  });
+  return text;
 }
 
 // --------------------------------------------------------------------------------------------

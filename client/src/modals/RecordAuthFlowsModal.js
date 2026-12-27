@@ -13,6 +13,8 @@ import {
   StatusPill,
   Tabs,
 } from '../components/ui';
+import AuthFlowReplayResult from './AuthFlowReplayResult';
+import { countOf } from '../utils/formatters';
 
 // Records a real authentication against the target with the browser extension, and reviews what
 // was already captured.
@@ -37,6 +39,26 @@ const CATEGORY_LABELS = CATEGORIES.reduce((acc, c) => ({ ...acc, [c.value]: c.la
 // for this long the recording row is still 'active' in the database but no browser is feeding it,
 // which is the state that makes an operator sit and watch a counter that will never move.
 const STALE_AFTER_MS = 30000;
+
+// How long joining may take before the window says what to check. The extension answers within a second
+// when it is installed and paired here.
+const JOIN_WARNING_AFTER_MS = 8000;
+
+// The recording row is stamped again as soon as an extension records into it.
+export function recordingJoined(recording) {
+  if (!recording) return false;
+  if (recording.request_count > 0) return true;
+  return new Date(recording.last_seen_at).getTime() > new Date(recording.started_at).getTime();
+}
+
+// The extension's content script is on this page and passes the message on.
+const FRAMEWORK_MESSAGE = '__ars0n_framework__';
+function askExtensionToJoin(scopeTargetId) {
+  window.postMessage(
+    { __ars0n: FRAMEWORK_MESSAGE, action: 'joinAuthRecording', scopeTargetId },
+    window.location.origin
+  );
+}
 
 // Requests the browser makes on its own account. Excluding them is the single biggest cleanup on a
 // recording: a login page pulls in dozens of images and bundles that have nothing to do with the
@@ -97,6 +119,7 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
 
   const [activeRecording, setActiveRecording] = useState(null);
   const [recordName, setRecordName] = useState('');
+  const [joinError, setJoinError] = useState('');
 
   // One selection covers both kinds of row, because a flow and the recording it came from are
   // never open at the same time and the detail pane can only show one of them.
@@ -105,6 +128,8 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
   const [requests, setRequests] = useState([]);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [previewId, setPreviewId] = useState(null);
+  const [replay, setReplay] = useState(null); // { flowId, before: { stepId: status } }
+  const selectedIdRef = useRef(null);
 
   const pollRef = useRef(null);
   // The id of a recording the operator just stopped, so a poll that was already in flight cannot
@@ -156,6 +181,8 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
   useEffect(() => {
     if (!show) {
       setSelection(null);
+      selectedIdRef.current = null;
+      setReplay(null);
       setSteps([]);
       setRequests([]);
       setPreviewId(null);
@@ -176,6 +203,26 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
       pollRef.current = null;
     };
   }, [show, scopeTargetId, fetchActive]);
+
+  // Every poll brings a new row, so this asks again until the extension has joined.
+  const joined = recordingJoined(activeRecording);
+  useEffect(() => {
+    if (!show || !activeRecording || joined) return;
+    askExtensionToJoin(scopeTargetId);
+  }, [show, activeRecording, joined, scopeTargetId]);
+
+  useEffect(() => {
+    if (!show) return undefined;
+    const onAnswer = (event) => {
+      const data = event.data;
+      if (event.source !== window || !data || data.__ars0n !== FRAMEWORK_MESSAGE) return;
+      if (data.action !== 'joinAuthRecordingResult') return;
+      setJoinError(data.error || '');
+      if (data.joined) fetchActive();
+    };
+    window.addEventListener('message', onAnswer);
+    return () => window.removeEventListener('message', onAnswer);
+  }, [show, fetchActive]);
 
   // Default the recording name per tab, but never stomp on a name the operator is typing.
   useEffect(() => {
@@ -212,6 +259,8 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
 
   const select = (kind, id) => {
     setSelection({ kind, id });
+    selectedIdRef.current = id;
+    setReplay(null);
     setPreviewId(null);
     setSteps([]);
     setRequests([]);
@@ -219,11 +268,35 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
     else loadRecordingRequests(id);
   };
 
+  const replayFlow = async (flowId) => {
+    setBusy('replay');
+    setError('');
+    setNotice('');
+    setReplay(null);
+    const before = Object.fromEntries(steps.map((s) => [s.id, s.response_status]));
+    try {
+      const res = await fetch(`/api/auth-flows/flow/${flowId}/replay`, { method: 'POST' });
+      if (!res.ok) {
+        setError((await res.text()) || `Could not replay the flow (${res.status})`);
+        return;
+      }
+      const data = await res.json();
+      if (selectedIdRef.current !== flowId) return; // another flow was opened while this one ran
+      setSteps(Array.isArray(data) ? data : []);
+      setReplay({ flowId, before });
+    } catch (e) {
+      setError('Could not replay the flow: ' + e.message);
+    } finally {
+      setBusy('');
+    }
+  };
+
   const startRecording = async () => {
     if (!scopeTargetId) return;
     setBusy('start');
     setError('');
     setNotice('');
+    setJoinError('');
     justStoppedIdRef.current = null; // a new recording is expected to appear as active
     try {
       const res = await fetch('/api/auth-recording/start', {
@@ -241,7 +314,6 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
         return;
       }
       await fetchActive();
-      setNotice('Recording is open. Switch to the browser and sign in yourself, the extension is capturing.');
     } catch (e) {
       setError('Could not start the recording: ' + e.message);
     } finally {
@@ -271,10 +343,10 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
       // making them hunt for it in the list.
       if (result && result.auth_flow_id) {
         select('flow', result.auth_flow_id);
-        setNotice(`Recording stopped with ${result.request_count || 0} request(s) captured, and imported as a flow.`);
+        setNotice(`Recording stopped with ${countOf(result.request_count || 0, 'requests')} captured, and imported as a flow.`);
       } else {
         if (result && result.recording_id) select('recording', result.recording_id);
-        setNotice(`Recording stopped with ${result && result.request_count ? result.request_count : 0} request(s) captured.`);
+        setNotice(`Recording stopped with ${countOf(result && result.request_count ? result.request_count : 0, 'requests')} captured.`);
       }
     } catch (e) {
       setError('Could not stop the recording: ' + e.message);
@@ -372,7 +444,7 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
       const result = await res.json();
       await fetchLists();
       if (result && result.auth_flow_id) select('flow', result.auth_flow_id);
-      setNotice(`Imported ${result && result.steps ? result.steps : 0} step(s) from the included requests.`);
+      setNotice(`Imported ${countOf(result && result.steps ? result.steps : 0, 'steps')} from the included requests.`);
     } catch (e) {
       setError('Import failed: ' + e.message);
     } finally {
@@ -394,7 +466,7 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
   const selectedRecording = selection && selection.kind === 'recording'
     ? recordings.find((r) => r.id === selection.id) || null : null;
 
-  const recordingStale = activeRecording && msSince(activeRecording.last_seen_at) > STALE_AFTER_MS;
+  const recordingStale = joined && msSince(activeRecording.last_seen_at) > STALE_AFTER_MS;
   const activeInAnotherTab = activeRecording && activeRecording.category !== activeTab;
   const includedCount = requests.filter((r) => r.included).length;
 
@@ -531,10 +603,22 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
             )}
           </div>
 
-          {(error || notice || recordingStale || activeInAnotherTab) && (
+          {(error || notice || activeRecording) && (
             <div style={{ padding: 'var(--space-2) var(--space-4) 0' }} className="af-a5-stack">
               {error && <Callout tone="danger" compact>{error}</Callout>}
               {notice && <Callout tone="info" compact>{notice}</Callout>}
+              {activeRecording && !joined && (
+                <Callout tone={joinError || msSince(activeRecording.started_at) > JOIN_WARNING_AFTER_MS ? 'warning' : 'info'} compact>
+                  {joinError || (msSince(activeRecording.started_at) > JOIN_WARNING_AFTER_MS
+                    ? 'The extension has not joined yet. Check that it is installed in this browser and paired with this address, then reload this page.'
+                    : 'Waiting for the extension. Do not sign in yet.')}
+                </Callout>
+              )}
+              {joined && !recordingStale && (
+                <Callout tone="info" compact>
+                  The extension is capturing. Sign in to the target in this browser now.
+                </Callout>
+              )}
               {recordingStale && (
                 <Callout tone="warning" compact>
                   The extension has not checked in for over {Math.round(STALE_AFTER_MS / 1000)} seconds. Check that it is enabled on this target.
@@ -615,16 +699,27 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
                   <div className="af-a5-stack">
                     <PanelHead
                       title={selectedFlow ? selectedFlow.name : 'Flow'}
-                      lead={`${steps.length} ${steps.length === 1 ? 'step' : 'steps'} · nothing is re-sent until replayed`}
+                      lead={`${steps.length} ${steps.length === 1 ? 'step' : 'steps'} · Replay sends them to the target again, in this order`}
                       actions={
-                        <Button
-                          tier="secondary"
-                          size="sm"
-                          disabled={busy === 'delete-flow'}
-                          onClick={() => setPendingDelete({ kind: 'flow', id: selection.id })}
-                        >
-                          Delete flow
-                        </Button>
+                        <div className="af-a5-inline">
+                          <Button
+                            tier="primary"
+                            size="sm"
+                            busy={busy === 'replay'}
+                            disabled={busy === 'replay' || steps.length === 0}
+                            onClick={() => replayFlow(selection.id)}
+                          >
+                            Replay
+                          </Button>
+                          <Button
+                            tier="secondary"
+                            size="sm"
+                            disabled={busy === 'delete-flow' || busy === 'replay'}
+                            onClick={() => setPendingDelete({ kind: 'flow', id: selection.id })}
+                          >
+                            Delete flow
+                          </Button>
+                        </div>
                       }
                     />
 
@@ -640,11 +735,23 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
                       onConfirm={() => confirmDeleteFlow(selection.id)}
                     />
 
+                    {steps.some((s) => s.interaction && s.interaction.kind !== 'none') && (
+                      <Callout tone="info" compact>
+                        This login needs something from you, such as a code. Replay cannot ask for it. Refresh a
+                        session that is linked to this flow instead.
+                      </Callout>
+                    )}
+                    {replay && replay.flowId === selection.id && selectedFlow && (
+                      <AuthFlowReplayResult steps={steps} flow={selectedFlow} scopeTargetId={scopeTargetId} />
+                    )}
+
                     {steps.length === 0 ? (
                       <span className="af-a5-hint">This flow has no steps.</span>
                     ) : (
                       steps.map((s) => {
                         const summary = summariseRawRequest(s.raw_request);
+                        const before = replay && replay.before[s.id];
+                        const location = replay && s.response_headers && (s.response_headers.Location || [])[0];
                         return (
                           <div key={s.id} className="af-a5-card">
                             <div className="af-a5-split-head">
@@ -655,13 +762,33 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
                                   {summary.url || '(unparsed request)'}
                                 </code>
                               </div>
-                              {s.response_status ? (
-                                <HttpStatusCode code={s.response_status} />
-                              ) : (
-                                <span className="af-a5-hint">-</span>
-                              )}
+                              <div className="af-a5-inline">
+                                {replay && s.response_time_ms > 0 && (
+                                  <span className="af-a5-hint">{Math.round(s.response_time_ms)} ms</span>
+                                )}
+                                {s.response_status ? (
+                                  <HttpStatusCode code={s.response_status} />
+                                ) : (
+                                  <span className="af-a5-hint">-</span>
+                                )}
+                                {before > 0 && before !== s.response_status && (
+                                  <span className="af-a5-hint">was {before}</span>
+                                )}
+                              </div>
                             </div>
                             {s.name && <div className="af-a5-hint">{s.name}</div>}
+                            {location && <div className="af-a5-hint">Redirects to {location}</div>}
+                            {(s.issued || []).length > 0 && (
+                              <div className="af-a5-hint">Gave out {s.issued.map((v) => v.name).join(', ')}</div>
+                            )}
+                            {(s.substituted || []).length > 0 && (
+                              <div className="af-a5-hint">Filled in {s.substituted.join(', ')} from an earlier step</div>
+                            )}
+                            {(s.captured || []).map((c) => (
+                              c.matched
+                                ? <div key={c.name} className="af-a5-hint">Kept {c.name} for later steps</div>
+                                : <Callout key={c.name} tone="warning" compact>{c.name} was not found in the answer. {c.problem}</Callout>
+                            ))}
                             {s.error && <Callout tone="danger" compact>{s.error}</Callout>}
                           </div>
                         );

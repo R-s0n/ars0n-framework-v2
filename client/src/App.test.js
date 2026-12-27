@@ -1,11 +1,15 @@
 import React from 'react';
-import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, test, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
 import { AuthProvider } from './contexts/AuthContext';
 import { ConfirmProvider, ToastProvider } from './components/ui';
 import { cancelAllScanPolls } from './utils/scanPolling';
+
+vi.mock('./modals/TrimRecordsModal', () => ({
+  default: ({ onRecordsDeleted }) => <button type="button" onClick={onRecordsDeleted}>Records deleted</button>,
+}));
 
 const url = (id, name, active = false) => ({ id, type: 'URL', scope_target: name, active });
 const company = (id, name, active = false) => ({ id, type: 'Company', scope_target: name, active });
@@ -25,12 +29,12 @@ function installFetch() {
     let answer = server[key];
     if (typeof answer === 'function') answer = await answer(init.body ? JSON.parse(init.body) : null);
     if (answer === undefined && path.split('?')[0].endsWith('/target-urls')) answer = [];
-    const { status = 200, body = answer ?? {} } = answer && answer.status ? answer : {};
+    const { status = 200, body = answer ?? {}, headers = {} } = answer && answer.status ? answer : {};
     return {
       ok: status < 400,
       status,
       statusText: '',
-      headers: { get: () => 'application/json' },
+      headers: { get: (name) => headers[name] ?? 'application/json' },
       json: async () => structuredClone(body),
       text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),
     };
@@ -100,6 +104,23 @@ const deferred = () => {
   const promise = new Promise((r) => { resolve = r; });
   return { promise, resolve };
 };
+
+// The loop waits several seconds between its steps, so its clock is a fake one.
+async function startSlowburn() {
+  await click(await screen.findByRole('radio', { name: 'Slowburn' }, { timeout: 4000 }));
+  fireEvent.change(screen.getByLabelText('HackerOne API key'), { target: { value: 'me:token' } });
+  await click(screen.getByRole('button', { name: 'Verify key' }));
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  onTestFinished(() => { vi.useRealTimers(); });
+  await click(screen.getByRole('button', { name: /^Start Slowburn/ }));
+  return {
+    pass: (seconds) => act(async () => { await vi.advanceTimersByTimeAsync(seconds * 1000); }),
+    cancel: async () => {
+      await click(screen.getByRole('button', { name: 'Cancel Slowburn' }));
+      await click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel Slowburn' }));
+    },
+  };
+}
 
 describe('App', () => {
   test('Add scope target works on the first click with the preselected type', async () => {
@@ -262,14 +283,14 @@ describe('App', () => {
   test('an answer for the old target that arrives after a switch is dropped', async () => {
     const late = deferred();
     await renderApp([A, B], '#/url/overview', {
-      'GET /api/consolidated-endpoints/t-a': () => late.promise,
-      'GET /api/consolidated-endpoints/t-b': { status: 500 },
+      'GET /api/consolidated-endpoints/t-a/count': () => late.promise,
+      'GET /api/consolidated-endpoints/t-b/count': { status: 500 },
     });
     localStorage.setItem('ars0n.workspace.lastSection.t-b', 'endpoints');
     await openTarget('https://b.example');
     await waitFor(() => expect(window.location.hash).toBe('#/url/endpoints?t=t-b'));
     await act(async () => {
-      late.resolve(Array.from({ length: 4321 }, (_, i) => ({ id: i })));
+      late.resolve({ count: 4321 });
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(screen.queryByText(/4,321/)).toBeNull();
@@ -284,7 +305,7 @@ describe('App', () => {
     await openTarget('https://b.example');
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
     expect(screen.queryByText('Reflection probe complete')).toBeNull();
-    expect(screen.queryByText('Triage classifiers complete')).toBeNull();
+    expect(screen.queryByText('Investigate finished')).toBeNull();
   });
 
   test('leaving a target while Amass runs on it stays on the new target and reports no finish', async () => {
@@ -315,6 +336,250 @@ describe('App', () => {
     await waitFor(() => expect(targetBar()).toHaveAccessibleName(/b\.example/));
   });
 
+  const requests = () => fetch.mock.calls.map(([input]) => String(input));
+
+  test('a link to a target opens that target first, and asks nothing about the one the server calls active', async () => {
+    await renderApp([A, B], '#/url/endpoints?t=t-b');
+    await waitFor(() => expect(targetBar()).toHaveAccessibleName(/b\.example/));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(window.location.hash).toBe('#/url/endpoints?t=t-b');
+    expect(requests().filter((path) => path.includes('t-a'))).toEqual([]);
+    expect(requests().some((path) => path === '/api/consolidated-endpoints/t-b/count')).toBe(true);
+    expect(writes.filter((w) => w.path.endsWith('/activate')).map((w) => w.path)).toEqual(['/api/scopetarget/t-b/activate']);
+  });
+
+  test('a list refresh keeps the open target when another window made a different one active', async () => {
+    await renderApp([A, B], '#/targets');
+    server['GET /api/scopetarget/read'] = () => [{ ...A, active: false }, { ...B, active: true }];
+    await click(screen.getAllByRole('button', { name: 'Add scope target' })[0]);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '*.new.example' } });
+    await click(within(dialog).getByRole('button', { name: 'Add scope target' }));
+    await waitFor(() => expect(writes.some((w) => w.path === '/api/scopetarget/add')).toBe(true));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(targetBar()).toHaveAccessibleName(/a\.example/);
+  });
+
+  test('a target that could not be saved shows what the api says, and stays in the form', async () => {
+    const message = 'The database is not answering. Try again in a moment.';
+    await renderApp([A], '#/targets', {
+      'POST /api/scopetarget/add': () => ({ status: 503, body: { error: 'database_unavailable', message } }),
+    });
+    await click(screen.getAllByRole('button', { name: 'Add scope target' })[0]);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '*.new.example' } });
+    await click(within(dialog).getByRole('button', { name: 'Add scope target' }));
+    expect(await within(dialog).findByText(message)).toBeInTheDocument();
+    expect(within(dialog).getByRole('textbox')).toHaveValue('*.new.example');
+  });
+
+  test('the Metadata card of a Company target is filled again after a reload', async () => {
+    const scan = { scan_id: 'ip-1', status: 'success', live_web_servers_found: 12, created_at: '2026-12-26T10:00:00Z' };
+    await renderApp([company('c-1', 'One Corp', true)], '#/company/live-web-servers', {
+      'GET /api/scopetarget/c-1/scans/ip-port': { scans: [scan] },
+      'GET /api/ip-port-scan/status/ip-1': { status: 200, body: scan },
+      'GET /api/consolidated-network-ranges/c-1': { network_ranges: [{ cidr_block: '192.0.2.0/24' }], count: 1 },
+      'GET /api/ip-port-scan/ip-1/metadata-scans': [
+        { scan_id: 'md-1', status: 'success', created_at: '2026-12-26T11:00:00Z', total_urls: 12, processed_urls: 12 },
+      ],
+    });
+    await waitFor(() => expect(requests()).toContain('/api/ip-port-scan/ip-1/metadata-scans'));
+    const card = document.querySelector('[data-card="company/live-web-servers/pipeline"]');
+    await waitFor(() => expect(card).toHaveTextContent('Captured'));
+  });
+
+  test('the Amass card counts the cloud domains of the last scan', async () => {
+    const scan = { scan_id: 'm-1', status: 'success', created_at: '2026-12-26T10:00:00Z' };
+    await renderApp([wildcard('t-w', '*.x.example', true)], '#/wildcard/active-enumeration', {
+      'GET /api/scopetarget/t-w/scans/amass': [scan],
+      'GET /api/amass/m-1/cloud': { aws_domains: ['a.cloud.example', 'b.cloud.example'], azure_domains: null, gcp_domains: null },
+      'GET /api/amass/m-1/subdomain': ['www.x.example'],
+      'GET /api/amass/m-1/dns': [],
+    });
+    const card = document.querySelector('[data-card="wildcard/active-enumeration/amass"]');
+    await waitFor(() => expect(card).toHaveTextContent(/(2Cloud domains|Cloud domains2)/));
+  });
+
+  test.each([
+    ['an admin', 'admin', 1],
+    ['a member', 'member', 0],
+  ])('the key cards show %s which key is missing', async (_, role, links) => {
+    await renderApp([company('c-1', 'One Corp', true)], '#/company/root-domains-api-key', {
+      'GET /api/auth/status': { authenticated: true, user: { id: 'u-1', role } },
+      'GET /api/api/api-keys': { status: 403, body: { error: 'forbidden' } },
+      'GET /api/api/api-keys/status': [
+        ...['SecurityTrails', 'GitHub', 'Censys'].map((tool_name) => ({ tool_name, has_key: true })),
+        { tool_name: 'Shodan', has_key: false },
+      ],
+    });
+    await waitFor(() => expect(screen.queryByText(/Needs a SecurityTrails API key/)).toBeNull());
+    expect(screen.getByText(/Needs a .* API key/)).toHaveTextContent(/Shodan/);
+    expect(screen.queryAllByText(/Ask an admin to add one/)).toHaveLength(1 - links);
+    expect(screen.queryAllByRole('button', { name: 'Add key' })).toHaveLength(links);
+    expect(screen.queryAllByRole('button', { name: 'API keys' })).toHaveLength(links);
+  });
+
+  test('an Auto scan the server refuses shows the reason', async () => {
+    await renderApp([wildcard('t-w', '*.x.example', true)], '#/wildcard/overview', {
+      'POST /api/api/auto-scan/session/start': {
+        status: 409,
+        body: { error: 'auto_scan_already_running', message: 'Auto scan is already running on this target.' },
+      },
+    });
+    await click(screen.getAllByRole('button', { name: 'Auto scan' })[0]);
+    expect((await screen.findAllByText('Auto scan is already running on this target.')).length).toBeGreaterThan(0);
+  });
+
+  test('Cancel Wildfire stops the scan of its own target when another one is open, and leaving the tab warns', async () => {
+    const W1 = wildcard('w-1', '*.one.example', true);
+    const W2 = wildcard('w-2', '*.two.example');
+    const leave = () => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    await renderApp([W1, W2, B], '#/global-scans', {
+      'POST /api/api/auto-scan/session/start': { session_id: 's-1' },
+      'GET /api/api/auto-scan/sessions': [{ id: 's-1', status: 'running', scope_target_id: 'w-1' }],
+      'GET /api/api/auto-scan-state/w-1': { current_step: 'amass' },
+      'POST /api/api/auto-scan/session/s-1/cancel': { success: true },
+    });
+    expect(leave()).toBe(false);
+    await click(await screen.findByRole('button', { name: /^Start Wildfire/ }));
+    await waitFor(() => expect(writes).toContainEqual(expect.objectContaining({
+      path: '/api/api/auto-scan/session/start', body: expect.objectContaining({ scope_target_id: 'w-1' }),
+    })), { timeout: 6000 });
+    expect(leave()).toBe(true);
+
+    await act(async () => { window.location.hash = '#/url/overview?t=t-b'; });
+    await waitFor(() => expect(targetBar()).toHaveAccessibleName(/b\.example/));
+    await act(async () => { window.location.hash = '#/global-scans'; });
+    await click(await screen.findByRole('button', { name: 'Cancel Wildfire' }));
+    const dialog = await screen.findByRole('dialog');
+    await click(within(dialog).getByRole('button', { name: 'Cancel Wildfire' }));
+    await waitFor(() => expect(writes.map((w) => w.path)).toContain('/api/api/auto-scan/session/s-1/cancel'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel Wildfire' })).toBeNull(), { timeout: 6000 });
+    // The warning goes in an effect after the button is gone.
+    await waitFor(() => expect(leave()).toBe(false));
+    expect(writes.filter((w) => w.path.endsWith('/session/start'))).toHaveLength(1);
+  }, 20000);
+
+  test('Slowburn scans the wildcards of a program one after the other, and Cancel stops the running one', async () => {
+    const scope = (asset_type, asset_identifier, eligible_for_submission = true) => ({
+      type: 'structured-scope', attributes: { asset_type, asset_identifier, eligible_for_submission },
+    });
+    const step = { 't-1': 'idle', 't-2': 'idle' };
+    const rulesAtStart = [];
+    await renderApp([wildcard('w-1', '*.mine.example', true)], '#/global-scans', {
+      'POST /api/api/hackerone/test-key': { success: true },
+      'GET /api/api/hackerone/programs': { data: [{ id: '1', attributes: { handle: 'example', offers_bounties: true } }], links: {} },
+      'GET /api/api/hackerone/program': {
+        relationships: { structured_scopes: { data: [
+          scope('URL', 'www.example.test'),
+          scope('URL', 'help.one.example', false),
+          scope('WILDCARD', '*.one.example,https://*.two.example/*'),
+          scope('WILDCARD', 'shop*.three.example'),
+        ] } },
+      },
+      'POST /api/scope-rules/from-import': { entries: [{ entry: 'help.one.example', rules: [{
+        type: 'Wildcard', scope_target: '*.one.example', stored_as: '*.one.example', typed: '!help.one.example', effect: 'deny',
+      }] }] },
+      'POST /api/scope-rules': {},
+      'POST /api/api/auto-scan/session/start': (body) => {
+        // What is out of scope has its rule before the first request.
+        rulesAtStart.push(writes.filter((w) => w.path === '/api/scope-rules').map((w) => `${w.body.typed} ${w.body.scope_target_id}`));
+        step[body.scope_target_id] = 'amass';
+        return { session_id: `s-${body.scope_target_id}` };
+      },
+      'GET /api/api/auto-scan-state/t-1': () => ({ current_step: step['t-1'] }),
+      'GET /api/api/auto-scan-state/t-2': () => ({ current_step: step['t-2'] }),
+      'GET /api/api/auto-scan/sessions': () => (step['t-2'] === 'amass'
+        ? [{ id: 's-t-2', status: 'running', scope_target_id: 't-2' }] : []),
+      'POST /api/api/auto-scan/session/s-t-2/cancel': { success: true },
+      'GET /api/consolidated-subdomains/t-1': { count: 3, subdomains: ['a.one.example', 'b.one.example', 'c.one.example'] },
+      'GET /api/scopetarget/t-1/scans/httpx': {
+        scans: [{ scan_id: 'h-1', status: 'success', created_at: '2026-12-26T10:00:00Z', result_count: 2 }],
+      },
+    });
+    const of = (end) => writes.filter((w) => w.path.endsWith(end)).map((w) => w.body?.scope_target ?? w.body?.scope_target_id);
+    const { pass, cancel } = await startSlowburn();
+    await pass(10);
+    expect(of('/scopetarget/add')).toEqual(['*.one.example']);
+    expect(screen.getByText(/Left out shop\*\.three\.example: A star can only stand in front/)).toBeInTheDocument();
+    expect(of('/session/start')).toEqual(['t-1']);
+    expect(rulesAtStart).toEqual([['!help.one.example t-1']]);
+
+    step['t-1'] = 'completed';
+    await pass(15);
+    expect(screen.getByText(/one\.example results - 3 subdomains, 2 live servers/)).toBeInTheDocument();
+    expect(of('/scopetarget/add')).toEqual(['*.one.example', '*.two.example']);
+    expect(of('/session/start')).toEqual(['t-1', 't-2']);
+
+    await cancel();
+    await pass(15);
+    expect(of('/cancel')).toHaveLength(1);
+    expect(writes.at(-1).path).toBe('/api/api/auto-scan/session/s-t-2/cancel');
+    expect(screen.queryByRole('button', { name: 'Cancel Slowburn' })).toBeNull();
+    expect(of('/session/start')).toHaveLength(2);
+  }, 20000);
+
+  test('Slowburn pauses before it asks HackerOne for another program', async () => {
+    let asked = 0;
+    await renderApp([wildcard('w-1', '*.mine.example', true)], '#/global-scans', {
+      'POST /api/api/hackerone/test-key': { success: true },
+      'GET /api/api/hackerone/programs': () => {
+        asked += 1;
+        if (asked > 50) throw new Error('too many requests');
+        return { data: [{ id: '1', attributes: { handle: 'example', offers_bounties: false } }], links: {} };
+      },
+    });
+    const { pass, cancel } = await startSlowburn();
+    await pass(5);
+    expect(asked).toBeGreaterThan(1);
+    expect(asked).toBeLessThan(10);
+    await cancel();
+    await pass(5);
+    expect(screen.queryByRole('button', { name: 'Cancel Slowburn' })).toBeNull();
+  }, 20000);
+
+  test('Slowburn waits as long as HackerOne asks, and stops when the key is refused', async () => {
+    let asked = 0;
+    let refusal = { status: 429, body: { message: 'HackerOne got too many requests.', hackerone_status: 429 }, headers: { 'Retry-After': '90' } };
+    await renderApp([wildcard('w-1', '*.mine.example', true)], '#/global-scans', {
+      'POST /api/api/hackerone/test-key': { success: true },
+      'GET /api/api/hackerone/programs': () => {
+        asked += 1;
+        return refusal;
+      },
+    });
+    const { pass } = await startSlowburn();
+    await pass(85);
+    expect(asked).toBe(1);
+    refusal = { status: 502, body: { message: 'HackerOne did not accept this API key.', hackerone_status: 401 } };
+    await pass(30);
+    expect(asked).toBe(2);
+    expect(screen.queryByRole('button', { name: 'Cancel Slowburn' })).toBeNull();
+  }, 20000);
+
+  test('a target that is added is opened, also from another page', async () => {
+    await renderApp([A], '#/targets');
+    await click((await screen.findAllByRole('button', { name: /Add scope target/ }))[0]);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Scope target'), { target: { value: '*.new.example' } });
+    await click(within(dialog).getByRole('button', { name: 'Add scope target' }));
+    await waitFor(() => expect(targetBar()).toHaveAccessibleName(/new\.example/));
+    expect(window.location.hash).toMatch(/^#\/wildcard\/.*t=t-1$/);
+  });
+
+  test('the first target of an empty list is opened too', async () => {
+    await renderApp([], '#/targets');
+    await click((await screen.findAllByRole('button', { name: /Add scope target/ }))[0]);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Scope target'), { target: { value: '*.new.example' } });
+    await click(within(dialog).getByRole('button', { name: 'Add scope target' }));
+    await waitFor(() => expect(window.location.hash).toMatch(/^#\/wildcard\/.*t=t-0$/));
+  });
+
   test('Send to URL populator fills in one URL per line', async () => {
     const scan = {
       scan_id: 'h-1',
@@ -334,6 +599,22 @@ describe('App', () => {
     await waitFor(() => expect(window.location.hash).toBe('#/tools'));
     const box = await waitFor(() => screen.getAllByRole('textbox').find((el) => /one\.x/.test(el.value)));
     expect(box.value).toBe('https://one.x.example\nhttps://two.x.example');
+  });
+
+  test('Send to URL populator in the Metadata window closes that window', async () => {
+    const scan = { scan_id: 'md-1', status: 'success', created_at: '2026-12-26T10:00:00Z' };
+    const url = { id: 'u-1', url: 'https://one.x.example', status_code: 200, title: 'One' };
+    await renderApp([wildcard('t-w', '*.x.example', true)], '#/wildcard/decision-point', {
+      'GET /api/scopetarget/t-w/scans/metadata': [scan],
+      'GET /api/metadata/md-1': { status: 200, body: scan },
+      'GET /api/api/scope-targets/t-w/target-urls': [url],
+    });
+    const card = within(document.querySelector('[data-card="wildcard/decision-point/metadata"]'));
+    await waitFor(() => expect(card.getByRole('button', { name: /^Results/ })).toBeEnabled());
+    await click(card.getByRole('button', { name: /^Results/ }));
+    await click((await screen.findAllByRole('button', { name: 'Send to URL populator' }))[0]);
+    await waitFor(() => expect(window.location.hash).toBe('#/tools'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   test('a tool that is switched off in Auto scan can be started while Auto scan runs', async () => {
@@ -381,5 +662,41 @@ describe('App', () => {
     await click(screen.getByRole('button', { name: 'Probe', hidden: true }));
     await waitFor(() => expect(writes.some((w) => w.path === '/api/httpx/run')).toBe(true));
     expect(writes.find((w) => w.path === '/api/httpx/run').body).not.toHaveProperty('config');
+  });
+
+  test('after trimming records the cards of every company tool are read again', async () => {
+    const slugs = ['amass-intel', 'metabigor-company', 'ctl-company', 'shodan-company', 'katana-company'];
+    const read = new Set();
+    await renderApp([company('t-co', 'Example', true)], '#/company/consolidate-root-domains', Object.fromEntries(
+      slugs.map((slug) => [`GET /api/scopetarget/t-co/scans/${slug}`, () => {
+        read.add(slug);
+        return [];
+      }])
+    ));
+    await screen.findByText('Trim root domains');
+    await click(screen.getAllByRole('button', { name: 'Open' })[0]);
+    const done = await screen.findByRole('button', { name: 'Records deleted' }, { timeout: 4000 });
+    read.clear();
+    await click(done);
+    await waitFor(() => expect([...read].sort()).toEqual([...slugs].sort()));
+  });
+
+  test('a refused Detect flows start says why and keeps the last run on the card', async () => {
+    let start = { status: 200, body: { run_id: 'r-1', status: 'running' } };
+    await renderApp([A], '#/url/request-flows', {
+      'POST /api/flow-detection/t-a/run': () => start,
+      'GET /api/flow-detection/t-a/status': {
+        status: 200, body: { status: 'completed', run_id: 'r-1', started_at: '2026-12-01T10:00:00Z' },
+      },
+    });
+    const detect = await screen.findByRole('button', { name: 'Detect flows' });
+    const card = detect.closest('[data-card]');
+    await click(detect);
+    await waitFor(() => expect(card).toHaveTextContent('Completed'));
+
+    start = { status: 400, body: { message: 'No endpoint is in scope.' } };
+    await click(within(card).getByRole('button', { name: 'Detect flows' }));
+    expect(await screen.findByText('No endpoint is in scope.')).toBeInTheDocument();
+    expect(card).toHaveTextContent('Completed');
   });
 });

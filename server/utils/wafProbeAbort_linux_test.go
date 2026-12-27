@@ -79,7 +79,7 @@ func insertProbeRow(t *testing.T, ctx context.Context, targetID, runID string) s
 	id := uuid.New().String()
 	if _, err := dbPool.Exec(ctx, `
 		INSERT INTO waf_probe_scans (scan_id, url, status, scope_target_id, run_id)
-		VALUES ($1, 'https://probe-abort.invalid', 'pending', $2, NULLIF($3, '')::uuid)`,
+		VALUES ($1, 'https://triage-store-test.invalid/', 'pending', $2, NULLIF($3, '')::uuid)`,
 		id, targetID, runID); err != nil {
 		t.Fatalf("insert probe row: %v", err)
 	}
@@ -92,7 +92,7 @@ func startProbe(t *testing.T, dir, scanID, targetID string) <-chan struct{} {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		ExecuteAndParseWAFProbeScan(scanID, "https://probe-abort.invalid", targetID, []byte(`{}`))
+		ExecuteAndParseWAFProbeScan(scanID, "https://triage-store-test.invalid/", targetID, []byte(`{}`))
 	}()
 	t.Cleanup(func() { <-ended }) // a failed test must not close the database under its runner
 	for i := 0; i < 100; i++ {
@@ -207,7 +207,7 @@ func TestWAFProbeBatchAbortKeepsTheFullDocument(t *testing.T) {
 		t.Fatalf("stored (%s, %s), want the full document", status, result)
 	}
 	// The queued probe never starts.
-	ExecuteAndParseWAFProbeScan(queued, "https://probe-abort.invalid", targetID, []byte(`{}`))
+	ExecuteAndParseWAFProbeScan(queued, "https://triage-store-test.invalid/", targetID, []byte(`{}`))
 	if status, result, _ := probeRow(t, ctx, queued); status != "aborted" || result != "" {
 		t.Fatalf("queued probe = (%s, %q), want aborted without a result", status, result)
 	}
@@ -292,7 +292,7 @@ func TestWAFProbeCancelledBeforeItStartsSendsNothing(t *testing.T) {
 		_, _ = dbPool.Exec(ctx, `UPDATE waf_probe_scans SET status = 'aborted' WHERE scan_id = $1`, id)
 		return status, target, err
 	}
-	ExecuteAndParseWAFProbeScan(scanID, "https://probe-abort.invalid", targetID, []byte(`{}`))
+	ExecuteAndParseWAFProbeScan(scanID, "https://triage-store-test.invalid/", targetID, []byte(`{}`))
 	scanRunRowFn = prev
 	if _, err := os.Stat(filepath.Join(dir, "started-"+scanID)); err == nil {
 		t.Fatal("a cancelled probe was started")

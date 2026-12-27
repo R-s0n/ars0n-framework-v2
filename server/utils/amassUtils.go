@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"log"
 	"net/http"
 	"regexp"
@@ -84,16 +83,6 @@ func ParseAndStoreResults(scanID, domain, result string) {
 		"subnet_contains":  regexp.MustCompile(`([^\s]+)\s+\(Netblock\)\s+-->\s+contains\s+-->\s+([^\s]+)\s+\(IPAddress\)`),
 		"subdomain":        regexp.MustCompile(`([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})`),
 		"ipv4":             regexp.MustCompile(`(\d+\.\d+\.\d+\.\d+)\s+\(IPAddress\)`),
-		"dns_a":            regexp.MustCompile(`a_record`),
-		"dns_aaaa":         regexp.MustCompile(`aaaa_record`),
-		"dns_cname":        regexp.MustCompile(`cname_record`),
-		"dns_mx":           regexp.MustCompile(`mx_record`),
-		"dns_txt":          regexp.MustCompile(`txt_record`),
-		"dns_ns":           regexp.MustCompile(`ns_record`),
-		"dns_srv":          regexp.MustCompile(`srv_record`),
-		"dns_ptr":          regexp.MustCompile(`ptr_record`),
-		"dns_spf":          regexp.MustCompile(`spf_record`),
-		"dns_soa":          regexp.MustCompile(`soa_record`),
 	}
 
 	lines := strings.Split(result, "\n")
@@ -133,7 +122,7 @@ func ParseAndStoreResults(scanID, domain, result string) {
 		if matches := patterns["subdomain"].FindAllString(line, -1); len(matches) > 0 {
 			log.Printf("[DEBUG] Found potential subdomain matches: %v", matches)
 			for _, subdomain := range matches {
-				if strings.Contains(subdomain, domain) {
+				if hostWithinDomain(subdomain, domain) {
 					log.Printf("[DEBUG] Valid subdomain found: %s", subdomain)
 					InsertSubdomain(scanID, subdomain)
 				} else if IsCloudDomain(subdomain) {
@@ -151,22 +140,9 @@ func ParseAndStoreResults(scanID, domain, result string) {
 		}
 
 		// Parse DNS records
-		for recordType, pattern := range map[string]*regexp.Regexp{
-			"A":     patterns["dns_a"],
-			"AAAA":  patterns["dns_aaaa"],
-			"CNAME": patterns["dns_cname"],
-			"MX":    patterns["dns_mx"],
-			"TXT":   patterns["dns_txt"],
-			"NS":    patterns["dns_ns"],
-			"SRV":   patterns["dns_srv"],
-			"PTR":   patterns["dns_ptr"],
-			"SPF":   patterns["dns_spf"],
-			"SOA":   patterns["dns_soa"],
-		} {
-			if pattern.MatchString(line) {
-				log.Printf("[DEBUG] Found DNS record type %s: %s", recordType, line)
-				InsertDNSRecord(scanID, line, recordType)
-			}
+		if recordType := amassRecordType(line); recordType != "" {
+			log.Printf("[DEBUG] Found DNS record type %s: %s", recordType, line)
+			InsertDNSRecord(scanID, line, recordType)
 		}
 	}
 	log.Printf("[INFO] Completed parsing results for scan %s", scanID)
@@ -550,23 +526,17 @@ func GetAmassScanStatus(w http.ResponseWriter, r *http.Request) {
 
 func RunAmassScan(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
-		FQDN              string  `json:"fqdn" binding:"required"`
+		ScopeTargetID     string  `json:"scope_target_id,omitempty"`
+		FQDN              string  `json:"fqdn"`
 		AutoScanSessionID *string `json:"auto_scan_session_id,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.FQDN == "" {
-		http.Error(w, "Invalid request body. `fqdn` is required.", http.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
 		return
 	}
 
-	domain := payload.FQDN
-	wildcardDomain := fmt.Sprintf("*.%s", domain)
-
-	query := `SELECT id FROM scope_targets WHERE type = 'Wildcard' AND scope_target = $1`
-	var requestID string
-	err := dbPool.QueryRow(context.Background(), query, wildcardDomain).Scan(&requestID)
-	if err != nil {
-		log.Printf("[ERROR] No matching wildcard scope target found for domain %s", domain)
-		http.Error(w, "No matching wildcard scope target found.", http.StatusBadRequest)
+	requestID, domain, ok := wildcardRunTarget(w, r, payload.ScopeTargetID, payload.FQDN)
+	if !ok {
 		return
 	}
 
@@ -580,7 +550,7 @@ func RunAmassScan(w http.ResponseWriter, r *http.Request) {
 		insertQuery = `INSERT INTO amass_scans (scan_id, domain, status, scope_target_id) VALUES ($1, $2, $3, $4)`
 		args = []interface{}{scanID, domain, "pending", requestID}
 	}
-	_, err = dbPool.Exec(context.Background(), insertQuery, args...)
+	_, err := dbPool.Exec(context.Background(), insertQuery, args...)
 	if err != nil {
 		log.Printf("[ERROR] Failed to create scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
@@ -608,6 +578,12 @@ func ExecuteAndParseAmassScan(scanID, domain string) {
 	// amassWildcardCommandArgs in wildcardWire.go for the composition and precedence rules.
 	stored, scopeTargetID := wildcardWireStoredSettings(ctx, "amass_scans", scanID, "amass")
 	args, configNotes := amassWildcardCommandArgs(domain, rateLimit, stored)
+	scope := LoadScanScope(scopeTargetID)
+	if scope.shutsOutDomain(domain) {
+		UpdateScanStatus(scanID, "error", "", scope.NothingInScope(), "", time.Since(startTime).String())
+		return
+	}
+	args = append(args, amassScopeArgs(scope)...)
 	if len(stored) > 0 {
 		log.Printf("[INFO] Amass is using %d stored Wildcard setting(s) for scope target %s", len(stored), scopeTargetID)
 	}
@@ -653,7 +629,7 @@ func ExecuteAndParseAmassScan(scanID, domain string) {
 	if err != nil && !limited {
 		log.Printf("[ERROR] Amass scan failed for %s: %v", domain, err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
-		UpdateScanStatus(scanID, "error", "", stderr.String(), cmd.String(), execTime)
+		UpdateScanStatus(scanID, "error", "", toolErrorText(err, stderr.String()), cmd.String(), execTime)
 		return
 	}
 
@@ -679,7 +655,7 @@ func ExecuteAndParseAmassScan(scanID, domain string) {
 func UpdateScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating scan status for %s to %s", scanID, status)
 	query := `UPDATE amass_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update scan status for %s: %v", scanID, err)
 	} else {

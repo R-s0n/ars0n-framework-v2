@@ -249,7 +249,7 @@ func analyzeCookieScope(in SignalInput) []Signal {
 
 		if c.Domain != "" {
 			domain := strings.TrimPrefix(c.Domain, ".")
-			if !strings.EqualFold(domain, host) && strings.HasSuffix(host, domain) {
+			if !strings.EqualFold(domain, host) && hostWithinDomain(host, domain) {
 				sev := "p2"
 				if isSession {
 					sev = "p1"
@@ -786,7 +786,7 @@ func analyzeScriptSurface(in SignalInput) []Signal {
 		hosts := sortedSetKeys(thirdParty)
 		out = append(out, Signal{
 			Family: "script", Kind: "script_third_party_hosts", Severity: "p3",
-			Title:     fmt.Sprintf("%d third-party host(s) execute or style this page", len(hosts)),
+			Title:     fmt.Sprintf("This page loads scripts or styles from %s", plural(len(hosts), "third-party host")),
 			Detail:    "Each is a supply-chain dependency and a candidate for subdomain takeover or a dangling record.",
 			Evidence:  strings.Join(hosts, ", "),
 			DedupeKey: signalHash("third_party|" + strings.Join(hosts, ",")),
@@ -881,7 +881,7 @@ func analyzeIdentifiers(in SignalInput) []Signal {
 			Family: "identifier", Kind: "identifier_sequential", Severity: "p1",
 			Title:    "Sequential integer identifiers",
 			Detail:   "Objects are addressed by small integers, so neighbouring records can be requested by counting. This is the primary access-control test surface.",
-			Evidence: fmt.Sprintf("%d sample(s), e.g. %s", len(m), m[0][1]),
+			Evidence: fmt.Sprintf("%s, for example %s", plural(len(m), "sample"), m[0][1]),
 		})
 	}
 	if reUUIDv1.MatchString(in.Body) {

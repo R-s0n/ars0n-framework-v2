@@ -167,14 +167,10 @@ type bypassJudgement struct {
 func bypassPreScreen(c bypassCandidate) (string, string) {
 	switch {
 	case c.Status == 0 && strings.TrimSpace(c.Body) == "":
-		return bypassRejectNoResponse, "the request never completed: the tool recorded status 0 with " +
-			"a zero-byte body, which is a dead connection rather than a response. The tool's own score " +
-			"for it (" + strconv.Itoa(c.Score) + ") is not evidence, because scoring a non-response at " +
-			"all is the inverted detector this check exists to stop."
+		return bypassRejectNoResponse, "the request got no answer, so the score of " +
+			strconv.Itoa(c.Score) + " means nothing."
 	case c.Status == 204 || c.Status == 205 || c.Status == 304:
-		return bypassRejectEmptyBody, "the response was " + strconv.Itoa(c.Status) + ", which carries no " +
-			"body by definition. An empty response contains nothing that was being withheld, so it " +
-			"cannot demonstrate access to anything."
+		return bypassRejectEmptyBody, "the answer was " + strconv.Itoa(c.Status) + ", which has no content."
 	}
 	return "", ""
 }
@@ -251,10 +247,7 @@ func screenBypassCandidates(candidates []bypassCandidate) []bypassJudgement {
 			out[i] = bypassJudgement{
 				Verdict: bypassVerdictUnverified,
 				Slug:    bypassHoldBudget,
-				Reason: "the control budget for this target was spent before this candidate was " +
-					"reached, so no control was sent for it. It is listed here with its own " +
-					"reproduction rather than reported as a bypass, because an unscreened candidate " +
-					"is exactly what this section used to file as a finding.",
+				Reason:  "too many results for one scan, so this one was not checked. Check it by hand.",
 			}
 			continue
 		}
@@ -270,32 +263,26 @@ func judgeBypassCandidate(ctx context.Context, c bypassCandidate) bypassJudgemen
 
 	if !allowedScanMethods[method] {
 		return bypassJudgement{Verdict: bypassVerdictUnverified, Slug: bypassHoldUnsafeVerb,
-			Reason: "the request under test is a " + method + ", and this framework will not send a " +
-				method + " at a target, so its negative control could not be sent either. Without a " +
-				"control there is no bypass claim to make: a " + method + " answered 2xx usually " +
-				"means the application accepted a new request, not that a refused resource was " +
-				"reached. Send both arms by hand if this one matters."}
+			Reason: "the request uses " + method + ", which can change data, so it was not sent again " +
+				"to check it. A 2xx answer usually means that the application accepted a new request."}
 	}
 	if bypassUnreproducibleTechniques[strings.ToLower(strings.TrimSpace(c.Technique))] {
 		return bypassJudgement{Verdict: bypassVerdictUnverified, Slug: bypassHoldUnreproducible,
-			Reason: "the " + c.Technique + " technique depends on a request form a Go HTTP client " +
-				"cannot build, which is the whole reason the tool has its own raw sender. Re-sending " +
-				"a well-formed approximation would be comparing against a request nobody made, so " +
-				"this is held unverified rather than confirmed or thrown away."}
+			Reason: "the " + c.Technique + " technique uses a special request that cannot be " +
+				"repeated here, so this result was not checked. Check it by hand."}
 	}
 	for _, h := range bypassTechniqueHeaders(c) {
 		name, _, _ := strings.Cut(h, ":")
 		if bypassUnsettableHeaders[strings.ToLower(strings.TrimSpace(name))] {
 			return bypassJudgement{Verdict: bypassVerdictUnverified, Slug: bypassHoldUnreproducible,
-				Reason: "the technique sets " + strings.TrimSpace(name) + ", which this client cannot " +
-					"control, so the request under test cannot be reproduced and there is nothing " +
-					"honest to compare a control against."}
+				Reason: "the technique sets " + strings.TrimSpace(name) + ", which cannot be " +
+					"repeated here, so this result was not checked. Check it by hand."}
 		}
 	}
 	if !bypassUsableURL(c.RequestedURL) {
 		return bypassJudgement{Verdict: bypassVerdictUnverified, Slug: bypassHoldBadURL,
-			Reason: "the url the tool reported requesting could not be parsed, so the control could " +
-				"not be aimed at it: " + truncateReason(c.RequestedURL)}
+			Reason: "the address in the report could not be read, so this " +
+				"result was not checked: " + truncateReason(c.RequestedURL)}
 	}
 
 	// The request UNDER TEST, re-sent. Neither tool stores response bytes, which is why every one of
@@ -311,23 +298,21 @@ func judgeBypassCandidate(ctx context.Context, c bypassCandidate) bypassJudgemen
 	if protected.Err != "" {
 		return bypassJudgement{Verdict: bypassVerdictUnverified, Slug: bypassHoldProtectedFailed,
 			Protected: protected,
-			Reason: "re-sending the request under test did not complete, so there was nothing to " +
-				"compare a control against: " + truncateReason(protected.Err)}
+			Reason: "sending the request again failed, so this result was not " +
+				"checked: " + truncateReason(protected.Err)}
 	}
 	if protected.Status == 0 || protected.Bytes == 0 {
 		return bypassJudgement{Verdict: bypassVerdictRejected, Slug: bypassRejectEmptyBody,
 			Protected: protected,
-			Reason: "re-sent now, the request under test returned an empty body, so there is " +
-				"nothing in it that a denial could have been withholding."}
+			Reason:    "the page was empty when the request was sent again."}
 	}
 
 	plans := bypassControlPlan(c, method)
 	if len(plans) == 0 {
 		return bypassJudgement{Verdict: bypassVerdictUnverified, Slug: bypassHoldNoControl,
 			Protected: protected,
-			Reason: "no negative control could be built for this candidate: it carries no technique " +
-				"header to strip and its path has nothing that can be replaced to make a url that " +
-				"certainly does not exist. Compare it by hand before believing it."}
+			Reason: "there is no normal request to compare this result with. Compare it by hand before " +
+				"you report it."}
 	}
 
 	var last bypassProbeResult
@@ -338,24 +323,22 @@ func judgeBypassCandidate(ctx context.Context, c bypassCandidate) bypassJudgemen
 		if control.Err != "" {
 			return bypassJudgement{Verdict: bypassVerdictUnverified, Slug: bypassHoldControlFailed,
 				ControlKind: plan.Kind, Protected: protected, Control: control,
-				Reason: "the " + plan.Kind + " did not complete, so this candidate is untested rather " +
-					"than clean: " + truncateReason(control.Err)}
+				Reason: "The comparison (" + plan.Kind + ") failed, so this result was not checked: " + truncateReason(control.Err)}
 		}
 		same, why := bypassResponsesMateriallySame(protected, control)
 		if same {
 			return bypassJudgement{Verdict: bypassVerdictRejected, Slug: bypassRejectControlSame,
 				ControlKind: plan.Kind, Protected: protected, Control: control,
-				Reason: plan.Explain + " " + why + " Nothing was bypassed: the same content comes " +
-					"back without the technique."}
+				Reason: plan.Explain + " " + why + " The same page comes back without the technique."}
 		}
 	}
 
 	return bypassJudgement{
 		Verdict: bypassVerdictConfirmed, ControlKind: lastKind,
 		Protected: protected, Control: last,
-		Reason: "the " + lastKind + " did NOT reproduce this response: " +
-			bypassDifferenceText(protected, last) + " That is what a bypass looks like. Read both " +
-			"bodies below and name the string the control did not return before reporting it.",
+		Reason: "The comparison (" + lastKind + ") got a different answer: " +
+			bypassDifferenceText(protected, last) + " Read both pages below and check that the first " +
+			"one shows protected content before you report it.",
 	}
 }
 
@@ -382,17 +365,16 @@ func bypassControlPlan(c bypassCandidate, method string) []bypassControlSpec {
 	if technique := bypassTechniqueHeaders(c); len(technique) > 0 {
 		return []bypassControlSpec{{
 			Kind: bypassControlHeaderStripped,
-			Explain: "The same url and verb, sent WITHOUT " + strings.Join(bypassHeaderNames(technique), ", ") +
-				", returned the same thing.",
+			Explain: "The same request without " + strings.Join(bypassHeaderNames(technique), ", ") +
+				" got the same page.",
 			Request: bypassProbeRequest{Method: method, URL: c.RequestedURL, Headers: c.BaseHeaders},
 		}}
 	}
 
 	if sibling := bypassSiblingURL(c.RequestedURL); sibling != "" {
 		return []bypassControlSpec{{
-			Kind: bypassControlSibling,
-			Explain: "A url that certainly does not exist, built to the same length so a page that " +
-				"reflects the request cannot differ for a trivial reason, returned the same thing.",
+			Kind:    bypassControlSibling,
+			Explain: "An address that does not exist got the same page.",
 			Request: bypassProbeRequest{Method: method, URL: sibling, Headers: c.Headers},
 		}}
 	}
@@ -548,15 +530,13 @@ func bypassUsableURL(raw string) bool {
 // and re-introduce the size difference the normalisation is there to remove.
 func bypassResponsesMateriallySame(protected, control bypassProbeResult) (bool, string) {
 	if protected.Body == control.Body {
-		return true, "Both responses are byte-identical at " + strconv.Itoa(len(protected.Body)) + " bytes."
+		return true, "Both pages are identical (" + strconv.Itoa(len(protected.Body)) + " bytes)."
 	}
 
 	np := bypassNormaliseBody(protected.Body, protected.URL)
 	nc := bypassNormaliseBody(control.Body, control.URL)
 	if np == nc {
-		return true, "The two bodies are identical once the reflected request path is normalised " +
-			"away (" + strconv.Itoa(len(protected.Body)) + " and " + strconv.Itoa(len(control.Body)) +
-			" bytes on the wire, differing only where each one echoes its own url)."
+		return true, "Both pages are identical except for the address shown in them."
 	}
 
 	gap := np
@@ -570,17 +550,15 @@ func bypassResponsesMateriallySame(protected, control bypassProbeResult) (bool, 
 	}
 	if diff <= tolerance {
 		if similarity := bypassShingleSimilarity(np, nc); similarity >= 0.98 {
-			return true, "The two bodies are " + strconv.Itoa(diff) + " bytes apart and share " +
-				strconv.Itoa(int(similarity*100)) + "% of their content, which is the same page with " +
-				"a nonce or a timestamp moved."
+			return true, "Both pages share " + strconv.Itoa(int(similarity*100)) + "% of their content."
 		}
 	}
 	return false, bypassDifferenceText(protected, control)
 }
 
 func bypassDifferenceText(protected, control bypassProbeResult) string {
-	return "the request under test returned " + strconv.Itoa(len(protected.Body)) + " bytes" +
-		bypassTypeText(protected.ContentType) + " and the control returned " +
+	return "the changed request returned " + strconv.Itoa(len(protected.Body)) + " bytes" +
+		bypassTypeText(protected.ContentType) + " and the comparison " +
 		strconv.Itoa(len(control.Body)) + " bytes" + bypassTypeText(control.ContentType) + "."
 }
 
@@ -832,9 +810,8 @@ func bypassRejectionNote(tool string, row vectorRow, candidates []bypassCandidat
 		summary = append(summary, strconv.Itoa(buckets[slug].count)+" "+slug)
 	}
 
-	evidence := tool + " reported " + strconv.Itoa(len(candidates)) + " candidate bypasses of this " +
-		"url. " + strconv.Itoa(kept) + " survived a negative control and " + strconv.Itoa(dropped) +
-		" did not: " + strings.Join(summary, ", ") + ".\n" + strings.Join(lines, "\n")
+	evidence := tool + " reported " + strconv.Itoa(len(candidates)) + " results for this URL. " +
+		strconv.Itoa(kept) + " passed the check and " + strconv.Itoa(dropped) + " did not: " + strings.Join(summary, ", ") + ".\n" + strings.Join(lines, "\n")
 
 	return &VectorFinding{
 		VectorID:       row.ID,
@@ -844,11 +821,8 @@ func bypassRejectionNote(tool string, row vectorRow, candidates []bypassCandidat
 		InsertionPoint: row.InsertionPoint,
 		Method:         row.Method,
 		URL:            row.EvidenceURL,
-		Confidence: "not a vulnerability: this is the accounting for candidates that were NOT " +
-			"reported. A bypass is only a bypass if the same request without the technique is " +
-			"refused, so each candidate here was re-sent alongside a control and the control " +
-			"reproduced it, or no control could be sent and the claim was withheld. Every reason " +
-			"is named per candidate below so you can disagree with any of them.",
+		Confidence: "not a vulnerability: these results did not pass the check, because a normal request got " +
+			"the same page or could not be sent. The reason for each one is listed below.",
 		Evidence:        evidence,
 		DetectionMethod: tool + " negative control",
 	}
@@ -881,7 +855,7 @@ func liveBypassControlProbe(ctx context.Context, req bypassProbeRequest) bypassP
 	}
 	parsed, err := url.Parse(out.URL)
 	if err != nil || parsed.Host == "" {
-		out.Err = "the control url could not be parsed"
+		out.Err = "the address could not be read"
 		return out
 	}
 
@@ -920,11 +894,11 @@ func liveBypassControlProbe(ctx context.Context, req bypassProbeRequest) bypassP
 	// because that client is a package-level singleton serving every target at once.
 	host := strings.ToLower(parsed.Hostname())
 	if scopeTargetID := bypassScopeTargetForHost(host); scopeTargetID != "" {
-		if scope := LoadScanScope(scopeTargetID); scope != nil && !scope.Allows(host) {
+		ctx = WithTargetHTTP(ctx, scopeTargetID)
+		if scope := LoadScanScope(scopeTargetID); scope != nil && !scope.AllowsURL(out.URL) {
 			scope.Refuse(host)
-			out.Err = "refused: " + host + " is outside the scope of this target (" +
-				scope.Describe() + "), so no control was sent. The candidate cannot be confirmed " +
-				"or rejected and is reported as unverified rather than as a bypass."
+			out.Err = host + " is outside the scope of this target (" + scope.Describe() + "), so " +
+				"nothing was sent."
 			return out
 		}
 	}

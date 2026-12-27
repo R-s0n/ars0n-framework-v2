@@ -7,7 +7,7 @@ summary: Read, change and send requests again.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **53** (from 801 registered API bindings).
+Total endpoints in this group: **54** (from 813 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |
@@ -40,6 +40,7 @@ Total endpoints in this group: **53** (from 801 registered API bindings).
 | `POST` | `/api/replay-request/send` | Target editor, owner, or admin (api:write) |
 | `DELETE` | `/api/replay-request/versions/{id}` | Target editor, owner, or admin (api:write) |
 | `PUT` | `/api/replay-request/versions/{id}` | Target editor, owner, or admin (api:write) |
+| `GET` | `/api/replay-request/versions/{id}/response` | Target viewer, editor, owner, or admin (api:read) |
 | `POST` | `/api/replay-request/versions/{id}/send` | Target editor, owner, or admin (api:write) |
 | `GET` | `/api/replay-request/{scope_target_id}/captures` | Target viewer, editor, owner, or admin (api:read) |
 | `GET` | `/api/replay-request/{scope_target_id}/flows` | Target viewer, editor, owner, or admin (api:read) |

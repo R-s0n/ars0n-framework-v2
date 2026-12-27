@@ -1,124 +1,42 @@
-import { pollTimeout, targetFetch } from './scanPolling';
-const monitorAmassEnumCompanyScanStatus = async (
-  scanId, 
-  setIsScanning, 
-  setAmassEnumCompanyScans, 
-  setMostRecentAmassEnumCompanyScan, 
-  setMostRecentAmassEnumCompanyScanStatus,
-  setAmassEnumCompanyCloudDomains = null,
-  activeTarget = null // Add activeTarget parameter to refresh scan list
-) => {
-  let attempts = 0;
-  const maxAttempts = 600; // 10 minutes with 1-second intervals
-  
-  const poll = async () => {
-    try {
-      const response = await targetFetch(
-        `/api/amass-enum-company/status/${scanId}`
-      );
-      
-      if (!response.ok) {
-        throw new Error('Failed to fetch scan status');
-      }
-      
-      const scanStatus = await response.json();
-      setMostRecentAmassEnumCompanyScan(scanStatus);
-      setMostRecentAmassEnumCompanyScanStatus(scanStatus.status);
-      
-      // Update scans list
-      if (setAmassEnumCompanyScans) {
-        setAmassEnumCompanyScans(prevScans => {
-          const updatedScans = prevScans.map(scan => 
-            scan.scan_id === scanId ? scanStatus : scan
-          );
-          
-          // If scan not found in list, add it
-          if (!updatedScans.find(scan => scan.scan_id === scanId)) {
-            updatedScans.unshift(scanStatus);
-          }
-          
-          return updatedScans;
-        });
-      }
-      
-      if (scanStatus.status === 'success') {
-        setIsScanning(false);
-        
-        // Fetch cloud domains if scan completed successfully
-        if (setAmassEnumCompanyCloudDomains) {
-          try {
-            const cloudDomainsResponse = await targetFetch(
-              `/api/amass-enum-company/${scanId}/cloud-domains`
-            );
-            
-            if (cloudDomainsResponse.ok) {
-              const cloudDomains = await cloudDomainsResponse.json();
-              setAmassEnumCompanyCloudDomains(cloudDomains);
-            }
-          } catch (error) {
-            console.error('Error fetching cloud domains:', error);
-          }
-        }
+import { isLiveScan, watchScans } from './scanMonitors';
 
-        // Refresh the complete scan list when scan completes to ensure UI consistency
-        if (activeTarget && setAmassEnumCompanyScans) {
-          try {
-            const refreshResponse = await targetFetch(
-              `/api/scopetarget/${activeTarget.id}/scans/amass-enum-company`
-            );
-            if (refreshResponse.ok) {
-              const refreshedScans = await refreshResponse.json();
-              if (Array.isArray(refreshedScans)) {
-                setAmassEnumCompanyScans(refreshedScans);
-                // Update the most recent scan from the refreshed data
-                if (refreshedScans.length > 0) {
-                  const mostRecentScan = refreshedScans.reduce((latest, scan) => {
-                    const scanDate = new Date(scan.created_at);
-                    return scanDate > new Date(latest.created_at) ? scan : latest;
-                  }, refreshedScans[0]);
-                  setMostRecentAmassEnumCompanyScan(mostRecentScan);
-                  setMostRecentAmassEnumCompanyScanStatus(mostRecentScan.status);
-                }
-              }
-            }
-          } catch (error) {
-            console.error('Error refreshing scan list:', error);
-          }
-        }
-        
-        return scanStatus;
-      } else if (scanStatus.status === 'pending' || scanStatus.status === 'running') {
-        attempts++;
-        
-        if (attempts >= maxAttempts) {
-          console.error('Amass Enum Company scan monitoring timed out');
-          setIsScanning(false);
-          return scanStatus;
-        }
-        
-        // Continue polling
-        pollTimeout(poll, 1000);
-      } else {
-        setIsScanning(false);
-        console.error('Amass Enum Company scan ended:', scanStatus.status, scanStatus.error);
-        return scanStatus;
-      }
-    } catch (error) {
-      console.error('Error monitoring Amass Enum Company scan:', error);
-      attempts++;
-      
-      if (attempts >= maxAttempts) {
-        setIsScanning(false);
-        return null;
-      }
-      
-      // Retry after error
-      pollTimeout(poll, 2000);
-    }
-  };
-  
-  // Start polling
-  pollTimeout(poll, 1000);
+const watch = (activeTarget, scanId, setCloudDomains, setters) => watchScans(
+  {
+    target: activeTarget,
+    slug: 'amass-enum-company',
+    scanId,
+    statusUrl: (id) => `/api/amass-enum-company/status/${id}`,
+    delay: 1000,
+    onNewest: async (get, scan) => {
+      if (!setCloudDomains || isLiveScan(scan)) return;
+      setCloudDomains(scan ? (await get(`/api/amass-enum-company/${scan.scan_id}/cloud-domains`)) || [] : []);
+    },
+  },
+  setters
+);
+
+export const monitorAmassEnumCompanyScans = async (
+  activeTarget,
+  setScans,
+  setScan,
+  setIsScanning,
+  setStatus,
+  setCloudDomains = null
+) => {
+  if (!activeTarget) return;
+  await watch(activeTarget, null, setCloudDomains, { setScans, setScan, setIsScanning, setStatus });
 };
 
-export default monitorAmassEnumCompanyScanStatus; 
+const monitorAmassEnumCompanyScanStatus = (
+  scanId,
+  setIsScanning,
+  setScans,
+  setScan,
+  setStatus,
+  setCloudDomains = null,
+  activeTarget = null
+) => {
+  watch(activeTarget, scanId, setCloudDomains, { setScans, setScan, setIsScanning, setStatus });
+};
+
+export default monitorAmassEnumCompanyScanStatus;

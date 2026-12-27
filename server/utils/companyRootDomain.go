@@ -1,6 +1,11 @@
 package utils
 
-import "strings"
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"strings"
+)
 
 // Reducing a hostname to the domain somebody can actually register.
 //
@@ -32,7 +37,8 @@ import "strings"
 // companyKnownMultiLabelSuffixes is the set of suffixes under which the REGISTRABLE name is the
 // label to their left, so a two-label reduction is wrong by exactly one label.
 //
-// Three groups, and the reason for each is different:
+// Three groups, and the reason for each is different. The first is this map, the other two are
+// companyPlatformSuffixes:
 //
 //   - the ccTLD second levels (co.uk, com.au, ...), where the two-label answer is a public suffix;
 //   - the measured cloud and CDN suffixes (s3.amazonaws.com, ...), where the two-label answer is a
@@ -76,7 +82,11 @@ var companyKnownMultiLabelSuffixes = map[string]bool{
 	"co.at": true, "or.at": true, "ac.at": true, "gv.at": true,
 	"com.pt": true, "org.pt": true, "gov.pt": true, "edu.pt": true,
 	"com.gr": true, "net.gr": true, "org.gr": true, "gov.gr": true, "edu.gr": true,
+}
 
+// companyPlatformSuffixes are the names many customers share. They are kept apart from the
+// registries above because somebody does own them: the company behind one may add it as its own.
+var companyPlatformSuffixes = map[string]bool{
 	// MEASURED. acme.s3.amazonaws.com reducing to "amazonaws.com" is the case that was reproduced by
 	// running shodan_company's function verbatim.
 	"s3.amazonaws.com": true, "s3-website.amazonaws.com": true,
@@ -126,7 +136,7 @@ func companyRegistrableDomain(hostname string) string {
 	// exists to stop, so it returns "" and the caller drops it.
 	for take := len(labels); take >= 2; take-- {
 		suffix := strings.Join(labels[len(labels)-take:], ".")
-		if !companyKnownMultiLabelSuffixes[suffix] {
+		if !companyKnownMultiLabelSuffixes[suffix] && !companyPlatformSuffixes[suffix] {
 			continue
 		}
 		if len(labels) == take {
@@ -138,6 +148,81 @@ func companyRegistrableDomain(hostname string) string {
 	// Not a suffix we know: the historical two-label answer, so this can never be worse than the
 	// function it replaces.
 	return strings.Join(labels[len(labels)-2:], ".")
+}
+
+// NormalizeCompanyDomain turns what somebody pasted into the bare host name the company tools
+// need, or says why it cannot. Every place that adds a company domain uses it, because a URL, a
+// wildcard, an address or "co.uk" makes those tools finish with nothing found, or scan a whole
+// country's registry.
+func NormalizeCompanyDomain(raw string) (string, error) {
+	shown := strings.TrimSpace(raw)
+	if shown == "" {
+		return "", errors.New("Enter a domain, for example example.com.")
+	}
+	host := strings.ToLower(shown)
+	if i := strings.Index(host, "://"); i >= 0 {
+		host = host[i+3:]
+	}
+	if i := strings.IndexAny(host, "/?#"); i >= 0 {
+		host = host[:i]
+	}
+	if i := strings.LastIndex(host, "@"); i >= 0 {
+		host = host[i+1:]
+	}
+	if strings.HasPrefix(host, "[") || strings.Count(host, ":") > 1 {
+		return "", fmt.Errorf("%q is an IP address. Enter a domain, for example example.com.", shown)
+	}
+	if i := strings.Index(host, ":"); i >= 0 {
+		host = host[:i]
+	}
+	for strings.HasPrefix(host, "*.") {
+		host = host[2:]
+	}
+	host = strings.TrimSuffix(host, ".")
+
+	if looksLikeIP(host) {
+		return "", fmt.Errorf("%q is an IP address. Enter a domain, for example example.com.", shown)
+	}
+	// No top level domain starts with a digit, so this also refuses half an address such as 10.0.0.
+	tld := host[strings.LastIndex(host, ".")+1:]
+	if !IsValidHostname(host) || tld[0] < 'a' || tld[0] > 'z' {
+		return "", fmt.Errorf("%q is not a domain name. Enter one like example.com.", shown)
+	}
+	if companyKnownMultiLabelSuffixes[host] {
+		return "", fmt.Errorf("%q is shared by everyone who registers a name under it. Enter the company's own domain, for example example.%s.", shown, host)
+	}
+	return host, nil
+}
+
+// companyHostingDomains belong to hosting services that name their customers' machines below them, at any
+// depth. The names in companyPlatformSuffixes are left out of the root domains for the same reason.
+var companyHostingDomains = []string{
+	"amazonaws.com", "awsglobalaccelerator.com", "windows.net", "cloudapp.net", "googleusercontent.com",
+	"googleapis.com", "akamai.net", "akamaitechnologies.com", "edgekey.net", "edgesuite.net",
+	"cloudflaressl.com", "incapdns.net", "linodeusercontent.com", "vultrusercontent.com",
+}
+
+// companyRootDomainOf returns the root domain that an entry of a domain source stands for, or "" if it
+// stands for none: an address, a registry such as co.uk, or a name that a hosting service gave out. A
+// domain that a person added is kept even on such a service, because the company may run it.
+func companyRootDomainOf(raw string, byHand bool) string {
+	host, err := NormalizeCompanyDomain(raw)
+	if err != nil {
+		return ""
+	}
+	if !byHand {
+		for name := host; name != ""; {
+			if companyPlatformSuffixes[name] {
+				return ""
+			}
+			_, name, _ = strings.Cut(name, ".")
+		}
+		if companyHasSuffix(host, companyHostingDomains) {
+			return ""
+		}
+	}
+	// Only a name such as github.io has no registrable part here.
+	return cmp.Or(companyRegistrableDomain(host), host)
 }
 
 // companyHasSuffix reports whether a hostname sits under one of the given domain suffixes.

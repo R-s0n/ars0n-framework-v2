@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { askBeforeLeaving } from '../components/ui/useUnsavedGuard';
 import { getSection, WORKFLOWS } from '../workspace/sections';
 
 const WORKFLOW_KEYS = new Set(Object.keys(WORKFLOWS));
@@ -93,6 +94,9 @@ export function parseHashRoute(rawHash) {
   if (head === 'tools') {
     return { view: 'tools', workflow: null, sectionId: null };
   }
+  if (head === 'activity' || head === 'ai') {
+    return { view: head, workflow: null, sectionId: null };
+  }
   if (WORKFLOW_KEYS.has(head)) {
     const out = {
       view: 'workspace',
@@ -123,6 +127,8 @@ export function serializeHashRoute(route) {
     return q.length ? `${base}?${q.join('&')}` : base;
   }
   if (route.view === 'tools') return '#/tools';
+  if (route.view === 'activity') return '#/activity';
+  if (route.view === 'ai') return '#/ai';
   if (route.view === 'workspace' && route.workflow) {
     const base = `#/${route.workflow}/${route.sectionId || 'overview'}`;
     if (route.targetId) {
@@ -138,6 +144,9 @@ export function useHashRoute() {
   const lastWorkspaceHash = useRef('#/');
   const navReasonRef = useRef('initial');
 
+  // The page on screen. The address runs ahead of it while a question about typed work is open.
+  const shownHash = useRef(window.location.hash);
+
   const syncFromLocation = useCallback((reason = 'hashchange') => {
     const parsed = parseHashRoute(window.location.hash);
     if (parsed.view === 'workspace' && parsed.workflow) {
@@ -146,12 +155,20 @@ export function useHashRoute() {
       }
     }
     navReasonRef.current = reason;
+    shownHash.current = window.location.hash;
     setRoute(parsed);
   }, []);
 
   useEffect(() => {
     syncFromLocation('initial');
-    const onHash = () => syncFromLocation('hashchange');
+    const onHash = () => askBeforeLeaving(
+      () => syncFromLocation('hashchange'),
+      () => {
+        if (window.location.hash !== shownHash.current) {
+          window.history.pushState(null, '', shownHash.current || '#/');
+        }
+      }
+    );
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, [syncFromLocation]);

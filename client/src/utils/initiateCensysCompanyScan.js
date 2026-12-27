@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateCensysCompanyScan = async (
   activeTarget,
@@ -14,9 +14,7 @@ const initiateCensysCompanyScan = async (
   const companyName = activeTarget.scope_target;
 
   try {
-    console.log('[CENSYS-COMPANY] Initiating Censys Company scan for:', companyName);
-    
-    const body = { company_name: companyName };
+    const body = { scope_target_id: activeTarget.id, company_name: companyName };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
     
     const response = await targetFetch(
@@ -30,12 +28,9 @@ const initiateCensysCompanyScan = async (
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate Censys Company scan');
-    }
+    await throwIfRefused(response);
 
     const data = await response.json();
-    console.log('[CENSYS-COMPANY] Scan initiated with ID:', data.scan_id);
     setIsCensysCompanyScanning(true);
 
     if (monitorCensysCompanyScanStatus) {
@@ -50,7 +45,7 @@ const initiateCensysCompanyScan = async (
 
     return data;
   } catch (error) {
-    notifyScanError('Censys Company scan', error);
+    notifyScanError('censys-company', error, activeTarget?.id);
     console.error('[CENSYS-COMPANY] Error initiating Censys Company scan:', error);
     setIsCensysCompanyScanning(false);
     return false;

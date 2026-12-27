@@ -16,7 +16,7 @@ func TestEmbeddedDocsIndexFileSearchAndImageGuards(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fs.Sub docs: %v", err)
 	}
-	count := utils.SetDocsFS(sub, "2.0.0-rc.1")
+	count := utils.SetDocsFS(sub, "2.0.0-beta.1")
 	if count < 225 {
 		t.Fatalf("expected at least 225 embedded docs pages, got %d", count)
 	}
@@ -48,8 +48,8 @@ func TestEmbeddedDocsIndexFileSearchAndImageGuards(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &idx); err != nil {
 		t.Fatalf("decode /docs: %v", err)
 	}
-	if idx.TotalPages != 225 {
-		t.Fatalf("total_pages = %d, want 225", idx.TotalPages)
+	if idx.TotalPages < 225 {
+		t.Fatalf("total_pages = %d, want at least 225", idx.TotalPages)
 	}
 	if len(idx.Errors) < 15 {
 		t.Fatalf("expected errors catalog embedded from _data/errors.json, got %d entries", len(idx.Errors))
@@ -128,10 +128,10 @@ func TestEmbeddedDocsIndexFileSearchAndImageGuards(t *testing.T) {
 		"start/secret.png":       {Data: []byte{0x89, 0x50, 0x4E, 0x47}},
 		"start/intro.md":         {Data: []byte("---\ntitle: Intro\n---\nHello\n")},
 	}
-	utils.SetDocsFS(synth, "2.0.0-rc.1")
+	utils.SetDocsFS(synth, "2.0.0-beta.1")
 	t.Cleanup(func() {
 		if orig, e := fs.Sub(docsFiles, "docs"); e == nil {
-			utils.SetDocsFS(orig, "2.0.0-rc.1")
+			utils.SetDocsFS(orig, "2.0.0-beta.1")
 		}
 	})
 

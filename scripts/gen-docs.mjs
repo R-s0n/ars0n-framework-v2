@@ -386,7 +386,7 @@ console.log(r.status, (await r.json()).total_pages);
   'api/settings-and-keys': {
     fields: `| Field | Value | Meaning |
 | --- | --- | --- |
-| \`amass_rate_limit\`, \`httpx_rate_limit\`, \`ctl_rate_limit\`, etc. | Integer | Per-tool rate limit stored in global settings. |
+| \`amass_rate_limit\`, \`httpx_rate_limit\`, \`nuclei_rate_limit\`, etc. | Integer | Per-tool rate limit stored in global settings. |
 | \`custom_user_agent\`, \`custom_header\` | String | Optional HTTP headers sent by HTTP-capable tools. |`,
     examples: `\`\`\`tabs:lang
 === cURL
@@ -410,11 +410,18 @@ console.log(r.status, await r.json());
 };
 
 const ENV_DESCRIPTIONS = {
-  ARS0N_BROKER_TOKEN: 'Shared secret authenticating the Go API to the isolated docker-broker container.',
+  ARS0N_ALLOW_PRIVATE_TARGETS: 'Set true to allow targets with a private address. Without it session-keeper refuses them, and on a server install the api too.',
+  ARS0N_ALLOWED_ORIGINS: 'Extra addresses you open the app with, comma-separated, for example https://ars0n.example.com. Only needed behind your own proxy.',
+  ARS0N_BOOTSTRAP_TOKEN: 'Setup token for the first account. Choose a long random one. Empty means the api makes one and writes it to its log.',
+  ARS0N_BROKER_TOKEN: 'Secret the api sends to docker-broker. Empty means docker-broker makes a random one on its first start. A server install must set it.',
   ARS0N_DOMAIN: 'Public hostname for Caddy TLS certificates in docker-compose.prod.yml.',
-  ARS0N_MASTER_KEY: '64-hex-character AES-256-GCM key encrypting API keys, tokens, and session credentials.',
+  ARS0N_HTTP_PORT: 'Port of the web app on your computer. Set 8080 if port 80 is in use.',
+  ARS0N_IMAGE_TAG: 'Version of the ready-made images, for example v2.0.0-beta.1. Empty means latest, which is always the newest version, betas included.',
+  ARS0N_MASTER_KEY: '64-hex-character AES-256-GCM key that encrypts API keys, webhook keys, second-factor secrets and session keeper passwords. Session tokens and recorded logins are not encrypted.',
+  ARS0N_MCP_PORT: 'Port of the MCP server on your computer. Set another one if port 3001 is in use.',
   ARS0N_PUBLIC_MODE: 'Set true for internet-facing deployments to block private/loopback target egress and enforce external master key.',
   ARS0N_SEED_API_KEYS: 'Optional flag to disable or control initial API key seeding.',
+  COMPOSE_PROJECT_NAME: 'Set by Docker Compose from the folder name. Do not set it yourself.',
   DATABASE_URL: 'PostgreSQL 18 connection string used by the Go API.',
   DB_APP_PASSWORD: 'Password for the least-privilege ars0n_app PostgreSQL role in production mode.',
   DB_MCP_RO_PASSWORD: 'Password for the read-only ars0n_mcp_ro PostgreSQL role used by the MCP server.',
@@ -596,7 +603,7 @@ function buildToolBlocks(docPath, clientCatalog, toolSettings, apiRoutes) {
   let settingsMd;
   if (settingRows.length > 0) {
     settingsMd = [
-      '| Setting | Default | Range | What it does |',
+      '| Setting | Default or example | Range | What it does |',
       '| --- | --- | --- | --- |',
       ...settingRows,
     ].join('\n');
@@ -628,8 +635,10 @@ function buildToolBlocks(docPath, clientCatalog, toolSettings, apiRoutes) {
   } else {
     apiLines.push('Started through the framework HTTP API (see [Scans API](../api/scans.md)).');
   }
+  // Every section has a tool named after it, except this one.
+  const sectionTool = { 'redirect-ssrf': 'manage_redirect' };
   const mcpToolName = primaryAttack
-    ? `manage_${primaryAttack.section.replace(/-/g, '_')}`
+    ? sectionTool[primaryAttack.section] || `manage_${primaryAttack.section.replace(/-/g, '_')}`
     : 'run_scan';
   apiLines.push('');
   apiLines.push(`**AI assistant:** Call \`${mcpToolName}\` (see [Assistant tool reference](../assistants/assistant-tool-reference.md)).`);
@@ -895,7 +904,7 @@ Every MCP call is authenticated and checked against your token scopes (\`mcp:rea
             `| ${cleanText(rl.label)} | \`${rl.key}_rate_limit\` | \`${rl.defaultValue}\` | \`${rl.min}\` | \`${rl.max}\` | \`${rl.step}\` | ${cleanText(rl.desc)} |`
         ),
       ].join('\n'),
-      notes: 'Changes in **Settings, Rate limits** apply globally to future scans for these tools unless overridden per target in a tool **Configure** modal. Setting CTL above 10 can trigger temporary crt.sh blocks.',
+      notes: "These values count for every new scan. A rate you type in the tool's own **Configure** window wins, then the **Rate limit** of the target under **Engagement rules**, then the slider. Amass, Subfinder and ShuffleDNS do not use the rate of the target, because they ask name servers and other services. GAU, CTL, CeWL, GoSpider, Subdomainizer and the passive sources have no option for a rate.",
       related: '- [Slow down or speed up](../guides/slow-down-or-speed-up.md)\n- [Find your error message](../fix/find-your-error-message.md)',
     },
     'reference/custom-http': {
@@ -903,10 +912,10 @@ Every MCP call is authenticated and checked against your token scopes (\`mcp:rea
       table: [
         '| Setting | Key | Default | What it does |',
         '| --- | --- | --- | --- |',
-        `| Custom User-Agent | \`custom_user_agent\` | \`${clientCatalog.default_settings.custom_user_agent || 'Empty (tool default)'}\` | Overrides the HTTP User-Agent header sent by HTTP-capable scanners (httpx, GoSpider, Nuclei, CeWL). |`,
-        `| Custom HTTP header | \`custom_header\` | \`${clientCatalog.default_settings.custom_header || 'Empty'}\` | Adds a program-mandated identification header (for example \`X-Bug-Bounty: handle\`) to outbound HTTP scans. |`,
+        `| Custom User-Agent | \`custom_user_agent\` | \`${clientCatalog.default_settings.custom_user_agent || 'Empty (tool default)'}\` | The User-Agent of every request to your targets. |`,
+        `| Custom HTTP header | \`custom_header\` | \`${clientCatalog.default_settings.custom_header || 'Empty'}\` | A header added to every request to your targets, for example \`X-Bug-Bounty: your-handle\`. |`,
       ].join('\n'),
-      notes: 'Leave both blank to use each scanner default. Many bug bounty programs require a custom User-Agent or research header for attribution.',
+      notes: 'Many bug bounty programs ask for a header or User-Agent that names you. Leave both empty to let each tool send its own default.',
       related: '- [Send your own headers](../guides/send-your-own-headers.md)\n- [Test only what you may](../start/test-only-what-you-may.md)',
     },
     'reference/api-keys': {
@@ -1005,7 +1014,7 @@ Every MCP call is authenticated and checked against your token scopes (\`mcp:rea
           return `| \`${s.name}\` | ${ports} | ${nets} | ${profs} | ${vols} |`;
         }),
       ].join('\n'),
-      notes: 'Only `nginx` (port 80) and `mcp-server` (loopback `127.0.0.1:3001`) publish host ports in the default local stack. All scanner containers stay on isolated Docker networks.',
+      notes: 'Only `nginx` (port 80, or `ARS0N_HTTP_PORT`) and `mcp-server` (loopback `127.0.0.1:3001`, or `ARS0N_MCP_PORT`) publish host ports in the default local stack. All scanner containers stay on isolated Docker networks.',
       related: '- [How it is built](../run/how-it-is-built.md)\n- [Use less memory](../run/use-less-memory.md)\n- [How scanners are kept apart](../security/how-scanners-are-kept-apart.md)',
     },
   };

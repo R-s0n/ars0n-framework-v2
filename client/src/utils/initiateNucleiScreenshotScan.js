@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateNucleiScreenshotScan = async (
   activeTarget,
@@ -25,9 +25,7 @@ const initiateNucleiScreenshotScan = async (
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to start Nuclei screenshot scan');
-    }
+    await throwIfRefused(response);
 
     const data = await response.json();
     setIsNucleiScreenshotScanning(true);
@@ -44,7 +42,7 @@ const initiateNucleiScreenshotScan = async (
 
     return data;
   } catch (error) {
-    notifyScanError('Nuclei Screenshot scan', error);
+    notifyScanError('nuclei-screenshot', error, activeTarget?.id);
     console.error('Error starting Nuclei screenshot scan:', error);
     setIsNucleiScreenshotScanning(false);
     return false;

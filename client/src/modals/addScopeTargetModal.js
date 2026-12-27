@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { Form } from 'react-bootstrap';
 import { AppModal, Button, Callout } from '../components/ui';
 import { PLANNED_TARGET_TYPES, TARGET_TYPES, targetTypeById } from '../data/targetTypes';
+import { PRACTICE_TARGETS, PRACTICE_TARGETS_DOC } from '../data/practiceTargets';
 
 /**
  * AddScopeTargetModal (BUILD-SPEC 3.15.1 row 3, 3.20.2 + Boards 10 & 11).
@@ -19,6 +20,7 @@ export default function AddScopeTargetModal({
   errorMessage = '',
   scopeTargets = [],
   customWorkflows = [],
+  practiceOpen = false,
 }) {
   const closeFn = onHide || handleClose;
   const radioRefs = useRef([]);
@@ -27,6 +29,7 @@ export default function AddScopeTargetModal({
   const [duplicateError, setDuplicateError] = useState('');
   const [plannedNotice, setPlannedNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [showPractice, setShowPractice] = useState(practiceOpen);
 
   const selectedTypeId = selections.type || 'Wildcard';
   const selectedRec = useMemo(
@@ -139,6 +142,15 @@ export default function AddScopeTargetModal({
     }
   };
 
+  const pickPractice = (site) => {
+    handleSelectType(site.type);
+    handleSelect?.('inputText', site.target);
+    setShowPractice(false);
+    document.getElementById('scopeTargetInput')?.focus();
+  };
+  const practiceSite = PRACTICE_TARGETS.find((p) => p.type === selectedTypeId && p.target === String(selections.inputText || '').trim());
+
+  const typed = String(selections.inputText || '').trim() !== '' && !practiceSite;
   const isRestricted = selections.visibility === 'restricted';
   const combinedBannerError = duplicateError || errorMessage;
 
@@ -151,7 +163,8 @@ export default function AddScopeTargetModal({
       centered
       title="Add scope target"
       lead="Choose a target type and enter the scope as written in the program."
-      footerActions={
+      dirty={typed}
+      footerActions={({ requestClose }) => (
         <>
           <Button
             tier="primary"
@@ -163,11 +176,11 @@ export default function AddScopeTargetModal({
           >
             Add scope target
           </Button>
-          <Button tier="link" size="lg" disabled={submitting} onClick={closeFn}>
+          <Button tier="link" size="lg" disabled={submitting} onClick={requestClose}>
             Cancel
           </Button>
         </>
-      }
+      )}
     >
       <Form className="af-form-stack" onSubmit={handleSubmit}>
         <div className="af-typerow">
@@ -255,9 +268,49 @@ export default function AddScopeTargetModal({
           {inlineError ? (
             <Form.Control.Feedback type="invalid">{inlineError}</Form.Control.Feedback>
           ) : (
-            <div className="af-a5-hint mt-1">{selectedRec.inputHint}</div>
+            <div className="af-a5-hint mt-1">{practiceSite ? practiceSite.rule : selectedRec.inputHint}</div>
           )}
         </Form.Group>
+
+        <div className="af-practice">
+          <Button
+            tier="link"
+            size="sm"
+            aria-expanded={showPractice}
+            aria-controls="af-practice-list"
+            onClick={() => setShowPractice((v) => !v)}
+          >
+            {showPractice ? 'Hide practice sites' : 'No program yet? Use a practice site'}
+          </Button>
+          {showPractice && (
+            <div id="af-practice-list" className="af-practice-list">
+              <p className="af-a5-hint">
+                The owners of these sites invite you to scan them.{' '}
+                <a href={PRACTICE_TARGETS_DOC} className="af-inline-link" onClick={() => !typed && closeFn?.()}>Read their rules</a>
+              </p>
+              <ul>
+                {PRACTICE_TARGETS.map((site) => (
+                  <li key={site.id}>
+                    <div>
+                      <div className="af-practice-name">{site.name}<span>{site.owner}</span></div>
+                      <div className="af-mono">{site.target}</div>
+                      <div className="af-practice-learn">{site.learn}</div>
+                    </div>
+                    <Button
+                      tier="secondary"
+                      size="sm"
+                      aria-label={`Use ${site.name}`}
+                      disabled={existingIdentityKeys.has(targetTypeById(site.type).identityKey(site.target))}
+                      onClick={() => pickPractice(site)}
+                    >
+                      {existingIdentityKeys.has(targetTypeById(site.type).identityKey(site.target)) ? 'Added' : 'Use'}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
 
         {matchingCustomWorkflows.length > 0 && (
           <Form.Group controlId="scopeTargetWorkflow">

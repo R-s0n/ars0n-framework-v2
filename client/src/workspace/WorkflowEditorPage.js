@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Callout } from '../components/ui';
+import { Button, Callout, TreeGuides, useTypedForm, useUnsavedGuard } from '../components/ui';
 import { showToast } from '../components/ui/ToastProvider';
 import { TARGET_TYPES } from '../data/targetTypes';
 import { TOOL_NAMES } from '../data/toolNames';
@@ -53,8 +53,8 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
   const baseWf = baseKey ? WORKFLOWS[baseKey] || null : null;
   const readOnly = isBaseView || (savedWf ? savedWf.can_edit === false : true);
 
-  const [name, setName] = useState('');
-  const [rows, setRows] = useState([]);
+  const [name, setName, { dirty: nameDirty, load: loadName }] = useTypedForm('');
+  const [rows, setRows, { dirty: rowsDirty, load: loadRows }] = useTypedForm([]);
   const [selectedId, setSelectedId] = useState(null);
   const [draggedId, setDraggedId] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -67,18 +67,18 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
     if (!baseWf) return;
     if (isBaseView) {
       const rec = TARGET_TYPES.find((t) => t.workflow === baseWf.workflow);
-      setName(rec ? rec.label : baseWf.workflow);
+      loadName(rec ? rec.label : baseWf.workflow);
       const defaults = buildDefaultStepsFromBase(baseWf.workflow).map((s) => ({
         ...s,
         enabled: true,
       }));
-      setRows(defaults);
+      loadRows(defaults);
       setSelectedId(defaults[0]?.id || null);
       return;
     }
     if (!savedWf) return;
 
-    setName(savedWf.name || '');
+    loadName(savedWf.name || '');
     const savedMap = new Map((savedWf.steps || []).map((s, idx) => [s.id, { ...s, order: idx }]));
     const baseById = new Map(baseWf.sections.map((s) => [s.id, s]));
 
@@ -136,9 +136,9 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
       }
     }
 
-    setRows(merged);
+    loadRows(merged);
     setSelectedId((prev) => (prev && merged.some((r) => r.id === prev) ? prev : merged[0]?.id || null));
-  }, [baseWf, isBaseView, savedWf]);
+  }, [baseWf, isBaseView, savedWf, loadName, loadRows]);
 
   const baseById = useMemo(
     () => new Map((baseWf?.sections || []).map((s) => [s.id, s])),
@@ -174,19 +174,59 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
     [rows]
   );
 
-  if (!baseWf) {
-    return (
-      <div className="af-wf-page">
-        <button type="button" className="af-inline-back" onClick={onBack}>
-          Workflows
-        </button>
-        <h1 id="af-section-title" tabIndex={-1}>
-          Workflow not found
-        </h1>
-        <p className="af-wf-lead">This workflow could not be loaded or may have been deleted.</p>
-      </div>
-    );
-  }
+  const handleSave = async () => {
+    if (readOnly || !validation.valid || saving || !savedWf) return false;
+    setSaving(true);
+    setSaveError('');
+    try {
+      const stepsPayload = enabledSteps.map((s) => {
+        const baseSec = baseById.get(s.id);
+        const entry = { id: s.id, parent: s.parent || null };
+        if (s.title && baseSec && s.title.trim() !== baseSec.title) {
+          entry.title = s.title.trim();
+        }
+        if (Array.isArray(s.off_tools) && s.off_tools.length > 0) {
+          entry.off_tools = s.off_tools;
+        }
+        if (s.workflow_id) {
+          entry.workflow_id = s.workflow_id;
+        }
+        return entry;
+      });
+
+      const res = await fetch(`/api/workflows/${savedWf.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: name.trim(),
+          base: baseKey,
+          steps: stepsPayload,
+        }),
+      });
+      if (!res.ok) {
+        const msg = await res.text().catch(() => '');
+        throw new Error(msg || `Save failed (${res.status})`);
+      }
+      loadName((prev) => prev);
+      loadRows((prev) => prev);
+      await ws.fetchCustomWorkflows?.();
+      showToast({ variant: 'success', title: `Saved "${name.trim()}"` });
+      return true;
+    } catch (err) {
+      setSaveError(err?.message || 'Could not save workflow.');
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const guard = useUnsavedGuard({
+    dirty: !readOnly && (nameDirty || rowsDirty),
+    onSave: handleSave,
+    title: 'Save your changes to this workflow?',
+    saveLabel: 'Save and leave',
+    blockedReason: validation.valid ? null : validation.errors[0] || 'This workflow cannot be saved yet.',
+  });
 
   const baseLabel = TARGET_TYPES.find((t) => t.workflow === baseKey)?.label || baseKey;
   const selectedRow = rows.find((r) => r.id === selectedId) || rows[0] || null;
@@ -299,48 +339,6 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
     );
   };
 
-  const handleSave = async () => {
-    if (readOnly || !validation.valid || saving || !savedWf) return;
-    setSaving(true);
-    setSaveError('');
-    try {
-      const stepsPayload = enabledSteps.map((s) => {
-        const baseSec = baseById.get(s.id);
-        const entry = { id: s.id, parent: s.parent || null };
-        if (s.title && baseSec && s.title.trim() !== baseSec.title) {
-          entry.title = s.title.trim();
-        }
-        if (Array.isArray(s.off_tools) && s.off_tools.length > 0) {
-          entry.off_tools = s.off_tools;
-        }
-        if (s.workflow_id) {
-          entry.workflow_id = s.workflow_id;
-        }
-        return entry;
-      });
-
-      const res = await fetch(`/api/workflows/${savedWf.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: name.trim(),
-          base: baseKey,
-          steps: stepsPayload,
-        }),
-      });
-      if (!res.ok) {
-        const msg = await res.text().catch(() => '');
-        throw new Error(msg || `Save failed (${res.status})`);
-      }
-      await ws.fetchCustomWorkflows?.();
-      showToast({ variant: 'success', title: `Saved "${name.trim()}"` });
-    } catch (err) {
-      setSaveError(err?.message || 'Could not save workflow.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const handleCloneFromBaseView = async () => {
     setSaving(true);
     try {
@@ -420,6 +418,21 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
     ? customWorkflows.filter((w) => w.base === childWorkflowBase && w.id !== savedWf?.id)
     : [];
 
+  // Below every hook: the workflows can arrive after the page has opened.
+  if (!baseWf) {
+    return (
+      <div className="af-wf-page">
+        <button type="button" className="af-inline-back" onClick={onBack}>
+          Workflows
+        </button>
+        <h1 id="af-section-title" tabIndex={-1}>
+          Workflow not found
+        </h1>
+        <p className="af-wf-lead">This workflow could not be loaded or may have been deleted.</p>
+      </div>
+    );
+  }
+
   return (
     <div className="af-wf-page">
       <div className="af-wf-editor-head">
@@ -477,6 +490,8 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
         </div>
       </div>
 
+      {guard.node}
+
       {saveError && (
         <Callout tone="danger" compact>
           {saveError}
@@ -522,9 +537,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
                       <i className="bi bi-grip-vertical" />
                     </span>
                   )}
-                  {guides.map((g, i) => (
-                    <span key={i} className={`af-gd af-gd--${g}`} aria-hidden="true" />
-                  ))}
+                  <TreeGuides guides={guides} stem={Boolean(guideMap.get(row.id)?.hasChildren)} />
 
                   <button
                     type="button"

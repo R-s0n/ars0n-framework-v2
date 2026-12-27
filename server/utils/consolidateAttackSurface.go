@@ -2,7 +2,6 @@ package utils
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -158,17 +157,6 @@ func ConsolidateAttackSurface(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(ctx)
 
-	// Clear existing data inside the transaction so any downstream failure rolls back cleanly
-	// without wiping the operator's prior consolidated attack surface.
-	log.Printf("[ATTACK SURFACE] Clearing existing attack surface data...")
-	err = clearExistingAttackSurfaceData(ctx, tx, scopeTargetID)
-	if err != nil {
-		log.Printf("Error clearing existing attack surface data: %v", err)
-		http.Error(w, "Failed to clear existing data", http.StatusInternalServerError)
-		return
-	}
-	log.Printf("[ATTACK SURFACE] Successfully cleared existing data")
-
 	// Consolidate each asset type
 	log.Printf("[ATTACK SURFACE] Consolidating ASNs...")
 	asns, err := consolidateASNs(ctx, tx, scopeTargetID)
@@ -225,6 +213,22 @@ func ConsolidateAttackSurface(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("[ATTACK SURFACE] Consolidated %d cloud assets", cloudAssets)
 
+	removed, err := removeUnseenAttackSurfaceAssets(ctx, tx, scopeTargetID)
+	if err != nil {
+		log.Printf("Error removing attack surface assets that are gone: %v", err)
+		http.Error(w, "Failed to remove assets that are gone", http.StatusInternalServerError)
+		return
+	}
+	log.Printf("[ATTACK SURFACE] Removed %d assets that no source lists any more", removed)
+
+	// PostgreSQL has no numbers yet about the rows this transaction wrote. Without them it joins the
+	// assets with each other row by row, which does not finish on a company with many hosts.
+	if _, err := tx.Exec(ctx, `ANALYZE consolidated_attack_surface_assets`); err != nil {
+		log.Printf("Error analyzing consolidated assets: %v", err)
+		http.Error(w, "Failed to create asset relationships", http.StatusInternalServerError)
+		return
+	}
+
 	// Create comprehensive relationships between assets
 	log.Printf("[ATTACK SURFACE] Creating comprehensive asset relationships...")
 	relationshipCount, err := createComprehensiveAssetRelationships(ctx, tx, scopeTargetID)
@@ -278,42 +282,6 @@ func ConsolidateAttackSurface(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[ATTACK SURFACE]   • FQDNs: %d", fqdns)
 	log.Printf("[ATTACK SURFACE]   • Asset Relationships: %d", relationshipCount)
 	log.Printf("[ATTACK SURFACE]   • Execution Time: %s", executionTime.String())
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(result)
-}
-
-func InvestigateFQDNs(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	scopeTargetID := vars["scope_target_id"]
-
-	if scopeTargetID == "" {
-		http.Error(w, "Missing scope_target_id", http.StatusBadRequest)
-		return
-	}
-
-	log.Printf("[INVESTIGATE] Starting FQDN investigation for scope target: %s", scopeTargetID)
-	startTime := time.Now()
-
-	enrichedFqdns, err := enrichFQDNsWithInvestigateData(scopeTargetID)
-	if err != nil {
-		log.Printf("Error investigating FQDNs: %v", err)
-		http.Error(w, "Failed to investigate FQDNs", http.StatusInternalServerError)
-		return
-	}
-
-	executionTime := time.Since(startTime)
-
-	result := map[string]interface{}{
-		"enriched_fqdns":  enrichedFqdns,
-		"execution_time":  executionTime.String(),
-		"investigated_at": time.Now(),
-	}
-
-	log.Printf("[INVESTIGATE] ✅ INVESTIGATION COMPLETE!")
-	log.Printf("[INVESTIGATE] Summary for scope target %s:", scopeTargetID)
-	log.Printf("[INVESTIGATE]   • Enriched FQDNs: %d", enrichedFqdns)
-	log.Printf("[INVESTIGATE]   • Execution Time: %s", executionTime.String())
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(result)
@@ -390,22 +358,32 @@ func GetAttackSurfaceAssetCounts(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(counts)
 }
 
-func clearExistingAttackSurfaceData(ctx context.Context, tx pgx.Tx, scopeTargetID string) error {
-	queries := []string{
-		"DELETE FROM consolidated_attack_surface_metadata WHERE asset_id IN (SELECT id FROM consolidated_attack_surface_assets WHERE scope_target_id = $1::uuid AND COALESCE(source, 'consolidate') <> 'manual')",
-		"DELETE FROM consolidated_attack_surface_dns_records WHERE asset_id IN (SELECT id FROM consolidated_attack_surface_assets WHERE scope_target_id = $1::uuid AND COALESCE(source, 'consolidate') <> 'manual')",
-		"DELETE FROM consolidated_attack_surface_relationships WHERE parent_asset_id IN (SELECT id FROM consolidated_attack_surface_assets WHERE scope_target_id = $1::uuid AND COALESCE(source, 'consolidate') <> 'manual') OR child_asset_id IN (SELECT id FROM consolidated_attack_surface_assets WHERE scope_target_id = $1::uuid AND COALESCE(source, 'consolidate') <> 'manual')",
-		"DELETE FROM consolidated_attack_surface_assets WHERE scope_target_id = $1::uuid AND COALESCE(source, 'consolidate') <> 'manual'",
+// removeUnseenAttackSurfaceAssets deletes what this rebuild did not write. Every upsert below sets
+// last_updated to NOW(), which is the start of the transaction, so an asset that is still there
+// keeps its row and its id. Saved Nuclei selections refer to those ids.
+func removeUnseenAttackSurfaceAssets(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int64, error) {
+	result, err := tx.Exec(ctx, `
+		DELETE FROM consolidated_attack_surface_assets
+		WHERE scope_target_id = $1::uuid
+		AND COALESCE(source, 'consolidate') <> 'manual'
+		AND last_updated IS DISTINCT FROM NOW()::timestamp`, scopeTargetID)
+	if err != nil {
+		return 0, err
 	}
+	return result.RowsAffected(), nil
+}
 
-	for _, query := range queries {
-		_, err := tx.Exec(ctx, query, scopeTargetID)
-		if err != nil {
-			return fmt.Errorf("failed to execute query %s: %v", query, err)
-		}
-	}
-
-	return nil
+// underOwnDomainSQL is true when a host name is one of the target's own root domains or sits under
+// one. DNS answers name other people's servers too, and those must not become scan targets. It looks
+// up each parent of the host, because comparing every host with every domain takes too long.
+func underOwnDomainSQL(host string) string {
+	return `EXISTS (
+					SELECT 1
+					FROM generate_series(1, CARDINALITY(string_to_array(` + host + `, '.'))) label
+					JOIN consolidated_company_domains own
+						ON own.domain = array_to_string((string_to_array(LOWER(` + host + `), '.'))[label:], '.')
+					WHERE own.scope_target_id = $1::uuid
+				)`
 }
 
 func consolidateASNs(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int, error) {
@@ -426,21 +404,22 @@ func consolidateASNs(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int,
 	// Query to get ASNs from each source with detailed logging
 	query := `
 		WITH amass_intel_asns AS (
-			SELECT asn_number, organization, description, country, 'Amass Intel' as source
+			SELECT asn_number, COALESCE(organization, 'Unknown') as organization,
+				COALESCE(description, 'Unknown') as description, COALESCE(country, 'Unknown') as country, 'Amass Intel' as source
 			FROM intel_asn_data ia
 			JOIN amass_intel_scans ais ON ia.scan_id = ais.scan_id
 			WHERE ais.scope_target_id = $1::uuid AND ais.status = 'success'
 		),
 		metabigor_asns AS (
-			SELECT 
-				jsonb_array_elements_text(result::jsonb->'asns') as asn_number,
-				'Unknown' as organization,
+			SELECT
+				mad.asn_number,
+				COALESCE(NULLIF(mad.organization, ''), 'Unknown') as organization,
 				'Discovered by Metabigor' as description,
-				'Unknown' as country,
+				COALESCE(NULLIF(mad.country, ''), 'Unknown') as country,
 				'Metabigor' as source
-			FROM metabigor_company_scans
-			WHERE scope_target_id = $1::uuid AND status = 'success' AND result IS NOT NULL
-				AND result::jsonb ? 'asns'
+			FROM metabigor_asn_data mad
+			JOIN metabigor_company_scans mcs ON mad.scan_id = mcs.scan_id
+			WHERE mcs.scope_target_id = $1::uuid AND mcs.status = 'success'
 		),
 		amass_enum_asns AS (
 			SELECT
@@ -577,14 +556,14 @@ func consolidateASNs(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int,
 			
 			-- 3. Metabigor ASN data (third priority)
 			SELECT 
-				TRIM(BOTH 'AS' FROM UPPER(jsonb_array_elements_text(result::jsonb->'asns'))) as normalized_asn,
-				'Unknown' as organization,
+				TRIM(BOTH 'AS' FROM UPPER(mad.asn_number)) as normalized_asn,
+				COALESCE(NULLIF(mad.organization, ''), 'Unknown') as organization,
 				'Discovered by Metabigor' as description,
-				'Unknown' as country,
+				COALESCE(NULLIF(mad.country, ''), 'Unknown') as country,
 				3 as priority
-			FROM metabigor_company_scans
-			WHERE scope_target_id = $1::uuid AND status = 'success' AND result IS NOT NULL
-				AND result::jsonb ? 'asns'
+			FROM metabigor_asn_data mad
+			JOIN metabigor_company_scans mcs ON mad.scan_id = mcs.scan_id
+			WHERE mcs.scope_target_id = $1::uuid AND mcs.status = 'success'
 			
 			UNION ALL
 			
@@ -952,10 +931,18 @@ func consolidateIPAddresses(ctx context.Context, tx pgx.Tx, scopeTargetID string
 				ARRAY_AGG(DISTINCT aedr.record) FILTER (WHERE aedr.record_type = 'A' AND aedr.record = host(ip.ip_address)) as amass_a_records,
 				ARRAY_AGG(DISTINCT ip.source_type) as httpx_sources
 			FROM comprehensive_ip_data ip
-			LEFT JOIN metabigor_network_ranges mnr ON ip.ip_address << mnr.cidr_block::inet
-			LEFT JOIN metabigor_company_scans mcs ON mnr.scan_id = mcs.scan_id
-			LEFT JOIN live_web_servers lws ON ip.ip_address = lws.ip_address
-			LEFT JOIN ip_port_scans ips ON lws.scan_id = ips.scan_id
+			LEFT JOIN (
+				SELECT r.cidr_block, r.asn, r.organization, r.country
+				FROM metabigor_network_ranges r
+				JOIN metabigor_company_scans mcs ON r.scan_id = mcs.scan_id
+				WHERE mcs.scope_target_id = $1::uuid
+			) mnr ON ip.ip_address << mnr.cidr_block::inet
+			LEFT JOIN (
+				SELECT s.ip_address, s.hostname
+				FROM live_web_servers s
+				JOIN ip_port_scans ips ON s.scan_id = ips.scan_id
+				WHERE ips.scope_target_id = $1::uuid
+			) lws ON ip.ip_address = lws.ip_address
 			LEFT JOIN (
 				SELECT tu.url, unnest(tu.dns_ptr_records) as ptr_record
 				FROM target_urls tu
@@ -963,11 +950,10 @@ func consolidateIPAddresses(ctx context.Context, tx pgx.Tx, scopeTargetID string
 			) ptrs ON ptrs.ptr_record = host(ip.ip_address)
 			LEFT JOIN dnsx_company_dns_records dcdr ON dcdr.record = host(ip.ip_address) AND dcdr.scope_target_id = $1::uuid
 			LEFT JOIN amass_enum_company_dns_records aedr ON aedr.record = host(ip.ip_address) AND aedr.scope_target_id = $1::uuid
-			WHERE (mcs.scope_target_id = $1::uuid OR mcs.scope_target_id IS NULL)
-				AND (ips.scope_target_id = $1::uuid OR ips.scope_target_id IS NULL)
 			GROUP BY ip.ip_address, mnr.asn, mnr.organization, mnr.country
 		)
-		SELECT DISTINCT
+		-- One row per address, also when several ranges hold it: an upsert cannot write a row twice.
+		SELECT DISTINCT ON (ipd.ip_address)
 			$1::uuid, 'ip_address', host(ipd.ip_address), host(ipd.ip_address),
 			ipd.asn_number,
 			ipd.asn_organization,
@@ -980,6 +966,7 @@ func consolidateIPAddresses(ctx context.Context, tx pgx.Tx, scopeTargetID string
 			ipd.ip_type
 		FROM ip_enriched_data ipd
 		WHERE ipd.ip_address IS NOT NULL
+		ORDER BY ipd.ip_address, NULLIF(ipd.asn_number, '') NULLS LAST, ipd.asn_organization
 		ON CONFLICT (scope_target_id, asset_type, asset_identifier) DO UPDATE SET
 			asn_number = EXCLUDED.asn_number,
 			asn_organization = EXCLUDED.asn_organization,
@@ -1006,8 +993,59 @@ func consolidateIPAddresses(ctx context.Context, tx pgx.Tx, scopeTargetID string
 	return insertedCount, nil
 }
 
+// webServerIdentifierSQL names a web server by its URL, without the default port and a bare slash,
+// so that every source gives the same server the same name.
+func webServerIdentifierSQL(url, fallback string) string {
+	return `CASE
+				WHEN ` + url + ` ~* '^https?://[^/?#]' THEN
+					regexp_replace(regexp_replace(
+						LOWER(substring(` + url + ` from '^[^/?#]*//[^/?#]*')),
+						'^(http://.*):80$', '\1'), '^(https://.*):443$', '\1')
+					|| regexp_replace(substring(` + url + ` from '^[^/?#]*//[^/?#]*(.*)$'), '^/$', '')
+				ELSE ` + fallback + `
+			END`
+}
+
+// firstKnownSQL takes a column from the best source that has a value for it.
+func firstKnownSQL(column string) string {
+	return `(ARRAY_AGG(` + column + ` ORDER BY source_rank) FILTER (WHERE ` + column + `::text <> ''))[1] as ` + column
+}
+
+// renameOldWebServers gives web servers from before webServerIdentifierSQL their new name, so that the
+// rebuild updates the row and its id stays valid in a saved Nuclei selection. The old names could list
+// one server several times: the row that is selected keeps its id, and the others are removed as unseen.
+func renameOldWebServers(ctx context.Context, tx pgx.Tx, scopeTargetID string) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE consolidated_attack_surface_assets asset
+		SET asset_identifier = renamed.identifier
+		FROM (
+			SELECT DISTINCT ON (named.identifier) named.id, named.identifier
+			FROM (
+				SELECT id, asset_identifier, `+webServerIdentifierSQL("url", "asset_identifier")+` as identifier
+				FROM consolidated_attack_surface_assets
+				WHERE scope_target_id = $1::uuid AND asset_type = 'live_web_server'
+				AND COALESCE(source, 'consolidate') <> 'manual'
+			) named
+			WHERE named.identifier <> named.asset_identifier
+			AND NOT EXISTS (
+				SELECT 1 FROM consolidated_attack_surface_assets taken
+				WHERE taken.scope_target_id = $1::uuid AND taken.asset_type = 'live_web_server'
+				AND taken.asset_identifier = named.identifier
+			)
+			ORDER BY named.identifier, named.id::text IN (
+				SELECT unnest(targets) FROM nuclei_configs WHERE scope_target_id = $1::uuid
+			) DESC, named.id
+		) renamed
+		WHERE asset.id = renamed.id`, scopeTargetID)
+	return err
+}
+
 func consolidateLiveWebServers(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int, error) {
 	log.Printf("[LIVE WEB SERVER CONSOLIDATION] Starting live web server consolidation for scope target: %s", scopeTargetID)
+
+	if err := renameOldWebServers(ctx, tx, scopeTargetID); err != nil {
+		return 0, err
+	}
 
 	// Debug query to check data availability
 	debugQuery := `
@@ -1453,26 +1491,47 @@ func consolidateLiveWebServers(ctx context.Context, tx pgx.Tx, scopeTargetID str
 				AND status_code < 400
 				AND fqdn IS NOT NULL 
 				AND fqdn != ''
+				-- The other FQDN rows are from the last rebuild and can be gone after this one.
+				AND source = 'manual'
+		),
+		ranked_live_web_servers AS (
+			SELECT
+				` + webServerIdentifierSQL("url", "asset_identifier") + ` as identifier,
+				CASE
+					WHEN asset_subtype = 'ip_port' THEN 1
+					WHEN asset_subtype = 'target_url' THEN 2
+					WHEN asset_subtype = 'wildcard_target_url' THEN 3
+					WHEN asset_subtype = 'investigate_scan' THEN 4
+					WHEN asset_subtype = 'enriched_fqdn' THEN 5
+					WHEN asset_subtype = 'httpx_scan' THEN 6
+					ELSE 7
+				END as source_rank,
+				*
+			FROM comprehensive_live_web_servers
+		),
+		merged_live_web_servers AS (
+			SELECT
+				identifier,
+				` + strings.Join([]string{
+		firstKnownSQL("asset_subtype"), firstKnownSQL("ip_address"), firstKnownSQL("port"), firstKnownSQL("protocol"),
+		firstKnownSQL("url"), firstKnownSQL("domain"), firstKnownSQL("status_code"), firstKnownSQL("title"),
+		firstKnownSQL("web_server"), firstKnownSQL("content_length"), firstKnownSQL("response_time_ms"),
+		firstKnownSQL("screenshot_path"), firstKnownSQL("ssl_info"), firstKnownSQL("http_response_headers"),
+		firstKnownSQL("findings_json"),
+	}, ",\n\t\t\t\t") + `,
+				(ARRAY_AGG(to_jsonb(technologies) ORDER BY source_rank) FILTER (WHERE CARDINALITY(technologies) > 0))[1] as technologies
+			FROM ranked_live_web_servers
+			WHERE identifier IS NOT NULL
+			GROUP BY identifier
 		)
-		SELECT DISTINCT ON (asset_identifier)
-			$1::uuid, 'live_web_server', 
+		SELECT
+			$1::uuid, 'live_web_server',
 			asset_subtype,
-			asset_identifier,
+			identifier,
 			ip_address, port, protocol, url, domain, status_code, title, web_server,
-			technologies, content_length, response_time_ms, screenshot_path,
+			ARRAY(SELECT jsonb_array_elements_text(technologies)), content_length, response_time_ms, screenshot_path,
 			ssl_info, http_response_headers, findings_json
-		FROM comprehensive_live_web_servers
-		WHERE asset_identifier IS NOT NULL
-		ORDER BY asset_identifier, 
-			CASE 
-				WHEN asset_subtype = 'ip_port' THEN 1
-				WHEN asset_subtype = 'target_url' THEN 2
-				WHEN asset_subtype = 'wildcard_target_url' THEN 3
-				WHEN asset_subtype = 'investigate_scan' THEN 4
-				WHEN asset_subtype = 'enriched_fqdn' THEN 5
-				WHEN asset_subtype = 'httpx_scan' THEN 6
-				ELSE 7
-			END
+		FROM merged_live_web_servers
 		ON CONFLICT (scope_target_id, asset_type, asset_identifier) DO UPDATE SET
 			asset_subtype = EXCLUDED.asset_subtype,
 			ip_address = EXCLUDED.ip_address,
@@ -1596,6 +1655,12 @@ func consolidateCloudAssets(ctx context.Context, tx pgx.Tx, scopeTargetID string
 				NULL as region_value
 			FROM amass_enum_company_cloud_domains
 			WHERE scope_target_id = $1::uuid
+				-- Older runs stored the provider's name and mail servers here too.
+				AND NOT EXISTS (
+					SELECT 1 FROM amass_enum_company_dns_records dns
+					WHERE dns.scope_target_id = $1::uuid AND dns.record_type IN ('NS', 'MX')
+					AND strpos(LOWER(dns.record), LOWER(cloud_domain)) > 0
+				)
 			
 			UNION ALL
 			
@@ -1957,6 +2022,8 @@ func consolidateCloudAssets(ctx context.Context, tx pgx.Tx, scopeTargetID string
 				FROM dnsx_company_dns_records
 				WHERE scope_target_id = $1::uuid 
 				AND record_type IN ('A', 'AAAA', 'NS', 'TXT', 'MX')
+				-- Name and mail servers belong to the provider, not to the company.
+				AND (record_type NOT IN ('NS', 'MX') OR ` + underOwnDomainSQL("record") + `)
 				AND (
 					record ILIKE '%amazonaws%' OR record ILIKE '%aws%' OR record ILIKE '%awsdns%' OR record ILIKE '%cloudfront%' OR record ILIKE '%s3%' OR record ILIKE '%elasticbeanstalk%' OR record ILIKE '%amplifyapp%'
 					OR record ILIKE '%googleapis%' OR record ILIKE '%googleusercontent%' OR record ILIKE '%gcp%' OR record ILIKE '%appspot%' OR record ILIKE '%gcloud%' OR record ILIKE '%withgoogle%'
@@ -2004,9 +2071,12 @@ func consolidateCloudAssets(ctx context.Context, tx pgx.Tx, scopeTargetID string
 							substring(raw_output from '([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})')
 						ELSE NULL
 					END as extracted_cloud_domain
-				FROM amass_enum_company_domain_results
-				WHERE scope_target_id = $1::uuid
-				AND (
+				FROM (
+					SELECT regexp_replace(raw_output, '[^\n]*--> (ns|mx)_record -->[^\n]*', '', 'g') as raw_output
+					FROM amass_enum_company_domain_results
+					WHERE scope_target_id = $1::uuid
+				) amass_output_without_name_servers
+				WHERE (
 					raw_output ILIKE '%amazonaws%' OR raw_output ILIKE '%aws%' OR raw_output ILIKE '%awsdns%' OR raw_output ILIKE '%cloudfront%' OR raw_output ILIKE '%s3%' OR raw_output ILIKE '%elasticbeanstalk%' OR raw_output ILIKE '%amplifyapp%'
 					OR raw_output ILIKE '%googleapis%' OR raw_output ILIKE '%googleusercontent%' OR raw_output ILIKE '%gcp%' OR raw_output ILIKE '%appspot%' OR raw_output ILIKE '%gcloud%' OR raw_output ILIKE '%withgoogle%'
 					OR raw_output ILIKE '%azure%' OR raw_output ILIKE '%microsoft%' OR raw_output ILIKE '%windows.net%' OR raw_output ILIKE '%trafficmanager%' OR raw_output ILIKE '%azureedge%' OR raw_output ILIKE '%azurewebsites%' OR raw_output ILIKE '%azure-api%' OR raw_output ILIKE '%cloudapp%' OR raw_output ILIKE '%microsoftonline%'
@@ -2035,6 +2105,7 @@ func consolidateCloudAssets(ctx context.Context, tx pgx.Tx, scopeTargetID string
 			FROM consolidated_attack_surface_assets
 			WHERE scope_target_id = $1::uuid
 			AND asset_type = 'fqdn'
+			AND (source = 'manual' OR last_updated = NOW()::timestamp) -- only what this rebuild wrote
 			AND fqdn IS NOT NULL
 			AND fqdn != ''
 			AND (
@@ -2396,7 +2467,7 @@ func consolidateFQDNs(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int
 			
 			UNION ALL
 			
-			-- 4. DNSx Company DNS records (only CNAME, NS records that are valid domains)
+			-- 4. DNSx Company DNS records (only CNAME, NS records that name a host of the company)
 			SELECT
 				record as fqdn,
 				root_domain,
@@ -2440,6 +2511,7 @@ func consolidateFQDNs(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int
 			FROM dnsx_company_dns_records
 			WHERE scope_target_id = $1::uuid
 				AND record_type IN ('CNAME', 'NS')
+				AND ` + underOwnDomainSQL("record") + `
 				AND record ~ '^[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?)*$'
 				AND record NOT LIKE '%:%'
 				AND record NOT LIKE '%-->%'
@@ -2452,7 +2524,7 @@ func consolidateFQDNs(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int
 			
 			UNION ALL
 			
-			-- 5. Amass Enum Company DNS records (only CNAME, NS records that are valid domains)
+			-- 5. Amass Enum Company DNS records (only CNAME, NS records that name a host of the company)
 			SELECT
 				record as fqdn,
 				root_domain,
@@ -2496,6 +2568,7 @@ func consolidateFQDNs(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int
 			FROM amass_enum_company_dns_records
 			WHERE scope_target_id = $1::uuid
 				AND record_type IN ('CNAME', 'NS')
+				AND ` + underOwnDomainSQL("record") + `
 				AND record ~ '^[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?)*$'
 				AND record NOT LIKE '%:%'
 				AND record NOT LIKE '%-->%'
@@ -2515,13 +2588,13 @@ func consolidateFQDNs(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int
 						CASE 
 							WHEN position(':' in substring(url from 8)) > 0 THEN 
 								substring(substring(url from 8) from 1 for position(':' in substring(url from 8)) - 1)
-							ELSE substring(url from 8)
+							ELSE split_part(substring(url from 8), '/', 1)
 						END
 					WHEN url LIKE 'https://%' THEN 
 						CASE 
 							WHEN position(':' in substring(url from 9)) > 0 THEN 
 								substring(substring(url from 9) from 1 for position(':' in substring(url from 9)) - 1)
-							ELSE substring(url from 9)
+							ELSE split_part(substring(url from 9), '/', 1)
 						END
 					ELSE url
 				END as fqdn,
@@ -2530,13 +2603,13 @@ func consolidateFQDNs(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int
 						CASE 
 							WHEN position(':' in substring(url from 8)) > 0 THEN 
 								substring(substring(url from 8) from 1 for position(':' in substring(url from 8)) - 1)
-							ELSE substring(url from 8)
+							ELSE split_part(substring(url from 8), '/', 1)
 						END
 					WHEN url LIKE 'https://%' THEN 
 						CASE 
 							WHEN position(':' in substring(url from 9)) > 0 THEN 
 								substring(substring(url from 9) from 1 for position(':' in substring(url from 9)) - 1)
-							ELSE substring(url from 9)
+							ELSE split_part(substring(url from 9), '/', 1)
 						END
 					ELSE url
 				END as root_domain,
@@ -2581,13 +2654,13 @@ func consolidateFQDNs(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int
 							CASE 
 								WHEN position(':' in substring(url from 8)) > 0 THEN 
 									substring(substring(url from 8) from 1 for position(':' in substring(url from 8)) - 1)
-								ELSE substring(url from 8)
+								ELSE split_part(substring(url from 8), '/', 1)
 							END
 						WHEN url LIKE 'https://%' THEN 
 							CASE 
 								WHEN position(':' in substring(url from 9)) > 0 THEN 
 									substring(substring(url from 9) from 1 for position(':' in substring(url from 9)) - 1)
-								ELSE substring(url from 9)
+								ELSE split_part(substring(url from 9), '/', 1)
 							END
 						ELSE url
 					END
@@ -2850,11 +2923,13 @@ func consolidateFQDNs(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int
 			last_dns_scan, last_ssl_scan, last_whois_scan
 		FROM enhanced_fqdn_sources
 		WHERE fqdn IS NOT NULL
+		AND fqdn !~ '^(\d{1,3}\.){3}\d{1,3}$'
 		AND fqdn NOT IN (
 			SELECT DISTINCT asset_identifier 
 			FROM consolidated_attack_surface_assets 
 			WHERE scope_target_id = $1::uuid 
 			AND asset_type = 'cloud_asset'
+			AND source = 'manual' -- the others are from the last rebuild
 			AND asset_identifier IS NOT NULL
 		)
 		-- Filter out common infrastructure/cloud domains that are not company-specific
@@ -2889,38 +2964,9 @@ func consolidateFQDNs(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int
 			fqdn = EXCLUDED.fqdn,
 			root_domain = EXCLUDED.root_domain,
 			subdomain = EXCLUDED.subdomain,
-			registrar = EXCLUDED.registrar,
-			creation_date = EXCLUDED.creation_date,
-			expiration_date = EXCLUDED.expiration_date,
-			updated_date = EXCLUDED.updated_date,
-			name_servers = EXCLUDED.name_servers,
-			status = EXCLUDED.status,
-			whois_info = EXCLUDED.whois_info,
-			ssl_certificate = EXCLUDED.ssl_certificate,
-			ssl_expiry_date = EXCLUDED.ssl_expiry_date,
-			ssl_issuer = EXCLUDED.ssl_issuer,
-			ssl_subject = EXCLUDED.ssl_subject,
-			ssl_version = EXCLUDED.ssl_version,
-			ssl_cipher_suite = EXCLUDED.ssl_cipher_suite,
-			ssl_protocols = EXCLUDED.ssl_protocols,
-			resolved_ips = EXCLUDED.resolved_ips,
-			mail_servers = EXCLUDED.mail_servers,
-			spf_record = EXCLUDED.spf_record,
-			dkim_record = EXCLUDED.dkim_record,
-			dmarc_record = EXCLUDED.dmarc_record,
-			caa_records = EXCLUDED.caa_records,
-			txt_records = EXCLUDED.txt_records,
-			mx_records = EXCLUDED.mx_records,
-			ns_records = EXCLUDED.ns_records,
-			a_records = EXCLUDED.a_records,
-			aaaa_records = EXCLUDED.aaaa_records,
-			cname_records = EXCLUDED.cname_records,
-			ptr_records = EXCLUDED.ptr_records,
-			srv_records = EXCLUDED.srv_records,
-			soa_record = EXCLUDED.soa_record,
-			last_dns_scan = EXCLUDED.last_dns_scan,
-			last_ssl_scan = EXCLUDED.last_ssl_scan,
-			last_whois_scan = EXCLUDED.last_whois_scan,
+			-- No source here knows whois, SSL or DNS details. Investigate fills those columns in, and a
+			-- rebuild must not empty them.
+			last_dns_scan = COALESCE(EXCLUDED.last_dns_scan, consolidated_attack_surface_assets.last_dns_scan),
 			last_updated = NOW()
 	`
 
@@ -2937,6 +2983,7 @@ func consolidateFQDNs(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int
 		FROM consolidated_attack_surface_assets 
 		WHERE scope_target_id = $1::uuid 
 		AND asset_type = 'cloud_asset'
+		AND source = 'manual'
 		AND asset_identifier IS NOT NULL
 	`
 	var cloudAssetCount int
@@ -2971,7 +3018,7 @@ func createAssetRelationships(scopeTargetID string) (int, error) {
 			AND ip.ip_address IS NOT NULL
 			AND nr.cidr_block ~ '^(\d{1,3}\.){3}\d{1,3}/\d{1,2}$'
 			AND ip.ip_address ~ '^(\d{1,3}\.){3}\d{1,3}$'
-			AND ip.ip_address::inet <<= nr.cidr_block::cidr
+			AND ip.ip_address::inet <<= nr.cidr_block::inet
 		ON CONFLICT (parent_asset_id, child_asset_id, relationship_type) DO NOTHING
 	`
 
@@ -3094,7 +3141,7 @@ func createComprehensiveAssetRelationships(ctx context.Context, tx pgx.Tx, scope
 			AND ip.ip_address IS NOT NULL
 			AND nr.cidr_block ~ '^(\d{1,3}\.){3}\d{1,3}/\d{1,2}$'
 			AND ip.ip_address ~ '^(\d{1,3}\.){3}\d{1,3}$'
-			AND ip.ip_address::inet <<= nr.cidr_block::cidr
+			AND ip.ip_address::inet <<= nr.cidr_block::inet
 		ON CONFLICT (parent_asset_id, child_asset_id, relationship_type) DO NOTHING
 	`
 
@@ -3633,279 +3680,6 @@ func GetAttackSurfaceAssets(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func enrichFQDNsWithInvestigateData(scopeTargetID string) (int, error) {
-	log.Printf("[FQDN ENRICHMENT] Starting FQDN enrichment with investigate data for scope target: %s", scopeTargetID)
-	startTime := time.Now()
-
-	// Get all consolidated FQDNs for this scope target (excluding infrastructure domains)
-	query := `
-		SELECT id, fqdn 
-		FROM consolidated_attack_surface_assets 
-		WHERE scope_target_id = $1 
-		AND asset_type = 'fqdn' 
-		AND fqdn IS NOT NULL
-		-- Filter out infrastructure/cloud domains from enrichment
-		AND fqdn NOT LIKE '%.awsdns-%'
-		AND fqdn NOT LIKE 'ns-%.awsdns-%'
-		AND fqdn NOT LIKE '%.googledns.com'
-		AND fqdn NOT LIKE '%.googledomains.com'
-		AND fqdn NOT LIKE '%.google.com'
-		AND fqdn NOT LIKE 'ns%.google.com'
-		AND fqdn NOT LIKE '%.outlook.com'
-		AND fqdn NOT LIKE '%.live.com'
-		AND fqdn NOT LIKE '%.hotmail.com'
-		AND fqdn NOT LIKE 'mx%.mail.protection.outlook.com'
-		AND fqdn NOT LIKE '%.mail.protection.outlook.com'
-		AND fqdn NOT LIKE '%.onmicrosoft.com'
-		AND fqdn NOT LIKE '%.microsoftonline.com'
-		AND fqdn NOT LIKE '%.azure.com'
-		AND fqdn NOT LIKE '%.azurefd.net'
-		AND fqdn NOT LIKE '%.azureedge.net'
-		AND fqdn NOT LIKE '%.cloudapp.net'
-		AND fqdn NOT LIKE '%.trafficmanager.net'
-		AND fqdn NOT LIKE '%.core.windows.net'
-		AND fqdn NOT LIKE '%.database.windows.net'
-		ORDER BY fqdn
-	`
-
-	rows, err := dbPool.Query(context.Background(), query, scopeTargetID)
-	if err != nil {
-		log.Printf("[FQDN ENRICHMENT] Error querying FQDNs: %v", err)
-		return 0, err
-	}
-	defer rows.Close()
-
-	var fqdnsToEnrich []struct {
-		ID   string
-		FQDN string
-	}
-
-	for rows.Next() {
-		var fqdn struct {
-			ID   string
-			FQDN string
-		}
-		if err := rows.Scan(&fqdn.ID, &fqdn.FQDN); err != nil {
-			log.Printf("[FQDN ENRICHMENT] Error scanning FQDN: %v", err)
-			continue
-		}
-		fqdnsToEnrich = append(fqdnsToEnrich, fqdn)
-	}
-
-	if len(fqdnsToEnrich) == 0 {
-		log.Printf("[FQDN ENRICHMENT] No FQDNs found for enrichment")
-		return 0, nil
-	}
-
-	log.Printf("[FQDN ENRICHMENT] Found %d FQDNs to enrich", len(fqdnsToEnrich))
-
-	// Get company name for HTTP info matching
-	var companyName string
-	err = dbPool.QueryRow(context.Background(), `
-		SELECT scope_target FROM scope_targets 
-		WHERE id = $1`, scopeTargetID).Scan(&companyName)
-	if err != nil {
-		log.Printf("[FQDN ENRICHMENT] Failed to get company name: %v", err)
-		companyName = ""
-	}
-
-	enrichedCount := 0
-
-	// Process each FQDN with optimized timeouts (5-7s per operation)
-	for i, fqdn := range fqdnsToEnrich {
-		log.Printf("[FQDN ENRICHMENT] Processing domain %d/%d: %s", i+1, len(fqdnsToEnrich), fqdn.FQDN)
-
-		// Get enriched data
-		var resolvedIPs []string
-		var sslInfo map[string]interface{}
-		var asnNumber, asnOrganization string
-		var sslExpiryDate *time.Time
-		var sslIssuer, sslSubject, sslVersion string
-		var sslCipherSuite *string
-		var sslProtocols []string
-		var statusCode *int
-		var title, webServer string
-		var lastSSLScan, lastDNSScan time.Time
-		var dnsRecordData map[string]interface{}
-
-		// Get comprehensive DNS information (fast version with 5s timeout)
-		if ips, dnsInfo := getDNSInfoFast(fqdn.FQDN); len(ips) > 0 || len(dnsInfo) > 0 {
-			resolvedIPs = ips
-			dnsRecordData = dnsInfo
-			lastDNSScan = time.Now()
-		}
-
-		// Get SSL information (optimized version with 5s timeout)
-		if sslInfoFast := getSSLInfoFast(fqdn.FQDN); sslInfoFast != nil {
-			lastSSLScan = time.Now()
-			sslInfo = sslInfoFast
-
-			if expDate, ok := sslInfoFast["expiration"].(time.Time); ok {
-				sslExpiryDate = &expDate
-			}
-			if issuer, ok := sslInfoFast["issuer"].(string); ok {
-				sslIssuer = issuer
-			}
-			if domain, ok := sslInfoFast["domain"].(string); ok {
-				sslSubject = domain
-			}
-			sslVersion = "TLS"
-		}
-
-		// Get ASN information (optimized version with 5s timeout)
-		if asn, org := getASNInfoFast(fqdn.FQDN); asn != "" {
-			asnNumber = asn
-			asnOrganization = org
-		}
-
-		// Get HTTP information (optimized version with 7s timeout)
-		if status, titleStr, server := getHTTPInfoFast(fqdn.FQDN); status > 0 {
-			statusCode = &status
-			title = titleStr
-			webServer = server
-		}
-
-		if lastDNSScan.IsZero() {
-			lastDNSScan = time.Now()
-		}
-
-		// Extract DNS record fields from the DNS data
-		var aRecords, aaaaRecords, cnameRecords, mxRecords, txtRecords, nsRecords []string
-		var spfRecord, dmarcRecord, dkimRecord string
-		var mailServers, nameServers []string
-
-		if dnsRecordData != nil {
-			if records, ok := dnsRecordData["a_records"].([]string); ok {
-				aRecords = records
-			}
-			if records, ok := dnsRecordData["aaaa_records"].([]string); ok {
-				aaaaRecords = records
-			}
-			if records, ok := dnsRecordData["cname_records"].([]string); ok {
-				cnameRecords = records
-			}
-			if records, ok := dnsRecordData["mx_records"].([]string); ok {
-				mxRecords = records
-			}
-			if records, ok := dnsRecordData["txt_records"].([]string); ok {
-				txtRecords = records
-			}
-			if records, ok := dnsRecordData["ns_records"].([]string); ok {
-				nsRecords = records
-			}
-			if record, ok := dnsRecordData["spf_record"].(string); ok {
-				spfRecord = record
-			}
-			if record, ok := dnsRecordData["dmarc_record"].(string); ok {
-				dmarcRecord = record
-			}
-			if record, ok := dnsRecordData["dkim_record"].(string); ok {
-				dkimRecord = record
-			}
-			if servers, ok := dnsRecordData["mail_servers"].([]string); ok {
-				mailServers = servers
-			}
-			if servers, ok := dnsRecordData["name_servers"].([]string); ok {
-				nameServers = servers
-			}
-		}
-
-		// Update the database record with enriched data
-		updateQuery := `
-			UPDATE consolidated_attack_surface_assets 
-			SET 
-				resolved_ips = $2,
-				ssl_info = $3,
-				asn_number = $4,
-				asn_organization = $5,
-				ssl_expiry_date = $6,
-				ssl_issuer = $7,
-				ssl_subject = $8,
-				ssl_version = $9,
-				ssl_cipher_suite = $10,
-				ssl_protocols = $11,
-				status_code = $12,
-				title = $13,
-				web_server = $14,
-				a_records = $15,
-				aaaa_records = $16,
-				cname_records = $17,
-				mx_records = $18,
-				txt_records = $19,
-				ns_records = $20,
-				spf_record = $21,
-				dmarc_record = $22,
-				dkim_record = $23,
-				mail_servers = $24,
-				name_servers = $25,
-				last_ssl_scan = $26,
-				last_dns_scan = $27,
-				last_updated = NOW()
-			WHERE id = $1
-		`
-
-		// Convert arrays to PostgreSQL arrays
-		resolvedIPsArray := "{" + strings.Join(resolvedIPs, ",") + "}"
-		sslProtocolsArray := "{" + strings.Join(sslProtocols, ",") + "}"
-		aRecordsArray := "{" + strings.Join(aRecords, ",") + "}"
-		aaaaRecordsArray := "{" + strings.Join(aaaaRecords, ",") + "}"
-		cnameRecordsArray := "{" + strings.Join(cnameRecords, ",") + "}"
-		mxRecordsArray := "{" + strings.Join(mxRecords, ",") + "}"
-		txtRecordsArray := "{" + strings.Join(txtRecords, ",") + "}"
-		nsRecordsArray := "{" + strings.Join(nsRecords, ",") + "}"
-		mailServersArray := "{" + strings.Join(mailServers, ",") + "}"
-		nameServersArray := "{" + strings.Join(nameServers, ",") + "}"
-
-		var sslInfoJSON []byte
-		if sslInfo != nil {
-			sslInfoJSON, _ = json.Marshal(sslInfo)
-		}
-
-		_, err = dbPool.Exec(context.Background(), updateQuery,
-			fqdn.ID,
-			resolvedIPsArray,
-			sslInfoJSON,
-			asnNumber,
-			asnOrganization,
-			sslExpiryDate,
-			sslIssuer,
-			sslSubject,
-			sslVersion,
-			sslCipherSuite,
-			sslProtocolsArray,
-			statusCode,
-			title,
-			webServer,
-			aRecordsArray,
-			aaaaRecordsArray,
-			cnameRecordsArray,
-			mxRecordsArray,
-			txtRecordsArray,
-			nsRecordsArray,
-			spfRecord,
-			dmarcRecord,
-			dkimRecord,
-			mailServersArray,
-			nameServersArray,
-			lastSSLScan,
-			lastDNSScan,
-		)
-
-		if err != nil {
-			log.Printf("[FQDN ENRICHMENT] Error updating FQDN %s: %v", fqdn.FQDN, err)
-			continue
-		}
-
-		enrichedCount++
-		log.Printf("[FQDN ENRICHMENT] ✓ Successfully enriched domain %d/%d: %s", i+1, len(fqdnsToEnrich), fqdn.FQDN)
-	}
-
-	duration := time.Since(startTime)
-	log.Printf("[FQDN ENRICHMENT] ✅ Successfully enriched %d FQDNs out of %d in %v (avg: %v per domain)",
-		enrichedCount, len(fqdnsToEnrich), duration, duration/time.Duration(len(fqdnsToEnrich)))
-	return enrichedCount, nil
-}
-
 // Optimized enrichment functions with reasonable timeouts for attack surface consolidation
 
 func getSSLInfoFast(domain string) map[string]interface{} {
@@ -3915,10 +3689,7 @@ func getSSLInfoFast(domain string) map[string]interface{} {
 	}
 
 	// 2 second timeout for SSL connections (faster)
-	dialer := &net.Dialer{Timeout: 2 * time.Second}
-	conn, err := tls.DialWithDialer(dialer, "tcp", domain+":443", &tls.Config{
-		InsecureSkipVerify: true,
-	})
+	conn, err := dialTargetTLS(context.Background(), domain+":443", 2*time.Second)
 	if err != nil {
 		return nil
 	}
@@ -3987,7 +3758,7 @@ func getASNInfoFast(domain string) (string, string) {
 	return "", ""
 }
 
-func getHTTPInfoFast(domain string) (int, string, string) {
+func getHTTPInfoFast(ctx context.Context, domain string) (int, string, string) {
 	// Skip obviously non-HTTP domains to save time
 	if strings.Contains(domain, "_") || strings.HasPrefix(domain, "*.") {
 		return 0, "", ""
@@ -4007,7 +3778,15 @@ func getHTTPInfoFast(domain string) (int, string, string) {
 	}
 
 	for _, url := range urls {
-		resp, err := client.Get(url)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			continue
+		}
+		if err := labelRequest(ctx, req); err != nil {
+			log.Printf("[ERROR] %v", err)
+			return 0, "", ""
+		}
+		resp, err := client.Do(req)
 		if err != nil {
 			continue
 		}

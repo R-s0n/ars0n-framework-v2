@@ -28,35 +28,35 @@ summary: JWT attacks: alg none, key confusion and secret cracking.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
-| alg:none | Tool default | On or off | Passed to tool runner. |
-| All tests (-M at, needs a target URL) | Tool default | On or off | Passed to tool runner. |
-| Blank password accepted | Tool default | On or off | Passed to tool runner. |
-| Text that appears ONLY when a token is accepted (`-cv`) | Tool default | string | Passed to tool runner. |
-| Fuzz common claims (-M cc, needs a target URL) | Tool default | On or off | Passed to tool runner. |
-| Cookies (`-rc`) | Tool default | string | Passed to tool runner. |
-| Crack the HMAC secret (needs a wordlist, password or key file) (`-C`) | Tool default | On or off | Passed to tool runner. |
-| Wordlist (`-d`) | Tool default | path | Passed to tool runner. |
-| Fuzz existing claims for errors (-M er, needs a target URL) | Tool default | On or off | Passed to tool runner. |
-| Header (`-rh`) | Tool default | string | Passed to tool runner. |
-| Inject inline JWKS | Tool default | On or off | Passed to tool runner. |
-| JWKS file for asymmetric crypto (`-jw`) | Tool default | path | Passed to tool runner. |
-| JWKS URL you control (`-ju`) | Tool default | string | Passed to tool runner. |
-| Key confusion (needs a public key) | Tool default | On or off | Passed to tool runner. |
-| Key file (for kid attacks) (`-kf`) | Tool default | path | Passed to tool runner. |
-| Do not follow redirects (`-nr`) | Tool default | On or off | Passed to tool runner. |
-| Null signature | Tool default | On or off | Passed to tool runner. |
-| Single password to try (`-p`) | Tool default | string | Passed to tool runner. |
-| Playbook audit (-M pb, needs a target URL) | Tool default | On or off | Passed to tool runner. |
-| POST data to send with the forged request (`-pd`) | Tool default | string | Passed to tool runner. |
-| Private key for asymmetric signing (`-pr`) | Tool default | path | Passed to tool runner. |
-| Psychic signature (ECDSA) | Tool default | On or off | Passed to tool runner. |
-| Public key for key confusion (`-pk`) | Tool default | path | Passed to tool runner. |
-| Max requests per minute (`-rt`) | Tool default | int | Passed to tool runner. |
-| Spoof JWKS (needs a JWKS URL) | Tool default | On or off | Passed to tool runner. |
-| Send forged tokens here (`-t`) | Tool default | string | Passed to tool runner. |
-| Verify the RSA signature against the public key (`-V`) | Tool default | On or off | Passed to tool runner. |
+| No signature (alg: none) | Tool default | On or off | Passed to tool runner. |
+| All checks | Tool default | On or off | Runs every check, which sends many requests. Needs "URL that accepts the token". |
+| Empty password | Tool default | On or off | Passed to tool runner. |
+| Text that shows the token was accepted (`-cv`) | Tool default | string | Text that is on the page only for a logged-in user. Without it, a result only means that the page answered. |
+| Try common claims | Tool default | On or off | Adds claims that other applications use, such as admin. Needs "URL that accepts the token". |
+| Cookies (`-rc`) | name=value | string | name=value |
+| Guess the secret (`-C`) | Tool default | On or off | Works for HMAC tokens. Set a word list, a password or a key file too. Nothing is sent to the target. |
+| Word list (`-d`) | /app/wordlists/... | path | Put the file in the framework's wordlists folder and write its path as /app/wordlists/name. |
+| Look for errors | Tool default | On or off | Puts unusual values in the claims of the token. Needs "URL that accepts the token". |
+| Headers (`-rh`) | Name: value | string | Name: value |
+| Own key inside the token | Tool default | On or off | Passed to tool runner. |
+| Key set file (`-jw`) | /app/wordlists/... | path | A JWKS file. Put the file in the framework's wordlists folder and write its path as /app/wordlists/name. |
+| URL of your key set (`-ju`) | Tool default | string | A JWKS file on a server you control. |
+| Key confusion | Tool default | On or off | Signs the token with the public key of the server. Set "Public key" too. |
+| Key file (`-kf`) | /app/wordlists/... | path | Put the file in the framework's wordlists folder and write its path as /app/wordlists/name. |
+| Do not follow redirects (`-nr`) | off | On or off | off |
+| Empty signature | Tool default | On or off | Passed to tool runner. |
+| Password to try (`-p`) | Tool default | string | Passed to tool runner. |
+| Standard checks | Tool default | On or off | Tries the known attacks on the token. Needs "URL that accepts the token". |
+| Body of the request (`-pd`) | Tool default | string | If you set it, the token is sent with POST. |
+| Private key (`-pr`) | /app/wordlists/... | path | Put the file in the framework's wordlists folder and write its path as /app/wordlists/name. |
+| Zero signature for ECDSA | Tool default | On or off | Works against some old Java versions. |
+| Public key (`-pk`) | /app/wordlists/... | path | Put the file in the framework's wordlists folder and write its path as /app/wordlists/name. |
+| Requests per minute (`-rt`) | no limit | int | no limit |
+| Own key from a URL | Tool default | On or off | Set "URL of your key set" too. |
+| URL that accepts the token (`-t`) | https://example.com/account | string | Changed tokens are sent here. Without it, the scan only shows what the token contains. |
+| Check the RSA signature (`-V`) | Tool default | On or off | Uses the public key. |
 <!-- /generated -->
 
 ## Read the results

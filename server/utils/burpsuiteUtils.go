@@ -3,9 +3,11 @@ package utils
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -17,7 +19,41 @@ const (
 	maxBurpPopulateURLs      = 500
 	maxBurpPopulateBodyBytes = 2 << 20 // 2 MB cap per proxied response
 	burpPopulateWorkers      = 10
+	burpPopulateUserAgent    = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 )
+
+// burpProxy returns the saved Burp proxy, and its address as the person typed it in the settings.
+func burpProxy() (*url.URL, string) {
+	ip, port := GetBurpSuiteProxySettings()
+	shown := net.JoinHostPort(ip, fmt.Sprint(port))
+	if ip == "127.0.0.1" || ip == "localhost" || ip == "::1" {
+		// Inside the container this name is the computer that Burp runs on.
+		ip = "host.docker.internal"
+	}
+	return &url.URL{Scheme: "http", Host: net.JoinHostPort(ip, fmt.Sprint(port))}, shown
+}
+
+// burpErrorPage says what is wrong when the answer is most likely an error page of the proxy, or ""
+// when it is an answer of the target.
+func burpErrorPage(status int) string {
+	if status != http.StatusBadGateway && status != http.StatusGatewayTimeout {
+		return ""
+	}
+	return fmt.Sprintf("answered %d. Burp may not reach this host, or the host is down", status)
+}
+
+// burpFailure says why there was no answer.
+func burpFailure(err error, proxy string) string {
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "proxyconnect" {
+		return fmt.Sprintf("Burp does not answer at %s. Start its proxy, or correct the proxy settings", proxy)
+	}
+	var sent *url.Error
+	if errors.As(err, &sent) {
+		err = sent.Err
+	}
+	return err.Error()
+}
 
 // BurpsuitePopulateResult reports exact delivery outcomes instead of returning a silent nil.
 type BurpsuitePopulateResult struct {
@@ -74,19 +110,11 @@ func PopulateBurpsuiteWithContext(ctx context.Context, urls []string) (Burpsuite
 	}
 	result.Attempted = len(validURLs)
 
-	proxyIP, proxyPort := GetBurpSuiteProxySettings()
-	if proxyIP == "127.0.0.1" || proxyIP == "localhost" || proxyIP == "::1" {
-		proxyIP = "host.docker.internal"
-		log.Printf("[INFO] Detected localhost proxy IP, using host.docker.internal to access host machine")
-	}
-
-	proxyURL, err := url.Parse(fmt.Sprintf("http://%s:%d", proxyIP, proxyPort))
-	if err != nil {
-		return result, fmt.Errorf("failed to parse proxy URL: %w", err)
-	}
+	proxyURL, shownProxy := burpProxy()
 
 	transport := &http.Transport{
-		Proxy: http.ProxyURL(proxyURL),
+		Proxy:       http.ProxyURL(proxyURL),
+		DialContext: TargetEgressDialContext(nil),
 		TLSClientConfig: &tls.Config{
 			InsecureSkipVerify: true,
 		},
@@ -96,12 +124,10 @@ func PopulateBurpsuiteWithContext(ctx context.Context, urls []string) (Burpsuite
 	}
 	defer transport.CloseIdleConnections()
 
-	client := &http.Client{
-		Timeout:   20 * time.Second,
-		Transport: transport,
-	}
+	// Only what was asked for goes through the proxy. A redirect can lead out of scope.
+	client := NewNoFollowClient(&http.Client{Timeout: 20 * time.Second, Transport: transport})
 
-	log.Printf("[INFO] Starting Burpsuite population for %d URLs through proxy %s:%d", len(validURLs), proxyIP, proxyPort)
+	log.Printf("[INFO] Starting Burpsuite population for %d URLs through proxy %s", len(validURLs), shownProxy)
 
 	workers := burpPopulateWorkers
 	if workers > len(validURLs) {
@@ -133,14 +159,14 @@ func PopulateBurpsuiteWithContext(ctx context.Context, urls []string) (Burpsuite
 					mu.Unlock()
 					continue
 				}
-				req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+				req.Header.Set("User-Agent", burpPopulateUserAgent)
 
 				resp, doErr := client.Do(req)
 				if doErr != nil {
 					mu.Lock()
 					result.Failed++
 					if len(result.Errors) < 10 {
-						result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", urlStr, doErr))
+						result.Errors = append(result.Errors, fmt.Sprintf("%s: %s", urlStr, burpFailure(doErr, shownProxy)))
 					}
 					mu.Unlock()
 					continue
@@ -153,6 +179,11 @@ func PopulateBurpsuiteWithContext(ctx context.Context, urls []string) (Burpsuite
 					result.Failed++
 					if len(result.Errors) < 10 {
 						result.Errors = append(result.Errors, fmt.Sprintf("%s: read body: %v", urlStr, readErr))
+					}
+				} else if problem := burpErrorPage(resp.StatusCode); problem != "" {
+					result.Failed++
+					if len(result.Errors) < 10 {
+						result.Errors = append(result.Errors, fmt.Sprintf("%s: %s", urlStr, problem))
 					}
 				} else {
 					result.Succeeded++
@@ -174,8 +205,7 @@ func PopulateBurpsuiteWithContext(ctx context.Context, urls []string) (Burpsuite
 		if len(result.Errors) > 0 {
 			firstErr = ": " + result.Errors[0]
 		}
-		return result, fmt.Errorf("all %d Burp proxy requests failed (verify Burp listener at %s:%d)%s",
-			result.Failed, proxyIP, proxyPort, firstErr)
+		return result, fmt.Errorf("all %d requests through Burp at %s failed%s", result.Failed, shownProxy, firstErr)
 	}
 	return result, nil
 }

@@ -21,7 +21,7 @@ func ComposeSnallygaster(v VectorInput, settings map[string]any, reportPath stri
 
 	parsed, err := url.Parse(v.EvidenceURL)
 	if err != nil || parsed.Host == "" {
-		return nil, []string{"This target is not a URL, so there is no host to scan."}
+		return nil, []string{"This is not a URL. Enter an address that starts with http:// or https://."}
 	}
 
 	args := []string{"-j"}
@@ -69,6 +69,15 @@ func ComposeGitDumper(v VectorInput, settings map[string]any, reportPath string)
 	return []string{"-c", command}, warnings
 }
 
+// replaceDownloadedGitConfig swaps the scanned host's .git/config for a minimal one before any git
+// command runs: git executes programs named in several config keys. git-dumper does the same itself
+// (docker/git-dumper/harden_sanitize.py).
+func replaceDownloadedGitConfig(repoDir string) string {
+	config := shellQuote(repoDir + "/.git/config")
+	return "[ -f " + config + " ] && mv " + config + " " + shellQuote(repoDir+"/.git/config.downloaded") +
+		` ; [ -d ` + shellQuote(repoDir+"/.git") + ` ] && printf '[core]\n\trepositoryformatversion = 0\n\tbare = false\n' > ` + config
+}
+
 // gitManifestScript writes everything the parser needs about a recovered repository.
 //
 // The repository itself is not the finding; what is inside it is. So the manifest records how much
@@ -100,6 +109,11 @@ func gitManifestScript(repoDir, extraDir, reportPath string) string {
 		"find " + roots + " -type f -not -path '*/.git/*' 2>/dev/null | head -200 >> " + out,
 		"echo '## FILECOUNT' >> " + out,
 		"find " + roots + " -type f 2>/dev/null | wc -l >> " + out,
+		// Whether the object store came back. HEAD and config alone are readable files, not a repository.
+		"echo '## OBJECTS' >> " + out,
+		"find " + repo + "/.git/objects -type f -not -path '*/info/*' 2>/dev/null | wc -l >> " + out,
+		"echo '## HEAD' >> " + out,
+		"head -c 200 " + repo + "/.git/HEAD 2>/dev/null >> " + out + " ; echo >> " + out,
 		"echo '## COMMITS' >> " + out,
 		"git -C " + repo + " log --all --oneline 2>/dev/null | head -100 >> " + out,
 		"echo '## SECRETS' >> " + out,
@@ -145,9 +159,11 @@ func ComposeGitTools(v VectorInput, settings map[string]any, reportPath string) 
 	gitURL := gitURLFor(v.EvidenceURL)
 	dumped := reportPath + ".repo"
 
-	script := "mkdir -p " + shellQuote(dumped) + " ; " +
+	// The Dumper hides every error, so a target that does not answer looks like one without a repository.
+	script := curlWithTargetHeaders(v, "bash") + "curl -k -sS --max-time 60 -o /dev/null " +
+		shellQuote(gitURL+"HEAD") + stopWithoutDownload + "mkdir -p " + shellQuote(dumped) + " ; " +
 		"bash /opt/GitTools/Dumper/gitdumper.sh " + shellQuote(gitURL) + " " + shellQuote(dumped) +
-		" </dev/null"
+		" </dev/null ; " + replaceDownloadedGitConfig(dumped)
 
 	extracted := ""
 	if truthySetting(settings["extractCommits"]) {
@@ -155,12 +171,11 @@ func ComposeGitTools(v VectorInput, settings map[string]any, reportPath string) 
 		script += " ; mkdir -p " + shellQuote(extracted) +
 			" ; bash /opt/GitTools/Extractor/extractor.sh " + shellQuote(dumped) + " " +
 			shellQuote(extracted) + " </dev/null"
-		warnings = append(warnings, "Every commit is being rebuilt into its own directory, which is "+
-			"how a credential that was committed and later deleted becomes greppable.")
+		warnings = append(warnings, "The files of every commit are restored, so deleted secrets "+
+			"can be found too.")
 	} else {
-		warnings = append(warnings, "Only the repository is being downloaded. Turn on rebuilding every "+
-			"commit to materialise each historical state, which is the usual reason a secret is still "+
-			"recoverable after it was deleted.")
+		warnings = append(warnings, "Only the repository is downloaded. Turn on \"Restore the "+
+			"files of every commit\" to look for deleted secrets too.")
 	}
 
 	script += " ; " + gitManifestScript(dumped, extracted, reportPath)
@@ -216,19 +231,24 @@ func ComposeTruffleHog(v VectorInput, settings map[string]any, reportPath string
 		map[string]bool{graphqlEndpointsSetting: true}, &warnings)
 
 	if truthySetting(settings["noVerification"]) {
-		warnings = append(warnings, "Live verification is off, so every result is a string that looks "+
-			"like a credential rather than one known to work. Verification is the reason to use this "+
-			"tool over a pattern matcher.")
+		warnings = append(warnings, "The secrets are not tried, so check by hand if they still "+
+			"work.")
 	}
 
 	// --no-update: trufflehog's self-updater downloads replacement binaries at run time. The image
 	// builds a pinned release from source, so nothing should ever swap it out mid-scan.
 	fetched := reportPath + ".body"
-	command := strings.Join([]string{
-		"curl -sSL --max-time 60 -o " + shellQuote(fetched) + " " + shellQuote(v.EvidenceURL),
+	command := curlWithTargetHeaders(v, "sh") + ": > " + shellQuote(fetched) + " ; " +
+		"curl -k -sSL --max-time 60 -o " + shellQuote(fetched) + " " + shellQuote(v.EvidenceURL) +
+		stopWithoutDownload +
 		"trufflehog filesystem " + shellQuote(fetched) + " --json --no-color --no-update " +
-			strings.Join(quoteAll(flags), " ") + " > " + shellQuote(reportPath) + " 2>/dev/null",
-	}, " ; ")
+		strings.Join(quoteAll(flags), " ") + " > " + shellQuote(reportPath)
 
 	return []string{"-c", command}, warnings
 }
+
+// stopWithoutDownload follows a curl command. A scan of a file that never arrived finds nothing, and that
+// says nothing about the page. leakIncomplete reads the message.
+const stopWithoutDownload = " || { echo " + nothingDownloaded + "; exit 0; } ; "
+
+const nothingDownloaded = "nothing-was-downloaded"

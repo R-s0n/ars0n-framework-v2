@@ -10,6 +10,7 @@ import {
   LoadingState,
   MasterDetail,
   PanelHead,
+  useTypedForm,
 } from '../components/ui';
 import { formatCount, matchesQuery } from '../utils/formatters';
 
@@ -201,7 +202,7 @@ export default function ClientIdentityPatternsModal({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  const [form, setForm] = useState(EMPTY_FORM);
+  const [form, setForm, { dirty, load: loadForm, revert }] = useTypedForm(EMPTY_FORM);
   const [selectedId, setSelectedId] = useState(null);
   const [draftMode, setDraftMode] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -234,7 +235,7 @@ export default function ClientIdentityPatternsModal({
       fetchPatterns();
     }
     if (!show) {
-      setForm(EMPTY_FORM);
+      loadForm(EMPTY_FORM);
       setSelectedId(null);
       setDraftMode(false);
       setConfirmDelete(false);
@@ -243,12 +244,12 @@ export default function ClientIdentityPatternsModal({
       setError('');
       setNotice('');
     }
-  }, [show, scopeTargetId, fetchPatterns]);
+  }, [show, scopeTargetId, fetchPatterns, loadForm]);
 
   const setField = (patch) => setForm((prev) => ({ ...prev, ...patch }));
 
   const newPattern = () => {
-    setForm(EMPTY_FORM);
+    loadForm(EMPTY_FORM);
     setSelectedId(null);
     setDraftMode(true);
     setConfirmDelete(false);
@@ -260,7 +261,7 @@ export default function ClientIdentityPatternsModal({
     setSelectedId(p.id);
     setDraftMode(false);
     setConfirmDelete(false);
-    setForm({
+    loadForm({
       id: p.id,
       name: p.name || '',
       category: CATEGORY_META[p.category] ? p.category : 'parameter',
@@ -279,7 +280,7 @@ export default function ClientIdentityPatternsModal({
   const panelOpen = draftMode || Boolean(selectedId);
 
   const savePattern = async () => {
-    if (!canSave || !scopeTargetId) return;
+    if (!canSave || !scopeTargetId) return false;
     setBusy(true);
     setError('');
     setNotice('');
@@ -306,15 +307,18 @@ export default function ClientIdentityPatternsModal({
       const created = await res.json();
       await fetchPatterns();
       if (!form.id && created && created.id) {
-        setForm((prev) => ({ ...prev, id: created.id }));
+        loadForm((prev) => ({ ...prev, id: created.id }));
         setSelectedId(created.id);
         setDraftMode(false);
         setNotice('Pattern saved. Replay it to attach the response the target gives right now.');
       } else {
+        loadForm((prev) => prev);
         setNotice('Pattern updated.');
       }
+      return true;
     } catch (e) {
       setError(e.message);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -333,7 +337,7 @@ export default function ClientIdentityPatternsModal({
         delete next[selectedId];
         return next;
       });
-      setForm(EMPTY_FORM);
+      loadForm(EMPTY_FORM);
       setSelectedId(null);
       setDraftMode(false);
       setConfirmDelete(false);
@@ -354,6 +358,11 @@ export default function ClientIdentityPatternsModal({
       const result = await res.json();
       const previousStatus = p.response_status || 0;
       setPatterns((prev) => prev.map((row) => (row.id === p.id ? { ...row, ...result } : row)));
+      if (result.replay_error) {
+        setSelectedId(p.id);
+        setDraftMode(false);
+        throw new Error(`The request got no answer: ${result.replay_error}. The stored response was not changed.`);
+      }
       setReplayInfo((prev) => ({
         ...prev,
         [p.id]: {
@@ -427,6 +436,9 @@ export default function ClientIdentityPatternsModal({
       }
       closeInFooter
       footerMeta={footerMeta}
+      dirty={dirty}
+      onSaveFromGuard={savePattern}
+      guardBlockedReason={canSave ? null : 'Give the pattern a name to save it.'}
     >
       {!scopeTargetId ? (
         <div className="af-md-empty-wrap">
@@ -444,6 +456,10 @@ export default function ClientIdentityPatternsModal({
           onSelect={(key, item) => {
             if (key !== NEW_DRAFT_KEY) editPattern(item);
           }}
+          dirty={dirty}
+          onSaveBeforeSwitch={savePattern}
+          onDiscardBeforeSwitch={revert}
+          guardBlockedReason={canSave ? null : 'Give the pattern a name to save it.'}
           listAriaLabel="Identity patterns"
           listHead={{
             title: 'Patterns',

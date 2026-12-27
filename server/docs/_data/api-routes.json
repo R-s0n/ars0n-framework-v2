@@ -104,6 +104,12 @@
     },
     {
       "method": "GET",
+      "path": "/api/activity/history",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
       "path": "/api/admin/audit-log",
       "policy": "admin",
       "access": "Admin only"
@@ -112,31 +118,43 @@
       "method": "GET",
       "path": "/api/admin/invites",
       "policy": "admin",
-      "access": "Admin only"
+      "access": "Admin only, from a signed-in browser"
     },
     {
       "method": "POST",
       "path": "/api/admin/invites",
       "policy": "admin",
-      "access": "Admin only"
+      "access": "Admin only, from a signed-in browser"
     },
     {
       "method": "DELETE",
       "path": "/api/admin/invites/{id}",
       "policy": "admin",
-      "access": "Admin only"
+      "access": "Admin only, from a signed-in browser"
     },
     {
       "method": "GET",
       "path": "/api/admin/users",
       "policy": "admin",
-      "access": "Admin only"
+      "access": "Admin only, from a signed-in browser"
     },
     {
       "method": "PATCH",
       "path": "/api/admin/users/{id}",
       "policy": "admin",
-      "access": "Admin only"
+      "access": "Admin only, from a signed-in browser"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/users/{id}/reset-password",
+      "policy": "admin",
+      "access": "Admin only, from a signed-in browser"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/users/{id}/reset-two-factor",
+      "policy": "admin",
+      "access": "Admin only, from a signed-in browser"
     },
     {
       "method": "POST",
@@ -279,44 +297,50 @@
     {
       "method": "POST",
       "path": "/api/api-populator/process",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "GET",
+      "path": "/api/api/ai-api-keys",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "POST",
+      "path": "/api/api/ai-api-keys",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/api/ai-api-keys/{id}",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/api/ai-api-keys/{id}",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "GET",
+      "path": "/api/api/api-keys",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "POST",
+      "path": "/api/api/api-keys",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "GET",
+      "path": "/api/api/api-keys/status",
       "policy": "auth",
-      "access": "Signed-in user (api:write)"
-    },
-    {
-      "method": "GET",
-      "path": "/api/api/ai-api-keys",
-      "policy": "admin",
-      "access": "Admin only"
-    },
-    {
-      "method": "POST",
-      "path": "/api/api/ai-api-keys",
-      "policy": "admin",
-      "access": "Admin only"
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/api/ai-api-keys/{id}",
-      "policy": "admin",
-      "access": "Admin only"
-    },
-    {
-      "method": "PUT",
-      "path": "/api/api/ai-api-keys/{id}",
-      "policy": "admin",
-      "access": "Admin only"
-    },
-    {
-      "method": "GET",
-      "path": "/api/api/api-keys",
-      "policy": "admin",
-      "access": "Admin only"
-    },
-    {
-      "method": "POST",
-      "path": "/api/api/api-keys",
-      "policy": "admin",
-      "access": "Admin only"
+      "access": "Signed-in user (api:read)"
     },
     {
       "method": "DELETE",
@@ -327,6 +351,12 @@
     {
       "method": "PUT",
       "path": "/api/api/api-keys/{id}",
+      "policy": "admin",
+      "access": "Admin only"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/api/api-keys/{id}/select",
       "policy": "admin",
       "access": "Admin only"
     },
@@ -638,6 +668,18 @@
     },
     {
       "method": "GET",
+      "path": "/api/assistant/events",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/assistant/events",
+      "policy": "auth",
+      "access": "Signed-in user (api:write)"
+    },
+    {
+      "method": "GET",
       "path": "/api/attack-surface-asset-counts/{scope_target_id}",
       "policy": "target_param",
       "access": "Target viewer, editor, owner, or admin (api:read)"
@@ -928,7 +970,7 @@
       "method": "POST",
       "path": "/api/auth/extension/pair-code",
       "policy": "auth",
-      "access": "Signed-in user (api:write)"
+      "access": "Signed-in user, from a browser only"
     },
     {
       "method": "POST",
@@ -946,37 +988,37 @@
       "method": "POST",
       "path": "/api/auth/mfa/enroll",
       "policy": "auth",
-      "access": "Signed-in user (api:write)"
+      "access": "Signed-in user, from a browser only"
     },
     {
       "method": "POST",
       "path": "/api/auth/mfa/recovery-codes",
       "policy": "auth",
-      "access": "Signed-in user (api:write)"
+      "access": "Signed-in user, from a browser only"
     },
     {
       "method": "POST",
       "path": "/api/auth/mfa/verify",
       "policy": "auth",
-      "access": "Signed-in user (api:write)"
+      "access": "Signed-in user, from a browser only"
     },
     {
       "method": "POST",
       "path": "/api/auth/password",
       "policy": "auth",
-      "access": "Signed-in user (api:write)"
+      "access": "Signed-in user, from a browser only"
     },
     {
       "method": "GET",
       "path": "/api/auth/sessions",
       "policy": "auth",
-      "access": "Signed-in user (api:read)"
+      "access": "Signed-in user, from a browser only"
     },
     {
       "method": "DELETE",
       "path": "/api/auth/sessions/{id}",
       "policy": "auth",
-      "access": "Signed-in user (api:write)"
+      "access": "Signed-in user, from a browser only"
     },
     {
       "method": "POST",
@@ -994,31 +1036,31 @@
       "method": "GET",
       "path": "/api/auth/tokens",
       "policy": "auth",
-      "access": "Signed-in user (api:read)"
+      "access": "Signed-in user, from a browser only"
     },
     {
       "method": "POST",
       "path": "/api/auth/tokens",
       "policy": "auth",
-      "access": "Signed-in user (api:write)"
+      "access": "Signed-in user, from a browser only"
     },
     {
       "method": "DELETE",
       "path": "/api/auth/tokens/{id}",
       "policy": "auth",
-      "access": "Signed-in user (api:write)"
+      "access": "Signed-in user, from a browser only"
     },
     {
       "method": "GET",
       "path": "/api/auth/webauthn/credentials",
       "policy": "auth",
-      "access": "Signed-in user (api:read)"
+      "access": "Signed-in user, from a browser only"
     },
     {
       "method": "DELETE",
       "path": "/api/auth/webauthn/credentials/{id}",
       "policy": "auth",
-      "access": "Signed-in user (api:write)"
+      "access": "Signed-in user, from a browser only"
     },
     {
       "method": "POST",
@@ -1036,13 +1078,13 @@
       "method": "POST",
       "path": "/api/auth/webauthn/register/begin",
       "policy": "auth",
-      "access": "Signed-in user (api:write)"
+      "access": "Signed-in user, from a browser only"
     },
     {
       "method": "POST",
       "path": "/api/auth/webauthn/register/finish",
       "policy": "auth",
-      "access": "Signed-in user (api:write)"
+      "access": "Signed-in user, from a browser only"
     },
     {
       "method": "DELETE",
@@ -1591,6 +1633,12 @@
       "access": "Target editor, owner, or admin (api:write)"
     },
     {
+      "method": "GET",
+      "path": "/api/consolidated-endpoints/{scope_target_id}/count",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
       "method": "POST",
       "path": "/api/consolidated-endpoints/{scope_target_id}/delete",
       "policy": "target_param",
@@ -1721,6 +1769,12 @@
       "path": "/api/docs/search",
       "policy": "auth",
       "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/encryption-status",
+      "policy": "admin",
+      "access": "Admin only"
     },
     {
       "method": "POST",
@@ -2437,6 +2491,12 @@
       "access": "Target viewer, editor, owner, or admin (api:read)"
     },
     {
+      "method": "GET",
+      "path": "/api/investigate-fqdns/{scope_target_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
       "method": "POST",
       "path": "/api/investigate-fqdns/{scope_target_id}",
       "policy": "target_param",
@@ -2863,12 +2923,6 @@
       "access": "Target viewer, editor, owner, or admin (api:read)"
     },
     {
-      "method": "POST",
-      "path": "/api/metabigor-netd/run",
-      "policy": "target_body",
-      "access": "Target editor, owner, or admin (api:write)"
-    },
-    {
       "method": "DELETE",
       "path": "/api/metabigor/network-range/{id}",
       "policy": "child_resource",
@@ -3104,6 +3158,12 @@
     },
     {
       "method": "GET",
+      "path": "/api/nuclei-templates/count",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "GET",
       "path": "/api/oob-webhook",
       "policy": "auth",
       "access": "Signed-in user (api:read)"
@@ -3299,6 +3359,12 @@
       "path": "/api/replay-request/versions/{id}",
       "policy": "child_resource",
       "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/replay-request/versions/{id}/response",
+      "policy": "child_resource",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
     },
     {
       "method": "POST",
@@ -3500,9 +3566,15 @@
     },
     {
       "method": "POST",
-      "path": "/api/scope-rules/preview",
+      "path": "/api/scope-rules/from-import",
       "policy": "auth",
       "access": "Signed-in user (api:write)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/scope-rules/preview",
+      "policy": "target_body",
+      "access": "Target editor, owner, or admin (api:write)"
     },
     {
       "method": "DELETE",
@@ -4807,5 +4879,5 @@
       "access": "Target viewer, editor, owner, or admin (api:read)"
     }
   ],
-  "total_routes": 801
+  "total_routes": 813
 }

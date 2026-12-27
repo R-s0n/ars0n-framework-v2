@@ -715,7 +715,7 @@ func TestDetectedFlowRunPlanMarksOverBudgetSteps(t *testing.T) {
 	if step.SkipReason != detectedFlowSkipOverBudget {
 		t.Fatalf("the third step must be marked over budget, got %q", step.SkipReason)
 	}
-	if !strings.Contains(step.SkipDetail, "MAX EXECUTED STEPS") {
+	if !strings.Contains(step.SkipDetail, "limit of") {
 		t.Errorf("the reason must name the cap in words, got %q", step.SkipDetail)
 	}
 }
@@ -732,7 +732,7 @@ func TestDetectedFlowRunEveryStopCodeHasASentence(t *testing.T) {
 			t.Errorf("stop code %q has no sentence; 'flow ended' with no reason is the failure this "+
 				"whole mechanism exists to avoid", code)
 		}
-		if !strings.HasPrefix(sentence, "Stopped:") {
+		if !strings.Contains(sentence, "stopped") {
 			t.Errorf("stop code %q must say it stopped, got %q", code, sentence)
 		}
 	}
@@ -815,7 +815,7 @@ func TestDetectedFlowRunStopsAtTheStepBudgetAndNamesIt(t *testing.T) {
 	if run.StoppedBy != detectedFlowStopStepBudget {
 		t.Fatalf("the run must say which cap stopped it, got %q", run.StoppedBy)
 	}
-	if !strings.Contains(run.StoppedDetail, "MAX EXECUTED STEPS") {
+	if !strings.Contains(run.StoppedDetail, "limit of") {
 		t.Errorf("the detail must name the cap in words, got %q", run.StoppedDetail)
 	}
 	if run.Status != detectedFlowRunStopped {
@@ -857,7 +857,7 @@ func TestDetectedFlowRunNamesTheEngagementBudgetWhenThatIsTheCap(t *testing.T) {
 	if run.StoppedBy != detectedFlowStopEngagement {
 		t.Fatalf("the run must name the engagement budget, got %q", run.StoppedBy)
 	}
-	if !strings.Contains(run.StoppedDetail, "ENGAGEMENT REQUEST BUDGET") {
+	if !strings.Contains(run.StoppedDetail, "request limit of this target") {
 		t.Errorf("the detail must name the programme's cap, got %q", run.StoppedDetail)
 	}
 }

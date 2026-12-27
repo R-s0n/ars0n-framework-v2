@@ -78,12 +78,12 @@ function WildcardToolConfigModal({ show, handleClose, activeTarget, tool, onDele
                     onClick={() => onDelegate && onDelegate(data.delegates_to, data)}
                     disabled={!onDelegate}
                   >
-                    Open the existing {data.delegates_to} configuration
+                    Open the {displayName} settings
                   </Button>
                 </div>
                 {!onDelegate && (
                   <div className="af-option-help">
-                    This tool is configured through <code className="af-mono">{data.delegates_to}</code>.
+                    {displayName} has its own settings window.
                   </div>
                 )}
               </div>
@@ -123,7 +123,7 @@ function WildcardToolConfigModal({ show, handleClose, activeTarget, tool, onDele
       metaText={
         hasVocabulary
           ? `${ctl.configuredCount} of ${ctl.optionCount} options set`
-          : 'No configurable options'
+          : 'No settings'
       }
     >
       {!data && <CompanyToolStatusStrip ctl={ctl} />}

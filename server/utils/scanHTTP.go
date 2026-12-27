@@ -150,10 +150,10 @@ func NewScanClient(budget *HostBudget, timeout time.Duration, userAgent string, 
 	}
 	transport := &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
-		DialContext: (&net.Dialer{
+		DialContext: TargetEgressDialContext(&net.Dialer{
 			Timeout:   10 * time.Second,
 			KeepAlive: 30 * time.Second,
-		}).DialContext,
+		}),
 		MaxIdleConns:        100,
 		MaxIdleConnsPerHost: 8,
 		IdleConnTimeout:     60 * time.Second,
@@ -180,6 +180,15 @@ func NewScanClient(budget *HostBudget, timeout time.Duration, userAgent string, 
 	}
 }
 
+// targetHTTP gives the header, User-Agent and rate for this target. A client without a scope takes them
+// from the context.
+func (c *ScanClient) targetHTTP(ctx context.Context) *targetHTTPSource {
+	if c.scope != nil && c.scope.http != nil {
+		return c.scope.http
+	}
+	return targetHTTPOf(ctx)
+}
+
 // Do issues one request, blocking on the host's rate budget first.
 func (c *ScanClient) Do(ctx context.Context, req ScanRequest) ScanResponse {
 	method := strings.ToUpper(strings.TrimSpace(req.Method))
@@ -203,9 +212,16 @@ func (c *ScanClient) Do(ctx context.Context, req ScanRequest) ScanResponse {
 
 	// The host boundary. This is checked before pacing and before the request is built, so an
 	// out-of-scope URL costs nothing and, more importantly, reaches nothing.
-	if c.scope != nil && !c.scope.Allows(parsed.Hostname()) {
+	if c.scope != nil && !c.scope.AllowsURL(req.URL) {
 		c.scope.Refuse(parsed.Hostname())
 		out.Err = fmt.Errorf("%w: %s", ErrOutOfScope, parsed.Hostname())
+		return out
+	}
+
+	source := c.targetHTTP(ctx)
+	target, err := source.get()
+	if err != nil {
+		out.Err = err
 		return out
 	}
 
@@ -215,6 +231,10 @@ func (c *ScanClient) Do(ctx context.Context, req ScanRequest) ScanResponse {
 			out.Err = err
 			return out
 		}
+	}
+	if err := source.wait(ctx); err != nil {
+		out.Err = err
+		return out
 	}
 
 	timeout := req.Timeout
@@ -250,6 +270,7 @@ func (c *ScanClient) Do(ctx context.Context, req ScanRequest) ScanResponse {
 	httpReq.Header.Set("Accept-Encoding", c.pinnedEncoding)
 	httpReq.Header.Set(c.attribution, "endpoint-workflow")
 	httpReq.Header.Set("Accept", "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8")
+	target.addToRequest(httpReq)
 	for k, v := range req.Headers {
 		httpReq.Header.Set(k, v)
 	}

@@ -14,16 +14,24 @@ import (
 	"syscall"
 )
 
-func readBrokerToken() string {
-	if p := strings.TrimSpace(os.Getenv("ARS0N_BROKER_TOKEN_FILE")); p != "" {
+const secretTokenFile = "/run/secrets/ars0n_broker_token"
+
+// readBrokerToken looks where the broker looks, in the same order (docker/docker-broker/token.go). It
+// runs for every command, so a token that the broker makes after the api has started is found too.
+func readBrokerToken(secretFile string) string {
+	if token := strings.TrimSpace(os.Getenv("ARS0N_BROKER_TOKEN")); token != "" {
+		return token
+	}
+	for _, p := range []string{secretFile, strings.TrimSpace(os.Getenv("ARS0N_BROKER_TOKEN_FILE"))} {
+		if p == "" {
+			continue
+		}
 		if b, err := os.ReadFile(p); err == nil && strings.TrimSpace(string(b)) != "" {
 			return strings.TrimSpace(string(b))
 		}
 	}
-	if b, err := os.ReadFile("/run/secrets/ars0n_broker_token"); err == nil && strings.TrimSpace(string(b)) != "" {
-		return strings.TrimSpace(string(b))
-	}
-	return strings.TrimSpace(os.Getenv("ARS0N_BROKER_TOKEN"))
+	fmt.Fprintln(os.Stderr, "docker-shim: there is no broker token yet. Check that the docker-broker container runs.")
+	return ""
 }
 
 func hasInteractiveFlag(args []string) bool {
@@ -46,7 +54,7 @@ func main() {
 	if brokerURL == "" {
 		brokerURL = "http://docker-broker:23750"
 	}
-	token := readBrokerToken()
+	token := readBrokerToken(secretTokenFile)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -135,10 +143,26 @@ func runCopy(ctx context.Context, brokerURL, token, src, dst string) int {
 	return out.ExitCode
 }
 
+// maxStdinBytes is what fits in the broker's request limit once it is base64.
+const maxStdinBytes = 40 << 20
+
+// streamMediaType asks the broker for output while the tool runs. See docker/docker-broker/run.go.
+const streamMediaType = "application/x-ndjson"
+
 func runExec(ctx context.Context, brokerURL, token string, args []string) int {
 	var stdinB64 string
 	if hasInteractiveFlag(args) {
-		if raw, err := io.ReadAll(io.LimitReader(os.Stdin, 32<<20)); err == nil && len(raw) > 0 {
+		raw, err := io.ReadAll(io.LimitReader(os.Stdin, maxStdinBytes+1))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "docker-shim: cannot read stdin: %v\n", err)
+			return 1
+		}
+		if len(raw) > maxStdinBytes {
+			// Refused, not cut: a target list or wordlist missing its end looks like a clean scan.
+			fmt.Fprintf(os.Stderr, "docker-shim: input is larger than %d MB\n", maxStdinBytes>>20)
+			return 1
+		}
+		if len(raw) > 0 {
 			stdinB64 = base64.StdEncoding.EncodeToString(raw)
 		}
 	}
@@ -152,6 +176,7 @@ func runExec(ctx context.Context, brokerURL, token string, args []string) int {
 		return 1
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", streamMediaType)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -161,7 +186,11 @@ func runExec(ctx context.Context, brokerURL, token string, args []string) int {
 		return 1
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusOK && strings.HasPrefix(resp.Header.Get("Content-Type"), streamMediaType) {
+		return copyStream(resp.Body, os.Stdout, os.Stderr)
+	}
 
+	// A broker from before streaming, or a refusal: one JSON object.
 	var out struct {
 		ExitCode  int    `json:"exit_code"`
 		StdoutB64 string `json:"stdout_b64"`
@@ -185,4 +214,32 @@ func runExec(ctx context.Context, brokerURL, token string, args []string) int {
 		}
 	}
 	return out.ExitCode
+}
+
+// copyStream writes a streamed reply out as it arrives and returns the tool's exit code. A reply that
+// ends without an exit code was cut off, which is an error and not an empty success.
+func copyStream(body io.Reader, stdout, stderr io.Writer) int {
+	dec := json.NewDecoder(body)
+	for {
+		var frame struct {
+			Stdout   []byte `json:"o"`
+			Stderr   []byte `json:"e"`
+			ExitCode *int   `json:"exit_code"`
+		}
+		if err := dec.Decode(&frame); err != nil {
+			fmt.Fprintf(stderr, "docker-shim: the broker connection ended before the command did: %v\n", err)
+			return 1
+		}
+		if len(frame.Stdout) > 0 {
+			if _, err := stdout.Write(frame.Stdout); err != nil {
+				return 1
+			}
+		}
+		if len(frame.Stderr) > 0 {
+			_, _ = stderr.Write(frame.Stderr)
+		}
+		if frame.ExitCode != nil {
+			return *frame.ExitCode
+		}
+	}
 }

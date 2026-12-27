@@ -1,0 +1,54 @@
+The fork decides whether S3 is throttling by requesting one fixed bucket that belongs to somebody else.
+When that bucket is closed or removed, every scan without AWS keys skips S3. Ask for a random name
+instead: a normal "no such bucket" answer means S3 is fine, only 429 and 503 mean throttling.
+
+diff --git a/enum_tools/aws_checks.py b/enum_tools/aws_checks.py
+index 19f8d1c..488e26d 100644
+--- a/enum_tools/aws_checks.py
++++ b/enum_tools/aws_checks.py
+@@ -330,6 +330,24 @@ def check_s3_rate_limiting():
+         return True
+ 
+ 
++def s3_http_problem():
++    """
++    Ask S3 for a bucket name that cannot exist. Returns None if S3 answers normally,
++    'throttled' if it asks to slow down and 'unreachable' if there is no answer at all.
++    """
++    import requests
++    import uuid
++
++    for _ in range(3):
++        try:
++            response = requests.get(f"https://{uuid.uuid4().hex}.{S3_URL}/", timeout=10)
++        except requests.exceptions.RequestException:
++            continue
++        return 'throttled' if response.status_code in (429, 503) else None
++
++    return 'unreachable'
++
++
+ def check_s3_buckets_http(names, threads, regions_to_check=None, verbose=False):
+     """
+     HTTP-based S3 bucket enumeration (fallback when no credentials)
+@@ -350,14 +368,18 @@ def check_s3_buckets_http(names, threads, regions_to_check=None, verbose=False):
+     if verbose:
+         print("[*] Checking for AWS rate limiting...")
+     
+-    if check_s3_rate_limiting():
++    s3_problem = s3_http_problem()
++    if s3_problem == 'unreachable':
++        print("[!] AWS S3 COULD NOT BE REACHED. No S3 bucket names were checked.")
++        return
++    if s3_problem:
+         print("")
+         print("="*60)
+         print("🚫 AWS RATE LIMITING DETECTED")
+         print("="*60)
+         print("")
+         print("[!] Your IP address appears to be rate limited by AWS S3.")
+-        print("[!] The test request to a known public bucket returned an unexpected response.")
++        print("[!] The test request was answered with 429 or 503 (slow down).")
+         print("")
+         print("💡 SOLUTIONS:")
+         print("   1. Wait 10-15 minutes and try again")

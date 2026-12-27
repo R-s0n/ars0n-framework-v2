@@ -1,18 +1,19 @@
 package utils
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/jackc/pgx/v5"
 )
 
 type AmassEnumScanStatus struct {
@@ -105,36 +106,16 @@ func ExecuteAmassEnumCompanyScan(scanID string, domains []string, scopeTargetID 
 		return
 	}
 
-	UpdateAmassEnumCompanyScanStatus(scanID, "running", "", "", "", "")
-
-	// Delete existing results for only the domains being scanned (domain-centric approach)
-	for _, domain := range domains {
-		log.Printf("[AMASS-ENUM-COMPANY] [INFO] Clearing existing results for domain: %s", domain)
-
-		// Delete existing cloud domains for this specific domain
-		_, err := dbPool.Exec(context.Background(),
-			`DELETE FROM amass_enum_company_cloud_domains WHERE scope_target_id = $1 AND root_domain = $2`,
-			scopeTargetID, domain)
-		if err != nil {
-			log.Printf("[AMASS-ENUM-COMPANY] [ERROR] Failed to delete existing cloud domains for domain %s: %v", domain, err)
-		}
-
-		// Delete existing DNS records for this specific domain
-		_, err = dbPool.Exec(context.Background(),
-			`DELETE FROM amass_enum_company_dns_records WHERE scope_target_id = $1 AND root_domain = $2`,
-			scopeTargetID, domain)
-		if err != nil {
-			log.Printf("[AMASS-ENUM-COMPANY] [ERROR] Failed to delete existing DNS records for domain %s: %v", domain, err)
-		}
-
-		// Delete existing domain result entry
-		_, err = dbPool.Exec(context.Background(),
-			`DELETE FROM amass_enum_company_domain_results WHERE scope_target_id = $1 AND domain = $2`,
-			scopeTargetID, domain)
-		if err != nil {
-			log.Printf("[AMASS-ENUM-COMPANY] [ERROR] Failed to delete existing domain result for domain %s: %v", domain, err)
-		}
+	scope := LoadScanScope(scopeTargetID)
+	found := len(domains)
+	domains = slices.DeleteFunc(slices.Clone(domains), scope.shutsOutDomain)
+	if len(domains) == 0 && found > 0 {
+		UpdateAmassEnumCompanyScanStatus(scanID, "error", "", scope.NothingInScope(), "", time.Since(startTime).String())
+		return
 	}
+	defer NoteLeftOut("amass_enum_company", scanID, found-len(domains))
+
+	UpdateAmassEnumCompanyScanStatus(scanID, "running", "", "", "", "")
 
 	var allCloudDomains []AmassEnumCloudDomain
 	var allDNSRecords []AmassEnumDNSRecord
@@ -142,7 +123,7 @@ func ExecuteAmassEnumCompanyScan(scanID string, domains []string, scopeTargetID 
 
 	// The per-target Company settings, from the ONE store the Settings screen and the MCP company tool
 	// both write. Absent is the normal case and produces the exact command this runner has always
-	// built, eighteen resolvers and five-hour per-domain timeout included. Loaded ONCE, outside the
+	// built, eighteen resolvers included. Loaded ONCE, outside the
 	// per-domain loop, so every domain in a scan is configured identically.
 	tool, settings, notes := companyRunnerSettings(scopeTargetID, "amass_enum_company")
 	if len(settings) > 0 {
@@ -150,7 +131,7 @@ func ExecuteAmassEnumCompanyScan(scanID string, domains []string, scopeTargetID 
 			scopeTargetID, companySettingsSummary(settings))
 	}
 	settingsRecorded := false
-	failedDomains := 0
+	var failures []companyDomainFailure
 
 	for i, domain := range domains {
 		if ScanStopped(ctx, "amass_enum_company", scanID) {
@@ -163,54 +144,51 @@ func ExecuteAmassEnumCompanyScan(scanID string, domains []string, scopeTargetID 
 		log.Printf("[AMASS-ENUM-COMPANY] [INFO] Using rate limit of %d for Amass scan", rateLimit)
 
 		argv, configNotes := amassEnumCompanyCommandArgs(domain, rateLimit, tool, settings)
+		argv = append(argv, amassScopeArgs(scope)...)
 		if !settingsRecorded {
 			notes = append(notes, configNotes...)
 			companyLogNotes("AMASS-ENUM-COMPANY", notes)
 			settingsRecorded = true
 		}
-		runCtx, runCancel := context.WithTimeout(ctx, 30*time.Minute)
-		cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
-
-		commandsExecuted = append(commandsExecuted, cmd.String())
-		log.Printf("[AMASS-ENUM-COMPANY] [INFO] Executing command: %s", cmd.String())
-
-		var stdout, stderr bytes.Buffer
-		cmd.Stdout = &stdout
-		cmd.Stderr = &stderr
-
-		err := cmd.Run()
-		stopWatch()
-		runCancel()
+		log.Printf("[AMASS-ENUM-COMPANY] [INFO] Executing command: %s", strings.Join(argv, " "))
+		run := runCompanyDomainTool(ctx, scanID, amassRunLimit(argv), argv, "")
+		// Amass exits 0 at its own time limit and does not say so.
+		ownLimit := time.Duration(companyIntSetting(settings, "timeoutMinutes", amassEnumCompanyMinutes)) * time.Minute
+		if run.Err == nil && run.Elapsed >= ownLimit {
+			run.Err = companyDomainLimitError{ownLimit}
+		}
+		commandsExecuted = append(commandsExecuted, run.Command)
 		if ScanStopped(ctx, "amass_enum_company", scanID) {
 			break
 		}
-		if err != nil {
-			// THE RUNNER FAILS OPEN AT THE DOMAIN LEVEL, and this is where it happens: the domain is
-			// skipped and the whole scan is still finalised as 'success' with whatever the other domains
-			// produced. Any setting that can make amass exit non-zero therefore removes a domain from the
-			// results without removing it from the apparent coverage, which is why the count is now
-			// recorded on the scan row rather than only in the log.
-			failedDomains++
-			log.Printf("[AMASS-ENUM-COMPANY] [ERROR] Amass scan failed for domain %s: %v", domain, err)
-			log.Printf("[AMASS-ENUM-COMPANY] [ERROR] stderr output: %s", stderr.String())
+		output, partial, ok := companyDomainOutput(run)
+		if !ok {
+			log.Printf("[AMASS-ENUM-COMPANY] [ERROR] Amass scan failed for domain %s: %v", domain, run.Err)
+			log.Printf("[AMASS-ENUM-COMPANY] [ERROR] stderr output: %s", run.Stderr)
+			failures = append(failures, companyDomainFailure{Domain: domain, Reason: companyDomainFailureReason(run)})
 			continue
 		}
 
-		result := stdout.String()
-		log.Printf("[AMASS-ENUM-COMPANY] [INFO] Amass scan completed for domain %s", domain)
+		result := companyDomainText(output)
+		log.Printf("[AMASS-ENUM-COMPANY] [INFO] Amass scan ended for domain %s (stopped at the time limit: %v)", domain, partial)
 		log.Printf("[AMASS-ENUM-COMPANY] [DEBUG] Raw output length: %d bytes", len(result))
 
-		// Store domain result in the new domain-centric table
-		InsertAmassEnumDomainResult(scopeTargetID, domain, scanID, result)
-
-		// Store raw result for this domain (for legacy scan-specific history)
-		InsertAmassEnumRawResult(scanID, domain, result)
-
-		if result != "" {
-			cloudDomains, dnsRecords := ParseAmassEnumResultsDomainCentric(scopeTargetID, domain, result)
-			allCloudDomains = append(allCloudDomains, cloudDomains...)
-			allDNSRecords = append(allDNSRecords, dnsRecords...)
+		cloudDomains, dnsRecords := ParseAmassEnumResultsDomainCentric(domain, result)
+		if partial && len(cloudDomains)+len(dnsRecords) == 0 {
+			failures = append(failures, companyDomainFailure{Domain: domain, Reason: companyDomainFailureReason(run)})
+			continue
 		}
+		if reason, ok := storeCompanyDomain("AMASS-ENUM-COMPANY", domain, func(tx pgx.Tx) error {
+			return storeAmassEnumDomain(tx, scopeTargetID, domain, scanID, result, cloudDomains, dnsRecords, partial)
+		}); !ok {
+			failures = append(failures, companyDomainFailure{Domain: domain, Reason: reason})
+			continue
+		}
+		if partial {
+			failures = append(failures, companyDomainFailure{Domain: domain, Reason: companyDomainFailureReason(run), Partial: true})
+		}
+		allCloudDomains = append(allCloudDomains, cloudDomains...)
+		allDNSRecords = append(allDNSRecords, dnsRecords...)
 		ReportScanProgress(ctx, "amass_enum_company", scanID, i+1, len(domains), "Domain", domain)
 	}
 
@@ -233,7 +211,7 @@ func ExecuteAmassEnumCompanyScan(scanID string, domains []string, scopeTargetID 
 	result := map[string]interface{}{
 		"cloud_domains":   deduplicatedCloudDomains,
 		"dns_records":     allDNSRecords,
-		"domains_scanned": len(domains),
+		"domains_scanned": companyDomainsStored(failures, len(domains)),
 		"summary": map[string]int{
 			"total_cloud_domains": len(deduplicatedCloudDomains),
 			"aws_domains":         countDomainsByType(deduplicatedCloudDomains, "aws"),
@@ -247,9 +225,9 @@ func ExecuteAmassEnumCompanyScan(scanID string, domains []string, scopeTargetID 
 	execTime := time.Since(startTime).String()
 	commandsStr := strings.Join(commandsExecuted, "; ")
 
-	if note := companyDomainLoopNote("amass_enum_company", failedDomains, len(domains)); note != "" {
-		notes = append(notes, note)
-		log.Printf("[AMASS-ENUM-COMPANY] [WARN] %s", note)
+	finalStatus, errText := companyDomainOutcome("Amass Enum", failures, len(domains))
+	if errText != "" {
+		log.Printf("[AMASS-ENUM-COMPANY] [WARN] %s", errText)
 	}
 	// The command column already records every command that ran. The preamble is appended only when
 	// settings were applied, so a target that configured nothing stores exactly what it stored before.
@@ -257,78 +235,32 @@ func ExecuteAmassEnumCompanyScan(scanID string, domains []string, scopeTargetID 
 		commandsStr += "\n" + preamble
 	}
 
-	finalStatus := "success"
 	if ScanStopped(ctx, "amass_enum_company", scanID) {
 		finalStatus = "cancelled"
 	}
-	UpdateAmassEnumCompanyScanStatus(scanID, finalStatus, string(resultJSON), "", commandsStr, execTime)
+	UpdateAmassEnumCompanyScanStatus(scanID, finalStatus, string(resultJSON), errText, commandsStr, execTime)
 
 	log.Printf("[AMASS-ENUM-COMPANY] [INFO] Amass Enum Company scan completed (scan ID: %s) in %s", scanID, execTime)
 }
 
-func ParseAmassEnumResults(scanID, domain, result string) ([]AmassEnumCloudDomain, []AmassEnumDNSRecord) {
-	log.Printf("[AMASS-ENUM-COMPANY] [INFO] Starting to parse results for scan %s on domain %s", scanID, domain)
-
-	var cloudDomains = []AmassEnumCloudDomain{}
-	var dnsRecords []AmassEnumDNSRecord
-
-	patterns := map[string]*regexp.Regexp{
-		"subdomain": regexp.MustCompile(`([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})`),
-		"dns_a":     regexp.MustCompile(`a_record`),
-		"dns_aaaa":  regexp.MustCompile(`aaaa_record`),
-		"dns_cname": regexp.MustCompile(`cname_record`),
-		"dns_mx":    regexp.MustCompile(`mx_record`),
-		"dns_txt":   regexp.MustCompile(`txt_record`),
-		"dns_ns":    regexp.MustCompile(`ns_record`),
+var (
+	amassHostname = regexp.MustCompile(`([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})`)
+	// The whole relation is matched, because "a_record" is also part of "aaaa_record" and "soa_record".
+	amassRecordRelation = regexp.MustCompile(`-->\s*([a-z]+)_record\s*-->`)
+	amassRecordTypes    = map[string]string{
+		"a": "A", "aaaa": "AAAA", "cname": "CNAME", "mx": "MX", "txt": "TXT", "ns": "NS",
+		"srv": "SRV", "ptr": "PTR", "spf": "SPF", "soa": "SOA",
 	}
+)
 
-	lines := strings.Split(result, "\n")
-	log.Printf("[AMASS-ENUM-COMPANY] [INFO] Processing %d lines of output", len(lines))
-
-	for lineNum, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-
-		log.Printf("[AMASS-ENUM-COMPANY] [DEBUG] Processing line %d: %s", lineNum+1, line)
-
-		if matches := patterns["subdomain"].FindAllString(line, -1); len(matches) > 0 {
-			for _, subdomain := range matches {
-				subdomain = strings.ToLower(subdomain)
-				if IsCloudDomain(subdomain) {
-					cloudType := getCloudDomainType(subdomain)
-					log.Printf("[AMASS-ENUM-COMPANY] [DEBUG] Cloud domain found: %s (type: %s)", subdomain, cloudType)
-					cloudDomains = append(cloudDomains, AmassEnumCloudDomain{
-						ScanID: scanID,
-						Domain: subdomain,
-						Type:   cloudType,
-					})
-				}
-			}
-		}
-
-		for recordType, pattern := range map[string]*regexp.Regexp{
-			"A":     patterns["dns_a"],
-			"AAAA":  patterns["dns_aaaa"],
-			"CNAME": patterns["dns_cname"],
-			"MX":    patterns["dns_mx"],
-			"TXT":   patterns["dns_txt"],
-			"NS":    patterns["dns_ns"],
-		} {
-			if pattern.MatchString(line) {
-				log.Printf("[AMASS-ENUM-COMPANY] [DEBUG] Found DNS record type %s: %s", recordType, line)
-				dnsRecords = append(dnsRecords, AmassEnumDNSRecord{
-					ScanID: scanID,
-					Record: line,
-					Type:   recordType,
-				})
-			}
-		}
+// amassRecordType returns the DNS record type of one line of Amass output, or "" when the line is not
+// a DNS record.
+func amassRecordType(line string) string {
+	m := amassRecordRelation.FindStringSubmatch(line)
+	if m == nil {
+		return ""
 	}
-
-	log.Printf("[AMASS-ENUM-COMPANY] [INFO] Completed parsing results for scan %s - found %d cloud domains, %d DNS records", scanID, len(cloudDomains), len(dnsRecords))
-	return cloudDomains, dnsRecords
+	return amassRecordTypes[m[1]]
 }
 
 func getCloudDomainType(domain string) string {
@@ -367,158 +299,100 @@ func countDomainsByType(domains []AmassEnumCloudDomain, domainType string) int {
 	return count
 }
 
-func InsertAmassEnumCloudDomain(scanID, domain, domainType string) {
-	query := `INSERT INTO amass_enum_cloud_domains (scan_id, domain, type) VALUES ($1, $2, $3)`
-	_, err := dbPool.Exec(context.Background(), query, scanID, domain, domainType)
-	if err != nil {
-		log.Printf("[AMASS-ENUM-COMPANY] [ERROR] Failed to insert cloud domain %s: %v", domain, err)
-		return
+// storeAmassEnumDomain replaces everything stored for one domain. The DNS records and cloud domains go
+// with the domain result, which they reference. A partial run only adds to what is there.
+func storeAmassEnumDomain(tx pgx.Tx, scopeTargetID, domain, scanID, rawOutput string, cloudDomains []AmassEnumCloudDomain, dnsRecords []AmassEnumDNSRecord, partial bool) error {
+	ctx := context.Background()
+	if !partial {
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM amass_enum_company_domain_results WHERE scope_target_id = $1 AND domain = $2`,
+			scopeTargetID, domain); err != nil {
+			return err
+		}
 	}
-	log.Printf("[AMASS-ENUM-COMPANY] [DEBUG] Successfully inserted cloud domain %s with type %s", domain, domainType)
-}
-
-func InsertAmassEnumDNSRecord(scanID, record, recordType string) {
-	query := `INSERT INTO amass_enum_dns_records (scan_id, record, record_type) VALUES ($1, $2, $3)`
-	_, err := dbPool.Exec(context.Background(), query, scanID, record, recordType)
-	if err != nil {
-		log.Printf("[AMASS-ENUM-COMPANY] [ERROR] Failed to insert DNS record: %v", err)
-		return
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO amass_enum_company_domain_results AS stored (scope_target_id, domain, last_scan_id, raw_output, last_scanned_at, updated_at)
+		 VALUES ($1, $2, $3, $4, NOW(), NOW())
+		 ON CONFLICT (scope_target_id, domain) DO UPDATE SET
+			last_scan_id = EXCLUDED.last_scan_id,
+			raw_output = COALESCE(stored.raw_output || E'\n', '') || EXCLUDED.raw_output,
+			last_scanned_at = NOW(), updated_at = NOW()`,
+		scopeTargetID, domain, scanID, rawOutput); err != nil {
+		return err
 	}
-	log.Printf("[AMASS-ENUM-COMPANY] [DEBUG] Successfully inserted DNS record type %s", recordType)
-}
-
-func InsertAmassEnumRawResult(scanID, domain, rawOutput string) {
-	_, err := dbPool.Exec(context.Background(),
+	for _, record := range dnsRecords {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO amass_enum_company_dns_records (scope_target_id, root_domain, record, record_type, last_scanned_at)
+			 VALUES ($1, $2, $3, $4, NOW())
+			 ON CONFLICT (scope_target_id, root_domain, record, record_type) DO NOTHING`,
+			scopeTargetID, domain, record.Record, record.Type); err != nil {
+			return err
+		}
+	}
+	for _, cloudDomain := range cloudDomains {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO amass_enum_company_cloud_domains (scope_target_id, root_domain, cloud_domain, type, last_scanned_at)
+			 VALUES ($1, $2, $3, $4, NOW())
+			 ON CONFLICT (scope_target_id, root_domain, cloud_domain) DO NOTHING`,
+			scopeTargetID, domain, cloudDomain.Domain, cloudDomain.Type); err != nil {
+			return err
+		}
+	}
+	// Kept as the per-scan history of the raw output.
+	_, err := tx.Exec(ctx,
 		`INSERT INTO amass_enum_raw_results (scan_id, domain, raw_output) VALUES ($1, $2, $3)`,
 		scanID, domain, rawOutput)
-	if err != nil {
-		log.Printf("[AMASS-ENUM-COMPANY] [ERROR] Failed to insert raw result: %v", err)
-	}
+	return err
 }
 
-// InsertAmassEnumDomainResult stores domain scan results in the domain-centric table
-func InsertAmassEnumDomainResult(scopeTargetID, domain, scanID, rawOutput string) {
-	_, err := dbPool.Exec(context.Background(),
-		`INSERT INTO amass_enum_company_domain_results (scope_target_id, domain, last_scan_id, raw_output, last_scanned_at, updated_at) 
-		 VALUES ($1, $2, $3, $4, NOW(), NOW())
-		 ON CONFLICT (scope_target_id, domain) 
-		 DO UPDATE SET last_scan_id = $3, raw_output = $4, last_scanned_at = NOW(), updated_at = NOW()`,
-		scopeTargetID, domain, scanID, rawOutput)
-	if err != nil {
-		log.Printf("[AMASS-ENUM-COMPANY] [ERROR] Failed to insert/update domain result: %v", err)
-	}
-}
-
-// ParseAmassEnumResultsDomainCentric parses results and stores them in domain-centric tables
-func ParseAmassEnumResultsDomainCentric(scopeTargetID, domain, result string) ([]AmassEnumCloudDomain, []AmassEnumDNSRecord) {
+// ParseAmassEnumResultsDomainCentric reads one domain's Amass output. It stores nothing.
+func ParseAmassEnumResultsDomainCentric(domain, result string) ([]AmassEnumCloudDomain, []AmassEnumDNSRecord) {
 	log.Printf("[AMASS-ENUM-COMPANY] [INFO] Starting to parse results for domain %s", domain)
 
-	var cloudDomains = []AmassEnumCloudDomain{}
-	var dnsRecords []AmassEnumDNSRecord
-
-	patterns := map[string]*regexp.Regexp{
-		"subdomain": regexp.MustCompile(`([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})`),
-		"dns_a":     regexp.MustCompile(`a_record`),
-		"dns_aaaa":  regexp.MustCompile(`aaaa_record`),
-		"dns_cname": regexp.MustCompile(`cname_record`),
-		"dns_mx":    regexp.MustCompile(`mx_record`),
-		"dns_txt":   regexp.MustCompile(`txt_record`),
-		"dns_ns":    regexp.MustCompile(`ns_record`),
-	}
+	cloudDomains := []AmassEnumCloudDomain{}
+	dnsRecords := []AmassEnumDNSRecord{}
+	seenCloudDomains := make(map[string]bool)
 
 	lines := strings.Split(result, "\n")
 	log.Printf("[AMASS-ENUM-COMPANY] [INFO] Processing %d lines of output", len(lines))
 
-	for lineNum, line := range lines {
+	for _, line := range lines {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
 
-		log.Printf("[AMASS-ENUM-COMPANY] [DEBUG] Processing line %d: %s", lineNum+1, line)
+		recordType := amassRecordType(line)
+		if recordType != "" {
+			dnsRecords = append(dnsRecords, AmassEnumDNSRecord{Record: line, Type: recordType})
+		}
 
-		// Extract subdomains using regex
-		if matches := patterns["subdomain"].FindAllString(line, -1); len(matches) > 0 {
-			for _, subdomain := range matches {
-				subdomain = strings.ToLower(subdomain)
-				if IsCloudDomain(subdomain) {
-					cloudType := getCloudDomainType(subdomain)
-					log.Printf("[AMASS-ENUM-COMPANY] [DEBUG] Cloud domain found: %s (type: %s)", subdomain, cloudType)
-
-					// Add to return array (will be deduplicated later)
-					cloudDomains = append(cloudDomains, AmassEnumCloudDomain{
-						Domain: subdomain,
-						Type:   cloudType,
-					})
-				}
+		// A name or mail server belongs to the DNS provider, so it is a DNS record of this domain but
+		// not one of its cloud assets.
+		if recordType == "NS" || recordType == "MX" {
+			continue
+		}
+		for _, subdomain := range amassHostname.FindAllString(line, -1) {
+			subdomain = strings.ToLower(subdomain)
+			if !IsCloudDomain(subdomain) || seenCloudDomains[subdomain] {
+				continue
 			}
-		}
-
-		// Parse DNS records
-		for recordType, pattern := range map[string]*regexp.Regexp{
-			"A":     patterns["dns_a"],
-			"AAAA":  patterns["dns_aaaa"],
-			"CNAME": patterns["dns_cname"],
-			"MX":    patterns["dns_mx"],
-			"TXT":   patterns["dns_txt"],
-			"NS":    patterns["dns_ns"],
-		} {
-			if pattern.MatchString(line) {
-				log.Printf("[AMASS-ENUM-COMPANY] [DEBUG] Found DNS record type %s: %s", recordType, line)
-
-				// Add to return array
-				dnsRecords = append(dnsRecords, AmassEnumDNSRecord{
-					Record: line,
-					Type:   recordType,
-				})
-
-				// Insert DNS records immediately (these are typically unique)
-				_, err := dbPool.Exec(context.Background(),
-					`INSERT INTO amass_enum_company_dns_records (scope_target_id, root_domain, record, record_type, last_scanned_at) 
-					 VALUES ($1, $2, $3, $4, NOW())
-					 ON CONFLICT (scope_target_id, root_domain, record, record_type) 
-					 DO UPDATE SET last_scanned_at = NOW()`,
-					scopeTargetID, domain, line, recordType)
-				if err != nil {
-					log.Printf("[AMASS-ENUM-COMPANY] [ERROR] Failed to insert DNS record: %v", err)
-				}
-			}
+			seenCloudDomains[subdomain] = true
+			cloudType := getCloudDomainType(subdomain)
+			log.Printf("[AMASS-ENUM-COMPANY] [DEBUG] Cloud domain found: %s (type: %s)", subdomain, cloudType)
+			cloudDomains = append(cloudDomains, AmassEnumCloudDomain{Domain: subdomain, Type: cloudType})
 		}
 	}
 
-	// Deduplicate cloud domains before storing (like original approach)
-	uniqueCloudDomains := make(map[string]AmassEnumCloudDomain)
-	for _, cloudDomain := range cloudDomains {
-		uniqueCloudDomains[cloudDomain.Domain] = cloudDomain
-	}
-
-	// Convert back to slice and insert deduplicated domains
-	deduplicatedCloudDomains := make([]AmassEnumCloudDomain, 0, len(uniqueCloudDomains))
-	for _, cloudDomain := range uniqueCloudDomains {
-		// Insert into domain-centric cloud domains table
-		_, err := dbPool.Exec(context.Background(),
-			`INSERT INTO amass_enum_company_cloud_domains (scope_target_id, root_domain, cloud_domain, type, last_scanned_at) 
-			 VALUES ($1, $2, $3, $4, NOW())
-			 ON CONFLICT (scope_target_id, root_domain, cloud_domain) 
-			 DO UPDATE SET type = $4, last_scanned_at = NOW()`,
-			scopeTargetID, domain, cloudDomain.Domain, cloudDomain.Type)
-		if err != nil {
-			log.Printf("[AMASS-ENUM-COMPANY] [ERROR] Failed to insert cloud domain: %v", err)
-		}
-
-		deduplicatedCloudDomains = append(deduplicatedCloudDomains, cloudDomain)
-	}
-
-	log.Printf("[AMASS-ENUM-COMPANY] [INFO] Completed parsing results for domain %s - found %d unique cloud domains from %d total discoveries, %d DNS records",
-		domain, len(deduplicatedCloudDomains), len(cloudDomains), len(dnsRecords))
-
-	return deduplicatedCloudDomains, dnsRecords
+	log.Printf("[AMASS-ENUM-COMPANY] [INFO] Completed parsing results for domain %s - found %d unique cloud domains, %d DNS records",
+		domain, len(cloudDomains), len(dnsRecords))
+	return cloudDomains, dnsRecords
 }
 
-func UpdateAmassEnumCompanyScanStatus(scanID, status, result, stderr, command, execTime string) {
+func UpdateAmassEnumCompanyScanStatus(scanID, status, result, errText, command, execTime string) {
 	log.Printf("[AMASS-ENUM-COMPANY] [INFO] Updating scan status for %s to %s", scanID, status)
-	query := `UPDATE amass_enum_company_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	query := `UPDATE amass_enum_company_scans SET status = $1, result = $2, error = NULLIF($3, ''), command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
+	_, err := SaveScanRow(query, status, result, errText, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[AMASS-ENUM-COMPANY] [ERROR] Failed to update scan status for %s: %v", scanID, err)
 	} else {

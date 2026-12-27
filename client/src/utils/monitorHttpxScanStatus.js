@@ -1,46 +1,12 @@
-import { pollTimeout } from './scanPolling';
-import { isLiveStatus } from './formatters';
-import fetchHttpxScans from './fetchHttpxScans';
+import { listMonitor } from './scanMonitors';
 
-const monitorHttpxScanStatus = async (
-  activeTarget,
-  setHttpxScans,
-  setMostRecentHttpxScan,
-  setIsHttpxScanning,
-  setMostRecentHttpxScanStatus
-) => {
-  if (!activeTarget) {
-    setHttpxScans([]);
-    setMostRecentHttpxScan(null);
-    setIsHttpxScanning(false);
-    setMostRecentHttpxScanStatus(null);
-    return;
-  }
+// The list has no output in it, so the newest run is always read from its own route.
+const scanUrl = (scanId) => `/api/httpx/${scanId}`;
 
-  try {
-    const scanDetails = await fetchHttpxScans(activeTarget, setHttpxScans, setMostRecentHttpxScan, setMostRecentHttpxScanStatus);
-    
-    if (scanDetails && isLiveStatus(scanDetails.status, { pendingMeans: 'running' })) {
-      setIsHttpxScanning(true);
-      pollTimeout(() => {
-        monitorHttpxScanStatus(
-          activeTarget,
-          setHttpxScans,
-          setMostRecentHttpxScan,
-          setIsHttpxScanning,
-          setMostRecentHttpxScanStatus
-        );
-      }, 5000);
-    } else {
-      setIsHttpxScanning(false);
-    }
-  } catch (error) {
-    console.error('Error monitoring httpx scan status:', error);
-    setHttpxScans([]);
-    setMostRecentHttpxScan(null);
-    setIsHttpxScanning(false);
-    setMostRecentHttpxScanStatus(null);
-  }
-};
+const monitorHttpxScanStatus = listMonitor('httpx', {
+  rowsOf: (answer) => answer?.scans,
+  statusUrl: scanUrl,
+  detailUrl: scanUrl,
+});
 
-export default monitorHttpxScanStatus; 
+export default monitorHttpxScanStatus;

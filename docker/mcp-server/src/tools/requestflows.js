@@ -142,7 +142,7 @@ const replayRequestSchema = z.object({
 
   target_id: z.string().uuid().optional().describe(
     'search_captures / list_findings: the URL scope target UUID. On load_finding it is optional ' +
-    'and only narrows the search.'),
+    'and only narrows the search. On send without a base_url it decides http or https.'),
   capture_id: z.string().uuid().optional().describe(
     'get_capture: the capture\'s own UUID, the "id" field search_captures returns. It is not the ' +
     'scope target id and not a flow id.'),
@@ -208,13 +208,17 @@ const replayRequestSchema = z.object({
   base_url: z.string().optional().describe(
     'send: scheme://host to aim the bytes at, e.g. https://app.example.com. It WINS over the ' +
     'request\'s own Host header, which is how you re-point a captured request at another ' +
-    'environment without editing it. Required only when the request carries no Host header.'),
+    'environment without editing it. Required only when the request carries no Host header. Without ' +
+    'it and without target_id the request goes over https.'),
   raw_mode: z.boolean().optional().describe(
     'send: send the bytes as typed instead of recomputing Content-Length to match the body. Turn ' +
     'this ON for a request-smuggling probe, where the disagreement between Content-Length and ' +
     'Transfer-Encoding IS the payload and "helpfully" repairing it turns the test into an ' +
     'ordinary POST. The response carries a note when Go\'s HTTP client will still re-frame what ' +
     'you wrote, which it does for chunked bodies - read it before concluding the target is safe.'),
+  send_out_of_scope: z.boolean().optional().describe(
+    'send: a request that leaves the scope of the target is not sent, and the result says ' +
+    'out_of_scope. Pass true only after the user has read that and told you to send it.'),
   follow_redirects: z.boolean().optional().describe(
     'send: follow the chain and return EVERY hop, not just the destination. Off by default, ' +
     'because a 302 followed silently is a 302 you cannot see. Credentials are dropped at a host ' +
@@ -328,6 +332,8 @@ async function replayRequest(params) {
         res = await apiPost('/replay-request/send', {
           raw_request: params.raw_request,
           base_url: params.base_url || '',
+          scope_target_id: params.target_id || await activeTargetID() || '',
+          send_out_of_scope: Boolean(params.send_out_of_scope),
           raw_mode: Boolean(params.raw_mode),
           follow_redirects: Boolean(params.follow_redirects),
           max_redirects: params.max_redirects || 0,
@@ -480,6 +486,9 @@ const manageRequestVersionsSchema = z.object({
   raw_mode: z.boolean().optional().describe(
     'send: send the stored bytes as they are instead of recomputing Content-Length. Same rule as ' +
     'replay_request: on for a smuggling probe, off otherwise.'),
+  send_out_of_scope: z.boolean().optional().describe(
+    'send: a request that leaves the scope of the target is not sent, and the result says ' +
+    'out_of_scope. Pass true only after the user has read that and told you to send it.'),
 
   max_results: z.number().optional().describe(
     `list: versions to return (default ${VERSION_LIST_DEFAULT}, max 1000).`),
@@ -635,6 +644,7 @@ async function manageRequestVersions(params) {
       try {
         res = await apiPost(`/replay-request/versions/${params.version_id}/send`, {
           base_url: params.base_url || '',
+          send_out_of_scope: Boolean(params.send_out_of_scope),
           raw_mode: Boolean(params.raw_mode),
         });
       } catch (err) {
@@ -1202,6 +1212,7 @@ async function readSections(targetID, pairs) {
           // Absent means no scan row at all, which is different from a scan that ran clean.
           scan_status: scan ? scan.status : undefined,
           verdict: scan ? scan.verdict : undefined,
+          verdict_reason: scan ? scan.verdict_reason : undefined,
           scan_completed_at: scan ? scan.completed_at : undefined,
           findings: findings.length,
           loadable: findings.filter((f) => sendableBytesOf(f).bytes).length,
@@ -1497,6 +1508,10 @@ function projectSendResult(res, params) {
     out.send_error = res.error;
     out.note = 'The request was attempted and this is what happened. It is a result about the ' +
                'target, not a broken call.';
+    if (res.out_of_scope) {
+      out.out_of_scope = true;
+      out.note = 'Nothing was sent. Tell the user what send_error says and let them decide.';
+    }
   }
   // Raised only when the transport is about to overrule something written on purpose, so it is
   // rare enough to mean something. Never drop it.

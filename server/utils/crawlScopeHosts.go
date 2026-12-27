@@ -73,7 +73,9 @@ func GetManualCrawlHosts(w http.ResponseWriter, r *http.Request) {
 	adjacent := 0
 	inScope := 0
 	authHosts := 0
-	for _, h := range hosts {
+	targets := visibleURLTargets(r.Context())
+	for i, h := range hosts {
+		hosts[i].ExistingTargetID = targets[h.Host]
 		if !h.IsDirect {
 			adjacent++
 		}
@@ -166,7 +168,6 @@ func loadCrawlHosts(scopeTargetID string) ([]CrawlHost, error) {
 		}
 	}
 
-	targets := existingURLTargets()
 	primary := strings.ToLower(scopeTargetHost(scopeTargetID))
 	primaryDomain := RegistrableDomain(primary)
 
@@ -189,7 +190,6 @@ func loadCrawlHosts(scopeTargetID string) ([]CrawlHost, error) {
 		}
 		h.WithinTargetDomain = h.Host == primary ||
 			(primaryDomain != "" && hostWithinDomain(h.Host, primaryDomain))
-		h.ExistingTargetID = targets[h.Host]
 	}
 
 	sort.SliceStable(out, func(i, j int) bool {
@@ -201,10 +201,15 @@ func loadCrawlHosts(scopeTargetID string) ([]CrawlHost, error) {
 	return out, nil
 }
 
-// existingURLTargets maps host to scope target id for every URL target already configured.
-func existingURLTargets() map[string]string {
+// visibleURLTargets maps host to scope target id for every URL target the caller can see. One that is
+// hidden from the caller stays out: its id, or a refusal to add the host, would reveal it.
+func visibleURLTargets(ctx context.Context) map[string]string {
 	out := map[string]string{}
-	rows, err := dbPool.Query(context.Background(),
+	allowed, err := AccessibleScopeTargetIDSet(ctx, AuthUserFromContext(ctx))
+	if err != nil {
+		return out
+	}
+	rows, err := dbPool.Query(ctx,
 		`SELECT id, scope_target FROM scope_targets WHERE type = 'URL'`)
 	if err != nil {
 		return out
@@ -212,7 +217,7 @@ func existingURLTargets() map[string]string {
 	defer rows.Close()
 	for rows.Next() {
 		var id, target string
-		if rows.Scan(&id, &target) != nil {
+		if rows.Scan(&id, &target) != nil || (allowed != nil && !allowed[id]) {
 			continue
 		}
 		if h := hostFromScopeTarget(target); h != "" {
@@ -345,6 +350,7 @@ func SetManualCrawlHostScope(w http.ResponseWriter, r *http.Request) {
 // would be useless.
 func PromoteManualCrawlHosts(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+	ctx := r.Context()
 	scopeTargetID := mux.Vars(r)["scope_target_id"]
 
 	var req struct {
@@ -366,7 +372,22 @@ func PromoteManualCrawlHosts(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	existing := existingURLTargets()
+	// The new targets are as visible as the one the hosts were seen from, or a restricted target's
+	// hosts would show up in everyone's list.
+	var visibility string
+	if err := dbPool.QueryRow(ctx, `SELECT COALESCE(visibility, 'workspace') FROM scope_targets WHERE id = $1`,
+		scopeTargetID).Scan(&visibility); err != nil {
+		log.Printf("[CRAWL-HOSTS] read target %s: %v", scopeTargetID, err)
+		writeJSONError(w, http.StatusInternalServerError, "internal_error", "Could not read this target. Try again.")
+		return
+	}
+	user := AuthUserFromContext(ctx)
+	createdBy := ""
+	if user != nil {
+		createdBy = user.ID
+	}
+
+	existing := visibleURLTargets(ctx)
 	created := []string{}
 	skipped := []string{}
 	failed := map[string]string{}
@@ -385,15 +406,27 @@ func PromoteManualCrawlHosts(w http.ResponseWriter, r *http.Request) {
 		if scheme == "" {
 			scheme = "https"
 		}
-		target := scheme + "://" + host
-
-		var newID string
-		err := dbPool.QueryRow(context.Background(), `
-			INSERT INTO scope_targets (type, mode, scope_target, active)
-			VALUES ('URL', 'Passive', $1, false)
-			RETURNING id`, target).Scan(&newID)
+		target, err := NormalizeScopeTargetValue("URL", scheme+"://"+host)
 		if err != nil {
 			failed[host] = err.Error()
+			continue
+		}
+
+		newID, exists, err := insertScopeTarget(ctx, user, newScopeTarget{
+			Type:       "URL",
+			Mode:       "Passive",
+			Value:      target,
+			Visibility: visibility,
+			CreatedBy:  createdBy,
+			AccessFrom: scopeTargetID,
+		})
+		if err != nil {
+			log.Printf("[CRAWL-HOSTS] add %s: %v", target, err)
+			failed[host] = "Could not be added. Try again."
+			continue
+		}
+		if exists {
+			skipped = append(skipped, host)
 			continue
 		}
 		existing[host] = newID
@@ -545,9 +578,9 @@ func PurgeOutOfScopeCaptures(w http.ResponseWriter, r *http.Request) {
 	// corpus over a misconfiguration is exactly the destructive outcome this feature exists to avoid.
 	if inScopeHosts == 0 {
 		writeJSONError(w, http.StatusBadRequest, "boundary_admits_nothing",
-			fmt.Sprintf("The current boundary (%s) admits NONE of this target's captured hosts, so a "+
-				"purge would delete every capture. That usually means the scope rules are all disabled "+
-				"or all denies. Refusing; check the boundary first.", scope.Describe()))
+			fmt.Sprintf("No captured host is inside the current scope (%s), so this would delete every "+
+				"capture. Nothing was deleted. Check the scope rules first. They may all be off or all "+
+				"set to deny.", scope.Describe()))
 		return
 	}
 

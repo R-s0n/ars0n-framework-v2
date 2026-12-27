@@ -3,6 +3,7 @@ package utils
 import (
 	"compress/gzip"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -204,18 +205,25 @@ func allowPrivateTargets() bool {
 }
 
 // TargetEgressDialContext enforces SSRF egress protection for control-plane target HTTP clients:
+//   - The framework's own services (ownServices.go) are ALWAYS blocked, by name and by address.
 //   - Cloud IMDS endpoints (169.254.169.254, 169.254.170.2, fd00:ec2::254, metadata.google.internal)
 //     are ALWAYS blocked unconditionally (even in local mode or with ARS0N_ALLOW_PRIVATE_TARGETS=true).
 //   - In ARS0N_PUBLIC_MODE=true (unless ARS0N_ALLOW_PRIVATE_TARGETS=true), delegates to SafeDialContext
 //     to block loopback, RFC1918 private, link-local, CGNAT, and DNS rebinding to internal hosts.
 //   - In local dev / lab mode (non-public or ARS0N_ALLOW_PRIVATE_TARGETS=true), pins DNS and blocks
-//     only cloud metadata while still allowing localhost/RFC1918 test labs.
+//     only cloud metadata and own services while still allowing localhost/RFC1918 test labs.
 func TargetEgressDialContext(dialer *net.Dialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	if dialer == nil {
 		dialer = &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	}
+	guarded := *dialer
+	guarded.ControlContext = refuseOwnService
+	dialer = &guarded
 	strictDial := SafeDialContext(dialer)
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if host, _, err := net.SplitHostPort(addr); err == nil && isOwnServiceName(host) {
+			return nil, fmt.Errorf("%w: %q is a service of the framework itself", ErrBlockedDestination, host)
+		}
 		if IsPublicMode() && !allowPrivateTargets() {
 			return strictDial(ctx, network, addr)
 		}
@@ -255,6 +263,26 @@ func TargetEgressDialContext(dialer *net.Dialer) func(ctx context.Context, netwo
 		}
 		return nil, lastErr
 	}
+}
+
+// dialTargetTLS opens a TLS connection to a target and accepts any certificate.
+func dialTargetTLS(ctx context.Context, addr string, timeout time.Duration) (*tls.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := TargetEgressDialContext(nil)(ctx, "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	conn := tls.Client(raw, &tls.Config{ServerName: host, InsecureSkipVerify: true})
+	if err := conn.HandshakeContext(ctx); err != nil {
+		raw.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 // WrapTransportWithEgressGuard returns a cloned *http.Transport with TargetEgressDialContext wired

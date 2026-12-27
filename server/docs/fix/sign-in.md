@@ -29,17 +29,48 @@ docker logs ars0n-framework-v2-api-1 2>&1 | grep -i bootstrap
 
 You can also set `ARS0N_BOOTSTRAP_TOKEN` in `.env` before starting `api`. Once the first admin account is created, `/setup` locks permanently.
 
-### Locked out of TOTP authenticator or lost phone
+### Lost password
 
-1. Sign in with your username and password.
-2. On the second-factor prompt, enter one of the one-time **recovery codes** you saved when enabling TOTP.
-3. Open **Account & Security**, disable the lost authenticator, and enroll a new device or Passkey.
+If another admin can sign in, ask them. They open **Team and audit log**, **Users**, choose **Reset password** on your row, and pass the new password on to you.
 
-If you lost both your authenticator and all recovery codes on a multi-user install, ask an `admin` to reset your MFA. On a single-admin self-hosted install with direct database access, back up PostgreSQL first and inspect the `users` table before clearing `totp_enabled` / `totp_secret_enc`.
+If nobody can sign in, run this in the folder that holds `docker-compose.yml`, with your own email address:
+
+```bash
+docker compose exec api ./main reset-password you@example.com
+```
+
+It prints a new random password once. Sign in with it, then choose your own under **Account security**, **Two-factor and password**.
+
+The command also turns off the authenticator app and its recovery codes, and signs you out of every browser. Passkeys and API tokens keep working. It adds an entry to the audit log.
+
+If you do not remember the email address, run the command with any address. It lists the accounts that exist.
+
+If signing in then says there were too many attempts, wait 15 minutes or run `docker compose restart api`.
+
+### Lost phone or authenticator app
+
+1. Sign in with your email address and password.
+2. On the second-factor step, choose **Use a single-use recovery code instead** and enter one of the codes you saved.
+3. Open **Account security**, **Two-factor and password**, and click **Rotate TOTP secret** to set up the new device. The old one stops working when you verify a code from the new one.
+
+Without recovery codes, ask an admin to choose **Reset two-factor** on your row under **Team and audit log**, **Users**. If you are the only admin, use the command under **Lost password** above.
 
 ### TOTP codes fail after an update or server move
 
-Your Master KEK (`ARS0N_MASTER_KEY` or `/app/temp/.ars0n_master_key` in the `api_secrets` volume) does not match the key used when TOTP was enrolled. Restore the original encryption key and restart `api`. See [Restore a backup](../run/restore-a-backup.md).
+The page says that the server cannot check authenticator codes. Your Master KEK (`ARS0N_MASTER_KEY` or `/app/temp/.ars0n_master_key` in the `api_secrets` volume) does not match the key used when TOTP was enrolled. Sign in with a recovery code, or put the original key back. See [How secrets are stored](../security/how-secrets-are-stored.md).
+
+### The database is not answering
+
+You are still signed in, and nothing is wrong with your password. The database is restarting or has stopped. The page tries again by itself every few seconds. If the message stays, look at the database:
+
+```bash
+docker compose ps db
+docker compose up -d --wait db
+```
+
+### Passkey button is missing
+
+Passkeys need a hostname. On the machine that runs the framework, open `http://localhost` and not `http://127.0.0.1`. On a server, open its domain name over `https://` and not its IP address.
 
 ### Passkey prompt fails on a server
 

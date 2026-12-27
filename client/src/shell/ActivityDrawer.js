@@ -14,6 +14,7 @@ import { buildCancelConfirm, shouldConfirmCancel } from '../scan/cancelRoutes';
 import { formatActivityCancelledLine } from '../scan/activityMapper';
 import { cancelDiscards } from '../data/toolNames';
 import {
+  countOf,
   formatCount,
   formatDuration,
   formatElapsedClock,
@@ -63,7 +64,7 @@ export function toActivityJob(scan) {
 
   const resultSummary = scan.resultSummary || (
     typeof scan.resultCount === 'number' && scan.resultNoun
-      ? `${formatCount(scan.resultCount)} ${scan.resultNoun}`
+      ? countOf(scan.resultCount, scan.resultNoun)
       : null
   );
 
@@ -108,7 +109,7 @@ function isAgentStarted(startedBy) {
   return startedBy?.via === 'mcp';
 }
 
-function RunningJobRow({
+export function RunningJobRow({
   job,
   autoScan,
   activeTargetId,
@@ -139,7 +140,7 @@ function RunningJobRow({
   let linkHref = null;
   if (job.kind === 'wildfire') {
     const total = job.progress?.total || 0;
-    linkText = total > 0 ? `${formatCount(total)} targets` : 'Global scans';
+    linkText = total > 0 ? countOf(total, 'targets') : 'Global scans';
     linkHref = '#/global-scans';
   } else if (job.kind === 'slowburn') {
     linkText = 'HackerOne programs';
@@ -334,13 +335,13 @@ function FinishedJobRow({
   onCloseDrawer,
 }) {
   const metaParts = [];
+  // The reason of a failure can take several lines, so it gets its own line above the time.
+  const failure = job.status === 'failed' ? job.error : '';
   if (job.status === 'completed') {
     if (job.resultSummary) metaParts.push(job.resultSummary);
     if (job.durationMs) metaParts.push(formatDuration(job.durationMs));
   } else if (job.status === 'partial') {
     if (job.partialReason) metaParts.push(job.partialReason);
-  } else if (job.status === 'failed') {
-    if (job.error) metaParts.push(job.error);
   } else if (job.status === 'cancelled') {
     if (job.stop) {
       metaParts.push(formatActivityCancelledLine(job));
@@ -363,7 +364,7 @@ function FinishedJobRow({
     <div className="af-activity-fin" data-finished-key={job.jobKey}>
       <div className="af-activity-row-head">
         <span className="af-activity-job-title">{job.displayTitle}</span>
-        <StatusPill status={job.status} />
+        <StatusPill status={job.status} label={job.rawScan?.statusLabel} />
       </div>
       {locationText && (
         linkHref ? (
@@ -389,6 +390,7 @@ function FinishedJobRow({
       {isAgentStarted(job.startedBy) && (
         <span className="af-activity-hint">Started by AI agent</span>
       )}
+      {failure && <div className="af-activity-hint">{failure}</div>}
       <div className="af-activity-hint">
         {metaParts.length > 0 && (
           <>
@@ -586,7 +588,8 @@ export function ActivityButton() {
       onClick={toggleDrawer}
     >
       {anyRunning && <span className="af-tb-spin" aria-hidden="true" />}
-      <span>Activity</span>
+      {!anyRunning && <i className="bi bi-activity af-tb-phone-ico" aria-hidden="true" />}
+      <span className="af-tb-label">Activity</span>
       {liveCount > 0 && (
         <span className="af-badge af-tb-activity-count">{formatCount(liveCount)}</span>
       )}
@@ -741,6 +744,10 @@ export default function ActivityDrawer() {
             Activity
           </h2>
           <p className="af-activity-head-hint">{headParts.join(' \u00b7 ')}</p>
+          <p className="af-activity-head-links">
+            <a href="#/activity" onClick={() => closeDrawer(false)}>History</a>
+            <a href="#/ai" onClick={() => closeDrawer(false)}>AI mode</a>
+          </p>
         </div>
         <button
           type="button"
