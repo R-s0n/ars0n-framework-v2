@@ -135,6 +135,8 @@ test('a replay that did not sign in says so and offers nothing to save', async (
 });
 
 test('a replay without a cookie or token says that there is no session', async () => {
-  await replay([step(1), step(2)]);
+  await replay([step(1), step(2, { error: 'connection refused' })]);
+  expect(onPage()).toContain('Something went wrong at step 2.');
+  expect(onPage()).toContain('connection refused');
   expect(onPage()).toContain('This login produced no session');
 });
