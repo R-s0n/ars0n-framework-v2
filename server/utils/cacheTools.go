@@ -146,7 +146,7 @@ func init() {
 			// for being the wrong insertion point. What varies is how many DISTINCT scans result.
 			InsertionPoints: VectorHTTPInsertionPoints,
 			UsesReportFile:  true,
-			DedupeKey:       cacheURLKey,
+			DedupeKey:       VectorInput.templatedBaseURL,
 			Compose:         ComposeWCVS,
 			Parse:           parseWCVSReport,
 			Timeout:         45 * time.Minute,
@@ -165,7 +165,7 @@ func init() {
 			Binary: "python", Container: "ars0n-framework-v2-cacheboom-1",
 			Groups: cacheBoomGroups, Options: cacheBoomOptions, OwnedFlags: cacheBoomOwned,
 			InsertionPoints: VectorHTTPInsertionPoints,
-			DedupeKey:       cacheURLKey,
+			DedupeKey:       VectorInput.templatedBaseURL,
 			// -m is required and takes one mode, so covering deception and poisoning means two runs.
 			Runs:    []string{"cd", "cp"},
 			Compose: ComposeCacheBoom,
@@ -192,7 +192,9 @@ func init() {
 	}{"cache", "Web Cache Poisoning & Deception"})
 }
 
-// cacheURLKey is what makes two vectors one scan: same scheme, host and path.
+// cacheURLKey is the URL both cache tools are given: scheme, host and path. Vectors are grouped into
+// one scan by the same three with the path as stored, so /users/{id} is one scan whichever id was
+// observed.
 //
 // The query string is deliberately EXCLUDED. /search?q=a and /search?q=b are one endpoint behind one
 // cache, and both tools append their own cachebuster anyway, so keying on the query would run the
