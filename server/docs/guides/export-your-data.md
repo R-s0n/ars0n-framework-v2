@@ -46,7 +46,7 @@ The file lands in the folder you are in.
 
 - A `.rs0n` or `.zip` file downloads to your computer and a success toast confirms how many targets were exported.
 - A `.rs0n` file ends with a mark that says how many rows it has of each table. The import checks it, so a file that broke off is never taken for a whole one.
-- If you exported a `.rs0n` file to share with others, keep **Include saved tokens and passwords** off, then open the file and look through it. A secret under an unusual name that was never saved in this install can still be in a recorded response.
+- If you exported a `.rs0n` file to share with others, keep **Include saved tokens and passwords** off, then open the file and look through it. A secret under an unusual name that was never saved in this install can still be in a recorded response. A password of five characters or fewer is only replaced in fields that are named like a password, not in the middle of a text.
 
 The same secret gets the same mark everywhere in one file, so you can still see where a token was reused. The marks change with every export and cannot be turned back into the secret.
 
