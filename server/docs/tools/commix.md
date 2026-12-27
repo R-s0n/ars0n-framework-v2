@@ -51,7 +51,7 @@ This table is generated directly from the application registries so names, defau
 | Hostname (`--hostname`) | Tool default | On or off | Passed to tool runner. |
 | Ignore status codes (`--ignore-code`) | Tool default | string | Passed to tool runner. |
 | Ignore system proxy (`--ignore-proxy`) | Tool default | On or off | Passed to tool runner. |
-| Ignore redirects (`--ignore-redirects`) | Tool default | On or off | Passed to tool runner. |
+| Ignore redirects (`--ignore-redirects`) | Always on | On or off | A redirect can lead out of scope. |
 | Is the user admin (`--is-admin`) | Tool default | On or off | Passed to tool runner. |
 | Is the user root (`--is-root`) | Tool default | On or off | Passed to tool runner. |
 | Level (`--level`) | 1. The framework raises this to 2 for a cookie vector, because cookies are untested below it | int | 1. The framework raises this to 2 for a cookie vector, because cookies are untested below it |

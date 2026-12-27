@@ -32,6 +32,8 @@ var dalfoxGroups = []string{"Scanning", "Payloads", "Blind XSS", "Discovery", "M
 // setting that is stored and then overwritten is how an operator comes to believe a scan did
 // something it did not.
 var dalfoxOwned = map[string]string{
+	"-F":                 "Not available, because a redirect can lead out of scope.",
+	"--follow-redirects": "Not available, because a redirect can lead out of scope.",
 	"-i":                 "Chosen for each attack vector.",
 	"--input-type":       "Chosen for each attack vector.",
 	"-f":                 "The framework reads the report as JSON lines.",
@@ -124,16 +126,15 @@ var dalfoxOptions = map[string]VectorOptionMeta{
 	"skipMiningDom":  {Kind: "bool", Group: "Mining", Label: "Do not take names from the page", Flag: "--skip-mining-dom", Placeholder: "off", Help: "Only the search for parameter names in the page is left out. DOM XSS analysis still runs."},
 
 	// Network
-	"timeout":         {Kind: "int", Group: "Network", Label: "Request timeout", Flag: "--timeout", Placeholder: "10 seconds"},
-	"scanTimeout":     {Kind: "int", Group: "Network", Label: "Time limit for the injection step", Flag: "--scan-timeout", Placeholder: "no limit", Help: "In seconds. A vector that is stopped is reported as incomplete and keeps its findings."},
-	"delay":           {Kind: "int", Group: "Network", Label: "Delay between requests", Flag: "--delay", Placeholder: "0 milliseconds", Help: "The pause after each request. Raise it for a fragile target."},
-	"rateLimit":       {Kind: "int", Group: "Network", Label: "Rate limit", Flag: "--rate-limit", Placeholder: "no limit", Help: "Requests per second in total."},
-	"retries":         {Kind: "int", Group: "Network", Label: "Retries", Flag: "--retries", Placeholder: "0", Help: "A request that is refused with status 429 is always sent again."},
-	"retryDelay":      {Kind: "int", Group: "Network", Label: "Wait before a retry", Flag: "--retry-delay", Placeholder: "1000 milliseconds", Help: "Doubles with each retry."},
-	"proxy":           {Kind: "string", Group: "Network", Label: "Proxy", Flag: "--proxy", Placeholder: "http://127.0.0.1:8080", Help: "Use an address the Dalfox container can reach. http and socks5 work."},
-	"insecure":        {Kind: "enum", Group: "Network", Label: "Accept invalid certificates", Flag: "--insecure", Choices: []string{"true", "false"}, Placeholder: "true", Help: "Set it to false to stop at a certificate error."},
-	"followRedirects": {Kind: "bool", Group: "Network", Label: "Follow redirects", Flag: "-F", Placeholder: "off"},
-	"ignoreReturn":    {Kind: "string", Group: "Network", Label: "Ignore these status codes", Flag: "--ignore-return", Placeholder: "302,403,404"},
+	"timeout":      {Kind: "int", Group: "Network", Label: "Request timeout", Flag: "--timeout", Placeholder: "10 seconds"},
+	"scanTimeout":  {Kind: "int", Group: "Network", Label: "Time limit for the injection step", Flag: "--scan-timeout", Placeholder: "no limit", Help: "In seconds. A vector that is stopped is reported as incomplete and keeps its findings."},
+	"delay":        {Kind: "int", Group: "Network", Label: "Delay between requests", Flag: "--delay", Placeholder: "0 milliseconds", Help: "The pause after each request. Raise it for a fragile target."},
+	"rateLimit":    {Kind: "int", Group: "Network", Label: "Rate limit", Flag: "--rate-limit", Placeholder: "no limit", Help: "Requests per second in total."},
+	"retries":      {Kind: "int", Group: "Network", Label: "Retries", Flag: "--retries", Placeholder: "0", Help: "A request that is refused with status 429 is always sent again."},
+	"retryDelay":   {Kind: "int", Group: "Network", Label: "Wait before a retry", Flag: "--retry-delay", Placeholder: "1000 milliseconds", Help: "Doubles with each retry."},
+	"proxy":        {Kind: "string", Group: "Network", Label: "Proxy", Flag: "--proxy", Placeholder: "http://127.0.0.1:8080", Help: "Use an address the Dalfox container can reach. http and socks5 work."},
+	"insecure":     {Kind: "enum", Group: "Network", Label: "Accept invalid certificates", Flag: "--insecure", Choices: []string{"true", "false"}, Placeholder: "true", Help: "Set it to false to stop at a certificate error."},
+	"ignoreReturn": {Kind: "string", Group: "Network", Label: "Ignore these status codes", Flag: "--ignore-return", Placeholder: "302,403,404"},
 
 	// Engine
 	"workers":              {Kind: "int", Group: "Engine", Label: "Requests at the same time", Flag: "--workers", Placeholder: "50", Help: "Lower it for a fragile target."},

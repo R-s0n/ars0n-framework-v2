@@ -48,7 +48,6 @@ This table is generated directly from the application registries so names, defau
 | Report outdated JS libraries (`--detect-outdated-libs`) | off, dalfox reports verified XSS only | On or off | off, dalfox reports verified XSS only |
 | Encoders (`-e`) | url,html | none, url, 2url, 3url, 4url, html, htmlpad, base64, unicode, zwsp | url,html |
 | Exclude URLs matching (`--exclude-url`) | regex | string | regex |
-| Follow redirects (`-F`) | Tool default | On or off | Passed to tool runner. |
 | Force WAF type (`--force-waf`) | cloudflare, akamai, modsecurity | string | cloudflare, akamai, modsecurity |
 | Headers (`-H`) | Name: value. A header vector's own header is added alongside these | string | Name: value. A header vector's own header is added alongside these |
 | Parameter pollution (`--hpp`) | parameters are not duplicated | On or off | parameters are not duplicated |

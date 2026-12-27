@@ -735,7 +735,7 @@ function createServer(toolSet = 'all') {
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('manage_scope_rules', 'Author and read the scope rules for a target: the pattern-capable boundary that decides what the crawl records and what the scanners may contact. Supports exact hosts, whole subtrees, subdomains-only (*.example.com), substring and regex matches, and denies that beat every allow. Start with action:"syntax", and always action:"preview" a rule before adding it.', manageScopeRulesSchema.shape, async (params) => {
+  server.tool('manage_scope_rules', 'Author and read the scope rules for a target: the pattern-capable boundary that decides what the crawl records and what the scanners may contact. Supports exact hosts, whole subtrees, subdomains-only (*.example.com), substring and regex matches, paths, and denies that beat every allow. Start with action:"syntax", and always action:"preview" a rule before adding it.', manageScopeRulesSchema.shape, async (params) => {
     const result = await manageScopeRules(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
