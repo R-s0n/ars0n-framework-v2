@@ -439,6 +439,29 @@ func (tool httpTool) setRate(args *toolArgs, target, own float64) {
 	}
 }
 
+// rateNote tells about a rate that was typed for the tool and is higher than the one of the target. It wins,
+// but a program that has a limit bans people for it.
+func (tool httpTool) rateNote(args toolArgs, target float64) string {
+	if target <= 0 || tool.program == "x8" {
+		return ""
+	}
+	typed := args.number(0, tool.rate...)
+	if _, _, ok := args.find("-rlm", "-rate-limit-minute"); ok {
+		typed = math.Max(args.number(0, "-rlm", "-rate-limit-minute")/60, args.number(0, "-rl", "-rate-limit"))
+	}
+	if _, window, ok := args.find("-rld", "-rate-limit-duration"); ok {
+		if d, err := time.ParseDuration(window); err == nil && d > 0 {
+			typed /= d.Seconds()
+		}
+	}
+	// Below one per second the limit functions write a rate of 1 and a pause.
+	if typed <= math.Max(1, target) {
+		return ""
+	}
+	return fmt.Sprintf("The tool's own settings allow %s requests per second. That is more than the %s you set for this target.",
+		formatNumber(math.Round(typed*10)/10), formatNumber(target))
+}
+
 // withFfufRate is for HTTP request flows, which write the headers into the request themselves.
 func withFfufRate(argv []string, target float64) []string {
 	args := toolArgs(argv)
@@ -566,6 +589,9 @@ func (tool httpTool) apply(args toolArgs, target TargetHTTP, ownRate float64) (t
 		if tool.also != nil {
 			tool.also(&args, target.UserAgent)
 		}
+	}
+	if note := tool.rateNote(args, target.MaxRPS); note != "" && tool.limit != nil {
+		notes = append(notes, note)
 	}
 	tool.setRate(&args, target.MaxRPS, ownRate)
 	return args, notes
