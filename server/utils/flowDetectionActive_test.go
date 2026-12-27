@@ -980,7 +980,7 @@ func TestFlowDetectionDeniedHostCheckRunsBeforeScope(t *testing.T) {
 	}
 	body := src[start:]
 	denyAt := strings.Index(body, "IsDeniedFlowHost(denied, host)")
-	scopeAt := strings.Index(body, "!scope.Allows(host)")
+	scopeAt := strings.Index(body, "!scope.AllowsURL(sendable)")
 	if denyAt < 0 || scopeAt < 0 {
 		t.Fatal("both host checks must be present in the planner")
 	}
