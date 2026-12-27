@@ -7,10 +7,12 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/gorilla/mux"
+	"github.com/jackc/pgx/v5"
 )
 
 // The adjacent hosts a manual crawl observed, and what the operator has decided about them.
@@ -486,8 +488,9 @@ func nullIfEmpty(s string) interface{} {
 // hosts the target's CURRENT scan boundary refuses. It is the non-destructive counterpart to deleting
 // the whole scope target: the target, its scope rules, its notes and every IN-scope capture survive,
 // and only what the boundary calls out of scope is removed. "Out of scope" is decided by the
-// framework's own LoadScanScope().Allows(), so it means exactly what the scanner would refuse - never
-// a guess and never a hand-written host list that could drift from the real boundary.
+// framework's own LoadScanScope(), never by a guess or a hand-written host list that could drift from
+// the real boundary. A URL goes only when its host and the URL itself are both refused: an allow rule
+// for app.example.com/shop does not open the host, but what was recorded below /shop is in scope.
 //
 // dry_run (the DEFAULT when the field is omitted) reports what WOULD be deleted and touches nothing,
 // so the operator sees the hosts and row counts before committing. Two guards make a mistaken
@@ -521,10 +524,10 @@ func PurgeOutOfScopeCaptures(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := dbPool.Query(context.Background(), `
-		SELECT capture_host(url) AS host, count(*) AS captures
+		SELECT capture_host(url), url, count(*)
 		FROM manual_crawl_captures
 		WHERE scope_target_id = $1 AND capture_host(url) <> ''
-		GROUP BY 1`, scopeTargetID)
+		GROUP BY 1, 2`, scopeTargetID)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
@@ -535,22 +538,26 @@ func PurgeOutOfScopeCaptures(w http.ResponseWriter, r *http.Request) {
 		Captures int    `json:"captures"`
 	}
 	var outOfScope []hostCount
-	var outHosts []string
+	var outURLs []string
+	perHost := map[string]int{}
 	totalCaptures := 0
-	inScopeHosts := 0
+	inScopeURLs := 0
 	for rows.Next() {
-		var h string
+		var h, u string
 		var c int
-		if rows.Scan(&h, &c) != nil {
+		if rows.Scan(&h, &u, &c) != nil {
 			continue
 		}
-		if scope.Allows(h) {
-			inScopeHosts++
+		if scope.Allows(h) || scope.AllowsURL(u) {
+			inScopeURLs++
 			continue
 		}
-		outOfScope = append(outOfScope, hostCount{Host: h, Captures: c})
-		outHosts = append(outHosts, strings.ToLower(h))
+		perHost[strings.ToLower(h)] += c
+		outURLs = append(outURLs, u)
 		totalCaptures += c
+	}
+	for h, c := range perHost {
+		outOfScope = append(outOfScope, hostCount{Host: h, Captures: c})
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -560,7 +567,7 @@ func PurgeOutOfScopeCaptures(w http.ResponseWriter, r *http.Request) {
 
 	sort.Slice(outOfScope, func(i, j int) bool { return outOfScope[i].Captures > outOfScope[j].Captures })
 
-	if dryRun || len(outHosts) == 0 {
+	if dryRun || len(outURLs) == 0 {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"dry_run":            dryRun,
 			"boundary":           scope.Describe(),
@@ -573,10 +580,10 @@ func PurgeOutOfScopeCaptures(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Second guard: refuse a purge that would take every captured host. That is not a cleanup, it is
+	// Second guard: refuse a purge that would take every capture. That is not a cleanup, it is
 	// a boundary that admits nothing (all rules disabled, or all denies), and deleting the whole
 	// corpus over a misconfiguration is exactly the destructive outcome this feature exists to avoid.
-	if inScopeHosts == 0 {
+	if inScopeURLs == 0 {
 		writeJSONError(w, http.StatusBadRequest, "boundary_admits_nothing",
 			fmt.Sprintf("No captured host is inside the current scope (%s), so this would delete every "+
 				"capture. Nothing was deleted. Check the scope rules first. They may all be off or all "+
@@ -586,18 +593,20 @@ func PurgeOutOfScopeCaptures(w http.ResponseWriter, r *http.Request) {
 
 	capTag, err := dbPool.Exec(context.Background(), `
 		DELETE FROM manual_crawl_captures
-		WHERE scope_target_id = $1 AND lower(capture_host(url)) = ANY($2)`, scopeTargetID, outHosts)
+		WHERE scope_target_id = $1 AND url = ANY($2)`, scopeTargetID, outURLs)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
-	// The derived surface for the same hosts. Scope already keeps these out of every scan, so removing
-	// them changes nothing about what is tested; it only keeps the Endpoints view honest. Parameters
-	// cascade on endpoint_id. Matched by capture_host(url) so the predicate is identical to the one
-	// above rather than trusting the stored domain column.
-	epTag, epErr := dbPool.Exec(context.Background(), `
-		DELETE FROM consolidated_url_endpoints
-		WHERE scope_target_id = $1 AND lower(capture_host(url)) = ANY($2)`, scopeTargetID, outHosts)
+	// The derived surface of the same hosts, by the same rule. Scope already keeps these out of every
+	// scan, so removing them changes nothing about what is tested; it only keeps the Endpoints view
+	// honest. Parameters cascade on endpoint_id.
+	outHosts := make([]string, 0, len(perHost))
+	for h := range perHost {
+		outHosts = append(outHosts, h)
+	}
+	sort.Strings(outHosts)
+	deletedEndpoints, epErr := purgeEndpointsOutOfScope(scopeTargetID, scope, outHosts)
 	if epErr != nil {
 		log.Printf("[SCOPE] target %s: purged captures but consolidated-endpoint cleanup failed: %v", scopeTargetID, epErr)
 	}
@@ -611,6 +620,24 @@ func PurgeOutOfScopeCaptures(w http.ResponseWriter, r *http.Request) {
 		"out_of_scope_hosts": outOfScope,
 		"host_count":         len(outOfScope),
 		"deleted_captures":   capTag.RowsAffected(),
-		"deleted_endpoints":  epTag.RowsAffected(),
+		"deleted_endpoints":  deletedEndpoints,
 	})
+}
+
+// purgeEndpointsOutOfScope deletes the consolidated endpoints on these hosts that the scope refuses.
+func purgeEndpointsOutOfScope(scopeTargetID string, scope *ScanScope, hosts []string) (int64, error) {
+	rows, err := dbPool.Query(context.Background(), `
+		SELECT DISTINCT url FROM consolidated_url_endpoints
+		WHERE scope_target_id = $1 AND lower(capture_host(url)) = ANY($2)`, scopeTargetID, hosts)
+	if err != nil {
+		return 0, err
+	}
+	urls, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, err
+	}
+	refused := slices.DeleteFunc(urls, scope.AllowsURL)
+	tag, err := dbPool.Exec(context.Background(), `
+		DELETE FROM consolidated_url_endpoints WHERE scope_target_id = $1 AND url = ANY($2)`, scopeTargetID, refused)
+	return tag.RowsAffected(), err
 }
