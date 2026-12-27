@@ -263,9 +263,7 @@ func ffufAuthMaterial(scopeTargetID string) ([]NameVal, string) {
 					out = append(out, NameVal{Name: name, Value: value})
 				}
 			}
-			if material.Cookies != "" {
-				cookies = material.Cookies
-			}
+			cookies = mergeCookieHeaders(cookies, material.Cookies)
 			// A query-borne credential cannot be expressed as a header, and none of the three
 			// crawlers takes one, so it is reported rather than silently dropped.
 			if len(material.QueryParams) > 0 {

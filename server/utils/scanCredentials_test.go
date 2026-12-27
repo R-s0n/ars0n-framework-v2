@@ -1,7 +1,9 @@
 package utils
 
 import (
+	"context"
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"sync"
@@ -296,5 +298,174 @@ func TestCredentialLoadersSurviveWithNoDatabase(t *testing.T) {
 	}
 	if got := ParamAuthHeaders("some-target-id", []map[string]string{{"X-A": "1"}}); len(got) != 1 {
 		t.Errorf("configured headers should survive with no database, got %v", got)
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Which cookie a request carries
+// ---------------------------------------------------------------------------------------------
+
+func TestMergeCookieHeadersKeepsOneCookiePerName(t *testing.T) {
+	cases := []struct{ base, over, want string }{
+		{"sid=old; theme=dark", "sid=new", "sid=new; theme=dark"},
+		{"", "sid=new", "sid=new"},
+		{"sid=old", "", "sid=old"},
+		{"sid=a; sid=b", "", "sid=a"},
+		{"a=1;b=x=y ;", "c=3", "a=1; b=x=y; c=3"},
+	}
+	for _, tc := range cases {
+		if got := mergeCookieHeaders(tc.base, tc.over); got != tc.want {
+			t.Errorf("mergeCookieHeaders(%q, %q) = %q, want %q", tc.base, tc.over, got, tc.want)
+		}
+	}
+}
+
+func TestCookiePrecedenceAcrossTheFourLayers(t *testing.T) {
+	c := ctxWith(
+		&ScopedAuthMaterial{Cookies: "a=host; b=host; c=host", Source: "manual_crawl"},
+		&ScopedAuthMaterial{Cookies: "a=elsewhere; b=elsewhere; c=elsewhere; d=elsewhere", Source: "manual_crawl"},
+		"app.fabrikam.example", "fabrikam.example")
+	c.addDomainCookie("fabrikam.example", "a=domain-token")
+	c.addDomainCookie("fabrikam.example", "b=domain-token")
+	c.addHostCookie("app.fabrikam.example", "a=host-token")
+
+	m, _ := c.For("app.fabrikam.example")
+	if m == nil {
+		t.Fatal("no material")
+	}
+	if want := "a=host-token; b=domain-token; c=host; d=elsewhere"; m.Cookies != want {
+		t.Errorf("cookies = %q, want %q", m.Cookies, want)
+	}
+	if m.Source != "manual_crawl+session_manager" {
+		t.Errorf("source = %q", m.Source)
+	}
+}
+
+func TestSettableCookieDomain(t *testing.T) {
+	cases := []struct{ attribute, host, want string }{
+		{".fabrikam.example", "app.fabrikam.example", "fabrikam.example"},
+		{"app.fabrikam.example", "app.fabrikam.example", "app.fabrikam.example"},
+		{"", "app.fabrikam.example", ""},
+		{"other.example", "app.fabrikam.example", ""},
+		{"api.fabrikam.example", "app.fabrikam.example", ""},
+		{"example", "app.fabrikam.example", ""},
+		{"co.uk", "app.fabrikam.co.uk", ""},
+		{"10.0.0.18", "10.0.0.18", ""},
+	}
+	for _, tc := range cases {
+		if got := settableCookieDomain(tc.attribute, tc.host); got != tc.want {
+			t.Errorf("settableCookieDomain(%q, %q) = %q, want %q", tc.attribute, tc.host, got, tc.want)
+		}
+	}
+}
+
+// scanCredTarget is a URL target on a subdomain with one crawl session to hang captures on.
+func scanCredTarget(t *testing.T, ctx context.Context) (target, session string) {
+	t.Helper()
+	target = triageTestTarget(t, ctx)
+	if _, err := dbPool.Exec(ctx, `UPDATE scope_targets SET scope_target = $2 WHERE id = $1`,
+		target, "http://app-"+target[:8]+".fabrikam.example:8080/"); err != nil {
+		t.Fatalf("set target: %v", err)
+	}
+	if err := dbPool.QueryRow(ctx, `
+		INSERT INTO manual_crawl_sessions (scope_target_id, target_url, status)
+		VALUES ($1, 'http://app.fabrikam.example:8080', 'completed') RETURNING id::text`, target).Scan(&session); err != nil {
+		t.Fatalf("insert crawl session: %v", err)
+	}
+	return target, session
+}
+
+func scanCredCapture(t *testing.T, ctx context.Context, target, session, rawURL, cookie, setCookie string, status int, at time.Time) {
+	t.Helper()
+	headers, response := map[string]interface{}{}, map[string]interface{}{}
+	if cookie != "" {
+		headers["cookie"] = cookie
+	}
+	if setCookie != "" {
+		response["set-cookie"] = []string{setCookie}
+	}
+	h, _ := json.Marshal(headers)
+	r, _ := json.Marshal(response)
+	if _, err := dbPool.Exec(ctx, `
+		INSERT INTO manual_crawl_captures
+		  (session_id, scope_target_id, url, endpoint, method, status_code, headers, response_headers, timestamp)
+		VALUES ($1,$2,$3,$3,'GET',$4,$5,$6,$7)`, session, target, rawURL, status, h, r, at); err != nil {
+		t.Fatalf("insert capture: %v", err)
+	}
+}
+
+// The reported case: an expired cookie in the crawl, the newest capture on a sibling host, and a fresh
+// cookie pasted into the Session Manager. The scan of the app must send the pasted one, once.
+func TestAPastedCookieReplacesTheCapturedOne(t *testing.T) {
+	ctx := triageTestDB(t)
+	target, session := scanCredTarget(t, ctx)
+	app, base := scopeTargetHost(target), time.Now().UTC().Add(-time.Hour)
+	scanCredCapture(t, ctx, target, session, "http://"+app+":8080/me", "sid=OLD; theme=dark", "", 200, base)
+	scanCredCapture(t, ctx, target, session, "http://cdn.fabrikam.example:8080/a.js", "_ga=GA1.2.3", "", 200, base.Add(time.Minute))
+
+	for _, scope := range [][]string{{app}, {"fabrikam.example"}} {
+		if _, err := dbPool.Exec(ctx, `DELETE FROM session_tokens WHERE scope_target_id = $1`, target); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dbPool.Exec(ctx, `
+			INSERT INTO session_tokens (scope_target_id, name, token_type, cookie_name, token_value, scope_domains, is_active)
+			VALUES ($1,'sid','cookie','sid','NEW',$2,TRUE)`, target, scope); err != nil {
+			t.Fatal(err)
+		}
+		m, why := LoadScopedAuthContext(target).For(app)
+		if m == nil {
+			t.Fatalf("scope %v: no material (%s)", scope, why)
+		}
+		if m.Cookies != "sid=NEW; theme=dark" {
+			t.Errorf("scope %v: cookies = %q, want the pasted sid once and the captured theme", scope, m.Cookies)
+		}
+	}
+}
+
+// A cookie seen only in a request to one host goes to that host only. One whose Set-Cookie named a
+// Domain goes to the hosts that domain covers, and no further.
+func TestCapturedCookiesFollowTheirDomain(t *testing.T) {
+	ctx := triageTestDB(t)
+	target, session := scanCredTarget(t, ctx)
+	base := time.Now().UTC().Add(-time.Hour)
+	scanCredCapture(t, ctx, target, session, "http://app.fabrikam.example:8080/login", "", "sso=first; Domain=.fabrikam.example; Path=/", 302, base)
+	scanCredCapture(t, ctx, target, session, "http://app.fabrikam.example:8080/again", "", "sso=second; Domain=.fabrikam.example; Path=/", 302, base.Add(time.Second))
+	scanCredCapture(t, ctx, target, session, "http://app.fabrikam.example:8080/x", "", "deep=1; Domain=app.fabrikam.example", 200, base.Add(2*time.Second))
+	scanCredCapture(t, ctx, target, session, "http://app.fabrikam.example:8080/me", "sid=SECRET; sso=second", "", 200, base.Add(3*time.Second))
+
+	creds := LoadScopedAuthContext(target)
+	for host, want := range map[string]string{
+		"app.fabrikam.example":     "sso=second; deep=1; sid=SECRET",
+		"api.app.fabrikam.example": "sso=second; deep=1",
+		"cdn.fabrikam.example":     "sso=second",
+	} {
+		m, _ := creds.For(host)
+		if m == nil {
+			t.Errorf("%s: no material", host)
+			continue
+		}
+		if m.Cookies != want {
+			t.Errorf("%s: cookies = %q, want %q", host, m.Cookies, want)
+		}
+	}
+	if m, _ := creds.For("cdn.adatum.example"); m != nil {
+		t.Errorf("a cookie left its domain: %+v", m)
+	}
+}
+
+// One upload stores a login page and the page after it with the same created_at, so the request time
+// has to decide which cookie is current.
+func TestTheNewestCaptureInOneUploadWins(t *testing.T) {
+	ctx := triageTestDB(t)
+	target, session := scanCredTarget(t, ctx)
+	base := time.Now().UTC().Add(-time.Hour)
+	scanCredCapture(t, ctx, target, session, "http://app.fabrikam.example:8080/me", "sid=auth", "", 200, base.Add(time.Second))
+	scanCredCapture(t, ctx, target, session, "http://app.fabrikam.example:8080/login", "sid=anon", "", 200, base)
+	if _, err := dbPool.Exec(ctx, `UPDATE manual_crawl_captures SET created_at = $2 WHERE scope_target_id = $1`, target, base); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := LoadScopedAuthContext(target).For("app.fabrikam.example")
+	if m == nil || m.Cookies != "sid=auth" {
+		t.Fatalf("material = %+v, want sid=auth", m)
 	}
 }
