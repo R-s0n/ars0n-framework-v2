@@ -334,8 +334,7 @@ func executeConsolidation(scanID, scopeTargetID string) {
 		UPDATE endpoint_consolidation_runs SET status='running', updated_at=NOW()
 		WHERE scan_id = $1`, scanID)
 
-	defaultScheme, _, base := ScopeTargetBase(scopeTargetID)
-	targetDomain := extractDomainFromScopeTarget(scopeTargetID)
+	defaultScheme, targetDomain, base := ScopeTargetBase(scopeTargetID)
 	scope := newConsolidationScope(scopeTargetID, defaultScheme, base)
 
 	rows := map[string]*consolidatedRow{}
@@ -515,7 +514,7 @@ func consolidateFromManualCrawl(ctx context.Context, scopeTargetID, defaultSchem
 		if isDirect != nil {
 			direct = *isDirect
 		} else if targetDomain != "" {
-			direct = strings.HasSuffix(id.Host, targetDomain)
+			direct = hostWithinDomain(id.Host, targetDomain)
 		}
 
 		row := ensureRow(out, id, direct, createdAt)

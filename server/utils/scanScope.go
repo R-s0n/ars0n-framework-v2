@@ -403,8 +403,10 @@ func (s *ScanScope) IsAuthHost(host string) bool {
 }
 
 // hostWithinDomain is a label-boundary check, never a suffix match. "notfabrikam.example" must not be
-// treated as inside "fabrikam.example", and strings.HasSuffix would say it is.
+// treated as inside "fabrikam.example", and strings.HasSuffix would say it is. Host names have no case,
+// so neither does the comparison.
 func hostWithinDomain(host, domain string) bool {
+	host, domain = strings.ToLower(host), strings.ToLower(domain)
 	if host == domain {
 		return true
 	}

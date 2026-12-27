@@ -1333,6 +1333,12 @@ func importBundleTableWithMode(ctx context.Context, tx pgx.Tx, schema *bundleSch
 		}
 	}
 
+	if table == "scope_targets" {
+		if err := lowercaseWildcardTargets(ctx, tx); err != nil {
+			return total, failed, 0, err
+		}
+	}
+
 	if failed > 0 {
 		log.Printf("[BUNDLE] imported %d/%d rows into %s (%d row(s) could not be loaded)", total, len(raws), table, failed)
 	} else {

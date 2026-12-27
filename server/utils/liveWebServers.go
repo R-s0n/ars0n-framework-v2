@@ -799,7 +799,6 @@ func ConsolidateSubdomains(scopeTargetID string) ([]string, error) {
 			subdomain = strings.ToLower(strings.TrimSpace(subdomain))
 			if hostWithinDomain(subdomain, baseDomain) {
 				if !uniqueSubdomains[subdomain] {
-					log.Printf("[DEBUG] Found new subdomain from amass: %s", subdomain)
 					count++
 				}
 				uniqueSubdomains[subdomain] = true
@@ -969,7 +968,6 @@ func ConsolidateSubdomains(scopeTargetID string) ([]string, error) {
 				hostname := strings.ToLower(parsedURL.Hostname())
 				if hostWithinDomain(hostname, baseDomain) {
 					if !uniqueSubdomains[hostname] {
-						log.Printf("[DEBUG] Found new subdomain from GAU: %s", hostname)
 						count++
 					}
 					uniqueSubdomains[hostname] = true
@@ -985,7 +983,6 @@ func ConsolidateSubdomains(scopeTargetID string) ([]string, error) {
 				}
 				if hostWithinDomain(subdomain, baseDomain) {
 					if !uniqueSubdomains[subdomain] {
-						log.Printf("[DEBUG] Found new subdomain from %s: %s", q.table, subdomain)
 						count++
 					}
 					uniqueSubdomains[subdomain] = true
@@ -1020,14 +1017,13 @@ func ConsolidateSubdomains(scopeTargetID string) ([]string, error) {
 		return nil, fmt.Errorf("failed to delete old consolidated subdomains: %v", err)
 	}
 
-	for _, subdomain := range consolidatedSubdomains {
-		_, err = tx.Exec(context.Background(),
-			`INSERT INTO consolidated_subdomains (scope_target_id, subdomain) VALUES ($1, $2)
-			ON CONFLICT (scope_target_id, subdomain) DO NOTHING`,
-			scopeTargetID, subdomain)
-		if err != nil {
-			return nil, fmt.Errorf("failed to insert consolidated subdomain: %v", err)
-		}
+	_, err = tx.Exec(context.Background(),
+		`INSERT INTO consolidated_subdomains (scope_target_id, subdomain)
+		SELECT $1, name FROM unnest($2::text[]) AS name
+		ON CONFLICT (scope_target_id, subdomain) DO NOTHING`,
+		scopeTargetID, consolidatedSubdomains)
+	if err != nil {
+		return nil, fmt.Errorf("failed to insert consolidated subdomains: %v", err)
 	}
 
 	if err := tx.Commit(context.Background()); err != nil {
