@@ -87,7 +87,13 @@ export function durationShape(value, known) {
 const DURATION_CLASS = {
   [DURATION_MEASURED]: 'af-a2-tile-value af-mono',
   [DURATION_BOUNDED]: 'af-a2-tile-value is-warning af-mono',
-  [DURATION_WORD]: 'af-a2-badge is-muted text-uppercase',
+  [DURATION_WORD]: 'af-tag',
+};
+
+// The server sends a word for a time that is not known in capitals, for example NO SESSION.
+const durationText = (value) => {
+  const text = String(value == null ? '' : value);
+  return durationShape(text) === DURATION_WORD ? text.charAt(0).toUpperCase() + text.slice(1).toLowerCase() : text;
 };
 
 function Duration({ value, known, testid }) {
@@ -100,7 +106,7 @@ function Duration({ value, known, testid }) {
       className={DURATION_CLASS[shape]}
       style={shape === DURATION_BOUNDED ? { color: 'var(--warning-icon)' } : undefined}
     >
-      {value}
+      {durationText(value)}
     </span>
   );
 }
@@ -253,7 +259,7 @@ function CredentialPanel({ credential, runLabel, runSource, wireKnown }) {
     <div
       data-testid={`credential-${c.token_id}`}
       className="af-a2-card"
-      style={c.governs ? { borderColor: 'var(--danger-icon)' } : undefined}
+      style={c.governs ? { borderColor: 'var(--border-control)' } : undefined}
     >
       <div className="d-flex flex-wrap align-items-center gap-2">
         <strong style={{ color: 'var(--text)' }} data-governs={c.governs ? 'true' : undefined}>
@@ -261,7 +267,7 @@ function CredentialPanel({ credential, runLabel, runSource, wireKnown }) {
         </strong>
         <span className="af-a2-badge is-muted">{c.kind_label || c.kind}</span>
         <span className="af-a2-badge is-muted">{c.carrier}</span>
-        {c.governs && <span className="af-a2-badge is-danger">Governs the scan</span>}
+        {c.governs && <span className="af-tag">Governs the scan</span>}
         {c.sendable
           ? <span className="af-a2-badge is-success">Sent by scans</span>
           : <span className="af-a2-badge is-muted">Not sent</span>}
@@ -353,8 +359,8 @@ function CredentialPanel({ credential, runLabel, runSource, wireKnown }) {
             )}
           </Field>
           <Field label="Life left">
-            <span className={c.remaining_known ? 'af-mono' : 'text-uppercase'} style={c.remaining_known ? undefined : { color: 'var(--text-secondary)' }}>
-              {c.remaining_short}
+            <span className={c.remaining_known ? 'af-mono' : undefined} style={c.remaining_known ? undefined : { color: 'var(--text-secondary)' }}>
+              {durationText(c.remaining_short)}
             </span>
           </Field>
           {c.rotation_known && (

@@ -127,44 +127,6 @@
   --af-cand-glow-far-hi: rgba(255, 92, 92, 0.52);
   --af-cand-glow-static: rgba(255, 92, 92, 0.85);
   --af-cand-glow-static-far: rgba(255, 92, 92, 0.45);
-  --flow-canvas-deep: #101418;
-  --flow-card-bg: #212529;
-  --flow-card-bg-alt: #2b3035;
-  --flow-border: #495057;
-  --flow-muted: #8a94a6;
-  --flow-cyan: #0dcaf0;
-  --flow-cyan-bg: #04252b;
-  --flow-purple: #b18ae0;
-  --flow-orange: #fd7e14;
-  --flow-slate: #565d66;
-  --flow-silver: #adb5bd;
-  --flow-code-bg: #0f1215;
-  --flow-code-bg-alt: #14181c;
-  --flow-diff-add-bg: rgba(25, 135, 84, 0.22);
-  --flow-diff-del-bg: rgba(220, 53, 69, 0.22);
-  --flow-diff-chg-bg: rgba(255, 193, 7, 0.18);
-  --flow-subtle-bg: rgba(255, 255, 255, 0.03);
-  --flow-subtle-border: rgba(255, 255, 255, 0.1);
-  --flow-info-bg: rgba(13, 202, 240, 0.12);
-  --flow-info-border: rgba(13, 202, 240, 0.35);
-  --flow-warn-bg: rgba(255, 193, 7, 0.12);
-  --flow-warn-border: rgba(255, 193, 7, 0.35);
-  --flow-success-bg: rgba(25, 135, 84, 0.16);
-  --flow-success-border: rgba(25, 135, 84, 0.45);
-  --flow-danger-bg: rgba(220, 53, 69, 0.16);
-  --flow-danger-border: rgba(220, 53, 69, 0.45);
-  --flow-purple-bg: rgba(177, 138, 224, 0.14);
-  --flow-purple-border: rgba(177, 138, 224, 0.4);
-  --flow-editor-bg: #1e1e1e;
-  --flow-panel-deep: #1b1e21;
-  --flow-panel-darker: #191c1f;
-  --flow-warn-surface: #2b2410;
-  --flow-warn-deep: #332701;
-  --flow-warn-amber: #5a4300;
-  --flow-warn-border-strong: #997404;
-  --flow-danger-surface: #2b1215;
-  --flow-info-surface: #11242b;
-  --flow-badge-light: #e9ecef;
 
   /* HTTP and JSON syntax highlighting tokens */
   --syn-method: #4ec9b0;
@@ -178,7 +140,6 @@
   --syn-dim: #6a6a6a;
   --syn-light: #d0d0d0;
   --syn-caret: #f8f9fa;
-  --syn-highlight-danger: rgba(255, 99, 99, 0.30);
 
   /* Type. Inter for the UI; JetBrains Mono only for technical values. */
   --font-ui: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
@@ -1242,8 +1203,6 @@ html,
   color: var(--af-text-secondary);
   font-size: 0.75rem;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   border-bottom: 1px solid var(--af-border-subtle);
   padding: 0.6rem 0.75rem;
   white-space: nowrap;
@@ -1404,17 +1363,6 @@ html,
   background-color: var(--af-red-panel);
 }
 
-.srp-version-row:hover,
-.srp-hop-row:hover,
-.rfb-row:hover,
-.rfl-flow-row:hover {
-  background-color: var(--af-surface-raised);
-}
-
-.srp-version-row .btn-link:hover {
-  color: var(--af-red-tint);
-}
-
 .sortable-header:hover {
   background-color: var(--af-hover-header);
   transition: background-color 150ms ease-out;
@@ -1441,65 +1389,6 @@ html,
 
 .af-attack-surface-table tbody tr.new-item {
   animation: afSlideIn 0.25s ease;
-}
-
-.st-table {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-}
-
-.st-table th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--af-surface-raised);
-  border-bottom: 1px solid var(--af-border-subtle);
-  padding: 0.6rem 0.75rem;
-  font-size: var(--af-text-xs);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--af-text-secondary);
-  white-space: nowrap;
-  user-select: none;
-}
-
-.st-table th.sortable {
-  cursor: pointer;
-}
-
-.st-table th.sortable:hover {
-  color: var(--af-text);
-}
-
-.st-table td {
-  padding: 0.6rem 0.75rem;
-  border-bottom: 1px solid var(--af-border-hairline);
-  vertical-align: middle;
-}
-
-.st-row {
-  cursor: pointer;
-  transition: background-color 120ms ease;
-}
-
-.st-row:hover {
-  background-color: var(--af-hover-row);
-}
-
-.st-row.st-active {
-  background-color: var(--af-red-panel);
-}
-
-.st-row.st-active td:first-child {
-  box-shadow: inset 3px 0 0 var(--af-red-tint);
-}
-
-.st-num {
-  text-align: right;
-  font-family: var(--af-font-mono);
-  font-variant-numeric: tabular-nums;
 }
 
 .st-seg {
