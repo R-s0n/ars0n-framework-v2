@@ -882,11 +882,11 @@ func lfiEngine(own []faOwnObs) string {
 // lfiContent is THIS CLASS'S OWN COPY of the content signature table. Anchored, and disjoint from
 // every payload in this class, so an echo cannot produce a hit.
 var lfiContent = []faSignature{
-	{Name: "posix.passwd", Re: regexp.MustCompile(`(?m)^root:[^:\n]{0,64}:0:0:`)},
+	{Name: "posix.passwd", Re: regexp.MustCompile(`(?m)(?:^|>)root:[^:\n]{0,64}:0:0:`)},
 	{Name: "posix.passwd.corroboration", Corroborating: true,
 		Re: regexp.MustCompile(`(?m)^(daemon|bin|sys|nobody|sshd|www-data):[^:\n]{0,64}:[0-9]{1,6}:[0-9]{1,6}:`)},
-	{Name: "posix.proc.version", Re: regexp.MustCompile(`(?m)^Linux version [0-9]+\.[0-9]+`)},
-	{Name: "win.ini", Re: regexp.MustCompile(`(?m)^; for 16-bit app support\r?$`)},
+	{Name: "posix.proc.version", Re: regexp.MustCompile(`(?m)(?:^|>)Linux version [0-9]+\.[0-9]+`)},
+	{Name: "win.ini", Re: regexp.MustCompile(`(?m)(?:^|>); for 16-bit app support\r?$`)},
 	{Name: "win.ini.mci", Corroborating: true, Re: regexp.MustCompile(`(?m)^\[mci extensions\]\r?$`)},
 	{Name: "win.hosts", Re: regexp.MustCompile(`(?m)^# This is a sample HOSTS file used by Microsoft TCP/IP for Windows\.`)},
 	{Name: "php.source", Re: regexp.MustCompile(`\A(<\?php|<\?=)`)},

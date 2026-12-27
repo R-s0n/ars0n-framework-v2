@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -5641,7 +5643,7 @@ func (rr *triageRunner) runSlot(ctx context.Context, u *triageUnitPlan, slot tri
 				if spent[class] >= perSlot-reserve[class] {
 					rr.cov(u.VectorID, slot.Key, class).Skipped = append(
 						rr.cov(u.VectorID, slot.Key, class).Skipped,
-						triage.ProbeSkip{ProbeID: req.Spec, Reason: "slot_budget: the per-slot probe cap bit before this probe was sent"})
+						triage.ProbeSkip{ProbeID: req.Spec, Reason: triageSlotBudgetSkip + "the per-slot probe cap bit before this probe was sent"})
 					done[class] = true
 					break
 				}
@@ -5752,6 +5754,15 @@ func (rr *triageRunner) routeControl(samples []triage.Observation) (triage.Repla
 // it: two copies of the number are two budgets, and the class would be told a cap the loop was
 // not enforcing.
 const triageDefaultPerSlotProbes = 24
+
+const (
+	triageSlotBudgetSkip = "slot_budget: "
+	triageDepthSkip      = "not sent at depth "
+)
+
+// triageDepthCannotSettle matches the answers that stay the same however many probes are sent: the
+// page answers every payload alike, never shows a value back, or has no real value to start from.
+var triageDepthCannotSettle = regexp.MustCompile(`^(?:blocked|decode_depth_\w+|canary_resource|too_volatile)\b`)
 
 // perSlotCap is the per-slot probe cap this run is working to. One definition, two readers.
 func (rr *triageRunner) perSlotCap() int {
@@ -6054,7 +6065,7 @@ func (rr *triageRunner) sendProbe(ctx context.Context, u *triageUnitPlan, slot t
 		rr.cov(u.VectorID, slot.Key, class).Skipped = append(
 			rr.cov(u.VectorID, slot.Key, class).Skipped,
 			triage.ProbeSkip{ProbeID: req.Spec, Reason: fmt.Sprintf(
-				"not sent at depth %s; set the depth of this class to %s to send it", rr.tierFor(class), spec.Tier)})
+				triageDepthSkip+"%s; set the depth of this class to %s to send it", rr.tierFor(class), spec.Tier)})
 		return false
 	}
 
@@ -6127,7 +6138,7 @@ func (rr *triageRunner) sendProbe(ctx context.Context, u *triageUnitPlan, slot t
 		return false
 	}
 
-	enc := EncodeSlotInto(placed.Template, placed.Slot, mode, placed.Logical, spec.Overrides)
+	enc := EncodeSlotInto(placed.Template, placed.Slot, placed.Mode, placed.Logical, spec.Overrides)
 	if enc.Delivered && placed.Note != "" {
 		// The container label is the only free-text field that survives onto the stored probe
 		// record, and a root-sibling probe whose record reads like an ordinary node replace is a
@@ -6214,8 +6225,11 @@ const triagePlaceFilterRootSibling = "filter_root_sibling"
 var triagePlacementDescriptive = map[string]bool{
 	"none":      true,
 	"json_node": true,
-	"bracket":   true,
 }
+
+// triagePlaceBracket spells an object the way a query string or a form carries it: {"$ne":"x"} in q
+// goes out as q[$ne]=x, which PHP and qs turn back into an object.
+const triagePlaceBracket = "bracket"
 
 // triagePlacedProbe is what the encoder is actually handed after a placement is applied. On the
 // no-placement path it is the template, the slot and the payload unchanged.
@@ -6223,6 +6237,7 @@ type triagePlacedProbe struct {
 	Template RequestTemplate
 	Slot     triage.Slot
 	Logical  []byte
+	Mode     triage.EncoderMode
 	// Note is the free-text label appended to the stored container name so a placed probe's
 	// record is distinguishable from an ordinary one months later.
 	Note string
@@ -6237,18 +6252,24 @@ type triagePlacedProbe struct {
 func triagePlaceProbe(tmpl RequestTemplate, slot triage.Slot, placement string,
 	mode triage.EncoderMode, logical []byte) (triagePlacedProbe, string, string) {
 
-	plain := triagePlacedProbe{Template: tmpl, Slot: slot, Logical: logical}
+	plain := triagePlacedProbe{Template: tmpl, Slot: slot, Logical: logical, Mode: mode}
 	placement = strings.TrimSpace(placement)
 	switch {
 	case placement == "":
 		return plain, "", ""
 	case triagePlacementDescriptive[placement]:
 		return plain, "", ""
+	case placement == triagePlaceBracket:
+		// The string probes of the same class carry this placement too. They go out as they are.
+		if mode != triage.EncodeNameSlot {
+			return plain, "", ""
+		}
+		return triagePlaceInBrackets(plain)
 	case placement == triagePlaceFilterRootSibling:
 	default:
 		return plain, "placement_unknown",
-			fmt.Sprintf("this probe asked to be placed at %q and this runner implements only %q, so it was refused rather than sent somewhere else and scored as though it had gone where it asked",
-				placement, triagePlaceFilterRootSibling)
+			fmt.Sprintf("this probe asked to be placed at %q and this runner implements only %q and %q, so it was refused rather than sent somewhere else and scored as though it had gone where it asked",
+				placement, triagePlaceFilterRootSibling, triagePlaceBracket)
 	}
 
 	const notAddressable = "filter_root_not_addressable"
@@ -6329,8 +6350,77 @@ func triagePlaceProbe(tmpl RequestTemplate, slot triage.Slot, placement string,
 		Template: out,
 		Slot:     sib,
 		Logical:  value,
+		Mode:     mode,
 		Note:     "[" + triagePlaceFilterRootSibling + " " + sib.FieldPath + "]",
 	}, "", ""
+}
+
+// triagePlaceInBrackets puts the values of an object payload into the request and leaves the first
+// bracketed name to the encoder, so the record shows the operator that was sent.
+func triagePlaceInBrackets(p triagePlacedProbe) (triagePlacedProbe, string, string) {
+	const cannot = "payload_has_no_bracket_form"
+	dec := json.NewDecoder(bytes.NewReader(p.Logical))
+	dec.UseNumber()
+	var value any
+	if err := dec.Decode(&value); err != nil {
+		return p, cannot, "this payload is not JSON (" + err.Error() + "), so it cannot be spelled as name[key]=value"
+	}
+	pairs := triageBracketPairs(p.Slot.Name, value)
+	if value == nil {
+		return p, cannot, "a query string has no way to write this payload, so it was not sent"
+	}
+
+	inQuery := p.Slot.Kind == triage.KindQuery
+	if len(pairs) == 1 && pairs[0][0] == p.Slot.Name {
+		p.Logical, p.Mode = []byte(pairs[0][1]), triage.EncodeForm
+		if inQuery {
+			p.Mode = triage.EncodeQuery
+		}
+		return p, "", ""
+	}
+
+	prefix, path, list, ok := triageSplitWireURL(p.Template.URL)
+	if !inQuery {
+		list = string(p.Template.Body)
+	}
+	if !ok {
+		return p, "", ""
+	}
+	list, _, _ = triageReplacePair(list, p.Slot.Name, url.QueryEscape(pairs[0][1]), false)
+	for _, pair := range pairs[1:] {
+		list = triageAppendPair(list, url.QueryEscape(pair[0]), url.QueryEscape(pair[1]))
+	}
+	p.Template = p.Template.Clone()
+	if inQuery {
+		p.Template.URL = triageJoinWireURL(prefix, path, list)
+	} else {
+		p.Template.Body = []byte(list)
+	}
+	p.Logical = []byte(pairs[0][0])
+	p.Note = "[" + triagePlaceBracket + "]"
+	return p, "", ""
+}
+
+func triageBracketPairs(name string, value any) [][2]string {
+	var out [][2]string
+	switch v := value.(type) {
+	case map[string]any:
+		for _, key := range slices.Sorted(maps.Keys(v)) {
+			out = append(out, triageBracketPairs(name+"["+key+"]", v[key])...)
+		}
+	case []any:
+		for _, item := range v {
+			out = append(out, triageBracketPairs(name+"[]", item)...)
+		}
+	case nil:
+	default:
+		out = append(out, [2]string{name, fmt.Sprint(v)})
+	}
+	if len(out) == 0 {
+		// Nothing inside: the name still goes out, with an empty value.
+		out = append(out, [2]string{name, ""})
+	}
+	return out
 }
 
 // triageNodeAtPointer walks to a pointer WITHOUT modifying anything. triageSetAtPointer cannot be
@@ -7699,6 +7789,14 @@ func (rr *triageRunner) classify(ctx context.Context, u *triageUnitPlan, slot tr
 		ptrs[i] = &verdicts[i]
 	}
 	rr.annotateRunnerRefusals(u.VectorID, slot.Key, class, ptrs)
+	if note := rr.heldBackNote(u.VectorID, slot.Key, c, spent); note != "" {
+		for _, v := range ptrs {
+			if v.State == triage.StateCannotDetermine && !strings.Contains(v.Reason, triageDepthSkip) &&
+				!triageDepthCannotSettle.MatchString(v.Reason) {
+				v.Reason = strings.TrimRight(v.Reason, ". ") + ". " + note
+			}
+		}
+	}
 
 	seen := make(map[string]int, len(verdicts))
 	for i, v := range verdicts {
@@ -7725,6 +7823,41 @@ func (rr *triageRunner) classify(ctx context.Context, u *triageUnitPlan, slot tr
 			Baseline: baseline, Route: route, RouteOK: routeOK, Prelude: prelude,
 			Spent: spent, Post: post, PostOK: postOK})
 	}
+}
+
+// heldBackNote says which setting kept probes of this class from being sent here, so an answer that
+// could not be reached names the depth or the limit that would reach it.
+func (rr *triageRunner) heldBackNote(vectorID string, slot triage.SlotKey, c triage.Classifier, spent int) string {
+	class := c.ID()
+	row, ok := rr.coverage[rr.coverageKey(vectorID, slot, class)]
+	if !ok {
+		return ""
+	}
+	held, needs, capped := 0, triage.TierFull, rr.remainingPerSlot(spent) <= 0
+	seen := map[triage.ProbeID]bool{}
+	for _, skip := range row.Skipped {
+		if strings.HasPrefix(skip.Reason, triageSlotBudgetSkip) {
+			capped = true
+		}
+		spec, known := triageSpecFor(c, skip.ProbeID)
+		if !known || seen[skip.ProbeID] || rr.tierAllows(class, spec) {
+			continue
+		}
+		seen[skip.ProbeID] = true
+		held++
+		if spec.Tier == triage.TierOptIn {
+			needs = triage.TierOptIn
+		}
+	}
+	switch {
+	case held == 1:
+		return fmt.Sprintf("1 probe was held back at depth %s. Set the depth of this class to %s to send it", rr.tierFor(class), needs)
+	case held > 1:
+		return fmt.Sprintf("%d probes were held back at depth %s. Set the depth of this class to %s to send them", held, rr.tierFor(class), needs)
+	case capped:
+		return fmt.Sprintf("The limit of %d probes per slot was reached. Raise Probes per slot to send the rest", rr.perSlotCap())
+	}
+	return ""
 }
 
 // annotateRunnerRefusals puts the runner's own pre-flight refusals for this pair onto every

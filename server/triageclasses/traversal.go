@@ -867,16 +867,17 @@ func trvSiblingRoute(composed string) string {
 
 // trvSignatures is THIS CLASS'S OWN COPY of the anchored content signature table.
 //
-// Every one is anchored at a line start, and NOT ONE of them shares a substring with any payload
+// Every one is anchored at a line start, or for the first line of a file right after a tag such as
+// <pre>, and NOT ONE of them shares a substring with any payload
 // in this class. That is deliberate and it is what makes the echo case free: "root:x:0:0" and
 // "../../etc/passwd" are disjoint, so an application that reflects the payload cannot produce a
 // hit however loudly it reflects.
 var trvSignatures = []faSignature{
-	{Name: "posix.passwd", Re: regexp.MustCompile(`(?m)^root:[^:\n]{0,64}:0:0:`)},
+	{Name: "posix.passwd", Re: regexp.MustCompile(`(?m)(?:^|>)root:[^:\n]{0,64}:0:0:`)},
 	{Name: "posix.passwd.corroboration", Corroborating: true,
 		Re: regexp.MustCompile(`(?m)^(daemon|bin|sys|nobody|sshd|www-data):[^:\n]{0,64}:[0-9]{1,6}:[0-9]{1,6}:`)},
-	{Name: "posix.proc.version", Re: regexp.MustCompile(`(?m)^Linux version [0-9]+\.[0-9]+`)},
-	{Name: "win.ini", Re: regexp.MustCompile(`(?m)^; for 16-bit app support\r?$`)},
+	{Name: "posix.proc.version", Re: regexp.MustCompile(`(?m)(?:^|>)Linux version [0-9]+\.[0-9]+`)},
+	{Name: "win.ini", Re: regexp.MustCompile(`(?m)(?:^|>); for 16-bit app support\r?$`)},
 	{Name: "win.ini.fonts", Corroborating: true, Re: regexp.MustCompile(`(?m)^\[fonts\]\r?$`)},
 	{Name: "win.ini.mci", Corroborating: true, Re: regexp.MustCompile(`(?m)^\[mci extensions\]\r?$`)},
 	{Name: "win.ini.mapi", Corroborating: true, Re: regexp.MustCompile(`(?m)^MAPI=1\r?$`)},
@@ -1032,7 +1033,10 @@ func (c traversalClassifier) Classify(ctx triage.ClassifyCtx) []triage.ClassVerd
 	// differ FROM EACH OTHER after the echo is stripped, which one shared block page cannot do.
 	// So a fired arm outranks the block reading, and a silent or unavailable one leaves it
 	// exactly where it was.
-	if faUniformBlock(faObsOf(honest), baselines[0]) {
+	live, disabled := faDisabledByBaseline(trvSignatures, baselines)
+	// Several names that do not exist share one error page. That is no block once another name came
+	// back as a file.
+	if faUniformBlock(faObsOf(honest), baselines[0]) && !lfiBlockRefutedByContent(honest, baselines, live) {
 		if v := trvBlindThreeWay(ctx.Route.Obs(), ctx.Route.Resolved(), ctx.Baseline.Stable,
 			ctx.Baseline.GateReason, ctx.Slot.Key, honest, ann, ords, skips); v != nil {
 			v[0].Reason += ". This endpoint also answered three or more of this class's distinct payloads " +
@@ -1053,7 +1057,6 @@ func (c traversalClassifier) Classify(ctx triage.ClassifyCtx) []triage.ClassVerd
 		return v
 	}
 
-	live, disabled := faDisabledByBaseline(trvSignatures, baselines)
 	if len(disabled) > 0 {
 		ann["signatures_disabled_by_baseline"] = disabled
 	}
