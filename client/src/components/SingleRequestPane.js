@@ -22,9 +22,8 @@ import { applyTextEdit, indentJsonText } from '../utils/rawRequestText';
 //      pretty-prints, re-orders headers or trims whitespace. The one exception is the line
 //      terminator, and only because a browser textarea forces it: the HTML spec normalises every
 //      terminator in a textarea's value to a bare LF, so an edit anywhere in a CRLF document would
-//      silently strip every CR. handleRequestChange puts them back to match the terminator style
-//      the document was loaded with, and the EOL selector is how an operator changes that style
-//      deliberately rather than by accident.
+//      silently strip every CR. applyTextEdit keeps the line breaks that were not touched, and the
+//      EOL selector is how an operator changes them deliberately rather than by accident.
 //
 //   2. Syntax colour and the line-ending display toggle are display only. They render a coloured copy
 //      of the buffer (renderHttpNodes) into a mirror element behind the textarea. That copy is never
@@ -1429,8 +1428,8 @@ export const SingleRequestPane = ({
           return { saved: false, wasDirty: true };
         }
 
-        // Not a failure. The server compares normalised bytes, so an edit that only changed line
-        // terminators or trailing newlines has nothing to record. Refusing to accept the buffer
+        // Not a failure. The server compares normalised bytes, so an edit that only changed the line
+        // endings of the headers has nothing to record. Refusing to accept the buffer
         // afterwards would leave it permanently "edited" and re-offer the same no-op on every
         // action, so the parent is adopted as what the pane is holding.
         if (res.status === 409 && data && data.error === 'identical_to_parent') {
