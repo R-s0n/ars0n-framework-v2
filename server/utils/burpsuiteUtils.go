@@ -100,6 +100,8 @@ func PopulateBurpsuiteWithContext(ctx context.Context, urls []string) (Burpsuite
 	client := &http.Client{
 		Timeout:   20 * time.Second,
 		Transport: transport,
+		// Only what was asked for goes through the proxy. A redirect can lead out of scope.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 
 	log.Printf("[INFO] Starting Burpsuite population for %d URLs through proxy %s:%d", len(validURLs), proxyIP, proxyPort)

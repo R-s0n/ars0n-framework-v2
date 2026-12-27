@@ -324,6 +324,14 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 		return
 	}
 
+	scope := LoadScanScope(scopeTargetID)
+	urls, leftOut := scope.Keep(urls)
+	if len(urls) == 0 {
+		UpdateMetaDataScanStatus(scanID, "error", "", scope.NothingInScope(), "", time.Since(startTime).String())
+		return
+	}
+	defer NoteLeftOut("metadata", scanID, leftOut)
+
 	log.Printf("[INFO] Processing %d URLs for scan ID: %s", len(urls), scanID)
 
 	// Update status to running and initialize progress
@@ -474,11 +482,12 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 			updateScanProgress(scanID, "katana", url, len(urls), completedKatana)
 			urlCtx, cancel := context.WithTimeout(runCtx, 5*time.Minute)
 
-			katanaCmd, stopKatana := NewTaggedDockerCommand(urlCtx, scanID, []string{
+			start, inScope := katanaInScope(urlCtx, url, scope)
+			katanaCmd, stopKatana := NewTaggedDockerCommand(urlCtx, scanID, append([]string{
 				"docker", "exec", "ars0n-framework-v2-katana-1",
 				"katana",
 				"-duc",
-				"-u", url,
+				"-u", start,
 				"-jc",
 				"-d", strconv.Itoa(options.KatanaDepth),
 				"-j",
@@ -486,7 +495,7 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 				"-timeout", strconv.Itoa(options.KatanaTimeout),
 				"-c", strconv.Itoa(options.KatanaConcurrency),
 				"-p", "15",
-			})
+			}, inScope...))
 
 			katanaCmd.WaitDelay = 30 * time.Second
 
@@ -860,9 +869,11 @@ func executeAndParseNucleiTechScanWithContext(parentCtx context.Context, scanID 
 	// makes the stored row readable.
 	chainBrokeRequests := 0
 
+	scope := LoadScanScope(scopeTargetID)
 	// Create an HTTP client with reasonable timeouts and TLS config
 	client := &http.Client{
-		Timeout: 30 * time.Second,
+		Timeout:       30 * time.Second,
+		CheckRedirect: scope.FollowInScope(10),
 		Transport: &http.Transport{
 			DialContext: TargetEgressDialContext(nil),
 			TLSClientConfig: &tls.Config{
@@ -1028,20 +1039,27 @@ func executeAndParseNucleiTechScanWithContext(parentCtx context.Context, scanID 
 	}
 	defer func() {
 		rmCtx, rmCancel := scanHousekeepingCtx(parentCtx)
-		_ = exec.CommandContext(rmCtx, "docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-f", techURLsFile, techOutFile).Run()
+		_ = exec.CommandContext(rmCtx, "docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-f", techURLsFile, techOutFile,
+			"/tmp/meta-tech-"+fileToken+"-skip.txt").Run()
 		rmCancel()
 	}()
 
+	techSkipFile := "/tmp/meta-tech-" + fileToken + "-skip.txt"
+	inScope, _, err := nucleiScopeArgs(parentCtx, scope, scopeTargetID, urls, "", techSkipFile)
+	if err != nil {
+		return err
+	}
+
 	// Run HTTP/technologies templates
 	techCtx, techCancel := context.WithTimeout(parentCtx, ScanWallClockTimeout(30*time.Minute))
-	cmd, stopTech := NewTaggedDockerCommand(techCtx, dockerTag, []string{
+	cmd, stopTech := NewTaggedDockerCommand(techCtx, dockerTag, append([]string{
 		"docker", "exec", "ars0n-framework-v2-nuclei-1",
 		"nuclei",
 		"-t", "/root/nuclei-templates/http/technologies/",
 		"-list", techURLsFile,
 		"-j",
 		"-o", techOutFile,
-	})
+	}, inScope...))
 	log.Printf("[INFO] Executing command: %s", cmd.String())
 
 	var stderr bytes.Buffer
@@ -1508,6 +1526,7 @@ func executeFfufScanWithContext(parentCtx context.Context, scanID string, url st
 	}
 	wordlistPath := "/app/wordlists/ffuf-wordlist-5000.txt"
 	containerOutput := "/tmp/meta-ffuf-" + fileToken + ".json"
+	allowedWords := "/tmp/meta-ffuf-" + fileToken + ".txt"
 
 	// Verify wordlist exists in container (mounted read-only at /app/wordlists)
 	lsCtx, lsCancel := scanHousekeepingCtx(parentCtx)
@@ -1527,12 +1546,18 @@ func executeFfufScanWithContext(parentCtx context.Context, scanID string, url st
 	}
 	defer func() {
 		rmCtx, rmCancel := scanHousekeepingCtx(parentCtx)
-		_ = exec.CommandContext(rmCtx, "docker", "exec", "ars0n-framework-v2-ffuf-1", "rm", "-f", containerOutput).Run()
+		_ = exec.CommandContext(rmCtx, "docker", "exec", "ars0n-framework-v2-ffuf-1", "rm", "-f", containerOutput, allowedWords).Run()
 		rmCancel()
 	}()
 
-	// Run ffuf scan only on the base target URL
-	fuzzyURL := fmt.Sprintf("%s/FUZZ", url)
+	// Run ffuf scan only on the base target URL. Redirects are not followed, because ffuf cannot check
+	// them against the scope.
+	scope := LoadScanScope(scopeTargetID)
+	fuzzyURL := strings.TrimSuffix(siteInScope(parentCtx, url, scope), "/") + "/FUZZ"
+	wordlistPath, _, err := ffufWordlistInScope(parentCtx, scope, fuzzyURL, "FUZZ", "", wordlistPath, allowedWords)
+	if err != nil {
+		return err
+	}
 	ffufCtx, ffufCancel := context.WithTimeout(parentCtx, ScanWallClockTimeout(20*time.Minute))
 	cmd, stopFfuf := NewTaggedDockerCommand(ffufCtx, dockerTag, []string{
 		"docker", "exec",
@@ -1545,7 +1570,6 @@ func executeFfufScanWithContext(parentCtx context.Context, scanID string, url st
 		"-of", "json",
 		"-ac",
 		"-c",
-		"-r",
 		"-t", "50",
 		"-sa",
 	})
@@ -1723,6 +1747,14 @@ func ExecuteAndParseCompanyMetaDataScan(scanID, scopeTargetID, ipPortScanID stri
 		return
 	}
 
+	scope := LoadScanScope(scopeTargetID)
+	liveWebServers, leftOut := scope.Keep(liveWebServers)
+	if len(liveWebServers) == 0 {
+		UpdateCompanyMetaDataScanStatus(scanID, "error", scope.NothingInScope(), time.Since(startTime).String())
+		return
+	}
+	defer NoteLeftOut("company_metadata", scanID, leftOut)
+
 	log.Printf("[INFO] Found %d live web servers to scan for metadata", len(liveWebServers))
 
 	// Every step below updates these rows. They used to be created by the last step, so the first run
@@ -1772,11 +1804,12 @@ func ExecuteAndParseCompanyMetaDataScan(scanID, scopeTargetID, ipPortScanID stri
 		log.Printf("[INFO] Running Katana scan for URL: %s (%d/%d)", url, completedKatana, len(liveWebServers))
 		urlCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 
-		katanaCmd, stopKatana := NewTaggedDockerCommand(urlCtx, scanID, []string{
+		start, inScope := katanaInScope(urlCtx, url, scope)
+		katanaCmd, stopKatana := NewTaggedDockerCommand(urlCtx, scanID, append([]string{
 			"docker", "exec", "ars0n-framework-v2-katana-1",
 			"katana",
 			"-duc",
-			"-u", url,
+			"-u", start,
 			"-jc",
 			"-d", "2",
 			"-j",
@@ -1784,7 +1817,7 @@ func ExecuteAndParseCompanyMetaDataScan(scanID, scopeTargetID, ipPortScanID stri
 			"-timeout", "30",
 			"-c", "15",
 			"-p", "15",
-		})
+		}, inScope...))
 
 		katanaCmd.WaitDelay = 30 * time.Second
 

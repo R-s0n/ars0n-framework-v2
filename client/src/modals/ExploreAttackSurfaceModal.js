@@ -116,13 +116,15 @@ const ExploreAttackSurfaceModal = ({ show, handleClose, activeTarget }) => {
       const response = await fetch('/api/burpsuite/populate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ urls }),
+        body: JSON.stringify({ urls, scope_target_id: activeTarget?.id }),
       });
       if (!response.ok) {
         const msg = await response.text();
         throw new Error(msg || 'Failed to populate Burp Suite');
       }
-      showToast(`Sent ${formatCount(urls.length)} URLs to Burp`, 'success');
+      const { out_of_scope: leftOut = 0 } = (await response.json().catch(() => null)) || {};
+      showToast(`Sent ${formatCount(urls.length - leftOut)} URLs to Burp${
+        leftOut ? `. ${formatCount(leftOut)} out of scope were left out.` : ''}`, 'success');
     } catch (err) {
       showToast(`Failed to send URLs to Burp: ${err.message}`, 'danger');
     } finally {

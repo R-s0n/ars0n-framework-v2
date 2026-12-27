@@ -141,6 +141,15 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 
 	UpdateKatanaCompanyScanStatus(scanID, "running", "", "", "", "")
 
+	scope := LoadScanScope(scopeTargetID)
+	domains, leftOut := scope.Keep(domains)
+	if len(domains) == 0 {
+		UpdateKatanaCompanyScanStatus(scanID, "error", "", scope.NothingInScope(), "", time.Since(startTime).String())
+		scanCompleted = true
+		return
+	}
+	defer NoteLeftOut("katana_company", scanID, leftOut)
+
 	var allCloudAssets []KatanaCloudAsset
 	var commandsExecuted []string
 
@@ -201,12 +210,13 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 			companyLogNotes("KATANA-COMPANY", notes)
 			settingsRecorded = true
 		}
-		log.Printf("[KATANA-COMPANY] [INFO] Executing command: %s", MaskedCommand(argv))
 
 		crawling.Add(1)
 		go func() {
 			defer crawling.Done()
 			defer func() { <-slots }()
+			argv := katanaCompanyInScope(ctx, argv, targetURL, scope)
+			log.Printf("[KATANA-COMPANY] [INFO] Executing command: %s", MaskedCommand(argv))
 			crawls[i] = crawlKatanaDomain(ctx, scanID, scopeTargetID, domain, argv, crawlLimit)
 			if !crawls[i].stopped {
 				reportProgress(domain, false)

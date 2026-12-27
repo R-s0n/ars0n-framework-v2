@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -105,6 +106,15 @@ func ExecuteAmassEnumCompanyScan(scanID string, domains []string, scopeTargetID 
 		return
 	}
 
+	scope := LoadScanScope(scopeTargetID)
+	found := len(domains)
+	domains = slices.DeleteFunc(slices.Clone(domains), scope.shutsOutDomain)
+	if len(domains) == 0 && found > 0 {
+		UpdateAmassEnumCompanyScanStatus(scanID, "error", "", scope.NothingInScope(), "", time.Since(startTime).String())
+		return
+	}
+	defer NoteLeftOut("amass_enum_company", scanID, found-len(domains))
+
 	UpdateAmassEnumCompanyScanStatus(scanID, "running", "", "", "", "")
 
 	var allCloudDomains []AmassEnumCloudDomain
@@ -134,6 +144,7 @@ func ExecuteAmassEnumCompanyScan(scanID string, domains []string, scopeTargetID 
 		log.Printf("[AMASS-ENUM-COMPANY] [INFO] Using rate limit of %d for Amass scan", rateLimit)
 
 		argv, configNotes := amassEnumCompanyCommandArgs(domain, rateLimit, tool, settings)
+		argv = append(argv, amassScopeArgs(scope)...)
 		if !settingsRecorded {
 			notes = append(notes, configNotes...)
 			companyLogNotes("AMASS-ENUM-COMPANY", notes)

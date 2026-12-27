@@ -480,7 +480,7 @@ func replayAuthzIdentityPattern(id string) (string, error) {
 	// cookies the operator pasted into it, otherwise a leftover session would answer the question
 	// the replay is asking.
 	jar, _ := cookiejar.New(nil)
-	status, headers, body, ms, sendErr := sendRawRequest(rawRequest, baseURL, jar)
+	status, headers, body, ms, sendErr := sendInScope(LoadScanScope(scopeTargetID), rawRequest, baseURL, jar)
 
 	if sendErr != nil {
 		return sendErr.Error(), nil

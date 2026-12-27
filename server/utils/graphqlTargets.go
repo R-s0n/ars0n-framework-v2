@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	"github.com/gorilla/mux"
+
+	"github.com/google/uuid"
 )
 
 // Where the GraphQL section gets its targets.
@@ -233,7 +235,8 @@ func GraphQLKnownEndpoints(w http.ResponseWriter, r *http.Request) {
 // hand, with the operator still deciding.
 func DetectGraphQLEndpoints(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Host string `json:"host"`
+		Host          string `json:"host"`
+		ScopeTargetID string `json:"scope_target_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Host) == "" {
 		http.Error(w, "host is required", http.StatusBadRequest)
@@ -253,8 +256,25 @@ func DetectGraphQLEndpoints(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tool, _ := VectorToolByKey("graphw00f")
-	cmd := exec.CommandContext(r.Context(), "docker", "exec", tool.Container,
-		"graphw00f-batch", "-d", "-t", target)
+	args := []string{"exec", tool.Container, "graphw00f-batch", "-d", "-t", target}
+	if body.ScopeTargetID != "" {
+		scope := LoadScanScope(body.ScopeTargetID)
+		target = strings.TrimRight(siteInScope(r.Context(), target, scope), "/")
+		if !scope.AllowsURL(target + "/graphql") {
+			http.Error(w, "Not sent: "+scope.WhyNot(target+"/graphql"), http.StatusConflict)
+			return
+		}
+		inScope, list, err := graphqlPathsInScope(r.Context(), scope, tool.Container, target)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		if list != "" {
+			defer exec.CommandContext(context.WithoutCancel(r.Context()), "docker", "exec", tool.Container, "rm", "-f", list).Run()
+		}
+		args = append([]string{"exec", tool.Container, "graphw00f-batch", "-d", "-t", target}, inScope...)
+	}
+	cmd := exec.CommandContext(r.Context(), "docker", args...)
 	output, err := cmd.CombinedOutput()
 
 	found := ParseGraphw00fDetect(string(output))
@@ -267,6 +287,26 @@ func DetectGraphQLEndpoints(w http.ResponseWriter, r *http.Request) {
 		"error":    errText(err),
 		"searched": "graphw00f's own list of common GraphQL paths",
 	})
+}
+
+// graphqlPathsInScope keeps graphw00f in scope: it follows no redirect, and when a scope rule names a path
+// it gets a list of its own paths without those out of scope. The caller removes that list.
+func graphqlPathsInScope(ctx context.Context, scope *ScanScope, container, target string) (args []string, list string, err error) {
+	args = []string{"-r"}
+	if !scope.hasPathRules(extractDomain(target)) {
+		return args, "", nil
+	}
+	out, err := exec.CommandContext(ctx, "docker", "exec", "-w", "/opt/graphw00f", container, "python", "-c",
+		"from graphw00f.helpers import possible_graphql_paths; print('\\n'.join(possible_graphql_paths()))").Output()
+	if err != nil {
+		return nil, "", fmt.Errorf("the paths to try could not be checked against the scope rules: %w", err)
+	}
+	kept, _ := KeepInScope(scope, strings.Fields(string(out)), func(path string) string { return target + path })
+	if len(kept) == 0 {
+		return nil, "", nothingInScope{scope}
+	}
+	list = "/tmp/graphql-" + uuid.New().String() + ".txt"
+	return append(args, "-w", list), list, writeContainerFile(ctx, container, list, strings.Join(kept, "\n")+"\n")
 }
 
 // ParseGraphw00fDetect pulls the endpoints out of graphw00f's detect output.
