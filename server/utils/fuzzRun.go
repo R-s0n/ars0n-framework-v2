@@ -920,7 +920,7 @@ func updateFuzzStepRun(ctx context.Context, id, status string, found int, detail
 	if id == "" {
 		return
 	}
-	dbPool.Exec(ctx, `
+	SaveScanRow(`
 		UPDATE fuzz_step_runs SET status = $1, findings_new = $2, detail = NULLIF($3,''),
 		    stdout = NULLIF($4,'') WHERE id = $5`, status, found, detail, clipText(stdout, 20000), id)
 }
@@ -932,7 +932,7 @@ func bumpFuzzRun(ctx context.Context, runID string, done, found int) {
 
 func finishFuzzRun(ctx context.Context, runID, status string, done, found int,
 	started time.Time, errText string) {
-	dbPool.Exec(ctx, `
+	SaveScanRow(`
 		UPDATE fuzz_runs SET status = $1, steps_done = $2, findings_new = $3,
 		    execution_time = $4, error = NULLIF($5,'') WHERE id = $6`,
 		status, done, found, time.Since(started).String(), errText, runID)

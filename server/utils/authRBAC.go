@@ -22,6 +22,7 @@ import (
 //  2. Session cookie (__Host-ars0n_session or ars0n_session) against auth_sessions
 //
 // Returns (nil, nil) when no credentials are provided, or (nil, err) when credentials are invalid/expired.
+// ErrDatabaseUnavailable says that they could not be checked.
 func AuthenticateRequest(ctx context.Context, r *http.Request) (*AuthUser, error) {
 	if dbPool == nil {
 		return nil, errors.New("database not initialized")
@@ -47,6 +48,9 @@ func AuthenticateRequest(ctx context.Context, r *http.Request) (*AuthUser, error
 			   AND t.revoked_at IS NULL
 			   AND (t.expires_at IS NULL OR t.expires_at > NOW())
 		`, HashSecretToken(rawTok)).Scan(&tokenID, &userID, &email, &displayName, &role, &totpEnabled, &disabledAt, &clientType, &scopes)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("%w: %w", ErrDatabaseUnavailable, err)
+		}
 		if err != nil || disabledAt != nil {
 			return nil, errors.New("invalid or expired API token")
 		}
@@ -85,6 +89,9 @@ func AuthenticateRequest(ctx context.Context, r *http.Request) (*AuthUser, error
 		   AND s.expires_at > NOW()
 		   AND s.absolute_expires_at > NOW()
 	`, HashSecretToken(rawSess)).Scan(&sessID, &userID, &email, &displayName, &role, &totpEnabled, &disabledAt, &csrfToken, &lastSeenAt)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("%w: %w", ErrDatabaseUnavailable, err)
+	}
 	if err != nil || disabledAt != nil {
 		return nil, errors.New("invalid or expired session")
 	}
@@ -208,9 +215,11 @@ func CanAccessScopeTarget(ctx context.Context, user *AuthUser, scopeTargetID str
 
 	isCreator := createdBy.Valid && createdBy.String == user.ID
 	var memberRole sql.NullString
-	_ = dbPool.QueryRow(ctx, `
+	if merr := dbPool.QueryRow(ctx, `
 		SELECT access_role FROM scope_target_members WHERE scope_target_id = $1 AND user_id = $2
-	`, scopeTargetID, user.ID).Scan(&memberRole)
+	`, scopeTargetID, user.ID).Scan(&memberRole); DatabaseUnavailable(merr) {
+		return false, "", false, merr
+	}
 
 	if user.IsAdmin() {
 		if isCreator {
