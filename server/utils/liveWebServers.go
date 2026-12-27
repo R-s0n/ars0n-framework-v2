@@ -685,7 +685,9 @@ func GetHttpxScanStatus(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(scan)
 }
 
-// GetHttpxScansForScopeTarget retrieves all httpx scans for a scope target
+// GetHttpxScansForScopeTarget retrieves all httpx scans for a scope target. A run of a large target has
+// many megabytes of output, so the output fields are empty unless asked for with ?output=true, and
+// result_count says how many servers a run found. GET /httpx/{scanID} has the output of one run.
 func GetHttpxScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	scopeTargetID := vars["id"]
@@ -694,9 +696,15 @@ func GetHttpxScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `SELECT id, scan_id, domain, status, result, error, stdout, stderr, command, execution_time, created_at, scope_target_id, auto_scan_session_id 
+	output := `''`
+	stdout, stderr := output, output
+	if r.URL.Query().Get("output") == "true" {
+		output, stdout, stderr = "result", "stdout", "stderr"
+	}
+	query := `SELECT id, scan_id, domain, status, ` + output + `, error, ` + stdout + `, ` + stderr + `, command, execution_time, created_at, scope_target_id, auto_scan_session_id,
+		CARDINALITY(ARRAY_REMOVE(STRING_TO_ARRAY(COALESCE(result, ''), E'\n'), ''))
 		FROM httpx_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
-	rows, err := dbPool.Query(context.Background(), query, scopeTargetID)
+	rows, err := dbPool.Query(r.Context(), query, scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to query httpx scans: %v", err)
 		http.Error(w, "Failed to get scans", http.StatusInternalServerError)
@@ -707,6 +715,7 @@ func GetHttpxScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 	var scans []map[string]interface{}
 	for rows.Next() {
 		var scan HttpxScanStatus
+		var resultCount int
 		err := rows.Scan(
 			&scan.ID,
 			&scan.ScanID,
@@ -721,6 +730,7 @@ func GetHttpxScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 			&scan.CreatedAt,
 			&scan.ScopeTargetID,
 			&scan.AutoScanSessionID,
+			&resultCount,
 		)
 		if err != nil {
 			log.Printf("[ERROR] Failed to scan httpx row: %v", err)
@@ -734,6 +744,7 @@ func GetHttpxScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 			"domain":          scan.Domain,
 			"status":          scan.Status,
 			"result":          "", // Default empty string
+			"result_count":    resultCount,
 			"error":           nullStringToString(scan.Error),
 			"stdout":          nullStringToString(scan.StdOut),
 			"stderr":          nullStringToString(scan.StdErr),

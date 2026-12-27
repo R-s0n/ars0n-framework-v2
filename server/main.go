@@ -1243,6 +1243,7 @@ func buildRouter() *mux.Router {
 	// handler ties up the connection until the client gives up.
 	r.HandleFunc("/consolidated-endpoints/{scope_target_id}/consolidate", utils.RunConsolidation).Methods("POST", "OPTIONS")
 	r.HandleFunc("/consolidated-endpoints/{scope_target_id}/status/{scan_id}", utils.GetConsolidationStatus).Methods("GET", "OPTIONS")
+	r.HandleFunc("/consolidated-endpoints/{scope_target_id}/count", utils.CountConsolidatedURLEndpoints).Methods("GET", "OPTIONS")
 	r.HandleFunc("/consolidated-endpoints/{scope_target_id}", utils.GetConsolidatedURLEndpoints).Methods("GET", "OPTIONS")
 
 	// Validate: confirm which consolidated endpoints address a distinct resource that exists.

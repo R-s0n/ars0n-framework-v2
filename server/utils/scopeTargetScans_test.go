@@ -65,7 +65,7 @@ func TestGetAllScansReachesTheCompanyWorkflowTables(t *testing.T) {
 // at a silent missing scan type.
 func TestEveryScanSourceSelectsTheColumnsTheHandlerReads(t *testing.T) {
 	for _, source := range allScanTables {
-		sql := source.selectQuery()
+		sql := source.selectQuery(false)
 
 		if !strings.Contains(sql, " FROM "+source.table+" WHERE scope_target_id = $1") {
 			t.Errorf("%s: query does not read %s filtered by scope target: %s", source.table, source.table, sql)
@@ -111,7 +111,7 @@ func TestATableMissingAColumnStillYieldsARow(t *testing.T) {
 		table: "vector_scans", scanType: "vector_scan",
 		subject: "category", status: "status", errText: "error",
 	}
-	sql := source.selectQuery()
+	sql := source.selectQuery(false)
 
 	for _, absent := range []string{"stdout", "stderr", "result", "command", "execution_time", "scan_id"} {
 		if strings.Contains(sql, absent) {

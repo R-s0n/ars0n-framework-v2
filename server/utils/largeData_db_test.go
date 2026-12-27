@@ -389,3 +389,85 @@ func TestSessionRefreshRunsGoWithTheirTarget(t *testing.T) {
 		t.Errorf("%d refresh runs were left behind", len(left))
 	}
 }
+
+func getJSON(t *testing.T, handler http.HandlerFunc, vars map[string]string, query string, into any) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	handler(w, mux.SetURLVars(httptest.NewRequest(http.MethodGet, "/"+query, nil), vars))
+	if w.Code != http.StatusOK {
+		t.Fatalf("answered %d: %s", w.Code, w.Body)
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), into); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The lists of a large target were too big for a browser to read. Screenshots, page bodies, recorded
+// requests and raw output are only in them when the caller asks.
+func TestListsLeaveOutLargeColumnsUnlessAsked(t *testing.T) {
+	ctx := companyTestDB(t)
+	target := largeDataTarget(t, ctx, "Wildcard", "*.lists.fwlab.test")
+	companyMustExec(t, ctx, `INSERT INTO target_urls (scope_target_id, url, http_response, screenshot, roi_score)
+		SELECT $1, 'https://h' || n || '.lists.fwlab.test', '<html>', 'aW1n', 50 FROM generate_series(1, 3) n`, target)
+	byID, byScope := map[string]string{"id": target}, map[string]string{"scope_target_id": target}
+
+	var servers []map[string]any
+	getJSON(t, GetTargetURLsForScopeTarget, byID, "", &servers)
+	if len(servers) != 3 || servers[0]["http_response"] != "" || servers[0]["screenshot"] != "" {
+		t.Errorf("web servers = %v", servers)
+	}
+	seen := map[any]bool{}
+	for _, page := range []string{"?response=true&screenshot=true&limit=2", "?response=true&screenshot=true&limit=2&offset=2"} {
+		getJSON(t, GetTargetURLsForScopeTarget, byID, page, &servers)
+		for _, server := range servers {
+			seen[server["id"]] = true
+			if server["http_response"] != "<html>" || server["screenshot"] != "aW1n" {
+				t.Errorf("asked for everything, got %v", server)
+			}
+		}
+	}
+	if len(seen) != 3 {
+		t.Errorf("two pages held %d different servers, want 3", len(seen))
+	}
+
+	output := "{\"url\":\"a\"}\n{\"url\":\"b\"}\n" + strings.Repeat("x", 2000)
+	companyMustExec(t, ctx, `INSERT INTO httpx_scans (scan_id, domain, status, result, stdout, scope_target_id)
+		VALUES (gen_random_uuid(), 'lists.fwlab.test', 'success', $2, $2, $1)`, target, output)
+	var runs struct{ Scans []map[string]any }
+	getJSON(t, GetHttpxScansForScopeTarget, byID, "", &runs)
+	if run := runs.Scans[0]; run["result"] != "" || run["stdout"] != "" || run["result_count"] != 3.0 {
+		t.Errorf("httpx run = %v", run)
+	}
+	getJSON(t, GetHttpxScansForScopeTarget, byID, "?output=true", &runs)
+	if run := runs.Scans[0]; run["result"] != output || run["stdout"] != output {
+		t.Error("asked for the output of httpx and did not get it")
+	}
+	var scans []ScanSummary
+	getJSON(t, GetAllScansForScopeTarget, byID, "", &scans)
+	if len(scans) != 1 || len(scans[0].Result) > 1100 || !strings.HasSuffix(scans[0].Result, "[truncated]") {
+		t.Errorf("all scans = %v", scans)
+	}
+	getJSON(t, GetAllScansForScopeTarget, byID, "?output=true", &scans)
+	if scans[0].Result != output {
+		t.Error("asked for the output of all scans and did not get it")
+	}
+
+	companyMustExec(t, ctx, `INSERT INTO consolidated_url_endpoints
+		(scope_target_id, endpoint_key, url, normalized_url, domain, path, method, headers, response_headers, request_body, deleted_at)
+		SELECT $1, 'k' || n, 'https://lists.fwlab.test/' || n, '/' || n, 'lists.fwlab.test', '/' || n, 'GET',
+		       '{"A":"1"}', '{"B":"2"}', 'q=1', CASE WHEN n = 3 THEN NOW() END FROM generate_series(1, 3) n`, target)
+	var endpoints []ConsolidatedEndpoint
+	getJSON(t, GetConsolidatedURLEndpoints, byScope, "", &endpoints)
+	if len(endpoints) != 3 || endpoints[0].Headers == nil || len(endpoints[0].Headers) != 0 || endpoints[0].RequestBody != "" {
+		t.Errorf("endpoints = %+v", endpoints)
+	}
+	getJSON(t, GetConsolidatedURLEndpoints, byScope, "?details=true&limit=1&offset=1", &endpoints)
+	if len(endpoints) != 1 || endpoints[0].Path != "/2" || endpoints[0].Headers["A"] != "1" || endpoints[0].ResponseHeaders["B"] != "2" || endpoints[0].RequestBody != "q=1" {
+		t.Errorf("second endpoint = %+v", endpoints)
+	}
+	var count map[string]int
+	getJSON(t, CountConsolidatedURLEndpoints, byScope, "", &count)
+	if count["count"] != 2 {
+		t.Errorf("count = %v, want the 2 that are not removed", count)
+	}
+}

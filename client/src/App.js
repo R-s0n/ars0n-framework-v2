@@ -2952,7 +2952,7 @@ function App() {
               const d = await statsRes[1].json();
               if (d.scans?.length > 0) {
                 const latest = d.scans.reduce((a, b) => new Date(b.created_at) > new Date(a.created_at) ? b : a);
-                webServers = latest.result ? latest.result.split('\n').filter(l => l.trim()).length : 0;
+                webServers = latest.result_count || 0;
               }
             }
             if (statsRes[2]?.ok) {
@@ -5428,10 +5428,10 @@ function App() {
     if (!activeTarget) return;
     
     try {
-      const response = await targetFetch(`/api/consolidated-endpoints/${activeTarget.id}`);
+      const response = await targetFetch(`/api/consolidated-endpoints/${activeTarget.id}/count`);
       if (response.ok) {
         const data = await response.json();
-        setConsolidatedEndpointCount(data.length || 0);
+        setConsolidatedEndpointCount(data.count || 0);
       }
     } catch (err) {
       console.error('Error loading consolidated endpoint count:', err);
@@ -6101,8 +6101,13 @@ function App() {
 
   useEffect(() => {
     if (!activeTarget || !anyVectorToolRunning) return undefined;
-    const timer = setInterval(() => {
-      VECTOR_TOOL_CATEGORY.forEach((_category, key) => loadVectorToolStatus(key));
+    // On a large target a round can take longer than the pause between two, so rounds never overlap.
+    let asking = false;
+    const timer = setInterval(async () => {
+      if (asking) return;
+      asking = true;
+      await Promise.all([...VECTOR_TOOL_CATEGORY.keys()].map(loadVectorToolStatus));
+      asking = false;
     }, 3000);
     return () => clearInterval(timer);
   }, [activeTarget, anyVectorToolRunning, loadVectorToolStatus]);
