@@ -6,7 +6,8 @@
 #   gospider:      docker/gospider/pin/go.mod, docker/gospider/pin/go.sum
 #   subdomainizer: docker/subdomainizer/pip-bootstrap.txt, docker/subdomainizer/requirements.txt
 #   cloud_enum:    docker/cloud_enum/pip-bootstrap.txt, docker/cloud_enum/requirements.txt,
-#                  docker/cloud_enum/rs0nfuzz.txt, docker/shuffledns/wordlists/resolvers.txt
+#                  docker/cloud_enum/rs0nfuzz.txt, docker/cloud_enum/s3-rate-limit-check.patch,
+#                  docker/shuffledns/wordlists/resolvers.txt
 # If one of those Dockerfiles gains a COPY, check its source is not excluded below.
 
 .git

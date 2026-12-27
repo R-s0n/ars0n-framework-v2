@@ -159,17 +159,10 @@ func ExecuteMetabigorCompanyScan(scanID, companyName string) {
 			return string(output), 0, err
 		}
 
-		// Count valid result lines (lines that match the verbose pattern)
-		lines := strings.Split(string(output), "\n")
-		verbosePattern := regexp.MustCompile(`^(\d+)\s*-\s*([0-9a-fA-F:.\/]+)\s*-\s*(.+?)\s*-\s*([A-Z]{2})$`)
 		resultCount := 0
-
-		for _, line := range lines {
-			line = strings.TrimSpace(line)
-			if line != "" && !strings.HasPrefix(line, "[") && !strings.Contains(line, "INFO") && !strings.Contains(line, "metabigor") {
-				if verbosePattern.MatchString(line) {
-					resultCount++
-				}
+		for _, line := range strings.Split(string(output), "\n") {
+			if _, ok := parseMetabigorRangeLine(line); ok {
+				resultCount++
 			}
 		}
 
@@ -287,30 +280,13 @@ func ParseAndStoreMetabigorResults(scanID, companyName, result, scanType string)
 func ParseAndStoreMetabigorResultsFiltered(scanID, companyName, result, scanType string, includeIPv6 bool) {
 	log.Printf("[METABIGOR] [INFO] Parsing Metabigor verbose results for scan %s", scanID)
 
-	lines := strings.Split(result, "\n")
 	var networkRanges = []MetabigorNetworkRange{}
 	var asnData = []MetabigorASNData{}
 	seenASNs := make(map[string]bool) // Track unique ASNs
 
-	// Pattern for verbose format: ASN - CIDR - ORGANIZATION - COUNTRY
-	verbosePattern := regexp.MustCompile(`^(\d+)\s*-\s*([0-9a-fA-F:.\/]+)\s*-\s*(.+?)\s*-\s*([A-Z]{2})$`)
-
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-
-		// Skip log lines, empty lines, and headers
-		if line == "" || strings.HasPrefix(line, "[") || strings.Contains(line, "INFO") || strings.Contains(line, "metabigor") {
-			continue
-		}
-
-		log.Printf("[METABIGOR] [DEBUG] Processing line: %s", line)
-
-		// Parse verbose format: ASN - CIDR - ORGANIZATION - COUNTRY
-		if matches := verbosePattern.FindStringSubmatch(line); len(matches) == 5 {
-			asnNumber := matches[1]
-			cidrBlock := matches[2]
-			organization := strings.TrimSpace(matches[3])
-			country := matches[4]
+	for _, line := range strings.Split(result, "\n") {
+		if parsed, ok := parseMetabigorRangeLine(line); ok {
+			cidrBlock, organization, country := parsed.CIDRBlock, parsed.Organization, parsed.Country
 
 			if !includeIPv6 && isIPv6CIDR(cidrBlock) {
 				log.Printf("[METABIGOR] [INFO] Skipping IPv6 range %s: includeIPv6Ranges is off for this "+
@@ -322,7 +298,7 @@ func ParseAndStoreMetabigorResultsFiltered(scanID, companyName, result, scanType
 			// Store network range
 			networkRange := MetabigorNetworkRange{
 				CIDRBlock:    cidrBlock,
-				ASN:          "AS" + asnNumber,
+				ASN:          parsed.ASN,
 				Organization: organization,
 				Country:      country,
 				ScanType:     scanType,
@@ -330,10 +306,10 @@ func ParseAndStoreMetabigorResultsFiltered(scanID, companyName, result, scanType
 			}
 
 			networkRanges = append(networkRanges, networkRange)
-			InsertMetabigorNetworkRange(scanID, cidrBlock, "AS"+asnNumber, organization, country, scanType)
+			InsertMetabigorNetworkRange(scanID, cidrBlock, parsed.ASN, organization, country, scanType)
 
 			// Store unique ASN data
-			asnKey := "AS" + asnNumber
+			asnKey := parsed.ASN
 			if !seenASNs[asnKey] {
 				seenASNs[asnKey] = true
 
@@ -348,12 +324,30 @@ func ParseAndStoreMetabigorResultsFiltered(scanID, companyName, result, scanType
 				asnData = append(asnData, asnInfo)
 				InsertMetabigorASNData(scanID, asnKey, organization, country, scanType)
 			}
-		} else {
-			log.Printf("[METABIGOR] [WARNING] Could not parse line: %s", line)
+		} else if line = strings.TrimSpace(line); line != "" {
+			log.Printf("[METABIGOR] [DEBUG] Not a network range: %s", line)
 		}
 	}
 
 	log.Printf("[METABIGOR] [INFO] Parsed %d network ranges and %d unique ASN records", len(networkRanges), len(asnData))
+}
+
+// Metabigor's verbose format: ASN - CIDR - ORGANIZATION - COUNTRY
+var metabigorRangeLine = regexp.MustCompile(`^(\d+)\s*-\s*([0-9a-fA-F:.\/]+)\s*-\s*(.+?)\s*-\s*([A-Z]{2})$`)
+
+// parseMetabigorRangeLine reads one line of Metabigor output. The format alone tells ranges from log
+// lines: searching for words such as "INFO" also dropped organisations with that text in their name.
+func parseMetabigorRangeLine(line string) (MetabigorNetworkRange, bool) {
+	m := metabigorRangeLine.FindStringSubmatch(strings.TrimSpace(ansiEscapes.ReplaceAllString(line, "")))
+	if m == nil {
+		return MetabigorNetworkRange{}, false
+	}
+	return MetabigorNetworkRange{
+		ASN:          "AS" + m[1],
+		CIDRBlock:    m[2],
+		Organization: strings.TrimSpace(m[3]),
+		Country:      m[4],
+	}, true
 }
 
 func extractOrganization(line string) string {

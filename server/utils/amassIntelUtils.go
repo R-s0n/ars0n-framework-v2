@@ -178,49 +178,48 @@ func ExecuteAmassIntelScan(scanID, companyName string) {
 func ParseAndStoreIntelNetworkResults(scanID, companyName, result string) {
 	log.Printf("[INFO] Starting to parse Intel network results for scan %s on company %s", scanID, companyName)
 
-	lines := strings.Split(result, "\n")
-	log.Printf("[INFO] Processing %d lines of Intel output", len(lines))
-
-	asnPattern := regexp.MustCompile(`^ASN:\s*(\d+)\s*-\s*(.+?)\s*-\s*(.+)$`)
-	cidrPattern := regexp.MustCompile(`^\s+(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/\d{1,2})\s*$`)
-
-	var currentASN, currentDescription, currentOrganization string
-
-	for lineNum, line := range lines {
-		originalLine := line
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-
-		log.Printf("[DEBUG] Processing line %d: %s", lineNum+1, line)
-
-		if asnPattern.MatchString(line) {
-			matches := asnPattern.FindStringSubmatch(line)
-			if len(matches) == 4 {
-				currentASN = matches[1]
-				currentDescription = strings.TrimSpace(matches[2])
-				currentOrganization = strings.TrimSpace(matches[3])
-
-				InsertIntelASNData(scanID, currentASN, currentOrganization, currentDescription, "")
-				log.Printf("[DEBUG] Parsed ASN: AS%s, Org: %s, Desc: %s", currentASN, currentOrganization, currentDescription)
-			}
-		} else if cidrPattern.MatchString(originalLine) {
-			matches := cidrPattern.FindStringSubmatch(originalLine)
-			if len(matches) == 2 {
-				cidrBlock := matches[1]
-
-				asn := ""
-				if currentASN != "" {
-					asn = "AS" + currentASN
-				}
-
-				InsertIntelNetworkRange(scanID, cidrBlock, asn, currentOrganization, currentDescription, "")
-				log.Printf("[DEBUG] Parsed network range: %s, ASN: %s, Org: %s", cidrBlock, asn, currentOrganization)
-			}
-		}
+	asns, ranges := parseIntelNetworkResults(result)
+	for _, asn := range asns {
+		InsertIntelASNData(scanID, asn.ASNNumber, asn.Organization, asn.Description, "")
+	}
+	for _, r := range ranges {
+		InsertIntelNetworkRange(scanID, r.CIDRBlock, r.ASN, r.Organization, r.Description, "")
 	}
 	log.Printf("[INFO] Completed parsing Intel network results for scan %s", scanID)
+}
+
+var (
+	intelASNLine  = regexp.MustCompile(`^ASN:\s*(\d+)(?:\s+-\s+(.+))?$`)
+	intelCIDRLine = regexp.MustCompile(`^\s+(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/\d{1,2})\s*$`)
+)
+
+// parseIntelNetworkResults reads Amass Intel output: an ASN line followed by its ranges. The ASN line
+// is "ASN: number - name" or "ASN: number - name - owner".
+func parseIntelNetworkResults(result string) (asns []IntelASNResponse, ranges []IntelNetworkRangeResponse) {
+	var current IntelASNResponse
+	for _, line := range strings.Split(result, "\n") {
+		if trimmed := strings.TrimSpace(line); strings.HasPrefix(trimmed, "ASN:") {
+			// Reset first, so ranges below a line that cannot be read are not filed under the ASN before it.
+			current = IntelASNResponse{}
+			if m := intelASNLine.FindStringSubmatch(trimmed); m != nil {
+				current.ASNNumber = m[1]
+				current.Organization = strings.TrimSpace(m[2])
+				if name, owner, two := strings.Cut(current.Organization, " - "); two {
+					current.Description, current.Organization = strings.TrimSpace(name), strings.TrimSpace(owner)
+				}
+				asns = append(asns, current)
+			}
+			continue
+		}
+		if m := intelCIDRLine.FindStringSubmatch(line); m != nil {
+			r := IntelNetworkRangeResponse{CIDRBlock: m[1], Organization: current.Organization, Description: current.Description}
+			if current.ASNNumber != "" {
+				r.ASN = "AS" + current.ASNNumber
+			}
+			ranges = append(ranges, r)
+		}
+	}
+	return asns, ranges
 }
 
 func InsertIntelNetworkRange(scanID, cidrBlock, asn, organization, description, country string) {
@@ -247,7 +246,8 @@ func InsertIntelASNData(scanID, asnNumber, organization, description, country st
 
 func UpdateIntelScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating Intel scan status for %s to %s", scanID, status)
-	query := `UPDATE amass_intel_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
+	query := `UPDATE amass_intel_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5,
+		error = CASE WHEN $1 = 'error' THEN NULLIF($3, '') ELSE error END WHERE scan_id = $6` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Intel scan status for %s: %v", scanID, err)

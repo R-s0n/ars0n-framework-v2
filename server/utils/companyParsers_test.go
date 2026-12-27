@@ -88,3 +88,58 @@ func TestAmassCompanyRecordTypesMatchTheWholeRelation(t *testing.T) {
 		t.Errorf("soa_record = %q, want SOA", got)
 	}
 }
+
+func TestMetabigorKeepsOrganisationsWithLogWordsInTheirName(t *testing.T) {
+	got := []string{}
+	for _, line := range []string{
+		"[INFO] Get ASN by organization: EXAMPLE",
+		"64500 - 192.0.2.0/24 - EXAMPLE-INFO-1 - US",
+		"\x1b[32m64501 - 198.51.100.0/24 - metabigor example - NL\x1b[0m",
+		"",
+	} {
+		if r, ok := parseMetabigorRangeLine(line); ok {
+			got = append(got, r.ASN+" "+r.CIDRBlock+" "+r.Organization+" "+r.Country)
+		}
+	}
+	assertStrings(t, got, []string{
+		"AS64500 192.0.2.0/24 EXAMPLE-INFO-1 US",
+		"AS64501 198.51.100.0/24 metabigor example NL",
+	}, "ranges")
+}
+
+func TestAmassIntelRangesBelongToTheASNAboveThem(t *testing.T) {
+	asns, ranges := parseIntelNetworkResults(strings.Join([]string{
+		"ASN: 64500 - ALPHA-AS - Alpha Example",
+		"\t192.0.2.0/24",
+		"ASN: 64501 - BRAVO-EXAMPLE",
+		"\t198.51.100.0/24",
+		"ASN: not readable",
+		"\t203.0.113.0/24",
+	}, "\n"))
+	gotASNs, gotRanges := []string{}, []string{}
+	for _, a := range asns {
+		gotASNs = append(gotASNs, a.ASNNumber+"|"+a.Description+"|"+a.Organization)
+	}
+	for _, r := range ranges {
+		gotRanges = append(gotRanges, r.CIDRBlock+"|"+r.ASN+"|"+r.Organization)
+	}
+	assertStrings(t, gotASNs, []string{"64500|ALPHA-AS|Alpha Example", "64501||BRAVO-EXAMPLE"}, "ASNs")
+	assertStrings(t, gotRanges, []string{
+		"192.0.2.0/24|AS64500|Alpha Example",
+		"198.51.100.0/24|AS64501|BRAVO-EXAMPLE",
+		"203.0.113.0/24||",
+	}, "ranges")
+}
+
+func TestCloudEnumS3ProblemIsReadFromItsOutput(t *testing.T) {
+	for output, want := range map[string]string{
+		"[+] Checking for S3 buckets (HTTP method)\nAll done, happy hacking!":            "",
+		"AWS RATE LIMITING DETECTED\nAll done, happy hacking!":                           "is limiting requests",
+		"[!] AWS S3 COULD NOT BE REACHED. No S3 bucket names were checked.\nAll done...": "could not reach",
+	} {
+		got := cloudEnumS3Problem(output)
+		if (want == "") != (got == "") || !strings.Contains(got, want) {
+			t.Errorf("cloudEnumS3Problem(%q) = %q, want %q", output, got, want)
+		}
+	}
+}

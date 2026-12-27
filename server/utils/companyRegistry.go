@@ -341,21 +341,13 @@ func init() {
 				"of those flags is declared framework-owned below so the two screens cannot disagree. What is " +
 				"genuinely left is the coverage switch that decides whether mutations run at all (-qs), the " +
 				"keyword-processing mode, verbosity, the three AWS credential flags that are the tool's OWN " +
-				"documented remedy for the failure it is hitting on this host right now, and two wordlist " +
+				"documented remedy when S3 limits anonymous requests, and two wordlist " +
 				"presets that select 1095, 1790 and 1013-line lists already sitting inside the container that no " +
 				"current config can reach.",
-			Notes: "LIVE ON THIS HOST, RIGHT NOW: cloud_enum's AWS S3 HTTP enumeration is being SKIPPED. It probes " +
-				"a known public bucket first, decides the IP is rate limited, prints an 'AWS RATE LIMITING " +
-				"DETECTED' block and '[warning] Skipping S3 HTTP enumeration to avoid false negatives', then " +
-				"prints 'All done, happy hacking!' and EXITS 0. The log file contains only its 43-byte header, " +
-				"the runner parses zero results, and the scan is stored as status 'success' with an empty result " +
-				"array. Every S3 scan on this host is currently a successful scan that found nothing, and " +
-				"nothing in the UI or the database distinguishes that from a real clean result. THIS IS THE MOST " +
-				"IMPORTANT FINDING FOR THIS TOOL AND IT IS NOT A FLAG PROBLEM: the runner must detect that string " +
-				"on stdout and fail the scan.\n\n" +
-				"THE RUNNER DISCARDS cloud_enum's STDOUT apart from one DEBUG log line, so everything cloud_enum " +
-				"says about what it actually did - including the rate-limit skip above - is thrown away. " +
-				"storeDiscoveryScanOutput already exists and does this correctly for the URL crawlers.\n\n" +
+			Notes: "S3 CAN BE SKIPPED WHILE THE TOOL EXITS 0. cloud_enum makes one test request to S3 first. When S3 " +
+				"asks to slow down or cannot be reached it prints that and skips the S3 bucket names. The runner " +
+				"reads both messages from stdout: the scan is an error when nothing else was found, and a success " +
+				"with the reason in its error text otherwise.\n\n" +
 				"TWO MEASURED SILENT KILLERS LIVE IN THE EXISTING MODAL RATHER THAN HERE, and both are recorded " +
 				"in the owned flags: `-ns 127.0.0.1` (settable today in the Custom DNS Server field) finishes in " +
 				"five seconds, exits 0 and writes a header-only log file, and a nonexistent -nsf path made the " +
