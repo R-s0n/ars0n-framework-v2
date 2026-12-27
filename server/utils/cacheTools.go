@@ -174,8 +174,7 @@ func init() {
 			Incomplete: cacheBoomIncomplete,
 			// Three minutes, not thirty. CacheBoom's work is BOUNDED: about 120 probes for deception and
 			// 17 headers for poisoning, paced at one request per 1/threads of a second.
-			Timeout:         3 * time.Minute,
-			TimeoutIsNormal: true,
+			Timeout: 3 * time.Minute,
 			Limitation: "CacheBoom's poisoning mode tries 17 headers and no parameters, and its check is " +
 				"`reflected in the body`: the cache-hit half of the condition is dead code, so a match " +
 				"means the header is reflected, not that anything was cached. Those findings are " +
@@ -209,6 +208,20 @@ func cacheURLKey(v VectorInput) string {
 	return parsed.Scheme + "://" + parsed.Host + path
 }
 
+// cacheCredentials is the session a cache scan carries: the stored one, or the tool's own Cookies
+// setting alone when that is filled in, so a scan never mixes two sessions. Both tools have their own
+// names for these settings, which is why they are passed in.
+func cacheCredentials(tool string, v VectorInput, settings map[string]any, cookieSetting, headerSetting string) (cmdiCredentials, []string) {
+	if strings.TrimSpace(strings.Join(settingValues(settings[cookieSetting]), "")) != "" {
+		own := cmdiCredentials{Sources: []string{"your Cookies setting"}}
+		return own, cmdiCredentialWarnings(tool, own)
+	}
+	creds := cmdiCredentialsFor(v, map[string]any{"headers": settings[headerSetting]}, "")
+	// Neither tool reads an asterisk as a marker.
+	creds.Marked = nil
+	return creds, cmdiCredentialWarnings(tool, creds)
+}
+
 // ComposeWCVS builds the WCVS argv for one URL.
 func ComposeWCVS(v VectorInput, settings map[string]any, reportPath string) ([]string, []string) {
 	tool, _ := VectorToolByKey("wcvs")
@@ -228,6 +241,15 @@ func ComposeWCVS(v VectorInput, settings map[string]any, reportPath string) ([]s
 	}
 
 	args = append(args, composeVectorSettings(tool, settings, "", nil, &warnings)...)
+
+	creds, said := cacheCredentials(tool.Name, v, settings, "setcookies", "setheaders")
+	warnings = append(warnings, said...)
+	for _, cookie := range creds.Cookies {
+		args = append(args, "--setcookies", cookie)
+	}
+	for _, header := range creds.Headers {
+		args = append(args, "--setheaders", header)
+	}
 
 	// The combined wordlists, but only where the operator has not named one of their own. A wordlist
 	// they chose deliberately must not be silently swapped for ours.
@@ -266,6 +288,18 @@ func ComposeCacheBoom(v VectorInput, settings map[string]any, reportPath string)
 	// findings only exist on stdout.
 	args := []string{"-u", "/opt/CacheBoom/cacheboom.py", "-u", cacheURLKey(v), "-m", mode}
 	args = append(args, composeVectorSettings(tool, settings, "", nil, &warnings)...)
+	creds, said := cacheCredentials(tool.Name, v, settings, "cookie", "")
+	if len(creds.Cookies) > 0 {
+		args = append(args, "-c", strings.Join(creds.Cookies, "; "))
+	}
+	if len(creds.Headers) > 0 {
+		if len(creds.Cookies) == 0 {
+			said = nil
+		}
+		said = append(said, "CacheBoom can only send cookies, so the stored credential headers were NOT "+
+			"sent. Use the Web Cache Vulnerability Scanner for pages that need them.")
+	}
+	warnings = append(warnings, said...)
 	args = append(args, "-s")
 
 	// -o is only wired up for the poisoning mode: scanner.py calls scan_cd WITHOUT the output
