@@ -200,6 +200,7 @@ func init() {
 			Needs:           "an attack vector on a GET request",
 			DedupeKey:       func(v VectorInput) string { return v.TargetURL() },
 			ScanUnit:        "URL",
+			StartsBrowser:   true,
 			Compose:         ComposePphack,
 			Parse:           parsePphackOutput,
 			Incomplete:      pphackIncomplete,

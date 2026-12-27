@@ -365,3 +365,33 @@ func TestAFileTheToolCannotReadIsNotACleanResult(t *testing.T) {
 		t.Errorf("the file is there: %v", err)
 	}
 }
+
+// A browser leaves its profile in the temp folder, so it gets one that the runner removes.
+func TestABrowserRunGetsItsOwnTempFolder(t *testing.T) {
+	ctx, before, command := triageTestDB(t), makeContainerDir, vectorToolCommand
+	t.Cleanup(func() { makeContainerDir, vectorToolCommand = before, command })
+	made, ran := "", ""
+	makeContainerDir = func(_ context.Context, _, path string) error { made = path; return nil }
+	fakeVectorTool(t, fakeToolRun{})
+	fake := vectorToolCommand
+	vectorToolCommand = func(ctx context.Context, scanID string, argv []string) (*exec.Cmd, func()) {
+		ran = strings.Join(argv, " ")
+		return fake(ctx, scanID, argv)
+	}
+	tool := VectorTool{Container: "c", Binary: "node", StartsBrowser: true,
+		Compose: func(VectorInput, map[string]any, string) ([]string, []string) { return []string{"scan.js"}, nil },
+		Parse:   func(string, string, vectorRow) []VectorFinding { return nil }}
+	vector := vectorRow{ID: uuid.NewString(), IsCanary: true, Method: "GET", Scheme: "http", Domain: "shop.lab.test", Path: "/"}
+	scanID := uuid.NewString()
+	_, _, _ = runVectorOnce(ctx, scanID, uuid.NewString(), tool, vector, nil, map[string]any{}, nil, nil, 1)
+	// The runner removes everything whose name starts with the report path and a dot.
+	want := "/tmp/vector-" + scanID[:8] + "-" + vector.ID[:8] + ".out.tmp"
+	if made != want || ran != "docker exec -e TMPDIR="+want+" c node scan.js" {
+		t.Errorf("made %q, ran %q", made, ran)
+	}
+	for _, key := range []string{"domdig", "xssfuzz", "pphack", "tinja"} {
+		if tool, _ := VectorToolByKey(key); !tool.StartsBrowser {
+			t.Errorf("%s starts a browser", key)
+		}
+	}
+}

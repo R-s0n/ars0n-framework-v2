@@ -1044,10 +1044,19 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 	// does not create it and fails with "os.OpenFile: no such file or directory", after which the
 	// scan completes having written no report at all. That reads as a clean result.
 	if tool.Key == "tinja" || tool.Key == "wcvs" {
-		if err := exec.CommandContext(ctx, "docker", "exec", tool.Container,
-			"mkdir", "-p", reportPath).Run(); err != nil {
+		if err := makeContainerDir(ctx, tool.Container, reportPath); err != nil {
 			warnings = append(warnings, "The folder for the report could not be created, so results "+
 				"can be missing: "+err.Error())
+		}
+	}
+
+	var tempDir []string
+	if tool.StartsBrowser {
+		if err := makeContainerDir(ctx, tool.Container, reportPath+".tmp"); err != nil {
+			warnings = append(warnings, "The browser can leave files in the container of "+tool.Name+
+				", because no folder could be made for them: "+err.Error())
+		} else {
+			tempDir = []string{"-e", "TMPDIR=" + reportPath + ".tmp"}
 		}
 	}
 
@@ -1167,8 +1176,11 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 				}
 			}
 			runCtx, cancel := context.WithTimeout(ctx, limit)
+			// tempDir stays out of execArgs, which is stored so that a person can run it again: by then the
+			// folder is gone.
 			execArgs := append([]string{"exec", tool.Container, tool.Binary}, args...)
-			cmd, stopWatch := vectorToolCommand(runCtx, scanID, append([]string{"docker"}, execArgs...))
+			cmd, stopWatch := vectorToolCommand(runCtx, scanID,
+				slices.Concat([]string{"docker", "exec"}, tempDir, execArgs[1:]))
 			startedAt := time.Now()
 			output, err = cmd.CombinedOutput()
 			elapsed := time.Since(startedAt)
@@ -1449,6 +1461,12 @@ var missingToolFiles = func(ctx context.Context, container string, paths []strin
 		return nil // The tool itself then says what is wrong with its container.
 	}
 	return strings.Split(strings.TrimSpace(string(out)), "\n")
+}
+
+// makeContainerDir makes a folder inside a tool container. It is a variable so that a test can run
+// without docker.
+var makeContainerDir = func(ctx context.Context, container, path string) error {
+	return exec.CommandContext(ctx, "docker", "exec", container, "mkdir", "-p", path).Run()
 }
 
 // writeContainerFile puts a file inside a tool container, for the tools that read their input from
