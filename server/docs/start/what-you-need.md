@@ -26,7 +26,7 @@ Check these requirements before installing Ars0n Framework v2. You can verify th
 - **Prebuilt images vs. building from source:** Pulling prebuilt GHCR images with `docker-compose.ghcr.yml` takes 2 to 5 minutes because shared Chromium, Python, Alpine, and Debian base layers are downloaded once. Building from source compiles 5 shared internal base images plus 57 service images locally one at a time, taking 25 to 45 minutes on a cold cache.
 - **PostgreSQL 18.6:** The stack pins PostgreSQL 18.6 (`postgres:18.6-trixie`). Never change the major version in `docker-compose.yml` manually.
 - **Memory allocation in Docker Desktop:** On Windows and macOS, check Docker Desktop **Settings > Resources** and make sure Docker itself is allowed to use at least 8 GB of RAM (12 GB+ for full-stack workloads).
-- **On-demand scanner start:** If you start with a smaller profile (`core` or `recon`), `docker-broker` automatically starts any allowlisted scanner container on demand as long as its image is pulled or built locally.
+- **On-demand scanner start:** If you start with a smaller profile (`core` or `recon`), `docker-broker` starts a stopped scanner when you use it. The scanner containers must exist for that. [Use less memory](../run/use-less-memory.md) shows how to create them.
 
 ## Related pages
 

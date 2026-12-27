@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/hex"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -110,5 +112,39 @@ func TestRedactCommandSecrets(t *testing.T) {
 	redacted := RedactCommandSecrets(raw)
 	if strings.Contains(redacted, "eyJhbGci") || strings.Contains(redacted, "secret123") {
 		t.Fatalf("command secrets were not redacted: %s", redacted)
+	}
+}
+
+// A restored key that cannot be read must stop the start. A new key would make saved secrets unreadable.
+func TestLocalKeyFileThatCannotBeUsedStopsTheStart(t *testing.T) {
+	defer SetTestMasterKEK(bytes.Repeat([]byte{1}, 32), false)()
+	dir := t.TempDir()
+	t.Setenv("ARS0N_MASTER_KEY", "")
+	t.Setenv("ARS0N_MASTER_KEY_FILE", "")
+	t.Setenv("ARS0N_PUBLIC_MODE", "false")
+
+	// A folder in place of the file fails to read on every system, also for root.
+	unreadable := filepath.Join(dir, "unreadable")
+	if err := os.Mkdir(unreadable, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	damaged := filepath.Join(dir, "damaged")
+	if err := os.WriteFile(damaged, []byte("half a key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{unreadable, damaged} {
+		t.Setenv("ARS0N_LOCAL_KEY_FILE", path)
+		if err := InitMasterKEK(); err == nil || !strings.Contains(err.Error(), "ARS0N_MASTER_KEY") {
+			t.Errorf("%s: got %v", filepath.Base(path), err)
+		}
+	}
+
+	fresh := filepath.Join(dir, "fresh")
+	t.Setenv("ARS0N_LOCAL_KEY_FILE", fresh)
+	if err := InitMasterKEK(); err != nil {
+		t.Fatalf("first start: %v", err)
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Errorf("first start wrote no key: %v", err)
 	}
 }
