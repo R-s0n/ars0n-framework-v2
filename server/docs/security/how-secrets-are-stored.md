@@ -6,20 +6,43 @@ summary: Keys, tokens and passwords, and what encrypts them.
 
 ## What it is
 
-Ars0n Framework v2 separates encryption keys, password hashes, session credentials, and database roles so a copy of the database alone cannot expose your third-party API keys, AI keys, webhook secrets, or saved target logins.
+Ars0n Framework v2 separates encryption keys, password hashes, session credentials, and database roles so a copy of the database alone cannot expose your third-party API keys, AI keys or webhook secrets. It does contain the logins and session tokens of your targets in plain text. The table below lists what is encrypted and what is not.
 
 ## Why it matters
 
-During active bug bounty work, your framework holds sensitive secrets: SecurityTrails, Shodan, Censys, HackerOne, AI provider keys, OOB webhook keys, Burp settings, TOTP secrets, and authenticated target session tokens. Encrypting them with an external Master Key Encryption Key (KEK) and restricting which database roles can even read credential tables reduces the impact of backups, exports, or compromised tools.
+During active bug bounty work, your framework holds sensitive secrets: SecurityTrails, Shodan, Censys, HackerOne, AI provider keys, OOB webhook keys, Burp settings, TOTP secrets, and authenticated target session tokens. Encrypting the framework's own keys with an external Master Key Encryption Key (KEK) and restricting which database roles can even read credential tables reduces the impact of backups, exports, or compromised tools.
 
 ## How it works in the app
 
 ### Master KEK Vault (AES-256-GCM)
 
-Sensitive database columns (`api_keys`, `ai_api_keys`, `oob_webhook_settings`, Burp credentials, TOTP secrets, auth flow credentials, and harvested session tokens) are encrypted at rest by `server/utils/cryptoVault.go` using **AES-256-GCM** with table and row Additional Authenticated Data (AAD) and a 32-byte Master KEK:
+The API keys, AI keys, out-of-band webhook keys, the Burp API key, the second-factor (TOTP) secrets of your users and the login passwords of session keepers are encrypted at rest by `server/utils/cryptoVault.go` using **AES-256-GCM** with table and row Additional Authenticated Data (AAD) and a 32-byte Master KEK:
 
 - **Production mode (`ARS0N_PUBLIC_MODE=true`):** `api` refuses to start unless you supply an external 32-byte key via `ARS0N_MASTER_KEY` (64 hex chars) or a read-only secret file at `/run/secrets/ars0n_master_key` (`ARS0N_MASTER_KEY_FILE`), alongside strong `DB_PASSWORD` and `ARS0N_BROKER_TOKEN`.
 - **Local mode:** If neither `ARS0N_MASTER_KEY_FILE` nor `ARS0N_MASTER_KEY` is provided, `api` generates a persistent 32-byte key at `/app/temp/.ars0n_master_key` stored in the dedicated `api_secrets` Docker volume so updates do not overwrite it. Back up this file alongside PostgreSQL dumps.
+
+### What is encrypted and what is not
+
+| Data | In the database |
+| --- | --- |
+| Recon API keys, AI provider keys, out-of-band webhook keys, the Burp API key | Encrypted |
+| Second-factor (TOTP) secrets of framework users, login passwords of session keepers | Encrypted |
+| Passwords of framework users, recovery codes, API tokens | Stored as hashes |
+| Session tokens and cookies of your targets | **Plain text** |
+| Recorded logins, with the password that was typed and an authenticator secret saved for a step | **Plain text** |
+| Requests and responses from manual crawls, request flows, scans and findings | **Plain text** |
+
+The framework sends recorded requests again, so it needs the real values. An encryption key would sit on the same computer, next to the data.
+
+A running session keeper also keeps a signed-in browser profile, unencrypted, in the `session_keeper_ipc` volume.
+
+What you can do:
+
+- Use test accounts, and passwords that you use nowhere else.
+- Turn on disk encryption on the computer that runs Docker: BitLocker, FileVault or LUKS.
+- Keep database backups on an encrypted drive. A `.dump` file holds every login and token in plain text, also without the Master KEK.
+- Delete a target when the work is done. Its logins, tokens and recorded requests go with it, and saved page bodies follow at the next automatic cleanup. Then sign out of the app, or change the test password, so that old backups are worth nothing.
+- Leave **Include saved tokens and passwords** off when you export a target.
 
 ### Passwords, Passkeys, TOTP, and Sessions
 

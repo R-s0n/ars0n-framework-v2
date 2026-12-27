@@ -268,7 +268,7 @@ func CreateSessionKeeper(ctx context.Context, scopeTargetID, name, targetURL str
 	}
 	targetURL = strings.TrimSpace(targetURL)
 	if targetURL == "" {
-		_, _, targetURL = ScopeTargetBase(scopeTargetID)
+		_, targetURL = targetBaseURL(ctx, scopeTargetID)
 	}
 	if cadenceSeconds < keeperMinCadence {
 		cadenceSeconds = keeperDefaultCad

@@ -57,8 +57,9 @@ const interactionSchema = z.object({
   action_kind: z.enum(['approve', 'magic_link']).optional(),
 });
 
-const INTERACTION_DESC = "What the user must supply for this step when the flow is REFRESHED. Omit, " +
-  "or {kind:'none'}, means fully automatable. {kind:'input', var_name:'mfa_code', input_kind:'otp', " +
+const INTERACTION_DESC = "What the user must supply for this step when the flow is REFRESHED. {kind:'none'} " +
+  "says the step needs nothing. When omitted, a step that looks like it sends a one-time code keeps the flow " +
+  "from refreshing on its own until somebody answers. {kind:'input', var_name:'mfa_code', input_kind:'otp', " +
   "prompt:'Enter the 6-digit code'} makes refresh PAUSE at this step and ask the operator for the " +
   "value, substituted into the request as {{af:var_name}} - this is how an MFA/OTP login refreshes " +
   "instead of failing (answer the pause with check_session_tokens action:'provide_refresh_input'). " +
@@ -199,7 +200,7 @@ const updateAuthFlowStepSchema = z.object({
     EXTRACTION_DESC + ' Omit to leave the existing rules untouched; pass [] to clear them. Without ' +
     'this a wrong capture rule could be created but never edited or removed via this tool.'),
   interaction: interactionSchema.optional().describe(
-    INTERACTION_DESC + ' Omit to leave it alone; {kind:"none"} clears it.'),
+    INTERACTION_DESC + ' Omit to leave it alone; {kind:"none"} says the step needs nothing.'),
 });
 async function updateAuthFlowStep(params) {
   const body = {};
