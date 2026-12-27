@@ -80,7 +80,9 @@ func TestEverySliderReachesTheCommandOfItsTool(t *testing.T) {
 				map[string]any{"rate_limit": float64(typed)}, filepath.Join(t.TempDir(), "out"), nil, target)
 		}), " nuclei -", "-jsonl")
 	}
-	shared := func(target string, argv []string) []string { return withTargetHTTPArgs(WithTargetHTTP(ctx, target), argv) }
+	shared := func(target string, argv []string) []string {
+		return withTargetHTTPArgs(WithTargetHTTP(ctx, target), argv)
+	}
 	typedSetting := func(key string, typed int) map[string]any {
 		if typed == 0 {
 			return map[string]any{}

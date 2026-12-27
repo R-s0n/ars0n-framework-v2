@@ -135,8 +135,8 @@ func TestTheRunnersUseTheMaskAndTheHostRule(t *testing.T) {
 	for file, wants := range map[string][]string{
 		"urlCrawlerRun.go":           {"LoadScopedAuthContext(scopeTargetID).MaskedCommand(cmdArgs)"},
 		"urlScanUtils.go":            {"lastCmd = saved.MaskedCommand("},
-		"arjunUtils.go":              {"auth.MaskedCommand(args)", "ParamTypedHeaders("},
-		"x8Utils.go":                 {"auth.MaskedCommand(args)", "ParamTypedHeaders("},
+		"arjunUtils.go":              {"auth.MaskedCommand(argv)", "ParamTypedHeaders("},
+		"x8Utils.go":                 {"auth.MaskedCommand(argv)", "ParamTypedHeaders("},
 		"vectorScan.go":              {"credentials.MaskedCommand(execArgs", "vectorSettingsFor(tool, settings, targetHost, vector.Domain)"},
 		"nucleiUtils.go":             {"MaskedCommand(dockerArgs)"},
 		"companyDomainStore.go":      {"MaskedCommand(cmd.Args)"},
