@@ -30,64 +30,64 @@ This table is generated directly from the application registries so names, defau
 <!-- generated:settings -->
 | Setting | Default | Range | What it does |
 | --- | --- | --- | --- |
-| Abort on status codes (`--abort-code`) | Tool default | string | Passed to tool runner. |
-| Alternative shell (`--alter-shell`) | e.g. Python | string | e.g. Python |
-| Predefined answers (`--answers`) | e.g. quit=N,follow=N | string | e.g. quit=N,follow=N |
-| HTTP auth credentials (`--auth-cred`) | user:password | string | user:password |
-| HTTP auth type (`--auth-type`) | Tool default | Basic, Digest, Bearer | Passed to tool runner. |
-| Time-related charset (`--charset`) | Tool default | string | Passed to tool runner. |
-| Check internet first (`--check-internet`) | Tool default | On or off | Passed to tool runner. |
-| Force codec (`--codec`) | Tool default | string | Passed to tool runner. |
-| Cookies (`--cookie`) | name=value; name2=value2. Sent with every request, for authentication. The session tokens the framework already holds and the cookies the vector's recorded request carried are merged in; a cookie vector's own cookie is added and yours of that name is dropped | string | name=value; name2=value2. Sent with every request, for authentication. The session tokens the framework already holds and the cookies the vector's recorded request carried are merged in; a cookie vector's own cookie is added and yours of that name is dropped |
-| Cookie delimiter (`--cookie-del`) | Tool default | string | Passed to tool runner. |
-| Current user (`--current-user`) | Tool default | On or off | Passed to tool runner. |
-| Delay between requests (`--delay`) | Tool default | float | Passed to tool runner. |
-| Ignore Set-Cookie (`--drop-set-cookie`) | Tool default | On or off | Passed to tool runner. |
-| Failed tries (file-based) (`--failed-tries`) | Tool default | int | Passed to tool runner. |
-| Read a file (`--file-read`) | an absolute path on the target | string | an absolute path on the target |
-| Force HTTPS (`--force-ssl`) | Tool default | On or off | Passed to tool runner. |
-| Headers (`--headers`) | Name: value. Sent with every request, for authentication. commix's -H holds only ONE header, so these are combined into its --headers, which holds all of them | string | Name: value. Sent with every request, for authentication. commix's -H holds only ONE header, so these are combined into its --headers, which holds all of them |
+| Stop at these status codes (`--abort-code`) | 401,403 | string | 401,403 |
+| Other shell to use (`--alter-shell`) | Python | string | Python |
+| Answers to questions (`--answers`) | quit=N,follow=N | string | quit=N,follow=N |
+| HTTP login (`--auth-cred`) | user:password | string | user:password |
+| HTTP login type (`--auth-type`) | Tool default | Basic, Digest, Bearer | Passed to tool runner. |
+| Characters for reading data (`--charset`) | 0123456789abcdef | string | For time-based tests. Fewer characters mean fewer requests. |
+| Check the internet connection first (`--check-internet`) | Tool default | On or off | Passed to tool runner. |
+| Character encoding (`--codec`) | ascii | string | ascii |
+| Cookies (`--cookie`) | name=value; name2=value2 | string | Sent with every request, together with the session of this target. |
+| Character between cookies (`--cookie-del`) | Tool default | string | Passed to tool runner. |
+| Read the current system user (`--current-user`) | Tool default | On or off | Passed to tool runner. |
+| Pause between requests (`--delay`) | Tool default | float | In seconds. |
+| Ignore new cookies from the target (`--drop-set-cookie`) | Tool default | On or off | Passed to tool runner. |
+| Failed attempts before the file-based test stops (`--failed-tries`) | Tool default | int | Passed to tool runner. |
+| File to read from the target (`--file-read`) | /etc/hostname | string | An absolute path. |
+| Always use HTTPS (`--force-ssl`) | Tool default | On or off | Passed to tool runner. |
+| Headers (`--headers`) | Name: value | string | Sent with every request, together with the session of this target. |
 | Host header (`--host`) | Tool default | string | Passed to tool runner. |
-| Hostname (`--hostname`) | Tool default | On or off | Passed to tool runner. |
-| Ignore status codes (`--ignore-code`) | Tool default | string | Passed to tool runner. |
-| Ignore system proxy (`--ignore-proxy`) | Tool default | On or off | Passed to tool runner. |
-| Ignore redirects (`--ignore-redirects`) | Tool default | On or off | Passed to tool runner. |
-| Is the user admin (`--is-admin`) | Tool default | On or off | Passed to tool runner. |
-| Is the user root (`--is-root`) | Tool default | On or off | Passed to tool runner. |
-| Level (`--level`) | 1. The framework raises this to 2 for a cookie vector, because cookies are untested below it | int | 1. The framework raises this to 2 for a cookie vector, because cookies are untested below it |
-| Max output length (`--maxlen`) | 10000 characters | int | 10000 characters |
-| Imitate a smartphone (`--mobile`) | Tool default | On or off | Passed to tool runner. |
-| Force target OS (`--os`) | detected, and commix asks when it cannot tell | string | detected, and commix asks when it cannot tell |
-| Parameter delimiter (`--param-del`) | Tool default | string | Passed to tool runner. |
-| Payload prefix (`--prefix`) | Tool default | string | Passed to tool runner. |
-| User privileges (`--privileges`) | Tool default | On or off | Passed to tool runner. |
-| Proxy (`--proxy`) | Tool default | string | Passed to tool runner. |
-| PowerShell version (`--ps-version`) | Tool default | On or off | Passed to tool runner. |
-| Random user agent (`--random-agent`) | Tool default | On or off | Passed to tool runner. |
+| Read the server name (`--hostname`) | Tool default | On or off | Passed to tool runner. |
+| Ignore these status codes (`--ignore-code`) | 401 | string | 401 |
+| Do not use the system proxy (`--ignore-proxy`) | Tool default | On or off | Passed to tool runner. |
+| Do not follow redirects (`--ignore-redirects`) | always on | On or off | A redirect can lead out of scope. |
+| Check for administrator rights (`--is-admin`) | Tool default | On or off | Passed to tool runner. |
+| Check for root rights (`--is-root`) | Tool default | On or off | Passed to tool runner. |
+| Level (`--level`) | 1 | int | 1 to 3. Cookie vectors use at least 2 and header vectors use 3. |
+| Longest output to read (`--maxlen`) | 10000 characters | int | 10000 characters |
+| Act as a smartphone (`--mobile`) | Tool default | On or off | Passed to tool runner. |
+| Operating system of the target (`--os`) | found automatically | string | found automatically |
+| Character between parameters (`--param-del`) | Tool default | string | Passed to tool runner. |
+| Payload prefix (`--prefix`) | Tool default | string | Text before each payload. |
+| List user rights (`--privileges`) | Tool default | On or off | Passed to tool runner. |
+| Proxy (`--proxy`) | http://127.0.0.1:8080 | string | Use an address the Commix container can reach. |
+| Read the PowerShell version (`--ps-version`) | Tool default | On or off | Passed to tool runner. |
+| Random user agent (`--random-agent`) | Tool default | On or off | Uses the name of a random browser. |
 | Referer (`--referer`) | Tool default | string | Passed to tool runner. |
-| Retries (`--retries`) | 3 | int | 3 |
-| Shellshock module (`--shellshock`) | Tool default | On or off | Passed to tool runner. |
-| Skip parameters (`--skip`) | Tool default | string | Passed to tool runner. |
-| Skip the arithmetic check (`--skip-calc`) | Tool default | On or off | Passed to tool runner. |
-| Skip empty-valued parameters (`--skip-empty`) | Tool default | On or off | Passed to tool runner. |
-| Skip heuristic code-injection detection (`--skip-heuristics`) | Tool default | On or off | Passed to tool runner. |
-| Skip techniques (`--skip-technique`) | Tool default | string | Passed to tool runner. |
-| Skip WAF detection (`--skip-waf`) | Tool default | On or off | Passed to tool runner. |
-| Only test on heuristic positives (`--smart`) | Tool default | On or off | Passed to tool runner. |
-| Payload suffix (`--suffix`) | Tool default | string | Passed to tool runner. |
-| System information (`--sys-info`) | Tool default | On or off | Passed to tool runner. |
-| Tamper scripts (`--tamper`) | Tool default | string | Passed to tool runner. |
-| Techniques (`--technique`) | all of them. Classic alone is far faster: with the default set commix spends around two minutes per parameter, most of it in the time-based and file-based stages | string | all of them. Classic alone is far faster: with the default set commix spends around two minutes per parameter, most of it in the time-based and file-based stages |
-| Only these parameters (`-p`) | set from the vector, so commix does not wander onto parameters the vector never claimed | string | set from the vector, so commix does not wander onto parameters the vector never claimed |
-| Threads (`--threads`) | 1, and commix caps it at 10 | int | 1, and commix caps it at 10 |
-| Time limit (`--time-limit`) | seconds, for the whole run | int | seconds, for the whole run |
-| Time-based delay (`--time-sec`) | Tool default | int | Passed to tool runner. |
-| Timeout (`--timeout`) | 30 seconds | int | 30 seconds |
-| Server temp directory (`--tmp-path`) | Tool default | string | Passed to tool runner. |
+| Retries (`--retries`) | 3 | int | How often a request is repeated after a connection problem. |
+| Test for Shellshock (`--shellshock`) | Tool default | On or off | Passed to tool runner. |
+| Skip these parameters (`--skip`) | Tool default | string | Passed to tool runner. |
+| Skip the calculation check (`--skip-calc`) | Tool default | On or off | Passed to tool runner. |
+| Skip parameters without a value (`--skip-empty`) | Tool default | On or off | Passed to tool runner. |
+| Skip the quick check (`--skip-heuristics`) | Tool default | On or off | Passed to tool runner. |
+| Leave out these techniques (`--skip-technique`) | Tool default | string | Passed to tool runner. |
+| Skip the firewall check (`--skip-waf`) | Tool default | On or off | Passed to tool runner. |
+| Only test on heuristic positives (`--smart`) | Tool default | On or off | Tests an input only if a quick check looks promising. Faster, but can miss injections. |
+| Payload suffix (`--suffix`) | Tool default | string | Text after each payload. |
+| Read system information (`--sys-info`) | Tool default | On or off | Passed to tool runner. |
+| Tamper scripts (`--tamper`) | Tool default | string | Scripts that change payloads to get past a filter. |
+| Techniques (`--technique`) | all | string | The letters C (classic), E (evaluation), T (time) and F (file). All of them take about two minutes for each parameter. C alone is much faster. |
+| Test only these parameters (`-p`) | the parameters of the vector | string | the parameters of the vector |
+| Requests at the same time (`--threads`) | 1 | int | 1 to 10. |
+| Time limit for the whole run (`--time-limit`) | no limit | int | In seconds. |
+| Delay in time-based tests (`--time-sec`) | Tool default | int | In seconds. Raise it for a slow target. |
+| Request timeout (`--timeout`) | 30 seconds | int | 30 seconds |
+| Temporary folder on the server (`--tmp-path`) | Tool default | string | An absolute path, used by the file-based tests. |
 | User agent (`--user-agent`) | Tool default | string | Passed to tool runner. |
-| System users (`--users`) | Tool default | On or off | Passed to tool runner. |
-| Verbosity (`-v`) | 0 | int | 0 |
-| Web root (`--web-root`) | e.g. /var/www | string | e.g. /var/www |
+| List system users (`--users`) | Tool default | On or off | Passed to tool runner. |
+| Detail of the output (`-v`) | 0 | int | 0 |
+| Web folder on the server (`--web-root`) | /var/www | string | /var/www |
 <!-- /generated -->
 
 ## Read the results

@@ -21,13 +21,13 @@ Verify any service image (for example `api`) before running it:
 cosign verify \
   --certificate-identity-regexp "^https://github\.com/R-s0n/ars0n-framework-v2/\.github/workflows/release-images\.yml@" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  ghcr.io/r-s0n/ars0n-framework-v2-api:v2.0.0-rc.1
+  ghcr.io/r-s0n/ars0n-framework-v2-api:v2.0.0-beta.1
 ```
 
 You can inspect the attached SBOM and provenance attestation for an image digest using Docker Buildx:
 
 ```bash
-docker buildx imagetools inspect ghcr.io/r-s0n/ars0n-framework-v2-api:v2.0.0-rc.1 --format '{{json .SBOM}}'
+docker buildx imagetools inspect ghcr.io/r-s0n/ars0n-framework-v2-api:v2.0.0-beta.1 --format '{{json .SBOM}}'
 ```
 
 ### 2. Run the supply-chain invariant audit on a source checkout

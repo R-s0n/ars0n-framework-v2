@@ -30,14 +30,14 @@ This table is generated directly from the application registries so names, defau
 <!-- generated:settings -->
 | Setting | Default | Range | What it does |
 | --- | --- | --- | --- |
-| Also run detect mode against the endpoint's host | Tool default | On or off | Passed to tool runner. |
-| GraphQL endpoints (one per line) | https://target/graphql | csv | https://target/graphql |
-| Header (`-H`) | Tool default | string | Passed to tool runner. |
+| Also look for other GraphQL URLs | off | On or off | Tries well-known GraphQL paths on the same host. |
+| GraphQL URLs | https://example.com/graphql | csv | One per line. Only these URLs are tested. |
+| Headers (`-H`) | Name: value | string | Sent with every request. |
 | Do not follow redirects (`-r`) | Tool default | On or off | Passed to tool runner. |
-| Proxy (`-p`) | Tool default | string | Passed to tool runner. |
-| Timeout (s) (`-T`) | Tool default | int | Passed to tool runner. |
-| User-Agent (`-u`) | Tool default | string | Passed to tool runner. |
-| Custom endpoint wordlist for detect mode (`-w`) | Tool default | path | Passed to tool runner. |
+| Proxy (`-p`) | http://127.0.0.1:8080 | string | Use an address the graphw00f container can reach. |
+| Request timeout (`-T`) | Tool default | int | In seconds. |
+| User agent (`-u`) | Tool default | string | Passed to tool runner. |
+| List of GraphQL paths (`-w`) | /app/wordlists/... | path | Used if "Also look for other GraphQL URLs" is on. Put the file in the framework's wordlists folder and write its path as /app/wordlists/name. |
 <!-- /generated -->
 
 ## Read the results

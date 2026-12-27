@@ -6,7 +6,7 @@ summary: When an update does not work out.
 
 ## Before you start
 
-- Know the exact git tag or commit you want to return to (for example `v2.0.0-rc.1`).
+- Know the exact git tag or commit you want to return to (for example `v2.0.0-beta.1`).
 - Have the database backup from before the update. The update script puts it in a folder that starts with `.ars0n-backup-`, as `ars0n-pre-update.dump`. An older version cannot use a database that a newer one has changed.
 
 ## Steps

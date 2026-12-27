@@ -30,40 +30,40 @@ This table is generated directly from the application registries so names, defau
 <!-- generated:settings -->
 | Setting | Default | Range | What it does |
 | --- | --- | --- | --- |
-| Every technique (`-a`) | the framework sends filter and traversal when nothing is chosen | On or off | the framework sends filter and traversal when nothing is chosen |
-| Out-of-band callback host (`--callback`) | needed by the remote file inclusion technique | string | needed by the remote file inclusion technique |
-| Command injection (`-c`) | Tool default | On or off | Passed to tool runner. |
-| Cookies (`-C`) | name=value. A cookie vector's own cookie is added and marked alongside these | string | name=value. A cookie vector's own cookie is added and marked alongside these |
-| CSRF token data (`--csrf-data`) | Tool default | string | Passed to tool runner. |
-| CSRF token method (`--csrf-method`) | Tool default | string | Passed to tool runner. |
-| CSRF token parameter (`--csrf-param`) | Tool default | string | Passed to tool runner. |
-| CSRF token URL (`--csrf-url`) | Tool default | string | Passed to tool runner. |
-| Data wrapper (`-d`) | data://, which needs allow_url_include | On or off | data://, which needs allow_url_include |
-| Delay between requests (`--delay`) | milliseconds | int | milliseconds |
-| Payload encoding (`-n`) | U for URL, B for base64, or both | string | U for URL, B for base64, or both |
-| Expect wrapper (`-e`) | expect://, which reaches command execution where the extension is loaded | On or off | expect://, which reaches command execution where the extension is loaded |
-| File wrapper (`-file`) | Tool default | On or off | Passed to tool runner. |
-| Filter wrapper (`-f`) | php://filter, which reads a file back as base64 and is the highest-signal PHP check | On or off | php://filter, which reads a file back as base64 and is the highest-signal PHP check |
-| Force HTTPS (`--force-ssl`) | Tool default | On or off | Passed to tool runner. |
-| Headers (`-H`) | Name: value. A header vector's own header is added and marked alongside these | string | Name: value. A header vector's own header is added and marked alongside these |
-| Heuristics (`-heur`) | cheap checks for miscellaneous issues | On or off | cheap checks for miscellaneous issues |
-| Status codes to treat as valid (`--http-ok`) | Tool default | string | Passed to tool runner. |
-| Input wrapper (`-i`) | php://input, which needs the body to be controllable | On or off | php://input, which needs the body to be controllable |
-| Log requests and responses (`--log`) | Tool default | path | Passed to tool runner. |
-| Timeout (`--max-timeout`) | 5 seconds | int | 5 seconds |
-| Keep going after a finding (`--no-stop`) | off, so each technique stops at its first hit | On or off | off, so each technique stops at its first hit |
-| Proxy (`-P`) | Tool default | string | Passed to tool runner. |
-| Quick mode (`-q`) | off. Quick sends far fewer payloads and is the difference between a sweep and a spot check | On or off | off. Quick sends far fewer payloads and is the difference between a sweep and a spot check |
+| Use every technique (`-a`) | off | On or off | Includes the ones that can run code on the target. Without a choice, the scan uses the PHP filter and path traversal. |
+| Callback host (`--callback`) | needed by the remote file inclusion technique | string | A host you control that the target can reach. Remote file inclusion needs it. |
+| Command injection (`-c`) | Tool default | On or off | Runs harmless commands on the target to prove command injection. |
+| Cookies (`-C`) | name=value | string | Sent with every request, together with the session of this target. |
+| Body for the CSRF token page (`--csrf-data`) | Tool default | string | Passed to tool runner. |
+| Method for the CSRF token page (`--csrf-method`) | Tool default | string | Passed to tool runner. |
+| Name of the CSRF token parameter (`--csrf-param`) | Tool default | string | Passed to tool runner. |
+| Page with the CSRF token (`--csrf-url`) | Tool default | string | Passed to tool runner. |
+| Data wrapper (`-d`) | data://, which needs allow_url_include | On or off | Sends code through data://. It runs on the target if PHP allows remote includes. |
+| Pause between requests (`--delay`) | 0 milliseconds | int | 0 milliseconds |
+| Encoding of the payloads (`-n`) | U | string | U for URL encoding, B for Base64, or both. Can get past a filter. |
+| Expect wrapper (`-e`) | expect://, which reaches command execution where the extension is loaded | On or off | Runs a command on the target through expect://, if PHP has that extension. |
+| File wrapper (`-file`) | Tool default | On or off | Reads files through file://. |
+| PHP filter (`-f`) | php://filter, which reads a file back as base64 and is the highest-signal PHP check | On or off | Reads files through php://filter. The best check for PHP applications. |
+| Always use HTTPS (`--force-ssl`) | Tool default | On or off | Passed to tool runner. |
+| Headers (`-H`) | Name: value | string | Sent with every request, together with the session of this target. |
+| Other quick checks (`-heur`) | cheap checks for miscellaneous issues | On or off | cheap checks for miscellaneous issues |
+| More status codes that count as success (`--http-ok`) | 400, 500 | string | 200, 204, 301, 302, 303 and 404 always count. |
+| PHP input (`-i`) | php://input, which needs the body to be controllable | On or off | Sends code in the request body through php://input. It runs on the target if the input is vulnerable. |
+| Log file (`--log`) | Tool default | path | The path of a file inside the LFImap container for all requests and responses. |
+| Request timeout (`--max-timeout`) | 5 seconds | int | 5 seconds |
+| Continue after a finding (`--no-stop`) | off | On or off | Otherwise each technique stops at its first finding. |
+| Proxy (`-P`) | http://127.0.0.1:8080 | string | Use an address the LFImap container can reach. |
+| Quick mode (`-q`) | off | On or off | Sends fewer payloads and can miss findings. |
 | Referer (`--referer`) | Tool default | string | Passed to tool runner. |
-| Remote file inclusion (`-r`) | off. Needs a callback host, and pulls a file from it into the target | On or off | off. Needs a callback host, and pulls a file from it into the target |
-| Second-order data (`--second-data`) | Tool default | string | Passed to tool runner. |
-| Second-order method (`--second-method`) | Tool default | string | Passed to tool runner. |
-| Second-order URL (`--second-url`) | where the result of the inclusion shows up | string | where the result of the inclusion shows up |
-| Path traversal (`-t`) | the wordlist walk, and the only technique here that is not PHP specific | On or off | the wordlist walk, and the only technique here that is not PHP specific |
-| Use the long wordlist (`--use-long`) | Tool default | On or off | Passed to tool runner. |
+| Remote file inclusion (`-r`) | off | On or off | Makes the target load a file from your callback host. Set the callback host first. |
+| Body for that page (`--second-data`) | Tool default | string | Passed to tool runner. |
+| Method for that page (`--second-method`) | Tool default | string | Passed to tool runner. |
+| Page that shows the result (`--second-url`) | where the result of the inclusion shows up | string | Use it if the file shows up on another page. |
+| Path traversal (`-t`) | the wordlist walk, and the only technique here that is not PHP specific | On or off | Tries one path from the word list with each request. Works for every language, not only PHP. |
+| Use the long word list (`--use-long`) | off | On or off | 1055 paths instead of 20, so many more requests. |
 | User agent (`--useragent`) | Tool default | string | Passed to tool runner. |
-| Verbose (`-v`) | Tool default | On or off | Passed to tool runner. |
-| Traversal wordlist (`-wT`) | LFImap's own short.txt | path | LFImap's own short.txt |
+| Detailed output (`-v`) | Tool default | On or off | Passed to tool runner. |
+| Path traversal word list (`-wT`) | the short list | path | Put the file in the framework's wordlists folder and write its path as /app/wordlists/name. |
 <!-- /generated -->
 
 ## Read the results

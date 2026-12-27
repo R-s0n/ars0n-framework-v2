@@ -31,26 +31,26 @@ This table is generated directly from the application registries so names, defau
 | Setting | Default | Range | What it does |
 | --- | --- | --- | --- |
 | Follow redirects (`--allow_redirects`) | Tool default | On or off | Passed to tool runner. |
-| Allowed extension (auto-detected if empty) (`-A`) | jpeg | string | jpeg |
-| Upload the EICAR anti-malware test file | Tool default | On or off | Passed to tool runner. |
-| Base64 encode the file data (`--base64`) | Tool default | On or off | Passed to tool runner. |
-| Keep testing after the first success (`-c`) | Tool default | On or off | Passed to tool runner. |
-| Upload harmless sample files | Tool default | On or off | Passed to tool runner. |
-| Requests that upload a file (pick them below) | Tool default | csv | Passed to tool runner. |
-| Exclude these modules (`-x`) | Tool default | string | Passed to tool runner. |
-| Upload WEB SHELLS (leaves code on the target) | Tool default | On or off | Passed to tool runner. |
-| Forbidden extension to try (`-E`) | php | string | php |
-| Message shown on a rejected upload (`-f`) | Tool default | string | Passed to tool runner. |
-| Only these modules (`-i`) | Tool default | string | Passed to tool runner. |
-| Skip TLS verification (`-k`) | Tool default | On or off | Passed to tool runner. |
-| Use PATCH instead of POST (`-Pa`) | Tool default | On or off | Passed to tool runner. |
-| Proxy (`-p`) | Tool default | string | Passed to tool runner. |
-| Use PUT instead of POST (`-P`) | Tool default | On or off | Passed to tool runner. |
-| Delay between requests (ms) (`-rl`) | Tool default | int | Passed to tool runner. |
-| Status code meaning success (`-S`) | Tool default | int | Passed to tool runner. |
-| Message shown on a successful upload (`-s`) | Tool default | string | Passed to tool runner. |
-| Timeout (s) (`-t`) | 8 | int | 8 |
-| Where uploads land, if known (`-D`) | /uploads | string | /uploads |
+| Extension the target accepts (`-A`) | found automatically | string | found automatically |
+| Upload the EICAR test file | off | On or off | A harmless file that virus scanners react to, so the target may notice it. |
+| Send the file as Base64 (`--base64`) | off | On or off | off |
+| Continue after the first success (`-c`) | off | On or off | off |
+| Upload harmless files | on | On or off | Used unless you choose one of the other two. |
+| Requests that upload a file | Tool default | csv | Choose requests that already upload a file without an error. The scan changes them. |
+| Leave out these modules (`-x`) | none | string | none |
+| Upload web shells | off | On or off | Leaves code on the target that anyone who finds it can run. Turn it on only if you have permission, and remove the files afterwards. |
+| Extension to get past the filter (`-E`) | php | string | A file type that the target should refuse. The scan does not run without it. |
+| Text on the page after a refused upload (`-f`) | Tool default | string | Passed to tool runner. |
+| Use only these modules (`-i`) | all | string | all |
+| Accept invalid certificates (`-k`) | off | On or off | off |
+| Use PATCH (`-Pa`) | off | On or off | off |
+| Proxy (`-p`) | http://127.0.0.1:8080 | string | Use an address the Upload_Bypass container can reach. |
+| Use PUT (`-P`) | off | On or off | off |
+| Pause between requests (`-rl`) | Tool default | int | In milliseconds. |
+| Status code of an accepted upload (`-S`) | Tool default | int | Passed to tool runner. |
+| Text on the page after an accepted upload (`-s`) | Tool default | string | Set this, the text for a refused upload, or the status code. Only one of the three is used. |
+| Request timeout (`-t`) | 8 seconds | int | 8 seconds |
+| Folder of the uploaded files (`-D`) | /uploads | string | Set it if you know where the target stores uploads. |
 <!-- /generated -->
 
 ## Read the results

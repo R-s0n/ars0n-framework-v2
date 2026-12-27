@@ -7,7 +7,7 @@ summary: Network ranges, root domains and cloud assets.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **69** (from 801 registered API bindings).
+Total endpoints in this group: **69** (from 813 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |
@@ -51,6 +51,7 @@ Total endpoints in this group: **69** (from 801 registered API bindings).
 | `GET` | `/api/dnsx-company/{scan_id}/raw-results` | Target viewer, editor, owner, or admin (api:read) |
 | `POST` | `/api/github-recon/run` | Target editor, owner, or admin (api:write) |
 | `GET` | `/api/github-recon/status/{scan_id}` | Target viewer, editor, owner, or admin (api:read) |
+| `GET` | `/api/investigate-fqdns/{scope_target_id}` | Target viewer, editor, owner, or admin (api:read) |
 | `POST` | `/api/investigate-fqdns/{scope_target_id}` | Target editor, owner, or admin (api:write) |
 | `POST` | `/api/investigate/run` | Target editor, owner, or admin (api:write) |
 | `GET` | `/api/investigate/{scan_id}` | Target viewer, editor, owner, or admin (api:read) |
@@ -72,7 +73,6 @@ Total endpoints in this group: **69** (from 801 registered API bindings).
 | `GET` | `/api/metabigor-company/{scan_id}/networks` | Target viewer, editor, owner, or admin (api:read) |
 | `POST` | `/api/metabigor-ip/run` | Target editor, owner, or admin (api:write) |
 | `GET` | `/api/metabigor-ip/{scan_id}/intelligence` | Target viewer, editor, owner, or admin (api:read) |
-| `POST` | `/api/metabigor-netd/run` | Target editor, owner, or admin (api:write) |
 | `DELETE` | `/api/metabigor/network-range/{id}` | Target editor, owner, or admin (api:write) |
 | `DELETE` | `/api/metabigor/scan/{scan_id}/network-ranges` | Target editor, owner, or admin (api:write) |
 | `POST` | `/api/metadata/run-company` | Target editor, owner, or admin (api:write) |

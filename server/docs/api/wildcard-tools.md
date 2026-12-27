@@ -7,7 +7,7 @@ summary: Subdomains, merging and probing.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **60** (from 801 registered API bindings).
+Total endpoints in this group: **61** (from 813 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |
@@ -59,6 +59,7 @@ Total endpoints in this group: **60** (from 801 registered API bindings).
 | `POST` | `/api/nuclei-screenshot/run` | Target editor, owner, or admin (api:write) |
 | `GET` | `/api/nuclei-screenshot/{scan_id}` | Target viewer, editor, owner, or admin (api:read) |
 | `GET` | `/api/nuclei-templates` | Signed-in user (api:read) |
+| `GET` | `/api/nuclei-templates/count` | Signed-in user (api:read) |
 | `POST` | `/api/shuffledns/run` | Target editor, owner, or admin (api:write) |
 | `GET` | `/api/shuffledns/{scan_id}` | Target viewer, editor, owner, or admin (api:read) |
 | `POST` | `/api/subdomainizer/run` | Target editor, owner, or admin (api:write) |

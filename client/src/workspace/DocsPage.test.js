@@ -9,7 +9,7 @@ vi.mock('../contexts/AuthContext', () => ({
 }));
 
 const MOCK_INDEX = {
-  version: '2.0.0-rc.1',
+  version: '2.0.0-beta.1',
   total_pages: 2,
   contents: {
     sections: [
@@ -60,7 +60,7 @@ describe('DocsPage', () => {
         return {
           ok: true,
           json: async () => ({
-            version: '2.0.0-rc.1',
+            version: '2.0.0-beta.1',
             path: 'workflows/wildcard/subdomain-scraping',
             title: 'Subdomain scraping',
             type: 'step',
