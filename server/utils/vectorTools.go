@@ -127,6 +127,10 @@ type VectorTool struct {
 	// reads that file back out of the shared /tmp volume.
 	UsesReportFile bool `json:"-"`
 
+	// StartsBrowser gives every run its own temp folder, which is removed with its other files. A browser
+	// leaves its profile behind, up to 100 MB in the memory of the container, also when it is stopped.
+	StartsBrowser bool `json:"-"`
+
 	Compose    VectorComposer      `json:"-"`
 	Parse      VectorParser        `json:"-"`
 	SkipReason func(string) string `json:"-"`

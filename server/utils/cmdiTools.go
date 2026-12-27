@@ -337,6 +337,7 @@ func init() {
 			InsertionPoints: []string{"query", "body", "header"},
 			UsesReportFile:  true,
 			VectorEligible:  vectorMethodEligible("TInjA", true),
+			StartsBrowser:   true,
 			Compose:         ComposeTInjA,
 			Parse:           parseTInjAReport,
 			SkipReason:      tinjaSkipReason,
