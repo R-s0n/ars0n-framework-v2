@@ -206,10 +206,10 @@ var katanaCompanyOptions = map[string]CompanyOptionMeta{
 	},
 	"crawlDurationSeconds": {
 		Kind: "int", Group: "Timeouts & Retries", Label: "Max crawl duration per domain", Unit: "seconds",
-		Flag: "-ct", Provenance: "unverified", Min: cfNum(10), Max: cfNum(86400),
-		Placeholder: "Not sent. A domain that is still being crawled after 10 minutes is stopped, counted as failed and keeps its earlier results.",
-		Why:         "Set it below 600 to keep what a long crawl found: katana then ends by itself and its results are stored. Same key spelling as the URL workflow's crawlDurationSeconds, and the URL runner already formats it as seconds, so an integer-seconds field matches what exists.",
-		Danger:      "It CAPS the crawl, it does not fail it: a domain cut short by the timer produces fewer assets and the scan still records 'success'. PARSE-VERIFIED ONLY - a bare integer and the form 5m were both accepted and the crawl completed, but no crawl was actually cut short by the timer.",
+		Flag: "-ct", Provenance: "runner", Min: cfNum(10), Max: cfNum(86400),
+		Placeholder: "The runner passes -ct 540. Every domain is stopped after 10 minutes, so 600 or more has no use.",
+		Why:         "Lower it to spend less time on each domain. Katana ends by itself at this time and its results are stored. A domain that is stopped at 10 minutes instead is reported as incomplete, and what it found is added to its earlier results. Same key spelling as the URL workflow's crawlDurationSeconds.",
+		Danger:      "It CAPS the crawl, it does not fail it: a domain cut short by the timer produces fewer assets and the scan still records 'success'. MEASURED ON v1.8.0: the crawl ends at the set second with exit 0, and every page printed until then is kept.",
 	},
 	"timeStable": {
 		Kind: "int", Group: "Timeouts & Retries", Label: "Page-stability wait", Unit: "seconds",
