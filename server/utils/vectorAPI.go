@@ -200,8 +200,8 @@ func GetVectorResults(category string) http.HandlerFunc {
 			return
 		} else if category != "" && tool.Category != category {
 			writeJSONError(w, http.StatusNotFound, "wrong_category",
-				toolKey+" is a "+tool.Category+" tool, not a "+category+" one. Ask for it under /"+
-					tool.Category+"/ or the results you get back will not be the section you think.")
+				toolKey+" is a "+tool.Category+" tool, not a "+category+" one. Ask for its results under /"+
+					tool.Category+"/.")
 			return
 		}
 
@@ -492,7 +492,7 @@ func GetVectorResults(category string) http.HandlerFunc {
 
 		verdict, verdictReason, err := readVectorVerdict(ctx, scanID)
 		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, "db_error", "Could not work out what this scan proves")
+			writeJSONError(w, http.StatusInternalServerError, "db_error", "The result of this scan could not be read. Try again.")
 			return
 		}
 		scanOut := map[string]any{
@@ -690,8 +690,8 @@ func canaryOutcome(tool string, hits []map[string]any, scanError string, reused 
 	}
 	switch {
 	case verdict == verdictNothingTested && (reused || len(hits) > 0):
-		out["meaning"] = "The positive control passed, so " + tool + " works, but this run tested nothing " +
-			"on the target. Its zero says nothing about the target."
+		out["meaning"] = "The self test passed, so " + tool + " works, but this scan tested nothing on the " +
+			"target. A result without findings says nothing about the target."
 	// A REUSED PASS STORES NO FINDINGS, because it ran no tool. Without this branch the panel
 	// derives everything from len(hits) and shows the "no control hit ... unproven either way"
 	// warning for a control that PASSED, which is the fastest way to teach an operator to ignore
