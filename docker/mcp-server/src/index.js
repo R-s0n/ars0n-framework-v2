@@ -673,7 +673,7 @@ function createServer(toolSet = 'all') {
   // neither was reachable: check_scan_status wants a scan id the workflow does not hand back, and
   // most discovery status routes do not select stdout or stderr at all. This is the discovery
   // equivalent of the vector scanners' trace records.
-  server.tool('get_tool_output', 'What a discovery scan actually ran and actually printed: the exact command, stdout, stderr and error for one run, or every run a target has executed with a diagnosis on each. Use this when a tool produced no results and you need to know whether it failed, rejected its own arguments, or genuinely found nothing. Read-only: it runs nothing and re-runs nothing.', getToolOutputSchema.shape, async (params) => {
+  server.tool('get_tool_output', 'What a discovery scan actually ran and actually printed: the command with its credentials masked, stdout, stderr and error for one run, or every run a target has executed with a diagnosis on each. Use this when a tool produced no results and you need to know whether it failed, rejected its own arguments, or genuinely found nothing. Read-only: it runs nothing and re-runs nothing.', getToolOutputSchema.shape, async (params) => {
     const result = await getToolOutput(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });

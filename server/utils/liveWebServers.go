@@ -554,7 +554,7 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	log.Printf("[DEBUG] Running command: %s", cmd.String())
+	log.Printf("[DEBUG] Running command: %s", MaskedCommand(cmd.Args))
 	err = cmd.Run()
 	stopWatch()
 	execTime := time.Since(startTime).String()
@@ -565,13 +565,13 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 		}
 		if sc, ok := ScanStopCauseOf(runCtx); ok && sc.By == "limit" {
 			RecordScanStop(ctx, "httpx", scanID, sc)
-			UpdateHttpxScanStatus(scanID, "cancelled", "", stderr.String(), cmd.String(), execTime)
+			UpdateHttpxScanStatus(scanID, "cancelled", "", stderr.String(), MaskedCommand(cmd.Args), execTime)
 			return
 		}
 		errMsg := stderr.String()
 		log.Printf("[ERROR] httpx scan failed for %s: %v\nStderr: %s", domain, err, errMsg)
 		log.Printf("[DEBUG] Command stdout: %s", stdout.String())
-		UpdateHttpxScanStatus(scanID, "error", "", errMsg, cmd.String(), execTime)
+		UpdateHttpxScanStatus(scanID, "error", "", errMsg, MaskedCommand(cmd.Args), execTime)
 		return
 	}
 	log.Printf("[DEBUG] httpx scan completed successfully in %s", execTime)
@@ -589,14 +589,14 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 	catCancel()
 	if err != nil {
 		log.Printf("[ERROR] Failed to read output file: %v", err)
-		UpdateHttpxScanStatus(scanID, "error", "", fmt.Sprintf("Failed to read output file: %v", err), cmd.String(), execTime)
+		UpdateHttpxScanStatus(scanID, "error", "", fmt.Sprintf("Failed to read output file: %v", err), MaskedCommand(cmd.Args), execTime)
 		return
 	}
 
 	resultStr := string(result)
 	if resultStr == "" {
 		log.Printf("[INFO] No results found in output file")
-		UpdateHttpxScanStatus(scanID, "completed", "", "No results found", cmd.String(), execTime)
+		UpdateHttpxScanStatus(scanID, "completed", "", "No results found", MaskedCommand(cmd.Args), execTime)
 		return
 	}
 	// Process results and update target URLs
@@ -627,7 +627,7 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 		log.Printf("[WARN] Failed to mark old target URLs as no longer live: %v", err)
 	}
 
-	UpdateHttpxScanStatus(scanID, "success", resultStr, stderr.String(), cmd.String(), execTime)
+	UpdateHttpxScanStatus(scanID, "success", resultStr, stderr.String(), MaskedCommand(cmd.Args), execTime)
 	log.Printf("[INFO] HTTPX scan completed in %s", execTime)
 }
 

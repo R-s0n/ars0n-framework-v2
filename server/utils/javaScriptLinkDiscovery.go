@@ -444,8 +444,8 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 		urlCtx, urlCancel := context.WithTimeout(ctx, 10*time.Minute)
 		cmd, stopWatch := NewTaggedDockerCommand(urlCtx, scanID, argv)
 
-		commands = append(commands, cmd.String())
-		log.Printf("[DEBUG] Executing command: %s", cmd.String())
+		commands = append(commands, MaskedCommand(cmd.Args))
+		log.Printf("[DEBUG] Executing command: %s", MaskedCommand(cmd.Args))
 
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
@@ -1068,8 +1068,8 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 		subCtx, subCancel := context.WithTimeout(ctx, 10*time.Minute)
 		cmd, stopWatch := NewTaggedDockerCommand(subCtx, scanID, argv)
 
-		commands = append(commands, cmd.String())
-		log.Printf("[INFO] Executing command: %s", cmd.String())
+		commands = append(commands, MaskedCommand(cmd.Args))
+		log.Printf("[INFO] Executing command: %s", MaskedCommand(cmd.Args))
 
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout

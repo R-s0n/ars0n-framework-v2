@@ -51,7 +51,7 @@ var runCompanyDomainTool = func(ctx context.Context, scanID string, limit time.D
 	if err != nil && ctx.Err() == nil && errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 		err = companyDomainLimitError{limit: limit}
 	}
-	return companyDomainRun{Stdout: stdout.String(), Stderr: stderr.String(), Command: cmd.String(), Err: err}
+	return companyDomainRun{Stdout: stdout.String(), Stderr: stderr.String(), Command: MaskedCommand(cmd.Args), Err: err}
 }
 
 // companyDomainOutput returns the part of a run's output that can be stored. partial is true when the
