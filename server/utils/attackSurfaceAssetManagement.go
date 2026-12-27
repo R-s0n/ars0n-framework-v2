@@ -147,10 +147,12 @@ func addASN(ctx context.Context, assetID, scopeTargetID, identifier string) erro
 }
 
 func addNetworkRange(ctx context.Context, assetID, scopeTargetID, identifier string) error {
-	_, _, err := net.ParseCIDR(identifier)
+	_, network, err := net.ParseCIDR(identifier)
 	if err != nil {
 		return fmt.Errorf("invalid CIDR notation: %v", err)
 	}
+	// 192.0.2.5/24 means the range 192.0.2.0/24, and only that spelling matches what the scans find.
+	identifier = network.String()
 
 	_, err = dbPool.Exec(ctx, `
 		INSERT INTO consolidated_attack_surface_assets (

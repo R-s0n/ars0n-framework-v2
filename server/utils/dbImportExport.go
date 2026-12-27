@@ -1218,7 +1218,7 @@ func importScopeTargets(tx pgx.Tx, scopeTargets []map[string]interface{}) error 
 			return fmt.Errorf("failed to insert scope target: %v", err)
 		}
 	}
-	return nil
+	return lowercaseWildcardTargets(context.Background(), tx)
 }
 
 func importTableData(tx pgx.Tx, schema *bundleSchema, tableData map[string][]map[string]interface{}) (imported, tables, failed, skipped int) {
