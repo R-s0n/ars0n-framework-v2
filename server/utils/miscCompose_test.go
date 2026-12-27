@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -233,12 +234,18 @@ func TestUploadBypassReadsItsReport(t *testing.T) {
 // jwt_tool
 // ---------------------------------------------------------------------------
 
+// jwtArgs is every argument of the commands ComposeJWTTool joins into one script.
+func jwtArgs(v VectorInput, settings map[string]any) ([]string, []string) {
+	runs, warnings := jwtToolRuns(v, settings)
+	return slices.Concat(runs...), warnings
+}
+
 // The single worst defect in this section. jwt_tool writes its own config on first run pointing at
 // Burp's default proxy, which is nothing inside this container, so EVERY run that sends a request
 // died on "[ERROR] ProxyError - check proxy is up" with no request ever leaving. Nothing was tested
 // and the scan read as clean.
 func TestJWTToolAlwaysDisablesTheProxyItConfiguresForItself(t *testing.T) {
-	args, _ := ComposeJWTTool(VectorInput{RawRequestOverride: "a.b.c"}, map[string]any{}, "/tmp/rep")
+	args, _ := jwtArgs(VectorInput{RawRequestOverride: "a.b.c"}, map[string]any{})
 	if !argsContain(args, "-np") {
 		t.Fatalf("-np must be on every run or nothing is ever sent: %v", args)
 	}
@@ -266,7 +273,7 @@ func TestJWTScanModesRefuseWithoutSomewhereToSendTokens(t *testing.T) {
 	v := VectorInput{RawRequestOverride: "a.b.c"}
 
 	for _, mode := range []string{"playbook", "errorFuzz", "commonClaims", "allTests"} {
-		args, warnings := ComposeJWTTool(v, map[string]any{mode: true}, "/tmp/rep")
+		args, warnings := jwtArgs(v, map[string]any{mode: true})
 		if args != nil {
 			t.Errorf("%s cannot run without a target URL and must be refused", mode)
 		}
@@ -277,9 +284,9 @@ func TestJWTScanModesRefuseWithoutSomewhereToSendTokens(t *testing.T) {
 
 	// With a target it runs.
 	v.TokenPlace = "Authorization: Bearer "
-	args, _ := ComposeJWTTool(v, map[string]any{
+	args, _ := jwtArgs(v, map[string]any{
 		"playbook": true, "targetURL": "https://x.test/api", "canaryValue": "Welcome",
-	}, "/tmp/rep")
+	})
 	if !argsContainPair(args, "-M", "pb") {
 		t.Errorf("the playbook mode must be passed once it has a target: %v", args)
 	}
@@ -290,15 +297,15 @@ func TestJWTScanModesRefuseWithoutSomewhereToSendTokens(t *testing.T) {
 func TestJWTCrackRefusesWithNothingToTry(t *testing.T) {
 	v := VectorInput{RawRequestOverride: "a.b.c"}
 
-	if args, warnings := ComposeJWTTool(v, map[string]any{"crack": true}, "/tmp/rep"); args != nil {
+	if args, warnings := jwtArgs(v, map[string]any{"crack": true}); args != nil {
 		t.Error("cracking with no wordlist, password or key file is a usage error, not a scan")
 	} else if len(warnings) == 0 {
 		t.Error("it has to say what is missing")
 	}
 
-	args, _ := ComposeJWTTool(v, map[string]any{
+	args, _ := jwtArgs(v, map[string]any{
 		"crack": true, "dictionary": "/wordlists/jwt.txt",
-	}, "/tmp/rep")
+	})
 	if !argsContain(args, "-C") {
 		t.Errorf("with a wordlist it must run: %v", args)
 	}
@@ -326,8 +333,8 @@ func TestJWTOfflineForgeryIsNotReportedAsABypass(t *testing.T) {
 	}
 
 	// The warning has to say why the run cannot conclude anything.
-	_, warnings := ComposeJWTTool(VectorInput{RawRequestOverride: "a.b.c"},
-		map[string]any{"algNone": true}, "/tmp/rep")
+	_, warnings := jwtArgs(VectorInput{RawRequestOverride: "a.b.c"},
+		map[string]any{"algNone": true})
 	if !warnsAbout(warnings, "not sent") {
 		t.Errorf("an offline exploit run must say the forgeries go nowhere: %v", warnings)
 	}
@@ -387,6 +394,147 @@ func TestJWTCrackedSecretIsRead(t *testing.T) {
 	}
 	if findings[0].Payload != "secret" {
 		t.Errorf("the key itself must be recorded, got %q", findings[0].Payload)
+	}
+}
+
+// The standard checks send the person's own token five times, and the target has to accept it. Real
+// output against a server that refuses every changed token.
+const jwtPlaybookOutput = "[+] FOUND \"Welcome back\" in response:\n" +
+	"jwttool_3fc39894b71df60c8d510b285ed57c72 Sending token Response Code: 200, 87 bytes\n" +
+	"Running prescan checks...\n" +
+	"[+] FOUND \"Welcome back\" in response:\n" +
+	"jwttool_3fc39894b71df60c8d510b285ed57c72 Prescan: original token Response Code: 200, 87 bytes\n" +
+	"jwttool_3847ace496ee5bf4faf4a5e14bf70c4a Prescan: no token Response Code: 401, 84 bytes\n" +
+	"jwttool_7ae23938bf043effa23fc0b182a296ab Prescan: Broken signature Response Code: 401, 84 bytes\n" +
+	"[+] FOUND \"Welcome back\" in response:\n" +
+	"jwttool_3fc39894b71df60c8d510b285ed57c72 Prescan: repeat original token Response Code: 200, 87 bytes\n" +
+	"LAUNCHING SCAN: JWT Attack Playbook\n" +
+	"jwttool_7ae23938bf043effa23fc0b182a296ab Broken signature Response Code: 401, 84 bytes\n" +
+	"[+] FOUND \"Welcome back\" in response:\n" +
+	"jwttool_3fc39894b71df60c8d510b285ed57c72 Persistence check 1 (should always be valid) Response Code: 200, 87 bytes\n" +
+	"Testing HS256 token against common JWT secrets (jwt-common.txt)\n" +
+	"[-] Key not in dictionary\n" +
+	"jwttool_44caec3b41604695c4c4b4689f0aac39 Exploit: \"alg\":\"none\" (-X a) Response Code: 401, 84 bytes\n"
+
+func TestJWTTheOwnTokenIsNoForgery(t *testing.T) {
+	row := vectorRow{ID: "v1", RawRequest: sampleJWT, LooksFor: "Welcome back"}
+	findings := parseJWTToolOutput(jwtPlaybookOutput, "", row)
+	if len(findings) != 1 || findings[0].Kind != "jwt-observed" {
+		t.Fatalf("the target refused every changed token, so nothing was found: %+v", findings)
+	}
+	if !strings.Contains(findings[0].Evidence, "does not contain the secret") {
+		t.Errorf("the word list was tried and it does not say so: %s", findings[0].Evidence)
+	}
+	if why := jwtInconclusive(jwtPlaybookOutput, row); why != "" {
+		t.Errorf("a finished test was called untested: %s", why)
+	}
+
+	accepts := strings.Replace(jwtPlaybookOutput, "jwttool_44caec3b41604695c4c4b4689f0aac39 Exploit: "+
+		"\"alg\":\"none\" (-X a) Response Code: 401", "[+] FOUND \"Welcome back\" in response:\n"+
+		"jwttool_44caec3b41604695c4c4b4689f0aac39 Exploit: \"alg\":\"none\" (-X a) Response Code: 200", 1)
+	findings = parseJWTToolOutput(accepts, "", row)
+	if len(findings) != 1 || findings[0].Kind != "jwt-accepted-forgery" ||
+		findings[0].Payload != `Exploit: "alg":"none"` {
+		t.Errorf("only the token without a signature was accepted: %+v", findings)
+	}
+}
+
+// A target that skips the signature takes every changed token, and that is one hole.
+func TestJWTAnUncheckedSignatureIsOneFinding(t *testing.T) {
+	stdout := strings.ReplaceAll(jwtPlaybookOutput, "jwttool_7ae23938bf043effa23fc0b182a296ab",
+		"[+] FOUND \"Welcome back\" in response:\njwttool_7ae23938bf043effa23fc0b182a296ab")
+	stdout = strings.ReplaceAll(stdout, "jwttool_44caec3b41604695c4c4b4689f0aac39",
+		"[+] FOUND \"Welcome back\" in response:\njwttool_44caec3b41604695c4c4b4689f0aac39")
+	findings := parseJWTToolOutput(stdout, "", vectorRow{ID: "v1", RawRequest: sampleJWT, LooksFor: "Welcome back"})
+	if len(findings) != 1 || findings[0].Payload != jwtBrokenSignature || findings[0].Severity != "critical" {
+		t.Errorf("%+v", findings)
+	}
+}
+
+// What a run needs before "nothing found" means anything.
+func TestJWTRunsThatProveNothing(t *testing.T) {
+	refused := "jwttool_1 Sending token Response Code: 401, 84 bytes\n" +
+		"jwttool_2 Exploit: \"alg\":\"none\" Response Code: 401, 84 bytes\n"
+	public := "[+] FOUND \"Welcome\" in response:\n" +
+		"jwttool_1 Prescan: original token Response Code: 200, 9 bytes\n" +
+		"[+] FOUND \"Welcome\" in response:\n" +
+		"jwttool_2 Prescan: no token Response Code: 200, 9 bytes\n" +
+		"[+] FOUND \"Welcome\" in response:\n" +
+		"jwttool_3 Exploit: \"alg\":\"none\" (-X a) Response Code: 200, 9 bytes\n"
+	for _, tc := range []struct{ name, stdout, looksFor, want string }{
+		{"the token has expired", refused, "Welcome", "original token"},
+		{"the token has expired and no text is set", refused, "", "refuses the original token"},
+		{"the text is on the public page", public, "Welcome", "without a token too"},
+	} {
+		row := vectorRow{ID: "v1", RawRequest: sampleJWT, LooksFor: tc.looksFor}
+		if why := jwtInconclusive(tc.stdout, row); !strings.Contains(why, tc.want) {
+			t.Errorf("%s: %q", tc.name, why)
+		}
+		for _, f := range parseJWTToolOutput(tc.stdout, "", row) {
+			if f.Kind != "jwt-observed" {
+				t.Errorf("%s, and it still reports %s", tc.name, f.Kind)
+			}
+		}
+	}
+	for stdout, want := range map[string]string{
+		"No dictionary file loaded\n":                       "word list",
+		"[-] File not found\n":                              "public key",
+		"Original JWT: x\n[-] Key not in dictionary\n":      "ok",
+		"[+] FOUND \"Welcome\" in response:\njwttool_1 a\n": "ok",
+	} {
+		why := jwtToolIncomplete(stdout, "")
+		if (why == "") != (want == "ok") || want != "ok" && !strings.Contains(why, want) {
+			t.Errorf("%q: %q", stdout, why)
+		}
+	}
+}
+
+func TestJWTLongCrackedSecretIsRead(t *testing.T) {
+	stdout := "[+] CORRECT key found:\nyour-256-bit-secret-that-is-long\n" +
+		"You can tamper/fuzz the token contents (-T/-I) and sign it using:\n"
+	findings := parseJWTToolOutput(stdout, "", vectorRow{ID: "v1", RawRequest: sampleJWT})
+	if len(findings) != 1 || findings[0].Payload != "your-256-bit-secret-that-is-long" {
+		t.Errorf("%+v", findings)
+	}
+}
+
+// jwt_tool keeps only the last -M and the last -X, so each of them needs a run of its own.
+func TestJWTEveryTickedAttackGetsItsOwnRun(t *testing.T) {
+	v := VectorInput{RawRequestOverride: sampleJWT, TokenPlace: "Authorization: Bearer "}
+	runs, warnings := jwtToolRuns(v, map[string]any{"targetURL": "http://shop.lab.test/", "canaryValue": "hi",
+		"playbook": true, "errorFuzz": true, "algNone": true, "nullSignature": true, "crack": true,
+		"password": "secret", "dictionary": "/app/wordlists/a.txt"})
+	var got []string
+	for _, run := range runs {
+		var modes []string
+		for i, arg := range run {
+			if slices.Contains([]string{"-M", "-X", "-p", "-d"}, arg) {
+				modes = append(modes, arg+" "+run[i+1])
+			}
+		}
+		if len(modes) > 1 {
+			t.Errorf("jwt_tool ignores all but one of %v", modes)
+		}
+		got = append(got, strings.Join(modes, ""))
+	}
+	for _, want := range []string{"-p secret", "-d /app/wordlists/a.txt", "-M pb", "-M er", "-X a", "-X n"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("%s never runs: %v", want, got)
+		}
+	}
+	if len(warnings) > 0 {
+		t.Error(warnings)
+	}
+	args, _ := ComposeJWTTool(v, map[string]any{"targetURL": "http://shop.lab.test/", "algNone": true,
+		"canaryValue": "it's; id"}, "")
+	if len(args) != 2 || args[0] != "-c" || !strings.Contains(args[1], `'it'\''s; id'`) {
+		t.Errorf("the settings are not quoted for the shell: %q", args)
+	}
+
+	// Without the public key jwt_tool stops at a question, and nothing is tested.
+	args, warnings = ComposeJWTTool(v, map[string]any{"targetURL": "http://shop.lab.test/", "keyConfusion": true}, "")
+	if args != nil || !warnsAbout(warnings, "public key") {
+		t.Errorf("%q %v", args, warnings)
 	}
 }
 
@@ -505,7 +653,7 @@ func TestJWTToolIsToldWhereTheTokenGoes(t *testing.T) {
 				all[key] = value
 			}
 		}
-		return ComposeJWTTool(VectorInput{RawRequestOverride: sampleJWT, TokenPlace: place}, all, "/tmp/rep")
+		return jwtArgs(VectorInput{RawRequestOverride: sampleJWT, TokenPlace: place}, all)
 	}
 
 	if args, _ := compose("Cookie: session=", nil); !argsContainPair(args, "-rc", "session="+sampleJWT) {
@@ -561,8 +709,8 @@ func TestAnAcceptedForgeryNamesWhereItWasSent(t *testing.T) {
 }
 
 func TestJWTCrackRunIsNotCalledADecode(t *testing.T) {
-	_, warnings := ComposeJWTTool(VectorInput{RawRequestOverride: sampleJWT},
-		map[string]any{"crack": true, "password": "secret"}, "/tmp/rep")
+	_, warnings := jwtArgs(VectorInput{RawRequestOverride: sampleJWT},
+		map[string]any{"crack": true, "password": "secret"})
 	if warnsAbout(warnings, "only decodes") {
 		t.Errorf("a crack run was described as one that does nothing: %v", warnings)
 	}

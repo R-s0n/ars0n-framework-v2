@@ -300,15 +300,21 @@ func xssFuzzProof(line string, params []string, observed string) (param, payload
 	return "", "", ""
 }
 
-// xssFuzzIncomplete reads the one line xssFuzz prints when an exception ends the run. It exits 0 all the
-// same, so without this a lost connection or a browser that did not start is a clean result.
+// xssFuzzIncomplete reads the one line xssFuzz prints when an exception ends the run, or when the browser
+// could not open a page. It exits 0 all the same, so without this a lost connection or a browser that did
+// not start is a clean result.
 func xssFuzzIncomplete(stdout, report string) string {
+	unchecked := ""
 	for _, line := range strings.Split(stripANSI(stdout), "\n") {
-		if why, found := strings.CutPrefix(strings.TrimSpace(line), "[-] Error: "); found {
+		line = strings.TrimSpace(line)
+		if why, found := strings.CutPrefix(line, "[-] Error: "); found {
 			return "xssFuzz stopped early: " + why
 		}
+		if why, found := strings.CutPrefix(line, "[-] Browser check failed: "); found {
+			unchecked = "The browser could not open every page, so not every payload was checked: " + why
+		}
 	}
-	return ""
+	return unchecked
 }
 
 // dalfoxIncomplete reads the meta line that parseDalfoxJSONL deliberately skips, and reports whether

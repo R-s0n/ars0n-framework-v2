@@ -95,6 +95,9 @@ var scopeSenders = map[string]string{
 	"urlCrawlerRun.go seedAnswer":      "crawlStart",
 	"urlScanUtils.go fetchStatusCode":  "processURLGroup",
 
+	"vectorScan.go makeContainerDir": "none: makes a folder in the container of a tool",
+	"vectorScan.go missingToolFiles": "none: looks for files in the container of a tool",
+
 	"apiPopulatorUtils.go SendRequestToBurp":         "none: a person sees each address before it is sent, without a target",
 	"burpsuiteUtils.go PopulateBurpsuiteWithContext": "none: the handler in main.go filters the list of a target, and a person types the other lists",
 

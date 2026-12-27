@@ -334,3 +334,73 @@ func TestScopeDecidesEligibility(t *testing.T) {
 		}
 	}
 }
+
+// A tool that cannot read its word list sends nothing, or only what it has built in, and then its answer
+// looks like a clean target.
+func TestAFileTheToolCannotReadIsNotACleanResult(t *testing.T) {
+	ctx, before := triageTestDB(t), missingToolFiles
+	t.Cleanup(func() { missingToolFiles = before })
+	var asked []string
+	missingToolFiles = func(_ context.Context, _ string, paths []string) []string {
+		asked = paths
+		return []string{"/app/wordlists/typo.txt"}
+	}
+	started := fakeVectorTool(t, fakeToolRun{output: "0 words\n"})
+	tool := VectorTool{Parse: func(string, string, vectorRow) []VectorFinding { return nil },
+		Options: map[string]VectorOptionMeta{
+			"words":  {Kind: "path", Label: "Word list"},
+			"unused": {Kind: "path", Label: "Another list"},
+			"log":    {Kind: "path", Label: "Log file", OwnFile: true},
+			"mode":   {Kind: "string", Label: "Mode"},
+		}, Compose: func(VectorInput, map[string]any, string) ([]string, []string) {
+			return []string{"-c", "tool -w '/app/wordlists/typo.txt' --log /tmp/log.txt --mode x"}, nil
+		}}
+	settings := map[string]any{"words": "/app/wordlists/typo.txt", "unused": "/x", "log": "/tmp/log.txt", "mode": "x"}
+	_, _, err := runVectorOnce(ctx, uuid.NewString(), uuid.NewString(), tool, vectorRow{ID: uuid.NewString(), IsCanary: true,
+		Method: "GET", Scheme: "http", Domain: "shop.lab.test", Path: "/"}, settings, map[string]any{}, nil, nil, 1)
+	if err == nil || !strings.Contains(err.Error(), "/app/wordlists/typo.txt") ||
+		!strings.Contains(err.Error(), "Word list") {
+		t.Errorf("the missing file is not named: %v", err)
+	}
+	if *started != 0 {
+		t.Error("the tool ran without its word list")
+	}
+	if len(asked) != 1 {
+		t.Errorf("only a file that is in the command and that a person chose is checked: %v", asked)
+	}
+	missingToolFiles = func(context.Context, string, []string) []string { return nil }
+	if _, _, err = runVectorOnce(ctx, uuid.NewString(), uuid.NewString(), tool, vectorRow{ID: uuid.NewString(), IsCanary: true,
+		Method: "GET", Scheme: "http", Domain: "shop.lab.test", Path: "/"}, settings, map[string]any{}, nil, nil, 1); err != nil {
+		t.Errorf("the file is there: %v", err)
+	}
+}
+
+// A browser leaves its profile in the temp folder, so it gets one that the runner removes.
+func TestABrowserRunGetsItsOwnTempFolder(t *testing.T) {
+	ctx, before, command := triageTestDB(t), makeContainerDir, vectorToolCommand
+	t.Cleanup(func() { makeContainerDir, vectorToolCommand = before, command })
+	made, ran := "", ""
+	makeContainerDir = func(_ context.Context, _, path string) error { made = path; return nil }
+	fakeVectorTool(t, fakeToolRun{})
+	fake := vectorToolCommand
+	vectorToolCommand = func(ctx context.Context, scanID string, argv []string) (*exec.Cmd, func()) {
+		ran = strings.Join(argv, " ")
+		return fake(ctx, scanID, argv)
+	}
+	tool := VectorTool{Container: "c", Binary: "node", StartsBrowser: true,
+		Compose: func(VectorInput, map[string]any, string) ([]string, []string) { return []string{"scan.js"}, nil },
+		Parse:   func(string, string, vectorRow) []VectorFinding { return nil }}
+	vector := vectorRow{ID: uuid.NewString(), IsCanary: true, Method: "GET", Scheme: "http", Domain: "shop.lab.test", Path: "/"}
+	scanID := uuid.NewString()
+	_, _, _ = runVectorOnce(ctx, scanID, uuid.NewString(), tool, vector, nil, map[string]any{}, nil, nil, 1)
+	// The runner removes everything whose name starts with the report path and a dot.
+	want := "/tmp/vector-" + scanID[:8] + "-" + vector.ID[:8] + ".out.tmp"
+	if made != want || ran != "docker exec -e TMPDIR="+want+" c node scan.js" {
+		t.Errorf("made %q, ran %q", made, ran)
+	}
+	for _, key := range []string{"domdig", "xssfuzz", "pphack", "tinja"} {
+		if tool, _ := VectorToolByKey(key); !tool.StartsBrowser {
+			t.Errorf("%s starts a browser", key)
+		}
+	}
+}

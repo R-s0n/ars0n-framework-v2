@@ -91,8 +91,8 @@ var wcvsOptions = map[string]VectorOptionMeta{
 	"proxyurl":           {Kind: "string", Group: "Request", Label: "Proxy", Flag: "--proxyurl", Placeholder: "http://127.0.0.1:8080", Help: "Used if \"Use the proxy\" is on. Use an address the scanner container can reach."},
 
 	// Wordlists
-	"headerwordlist":    {Kind: "path", Group: "Wordlists", Label: "Header word list", Flag: "--headerwordlist", Placeholder: "the built-in list", Help: "A file inside the scanner container. Custom headers seen on this target are added."},
-	"parameterwordlist": {Kind: "path", Group: "Wordlists", Label: "Parameter word list", Flag: "--parameterwordlist", Placeholder: "the built-in list", Help: "A file inside the scanner container. Parameters found on this target are added."},
+	"headerwordlist":    {Kind: "path", Group: "Wordlists", Label: "Header word list", Flag: "--headerwordlist", Placeholder: "the built-in list", Help: "Custom headers seen on this target are added. " + wordlistFolderHelp},
+	"parameterwordlist": {Kind: "path", Group: "Wordlists", Label: "Parameter word list", Flag: "--parameterwordlist", Placeholder: "the built-in list", Help: "Parameters found on this target are added. " + wordlistFolderHelp},
 
 	// Crawling
 	"recursivity": {Kind: "int", Group: "Crawling", Label: "Depth for following links", Flag: "--recursivity", Placeholder: "0", Help: "0 tests only the known URLs, which the crawlers have already found."},
@@ -151,6 +151,7 @@ func init() {
 			DedupeKey:       VectorInput.templatedBaseURL,
 			Compose:         ComposeWCVS,
 			Parse:           parseWCVSReport,
+			Incomplete:      wcvsIncomplete,
 			Timeout:         45 * time.Minute,
 			// No blinding map. skiptest narrows which techniques run, which is a legitimate choice and
 			// is already visible as the setting itself; it does not silently remove an insertion point

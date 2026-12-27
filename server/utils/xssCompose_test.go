@@ -1066,3 +1066,16 @@ func TestDomdigUnreadableReportIsNeverClean(t *testing.T) {
 		t.Error("a truncated report was waved through by a stray empty array printed after it")
 	}
 }
+
+// A page that the browser could not open was not checked, also when the rest of the run went well.
+func TestXSSFuzzSaysWhenItsBrowserCheckedNothing(t *testing.T) {
+	for stdout, want := range map[string]string{
+		"[-] Error: Message: session not created: Chrome instance exited\n":                             "session not created",
+		"[-] Browser check failed: Message: unknown error: net::ERR_CONNECTION_RESET\nNot reflecting\n": "ERR_CONNECTION_RESET",
+		"Not reflecting\n": "",
+	} {
+		if why := xssFuzzIncomplete(stdout, ""); (why == "") != (want == "") || !strings.Contains(why, want) {
+			t.Errorf("%q: %q", stdout, why)
+		}
+	}
+}

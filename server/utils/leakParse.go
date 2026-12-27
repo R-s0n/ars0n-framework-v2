@@ -99,6 +99,26 @@ func snallygasterGrade(cause string) (severity, meaning string) {
 	return "medium", "This file should not be public."
 }
 
+// leakIncomplete spots a run that never got the page. The tools then exit 0 like after a page without
+// secrets, or a server without a repository.
+func leakIncomplete(stdout, report string) string {
+	if manifestCount(splitManifest(report)["FILECOUNT"]) > 0 {
+		return ""
+	}
+	reason := ""
+	for _, line := range strings.Split(stripANSI(stdout), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "curl: ") || strings.HasPrefix(line, "requests.exceptions.") ||
+			strings.Contains(line, "Unable to make a request") {
+			reason = line
+		}
+	}
+	if reason == "" && !strings.Contains(stdout, nothingDownloaded) {
+		return ""
+	}
+	return strings.TrimSpace("The target did not answer. Check that it is up, then run it again. " + reason)
+}
+
 // parseGitDumperOutput and parseGitToolsOutput both read the manifest the composer wrote, because
 // neither tool reports anything a parser can trust: both exit 0 whether they recovered a repository
 // or found nothing, and their real output is a directory.
@@ -242,17 +262,9 @@ func trimList(values []string, limit int) []string {
 func parseMantraOutput(stdout, report string, row vectorRow) []VectorFinding {
 	var findings []VectorFinding
 	seen := map[string]bool{}
-	unreachable := false
 
 	for _, line := range strings.Split(stripANSI(stdout), "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if strings.Contains(line, "Unable to make a request") {
-			unreachable = true
-			continue
-		}
 		if !strings.HasPrefix(line, "[+]") {
 			continue
 		}
@@ -278,22 +290,6 @@ func parseMantraOutput(stdout, report string, row vectorRow) []VectorFinding {
 		})
 	}
 
-	// An endpoint that could not be fetched is not an endpoint with no secrets in it.
-	if len(findings) == 0 && unreachable {
-		return []VectorFinding{{
-			VectorID:        row.ID,
-			Tool:            "mantra",
-			Kind:            "not-tested",
-			Severity:        "info",
-			Confidence:      "not tested: the page could not be loaded",
-			InsertionPoint:  row.InsertionPoint,
-			Method:          "GET",
-			URL:             row.EvidenceURL,
-			Evidence:        "Mantra could not load this page.",
-			DetectionMethod: "mantra",
-			IsGraphQLTarget: row.IsGraphQLTarget,
-		}}
-	}
 	return findings
 }
 
