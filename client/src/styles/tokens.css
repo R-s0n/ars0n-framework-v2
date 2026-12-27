@@ -984,6 +984,7 @@ html,
 }
 
 .form-check-input:checked,
+.form-check-input:indeterminate,
 .form-switch .form-check-input:checked {
   background-color: var(--af-red-tint);
   border-color: var(--af-red-tint);
@@ -993,6 +994,24 @@ html,
 .form-switch .form-check-input:focus {
   border-color: var(--af-focus-ring);
   box-shadow: 0 0 0 0.2rem var(--af-focus-shadow);
+}
+
+.form-range::-webkit-slider-thumb,
+.form-range::-webkit-slider-thumb:active {
+  background-color: var(--text);
+}
+
+.form-range::-moz-range-thumb,
+.form-range::-moz-range-thumb:active {
+  background-color: var(--text);
+}
+
+.form-range:focus::-webkit-slider-thumb {
+  box-shadow: 0 0 0 var(--focus-ring-offset) var(--surface-panel), 0 0 0 calc(var(--focus-ring-offset) + var(--focus-ring-width)) var(--focus-ring);
+}
+
+.form-range:focus::-moz-range-thumb {
+  box-shadow: 0 0 0 var(--focus-ring-offset) var(--surface-panel), 0 0 0 calc(var(--focus-ring-offset) + var(--focus-ring-width)) var(--focus-ring);
 }
 
 /* ============================================================================
