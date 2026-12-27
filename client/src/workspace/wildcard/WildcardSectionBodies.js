@@ -4,6 +4,7 @@ import { TOOL_NAMES } from '../../data/toolNames';
 import { useScanActions, useScanState } from '../../scan/useScanState';
 import { useToolPreferences } from '../../scan/useToolPreferences';
 import { countOf, formatCount, formatEstimate } from '../../utils/formatters';
+import { nucleiEstimateSeconds, useNucleiPlan } from '../../hooks/useNucleiPlan';
 import { countNucleiSeverities, getHttpxResultsCount } from '../../utils/scanMetrics';
 import { resultRun } from '../../scan/resultRun';
 import { countLines, gauSubdomainCount } from '../sections/metricHelpers';
@@ -447,8 +448,8 @@ export function WildcardDecisionPointBody({ ws }) {
 export function WildcardNucleiBody({ ws }) {
   const { isTurnedOff } = useToolPreferences();
   const selTargets = ws.getWildcardNucleiSelectedTargetsCount?.() ?? 0;
-  const selTemplates = ws.getWildcardNucleiSelectedTemplatesCount?.() ?? 0;
-  const estSeconds = selTargets > 0 && selTemplates > 0 ? selTargets * selTemplates * 0.5 : null;
+  const plan = useNucleiPlan(ws.wildcardNucleiConfig);
+  const estSeconds = nucleiEstimateSeconds(selTargets, plan.total, ws.wildcardNucleiConfig?.advanced_config?.rate_limit);
   const totalFindings = ws.getWildcardNucleiTotalFindings?.() ?? 0;
   const severities = countNucleiSeverities(ws.mostRecentWildcardNucleiScan?.result);
   const disabled = Boolean(ws.isWildcardNucleiScanDisabled?.());
@@ -469,7 +470,7 @@ export function WildcardNucleiBody({ ws }) {
               span="full"
               metrics={[
                 { label: 'Selected targets', value: selTargets },
-                { label: 'Selected templates', value: selTemplates },
+                { label: 'Selected templates', value: plan.total, loading: plan.total === null && !plan.failed },
                 { label: 'Est. scan time', value: formatEstimate(estSeconds) },
                 { label: 'Findings', value: totalFindings },
               ]}
