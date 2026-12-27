@@ -95,8 +95,7 @@ describe('handing raw request bytes to the repeater', () => {
   };
 
   const area = () => document.querySelector('textarea');
-  const baseUrlBox = () => Array.from(document.querySelectorAll('input'))
-    .find((el) => el.getAttribute('placeholder') === 'https://host');
+  const baseUrlBox = () => document.querySelector('#replay-base-url');
   const sends = () => calls.filter((c) => c.url.endsWith('/replay-request/send'));
   const versionPosts = () => calls.filter((c) => c.method === 'POST' && c.url.endsWith('/versions'));
 
@@ -144,7 +143,7 @@ describe('handing raw request bytes to the repeater', () => {
   test('the pane says where the bytes came from and why they are not versioned', async () => {
     await paint({ initialRawRequest: handover(RAW) });
     expect(document.body.textContent).toContain('from nomore403 finding');
-    expect(document.body.textContent).toContain('not in the capture corpus');
+    expect(document.body.textContent).toContain('The crawl did not record it');
     // Nothing was saved and nothing will be: there is no recorded request to root a tree on.
     await act(async () => { typeInto(`${RAW}X-Try: 1\r\n\r\n`); });
     await settle(4000);
