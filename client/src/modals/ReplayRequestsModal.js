@@ -169,7 +169,7 @@ export const ReplayRequestsModal = ({
             <EmptyState
               icon="bi-arrow-repeat"
               title="No target selected"
-              body="Pick a scope target first so the repeater knows which crawl corpus and host to target."
+              body="Pick a scope target first. Its captured requests are then listed here."
             />
           </div>
         ) : (

@@ -624,7 +624,7 @@ export function fromTriage({
     error,
     // The server's own reason is long and stays under View details.
     partialReason: norm.key === 'partial'
-      ? 'not every question was answered. Triage coverage says which and why, Pointers lists what was found'
+      ? 'not every question was answered. Triage coverage shows which ones and why'
       : null,
     source: 'run',
     openResults,

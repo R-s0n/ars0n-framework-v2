@@ -5,6 +5,8 @@ import AppModal from './AppModal';
 import { ConfirmProvider, confirmDialog } from './ConfirmModal';
 import InlineConfirm from './InlineConfirm';
 import Tabs from './Tabs';
+import FilterBar from './FilterBar';
+import OverflowMenu from './OverflowMenu';
 
 afterEach(() => {
   cleanup();
@@ -172,5 +174,33 @@ describe('AppModal, ConfirmModal, InlineConfirm, and Tabs overflow (BUILD-SPEC 3
     fireEvent.click(moreTrigger);
     fireEvent.click(screen.getByRole('menuitem', { name: 'ASNs (6)' }));
     expect(onChange).toHaveBeenCalledWith('asns');
+  });
+
+  test('Escape closes an open menu or help first, and the window only the next time', () => {
+    const onHide = vi.fn();
+    render(
+      <AppModal show onHide={onHide} title="Request flows">
+        <FilterBar preset="query" queryLanguage={{ value: '', onChange: () => {}, presets: [] }} />
+        <OverflowMenu ariaLabel="More actions" items={[{ key: 'a', label: 'Rename', onSelect: () => {} }]} />
+      </AppModal>
+    );
+    const escape = () => fireEvent.keyDown(document.activeElement || document.body, { key: 'Escape', code: 'Escape', keyCode: 27 });
+
+    const help = screen.getByRole('button', { name: 'Query help' });
+    fireEvent.click(help);
+    expect(help).toHaveAttribute('aria-expanded', 'true');
+    escape();
+    expect(help).toHaveAttribute('aria-expanded', 'false');
+    expect(onHide).not.toHaveBeenCalled();
+
+    const menu = screen.getByRole('button', { name: 'More actions' });
+    fireEvent.click(menu);
+    expect(screen.getByRole('menuitem', { name: 'Rename' })).toBeInTheDocument();
+    escape();
+    expect(screen.queryByRole('menuitem', { name: 'Rename' })).toBeNull();
+    expect(onHide).not.toHaveBeenCalled();
+
+    escape();
+    expect(onHide).toHaveBeenCalledTimes(1);
   });
 });

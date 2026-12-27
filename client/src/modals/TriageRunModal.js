@@ -6,12 +6,15 @@ import {
   SegmentedControl,
   Spin,
 } from '../components/ui';
-import { normalizeTriageStatus, triageCardLine } from '../utils/triageCardHelpers';
+import { normalizeTriageStatus, triageCardLine, TRIAGE_FINISHED_AS } from '../utils/triageCardHelpers';
+import { formatAbsoluteTime, formatExactTime } from '../utils/formatters';
+import { attackClassName } from '../data/attackClasses';
+import { insertionPointLabel } from '../workspace/shared/threatHelpers';
 
 export { normalizeTriageStatus, triageCardLine };
 
-const ACCENT = 'var(--severity-critical)';
-const UNKNOWN = 'var(--severity-high)';
+const TEXT = 'var(--text)';
+const WARNING = 'var(--warning-text)';
 const MUTED = 'var(--text-secondary)';
 const QUIET = 'var(--text-tertiary)';
 
@@ -19,19 +22,19 @@ const num = (x) => Number(x || 0);
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 export const TRIAGE_STATE_RULES = [
-  { state: 'finding', kind: 'positive', unknown: false, label: 'fired', meaning: "this class's own oracle fired and confirmed; point the tool here" },
-  { state: 'suspicious', kind: 'positive', unknown: false, label: 'fired (reduced confidence)', meaning: 'fired at reduced confidence, or a degraded or secondary oracle fired; worth a look, never a clean' },
-  { state: 'borderline', kind: 'positive', unknown: false, label: 'borderline', meaning: 'the differential fell between the measured threshold and the floor' },
-  { state: 'masked_only', kind: 'positive', unknown: false, label: 'changed where it always varies', meaning: 'the response changed, but only where this endpoint varies anyway' },
-  { state: 'reordered', kind: 'positive', unknown: false, label: 'reordered', meaning: 'same bytes, different order' },
-  { state: 'clean', kind: 'negative', unknown: false, label: 'clean', meaning: "this class's own probes ran, its own oracle stayed silent, and its clean-preconditions held" },
-  { state: 'not_exploitable', kind: 'negative', unknown: false, label: 'defended', meaning: 'tested, the mechanism is reachable, and a named defence stops it' },
-  { state: 'not_applicable', kind: 'structural', unknown: true, label: 'cannot apply here', meaning: 'the mechanism cannot exist here; correctly not run, and unknown to every aggregate' },
-  { state: 'cannot_determine', kind: 'unknown', unknown: true, label: 'could not determine', meaning: 'something prevented measurement and the reason names what' },
-  { state: 'not_reachable', kind: 'unknown', unknown: true, label: 'bytes cannot be delivered', meaning: 'the bytes cannot be delivered to this slot at all' },
-  { state: 'not_planned', kind: 'unknown', unknown: true, label: 'no probe derived', meaning: 'no probe was derived, and the reason is named' },
-  { state: 'not_run', kind: 'unknown', unknown: true, label: 'not sent', meaning: 'the probe exists and was deliberately not sent: an early exit, an opt-in switch, a budget cap' },
-  { state: 'not_probed', kind: 'unknown', unknown: true, label: 'refused on safety grounds', meaning: 'the probe is specified and is refused on safety grounds' },
+  { state: 'finding', kind: 'positive', unknown: false, label: 'found', meaning: 'The check found this problem. Pointers names the tool to use next.' },
+  { state: 'suspicious', kind: 'positive', unknown: false, label: 'possible', meaning: 'There is a sign of this problem, but it is not confirmed.' },
+  { state: 'borderline', kind: 'positive', unknown: false, label: 'borderline', meaning: 'The response changed, but not enough to be sure.' },
+  { state: 'masked_only', kind: 'positive', unknown: false, label: 'changed where it always varies', meaning: 'Only a part of the response changed that also changes without a test.' },
+  { state: 'reordered', kind: 'positive', unknown: false, label: 'reordered', meaning: 'The response has the same content in another order.' },
+  { state: 'clean', kind: 'negative', unknown: false, label: 'clean', meaning: 'The requests of this check were sent and nothing was found.' },
+  { state: 'not_exploitable', kind: 'negative', unknown: false, label: 'defended', meaning: 'The test reached the application, and a defense stopped it.' },
+  { state: 'not_applicable', kind: 'structural', unknown: true, label: 'cannot apply here', meaning: 'This attack is not possible in this input, so nothing was sent.' },
+  { state: 'cannot_determine', kind: 'unknown', unknown: true, label: 'could not tell', meaning: 'Something got in the way of the test. The reason says what.' },
+  { state: 'not_reachable', kind: 'unknown', unknown: true, label: 'cannot be sent', meaning: 'The test value cannot be sent in this input.' },
+  { state: 'not_planned', kind: 'unknown', unknown: true, label: 'no test', meaning: 'There is no test for this input. The reason says why.' },
+  { state: 'not_run', kind: 'unknown', unknown: true, label: 'not sent', meaning: 'There is a test, but it was not sent, for example because a limit was reached.' },
+  { state: 'not_probed', kind: 'unknown', unknown: true, label: 'held back', meaning: 'The test was not sent, to protect the target or the session.' },
 ];
 
 const STATE_BY_NAME = Object.fromEntries(TRIAGE_STATE_RULES.map((r) => [r.state, r]));
@@ -52,7 +55,7 @@ export const stateKind = (s) => {
 
 export const stateLabel = (s) => {
   const r = stateRule(s);
-  return r ? r.label : `unrecognised state "${String(s || '')}"`;
+  return r ? r.label : `unknown result "${String(s || '')}"`;
 };
 
 export const reasonCode = (row) => {
@@ -75,28 +78,76 @@ export const reasonCode = (row) => {
   return 'explained';
 };
 
+// The word before the sentence, such as "baseline_unstable (status_flap): ", is for the code.
+const REASON_HEAD = /^[a-z][a-z0-9_]*(?: \(.*?\))?:\s+/;
+
 export const reasonText = (row) => {
   const v = (row && row.Verdict) || {};
-  const s = String(v.Reason || '').trim();
-  if (s) return s.replace(/^[A-Z][A-Z0-9-]*(#\d+)?:\s*/, '');
-  if (v.Oracle) return `The ${v.Oracle} oracle fired. This class records no sentence for it.`;
+  const s = String(v.Reason || '').trim()
+    .replace(/^[A-Z][A-Z0-9-]*(#\d+)?:\s*/, '')
+    .replace(REASON_HEAD, '')
+    .trim();
+  if (s) return s.charAt(0).toUpperCase() + s.slice(1);
+  if (v.Oracle) return `Recognized by the rule ${v.Oracle}.`;
   return 'No reason was recorded.';
+};
+
+const REASON_WORDS = {
+  explained: 'Other reasons',
+  unstated: 'No reason recorded',
+  deselected: 'Switched off for Investigate',
+  is_credential: 'Part of the sign-in',
+  not_applicable: 'Cannot apply here',
+  path_template_unresolved: 'No real value for the path',
+  cancelled: 'Run cancelled',
+  run_stopped: 'Run stopped early',
+  page_set_aside: 'Page stopped answering',
+  probe_budget_exhausted: 'Limit of requests per run reached',
+  slot_budget: 'Limit of requests per input reached',
+  not_reached: 'Run ended before this was tested',
+  baseline_unstable: 'Normal response keeps changing',
+  too_volatile: 'Normal response keeps changing',
+  write_not_allowed: 'May change data',
+  session_expired: 'Session ended',
+  session_expired_at_conclusion: 'Session ended during the test',
+  no_credential_held: 'No session',
+  no_credential_held_at_conclusion: 'No session',
+  host_waf_abandoned: 'Site blocked the run',
+  encoder_cannot_reach_slot: 'Test value does not fit in this input',
+  risk_ceiling: 'Not allowed by the settings',
+  rate_limited: 'Too many requests',
+  no_oob_endpoint: 'Needs a callback server',
+  no_collaborator: 'Needs a callback server',
+  no_content_collaborator: 'Needs a callback server that serves content',
+  no_reflection: 'Value does not come back',
+  decode_depth_unknown: 'Not clear how the value is decoded',
+  framework_undetermined: 'Template engine not known',
+  parser_error: 'Error message in the response',
+  boolean_differential: 'True and false get different responses',
+  no_body: 'No body to change',
+};
+
+export const reasonWords = (code) => {
+  if (REASON_WORDS[code]) return REASON_WORDS[code];
+  const words = String(code || '').replace(/_/g, ' ').trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : REASON_WORDS.unstated;
+};
+
+// A slot key is "kind:name", for example "query:id".
+export const inputLabel = (slotKey) => {
+  const raw = String(slotKey || '');
+  const cut = raw.indexOf(':');
+  if (cut < 0) return raw || 'Unknown input';
+  return `${insertionPointLabel(raw.slice(0, cut))}: ${raw.slice(cut + 1)}`;
 };
 
 const OUTCOME_RANK = { fired: 0, not_known: 1, not_applicable: 2, clean: 3 };
 
-export const OUTCOME_LABEL = {
-  fired: 'worth scanning',
-  not_known: 'no answer',
-  not_applicable: 'cannot apply here',
-  clean: 'ruled out',
-};
-
-export const OUTCOME_TONE = {
-  fired: ACCENT,
-  not_known: UNKNOWN,
-  not_applicable: MUTED,
-  clean: QUIET,
+const OUTCOME_TAG = {
+  fired: 'af-tag is-warning',
+  not_known: 'af-tag',
+  not_applicable: 'af-tag is-quiet',
+  clean: 'af-tag is-quiet',
 };
 
 const rowOutcome = (row) => {
@@ -137,6 +188,13 @@ export const rollUpPairs = (verdicts) => {
   return out;
 };
 
+const NOT_COMPLETED_WORDS = {
+  running: 'it is still going',
+  incomplete: 'it stopped before the end',
+  cancelled: 'it was cancelled',
+  error: 'it failed',
+};
+
 export const blockingReasons = (coverage) => {
   const c = coverage || {};
   const out = [];
@@ -146,22 +204,24 @@ export const blockingReasons = (coverage) => {
   const err = String(c.RunError || '').trim();
   if (status !== 'completed' || c.RunCancelRequested || err) {
     const parts = [];
-    if (status !== 'completed') parts.push(`the run is ${status || 'in an unrecorded state'}`);
-    if (c.RunCancelRequested) parts.push('a cancel was requested');
-    if (err) parts.push(`the run recorded: ${err}`);
+    if (status !== 'completed') {
+      parts.push(NOT_COMPLETED_WORDS[status] || (status ? `it has the status ${status}` : 'its status was not saved'));
+    }
+    if (c.RunCancelRequested && status !== 'cancelled') parts.push('it was cancelled');
+    // The window shows the whole text once, above this list.
+    if (err) parts.push(`it reported: ${err.split(/(?<=[.!?])\s/)[0].replace(/\.$/, '')}`);
     add(
       'run_not_certifying',
-      `The run itself does not certify: ${parts.join('; ')}.`,
-      'Only a completed run that was not cancelled and recorded no error may certify anything. '
-      + 'A run that stopped early leaves absences, and absences do not disagree with anything.'
+      `The run does not count as finished: ${parts.join(', ')}.`,
+      'Only a run that finished without a problem can count as clean.'
     );
   }
 
   if (num(c.EligiblePairs) === 0 || num(c.VerdictRows) === 0) {
     add(
       'no_verdicts',
-      `Nothing was measured: ${num(c.EligiblePairs)} eligible pairs, ${num(c.VerdictRows)} verdict rows.`,
-      'An empty set is not clean. It is nothing having been looked at.'
+      `Nothing was tested: ${plural(num(c.EligiblePairs), 'question', 'questions')}, ${plural(num(c.VerdictRows), 'result', 'results')}.`,
+      'No results is not a clean result.'
     );
   }
 
@@ -169,85 +229,78 @@ export const blockingReasons = (coverage) => {
   if (num(c.RanPairs) !== num(c.EligiblePairs)) {
     add(
       'pairs_not_measured',
-      `${unmeasured} of ${num(c.EligiblePairs)} eligible pairs were never measured.`,
-      'The denominator was written before any request went out, so these pairs are known to exist '
-      + 'and known not to have been answered.'
+      `${unmeasured} of ${num(c.EligiblePairs)} questions were never asked.`,
+      'They were on the list when the run started, but nothing was sent for them.'
     );
   }
 
   if (num(c.PairsWithNoVerdict) !== 0) {
     add(
       'pairs_with_no_verdict',
-      `${num(c.PairsWithNoVerdict)} eligible pairs produced no verdict row at all.`,
-      'These pairs have no row in the table below. A crash, a cancellation or a '
-      + 'budget cut leaves the pair silent, and silence has been read as clean here before.'
+      `${plural(num(c.PairsWithNoVerdict), 'question has', 'questions have')} no result at all.`,
+      'The list below does not show them. A crash, a cancelled run or a limit can cause this.'
     );
   }
 
   if (num(c.UnprovenProbes) !== 0 || num(c.UnprovenPairs) !== 0) {
     add(
       'unproven',
-      `${plural(num(c.UnprovenProbes), 'probe', 'probes')} across `
-      + `${plural(num(c.UnprovenPairs), 'pair', 'pairs')} cannot be shown to have reached the wire as asked.`,
-      'Dropped, altered, refused, or never measured. A payload the transport ate asked the '
-      + 'application nothing, so no clean drawn from it is worth anything. Re-probe those units.'
+      `${plural(num(c.UnprovenProbes), 'request', 'requests')} for `
+      + `${plural(num(c.UnprovenPairs), 'question', 'questions')} did not reach the target as planned.`,
+      'They were dropped, changed or refused on the way, so they prove nothing. Start Investigate again to ask them.'
     );
   }
 
   if (num(c.MissingFidelityRows) !== 0 || num(c.MissingFidelityPairs) !== 0) {
     add(
       'missing_fidelity',
-      `${plural(num(c.MissingFidelityRows), 'probe record', 'probe records')} this run should hold are missing, `
-      + `across ${plural(num(c.MissingFidelityPairs), 'pair', 'pairs')}.`,
-      'A measurement that was taken and then LOST. That is a defect in this framework rather than '
-      + 'in the target, and re-probing will not fix it.'
+      `${plural(num(c.MissingFidelityRows), 'request record is', 'request records are')} missing, `
+      + `for ${plural(num(c.MissingFidelityPairs), 'question', 'questions')}.`,
+      'The requests were sent, but the results were lost. This is an error in the framework, not in the target.'
     );
   }
 
   if (num(c.MissingCoveragePairs) !== 0 || num(c.OrphanCoveragePairs) !== 0 || c.PlanUnrecorded) {
     const parts = [];
-    if (num(c.MissingCoveragePairs)) parts.push(`${num(c.MissingCoveragePairs)} missing from the denominator`);
-    if (num(c.OrphanCoveragePairs)) parts.push(`${num(c.OrphanCoveragePairs)} did work with no coverage row`);
-    if (c.PlanUnrecorded) parts.push('the plan size was never written down');
+    if (num(c.MissingCoveragePairs)) parts.push(`${num(c.MissingCoveragePairs)} are missing from it`);
+    if (num(c.OrphanCoveragePairs)) parts.push(`${num(c.OrphanCoveragePairs)} were asked but are not on it`);
+    if (c.PlanUnrecorded) parts.push('its size was not saved');
     add(
       'denominator',
-      `The denominator itself is short: ${parts.join(', ')}.`,
-      'A pair missing from the denominator is not a pair that answered clean. It is a pair that '
-      + 'was removed from the question.'
+      `The list of questions is not complete: ${parts.join(', ')}.`,
+      'So the totals above can be too low.'
     );
   }
 
   if (num(c.CounterDisagreementPairs) !== 0) {
     add(
       'counter_disagreement',
-      `${plural(num(c.CounterDisagreementPairs), 'pair holds', 'pairs hold')} more probe records than the run says it sent.`,
-      'Where the counters disagree the arithmetic that catches a destroyed probe record cannot '
-      + 'fire, because the surplus absorbs it first.'
+      `${plural(num(c.CounterDisagreementPairs), 'question has', 'questions have')} more request records than the run says it sent.`,
+      'So lost records cannot be ruled out.'
     );
   }
 
   if (num(c.Unknown) !== 0) {
     add(
       'unknown',
-      `${num(c.Unknown)} of ${num(c.VerdictRows)} verdict rows are not known.`,
-      'Each one names its own reason below. Not knowing is not clean.'
+      `${num(c.Unknown)} of ${num(c.VerdictRows)} results have no answer.`,
+      'The list below gives the reason for each. No answer is not a clean answer.'
     );
   }
 
   if (num(c.Positive) !== 0) {
     add(
       'positive',
-      `${plural(num(c.Positive), 'verdict row', 'verdict rows')} fired.`,
-      'Something was observed. Open Pointers for the evidence and the tool to point at it.'
+      `${plural(num(c.Positive), 'result is', 'results are')} worth scanning.`,
+      'Open Pointers for the evidence and the tool to use.'
     );
   }
 
   if (num(c.VerdictRows) !== 0 && num(c.Clean) !== num(c.VerdictRows)) {
     add(
       'not_all_clean',
-      `${num(c.Clean)} of ${num(c.VerdictRows)} verdict rows are clean.`,
-      'A run certifies a target only when every row it holds is clean and every pair it planned '
-      + 'produced one.'
+      `${num(c.Clean)} of ${num(c.VerdictRows)} results are clean.`,
+      'A target counts as clean only when every question has a clean answer.'
     );
   }
 
@@ -258,14 +311,10 @@ export const fmt = (n) => String(num(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 const pct = (part, whole) => (num(whole) > 0 ? Math.round((num(part) / num(whole)) * 100) : 0);
 
 export const TRIAGE_LEDE = {
-  what: 'The third phase of Investigate: the cheap pass that decides where to point the '
-    + 'expensive scanners.',
-  how: 'Investigate runs three phases. Passive reads the traffic already captured, active sends '
-    + 'one canary per input, and the classifier pass asks, for every place a payload can go '
-    + 'paired with one attack class, whether it is worth a real scan. sqlmap answers one of those '
-    + 'questions in about 1,690 requests and 28 minutes, so this answers each with a handful of '
-    + 'probes instead. Pointers lists what came back worth scanning. This screen is how much of '
-    + 'the question actually got asked.',
+  what: 'Which questions Investigate asked about this target, and which have no answer yet.',
+  how: 'For every input and every attack class, Investigate asks one question: is a full scan worth '
+    + 'it? A scanner such as sqlmap can need more than a thousand requests for one input, and '
+    + 'Investigate needs only a few. Pointers lists what is worth scanning.',
 };
 
 export const coverageReadout = (status) => {
@@ -298,13 +347,6 @@ export const coverageReadout = (status) => {
   };
 };
 
-const FINISHED_AS = {
-  completed: 'Finished',
-  incomplete: 'Not complete',
-  cancelled: 'Cancelled',
-  error: 'Failed',
-};
-
 // The first sentence of what the run says about itself, for a run that did not answer its plan.
 const whyNotComplete = (status) => {
   if (status.status === 'completed') return '';
@@ -312,58 +354,57 @@ const whyNotComplete = (status) => {
   return first || '';
 };
 
+// What else the run says about itself, after the sentence that the headline already shows.
+export const runNotes = (status) => {
+  const all = String((status && status.error) || '').trim();
+  const shown = status && !status.running && status.coverage ? whyNotComplete(status) : '';
+  return shown && all.startsWith(shown) ? all.slice(shown.length).trim() : all;
+};
+
 export const runHeadline = (status) => {
   if (!status || !status.hasRun) {
     return {
       kind: 'no_run',
-      tone: UNKNOWN,
-      title: 'No triage run on this target yet.',
-      detail: 'Nothing has been asked here, so nothing is known: a gap in coverage, not a clean '
-        + 'result. Investigate runs the two reflection passes and then the classifiers configured '
-        + 'on the Configure tab.',
+      title: 'Investigate has not tested this target yet.',
+      detail: 'So nothing is known about it: this is a gap in coverage, not a clean result. Start '
+        + 'Investigate to test it.',
     };
   }
   const r = coverageReadout(status);
   if (status.running) {
     return {
       kind: 'running',
-      tone: UNKNOWN,
       title: `Running: ${fmt(status.completed)} of ${fmt(status.planned)} questions reached, `
-        + `${fmt(status.probesSent)} probes sent.`,
+        + `${fmt(status.probesSent)} requests sent.`,
       detail: status.cancelling
-        ? 'A cancel was asked for. Every question the run has not reached is written down as not '
-          + 'asked, rather than quietly dropped out of the total.'
+        ? 'The run is being cancelled. Questions that it did not reach are listed as not asked.'
         : '',
     };
   }
   if (status.rendersAsClean) {
     return {
       kind: 'certified',
-      tone: MUTED,
-      title: 'Every question was asked, every probe reached the target, and every answer is clean.',
-      detail: 'The only shape in which a triage run certifies anything, and deliberately hard to '
-        + 'reach. It still says only that THESE classes asked THESE questions of THESE slots.',
+      title: 'Every question was asked, every request reached the target, and every answer is clean.',
+      detail: 'This counts only for the inputs and attack classes that were selected.',
     };
   }
   if (!r) {
     return {
       kind: 'finished',
-      tone: UNKNOWN,
-      title: `The run is ${status.status || 'finished'} and its coverage could not be read.`,
-      detail: 'How much of this target was asked about is unknown, which is not the same as clean.',
+      title: `The run is ${status.status || 'finished'}, but its coverage could not be read.`,
+      detail: 'It is not known how much of this target was tested, and that is not the same as clean.',
     };
   }
   const tail = r.notAskedYet > 0
-    ? `${fmt(r.notAskedYet)} of ${fmt(r.questions)} questions never asked`
-    : (r.noAnswer > 0 ? `${fmt(r.noAnswer)} answers that say nothing either way` : 'nothing left open');
+    ? `${fmt(r.notAskedYet)} of ${fmt(r.questions)} questions not asked`
+    : (r.noAnswer > 0 ? `${fmt(r.noAnswer)} without an answer` : 'nothing left open');
   return {
     kind: 'finished',
-    tone: r.worthScanning > 0 ? ACCENT : UNKNOWN,
-    title: `${FINISHED_AS[status.status] || 'Finished'}: ${fmt(r.worthScanning)} worth scanning, `
+    title: `${TRIAGE_FINISHED_AS[status.status] || 'Finished'}: ${fmt(r.worthScanning)} worth scanning, `
       + `${fmt(r.ruledOut)} ruled out, ${tail}.`,
     detail: [
       whyNotComplete(status),
-      r.worthScanning > 0 ? 'Open Pointers for the evidence and the tool to point at each one.' : '',
+      r.worthScanning > 0 ? 'Open Pointers for the evidence and the tool to use.' : '',
     ].filter(Boolean).join(' '),
   };
 };
@@ -396,73 +437,71 @@ export const renewalReading = (record) => {
     return {
       ...base,
       kind: 'unrecorded',
-      tone: UNKNOWN,
+      tone: TEXT,
       loud: false,
-      title: 'Session renewal: no record was written for this run',
+      title: 'Session renewal: not recorded for this run',
     };
   }
   if (!record.on) {
     return {
       ...base,
       kind: 'off',
-      tone: UNKNOWN,
+      tone: TEXT,
       loud: false,
-      title: 'Session renewal: this run did not renew its session',
+      title: 'Session renewal: off for this run',
     };
   }
   if (!countsKnown) {
     return {
       ...base,
       kind: 'incomplete',
-      tone: UNKNOWN,
+      tone: TEXT,
       loud: false,
-      title: 'Session renewal: a schedule ran and this record does not say what it did',
+      title: 'Session renewal: on, but the result was not recorded',
     };
   }
   if (withdrawn.length > 0) {
     return {
       ...base,
       kind: 'stopped',
-      tone: ACCENT,
+      tone: WARNING,
       loud: true,
-      title: 'Session renewal: the schedule STOPPED before the run finished',
+      title: 'Session renewal stopped before the run ended',
     };
   }
   if (logins > 0 && stored === 0) {
     return {
       ...base,
       kind: 'failing',
-      tone: ACCENT,
+      tone: WARNING,
       loud: true,
-      title: `Session renewal: ${plural(logins, 'login replay', 'login replays')} went to the target `
-        + 'and none of them replaced the stored credential',
+      title: `Session renewal failed: ${plural(logins, 'sign-in was', 'sign-ins were')} sent, and none gave a new session`,
     };
   }
   if (logins === 0 && refused > 0) {
     return {
       ...base,
       kind: 'refused',
-      tone: ACCENT,
+      tone: WARNING,
       loud: true,
-      title: `Session renewal: ${plural(refused, 'renewal was', 'renewals were')} refused before `
-        + 'anything was sent, and no login was replayed',
+      title: `Session renewal: ${plural(refused, 'renewal was', 'renewals were')} refused before anything was sent`,
     };
   }
   if (logins === 0) {
     return {
       ...base,
       kind: 'idle',
-      tone: UNKNOWN,
+      tone: TEXT,
       loud: false,
-      title: 'Session renewal: a schedule was set and no login was replayed',
+      title: 'Session renewal: on, but no sign-in was sent',
     };
   }
   return {
     ...base,
     kind: 'held',
-    tone: MUTED,
+    tone: TEXT,
     loud: false,
-    title: `Session renewal: ${plural(stored, 'login replay', 'login replays')} replaced the stored credential`,
+    title: `Session renewal: the session was renewed ${plural(stored, 'time', 'times')}`,
   };
 };
 
@@ -472,6 +511,13 @@ export const renewalAttemptOutcome = (a) => {
   if (!a.attempted) return 'refused';
   if (a.stored_new_value) return 'stored';
   return 'failed';
+};
+
+const ATTEMPT_WORDS = {
+  withdrawn: 'Stopped',
+  refused: 'Not sent',
+  stored: 'Renewed',
+  failed: 'Failed',
 };
 
 export const classLabel = (classId, names) => {
@@ -516,24 +562,8 @@ export const groupByClass = (pairs, names) => {
   );
 };
 
-function Chip({ text, why, tone }) {
-  return (
-    <span
-      title={why || undefined}
-      style={{
-        display: 'inline-block',
-        fontSize: 'var(--font-size-12)',
-        lineHeight: 1.5,
-        padding: '0 0.45em',
-        borderRadius: 'var(--radius-sm)',
-        border: `1px solid ${tone}`,
-        color: tone,
-        whiteSpace: 'nowrap',
-      }}
-    >
-      {text}
-    </span>
-  );
+function Tag({ text, why, className = 'af-tag' }) {
+  return <span className={className} title={why || undefined}>{text}</span>;
 }
 
 function Figure({ id, n, label, tone, why }) {
@@ -580,6 +610,7 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
   const [outcome, setOutcome] = useState('');
   const [search, setSearch] = useState('');
   const [showWhy, setShowWhy] = useState(false);
+  const notes = runNotes(status);
 
   const targetId = activeTarget && activeTarget.id;
 
@@ -590,8 +621,8 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
       if (!res.ok) {
         setStatus(null);
         setStatusError(
-          `The triage run status could not be read (HTTP ${res.status}). `
-          + 'How much of this target was measured is unknown, which is not the same as clean.'
+          `The state of the run could not be read (HTTP ${res.status}). `
+          + 'It is not known how much of this target was tested, and that is not the same as clean.'
         );
       } else {
         setStatus(normalizeTriageStatus(await res.json()));
@@ -599,8 +630,8 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
     } catch (err) {
       setStatus(null);
       setStatusError(
-        `The triage run status could not be read: ${err.message}. `
-        + 'How much of this target was measured is unknown, which is not the same as clean.'
+        `The state of the run could not be read: ${err.message}. `
+        + 'It is not known how much of this target was tested, and that is not the same as clean.'
       );
     }
   }, [targetId]);
@@ -616,8 +647,8 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
       if (!res.ok) {
         setVerdicts([]);
         setVerdictError(
-          `The verdicts could not be read (HTTP ${res.status}). The counts above `
-          + 'still stand; the breakdown below is missing, not empty.'
+          `The results could not be read (HTTP ${res.status}). The numbers above are still `
+          + 'right. The list below is missing, not empty.'
         );
       } else {
         const body = await res.json();
@@ -625,7 +656,7 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
       }
     } catch (err) {
       setVerdicts([]);
-      setVerdictError(`The verdicts could not be read: ${err.message}.`);
+      setVerdictError(`The results could not be read: ${err.message}.`);
     }
     setLoading(false);
   }, [show, targetId, readStatus]);
@@ -682,7 +713,7 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         setStatusError(
-          body.message || body.error || `The classifier pass could not be cancelled (HTTP ${res.status}).`
+          body.message || body.error || `The run could not be cancelled (HTTP ${res.status}).`
         );
       }
       await load();
@@ -701,8 +732,11 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
       if (!term) return true;
       if (p.slotKey.toLowerCase().includes(term)) return true;
       if (p.vectorId.toLowerCase().includes(term)) return true;
-      if (classLabel(p.classId, classNames).toLowerCase().includes(term)) return true;
-      return p.rows.some((r) => reasonCode(r).includes(term) || reasonText(r).toLowerCase().includes(term));
+      const code = classLabel(p.classId, classNames);
+      if (code.toLowerCase().includes(term) || attackClassName(code).toLowerCase().includes(term)) return true;
+      return p.rows.some((r) => reasonCode(r).includes(term)
+        || reasonWords(reasonCode(r)).toLowerCase().includes(term)
+        || reasonText(r).toLowerCase().includes(term));
     });
     return groupByClass(kept, classNames);
   }, [pairs, classNames, outcome, search]);
@@ -745,7 +779,7 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
         <div
           data-triage-head
           className="pb-3"
-          style={{ borderBottom: `2px solid ${head.tone}` }}
+          style={{ borderBottom: '1px solid var(--border-hairline)' }}
         >
           <div
             data-triage-lede
@@ -759,7 +793,7 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
           </div>
 
           <div data-triage-status={head.kind} className="mb-2">
-            <div className="fw-semibold" style={{ fontSize: 'var(--font-size-14)', color: head.tone }}>
+            <div className="fw-semibold" style={{ fontSize: 'var(--font-size-14)', color: TEXT }}>
               {head.title}
             </div>
             {head.detail && (
@@ -782,14 +816,14 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
                     style={{
                       height: '6px',
                       width: `${Math.min(100, reachedPercent)}%`,
-                      background: UNKNOWN,
+                      background: 'var(--progress-fill)',
                       borderRadius: 'var(--radius-pill)',
                     }}
                   />
                 </div>
                 <span style={{ fontSize: 'var(--font-size-12)', color: MUTED }}>{`${reachedPercent}%`}</span>
                 {status.cancelling ? (
-                  <span style={{ fontSize: 'var(--font-size-12)', color: MUTED }}>cancelling</span>
+                  <span style={{ fontSize: 'var(--font-size-12)', color: MUTED }}>Cancelling</span>
                 ) : (
                   <Button
                     tier="link"
@@ -804,11 +838,20 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
               </div>
             )}
             {status && status.hasRun && (
-              <div className="mt-1" style={{ fontSize: 'var(--font-size-12)', color: QUIET }}>
-                {`run ${status.runId}`}
-                {status.createdAt ? `, started ${status.createdAt}` : ''}
-                {status.rate ? `, at most ${Number(status.rate.perSecond.toFixed(2))} requests per second (from ${status.rate.from})` : ''}
-                {status.error ? ` \u00b7 the run recorded: ${status.error}` : ''}
+              <div
+                className="mt-1"
+                style={{ fontSize: 'var(--font-size-12)', color: QUIET }}
+                title={status.runId ? `Run ${status.runId}` : undefined}
+              >
+                {[
+                  status.createdAt ? `Started ${formatAbsoluteTime(status.createdAt)}` : '',
+                  status.rate ? `at most ${Number(status.rate.perSecond.toFixed(2))} requests per second (from ${status.rate.from})` : '',
+                ].filter(Boolean).join(' \u00b7 ')}
+              </div>
+            )}
+            {notes && (
+              <div data-triage-notes className="mt-1" style={{ fontSize: 'var(--font-size-12)', color: MUTED }}>
+                {notes}
               </div>
             )}
           </div>
@@ -825,23 +868,22 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
               <div style={{ fontSize: 'var(--font-size-12)', color: MUTED }}>{renewal.summary}</div>
               {renewal.extraDecision && (
                 <div data-triage-renewal-decision style={{ fontSize: 'var(--font-size-12)', color: MUTED }}>
-                  {`The driver decided: ${renewal.extraDecision}`}
+                  {renewal.extraDecision}
                 </div>
               )}
               {status && status.running && (
-                <div data-triage-renewal-partial style={{ fontSize: 'var(--font-size-12)', color: UNKNOWN }}>
-                  This run is still going, so the account above is renewal&apos;s record as it stands
-                  and not a final one.
+                <div data-triage-renewal-partial style={{ fontSize: 'var(--font-size-12)', color: MUTED }}>
+                  The run is still going, so this can change.
                 </div>
               )}
               {renewal.clamped && (
                 <div
                   data-triage-renewal-clamp
                   className="mt-1"
-                  style={{ fontSize: 'var(--font-size-12)', color: UNKNOWN }}
+                  style={{ fontSize: 'var(--font-size-12)', color: MUTED }}
                 >
-                  {`The schedule that actually ran is every ${renewal.intervalSeconds}s, clamped up `
-                    + `from the ${renewal.derivedSeconds}s that was derived or asked for.`}
+                  {`The session was renewed every ${renewal.intervalSeconds}s and not every `
+                    + `${renewal.derivedSeconds}s, because that is the shortest time allowed.`}
                 </div>
               )}
               {renewal.attempts.length > 0 && (
@@ -854,13 +896,14 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
                         data-triage-renewal-attempt={attemptOutcome}
                         style={{
                           fontSize: 'var(--font-size-12)',
-                          color: attemptOutcome === 'withdrawn' || attemptOutcome === 'failed' ? ACCENT : QUIET,
+                          color: attemptOutcome === 'withdrawn' || attemptOutcome === 'failed' ? WARNING : QUIET,
                         }}
                       >
-                        <span className="af-mono">{String((a && a.at) || '')}</span>
-                        {` ${attemptOutcome} \u00b7 ${String((a && a.code) || '')}`}
+                        <span title={String((a && a.code) || '') || undefined}>
+                          {`${formatExactTime(a && a.at)} \u00b7 ${ATTEMPT_WORDS[attemptOutcome] || 'Unknown'}`}
+                        </span>
                         {attemptOutcome === 'stored' && a.before_fingerprint && a.after_fingerprint
-                          ? ` \u00b7 ${a.before_fingerprint} to ${a.after_fingerprint}`
+                          ? ` (${a.before_fingerprint} to ${a.after_fingerprint})`
                           : ''}
                         {a && a.detail ? `: ${a.detail}` : ''}
                       </div>
@@ -880,22 +923,22 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
                     id="worth_scanning"
                     n={readout.worthScanning}
                     label="worth scanning"
-                    tone={readout.worthScanning > 0 ? ACCENT : MUTED}
-                    why="Point a real scanner here. Pointers carries the evidence and names the tool for each one."
+                    tone={readout.worthScanning > 0 ? TEXT : MUTED}
+                    why="Scan these next. Pointers shows the evidence and the tool to use."
                   />
                   <Figure
                     id="ruled_out"
                     n={readout.ruledOut}
                     label="ruled out"
                     tone={QUIET}
-                    why="This class put its probes to this slot and nothing came back. Safe to skip, for this class and this slot only."
+                    why="The check found nothing. You can skip a scan for this attack class and this input, not for others."
                   />
                   <Figure
                     id="no_answer"
                     n={readout.noAnswer}
-                    label="no answer either way"
-                    tone={UNKNOWN}
-                    why="Something stopped the measurement, and each one names its own reason in the breakdown below."
+                    label="no answer"
+                    tone={MUTED}
+                    why="Something got in the way of the test. The list below gives the reason for each."
                   />
                 </div>
               </div>
@@ -907,22 +950,22 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
                     n={readout.asked}
                     label={`asked, of ${fmt(readout.questions)}`}
                     tone="var(--text)"
-                    why="Questions where the measurement actually happened."
+                    why="Investigate sent the requests for these questions."
                   />
                   <Figure
                     id="not_asked_yet"
                     n={readout.notAskedYet}
                     label={status && status.running ? 'not asked yet' : 'never asked'}
-                    tone={UNKNOWN}
-                    why="Counted before the first request went out, so these are known to exist and known not to have been answered."
+                    tone={MUTED}
+                    why="These were on the list when the run started, but nothing was sent for them."
                   />
                   {readout.nothingCameBack > 0 && (
                     <Figure
                       id="nothing_back"
                       n={readout.nothingCameBack}
-                      label="asked, nothing came back"
-                      tone={UNKNOWN}
-                      why="These have nothing at all in the breakdown below to represent them."
+                      label="asked, no result"
+                      tone={MUTED}
+                      why="The list below does not show these, because they have no result at all."
                     />
                   )}
                 </div>
@@ -932,38 +975,32 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
 
           {readout && (
             <div data-triage-honesty className="mb-2" style={{ fontSize: 'var(--font-size-12)', color: MUTED }}>
-              {'Only "ruled out" means we looked and found nothing. Not asked is not the same as nothing there.'}
+              {'Only "ruled out" means that the test ran and found nothing. Not asked is not the same as clean.'}
             </div>
           )}
 
           {readout && readout.tooEarly && (
-            <div data-triage-early className="mb-2" style={{ fontSize: 'var(--font-size-13)', color: UNKNOWN }}>
+            <div data-triage-early className="mb-2" style={{ fontSize: 'var(--font-size-13)', color: TEXT }}>
               {readout.askedPercent < 50
-                ? `Too early to mean anything: ${fmt(readout.asked)} of ${fmt(readout.questions)} `
-                  + 'questions have been asked so far, so the two zeroes above are not results.'
-                : `Still running, and nothing has concluded either way yet: ${fmt(readout.asked)} of `
+                ? `Too early to say: ${fmt(readout.asked)} of ${fmt(readout.questions)} questions `
+                  + 'were asked so far, so the two zeros above are not results.'
+                : `Still running, with no result yet: ${fmt(readout.asked)} of `
                   + `${fmt(readout.questions)} questions asked.`}
             </div>
           )}
 
           {readout && readout.probesStuck > 0 && (
-            <div
-              data-triage-wire
-              className="mb-2 p-2"
-              style={{
-                fontSize: 'var(--font-size-13)',
-                color: 'var(--text)',
-                border: `1px solid ${UNKNOWN}`,
-                borderRadius: 'var(--radius-sm)',
-              }}
-            >
-              <span className="fw-bold" style={{ color: UNKNOWN }}>
-                {`${fmt(readout.probesStuck)} of the ${fmt(readout.probesSent)} probes sent `
+            <div data-triage-wire className="mb-2">
+              <Callout
+                tone="warning"
+                compact
+                title={`${fmt(readout.probesStuck)} of the ${fmt(readout.probesSent)} requests `
                   + `(${readout.stuckPercent}%) never reached the target.`}
-              </span>
-              {` Dropped, altered or refused before they left, so the questions they carried were `
-                + `not asked at all and nothing can be read from them. ${fmt(readout.stuckPairs)} `
-                + 'questions are affected and need re-probing.'}
+              >
+                {'They were dropped, changed or refused on the way, so '
+                  + `${plural(readout.stuckPairs, 'question was', 'questions were')} not asked. `
+                  + 'Start Investigate again to ask them.'}
+              </Callout>
             </div>
           )}
 
@@ -975,7 +1012,7 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
                 data-triage-why-toggle
                 onClick={() => setShowWhy((prev) => !prev)}
               >
-                {`${showWhy ? 'Hide' : 'Show'} why none of this is a clean bill of health (${blocking.length})`}
+                {`${showWhy ? 'Hide' : 'Show'} why this target does not count as clean (${blocking.length})`}
               </Button>
               {showWhy && (
                 <ul data-triage-why className="mb-0 ps-3 mt-1">
@@ -1008,14 +1045,14 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
           <div className="d-flex flex-column gap-3">
             <div className="d-flex flex-wrap gap-2 align-items-center">
               <SegmentedControl
-                ariaLabel="Filter pairs by outcome"
+                ariaLabel="Filter questions by answer"
                 value={outcome}
                 onChange={(val) => {
                   setOutcome(val);
                   setOpenReason('');
                 }}
                 options={[
-                  { value: '', label: 'Every question' },
+                  { value: '', label: 'All' },
                   { value: 'fired', label: 'Worth scanning' },
                   { value: 'not_known', label: 'No answer' },
                   { value: 'not_applicable', label: 'Cannot apply here' },
@@ -1026,8 +1063,8 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
                 type="search"
                 className="af-filter-search-input"
                 style={{ maxWidth: '18rem', paddingLeft: 'var(--space-3)' }}
-                placeholder="slot, vector, class or reason"
-                aria-label="Search the triage pairs"
+                placeholder="Input, attack class or reason"
+                aria-label="Search the questions"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -1064,47 +1101,54 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
                       style={{
                         cursor: 'pointer',
                         background: open ? 'var(--surface-raised)' : 'transparent',
-                        borderLeft: `3px solid ${g.fired ? ACCENT : (g.not_known ? UNKNOWN : QUIET)}`,
                         borderRadius: 'var(--radius-sm)',
                       }}
                     >
-                      <span className="fw-semibold" style={{ fontSize: 'var(--font-size-13)', minWidth: '7rem', color: 'var(--text)' }}>
-                        {g.label}
+                      <i
+                        className={`bi ${open ? 'bi-chevron-down' : 'bi-chevron-right'}`}
+                        aria-hidden="true"
+                        style={{ fontSize: 'var(--font-size-12)', color: QUIET }}
+                      />
+                      <span className="fw-semibold" style={{ fontSize: 'var(--font-size-13)', color: TEXT }}>
+                        {attackClassName(g.label)}
                       </span>
+                      {attackClassName(g.label) !== g.label && (
+                        <span style={{ fontSize: 'var(--font-size-12)', color: QUIET }}>{g.label}</span>
+                      )}
                       <span style={{ fontSize: 'var(--font-size-12)', color: MUTED }}>
                         {plural(g.pairs.length, 'question', 'questions')}
                       </span>
                       {g.fired > 0 && (
-                        <Chip
+                        <Tag
                           text={`${g.fired} worth scanning`}
-                          tone={ACCENT}
-                          why="This class fired here. Open Pointers for the evidence and the tool to point at it."
+                          className="af-tag is-warning"
+                          why="Open Pointers for the evidence and the tool to use."
                         />
                       )}
-                      <Chip
-                        text={`${g.not_known} no answer`}
-                        tone={g.not_known ? UNKNOWN : MUTED}
-                        why="The class could not answer these. The reason is named inside, and the reasons are different jobs."
-                      />
+                      {g.not_known > 0 && (
+                        <Tag
+                          text={`${g.not_known} no answer`}
+                          why="Something got in the way of the test. Open this row to see the reasons."
+                        />
+                      )}
                       {g.not_applicable > 0 && (
-                        <Chip
+                        <Tag
                           text={`${g.not_applicable} cannot apply here`}
-                          tone={MUTED}
-                          why="The mechanism cannot exist at this slot. Correctly not asked, and still not a clean."
+                          className="af-tag is-quiet"
+                          why="This attack is not possible in these inputs, so nothing was sent."
                         />
                       )}
-                      <Chip
-                        text={`${g.clean} ruled out`}
-                        tone={QUIET}
-                        why="Every arm ran, every probe reached the target, and nothing came back. Safe to skip, for this class and this slot only."
-                      />
+                      {g.clean > 0 && (
+                        <Tag
+                          text={`${g.clean} ruled out`}
+                          className="af-tag is-quiet"
+                          why="The check found nothing. You can skip a scan for this attack class and these inputs."
+                        />
+                      )}
                     </div>
 
                     {open && g.buckets.map((b) => {
                       const bOpen = openReason === `${g.label}|${b.code}`;
-                      const tone = b.outcomes.fired
-                        ? ACCENT
-                        : (b.outcomes.not_known || b.outcomes.not_applicable ? UNKNOWN : QUIET);
                       return (
                         <div key={b.code} className="ps-4">
                           <div
@@ -1121,9 +1165,14 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
                             className="d-flex align-items-center gap-2 px-2 py-1"
                             style={{ cursor: 'pointer', fontSize: 'var(--font-size-12)' }}
                           >
-                            <code style={{ color: tone }}>{b.code}</code>
+                            <i
+                              className={`bi ${bOpen ? 'bi-chevron-down' : 'bi-chevron-right'}`}
+                              aria-hidden="true"
+                              style={{ color: QUIET }}
+                            />
+                            <span style={{ color: TEXT }}>{reasonWords(b.code)}</span>
                             <span style={{ color: MUTED }}>
-                              {plural(b.rows.length, 'verdict row', 'verdict rows')}
+                              {plural(b.rows.length, 'result', 'results')}
                             </span>
                           </div>
                           {bOpen && (
@@ -1137,32 +1186,31 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
                                     style={{ borderTop: '1px solid var(--border-hairline)' }}
                                   >
                                     <div className="d-flex flex-wrap gap-2 align-items-center">
-                                      <code className="af-mono" style={{ fontSize: 'var(--font-size-12)', color: 'var(--text)' }}>
-                                        {entry.pair.slotKey || '(no slot)'}
-                                      </code>
+                                      <span className="af-mono" style={{ fontSize: 'var(--font-size-12)', color: TEXT }}>
+                                        {inputLabel(entry.pair.slotKey)}
+                                      </span>
                                       {entry.row.Arm && (
                                         <span style={{ fontSize: 'var(--font-size-12)', color: MUTED }}>
-                                          {`arm ${entry.row.Arm}`}
+                                          {`Test ${entry.row.Arm}`}
                                         </span>
                                       )}
-                                      <Chip
+                                      <Tag
                                         text={stateLabel(v.State)}
-                                        tone={OUTCOME_TONE[rowOutcome(entry.row)]}
+                                        className={OUTCOME_TAG[rowOutcome(entry.row)]}
                                         why={(stateRule(v.State) || {}).meaning
-                                          || 'This state is not in the vocabulary, so it is treated as not known.'}
+                                          || 'This version does not know this result, so it counts as no answer.'}
                                       />
                                       {num(entry.row.UnprovenProbes) > 0 && (
-                                        <Chip
-                                          text={`${num(entry.row.UnprovenProbes)} unproven`}
-                                          tone={UNKNOWN}
-                                          why="Probes on this pair cannot be shown to have reached the wire as asked."
+                                        <Tag
+                                          text={`${num(entry.row.UnprovenProbes)} not delivered`}
+                                          why="These requests did not reach the target as planned."
                                         />
                                       )}
                                       {!entry.row.DeltaChecked && (
-                                        <Chip
-                                          text="no baseline compared"
-                                          tone={MUTED}
-                                          why="Nothing was differenced, so the response may be what this endpoint always does."
+                                        <Tag
+                                          text="not compared"
+                                          className="af-tag is-quiet"
+                                          why="The response was not compared with a normal one, so this page can always answer like this."
                                         />
                                       )}
                                     </div>
@@ -1170,9 +1218,9 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
                                       {reasonText(entry.row)}
                                     </div>
                                     <div style={{ fontSize: 'var(--font-size-12)', color: MUTED }}>
-                                      {`vector ${entry.pair.vectorId || 'unrecorded'}`}
-                                      {v.Oracle ? ` \u00b7 oracle ${v.Oracle}` : ''}
-                                      {v.Grade ? ` \u00b7 grade ${v.Grade}` : ''}
+                                      {`Attack vector ${entry.pair.vectorId || 'not recorded'}`}
+                                      {v.Oracle ? ` \u00b7 Rule ${v.Oracle}` : ''}
+                                      {v.Grade ? ` \u00b7 Confidence: ${v.Grade}` : ''}
                                     </div>
                                   </div>
                                 );
@@ -1192,11 +1240,9 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
         {!loading && pairs.length === 0 && !verdictError && (
           <div style={{ fontSize: 'var(--font-size-13)', color: MUTED }}>
             {status && status.hasRun
-              ? 'Nothing to break down yet: this run has not written a single answer. Nothing '
-                + 'measured is not the same as nothing there.'
+              ? 'This run has no results yet. No results is not a clean result.'
               : (status && status.note)
-                || 'Investigate has never run its classifier pass on this target, so nothing '
-                  + 'has been asked of it.'}
+                || 'Investigate has not tested this target yet. Start it on the card.'}
           </div>
         )}
       </div>

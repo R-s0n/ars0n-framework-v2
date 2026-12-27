@@ -4906,16 +4906,15 @@ function App() {
     };
   }, [mostRecentWAFProbeScan, mostRecentWAFProbeScanStatus, wafProbeScans]);
 
-  // How the probe's posture reads on the card. The wording is the operator's answer to "will my
-  // scans get blocked", not the probe's internal enum.
+  // What the card says about the firewall of the target: will it block the scans.
   const WAF_POSTURE = {
-    DEFENDED: { text: 'Actively blocking payloads', className: 'text-danger', icon: 'bi-shield-fill-exclamation' },
-    PARTIALLY_DEFENDED: { text: 'Blocks some payload classes', className: 'text-warning', icon: 'bi-shield-fill' },
-    OPEN: { text: 'No inline blocking observed', className: 'text-success', icon: 'bi-shield-slash' },
-    INCONCLUSIVE: { text: 'Blocking behaviour inconclusive', className: 'text-muted', icon: 'bi-question-circle' },
-    UNREACHABLE: { text: 'The target did not answer', className: 'text-danger', icon: 'bi-x-circle' },
-    UNKNOWN: { text: 'Blocking not characterised', className: 'text-muted', icon: 'bi-question-circle' },
-    REFUSED: { text: 'Probe refused to run', className: 'text-muted', icon: 'bi-slash-circle' },
+    DEFENDED: { text: 'Blocks payloads' },
+    PARTIALLY_DEFENDED: { text: 'Blocks some payloads' },
+    OPEN: { text: 'Blocked nothing' },
+    INCONCLUSIVE: { text: 'Not clear if it blocks payloads' },
+    UNREACHABLE: { text: 'The target did not answer' },
+    UNKNOWN: { text: 'Not known if it blocks payloads' },
+    REFUSED: { text: 'The probe did not run' },
   };
 
   // All three FFUF phases on the card. A scan that ran and found nothing must not look identical
@@ -5800,10 +5799,10 @@ function App() {
       // not_probed row is an unknown that must not be read as clean.
       setAttackVectorReflectionError(data.run_error || null);
       if (probeWasRunning.current && !data.running) {
-        notify('Reflection probe complete',
-          `${data.grades.xss_candidate_high ?? 0} raw into HTML, `
-          + `${data.grades.xss_candidate_chain ?? 0} needing a chain, `
-          + `${data.grades.xss_candidate_low ?? 0} raw into another type.`);
+        notify('Reflection check finished',
+          `Values that come back unchanged: ${data.grades.xss_candidate_high ?? 0} in HTML, `
+          + `${data.grades.xss_candidate_chain ?? 0} that need a second step, `
+          + `${data.grades.xss_candidate_low ?? 0} in other responses.`);
       }
       probeWasRunning.current = data.running;
       // The server is the authority on whether a run is still going, not the click that started
@@ -5839,8 +5838,8 @@ function App() {
       if (!res.ok) {
         // The server's own sentence, not a replacement for it: it says whether there is nothing to
         // probe, or a run already going and which one, and both are the answer the operator needs.
-        const why = data.message || `The reflection probe could not be started (${res.status}).`;
-        notify('Reflection probe failed', why, 'warning');
+        const why = data.message || `Investigate could not be started (HTTP ${res.status}).`;
+        notify('Investigate did not start', why, 'warning');
         setAttackVectorReflectionError(why);
         setIsProbingReflection(false);
         return false;
@@ -5860,7 +5859,7 @@ function App() {
       await loadAttackVectorReflection();
       await loadTriageRunStatus();
     } catch (err) {
-      notify('Reflection probe failed', err.message, 'warning');
+      notify('Investigate did not start', err.message, 'warning');
       setAttackVectorReflectionError(err.message);
       setIsProbingReflection(false);
       return false;
@@ -5878,7 +5877,7 @@ function App() {
         { method: 'POST' });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        notify('Cancel failed', data.message || 'No reflection probe is running for this target.',
+        notify('Cancel failed', data.message || 'Investigate is not running for this target.',
           'warning');
       } else {
         // Cancel ends all of Investigate, so no triage run is on its way any more.
@@ -5926,16 +5925,14 @@ function App() {
       } else if (triageExpectedUntil.current && Date.now() > triageExpectedUntil.current) {
         triageExpectedUntil.current = 0;
         setTriageAwaiting(false);
-        setTriageRunError('Investigate finished its reflection passes and no triage run started '
-          + 'behind them. No classifier has asked this target anything on this run, which is a gap '
-          + 'in coverage and not a clean result.');
+        setTriageRunError('Investigate checked for reflection, but its attack checks did not start. '
+          + 'So they tested nothing this time, and that is not a clean result. Start Investigate again.');
       }
       if (triageWasRunning.current && !data.running) {
         const c = data.coverage || {};
-        notify('Triage classifiers complete',
-          `${Number(c.Positive || 0)} verdict rows fired, ${Number(c.Unknown || 0)} of `
-          + `${Number(c.VerdictRows || 0)} are not known. Open the triage coverage to see what was `
-          + 'not answered and why.');
+        notify('Investigate finished',
+          `${Number(c.Positive || 0)} worth scanning, ${Number(c.Unknown || 0)} of `
+          + `${Number(c.VerdictRows || 0)} without an answer. Open Triage coverage to see why.`);
       }
       triageWasRunning.current = data.running;
       // Polled through the whole of Investigate: while the reflection passes are still going, while
@@ -5946,8 +5943,8 @@ function App() {
         `The triage status could not be read, trying again: ${error.message}. The numbers shown are from before that.`),
       onRefused: (error) => {
         setTriageRunStatus(null);
-        setTriageRunError(`${error.message} How much of this target the classifiers measured is `
-          + 'unknown, which is not the same as clean.');
+        setTriageRunError(`${error.message} It is not known how much of this target was tested, `
+          + 'and that is not the same as clean.');
       },
     });
   }, [activeTarget, notify]);
@@ -5968,8 +5965,8 @@ function App() {
     ? {
       running: true,
       unknown: true,
-      text: 'Investigate is on its reflection passes. The classifier pass has not started yet, so '
-        + 'nothing has been measured for this run.',
+      text: 'Investigate checks first which values come back in a response. The attack checks '
+        + 'start after that.',
     }
     : triageCardLine(triageRunStatus);
 

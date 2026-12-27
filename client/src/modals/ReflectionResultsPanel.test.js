@@ -186,7 +186,7 @@ test('a row where nothing was sent never reads as a clean answer', () => {
   // The three where nothing left the framework at all say so in those words, because that is the
   // whole point of the row.
   for (const status of ['is_credential', 'probe_refused', 'not_probed']) {
-    expect(survivedSummary([], status).note).toMatch(/nothing was sent|never been probed/i);
+    expect(survivedSummary([], status).note).toMatch(/nothing was sent/i);
   }
 
   // A status this build has not learned about yet gets the same treatment, rather than falling
@@ -285,7 +285,7 @@ test('the table lists one row per input, worst first, with a word on every badge
     p({ parameter: 'hot', status: 'reflected_raw', grade: 'xss_candidate_high', content_type: 'text/html', survived: ['<', '>'] }),
   ]);
   const body = await mount();
-  expect(rowBadges(body)).toEqual(['XSS High', 'Blocked', 'No Reflection']);
+  expect(rowBadges(body)).toEqual(['XSS high', 'Blocked', 'No reflection']);
 });
 
 test('the not-known count is on screen even when the probe found candidates', async () => {
@@ -331,7 +331,7 @@ test('a row nobody sent anything for does not claim the response was clean', asy
   const body = await mount();
   // Keyed by input name, because the table is sorted worst first and not in the order served.
   const captions = Object.fromEntries([...body.querySelectorAll('tbody tr')]
-    .map((tr) => [tr.children[1].querySelector('code').textContent,
+    .map((tr) => [tr.children[1].querySelector('.af-rq-mono').textContent,
       tr.children[3].getAttribute('title')]));
   const { waf, session: credential, never, clean } = captions;
 
@@ -340,7 +340,7 @@ test('a row nobody sent anything for does not claim the response was clean', asy
     expect(c.length).toBeGreaterThan(0);
   });
   expect(credential).toMatch(/nothing was sent/i);
-  expect(never).toMatch(/nothing was sent|never been probed/i);
+  expect(never).toMatch(/nothing was sent/i);
   // And the row that really was answered still says the clean thing.
   expect(clean).toMatch(/nothing came back unencoded/i);
 });
@@ -358,7 +358,7 @@ test('the row says whether it came from stored traffic or from a probe that was 
 test('a target with no probe rows is told to run Investigate, not shown a clean table', async () => {
   serve([]);
   const body = await mount();
-  expect(bodyText(body)).toContain('No reflection probe rows yet');
+  expect(bodyText(body)).toContain('No input was probed yet');
   expect(body.querySelectorAll('tbody tr').length).toBe(0);
 });
 
@@ -393,5 +393,5 @@ test('expanding a row shows the evidence and the reason, and says when no snippe
     body.querySelector('tbody tr').dispatchEvent(new MouseEvent('click', { bubbles: true }));
   });
   expect(bodyText(body)).toContain('The target answered 403 with a WAF signature.');
-  expect(bodyText(body)).toContain('No response snippet was kept');
+  expect(bodyText(body)).toContain('No part of the response was kept');
 });
