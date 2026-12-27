@@ -331,14 +331,16 @@ func secretPairIn(m map[string]interface{}) (string, secretNameKind) {
 	if _, ok := m["matched"]; ok && m["name"] != nil && m["value"] != nil {
 		return "token", secretName
 	}
+	name, kind := "", notSecretName
 	for k, v := range m {
 		if s, ok := v.(string); ok && len(s) <= maxSecretFieldName && secretPairNames[strings.ToLower(k)] {
-			if kind := classifySecretName(s); kind != notSecretName {
-				return s, kind
+			// {"id": "session", "name": "password"}: the surer name decides.
+			if found := classifySecretName(s); found > kind {
+				name, kind = s, found
 			}
 		}
 	}
-	return "", notSecretName
+	return name, kind
 }
 
 // row hides the secrets in one exported row. Keys, ids and column types stay as they are, so the file

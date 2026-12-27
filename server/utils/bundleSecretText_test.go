@@ -145,3 +145,27 @@ func TestOrdinaryCookieValuesAreNotSearchedFor(t *testing.T) {
 		t.Error("a session cookie was not added")
 	}
 }
+
+// A form field can have two keys that name it. The one that surely names a secret decides, whatever
+// the order of the keys is.
+func TestTheSurerOfTwoFieldNamesDecides(t *testing.T) {
+	for _, in := range []string{
+		`{"id":"session","name":"password","value":"hunter2"}`,
+		`{"name":"password","id":"session","value":"hunter2"}`,
+		`{"value":"hunter2","name":"password","id":"session"}`,
+	} {
+		if got := testRedactor(t).text(in); strings.Contains(got, "hunter2") {
+			t.Errorf("as text: %s", got)
+		}
+		// Go visits the keys of a map in a random order, so one try proves nothing.
+		for i := 0; i < 50; i++ {
+			var v interface{}
+			if err := json.Unmarshal([]byte(in), &v); err != nil {
+				t.Fatal(err)
+			}
+			if out, _ := json.Marshal(testRedactor(t).value(v)); strings.Contains(string(out), "hunter2") {
+				t.Fatalf("as a value, try %d: %s", i, out)
+			}
+		}
+	}
+}
