@@ -388,6 +388,8 @@ services:
     build: ./docker/nuclei
     depends_on:
       - api
+    volumes:
+      - ./wordlists:/app/wordlists:ro
     tmpfs:
       - /tmp:rw,exec,nosuid,nodev,mode=1777,size=1g
     entrypoint: ["sleep", "infinity"]
@@ -706,6 +708,8 @@ services:
     build: ./docker/domdig
     depends_on:
       - api
+    volumes:
+      - ./wordlists:/app/wordlists:ro
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     # Chromium needs more than the default 64MB of shared memory or tabs crash on pages of any size,
@@ -898,6 +902,8 @@ services:
     build: ./docker/tinja
     depends_on:
       - api
+    volumes:
+      - ./wordlists:/app/wordlists:ro
     tmpfs:
       - /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m
     # --csti starts a headless Chromium, which needs more than the default 64MB of shared memory.
@@ -1000,6 +1006,8 @@ services:
     build: ./docker/smugglex
     depends_on:
       - api
+    volumes:
+      - ./wordlists:/app/wordlists:ro
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
