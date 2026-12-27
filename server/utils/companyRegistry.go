@@ -37,10 +37,8 @@ func init() {
 				"with zero bytes on stdout AND stderr, even with -v, and the row was stored 'success' with 0 " +
 				"ranges. metabigor found AS399358 / 160.79.104.0/23 for the same company one second later, so the " +
 				"zero was amass finding nothing rather than the company having nothing.\n\n" +
-				"4. THE PARSER LOSES REAL DATA ON REAL OUTPUT. Cloudflare's own first ASN line has ONE dash " +
-				"(`ASN: 203898 - CLOUDFLARENET-UK Cloudflare, Inc.`) and asnPattern requires two, so that ASN is " +
-				"dropped and its CIDRs are filed with an empty asn/organization. The CIDR pattern is IPv4-only " +
-				"while amass emits IPv6. Both are silent.\n\n" +
+				"4. THE PARSER SKIPS IPv6 RANGES. The CIDR pattern is IPv4-only while amass emits IPv6, and the " +
+				"loss is silent. An ASN line may have one separator or two; both forms are read.\n\n" +
 				"5. THE EXISTING amass_intel_configs TABLE IS NOT A TOOL CONFIG. It stores ONE key, " +
 				"selected_network_ranges, and NOBODY IN THE SCAN PATH READS IT: not ExecuteAmassIntelScan, not " +
 				"networkRangeConsolidation.go, not ipPortScanUtils.go getConsolidatedNetworkRanges, which selects " +
@@ -383,17 +381,16 @@ func init() {
 				"command line that does nothing.\n" +
 				"3. It passes -v, which measurably does nothing on v1.7.0: request, response.headers and " +
 				"response.body all appear with -j alone.\n" +
-				"4. It uses exec.Command with NO context and NO deadline and loops over every selected domain, " +
-				"where the URL workflow's equivalent wraps katana in a 20-minute context. A company crawl has no " +
-				"time bound of any kind, which is why crawlDurationSeconds matters more here.\n" +
+				"4. Each domain has a 10 minute limit. A crawl that reaches it counts as failed, so set " +
+				"crawlDurationSeconds below 600 to keep what a long crawl found.\n" +
 				"5. It never passes -kf, so robots.txt and sitemap.xml are never crawled, while the URL workflow " +
 				"defaults knownFiles to 'all'. Two workflows, same binary, different behaviour, no stated reason.\n" +
 				"6. FIXED: it never passed -duc, so every katana process could contact the update endpoint before " +
 				"crawling. The runner now always passes -duc.\n" +
 				"7. Katana's DEFAULT extension filter is hiding just over half the output: 10928 lines against " +
 				"22878 with -ndef on the same target and depth, and nothing tells the operator.\n" +
-				"8. A per-domain failure is handled with `continue` and the scan is still finalised as 'success', " +
-				"so a run in which every domain failed is stored identically to a run that found nothing.\n" +
+				"8. A domain that fails keeps its earlier results and is named in the scan's error text. The scan " +
+				"is an error only when every domain failed.\n" +
 				"9. The whole of stdout for every domain is buffered in a bytes.Buffer inside the API process. At " +
 				"22878 lines per domain with -ndef, and with response.raw duplicating every body, that is a real " +
 				"memory cost - which is what makes omitRaw worth exposing.\n\n" +

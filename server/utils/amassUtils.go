@@ -84,16 +84,6 @@ func ParseAndStoreResults(scanID, domain, result string) {
 		"subnet_contains":  regexp.MustCompile(`([^\s]+)\s+\(Netblock\)\s+-->\s+contains\s+-->\s+([^\s]+)\s+\(IPAddress\)`),
 		"subdomain":        regexp.MustCompile(`([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})`),
 		"ipv4":             regexp.MustCompile(`(\d+\.\d+\.\d+\.\d+)\s+\(IPAddress\)`),
-		"dns_a":            regexp.MustCompile(`a_record`),
-		"dns_aaaa":         regexp.MustCompile(`aaaa_record`),
-		"dns_cname":        regexp.MustCompile(`cname_record`),
-		"dns_mx":           regexp.MustCompile(`mx_record`),
-		"dns_txt":          regexp.MustCompile(`txt_record`),
-		"dns_ns":           regexp.MustCompile(`ns_record`),
-		"dns_srv":          regexp.MustCompile(`srv_record`),
-		"dns_ptr":          regexp.MustCompile(`ptr_record`),
-		"dns_spf":          regexp.MustCompile(`spf_record`),
-		"dns_soa":          regexp.MustCompile(`soa_record`),
 	}
 
 	lines := strings.Split(result, "\n")
@@ -151,22 +141,9 @@ func ParseAndStoreResults(scanID, domain, result string) {
 		}
 
 		// Parse DNS records
-		for recordType, pattern := range map[string]*regexp.Regexp{
-			"A":     patterns["dns_a"],
-			"AAAA":  patterns["dns_aaaa"],
-			"CNAME": patterns["dns_cname"],
-			"MX":    patterns["dns_mx"],
-			"TXT":   patterns["dns_txt"],
-			"NS":    patterns["dns_ns"],
-			"SRV":   patterns["dns_srv"],
-			"PTR":   patterns["dns_ptr"],
-			"SPF":   patterns["dns_spf"],
-			"SOA":   patterns["dns_soa"],
-		} {
-			if pattern.MatchString(line) {
-				log.Printf("[DEBUG] Found DNS record type %s: %s", recordType, line)
-				InsertDNSRecord(scanID, line, recordType)
-			}
+		if recordType := amassRecordType(line); recordType != "" {
+			log.Printf("[DEBUG] Found DNS record type %s: %s", recordType, line)
+			InsertDNSRecord(scanID, line, recordType)
 		}
 	}
 	log.Printf("[INFO] Completed parsing results for scan %s", scanID)
