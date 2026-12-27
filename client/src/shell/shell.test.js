@@ -57,7 +57,7 @@ describe('Area 1a: Toolbar and Account menu', () => {
 });
 
 describe('Area 1a: EmptyWorkspace and AddTargetMethodChooser', () => {
-  it('renders three intent cards with generated lines and no coming-soon methods at go-live', () => {
+  it('renders the intent cards with generated lines and no coming-soon methods at go-live', () => {
     const onAddTarget = vi.fn();
     const onOpenMethodChooser = vi.fn();
 
@@ -82,6 +82,9 @@ describe('Area 1a: EmptyWorkspace and AddTargetMethodChooser', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Connect a platform' }));
     expect(onOpenMethodChooser).toHaveBeenCalledWith('platform');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Choose a practice site' }));
+    expect(onAddTarget).toHaveBeenLastCalledWith({ practice: true });
   });
 
   it('draws a coming-soon fixture method muted with no button', () => {

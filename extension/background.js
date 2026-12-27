@@ -1398,8 +1398,8 @@ function toRawRecord(record) {
 // dropped by submitCapture and used only as a body source by the recorder.
 // The page hook (injected.js) matches hosts with a simple suffix test against scopeHosts; it cannot
 // run the rule evaluator. So when scope RULES are active, feeding it only the host list makes it
-// BLIND to every host a rule allows but the host list omits — e.g. a target on console.nebius.com
-// with a rule allowing api.nebius.cloud gets webRequest metadata for the API but NONE of its request
+// BLIND to every host a rule allows but the host list omits — e.g. a target on console.tailspin.example
+// with a rule allowing api.tailspin-cloud.example gets webRequest metadata for the API but NONE of its request
 // or response bodies, which is the whole point of the hook. This unions the host list with the
 // literal hosts named by allow-rules (host / subtree / subdomains kinds) so the hook is never
 // narrower than shouldCapture. It can be broader (an exact = rule becomes suffix-matched, a deny is

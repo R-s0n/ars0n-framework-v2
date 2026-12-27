@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import AddScopeTargetModal from './addScopeTargetModal';
+import { PRACTICE_TARGETS } from '../data/practiceTargets';
+import { targetTypeById } from '../data/targetTypes';
 
 afterEach(() => {
   cleanup();
@@ -74,5 +76,44 @@ describe('AddScopeTargetModal (BUILD-SPEC 3.15.1 row 3, 3.20.2 + Boards 10 & 11)
       screen.getByText('*.northwind.example is already a scope target. Open it from the target switcher.')
     ).toBeInTheDocument();
     expect(handleFormSubmit).not.toHaveBeenCalled();
+  });
+});
+
+describe('Practice sites and URLs with a port', () => {
+  it('fills the form from a practice site, says its rule and marks one that is already a target', () => {
+    const handleSelect = vi.fn();
+    const props = { show: true, handleClose: () => {}, handleSelect, handleFormSubmit: () => {} };
+    const { rerender } = render(
+      <AddScopeTargetModal
+        {...props}
+        practiceOpen
+        selections={{ type: 'URL', inputText: '' }}
+        scopeTargets={[{ id: 'x', type: 'URL', scope_target: 'https://ginandjuice.shop/' }]}
+      />
+    );
+    expect(screen.getByRole('button', { name: 'Use Gin & Juice Shop' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Use GuardianLeaks' }));
+    expect(handleSelect).toHaveBeenCalledWith('type', 'URL');
+    expect(handleSelect).toHaveBeenCalledWith('inputText', 'https://pentest-ground.com:81');
+    expect(screen.queryByRole('button', { name: 'Use GuardianLeaks' })).toBeNull();
+
+    rerender(<AddScopeTargetModal {...props} selections={{ type: 'URL', inputText: 'https://pentest-ground.com:81' }} scopeTargets={[]} />);
+    expect(screen.getByText(/It resets every 30 minutes/)).toBeInTheDocument();
+  });
+
+  it('every practice site passes the check of its own target type', () => {
+    for (const site of PRACTICE_TARGETS) {
+      expect([site.id, targetTypeById(site.type).validate(site.target).valid]).toEqual([site.id, true]);
+    }
+  });
+
+  it('accepts a port and an address, and refuses what no scanner can use', () => {
+    const { validate } = targetTypeById('URL');
+    for (const ok of ['http://app.northwind.example:8080/a', 'http://192.0.2.10:3000', 'northwind.example', 'https://a.example/x?y=1']) {
+      expect([ok, validate(ok).valid]).toEqual([ok, true]);
+    }
+    for (const bad of ['javascript:alert(1)', 'file:///etc/passwd', '-h', 'https://a.example/ x', 'northwind']) {
+      expect([bad, validate(bad).valid]).toEqual([bad, false]);
+    }
   });
 });

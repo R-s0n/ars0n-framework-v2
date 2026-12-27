@@ -20,14 +20,14 @@ const CAPTURE = 'c1e1b0a2-1111-2222-3333-444444444444';
 
 // One very long line, which is the only case the wrap toggle changes anything about.
 const LONG = 'x'.repeat(400);
-const RAW = `GET /a?q=${LONG} HTTP/1.1\r\nHost: privatealps.net\r\nCookie: a=1\r\n\r\n`;
+const RAW = `GET /a?q=${LONG} HTTP/1.1\r\nHost: lucerne.example\r\nCookie: a=1\r\n\r\n`;
 
 const JSON_BODY = '{"a":1,"b":[1,2,3],"c":{"d":"e"}}';
-const JSON_RAW = 'POST /api/x HTTP/1.1\r\nHost: privatealps.net\r\n'
+const JSON_RAW = 'POST /api/x HTTP/1.1\r\nHost: lucerne.example\r\n'
   + `Content-Type: application/json\r\nContent-Length: ${JSON_BODY.length}\r\n\r\n${JSON_BODY}`;
 
 const BROKEN_BODY = '{"a":1,,}';
-const BROKEN_RAW = 'POST /api/x HTTP/1.1\r\nHost: privatealps.net\r\n'
+const BROKEN_RAW = 'POST /api/x HTTP/1.1\r\nHost: lucerne.example\r\n'
   + `Content-Type: application/json\r\nContent-Length: ${BROKEN_BODY.length}\r\n\r\n${BROKEN_BODY}`;
 
 const JSON_RESPONSE = 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n'
@@ -58,8 +58,8 @@ describe('the repeater display controls do not change the bytes', () => {
       if (u.includes('/captures?')) return respond({ captures: [], matched: 0, total: 0 });
       if (u.includes(`/capture/${CAPTURE}/raw`)) {
         return respond({
-          id: CAPTURE, url: 'https://privatealps.net/api/x', method: 'GET',
-          base_url: 'https://privatealps.net', raw_request: captureRaw,
+          id: CAPTURE, url: 'https://lucerne.example/api/x', method: 'GET',
+          base_url: 'https://lucerne.example', raw_request: captureRaw,
         });
       }
       if (u.includes('/versions')) return respond({ versions: [] });

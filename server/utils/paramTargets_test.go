@@ -680,7 +680,7 @@ func TestArjunRateLimitPerVerbOverride(t *testing.T) {
 func TestParamAuthHeadersDoNotOverwriteWhatTheOperatorTyped(t *testing.T) {
 	configured := []map[string]string{
 		{"Authorization": "Bearer OPERATOR-TYPED"},
-		{"X-BUG-BOUNTY": "HackerOne_rs0n2"},
+		{"X-BUG-BOUNTY": "HackerOne_researcher1"},
 	}
 	// Empty scope target id: ScopeTargetBase finds no host, so nothing is overlaid and the
 	// configured set must come back untouched rather than being dropped.
@@ -690,7 +690,7 @@ func TestParamAuthHeadersDoNotOverwriteWhatTheOperatorTyped(t *testing.T) {
 	if !strings.Contains(lines, "Authorization: Bearer OPERATOR-TYPED") {
 		t.Errorf("the operator's Authorization header was lost: %s", lines)
 	}
-	if !strings.Contains(lines, "X-BUG-BOUNTY: HackerOne_rs0n2") {
+	if !strings.Contains(lines, "X-BUG-BOUNTY: HackerOne_researcher1") {
 		t.Errorf("a non-credential header was dropped by the overlay: %s", lines)
 	}
 	if strings.Count(lines, "Authorization:") != 1 {

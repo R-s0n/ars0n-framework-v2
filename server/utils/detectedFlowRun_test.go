@@ -1017,7 +1017,7 @@ func TestDetectedFlowRunKeepsTheRecordedUserAgentWhenNoneIsConfigured(t *testing
 
 // When the programme demands a User-Agent it wins, because that is the brief.
 func TestDetectedFlowRunReplacesTheUserAgentWhenTheProgrammeSetsOne(t *testing.T) {
-	ua := "dailypay-research/1.0 (rs0n2)"
+	ua := "wingtip-research/1.0 (researcher1)"
 	engagement := ResolveEngagementFrom(&EngagementOverrides{CustomUserAgent: &ua}, EngagementGlobals{})
 	req := dfrRequest(t, "GET /x HTTP/1.1\r\nHost: app.example.com\r\nUser-Agent: "+dfrRecordedUA+"\r\n\r\n")
 
@@ -1035,7 +1035,7 @@ func TestDetectedFlowRunReplacesTheUserAgentWhenTheProgrammeSetsOne(t *testing.T
 // request was recorded with, not the global one the resolver picked, because re-sending what was
 // recorded is the entire point of this runner.
 func TestDetectedFlowRunAppendsTheTagToTheRecordedUserAgent(t *testing.T) {
-	tag := "<H1-rs0n2>"
+	tag := "<H1-researcher1>"
 	mode := "append"
 	engagement := ResolveEngagementFrom(
 		&EngagementOverrides{CustomUserAgent: &tag, UserAgentMode: &mode}, EngagementGlobals{})
@@ -1050,7 +1050,7 @@ func TestDetectedFlowRunAppendsTheTagToTheRecordedUserAgent(t *testing.T) {
 }
 
 func TestDetectedFlowRunSendsTheProgrammeHeader(t *testing.T) {
-	name, value := "X-HackerOne-DailyPay-Research", "rs0n2"
+	name, value := "X-HackerOne-Wingtip-Research", "researcher1"
 	engagement := ResolveEngagementFrom(
 		&EngagementOverrides{CustomHeaderName: &name, CustomHeaderValue: &value}, EngagementGlobals{})
 	req := dfrRequest(t, "GET /x HTTP/1.1\r\nHost: app.example.com\r\n\r\n")
@@ -1226,7 +1226,7 @@ func TestDetectedFlowRunDryRunIsTheDefault(t *testing.T) {
 }
 
 // FAIL CLOSED. A run that could not read the programme's rules must not start. Sending traffic to
-// DailyPay without the header their brief calls mandatory, because a query failed, is how a research
+// Wingtip without the header their brief calls mandatory, because a query failed, is how a research
 // run gets read by a SOC as an attack.
 func TestDetectedFlowRunResolvesEngagementConfigAndFailsClosed(t *testing.T) {
 	body := dfrSource(t)
@@ -1401,7 +1401,7 @@ func TestDetectedFlowRunSnapshotTruncatesBodiesUnlessAsked(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestDetectedFlowRunPaceIntervalHonoursTheProgrammeRate(t *testing.T) {
-	// Assurant: 45 requests per minute is 0.75 rps.
+	// Proseware: 45 requests per minute is 0.75 rps.
 	if got := detectedFlowPaceInterval(0.75); got < 1300*time.Millisecond {
 		t.Errorf("0.75 rps is a gap of about 1.33s, got %v", got)
 	}

@@ -262,7 +262,7 @@ test('a vector held back by a setting is locked, and nothing calls that unreacha
 });
 
 // An empty vector table has two causes and they need different sentences. Measured against
-// 1e9b4bec, which HAS 215 consolidated vectors: nomore403 still returns total 0, because it works
+// 0a11ce00, which HAS 215 consolidated vectors: nomore403 still returns total 0, because it works
 // from the 4xx responses rather than the vector table, and graphql-cop and git-dumper do the same
 // from endpoints and repositories. Telling that operator to go and consolidate endpoints sends them
 // to redo work already finished, and the promise that every vector produced "will be selected for
@@ -467,7 +467,7 @@ test('the picker offers endpoints that already denied us, for the bypass section
         by_status: [{ status_code: 403, count: 2 }],
         denied: [
           { url: 'https://x.test/admin', status_code: 403, sources: ['manual-crawl'], in_scope: true, primary: true },
-          { url: 'https://www.transunion.com/x', status_code: 403, sources: ['manual-crawl'], in_scope: false, primary: true },
+          { url: 'https://www.litware.example/x', status_code: 403, sources: ['manual-crawl'], in_scope: false, primary: true },
         ],
       });
     }
@@ -490,5 +490,5 @@ test('the picker offers endpoints that already denied us, for the bypass section
   // The in-scope denial is offered.
   await waitFor(() => expect(screen.getByText(/403 https:\/\/x\.test\/admin/)).toBeInTheDocument());
   // A third party's 403 is not this operator's business, so it is not offered for one-click adding.
-  expect(screen.queryByText(/transunion/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/litware/)).not.toBeInTheDocument();
 });

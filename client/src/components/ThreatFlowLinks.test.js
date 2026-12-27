@@ -22,7 +22,7 @@ const FLOWS = [
     kind: 'built',
     name: 'IDOR probe: account details as the wrong account',
     label: 'Built from detected flow',
-    host: 'app.staging-v2.tradetalk.us',
+    host: 'app.staging-v2.northwind.example',
     step_count: 3,
     request_count: 3,
     started_at: '2026-09-08T01:07:18.905426Z',
@@ -32,7 +32,7 @@ const FLOWS = [
     kind: 'detected',
     name: DEFAULT_DETECTED_FLOW_NAME,
     label: 'GET /dashboard/overview',
-    host: 'app.staging-v2.tradetalk.us',
+    host: 'app.staging-v2.northwind.example',
     request_count: 406,
     started_at: '2026-09-08T00:29:26.296Z',
   },
@@ -306,7 +306,7 @@ test('the filter narrows the picker by name, request line and host', async () =>
   expect(optionTexts().some((t) => t.includes('GET /dashboard/overview'))).toBe(true);
   expect(optionTexts().some((t) => t.includes('IDOR probe'))).toBe(false);
 
-  await typeInto(filterBox(), 'TRADETALK');   // the host, case-insensitively
+  await typeInto(filterBox(), 'NORTHWIND');   // the host, case-insensitively
   expect(document.body.textContent).toContain('2 of 2 unmapped flows match');
 
   // A filter that matches nothing says THAT, not "every flow is already mapped": the two are

@@ -13,8 +13,8 @@ import (
 // Which hosts a request-issuing scan is allowed to contact.
 //
 // This exists because of a live incident, not as a precaution. A validation run against
-// mobile.prod-one.countr.one contacted 112 distinct hosts, 91 of them unrelated to the target:
-// irs.gov, walmart.com, experian.com, github.com, w3.org, moneygram.com, auth0.com, klarna.com,
+// mobile.prod-one.fabrikam.example contacted 112 distinct hosts, 91 of them unrelated to the target:
+// irs.gov, adatum.example, experian.com, github.com, w3.org, moneygram.com, auth0.com, klarna.com,
 // launchdarkly.com, googleapis.com, play.google.com. It did not merely fetch them. Validate created
 // a per-directory not-found control for each, which means it sent synthetic /ars0nprobe-<random>
 // requests into third-party directories, and Tier 1 requested robots.txt, security.txt and
@@ -39,11 +39,11 @@ import (
 // shouldCapture, and buildScopeHosts admits exactly three things: the target host, its base domain
 // when includeSubdomains is on, and hosts the operator typed into the popup by hand. So a capture on
 // a host outside the target's registrable domain exists only because somebody explicitly authorized
-// that host before recording. mercury-dev-api.one.app and dev-partner-auth.one.app, where this
+// that host before recording. mercury-dev-api.contoso.example and dev-partner-auth.contoso.example, where this
 // application's API and login actually live, got into the database that way and were then refused
 // here as though nobody had ever vouched for them.
 //
-// walmart.com and w3.org, by contrast, reached the corpus from an archive crawler reading links off
+// adatum.example and w3.org, by contrast, reached the corpus from an archive crawler reading links off
 // a page, which is evidence of nothing. Both groups were previously refused identically, and the
 // first is the more valuable half of the engagement: 40 endpoints including a POST
 // /cookieless/refresh observed 42 times answering 403.
@@ -402,8 +402,8 @@ func (s *ScanScope) IsAuthHost(host string) bool {
 	return false
 }
 
-// hostWithinDomain is a label-boundary check, never a suffix match. "notcountr.one" must not be
-// treated as inside "countr.one", and strings.HasSuffix would say it is.
+// hostWithinDomain is a label-boundary check, never a suffix match. "notfabrikam.example" must not be
+// treated as inside "fabrikam.example", and strings.HasSuffix would say it is.
 func hostWithinDomain(host, domain string) bool {
 	if host == domain {
 		return true
@@ -453,9 +453,9 @@ func (s *ScanScope) Refused() map[string]int {
 //
 // That is not cosmetic. Active flow detection puts this string in front of the operator as the
 // `scope_boundary` of a DRY RUN they are about to approve, next to the list of endpoints the run
-// would request. On a real target here, one authored rule (~dailypay, blast wide) admits
-// account.dailypaystaging.com, while the old rendering claimed the boundary was "*.dailypay.com,
-// app.dailypay.com". An operator reconciling that list against that boundary sees a scanner
+// would request. On a real target here, one authored rule (~wingtip, blast wide) admits
+// account.wingtip-staging.example, while the old rendering claimed the boundary was "*.wingtip.example,
+// app.wingtip.example". An operator reconciling that list against that boundary sees a scanner
 // apparently escaping scope and stops trusting the one control that matters, or - worse - assumes
 // the narrower string is real and approves a run wider than they believe.
 func (s *ScanScope) Describe() string {

@@ -37,7 +37,7 @@ import SessionInvestigateModal, {
 // 4. THE CARD'S TILE IS THE CREDENTIAL THAT GOVERNS THE SCAN, and says so when there are others.
 // 5. A FAILED LOAD SAYS SO rather than rendering an empty screen that reads as "no credentials".
 
-const TARGET_ID = '1e9b4bec-e8ca-41ac-9da3-744322637f2b';
+const TARGET_ID = '0a11ce00-e8ca-41ac-9da3-000000000001';
 
 // The two credential values the screen has to print in full.
 const JWT_VALUE =
@@ -147,7 +147,7 @@ const REPORT = {
       declared_disagreement: '',
       claims: [
         { name: 'alg', value: 'ES256', note: 'the signing algorithm the issuer used' },
-        { name: 'kid', value: 'GZY3M2YCG2P5UXW3', note: 'which key signed it' },
+        { name: 'kid', value: 'KEYID0EXAMPLE001', note: 'which key signed it' },
         { name: 'iss', value: 'https://issuer.test', note: 'who minted it' },
         { name: 'claims', value: 'aud,exp,iss,jti,nbf,sub', note: 'the claim NAMES this token carries' },
       ],
@@ -489,7 +489,7 @@ test('a JWT shows the claims that matter, alongside the credential they were rea
   await openModal();
   const body = text();
   expect(body).toContain('ES256');
-  expect(body).toContain('GZY3M2YCG2P5UXW3');
+  expect(body).toContain('KEYID0EXAMPLE001');
   expect(body).toContain('https://issuer.test');
   expect(body).toContain('aud,exp,iss,jti,nbf,sub');
   // The claims are a reading of the payload, not a substitute for it: the encoded payload is on

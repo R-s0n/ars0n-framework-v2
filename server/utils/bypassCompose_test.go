@@ -394,12 +394,12 @@ func TestNomore403GradesSameLengthResponsesDown(t *testing.T) {
 // direction is the defect: see TestBypassScopeFailsClosed for what replaced it.
 func TestBypassScanStaysInScope(t *testing.T) {
 	// A URL target with no authored rules: the legacy boundary, unchanged.
-	scope := newScanScope("mercury-dev.countr.one", nil, nil)
+	scope := newScanScope("mercury-dev.fabrikam.example", nil, nil)
 
 	for _, in := range []string{
-		"https://mercury-dev.countr.one/admin",
-		"https://global.cdn.mercury-dev.countr.one/admin",
-		"https://countr.one/admin",
+		"https://mercury-dev.fabrikam.example/admin",
+		"https://global.cdn.mercury-dev.fabrikam.example/admin",
+		"https://fabrikam.example/admin",
 	} {
 		if !bypassScopeJudgeFor(scope, nil).InScope(in) {
 			t.Errorf("%s belongs to the target and must be scanned", in)
@@ -407,8 +407,8 @@ func TestBypassScanStaysInScope(t *testing.T) {
 	}
 
 	for _, out := range []string{
-		"https://dev-partner-auth.one.app/admin",
-		"https://www.onepay.com/admin",
+		"https://dev-partner-auth.contoso.example/admin",
+		"https://www.fabrikam-pay.example/admin",
 	} {
 		if bypassScopeJudgeFor(scope, nil).InScope(out) {
 			t.Errorf("%s is a third party and must not be scanned by default", out)

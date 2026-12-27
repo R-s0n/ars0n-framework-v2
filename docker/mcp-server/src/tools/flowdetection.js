@@ -28,7 +28,7 @@ const { clip, resolveLimit } = require('../utils/clip');
 // THIRD, THE ENGAGEMENT CONFIG ANSWERS "WHERE DID THIS VALUE COME FROM". Each field resolves
 // per-target, then global user_settings, then a built-in default, and the API reports which of the
 // three won per field. That provenance is the whole reason the config exists: an
-// X-HackerOne-DailyPay-Research header showing up on the Assurant target is correct if somebody set
+// X-HackerOne-Wingtip-Research header showing up on the Proseware target is correct if somebody set
 // it there and is another programme's header leaking in from the globals if it came from `global`.
 // Every projection below carries `from` next to the value rather than flattening it away.
 
@@ -461,7 +461,7 @@ const manageFlowConfigSchema = z.object({
     'clears both, because half a header is never something anybody wants.'),
   custom_header_name: z.string().optional().describe(
     'set_engagement: the header a programme demands on every request, for example ' +
-    'X-HackerOne-DailyPay-Research. Must be sent together with custom_header_value. Cookie, ' +
+    'X-HackerOne-Wingtip-Research. Must be sent together with custom_header_value. Cookie, ' +
     'Authorization, User-Agent, Host and Content-Length are refused: the first two would smuggle a ' +
     'credential past the no-credentials rail, and User-Agent has its own field.'),
   custom_header_value: z.string().optional().describe(

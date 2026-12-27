@@ -495,7 +495,7 @@ func triageUnmeasuredCarriers(creds []triageFreshCred) []string {
 //	THE SLICE IS EMPTY. This source hands out nothing and it used to. Unchanged.
 //
 //	NOTHING IT HANDS OUT HAS A LIFETIME IT CAN READ, and it used to hold one that did. Reported on
-//	app.staging-v2.tradetalk.us by the round 14 audit, which read the jar in SQL: fresh=1,
+//	app.staging-v2.northwind.example by the round 14 audit, which read the jar in SQL: fresh=1,
 //	exhausted=false, with BOTH Cognito JWS thirteen hours dead and a five segment JWE refreshToken
 //	plus a randomPasswordKey holding the slice non-empty. Nothing in THIS round sent a request or
 //	read that database; the shape is reproduced in the test beside this file. Under the old rule
@@ -589,7 +589,7 @@ func triageCredUnmeasuredClause(st triageFreshCredStatus) string {
 // lost it, and its guard is right: without a moment when Verifiable was above zero there is no
 // transition and reporting one would invent a past nothing observed. The consequence, measured on
 // the one estate this engine can test against, is that the guard is never passed: the first read
-// for app.staging-v2.tradetalk.us already reads Verifiable zero, both Cognito JWS having expired
+// for app.staging-v2.northwind.example already reads Verifiable zero, both Cognito JWS having expired
 // before the run began, so LastVerifiableAt stays zero for the whole run and NEITHER exhaustion
 // can fire. Silence then reads as not-yet-exhausted, which is the one thing it is not.
 //
@@ -1286,7 +1286,7 @@ func triageWireCookieTier(name, value string) (bool, int, string) {
 //
 // WHAT DOES REACH. A first-party session credential is issued BY authenticating and a vendor
 // cookie is set on sight, so the captured jars themselves carry the answer for every cookie in
-// them. MEASURED IN SQL over all 4,011 captured jars for app.staging-v2.tradetalk.us, with the
+// them. MEASURED IN SQL over all 4,011 captured jars for app.staging-v2.northwind.example, with the
 // same anchored shape test reflectionValueLooksLikeJWT applies: 3,809 of them carry a compact JWS
 // and 202 carry none, and across that split
 //
@@ -1497,7 +1497,7 @@ func triageRankFreshCreds(in []triageFreshCred) []triageFreshCred {
 // triageOnePrincipal keeps ONE person credentials in the set a probe will carry, and names what
 // it dropped.
 //
-// MEASURED ON THE LIVE ESTATE. The captured jar for app.staging-v2.tradetalk.us holds two Cognito
+// MEASURED ON THE LIVE ESTATE. The captured jar for app.staging-v2.northwind.example holds two Cognito
 // subjects side by side, each with its own accessToken, idToken, refreshToken, userData and
 // device record, because Amplify keys its storage by subject and a jar that has seen two sign-ins
 // keeps both. Their cookie NAMES differ, so every layer above this one reads them as different

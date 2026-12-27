@@ -1546,7 +1546,7 @@ func capturedCookie(carrier CredentialCarrier, value string, observed time.Time)
 func liveEstateReport(t *testing.T, now time.Time) (SessionInvestigation, string, string) {
 	t.Helper()
 	const subA = "d4189418-5001-7019-d7ee-ce3897389622"
-	const email = "rs0n.evolv3@gmail.com"
+	const email = "researcher@example.com"
 
 	// exp minus nbf is 299s, and it expired 13h35m before now. The lifetime is a measurement; the
 	// remaining time is zero. They are different facts.
@@ -1559,7 +1559,7 @@ func liveEstateReport(t *testing.T, now time.Time) (SessionInvestigation, string
 		Kind: "cookie",
 		Name: "CognitoIdentityServiceProvider.7cd3keuknr18mv2boiaesbgce3.LastAuthUser",
 	}
-	wire, reading := wireFixture("app.staging-v2.tradetalk.us",
+	wire, reading := wireFixture("app.staging-v2.northwind.example",
 		capturedCookie(pwKey, "n1BJoeT0zWc0oPaR", now.Add(-90*time.Second)),
 		capturedCookie(lastUser, "someuser", now.Add(-90*time.Second)))
 
@@ -1639,7 +1639,7 @@ func TestTheCardPrintsTheCognitoSubjectId(t *testing.T) {
 	}
 	// AND TWO SUBJECTS STILL READ AS TWO, which is what the id in the name is read for.
 	other := cognitoCookieCarrier("d4887448-50b1-7015-03be-6b285cf9fb5e", "randomPasswordKey")
-	wire, reading := wireFixture("app.staging-v2.tradetalk.us",
+	wire, reading := wireFixture("app.staging-v2.northwind.example",
 		capturedCookie(cognitoCookieCarrier(sub, "randomPasswordKey"), "aaaa", now),
 		capturedCookie(other, "bbbb", now))
 	two := buildSessionInvestigation("target-1", nil,

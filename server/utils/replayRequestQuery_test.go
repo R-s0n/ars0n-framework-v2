@@ -50,9 +50,9 @@ func TestReplayRequestQueryOperators(t *testing.T) {
 		},
 		{
 			name:     "contains",
-			query:    "host ~ assurant",
+			query:    "host ~ proseware",
 			wantSQL:  `(strpos(lower(` + captureSQLHost + `), lower($1)) > 0)`,
-			wantArgs: []interface{}{"assurant"},
+			wantArgs: []interface{}{"proseware"},
 		},
 		{
 			name:     "does not contain",

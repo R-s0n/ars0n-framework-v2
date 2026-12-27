@@ -31,30 +31,30 @@ func scopeRulesFor(t *testing.T, lines ...string) []ScopeRule {
 
 // THE CASE THIS FIX EXISTS FOR, taken from a live engagement.
 //
-// The scope target is one named host, app.staging-v2.tradetalk.us, and the programme names twelve
-// assets with no wildcard. The operator has one enabled scope rule, "=app.staging-v2.tradetalk.us",
+// The scope target is one named host, app.staging-v2.northwind.example, and the programme names twelve
+// assets with no wildcard. The operator has one enabled scope rule, "=app.staging-v2.northwind.example",
 // and because authored rules REPLACE the legacy boundary rather than adding to it, every other host
-// is default_deny. The old judgement never consulted that rule: it compared "tradetalk.us" and
-// handed back authx, data, wallet-api, paper-api, api-wallet-alpacax and stream.data all badged
+// is default_deny. The old judgement never consulted that rule: it compared "northwind.example" and
+// handed back authx, data, wallet-api, paper-api, api-wallet-partnerx and stream.data all badged
 // in_scope=true. None of them is in scope, and two of them are an auth provider.
 func TestBypassScopeHonoursExactHostRule(t *testing.T) {
-	scope := newScanScope("app.staging-v2.tradetalk.us", nil,
-		scopeRulesFor(t, "=app.staging-v2.tradetalk.us"))
+	scope := newScanScope("app.staging-v2.northwind.example", nil,
+		scopeRulesFor(t, "=app.staging-v2.northwind.example"))
 	judge := bypassScopeJudgeFor(scope, nil)
 
-	if !judge.InScope("https://app.staging-v2.tradetalk.us/v1/account") {
+	if !judge.InScope("https://app.staging-v2.northwind.example/v1/account") {
 		t.Fatal("the scope target's own host must be offered")
 	}
 
 	// Every one of these was badged in_scope=true by the last-two-labels comparison.
 	for _, out := range []string{
-		"https://authx.staging-v2.tradetalk.us/oauth/token",
-		"https://data.staging-v2.tradetalk.us/v2/stocks",
-		"https://wallet-api.staging-v2.tradetalk.us/v1/transfers",
-		"https://paper-api.staging-v2.tradetalk.us/v2/orders",
-		"https://api-wallet-alpacax.staging-v2.tradetalk.us/health",
-		"https://stream.data.staging-v2.tradetalk.us/v2/sip",
-		"https://tradetalk.us/",
+		"https://authx.staging-v2.northwind.example/oauth/token",
+		"https://data.staging-v2.northwind.example/v2/stocks",
+		"https://wallet-api.staging-v2.northwind.example/v1/transfers",
+		"https://paper-api.staging-v2.northwind.example/v2/orders",
+		"https://api-wallet-partnerx.staging-v2.northwind.example/health",
+		"https://stream.data.staging-v2.northwind.example/v2/sip",
+		"https://northwind.example/",
 	} {
 		if judge.InScope(out) {
 			t.Errorf("%s is outside this programme's scope and must not be badged in_scope", out)
@@ -64,25 +64,25 @@ func TestBypassScopeHonoursExactHostRule(t *testing.T) {
 
 // A WILDCARD PROGRAMME MUST NOT BE NARROWED. Inverting the old heuristic would have broken every
 // wildcard engagement, which is the reason this consults ScanScope instead of holding a second
-// opinion: for *.countr.one the boundary really is the registrable domain, and it still is.
+// opinion: for *.fabrikam.example the boundary really is the registrable domain, and it still is.
 func TestBypassScopeStillAdmitsWildcardSubdomains(t *testing.T) {
-	// What LoadScanScope builds for a Wildcard scope target: scope_target is "*.countr.one", so
-	// scopeTargetHost yields that literally and RegistrableDomain widens it to countr.one.
-	scope := newScanScope("*.countr.one", nil, nil)
+	// What LoadScanScope builds for a Wildcard scope target: scope_target is "*.fabrikam.example", so
+	// scopeTargetHost yields that literally and RegistrableDomain widens it to fabrikam.example.
+	scope := newScanScope("*.fabrikam.example", nil, nil)
 	judge := bypassScopeJudgeFor(scope, nil)
 
 	for _, in := range []string{
-		"https://countr.one/admin",
-		"https://mercury-dev.countr.one/admin",
-		"https://global.cdn.mercury-dev.countr.one/admin",
+		"https://fabrikam.example/admin",
+		"https://mercury-dev.fabrikam.example/admin",
+		"https://global.cdn.mercury-dev.fabrikam.example/admin",
 	} {
 		if !judge.InScope(in) {
 			t.Errorf("%s is inside the wildcard and must still be offered", in)
 		}
 	}
 	for _, out := range []string{
-		"https://dev-partner-auth.one.app/admin",
-		"https://notcountr.one/admin", // a suffix match would wrongly admit this
+		"https://dev-partner-auth.contoso.example/admin",
+		"https://notfabrikam.example/admin", // a suffix match would wrongly admit this
 	} {
 		if judge.InScope(out) {
 			t.Errorf("%s is not inside the wildcard", out)
@@ -94,30 +94,30 @@ func TestBypassScopeStillAdmitsWildcardSubdomains(t *testing.T) {
 func TestBypassScopeDenyBeatsAllow(t *testing.T) {
 	// Route one: an authored deny rule alongside a wide allow. DecideScope gives deny precedence
 	// unconditionally, with no specificity override.
-	rules := scopeRulesFor(t, "tradetalk.us", "!authx.staging-v2.tradetalk.us")
-	judge := bypassScopeJudgeFor(newScanScope("app.staging-v2.tradetalk.us", nil, rules), nil)
-	if !judge.InScope("https://app.staging-v2.tradetalk.us/x") {
+	rules := scopeRulesFor(t, "northwind.example", "!authx.staging-v2.northwind.example")
+	judge := bypassScopeJudgeFor(newScanScope("app.staging-v2.northwind.example", nil, rules), nil)
+	if !judge.InScope("https://app.staging-v2.northwind.example/x") {
 		t.Fatal("the allow rule must still admit the target's own host")
 	}
-	if judge.InScope("https://authx.staging-v2.tradetalk.us/oauth/token") {
+	if judge.InScope("https://authx.staging-v2.northwind.example/oauth/token") {
 		t.Error("an authored deny must beat a wider allow")
 	}
 
 	// Route two: scope_target_scope_hosts at in_scope=false, with NO authored rules at all, so the
 	// legacy domain boundary would otherwise admit the host. This is the check that is not
 	// redundant with the boundary, and it is the one detectedFlowRun.go makes first.
-	denied := map[string]bool{"authx.staging-v2.tradetalk.us": true}
-	legacy := bypassScopeJudgeFor(newScanScope("app.staging-v2.tradetalk.us", nil, nil), denied)
-	if !legacy.InScope("https://app.staging-v2.tradetalk.us/x") {
+	denied := map[string]bool{"authx.staging-v2.northwind.example": true}
+	legacy := bypassScopeJudgeFor(newScanScope("app.staging-v2.northwind.example", nil, nil), denied)
+	if !legacy.InScope("https://app.staging-v2.northwind.example/x") {
 		t.Fatal("the target's own host is not excluded")
 	}
-	if legacy.InScope("https://authx.staging-v2.tradetalk.us/oauth/token") {
+	if legacy.InScope("https://authx.staging-v2.northwind.example/oauth/token") {
 		t.Error("a host marked in_scope=false must never be badged in scope")
 	}
 	// The exclusion covers children of an excluded host too, the same parent walk the flow runner
 	// uses: excluding a host and then offering a subdomain of it honours the letter of the
 	// operator's decision and breaks its meaning.
-	if legacy.InScope("https://idp.authx.staging-v2.tradetalk.us/x") {
+	if legacy.InScope("https://idp.authx.staging-v2.northwind.example/x") {
 		t.Error("a subdomain of an excluded host must be excluded with it")
 	}
 }
@@ -126,21 +126,21 @@ func TestBypassScopeDenyBeatsAllow(t *testing.T) {
 // target's registrable domain, and this change leaves it alone: the fix is that a boundary now
 // EXISTS to consult, not that every target got narrower.
 func TestBypassScopeNoRulesKeepsLegacyBoundary(t *testing.T) {
-	judge := bypassScopeJudgeFor(newScanScope("app.dailypay.com", nil, nil), nil)
+	judge := bypassScopeJudgeFor(newScanScope("app.wingtip.example", nil, nil), nil)
 
 	for _, in := range []string{
-		"https://app.dailypay.com/admin",
-		"https://api.dailypay.com/admin",
-		"https://dailypay.com/admin",
-		"https://iam.staging.dailypay.com/admin",
+		"https://app.wingtip.example/admin",
+		"https://api.wingtip.example/admin",
+		"https://wingtip.example/admin",
+		"https://iam.staging.wingtip.example/admin",
 	} {
 		if !judge.InScope(in) {
 			t.Errorf("%s was offered before this change and must still be offered", in)
 		}
 	}
 	for _, out := range []string{
-		"https://dailypay.extole.io/x",
-		"https://dailypaympniug.dataplane.rudderstack.com/x",
+		"https://wingtip.extole.io/x",
+		"https://wingtipmpniug.dataplane.rudderstack.com/x",
 	} {
 		if judge.InScope(out) {
 			t.Errorf("%s is a third party", out)
@@ -148,10 +148,10 @@ func TestBypassScopeNoRulesKeepsLegacyBoundary(t *testing.T) {
 	}
 
 	// An operator-named host the crawl observed is inside the boundary, exactly as ScanScope has
-	// it: api.dpfriday.com is a real in_scope=true row on that target.
+	// it: api.wingtip-pay.example is a real in_scope=true row on that target.
 	withExtra := bypassScopeJudgeFor(
-		newScanScope("app.dailypay.com", []string{"api.dpfriday.com"}, nil), nil)
-	if !withExtra.InScope("https://api.dpfriday.com/x") {
+		newScanScope("app.wingtip.example", []string{"api.wingtip-pay.example"}, nil), nil)
+	if !withExtra.InScope("https://api.wingtip-pay.example/x") {
 		t.Error("a host the operator marked in scope must be offered")
 	}
 }
@@ -166,17 +166,17 @@ func TestBypassScopeFailsClosed(t *testing.T) {
 
 	// The zero judge, which is what a failed exclusion read returns.
 	var unloaded bypassScopeJudge
-	if unloaded.InScope("https://app.staging-v2.tradetalk.us/x") {
+	if unloaded.InScope("https://app.staging-v2.northwind.example/x") {
 		t.Error("a judge that never loaded a boundary must admit nothing")
 	}
-	if bypassScopeJudgeFor(nil, nil).InScope("https://app.staging-v2.tradetalk.us/x") {
+	if bypassScopeJudgeFor(nil, nil).InScope("https://app.staging-v2.northwind.example/x") {
 		t.Error("a nil ScanScope means unscoped to ScanScope.Allows and must mean refused here")
 	}
 
 	// Junk in the URL column. The endpoint tables carry XML namespaces and OAuth grant-type URNs,
 	// not only endpoints.
-	judge := bypassScopeJudgeFor(newScanScope("app.staging-v2.tradetalk.us", nil,
-		scopeRulesFor(t, "=app.staging-v2.tradetalk.us")), nil)
+	judge := bypassScopeJudgeFor(newScanScope("app.staging-v2.northwind.example", nil,
+		scopeRulesFor(t, "=app.staging-v2.northwind.example")), nil)
 	for _, junk := range []string{
 		"",
 		"   ",
@@ -192,10 +192,10 @@ func TestBypassScopeFailsClosed(t *testing.T) {
 
 	// Every enabled rule switched off is an EMPTY boundary, not a fallback to the legacy list.
 	// ScanScope.Allows takes the rules branch whenever any rule exists.
-	disabled := scopeRulesFor(t, "=app.staging-v2.tradetalk.us")
+	disabled := scopeRulesFor(t, "=app.staging-v2.northwind.example")
 	disabled[0].Enabled = false
-	off := bypassScopeJudgeFor(newScanScope("app.staging-v2.tradetalk.us", nil, disabled), nil)
-	if off.InScope("https://app.staging-v2.tradetalk.us/x") {
+	off := bypassScopeJudgeFor(newScanScope("app.staging-v2.northwind.example", nil, disabled), nil)
+	if off.InScope("https://app.staging-v2.northwind.example/x") {
 		t.Error("with every rule disabled the boundary is empty, matching ScanScope.Allows")
 	}
 }
@@ -205,12 +205,12 @@ func TestBypassScopeFailsClosed(t *testing.T) {
 // or approves a run wider than they believe.
 func TestBypassScopeDescribesTheBoundaryInForce(t *testing.T) {
 	judge := bypassScopeJudgeFor(
-		newScanScope("app.staging-v2.tradetalk.us", nil, scopeRulesFor(t, "=app.staging-v2.tradetalk.us")),
-		map[string]bool{"authx.staging-v2.tradetalk.us": true})
+		newScanScope("app.staging-v2.northwind.example", nil, scopeRulesFor(t, "=app.staging-v2.northwind.example")),
+		map[string]bool{"authx.staging-v2.northwind.example": true})
 
 	got := judge.Describe()
-	want := "authored scope rules: =app.staging-v2.tradetalk.us; " +
-		"excluded by the operator: authx.staging-v2.tradetalk.us"
+	want := "authored scope rules: =app.staging-v2.northwind.example; " +
+		"excluded by the operator: authx.staging-v2.northwind.example"
 	if got != want {
 		t.Errorf("boundary description\n got: %s\nwant: %s", got, want)
 	}
@@ -225,15 +225,15 @@ func TestBypassScopeDescribesTheBoundaryInForce(t *testing.T) {
 // two ever disagree, an operator can mark a target the scanner will then refuse to send to, or
 // worse, the reverse.
 func TestBypassScopeAgreesWithScanScope(t *testing.T) {
-	scope := newScanScope("app.staging-v2.tradetalk.us", []string{"api.dpfriday.com"},
-		scopeRulesFor(t, "tradetalk.us", "!authx.staging-v2.tradetalk.us"))
+	scope := newScanScope("app.staging-v2.northwind.example", []string{"api.wingtip-pay.example"},
+		scopeRulesFor(t, "northwind.example", "!authx.staging-v2.northwind.example"))
 	judge := bypassScopeJudgeFor(scope, nil)
 
 	for _, host := range []string{
-		"app.staging-v2.tradetalk.us",
-		"authx.staging-v2.tradetalk.us",
-		"api.dpfriday.com",
-		"tradetalk.us",
+		"app.staging-v2.northwind.example",
+		"authx.staging-v2.northwind.example",
+		"api.wingtip-pay.example",
+		"northwind.example",
 		"example.com",
 	} {
 		if got, want := judge.InScope("https://"+host+"/x"), scope.Allows(host); got != want {

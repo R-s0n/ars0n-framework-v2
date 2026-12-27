@@ -109,7 +109,7 @@ var flowSignificantResourceTypes = map[string]bool{
 // and on the live corpus 1,326 of the 1,349 ping and beacon rows carry a body. Counting them as
 // interesting halved what the default view hides, and put 1,326 analytics pings into the diagrams
 // this filter exists to keep readable. With them excluded the default hides 89% on bbyc (18 of 169
-// shown) and 85% on privatealps (398 of 2,723), which is the intended shape: a flow diagram is
+// shown) and 85% on lucerne (398 of 2,723), which is the intended shape: a flow diagram is
 // worth reading precisely because it is not the whole capture log.
 //
 // They are hidden, not dropped: they are in the hidden count and one toggle away, which is the
@@ -390,7 +390,7 @@ func segmentCaptureFlows(captures []FlowCapture) []captureFlow {
 // It bites hardest on ACTIVE detection, which issues exactly one request per endpoint. An endpoint
 // that answers directly leaves a single capture, so before this floor every one of those hundreds of
 // direct answers was listed as its own "flow" - the thing the operator was looking at on
-// console.nebius.com, where a Cloudflare-challenged target answers most probes in one hop. An
+// console.tailspin.example, where a Cloudflare-challenged target answers most probes in one hop. An
 // endpoint that REDIRECTS leaves the request plus every hop the runner followed, which is two or more
 // captures segmented into one flow, and that redirect chain is exactly the routing active detection
 // exists to find. The floor keeps the second and drops the first.
@@ -988,7 +988,7 @@ type replayFlowsResponse struct {
 // GetReplayRequestFlows handles GET /replay-request/{scope_target_id}/flows.
 //
 // The search is the same language as the capture list, compiled by the same BuildCaptureFilter, so
-// `method = POST` or `host ~ assurant` mean here exactly what they mean there. The difference is
+// `method = POST` or `host ~ proseware` mean here exactly what they mean there. The difference is
 // what a match selects: a flow is returned when ANY of its requests matched, because narrowing to a
 // POST and being handed that POST alone would be the flow view failing at the one thing it is for.
 func GetReplayRequestFlows(w http.ResponseWriter, r *http.Request) {

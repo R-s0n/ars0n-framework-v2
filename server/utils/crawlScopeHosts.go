@@ -18,10 +18,10 @@ import (
 // An adjacent host is any host other than the scope target's own that the application contacted
 // while the operator was browsing it. Those are usually where the real API lives: in one recording
 // of a single-page app the target host served static assets and every meaningful call went to
-// mercury-dev-api.one.app and dev-partner-auth.one.app, on a different registrable domain entirely.
+// mercury-dev-api.contoso.example and dev-partner-auth.contoso.example, on a different registrable domain entirely.
 //
 // "Adjacent" is not the same question as "out of scope", and conflating them is what made this
-// confusing. is_direct on a capture means "not the target's own host", so api.dev.countr.one is
+// confusing. is_direct on a capture means "not the target's own host", so api.dev.fabrikam.example is
 // adjacent while already being inside the target's registrable domain and therefore always in
 // scope. The two flags answer different questions and both are reported here.
 

@@ -25,7 +25,7 @@ import (
 // which are not comparable populations. On a CDN-fronted SPA the home page is a static shell served
 // in 20ms while real endpoints do work and answer in 150ms, so the ratio is 7x on a completely
 // healthy target and the run aborted inside the first hundred requests. Measured against
-// mobile.prod-one.countr.one that left 2238 of 2282 endpoints unjudged.
+// mobile.prod-one.fabrikam.example that left 2238 of 2282 endpoints unjudged.
 //
 // So the degradation reference is now the median of the first full window of real scan traffic, and
 // three further things guard it:

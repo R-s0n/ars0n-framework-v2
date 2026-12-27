@@ -28,9 +28,9 @@ import (
 // That is the wrong shape for bug bounty work, because each programme's brief demands something
 // different:
 //
-//	DailyPay        X-HackerOne-DailyPay-Research: <handle> on EVERY request, or their SOC treats
+//	Wingtip        X-HackerOne-Wingtip-Research: <handle> on EVERY request, or their SOC treats
 //	                the traffic as an attack.
-//	Assurant        <H1-handle> APPENDED to an ordinary browser User-Agent, and a hard cap of 45
+//	Proseware        <H1-handle> APPENDED to an ordinary browser User-Agent, and a hard cap of 45
 //	                requests per minute across the engagement.
 //	Swan, Transmit  neither.
 //
@@ -47,8 +47,8 @@ import (
 //	per-target value  ->  user_settings global  ->  built-in default
 //
 // ResolveEngagementConfig returns the effective value AND which of those three it came from, per
-// field. That is not decoration. An operator looking at "X-HackerOne-DailyPay-Research" on the
-// Assurant target needs to know instantly whether they set it there or whether it leaked in from
+// field. That is not decoration. An operator looking at "X-HackerOne-Wingtip-Research" on the
+// Proseware target needs to know instantly whether they set it there or whether it leaked in from
 // the global settings, because one of those is correct and the other sends another programme's
 // header to a company that did not ask for it. A config screen that cannot tell you where a value
 // came from is a config screen you stop trusting, and an untrusted config screen gets bypassed by
@@ -213,7 +213,7 @@ func (c ResolvedEngagementConfig) HeaderMap() map[string]string {
 // ResolveEngagementFrom is the resolution order as a pure function: per-target, else global, else
 // built-in default, recording the source of every field.
 //
-// Pure on purpose. The rule that decides whether DailyPay's mandatory header reaches DailyPay is a
+// Pure on purpose. The rule that decides whether Wingtip's mandatory header reaches Wingtip is a
 // judgement call, and a judgement call that can only be exercised against a live database is one
 // nobody will ever check. Every branch below is covered in engagementConfig_test.go against structs.
 func ResolveEngagementFrom(over *EngagementOverrides, glob EngagementGlobals) ResolvedEngagementConfig {
@@ -732,7 +732,7 @@ func LoadEngagementOverrides(scopeTargetID string) (*EngagementOverrides, error)
 //
 // The error is RETURNED rather than swallowed into empty strings, which is what GetCustomHTTPSettings
 // does. A sender that cannot tell "this programme requires no header" from "we could not find out
-// whether it does" will send traffic to DailyPay without the header their brief calls mandatory and
+// whether it does" will send traffic to Wingtip without the header their brief calls mandatory and
 // report success.
 func LoadEngagementGlobals() (EngagementGlobals, error) {
 	var ua, header *string
@@ -943,7 +943,7 @@ func DeleteEngagementConfigField(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// THE HEADER IS ONE THING WITH TWO COLUMNS, so clearing either end clears both. Otherwise
-	// clearing the name leaves an orphaned value: the operator's box still has "rs0n2" in it, the
+	// clearing the name leaves an orphaned value: the operator's box still has "researcher1" in it, the
 	// resolver falls back to the global, and the screen shows a value that is not what gets sent.
 	// Verified against the live schema - a single-column clear really does leave the other behind.
 	if column == "custom_header_name" || column == "custom_header_value" {

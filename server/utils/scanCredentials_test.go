@@ -32,9 +32,9 @@ func TestDeclaredDomainHeaderReachesHostsUnderThatDomain(t *testing.T) {
 		byHost:   map[string]*ScopedAuthMaterial{},
 		byDomain: map[string]*ScopedAuthMaterial{},
 	}
-	c.addDomainHeader("countr.one", "Authorization", "Bearer live-token")
+	c.addDomainHeader("fabrikam.example", "Authorization", "Bearer live-token")
 
-	for _, host := range []string{"api.dev.countr.one", "global.cdn.mercury-dev.countr.one", "countr.one"} {
+	for _, host := range []string{"api.dev.fabrikam.example", "global.cdn.mercury-dev.fabrikam.example", "fabrikam.example"} {
 		m, why := c.For(host)
 		if m == nil {
 			t.Errorf("%s: no material (%s); a declared domain token must reach hosts under it", host, why)
@@ -56,15 +56,15 @@ func TestDeclaredDomainHeaderReachesHostsUnderThatDomain(t *testing.T) {
 // looked at the declaration.
 func TestDeclaredTokenOverridesInferredCapture(t *testing.T) {
 	inferred := &ScopedAuthMaterial{
-		Host:    "api.dev.countr.one",
+		Host:    "api.dev.fabrikam.example",
 		Headers: map[string]string{"Authorization": "Bearer STALE-from-capture"},
 		Cookies: "sid=old",
 		Source:  "manual_crawl",
 	}
-	c := ctxWith(inferred, nil, "api.dev.countr.one", "")
-	c.addDomainHeader("countr.one", "Authorization", "Bearer FRESH-declared")
+	c := ctxWith(inferred, nil, "api.dev.fabrikam.example", "")
+	c.addDomainHeader("fabrikam.example", "Authorization", "Bearer FRESH-declared")
 
-	m, _ := c.For("api.dev.countr.one")
+	m, _ := c.For("api.dev.fabrikam.example")
 	if m == nil {
 		t.Fatal("no material")
 	}
@@ -81,13 +81,13 @@ func TestDeclaredTokenOverridesInferredCapture(t *testing.T) {
 // preserve while being made reachable.
 func TestInferredHostHeaderDoesNotTravel(t *testing.T) {
 	inferred := &ScopedAuthMaterial{
-		Host:    "app.countr.one",
+		Host:    "app.fabrikam.example",
 		Headers: map[string]string{"Authorization": "Bearer captured-on-app"},
 		Source:  "manual_crawl",
 	}
-	c := ctxWith(inferred, nil, "app.countr.one", "")
+	c := ctxWith(inferred, nil, "app.fabrikam.example", "")
 
-	if m, _ := c.For("api.countr.one"); m != nil {
+	if m, _ := c.For("api.fabrikam.example"); m != nil {
 		t.Errorf("an inferred header reached a sibling host: %+v", m)
 	}
 }
@@ -98,9 +98,9 @@ func TestDomainCookieStillTravels(t *testing.T) {
 		byHost:   map[string]*ScopedAuthMaterial{},
 		byDomain: map[string]*ScopedAuthMaterial{},
 	}
-	c.addDomainCookie("countr.one", "sid=abc")
+	c.addDomainCookie("fabrikam.example", "sid=abc")
 
-	m, _ := c.For("api.dev.countr.one")
+	m, _ := c.For("api.dev.fabrikam.example")
 	if m == nil || m.Cookies != "sid=abc" {
 		t.Fatalf("domain cookie did not reach a subdomain: %+v", m)
 	}
@@ -113,14 +113,14 @@ func TestQueryParamCredentialIsAppliedToTheURL(t *testing.T) {
 		byHost:   map[string]*ScopedAuthMaterial{},
 		byDomain: map[string]*ScopedAuthMaterial{},
 	}
-	c.addScopedQueryParam("countr.one", "access_token", "secret123")
+	c.addScopedQueryParam("fabrikam.example", "access_token", "secret123")
 
-	m, _ := c.For("api.countr.one")
+	m, _ := c.For("api.fabrikam.example")
 	if m == nil {
 		t.Fatal("no material for a query-scoped token")
 	}
 
-	req, err := http.NewRequest("GET", "https://api.countr.one/v1/me?page=2", nil)
+	req, err := http.NewRequest("GET", "https://api.fabrikam.example/v1/me?page=2", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

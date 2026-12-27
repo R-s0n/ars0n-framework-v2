@@ -9,7 +9,7 @@ import DataTable from './ui/DataTable';
 export const QUERY_FIELDS = [
   ['method', 'Request method', 'method = POST'],
   ['status', 'Response status code', 'status >= 400'],
-  ['host', 'Hostname from the url', 'host ~ assurant'],
+  ['host', 'Hostname from the url', 'host ~ proseware'],
   ['domain', 'Same as host', 'domain = api.example.com'],
   ['path', 'Url path, no query string', 'path ^= /api'],
   ['url', 'The whole url', 'url ~ /admin'],
@@ -35,7 +35,7 @@ export const QUERY_FIELDS = [
 export const QUERY_OPERATORS = [
   ['=', 'Equals, case insensitive', 'method = GET'],
   ['!=', 'Not equals', 'method != GET'],
-  ['~', 'Contains, case insensitive', 'host ~ assurant'],
+  ['~', 'Contains, case insensitive', 'host ~ proseware'],
   ['!~', 'Does not contain', 'path !~ /static'],
   ['^=', 'Starts with', 'path ^= /api'],
   ['$=', 'Ends with', 'url $= .json'],
@@ -45,7 +45,7 @@ export const QUERY_OPERATORS = [
 
 export const QUERY_EXAMPLES = [
   ['method = POST AND status >= 400', 'Writes that the application rejected.'],
-  ['host ~ assurant AND (ext = js OR ext = json)', 'Script and data files on one host.'],
+  ['host ~ proseware AND (ext = js OR ext = json)', 'Script and data files on one host.'],
   ['has:header.authorization AND NOT path ^= /static', 'Authenticated requests, minus the asset noise.'],
   ['resp.header.content-type ~ json AND size > 5000', 'Substantial JSON responses.'],
   ['header.cookie ~ session AND method != GET', 'Session-carrying requests that change state.'],

@@ -18,7 +18,7 @@
  */
 
 const DOMAIN_REGEX = /^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
-const URL_REGEX = /^(https?:\/\/)?[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(\/[a-zA-Z0-9._/-]*)?$/;
+const URL_REGEX = /^(https?:\/\/)?([a-zA-Z0-9._-]+\.[a-zA-Z][a-zA-Z0-9-]*|(\d{1,3}\.){3}\d{1,3})(:\d{1,5})?(\/[^\s"'`<>\\]*)?$/;
 const COMPANY_REGEX = /^[a-zA-Z0-9\s.-]+$/;
 
 /** @type {TargetTypeRecord[]} */
@@ -93,7 +93,7 @@ export const TARGET_TYPES = [
     phrase: 'a single URL',
     oneLine: 'One web application at a single address.',
     unlocks: 'Unlocks crawling, attack vectors and the attack tools.',
-    inputHint: 'Full origin or path, starting with https:// or http://.',
+    inputHint: 'Full address, starting with https:// or http://. Add the port if it has one.',
     placeholder: 'https://app.northwind.example',
     validate: (raw) => {
       const val = String(raw || '').trim();

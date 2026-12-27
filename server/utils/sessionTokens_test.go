@@ -272,7 +272,7 @@ func makeTestJWT(t *testing.T, exp time.Time) string {
 // authRequiredProbeURL read a URL out of the CORPUS with no host filter.
 //
 // MEASURED on the engaged target: 5 distinct auth-required hosts, and ORDER BY url LIMIT 1 selects
-// api-wallet-alpacax.staging-v2.tradetalk.us, which that programme lists as OUT OF SCOPE. Two
+// api-wallet-partnerx.staging-v2.northwind.example, which that programme lists as OUT OF SCOPE. Two
 // requests per validation, and once the reflection probe began calling SessionStillHonoured every
 // 50 probes a single 1911-probe run could put 76 unscoped requests on an excluded host.
 //
@@ -582,15 +582,15 @@ func TestTheValidationEvidenceCarriesTheURLAsItWas(t *testing.T) {
 //
 // What is on the estate today, read out of the live database:
 //
-//	session_tokens.name  = "authx bearer, account A (rs0n.evolv3@gmail.com)"
+//	session_tokens.name  = "authx bearer, account A (researcher@example.com)"
 //	session_tokens.notes = "party party:d0a570f6-..., uid d4189418-5001-7019-d7ee-ce3897389622. ..."
 //
 // The operator typed both, to tell two accounts apart before activating one for a scan. A subject
 // id in a note is how they know WHICH account a credential is for, and a Cognito cookie name
 // carries the same subject id in the middle of it. All of it is served as stored.
 const (
-	r17LabelA = "authx bearer, account A (rs0n.evolv3@gmail.com)"
-	r17LabelB = "authx bearer, account B (hrichardson25b@gmail.com)"
+	r17LabelA = "authx bearer, account A (researcher@example.com)"
+	r17LabelB = "authx bearer, account B (researcher.b@example.com)"
 	r17SubA   = "d4887448-50b1-7015-03be-6b285cf9fb5e"
 	r17SubB   = "d4189418-5001-7019-d7ee-ce3897389622"
 	r17NotesA = "party party:b15b483a-3f0b-4896-8bb4-73ddfd0b4f27, uid " + r17SubA +
@@ -623,7 +623,7 @@ func r17EstateTokens() []SessionToken {
 // r17Identifying is every string in those rows that names the principal a credential is for.
 func r17Identifying() []string {
 	return []string{
-		"rs0n.evolv3@gmail.com", "hrichardson25b@gmail.com", r17SubA, r17SubB,
+		"researcher@example.com", "researcher.b@example.com", r17SubA, r17SubB,
 	}
 }
 
@@ -724,7 +724,7 @@ func TestAnEventWithNoEvidenceStillMarshalsAsNone(t *testing.T) {
 	// included, which is the whole reason the evidence is recorded.
 	raw, err = json.Marshal(sessionTokenEventView("ev-2", "validate", "honoured", "HTTP 200 vs 401",
 		map[string]interface{}{
-			"probe_url":          "https://api-wallet-alpacax.staging-v2.tradetalk.us/v1/accounts/edd0edb9-7562-4c9f-a5cb-5c70d5996c08",
+			"probe_url":          "https://api-wallet-partnerx.staging-v2.northwind.example/v1/accounts/0acc0000-7562-4c9f-a5cb-000000000001",
 			"before_fingerprint": "e246a192",
 			"expired_by_clock":   true,
 		}, when))
@@ -733,7 +733,7 @@ func TestAnEventWithNoEvidenceStillMarshalsAsNone(t *testing.T) {
 	}
 	body := string(raw)
 	for _, want := range []string{
-		"edd0edb9-7562-4c9f-a5cb-5c70d5996c08", "api-wallet-alpacax.staging-v2.tradetalk.us",
+		"0acc0000-7562-4c9f-a5cb-000000000001", "api-wallet-partnerx.staging-v2.northwind.example",
 		"e246a192", "true",
 	} {
 		if !strings.Contains(body, want) {

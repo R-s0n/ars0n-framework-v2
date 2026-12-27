@@ -80,6 +80,13 @@ func CreateScopeTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	value, valueErr := NormalizeScopeTargetValue(payload.Type, payload.ScopeTarget)
+	if valueErr != nil {
+		http.Error(w, valueErr.Error(), http.StatusBadRequest)
+		return
+	}
+	payload.ScopeTarget = value
+
 	// MODE IS DEFAULTED AND VALIDATED HERE rather than being passed through untouched.
 	//
 	// The column carries CHECK (mode IN ('Passive','Active')), and this handler used to forward

@@ -333,11 +333,11 @@
       }
     },
     {
-      "typed": "@=authx.staging-v2.tradetalk.us",
+      "typed": "@=authx.staging-v2.northwind.example",
       "expect": {
         "effect": "auth",
         "kind": "host",
-        "value": "authx.staging-v2.tradetalk.us",
+        "value": "authx.staging-v2.northwind.example",
         "port": null,
         "within": null,
         "blast": "narrow"
@@ -1101,9 +1101,9 @@
     },
     {
       "rules": [
-        "@=authx.staging-v2.tradetalk.us"
+        "@=authx.staging-v2.northwind.example"
       ],
-      "subject": "https://authx.staging-v2.tradetalk.us/",
+      "subject": "https://authx.staging-v2.northwind.example/",
       "admitObserved": false,
       "observed": [],
       "expect": {

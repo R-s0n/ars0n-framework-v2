@@ -10,7 +10,7 @@ import (
 // Which map a session cookie lands in decides whether any scan ever sends it.
 //
 // For() checks byHost by exact host and byDomain by REGISTRABLE domain. Filing a cookie scoped to
-// "mobile.prod-one.countr.one" under byDomain meant the lookup went looking at byDomain["countr.one"]
+// "mobile.prod-one.fabrikam.example" under byDomain meant the lookup went looking at byDomain["fabrikam.example"]
 // and found nothing, so on every target that is not an apex domain, which is the normal case, the
 // Session Manager attached no cookie to anything. The feature looked configured and did nothing.
 
@@ -22,7 +22,7 @@ func newTestAuthContext() *ScopedAuthContext {
 }
 
 func TestHostScopedCookieIsFoundOnASubdomainTarget(t *testing.T) {
-	host := "mobile.prod-one.countr.one"
+	host := "mobile.prod-one.fabrikam.example"
 
 	c := newTestAuthContext()
 	c.addHostCookie(host, "sid=abc123")
@@ -37,13 +37,13 @@ func TestHostScopedCookieIsFoundOnASubdomainTarget(t *testing.T) {
 	}
 }
 
-// A Set-Cookie that declared Domain=.countr.one really is domain scoped, and must reach the
+// A Set-Cookie that declared Domain=.fabrikam.example really is domain scoped, and must reach the
 // subdomains the browser would send it to.
 func TestDomainScopedCookieReachesSubdomains(t *testing.T) {
 	c := newTestAuthContext()
-	c.addDomainCookie("countr.one", "sid=abc123")
+	c.addDomainCookie("fabrikam.example", "sid=abc123")
 
-	for _, host := range []string{"countr.one", "mobile.prod-one.countr.one", "api.countr.one"} {
+	for _, host := range []string{"fabrikam.example", "mobile.prod-one.fabrikam.example", "api.fabrikam.example"} {
 		material, why := c.For(host)
 		if material == nil || material.Cookies != "sid=abc123" {
 			t.Errorf("domain cookie did not reach %s (%s)", host, why)
@@ -54,10 +54,10 @@ func TestDomainScopedCookieReachesSubdomains(t *testing.T) {
 // ...and must not reach a different registrable domain.
 func TestDomainScopedCookieDoesNotCrossDomains(t *testing.T) {
 	c := newTestAuthContext()
-	c.addDomainCookie("countr.one", "sid=abc123")
+	c.addDomainCookie("fabrikam.example", "sid=abc123")
 
-	if material, _ := c.For("www.walmart.com"); material != nil {
-		t.Fatalf("a countr.one cookie reached walmart.com: %+v", material)
+	if material, _ := c.For("www.adatum.example"); material != nil {
+		t.Fatalf("a fabrikam.example cookie reached adatum.example: %+v", material)
 	}
 }
 
@@ -65,14 +65,14 @@ func TestDomainScopedCookieDoesNotCrossDomains(t *testing.T) {
 // to every host in a corpus is how an operator's session reaches a third party.
 func TestHeaderMaterialDoesNotTravel(t *testing.T) {
 	c := newTestAuthContext()
-	c.addHostHeader("api.countr.one", "Authorization", "Bearer secret")
+	c.addHostHeader("api.fabrikam.example", "Authorization", "Bearer secret")
 
-	if material, _ := c.For("api.countr.one"); material == nil ||
+	if material, _ := c.For("api.fabrikam.example"); material == nil ||
 		material.Headers["Authorization"] != "Bearer secret" {
 		t.Fatal("the header was not applied on its own host")
 	}
 	// A sibling subdomain shares the registrable domain, and must still not get the header.
-	if material, _ := c.For("mobile.countr.one"); material != nil && len(material.Headers) > 0 {
+	if material, _ := c.For("mobile.fabrikam.example"); material != nil && len(material.Headers) > 0 {
 		t.Fatalf("the header travelled to a sibling host: %+v", material.Headers)
 	}
 }
@@ -98,10 +98,10 @@ func TestCookiesAccumulateWithoutDuplicating(t *testing.T) {
 // with more labels is one host and goes to byHost. This mirrors the branch in ApplySessionTokens.
 func TestScopeRoutingMatchesRegistrableDomain(t *testing.T) {
 	cases := map[string]bool{ // scope -> is it a registrable domain
-		"countr.one":                 true,
+		"fabrikam.example":                 true,
 		"acme.test":                  true,
-		"mobile.prod-one.countr.one": false,
-		"api.countr.one":             false,
+		"mobile.prod-one.fabrikam.example": false,
+		"api.fabrikam.example":             false,
 		"example.co.uk":              true,
 		"app.example.co.uk":          false,
 	}

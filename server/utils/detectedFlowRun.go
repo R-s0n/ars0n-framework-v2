@@ -267,7 +267,7 @@ type DetectedFlowRunPlan struct {
 	ExclusionPatterns []string `json:"exclusion_patterns"`
 
 	// The programme's rules and where each field came from, so the plan can say "sending
-	// X-HackerOne-DailyPay-Research, set for this target" rather than leaving the operator to trust
+	// X-HackerOne-Wingtip-Research, set for this target" rather than leaving the operator to trust
 	// that it happened.
 	Engagement *ResolvedEngagementConfig `json:"engagement,omitempty"`
 

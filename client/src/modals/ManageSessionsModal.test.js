@@ -17,7 +17,7 @@ import ManageSessionsModal, { buildWire, storedCredentialSummary } from './Manag
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
 
-const TARGET_ID = '1e9b4bec-e8ca-41ac-9da3-744322637f2b';
+const TARGET_ID = '0a11ce00-e8ca-41ac-9da3-000000000001';
 const SHORT_VALUE = 'gho_16C7e42F292c6912';
 const LONG_VALUE = 'eyJhbGciOiJFUzI1NiJ9.eyJleHAiOjk5OTk5OTk5OTl9.c2lnbmF0dXJlLWJ5dGVz';
 
@@ -242,7 +242,7 @@ test('storedCredentialSummary tells an empty row from one holding a credential',
 const LABELLED_ROWS = [
   {
     id: 'tok-a',
-    name: 'authx bearer, account A (jim@tradetalk.test)',
+    name: 'authx bearer, account A (jim@northwind.test)',
     notes: 'party 5ddb1a67-0d26-8219-9b4f-579f98864c21, uid 579f9886. Minted via password at 13:27:30Z.',
     token_type: 'bearer',
     header_name: 'Authorization',
@@ -252,7 +252,7 @@ const LABELLED_ROWS = [
     token_value: LONG_VALUE,
     value_fingerprint: 'e246a192',
     value_length: LONG_VALUE.length,
-    scope_domains: ['app.staging-v2.tradetalk.us'],
+    scope_domains: ['app.staging-v2.northwind.example'],
     auth_flow_id: 'flow-1',
   },
 ];

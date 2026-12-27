@@ -24,13 +24,13 @@ func scopeFor(primary string, extra ...string) *ScanScope {
 }
 
 func TestScopeAllowsTheTargetAndItsSubdomains(t *testing.T) {
-	s := scopeFor("mobile.prod-one.countr.one")
+	s := scopeFor("mobile.prod-one.fabrikam.example")
 	for _, h := range []string{
-		"mobile.prod-one.countr.one", // itself
-		"countr.one",                 // the registrable domain
-		"api.countr.one",
-		"a.b.c.countr.one",
-		"MOBILE.PROD-ONE.COUNTR.ONE", // case
+		"mobile.prod-one.fabrikam.example", // itself
+		"fabrikam.example",                 // the registrable domain
+		"api.fabrikam.example",
+		"a.b.c.fabrikam.example",
+		"MOBILE.PROD-ONE.FABRIKAM.EXAMPLE", // case
 	} {
 		if !s.Allows(h) {
 			t.Errorf("%s should be in scope", h)
@@ -40,13 +40,13 @@ func TestScopeAllowsTheTargetAndItsSubdomains(t *testing.T) {
 
 // The hosts the live incident actually reached.
 func TestScopeRefusesTheHostsTheIncidentReached(t *testing.T) {
-	s := scopeFor("mobile.prod-one.countr.one")
+	s := scopeFor("mobile.prod-one.fabrikam.example")
 	for _, h := range []string{
-		"www.irs.gov", "www.walmart.com", "www.experian.com", "github.com",
+		"www.irs.gov", "www.adatum.example", "www.experian.com", "github.com",
 		"www.w3.org", "www.moneygram.com", "auth0.com", "cdn.klarna.com",
 		"app.launchdarkly.com", "maps.googleapis.com", "play.google.com",
 		"participant.connect.us-east-1.amazonaws.com", "one-web.app.link",
-		"www.onepay.com", "web.onefinance.com", // same company, different domain, still not this target
+		"www.fabrikam-pay.example", "web.onefinance.com", // same company, different domain, still not this target
 	} {
 		if s.Allows(h) {
 			t.Errorf("%s must be out of scope", h)
@@ -57,27 +57,27 @@ func TestScopeRefusesTheHostsTheIncidentReached(t *testing.T) {
 // A suffix match would accept this. The check is on label boundaries for exactly that reason:
 // an attacker-registered lookalike must never be treated as inside the target's domain.
 func TestScopeIsNotASuffixMatch(t *testing.T) {
-	s := scopeFor("mobile.prod-one.countr.one")
+	s := scopeFor("mobile.prod-one.fabrikam.example")
 	for _, h := range []string{
-		"notcountr.one",
-		"evilcountr.one",
-		"countr.one.attacker.test",
-		"xcountr.one",
+		"notfabrikam.example",
+		"evilfabrikam.example",
+		"fabrikam.example.attacker.test",
+		"xfabrikam.example",
 	} {
 		if s.Allows(h) {
-			t.Errorf("%s must not be treated as inside countr.one", h)
+			t.Errorf("%s must not be treated as inside fabrikam.example", h)
 		}
 	}
 }
 
 func TestScopeHonoursExplicitAllowances(t *testing.T) {
-	s := scopeFor("mobile.prod-one.countr.one", "*.onepay.com", "https://one.app/whatever")
-	for _, h := range []string{"onepay.com", "web.onepay.com", "one.app"} {
+	s := scopeFor("mobile.prod-one.fabrikam.example", "*.fabrikam-pay.example", "https://contoso.example/whatever")
+	for _, h := range []string{"fabrikam-pay.example", "web.fabrikam-pay.example", "contoso.example"} {
 		if !s.Allows(h) {
 			t.Errorf("%s was explicitly allowed and should be in scope", h)
 		}
 	}
-	if s.Allows("www.walmart.com") {
+	if s.Allows("www.adatum.example") {
 		t.Error("an explicit allowance must not widen the boundary to everything")
 	}
 }
@@ -104,7 +104,7 @@ func TestScopeAllowsURLHandlesJunk(t *testing.T) {
 		}
 	}
 	// The malformed row found in the live corpus: a wss:// URL with https:// prefixed onto it.
-	if s.AllowsURL("https://wss://web.onepay.com/iojs/star") {
+	if s.AllowsURL("https://wss://web.fabrikam-pay.example/iojs/star") {
 		t.Error("a malformed double-scheme URL must not pass the boundary")
 	}
 }
@@ -175,15 +175,15 @@ func TestNilScopeIsUnrestricted(t *testing.T) {
 // The SQL prefilter has to agree with Allows, or the queue and the enforcement disagree and every
 // out-of-scope row turns into a wasted transport error instead of a clean skip.
 func TestInScopeSQLMatchesAllows(t *testing.T) {
-	s := scopeFor("mobile.prod-one.countr.one")
+	s := scopeFor("mobile.prod-one.fabrikam.example")
 	sql := s.InScopeHostSQL("h")
 
-	for _, h := range []string{"countr.one", "mobile.prod-one.countr.one"} {
+	for _, h := range []string{"fabrikam.example", "mobile.prod-one.fabrikam.example"} {
 		if !strings.Contains(sql, "'"+h+"'") && !strings.Contains(sql, "'%."+RegistrableDomain(h)+"'") {
 			t.Errorf("SQL should cover %s: %s", h, sql)
 		}
 	}
-	if strings.Contains(sql, "walmart") {
+	if strings.Contains(sql, "adatum") {
 		t.Error("SQL must not cover hosts outside the boundary")
 	}
 	// A scope that permits nothing must produce a predicate that selects nothing, not TRUE.
@@ -194,9 +194,9 @@ func TestInScopeSQLMatchesAllows(t *testing.T) {
 }
 
 func TestScopeDescribeNamesTheBoundary(t *testing.T) {
-	s := scopeFor("mobile.prod-one.countr.one")
+	s := scopeFor("mobile.prod-one.fabrikam.example")
 	d := s.Describe()
-	if !strings.Contains(d, "mobile.prod-one.countr.one") || !strings.Contains(d, "*.countr.one") {
+	if !strings.Contains(d, "mobile.prod-one.fabrikam.example") || !strings.Contains(d, "*.fabrikam.example") {
 		t.Fatalf("the operator needs to see what the boundary is, got %q", d)
 	}
 }

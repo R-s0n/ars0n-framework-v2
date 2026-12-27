@@ -44,6 +44,12 @@
               "summary": "Add a target, run one scan, read the results. Everything on one page."
             },
             {
+              "path": "start/practice-targets",
+              "title": "Practice targets",
+              "type": "reference",
+              "summary": "Public sites whose owners invite you to scan them, with their rules."
+            },
+            {
               "path": "start/a-tour-of-the-app",
               "title": "A tour of the app",
               "type": "concept",

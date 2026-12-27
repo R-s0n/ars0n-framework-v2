@@ -123,8 +123,8 @@ func (c *ScopedAuthContext) ApplySessionTokens(scopeTargetID string) {
 				// and getting this wrong made the whole feature a no-op for its main use case.
 				//
 				// For() looks up byHost by exact host and byDomain by REGISTRABLE domain. A cookie
-				// scoped to "mobile.prod-one.countr.one" filed under byDomain is looked for at
-				// byDomain["countr.one"] and never found, so on any target that is not an apex
+				// scoped to "mobile.prod-one.fabrikam.example" filed under byDomain is looked for at
+				// byDomain["fabrikam.example"] and never found, so on any target that is not an apex
 				// domain, which is the normal case, no cookie was ever attached to anything.
 				//
 				// A Set-Cookie that declared Domain=.example.com genuinely is domain-scoped and

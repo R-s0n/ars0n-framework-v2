@@ -381,8 +381,8 @@ func TestComposedArgvCarriesTheWholeFragment(t *testing.T) {
 		},
 		{
 			name: "scroll anchor", fragment: "billing",
-			evidenceURL: "https://privatealps.net/dashboard/settings#billing",
-			want:        "https://privatealps.net/dashboard/settings#billing",
+			evidenceURL: "https://lucerne.example/dashboard/settings#billing",
+			want:        "https://lucerne.example/dashboard/settings#billing",
 		},
 		{
 			// The OAuth implicit grant, which is the case the insertion point exists for. Route is

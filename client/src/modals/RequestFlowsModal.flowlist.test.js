@@ -9,7 +9,7 @@ vi.mock('../components/RequestFlowChart', () => ({ default: () => null }));
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
 
-const target = { id: '1e9b4bec-e8ca-41ac-9da3-744322637f2b', scope_target: 'https://app.example.com' };
+const target = { id: '0a11ce00-e8ca-41ac-9da3-000000000001', scope_target: 'https://app.example.com' };
 
 // Both rows are copied from a real response of
 // GET /api/replay-request/{target}/flows?limit=200 against the running server, field for field.
@@ -26,7 +26,7 @@ const BUILT = {
   label: 'Built from captures',
   name: 'IDOR probe: OAuth client credentials',
   description: 'Built from 2 recorded request(s) on 2026-09-08 01:09',
-  host: 'app.staging-v2.tradetalk.us',
+  host: 'app.staging-v2.northwind.example',
   started_at: '2026-09-08T01:09:06.689239Z',
   ended_at: '2026-09-08T01:09:31.33941Z',
   duration_ms: 0,
@@ -54,7 +54,7 @@ const DETECTED = {
   root_capture_id: 'e0e9db8a-b697-4bee-b21b-dc08047c36dc',
   label: 'GET /dashboard/overview',
   name: '(Automated Flow Detected)',
-  host: 'app.staging-v2.tradetalk.us',
+  host: 'app.staging-v2.northwind.example',
   started_at: '2026-09-08T00:29:26.296Z',
   ended_at: '2026-09-08T00:44:14.427Z',
   duration_ms: 888131,
@@ -129,7 +129,7 @@ const BUILT_DETAIL = {
     scope_target_id: target.id,
     name: 'IDOR probe: OAuth client credentials',
     description: 'Built from 2 recorded request(s) on 2026-09-08 01:09',
-    base_url: 'https://app.staging-v2.tradetalk.us',
+    base_url: 'https://app.staging-v2.northwind.example',
     source: 'captures',
     step_count: 2,
     enabled_count: 2,
@@ -142,21 +142,21 @@ const BUILT_DETAIL = {
       step_order: 1,
       name: 'Control A details',
       enabled: true,
-      raw_request: 'GET /api/v1/accounts/aaa/details HTTP/1.1\r\nHost: app.staging-v2.tradetalk.us\r\nAuthorization: Bearer SECRET\r\n\r\n',
+      raw_request: 'GET /api/v1/accounts/aaa/details HTTP/1.1\r\nHost: app.staging-v2.northwind.example\r\nAuthorization: Bearer SECRET\r\n\r\n',
     },
     {
       id: 'step-2',
       step_order: 2,
       name: 'Test B details',
       enabled: true,
-      raw_request: 'GET /api/v1/accounts/bbb/details HTTP/1.1\r\nHost: app.staging-v2.tradetalk.us\r\nAuthorization: Bearer SECRET\r\n\r\n',
+      raw_request: 'GET /api/v1/accounts/bbb/details HTTP/1.1\r\nHost: app.staging-v2.northwind.example\r\nAuthorization: Bearer SECRET\r\n\r\n',
     },
   ],
   preview: [
     { step_id: 'step-1', step_order: 1, name: 'Control A details', method: 'GET', enabled: true, in_scope: true, conditions: 1 },
     { step_id: 'step-2', step_order: 2, name: 'Test B details', method: 'GET', enabled: true, in_scope: true, conditions: 4 },
   ],
-  scope_boundary: 'authored scope rules: =app.staging-v2.tradetalk.us',
+  scope_boundary: 'authored scope rules: =app.staging-v2.northwind.example',
   branch_note: '2 of 2 step(s) branch on their response.',
 };
 

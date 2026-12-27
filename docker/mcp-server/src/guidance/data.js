@@ -1003,7 +1003,7 @@ module.exports = {
       'framework renews headlessly: afterwards check_session_tokens refresh replays this flow, mints a ' +
       'fresh access token and rotates the refresh token, with no interactive login.',
     lies: 'It needs a capture that actually carries grant_type=refresh_token; a BFF / confidential-client ' +
-      'app (Nebius) never exposes one to the browser, so there is nothing to adopt and the refresh stays ' +
+      'app (Tailspin) never exposes one to the browser, so there is nothing to adopt and the refresh stays ' +
       'browser-recapture only. Check list_auth_flow_candidates oauth_role first.',
     next: 'check_session_tokens action:"refresh" on the anchor token',
     derived: true,

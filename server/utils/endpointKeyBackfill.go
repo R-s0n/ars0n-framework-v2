@@ -115,7 +115,7 @@ func BackfillEndpointKeysFor(scopeTargetID string) BackfillResult {
 		if !ok || id.Key == "" {
 			// A row whose URL cannot be canonicalised at all. It stays unkeyed and is marked so it
 			// stops being silently re-validated on every run: the live corpus holds a handful,
-			// including "https://wss://web.onepay.com/iojs/star", where a websocket URL had a
+			// including "https://wss://web.fabrikam-pay.example/iojs/star", where a websocket URL had a
 			// scheme prefixed onto it upstream.
 			out.Unusable++
 			_, _ = dbPool.Exec(context.Background(), `

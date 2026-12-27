@@ -30,12 +30,12 @@ import (
 //
 // WHAT THIS REPLACED, AND WHY. The judgement used to be a comparison of the LAST TWO LABELS of the
 // hostname, with a comment saying it "deliberately errs towards INCLUDING rather than excluding". On
-// a real engagement whose scope target is app.staging-v2.tradetalk.us, that admitted every
-// *.tradetalk.us host: authx, data, wallet-api, paper-api, api-wallet-alpacax and stream.data were
+// a real engagement whose scope target is app.staging-v2.northwind.example, that admitted every
+// *.northwind.example host: authx, data, wallet-api, paper-api, api-wallet-partnerx and stream.data were
 // all handed to the operator badged in_scope=true, and none of them is in the programme's scope.
 // Three operator overrides already said so and all three were invisible to that comparison:
 //
-//	scope_rules              - one enabled rule, "=app.staging-v2.tradetalk.us", exact host, and
+//	scope_rules              - one enabled rule, "=app.staging-v2.northwind.example", exact host, and
 //	                           because rules REPLACE the legacy boundary every other host is
 //	                           default_deny. The framework's own answer was already exact.
 //	scope_target_scope_hosts - authx, data and cognito-idp all stored at in_scope=false.

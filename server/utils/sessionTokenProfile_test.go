@@ -206,7 +206,7 @@ func TestJWTWithIatGivesAParsedTTL(t *testing.T) {
 // on 22. A TTL ladder that stops at exp minus iat reports UNKNOWN for the whole target.
 func TestJWTWithNoIatFallsBackToNbfAndSaysSo(t *testing.T) {
 	nbf := time.Date(2026, 9, 7, 23, 43, 0, 0, time.UTC)
-	tok := makeJWT(t, map[string]interface{}{"alg": "ES256", "typ": "JWT", "kid": "GZY3M2YCG2P5UXW3", "xv": "1"},
+	tok := makeJWT(t, map[string]interface{}{"alg": "ES256", "typ": "JWT", "kid": "KEYID0EXAMPLE001", "xv": "1"},
 		map[string]interface{}{
 			"aud": "app", "c": "x", "email": "someone@example.test", "g": "y",
 			"iss": "https://authx.example.test/v1", "jti": "j2", "sub": "u", "uid": "u",
@@ -913,7 +913,7 @@ func TestNoTestFixtureLooksLikeARealCredential(t *testing.T) {
 		makeSAML("2026-09-20T09:00:00Z", "2026-09-20T09:05:00Z", ""),
 	}
 	// Real issuers in this engagement are named in comments, never in a value.
-	forbidden := []string{"tradetalk", "alpaca", "authx.staging", "GZY3M2YCG2P5UXW3"}
+	forbidden := []string{"northwind", "northwind", "authx.staging", "KEYID0EXAMPLE001"}
 	for _, f := range fixtures {
 		for _, bad := range forbidden {
 			if strings.Contains(strings.ToLower(f), strings.ToLower(bad)) {
@@ -2645,7 +2645,7 @@ func TestAFloorSaysWhetherItBelongsToOneCredential(t *testing.T) {
 // Three of these measure a defect visible in the live credential list of 2026-09-20. Every fixture
 // below is a SHAPE taken from that list and rebuilt here; not one of them is a real value.
 
-// MEASURED ON THE LIVE ESTATE. The cookie jar of app.staging-v2.tradetalk.us carries
+// MEASURED ON THE LIVE ESTATE. The cookie jar of app.staging-v2.northwind.example carries
 //
 //	CognitoIdentityServiceProvider.<clientid>.<sub>.accessToken       3 segments, alg RS256
 //	CognitoIdentityServiceProvider.<clientid>.<sub>.idToken           3 segments, alg RS256

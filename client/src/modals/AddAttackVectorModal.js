@@ -4,7 +4,7 @@ import { AppModal, Button, Callout, SegmentedControl } from '../components/ui';
 
 const EXAMPLE = [
   'POST /cookieless/verify HTTP/1.1',
-  'Host: dev-partner-auth.one.app',
+  'Host: dev-partner-auth.contoso.example',
   'Content-Type: application/json',
   '',
   '{"email":"a@b.test","device_id":"1234"}',

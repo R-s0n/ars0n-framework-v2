@@ -1545,7 +1545,7 @@ func (f apiKeyFormat) matches(tok string) bool {
 // ---------------------------------------------------------------------------------------------
 //
 // MEASURED ON THE LIVE ESTATE, 2026-09-20. The Cognito family writes five things into the jar of
-// app.staging-v2.tradetalk.us, and only three of them are credentials:
+// app.staging-v2.northwind.example, and only three of them are credentials:
 //
 //	CognitoIdentityServiceProvider.<clientid>.<sub>.accessToken    a compact JWS, alg RS256
 //	CognitoIdentityServiceProvider.<clientid>.<sub>.idToken        a compact JWS, alg RS256
@@ -1682,7 +1682,7 @@ func credentialNameNamesAPrincipal(name string) (string, bool) {
 // "password" is a credential word and nothing here asked WHICH KIND of credential it names. Those
 // three are the device SRP secret an Amplify client presents to skip a second factor. Two facts
 // separate them from the session and both were read in SQL over 4,011 captured jars on
-// app.staging-v2.tradetalk.us: they are present in 43 captures whose jar carries no session token
+// app.staging-v2.northwind.example: they are present in 43 captures whose jar carries no session token
 // at all, where accessToken, idToken and refreshToken are present in exactly zero of those; and
 // the jar holds them for TWO distinct Cognito subjects, so one probe went out carrying two
 // people's device secrets.

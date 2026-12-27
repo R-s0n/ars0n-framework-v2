@@ -1222,7 +1222,7 @@ func vectorPathIsStaticAsset(path string) bool {
 //
 // Classified by BEHAVIOUR rather than by file extension. Excluding every .js and .css outright is the
 // obvious rule and it is wrong: on this target it threw away
-// /iojs/general5/wdp.js?tp_host=https://web.onepay.com/iojs, whose tp_host takes a URL and is exactly
+// /iojs/general5/wdp.js?tp_host=https://web.fabrikam-pay.example/iojs, whose tp_host takes a URL and is exactly
 // the shape a server-side request forgery or a script-source injection lives in. A script endpoint
 // that reads a meaningful parameter is a server-processed endpoint whatever it is named.
 //

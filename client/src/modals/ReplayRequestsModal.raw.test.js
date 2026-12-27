@@ -17,7 +17,7 @@ const CAPTURE = 'c1e1b0a2-1111-2222-3333-444444444444';
 
 const RAW = 'GET /api/v1/%2e%2e%2f_internal HTTP/1.1\r\nHost: app.example.com\r\n\r\n';
 const OTHER_RAW = 'POST /api/v1/assets/search HTTP/1.1\r\nHost: app.example.com\r\n\r\n{"q":"x"}';
-const CAPTURE_RAW = 'GET /dashboard/tickets HTTP/1.1\r\nHost: privatealps.net\r\n\r\n';
+const CAPTURE_RAW = 'GET /dashboard/tickets HTTP/1.1\r\nHost: lucerne.example\r\n\r\n';
 
 // jsdom normalises a textarea's value to bare LF on read. The bytes themselves are asserted on the
 // request bodies, which is where it matters.
@@ -50,8 +50,8 @@ describe('handing raw request bytes to the repeater', () => {
       if (u.includes('/captures?')) return respond({ captures: [], matched: 0, total: 0 });
       if (u.includes(`/capture/${CAPTURE}/raw`)) {
         return respond({
-          id: CAPTURE, url: 'https://privatealps.net/dashboard/tickets', method: 'GET',
-          base_url: 'https://privatealps.net', raw_request: CAPTURE_RAW,
+          id: CAPTURE, url: 'https://lucerne.example/dashboard/tickets', method: 'GET',
+          base_url: 'https://lucerne.example', raw_request: CAPTURE_RAW,
         });
       }
       if (u.includes('/versions') && method === 'GET') {

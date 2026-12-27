@@ -16,7 +16,7 @@ func feed(b *HostBudget, host string, n int, ms int64) {
 	}
 }
 
-// The exact production failure. mobile.prod-one.countr.one is a CDN-fronted SPA: GET / is a static
+// The exact production failure. mobile.prod-one.fabrikam.example is a CDN-fronted SPA: GET / is a static
 // shell at 20ms, real endpoints do work and answer at ~145ms. The old ladder read that as a 7x
 // collapse and aborted after 67 requests, leaving 2238 of 2282 endpoints unjudged.
 func TestFastHomePageDoesNotAbortAHealthyTarget(t *testing.T) {

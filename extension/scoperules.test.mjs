@@ -133,7 +133,7 @@ rule('  example.com  ', { effect: 'allow', kind: 'subtree', value: 'example.com'
 // auth effect: the @ prefix combines with every kind, and blast is classified exactly as an allow of
 // the same kind (auth never widens the scan boundary, but a wide auth pattern still records broadly).
 rule('@cognito-idp.us-east-1.amazonaws.com', { effect: 'auth', kind: 'subtree', value: 'cognito-idp.us-east-1.amazonaws.com', port: null, within: null, blast: BLAST.BOUNDED });
-rule('@=authx.staging-v2.tradetalk.us', { effect: 'auth', kind: 'host', value: 'authx.staging-v2.tradetalk.us', port: null, within: null, blast: BLAST.NARROW });
+rule('@=authx.staging-v2.northwind.example', { effect: 'auth', kind: 'host', value: 'authx.staging-v2.northwind.example', port: null, within: null, blast: BLAST.NARROW });
 rule('@*.okta.com', { effect: 'auth', kind: 'subdomains', value: 'okta.com', port: null, within: null, blast: BLAST.BOUNDED });
 rule('@~amazoncognito', { effect: 'auth', kind: 'contains', value: 'amazoncognito', port: null, within: null, blast: BLAST.WIDE });
 rule('@', { error: true });
@@ -250,7 +250,7 @@ verdict(['app.example.com', '@cognito-idp.us-east-1.amazonaws.com'], 'https://co
 verdict(['@cognito-idp.us-east-1.amazonaws.com'], 'https://x.cognito-idp.us-east-1.amazonaws.com/', false, 'rule_auth', { expectAuth: true });
 verdict(['@*.okta.com'], 'https://login.okta.com/', false, 'rule_auth', { expectAuth: true });
 verdict(['@*.okta.com'], 'https://okta.com/', false, 'default_deny');          // subdomains-only, not the apex
-verdict(['@=authx.staging-v2.tradetalk.us'], 'https://authx.staging-v2.tradetalk.us/', false, 'rule_auth', { expectAuth: true });
+verdict(['@=authx.staging-v2.northwind.example'], 'https://authx.staging-v2.northwind.example/', false, 'rule_auth', { expectAuth: true });
 
 // Deny beats auth: an explicit "never here" is stronger than "record for refresh", so the host is
 // neither scanned nor auth-reachable.

@@ -28,10 +28,10 @@ import PointersModal, {
 // 5. Nothing is re-derived: rank, grade, rule, attack path and next tool are the server's and the
 //    screen shows what it sent.
 
-const TARGET = { id: '1e9b4bec-e8ca-41ac-9da3-744322637f2b' };
+const TARGET = { id: '0a11ce00-e8ca-41ac-9da3-000000000001' };
 
 // Both fixtures are trimmed copies of real rows from
-// GET /attack-vectors/1e9b4bec-e8ca-41ac-9da3-744322637f2b/pointers on the measured corpus.
+// GET /attack-vectors/0a11ce00-e8ca-41ac-9da3-000000000001/pointers on the measured corpus.
 const REFLECTION = {
   id: 'reflection_probe:118bd186-ce37-4eaf-b141-ee920ae5144e',
   source: 'reflection_probe',
@@ -47,14 +47,14 @@ const REFLECTION = {
   why_ranked: '10 of 43. The value came back in a response the crawl had already stored.',
   vector_id: 'e44e97fd-ab82-4c41-8011-b2f18c501a84',
   method: 'GET',
-  url: 'https://app.h.test/api/v1/accounts/edd0edb9-7562-4c9f-a5cb-5c70d5996c08/trade_account/margin',
+  url: 'https://app.h.test/api/v1/accounts/0acc0000-7562-4c9f-a5cb-000000000001/trade_account/margin',
   domain: 'app.h.test',
   path: '/api/v1/accounts/{uuid}/trade_account/margin',
   insertion_point: 'path',
   parameter: '',
   slot_key: '',
   rule: 'A value the crawl sent was found echoed in the response the crawl stored.',
-  evidence: '{"id":"edd0edb9-7562-4c9f-a5cb-5c70d5996c08"',
+  evidence: '{"id":"0acc0000-7562-4c9f-a5cb-000000000001"',
   http_status: 200,
   content_type: 'application/json; charset=UTF-8',
   deliverable: true,
@@ -146,13 +146,13 @@ const LIST = {
 const REFLECTION_DETAIL = {
   pointer: REFLECTION,
   request: {
-    raw: 'GET /api/v1/accounts/edd0edb9-7562-4c9f-a5cb-5c70d5996c08/trade_account/margin HTTP/1.1\n'
+    raw: 'GET /api/v1/accounts/0acc0000-7562-4c9f-a5cb-000000000001/trade_account/margin HTTP/1.1\n'
       + 'Host: app.h.test\naccept: */*\n\n',
     origin: 'captured',
     note: 'The request the crawl stored for this vector.',
   },
   response: {
-    raw: '{"id":"edd0edb9-7562-4c9f-a5cb-5c70d5996c08","status":"ONBOARDING"}',
+    raw: '{"id":"0acc0000-7562-4c9f-a5cb-000000000001","status":"ONBOARDING"}',
     origin: 'evidence_snippet',
     note: 'A window around the match in a response the crawl had already stored. Not the whole body.',
   },
@@ -244,7 +244,7 @@ test('each filter narrows on its own field and an empty filter keeps every point
 test('the highlight terms come off the pointer, including the path segment the server templated', () => {
   // The path template carries {uuid} where the url carries the real value. That difference IS the
   // attacker-controlled value, and it is the string that came back in the response.
-  expect(markerTerms(REFLECTION)).toContain('edd0edb9-7562-4c9f-a5cb-5c70d5996c08');
+  expect(markerTerms(REFLECTION)).toContain('0acc0000-7562-4c9f-a5cb-000000000001');
 
   const query = {
     ...REFLECTION,
@@ -485,8 +485,8 @@ test('the marker is highlighted in the request and in the response', async () =>
   // Request, response and the reproduction block.
   expect(pres.length).toBeGreaterThanOrEqual(2);
   const marks = pres.slice(0, 2).map((pre) => [...pre.querySelectorAll('mark')].map((m) => m.textContent));
-  expect(marks[0]).toContain('edd0edb9-7562-4c9f-a5cb-5c70d5996c08');
-  expect(marks[1]).toContain('edd0edb9-7562-4c9f-a5cb-5c70d5996c08');
+  expect(marks[0]).toContain('0acc0000-7562-4c9f-a5cb-000000000001');
+  expect(marks[1]).toContain('0acc0000-7562-4c9f-a5cb-000000000001');
   // Marking the value did not eat the rest of the bytes.
   expect(pres[0].textContent).toContain('Host: app.h.test');
 });

@@ -24,7 +24,7 @@ import (
 // seven fresh credentials. That is the false clean this whole layer exists to close, arriving
 // through the count instead of through a classifier.
 //
-// MEASURED ON THE LIVE ESTATE, 2026-09-20. The cookie jar of app.staging-v2.tradetalk.us, read out
+// MEASURED ON THE LIVE ESTATE, 2026-09-20. The cookie jar of app.staging-v2.northwind.example, read out
 // of manual_crawl_captures, carries __stripe_sid (3875 captures), __stripe_mid (3976),
 // intercom-session-p7a9jdob (3789), intercom-device-id-p7a9jdob (3789) and
 // CognitoIdentityServiceProvider.<clientid>.LastAuthUser (3776) beside the tokens that ARE the
@@ -100,7 +100,7 @@ func TestTheWireLayerDeclinesACredentialItCannotLearnAnythingFrom(t *testing.T) 
 
 // THE LIVE JAR, END TO END THROUGH THE SPLITTER AND THE VERDICT.
 //
-// This is the cookie header of app.staging-v2.tradetalk.us with every value replaced by a shape of
+// This is the cookie header of app.staging-v2.northwind.example with every value replaced by a shape of
 // the same class and the same length class. What is asserted is the SET that reaches the wire: the
 // three Cognito tokens that are the session, and nothing belonging to Stripe, to Intercom or to the
 // Amplify bookkeeping beside them.
@@ -245,7 +245,7 @@ var liveCookieCorpus = []liveCookieName{
 	{name: "CognitoIdentityServiceProvider.7cd3keuknr18mv2boiaesbgce3.aaaaaaaa-bbbb-cccc-dddd-000000000002.userData", jws: false},
 	{name: "CognitoIdentityServiceProvider.7cd3keuknr18mv2boiaesbgce3.LastAuthUser", jws: false},
 	{name: "__cuid", jws: false},
-	{name: "_dailypay_session", jws: false},
+	{name: "_wingtip_session", jws: false},
 	{name: "__ddg1_", jws: false},
 	{name: "__ddg10_", jws: false},
 	{name: "__ddg2_", jws: false},
@@ -379,7 +379,7 @@ func TestTheWireRuleOverTheWholeLiveCookieCorpus(t *testing.T) {
 // =================================================================================================
 //
 // THE SHAPE BELOW IS REPRODUCED, NOT MEASURED HERE. Nothing in this round sent a request or read
-// the ars0n database. What the round 14 audit read in SQL on app.staging-v2.tradetalk.us is:
+// the ars0n database. What the round 14 audit read in SQL on app.staging-v2.northwind.example is:
 // an accessToken and an idToken whose exp minus iat is 300 seconds, a five segment JWE
 // refreshToken, and a randomPasswordKey; the newest capture 13h40m old; and the layer answering
 // "fresh=1, exhausted=false" with BOTH tokens that authenticate long dead. The last two carriers
@@ -418,7 +418,7 @@ func statusFor(host string, creds []triageFreshCred, expired int, declined []str
 // TestExhaustionFiresWhenNothingThisRunCanVerifyIsAliveEvenThoughTheSliceIsNotEmpty is defect B,
 // reproduced at the exact shape of the live estate.
 func TestExhaustionFiresWhenNothingThisRunCanVerifyIsAliveEvenThoughTheSliceIsNotEmpty(t *testing.T) {
-	const host = "app.staging-v2.tradetalk.us"
+	const host = "app.staging-v2.northwind.example"
 	t0 := time.Date(2026, 9, 20, 12, 9, 43, 0, time.UTC)
 
 	// The capture is fresh: two Cognito JWS with a 300 second life, and two carriers whose death
@@ -505,7 +505,7 @@ func TestAHostThatNeverHeldAVerifiableCredentialIsNotCalledExhausted(t *testing.
 // because there was nothing to substitute. In the partial one the run IS still substituting, so
 // that sentence would be a claim about the wire that nothing read.
 func TestTheTwoExhaustionsDoNotShareASentence(t *testing.T) {
-	const host = "app.staging-v2.tradetalk.us"
+	const host = "app.staging-v2.northwind.example"
 	t0 := time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)
 
 	// Both states are reached through the production decision rather than typed into a struct, so
@@ -815,7 +815,7 @@ func TestAFirstReadOfZeroVerifiableIsSaidOutLoud(t *testing.T) {
 // ROUND 16: WHAT THE CAPTURED JARS KNOW THAT THE NAME CANNOT
 // =================================================================================================
 //
-// MEASURED IN SQL over all 4,011 captured jars for app.staging-v2.tradetalk.us: 3,809 carry a
+// MEASURED IN SQL over all 4,011 captured jars for app.staging-v2.northwind.example: 3,809 carry a
 // compact JWS and 202 carry none. Every vendor cookie in that jar appears in the 202 and every
 // credential that IS the session appears in none of them. That is the reach the name rule does not
 // have: over 45 cookie names real applications deploy and 25 third-party names hardcoded nowhere,

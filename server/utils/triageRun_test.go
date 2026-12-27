@@ -1956,13 +1956,13 @@ func TestATemplatedPathIsResolvedFromTheVectorsOwnEvidence(t *testing.T) {
 	row := triageVectorRow{
 		ID: "v1", Method: http.MethodPost,
 		ComposedURL: "https://app.example.test/api/v1/accounts/{uuid}/orders",
-		EvidenceURL: "https://app.example.test/api/v1/accounts/edd0edb9-7562-4c9f-a5cb-5c70d5996c08/orders",
+		EvidenceURL: "https://app.example.test/api/v1/accounts/0acc0000-7562-4c9f-a5cb-000000000001/orders",
 	}
 	tmpl := triageRunTemplateFor(row)
 	if strings.ContainsAny(tmpl.URL, "{}") {
 		t.Fatalf("the request template still carries an unresolved template: %q. Every probe against every slot of this vector is refused before it reaches the wire", tmpl.URL)
 	}
-	if !strings.Contains(tmpl.URL, "edd0edb9-7562-4c9f-a5cb-5c70d5996c08") {
+	if !strings.Contains(tmpl.URL, "0acc0000-7562-4c9f-a5cb-000000000001") {
 		t.Errorf("the template was resolved to something other than the identifier the crawl actually observed: %q", tmpl.URL)
 	}
 
@@ -2238,7 +2238,7 @@ func TestTheOldEncoderChoiceStillReproducesTheRefusalsItCaused(t *testing.T) {
 	row := triageVectorRow{
 		ID: "v1", Method: http.MethodPost,
 		ComposedURL: "https://app.example.test/api/v1/accounts/{uuid}/orders?x=hello",
-		EvidenceURL: "https://app.example.test/api/v1/accounts/edd0edb9-7562-4c9f-a5cb-5c70d5996c08/orders?x=hello",
+		EvidenceURL: "https://app.example.test/api/v1/accounts/0acc0000-7562-4c9f-a5cb-000000000001/orders?x=hello",
 	}
 	before := EncodeSlotInto(RequestTemplate{Method: row.Method, URL: row.ComposedURL},
 		encTestSlot(triage.KindQuery), triage.EncodeQuery, []byte("payload"), triage.SlotOverrides{})

@@ -1167,11 +1167,11 @@ func TestTheFourHarmlessCognitoLeavesBecomeProbeableSlots(t *testing.T) {
 	for _, n := range names {
 		jar = append(jar, pool+"."+n+"=x")
 	}
-	raw := "GET /api/v1/account HTTP/1.1\r\nHost: app.staging-v2.tradetalk.us\r\n" +
+	raw := "GET /api/v1/account HTTP/1.1\r\nHost: app.staging-v2.northwind.example\r\n" +
 		"Cookie: " + strings.Join(jar, "; ") + "\r\n\r\n"
 
 	slots, _ := SlotsFor(triageVectorRow{
-		ID: "v1", Method: "GET", ComposedURL: "https://app.staging-v2.tradetalk.us/api/v1/account",
+		ID: "v1", Method: "GET", ComposedURL: "https://app.staging-v2.northwind.example/api/v1/account",
 		InsertionPoint: triage.KindCookie, RawRequest: []byte(raw),
 	}, triage.SlotEvidence{})
 

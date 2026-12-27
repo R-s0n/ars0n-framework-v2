@@ -239,7 +239,7 @@ type FlowDetectionPlan struct {
 	Config FlowDetectionConfig `json:"config"`
 
 	// Engagement is the programme's rules for this target and where each field came from, so the dry
-	// run can say "sending X-HackerOne-DailyPay-Research, set for this target" rather than leaving
+	// run can say "sending X-HackerOne-Wingtip-Research, set for this target" rather than leaving
 	// the operator to trust that it happened.
 	Engagement *ResolvedEngagementConfig `json:"engagement,omitempty"`
 
@@ -554,7 +554,7 @@ func flowDetectInfrastructure(rawURL string) (bool, string) {
 
 // flowResponseBlocked reports whether a response is the target REFUSING automated traffic rather than
 // answering: an auth/forbidden/rate/unavailable status, or a bot-management challenge body. It is what
-// lets a run notice it is being uniformly blocked - the console.nebius.com case, where Cloudflare
+// lets a run notice it is being uniformly blocked - the console.tailspin.example case, where Cloudflare
 // 403-challenges every scripted request - instead of recording hundreds of interstitials as if the
 // endpoints had been tested. It is a heuristic for pacing, never a security judgement.
 func flowResponseBlocked(resp ScanResponse) bool {
@@ -983,8 +983,8 @@ func PlanFlowDetection(scopeTargetID string, cfg FlowDetectionConfig) (*FlowDete
 	// that shows a number on screen and changes nothing on the wire.
 	//
 	// FAIL CLOSED. If the programme's rules cannot be read we do not send. A run that proceeds
-	// without them is a run that sends traffic to DailyPay without the header their brief calls
-	// mandatory, at a rate Assurant caps, and reports success. Same rule as the exclusion list below,
+	// without them is a run that sends traffic to Wingtip without the header their brief calls
+	// mandatory, at a rate Proseware caps, and reports success. Same rule as the exclusion list below,
 	// for the same reason.
 	engagement, err := ResolveEngagementConfig(scopeTargetID)
 	if err != nil {

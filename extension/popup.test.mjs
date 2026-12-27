@@ -476,8 +476,8 @@ section('a pasted block splits on newlines and commas');
   const context = buildContext(async () => ({ success: true }));
   const split = context.splitScopeRuleBlock;
 
-  check('one rule per line', split('=console.nebius.com\napi.nebius.cloud\n!dev.api.nebius.cloud'),
-    ['=console.nebius.com', 'api.nebius.cloud', '!dev.api.nebius.cloud']);
+  check('one rule per line', split('=console.tailspin.example\napi.tailspin-cloud.example\n!dev.api.tailspin-cloud.example'),
+    ['=console.tailspin.example', 'api.tailspin-cloud.example', '!dev.api.tailspin-cloud.example']);
   check('comma separated on one line', split('a.example.com, b.example.com,c.example.com'),
     ['a.example.com', 'b.example.com', 'c.example.com']);
   check('newlines and commas mixed', split('a.example.com, b.example.com\nc.example.com'),
@@ -534,12 +534,12 @@ section('adding a pasted block posts each rule and clears the box');
 
   context.document.getElementById('targetSelect').value = 'target-x';
   const input = context.document.getElementById('scopeRuleInput');
-  input.value = '=console.nebius.com\napi.nebius.cloud, !dev.api.nebius.cloud';
+  input.value = '=console.tailspin.example\napi.tailspin-cloud.example, !dev.api.tailspin-cloud.example';
 
   await context.addScopeRule();
 
   check('each rule was posted once', posted,
-    ['=console.nebius.com', 'api.nebius.cloud', '!dev.api.nebius.cloud']);
+    ['=console.tailspin.example', 'api.tailspin-cloud.example', '!dev.api.tailspin-cloud.example']);
   check('the box is cleared when all applied', input.value, '');
   check('the worker was told the boundary moved', worker.includes('refreshScopeRules'), true);
   check('the summary counts the additions', context.elements.get('scopeRulePreview').textContent, '3 added');

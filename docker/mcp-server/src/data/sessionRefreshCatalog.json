@@ -81,7 +81,7 @@
         "If a refresh_token was captured, the session can be renewed headlessly via the modelled refresh flow.",
         "Validate after each capture. Note the token mint host can be out of scope while the bearer is still in-scope-usable; capturing and using it is fine, probing the mint host is not."
       ],
-      "gotchas": ["The bearer is held in SPA memory, not localStorage, and the extension redacts it from JS; capture_oauth from the corpus is the only reliable bridge.", "Measured on Alpaca: authx bearer ~15 min, no refresh_token in the exchange, Cognito renews via browser cookies."]
+      "gotchas": ["The bearer is held in SPA memory, not localStorage, and the extension redacts it from JS; capture_oauth from the corpus is the only reliable bridge.", "Measured on Northwind: authx bearer ~15 min, no refresh_token in the exchange, Cognito renews via browser cookies."]
     },
     {
       "id": "saml",

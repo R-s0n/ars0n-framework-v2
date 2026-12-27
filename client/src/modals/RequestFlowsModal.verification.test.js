@@ -26,7 +26,7 @@ vi.mock('../components/RequestFlowChart', () => ({ default: () => null }));
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
 
-const target = { id: '1e9b4bec-e8ca-41ac-9da3-744322637f2b', scope_target: 'https://app.example.com' };
+const target = { id: '0a11ce00-e8ca-41ac-9da3-000000000001', scope_target: 'https://app.example.com' };
 
 const UNVERIFIED_ID = '3c92191a-739f-4378-b1c6-1a03fdceed28';
 const STALE_ID = '7ea1c83f-6a8e-42d7-8477-04e6703a78c0';
@@ -39,7 +39,7 @@ const builtRow = (id, name, verification, extra = {}) => ({
   root_capture_id: '',
   label: 'Built from captures',
   name,
-  host: 'app.staging-v2.tradetalk.us',
+  host: 'app.staging-v2.northwind.example',
   started_at: '2026-09-08T01:09:06.689239Z',
   ended_at: '2026-09-08T01:09:31.33941Z',
   duration_ms: 0,
@@ -88,7 +88,7 @@ const step = (id, order, name, extra = {}) => ({
   step_order: order,
   name,
   enabled: true,
-  raw_request: `GET /api/v1/accounts/${order}/details HTTP/1.1\r\nHost: app.staging-v2.tradetalk.us\r\n\r\n`,
+  raw_request: `GET /api/v1/accounts/${order}/details HTTP/1.1\r\nHost: app.staging-v2.northwind.example\r\n\r\n`,
   ...extra,
 });
 
@@ -97,7 +97,7 @@ const detailFor = (id, steps) => ({
     id,
     scope_target_id: target.id,
     name: 'a built flow',
-    base_url: 'https://app.staging-v2.tradetalk.us',
+    base_url: 'https://app.staging-v2.northwind.example',
     source: 'captures',
     step_count: steps.length,
     enabled_count: steps.length,
@@ -112,13 +112,13 @@ const detailFor = (id, steps) => ({
     // Read off the step's own bytes rather than hardcoded, so a fixture written as a POST is
     // previewed as a POST and the screen is judged on what the server would really send.
     method: String(s.raw_request || '').split(/\s+/, 1)[0] || 'GET',
-    host: 'app.staging-v2.tradetalk.us',
+    host: 'app.staging-v2.northwind.example',
     enabled: s.enabled !== false,
     in_scope: true,
     conditions: 2,
     ...(s.enabled === false ? { refusal: 'not sent: this step is turned off' } : {}),
   })),
-  scope_boundary: 'authored scope rules: =app.staging-v2.tradetalk.us',
+  scope_boundary: 'authored scope rules: =app.staging-v2.northwind.example',
 });
 
 const STALE_STEPS = [
@@ -460,7 +460,7 @@ describe('a built flow\'s map and its verification state', () => {
     // The dry run arrives with the steps, so there is no preview round trip and no way to press
     // send without the request count and the host already being readable.
     expect(text()).toContain('3 of 3 steps would be sent');
-    expect(text()).toContain('app.staging-v2.tradetalk.us');
+    expect(text()).toContain('app.staging-v2.northwind.example');
     expect(text()).toContain('This sends real requests to the target.');
   });
 
@@ -490,7 +490,7 @@ describe('a built flow\'s map and its verification state', () => {
     const withWrite = [
       step('cccc0000-0000-0000-0000-000000000001', 1, 'Read the account'),
       step('cccc0000-0000-0000-0000-000000000002', 2, 'Update the account', {
-        raw_request: 'POST /api/v1/accounts/2/details HTTP/1.1\r\nHost: app.staging-v2.tradetalk.us\r\n'
+        raw_request: 'POST /api/v1/accounts/2/details HTTP/1.1\r\nHost: app.staging-v2.northwind.example\r\n'
           + 'Content-Type: application/json\r\nContent-Length: 21\r\n\r\n{"nickname":"changed"}',
       }),
     ];

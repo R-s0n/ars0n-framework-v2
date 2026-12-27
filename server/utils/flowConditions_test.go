@@ -1097,7 +1097,7 @@ func TestFlowConditionEngagementUserAgentRules(t *testing.T) {
 		t.Errorf("the default User-Agent overwrote a recorded one:\n%s", untouched)
 	}
 
-	ua := "dailypay-research/1.0"
+	ua := "wingtip-research/1.0"
 	configured := ResolveEngagementFrom(&EngagementOverrides{CustomUserAgent: &ua}, EngagementGlobals{})
 	replaced, notes := applyEngagementToRawRequest(recorded, configured)
 	if !strings.Contains(replaced, "User-Agent: "+ua) {

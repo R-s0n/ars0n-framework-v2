@@ -1348,7 +1348,7 @@ func runSessionTokenValidation(token SessionToken) (string, string, map[string]i
 	// every host the crawls ever saw.
 	//
 	// MEASURED on the engaged target: 5 distinct auth-required hosts, and the ORDER BY url LIMIT 1
-	// picks api-wallet-alpacax.staging-v2.tradetalk.us, which is explicitly OUT OF SCOPE on that
+	// picks api-wallet-partnerx.staging-v2.northwind.example, which is explicitly OUT OF SCOPE on that
 	// programme. Each validation sends two requests, the authenticated arm and the control, so
 	// every session health check was two requests at a host the operator never authorised.
 	//
@@ -2211,8 +2211,8 @@ func writeSessionTokenJSON(w http.ResponseWriter, status int, payload interface{
 // authRequiredProbeURL finds a validated auth-gated endpoint to use as the discriminating probe.
 //
 // Host-filtered on purpose. The cookie being validated applies only to its own host, so probing a
-// gated endpoint on a DIFFERENT in-scope host (auth.nebius.com when the token is for
-// console.nebius.com) sends the cookie nowhere, both arms come back identical, and a live token
+// gated endpoint on a DIFFERENT in-scope host (auth.tailspin.example when the token is for
+// console.tailspin.example) sends the cookie nowhere, both arms come back identical, and a live token
 // measures as not-honoured. Only GET/HEAD, because the validator sends GET: a POST-only gateway
 // answers 404/405 to a GET whether or not the caller is authenticated, so it discriminates nothing.
 func authRequiredProbeURL(scopeTargetID, host string) string {

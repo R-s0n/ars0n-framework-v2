@@ -16,7 +16,7 @@ const IDENTITY = {
   guess_note: 'uuid_v4: not enumerable. A valid id must be leaked before this can be tested.',
   id_leaked: true,
   id_leak_source: 'GET /api/v1/accounts',
-  known_id_value: 'edd0edb9-7562-4c9f-a5cb-5c70d5996c08',
+  known_id_value: '0acc0000-7562-4c9f-a5cb-000000000001',
   auth_caveat: 'The corpus shows this endpoint carried client-sent auth (an Authorization header '
     + 'or bearer). That is NOT proof the server enforces authorization on it.',
   operator_action: "Replay this request with a SECOND identity's session and diff the response "
@@ -45,7 +45,7 @@ afterEach(() => {
 
 test('the IDOR block names the id to swap and the tier, and says it is client-sent not enforced', () => {
   const text = draw(<IdentityBlock identity={IDENTITY} />).textContent;
-  expect(text).toContain('edd0edb9-7562-4c9f-a5cb-5c70d5996c08');
+  expect(text).toContain('0acc0000-7562-4c9f-a5cb-000000000001');
   expect(text).toContain('id in path');
   // A uuid_v4 is a LEAD that needs a leak, not a hot finding.
   expect(text).toContain('guessability LOW');

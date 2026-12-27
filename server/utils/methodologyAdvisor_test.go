@@ -180,7 +180,7 @@ func TestNoHashRoutingMeansNoFragmentGap(t *testing.T) {
 
 // And where a fragment WAS observed, the zero is a real gap and is raised in its own words.
 //
-// This is the privatealps.net state, measured the same day: 7 observations, 0 fragment vectors,
+// This is the lucerne.example state, measured the same day: 7 observations, 0 fragment vectors,
 // because consolidation had not been run since the fragment point existed.
 func TestAnObservedFragmentWithNoVectorIsAGap(t *testing.T) {
 	s := TargetState{

@@ -9,16 +9,16 @@ let pass = 0;
 const ok = (label, cond) => { assert.ok(cond, label); pass++; };
 
 // --- egress allowlist match ---
-const allow = ['app.staging-v2.tradetalk.us', 'tradetalk.us', 'cognito-idp.us-east-1.amazonaws.com'];
-ok('exact in-scope host allowed', hostMatches('app.staging-v2.tradetalk.us', allow));
-ok('subdomain of an allowed suffix allowed', hostMatches('x.tradetalk.us', allow));
+const allow = ['app.staging-v2.northwind.example', 'northwind.example', 'cognito-idp.us-east-1.amazonaws.com'];
+ok('exact in-scope host allowed', hostMatches('app.staging-v2.northwind.example', allow));
+ok('subdomain of an allowed suffix allowed', hostMatches('x.northwind.example', allow));
 ok('exact auth host allowed', hostMatches('cognito-idp.us-east-1.amazonaws.com', allow));
 ok('unrelated host REFUSED', !hostMatches('evil.example.com', allow));
-ok('label-boundary: nottradetalk.us is NOT inside tradetalk.us', !hostMatches('nottradetalk.us', allow));
-ok('a lookalike suffix is refused', !hostMatches('tradetalk.us.evil.com', allow));
-ok('empty allowlist refuses everything (fail closed)', !hostMatches('app.staging-v2.tradetalk.us', []));
+ok('label-boundary: notnorthwind.example is NOT inside northwind.example', !hostMatches('notnorthwind.example', allow));
+ok('a lookalike suffix is refused', !hostMatches('northwind.example.evil.com', allow));
+ok('empty allowlist refuses everything (fail closed)', !hostMatches('app.staging-v2.northwind.example', []));
 ok('empty host refused', !hostMatches('', allow));
-ok('case-insensitive match', hostMatches('APP.Staging-v2.TradeTalk.us', allow));
+ok('case-insensitive match', hostMatches('APP.Staging-v2.northwind.example', allow));
 
 // --- hostOf ---
 ok('hostOf parses a url', hostOf('https://app.example.com/x?y=1') === 'app.example.com');
@@ -47,7 +47,7 @@ ok('unrecognised sameSite omitted', c2.sameSite === undefined);
 
 // --- login config validation (the sequence interpreter, no network) ---
 const goodLogin = {
-  login_url: 'https://app.staging-v2.tradetalk.us/login',
+  login_url: 'https://app.staging-v2.northwind.example/login',
   steps: [
     { selector: '#username', action: 'type', value_ref: 'username' },
     { selector: '#password', action: 'type', value_ref: 'password' },

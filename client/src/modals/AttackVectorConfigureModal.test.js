@@ -8,7 +8,7 @@ import AttackVectorConfigureModal, {
 // on mount, and one of them white-screened the whole URL workflow.
 //
 // The fixtures below are shaped from the LIVE responses: GET /triage/{id}/settings measured on
-// 1e9b4bec-e8ca-41ac-9da3-744322637f2b, and GET /{category}/{id}/{tool}/selection, whose handler
+// 0a11ce00-e8ca-41ac-9da3-000000000001, and GET /{category}/{id}/{tool}/selection, whose handler
 // (GetVectorSelection) is the one the endpoint tab reads. Every count in the selection fixture is
 // different from every other, because a fixture where selected equals eligible would let a screen
 // that renders one number twice pass.

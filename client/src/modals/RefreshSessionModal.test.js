@@ -16,7 +16,7 @@ import RefreshSessionModal, { wireSummary } from './RefreshSessionModal';
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
 
-const TARGET_ID = '1e9b4bec-e8ca-41ac-9da3-744322637f2b';
+const TARGET_ID = '0a11ce00-e8ca-41ac-9da3-000000000001';
 
 const SHORT_VALUE = 'gho_16C7e42F292c6912';
 const LONG_VALUE = 'eyJhbGciOiJFUzI1NiJ9.eyJleHAiOjk5OTk5OTk5OTl9.c2lnbmF0dXJlLWJ5dGVz';

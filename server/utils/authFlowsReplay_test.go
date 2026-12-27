@@ -92,10 +92,10 @@ func TestRawRequestProblemExplainsWhatIsWrong(t *testing.T) {
 // The step's own Host decides where it goes. base_url as an override sent every step of a
 // cross-host flow to the scope target, which is never where step one belongs.
 func TestResolveBaseURLPrefersTheStepsOwnHost(t *testing.T) {
-	step := "POST /cookieless/start HTTP/1.1\r\nHost: dev-partner-auth.one.app\r\n\r\n"
+	step := "POST /cookieless/start HTTP/1.1\r\nHost: dev-partner-auth.contoso.example\r\n\r\n"
 
-	got := resolveBaseURL(step, "https://global.cdn.mercury-dev.countr.one")
-	if got != "https://dev-partner-auth.one.app" {
+	got := resolveBaseURL(step, "https://global.cdn.mercury-dev.fabrikam.example")
+	if got != "https://dev-partner-auth.contoso.example" {
 		t.Errorf("resolveBaseURL = %q, want the step's own host", got)
 	}
 }

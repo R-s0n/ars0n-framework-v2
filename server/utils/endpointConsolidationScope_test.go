@@ -125,7 +125,7 @@ func TestHostIsSyntacticallyValid(t *testing.T) {
 	}{
 		{"10.0.0.18", true},
 		{"example.com", true},
-		{"api.dev.countr.one", true},
+		{"api.dev.fabrikam.example", true},
 		{"localhost", true},
 		{"xn--80ak6aa92e.com", true},
 		{"my_service.internal", true},

@@ -56,7 +56,7 @@ module.exports = {
     // choose what to run and what to file, and it is inherited by every action of this tool, so
     // eligibility, run and results all carry it without four copies.
     //
-    // MEASURED, live database, scope target 1e9b4bec: 75 cookie and 55 header vectors against 32
+    // MEASURED, live database, scope target 0a11ce00: 75 cookie and 55 header vectors against 32
     // query and 53 path, and zero fragment. The corpus itself points the budget at the one class
     // that is worth nothing until a chain is named.
     rule: 'WEAPONISABLE MEANS THE ATTACKER CONTROLS THE URL, because a URL is what you put in a '
@@ -555,14 +555,14 @@ module.exports = {
     // order is chosen, and it is deliberately a companion to manage_xss's rule rather than a copy
     // of it: that one says what is REPORTABLE, this one says what to spend the budget on first.
     //
-    // MEASURED, live database, scope target 1e9b4bec: avg(array_length(parameters,1)) is 22.1 on
+    // MEASURED, live database, scope target 0a11ce00: avg(array_length(parameters,1)) is 22.1 on
     // the 75 cookie vectors (max 23) against 3.3 on the 32 query vectors, and xssCompose.go:134
     // emits one -p per parameter name, so the cost per cookie vector is roughly seven times the
     // cost per query vector before a single payload is chosen.
     rule: 'SPEND THE BUDGET ON THE URL-BORNE INSERTION POINTS FIRST. query, path and fragment are '
       + 'the ones an attacker can put in a link, so a finding there needs no chain; cookie and '
       + 'header need one named before they are worth reporting. The corpus pushes the other way and '
-      + 'the cost is measured rather than estimated: on scope target 1e9b4bec the 75 cookie vectors '
+      + 'the cost is measured rather than estimated: on scope target 0a11ce00 the 75 cookie vectors '
       + 'carry 22.1 parameters each on average against 3.3 on the 32 query vectors, and one -p is '
       + 'emitted per parameter, so cookie vectors are about 1658 of the roughly 1890 parameter '
       + 'slots in the whole vector list. ORDER the run on this, do not deselect on it: a cookie '

@@ -42,13 +42,13 @@ const LONG_VALUE = 'eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlLWJ5dGVz';
 // trying.
 const HUGE_VALUE = `eyJhbGciOiJFUzI1NiJ9.${'A'.repeat(4000)}.sig`;
 
-const TARGET_ID = '1e9b4bec-e8ca-41ac-9da3-744322637f2b';
+const TARGET_ID = '0a11ce00-e8ca-41ac-9da3-000000000001';
 const TOKEN_ID = '7d0c6b1e-2f44-4a2e-9a55-0b1d2c3e4f50';
 
 // The operator's own strings, as they sit in the live database: a label that tells two accounts
 // apart by address, a note carrying the subject id the session belongs to, and a credential name
 // with the account in the middle of it, which is what Amplify's storage key looks like.
-const ADDRESS = 'rs0n.evolv3@gmail.com';
+const ADDRESS = 'researcher@example.com';
 const LABEL = `authx bearer, account A (${ADDRESS})`;
 const SUBJECT = 'd4189418-5001-7019-d7ee-ce3897389622';
 const NOTES = `party party:d0a570f6-147d-4cf5-9801-588b9500a9d6, uid ${SUBJECT}.`;
