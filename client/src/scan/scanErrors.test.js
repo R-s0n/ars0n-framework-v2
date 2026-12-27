@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { fromLegacyRow } from './adapters';
 import { explainScanError } from './scanErrors';
 
 const NO_KEY = 'No API key is set. Add one in Settings, API keys.';
@@ -30,5 +31,21 @@ describe('explainScanError', () => {
     expect(some.summary).toContain('failed for some domains');
     const all = explainScanError('katana-company', 'Katana failed for every domain: a.test (timed out).');
     expect(all.summary).toContain('failed for every domain');
+    const incomplete = explainScanError('katana-company', 'Katana did not finish 1 of 3 domains: a.test (stopped at the 10 minute limit). What it found was added to the earlier results, but these domains are incomplete.');
+    expect(incomplete.summary).toContain('What it found is kept');
+  });
+
+  it('says that selected Nuclei assets were skipped, not that Nuclei stopped', () => {
+    expect(explainScanError('nuclei', '2 of 5 selected assets no longer exist and were not scanned.').summary).toContain('no longer exist');
+    expect(explainScanError('nuclei', '1 of 5 selected assets have no address to scan.').summary).toContain('have no address');
+  });
+
+  it('shows a finished scan that missed part of its work as partial', () => {
+    const snap = (toolKey, status, error) => fromLegacyRow({ toolKey, row: { scan_id: '1', status, error }, rows: [] });
+    expect(snap('katana-company', 'success', 'Katana failed for 1 of 2 domains: a.test (no page could be loaded).'))
+      .toMatchObject({ status: 'partial', partialReason: 'the scan failed for some domains and kept their earlier results' });
+    expect(snap('nuclei', 'success', '1 of 5 selected assets no longer exist and were not scanned.').status).toBe('partial');
+    expect(snap('nuclei', 'failed', 'failed to convert targets: 5 of 5 selected assets no longer exist and were not scanned.').status).toBe('failed');
+    expect(snap('nuclei', 'success', '').status).toBe('completed');
   });
 });

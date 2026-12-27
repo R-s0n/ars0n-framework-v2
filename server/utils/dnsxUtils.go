@@ -135,23 +135,31 @@ func ExecuteDNSxCompanyScan(scanID string, domains []string, scopeTargetID strin
 		if ScanStopped(ctx, "dnsx_company", scanID) {
 			break
 		}
-		if run.Err != nil {
+		output, partial, ok := companyDomainOutput(run)
+		if !ok {
 			log.Printf("[DNSX-COMPANY] [ERROR] DNSx scan failed for domain %s: %v", domain, run.Err)
 			log.Printf("[DNSX-COMPANY] [ERROR] stderr output: %s", run.Stderr)
-			failures = append(failures, companyDomainFailure{domain, companyDomainFailureReason(run)})
+			failures = append(failures, companyDomainFailure{Domain: domain, Reason: companyDomainFailureReason(run)})
 			continue
 		}
 
-		result := companyDomainText(run.Stdout)
-		log.Printf("[DNSX-COMPANY] [INFO] DNSx scan completed for domain %s", domain)
+		result := companyDomainText(output)
+		log.Printf("[DNSX-COMPANY] [INFO] DNSx scan ended for domain %s (stopped at the time limit: %v)", domain, partial)
 		log.Printf("[DNSX-COMPANY] [DEBUG] Raw output length: %d bytes", len(result))
 
 		dnsRecords := ParseDNSxResultsDomainCentric(domain, result)
-		if reason, ok := storeCompanyDomain("DNSX-COMPANY", domain, func(tx pgx.Tx) error {
-			return replaceDNSxDomain(tx, scopeTargetID, domain, scanID, result, dnsRecords)
-		}); !ok {
-			failures = append(failures, companyDomainFailure{domain, reason})
+		if partial && len(dnsRecords) == 0 {
+			failures = append(failures, companyDomainFailure{Domain: domain, Reason: companyDomainFailureReason(run)})
 			continue
+		}
+		if reason, ok := storeCompanyDomain("DNSX-COMPANY", domain, func(tx pgx.Tx) error {
+			return storeDNSxDomain(tx, scopeTargetID, domain, scanID, result, dnsRecords, partial)
+		}); !ok {
+			failures = append(failures, companyDomainFailure{Domain: domain, Reason: reason})
+			continue
+		}
+		if partial {
+			failures = append(failures, companyDomainFailure{Domain: domain, Reason: companyDomainFailureReason(run), Partial: true})
 		}
 		allDNSRecords = append(allDNSRecords, dnsRecords...)
 		ReportScanProgress(ctx, "dnsx_company", scanID, i+1, len(domains), "Domain", domain)
@@ -176,7 +184,7 @@ func ExecuteDNSxCompanyScan(scanID string, domains []string, scopeTargetID strin
 
 	result := map[string]interface{}{
 		"dns_records":     deduplicatedDNSRecords,
-		"domains_scanned": len(domains) - len(failures),
+		"domains_scanned": companyDomainsStored(failures, len(domains)),
 		"summary": map[string]int{
 			"total_dns_records": len(deduplicatedDNSRecords),
 			"a_records":         countRecordsByType(deduplicatedDNSRecords, "A"),
@@ -259,18 +267,24 @@ func countRecordsByType(records []DNSxDNSRecord, recordType string) int {
 	return count
 }
 
-// replaceDNSxDomain replaces everything stored for one domain. The DNS records go with the domain
-// result, which they reference.
-func replaceDNSxDomain(tx pgx.Tx, scopeTargetID, domain, scanID, rawOutput string, dnsRecords []DNSxDNSRecord) error {
+// storeDNSxDomain replaces everything stored for one domain. The DNS records go with the domain
+// result, which they reference. A partial run only adds to what is there.
+func storeDNSxDomain(tx pgx.Tx, scopeTargetID, domain, scanID, rawOutput string, dnsRecords []DNSxDNSRecord, partial bool) error {
 	ctx := context.Background()
-	if _, err := tx.Exec(ctx,
-		`DELETE FROM dnsx_company_domain_results WHERE scope_target_id = $1 AND domain = $2`,
-		scopeTargetID, domain); err != nil {
-		return err
+	if !partial {
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM dnsx_company_domain_results WHERE scope_target_id = $1 AND domain = $2`,
+			scopeTargetID, domain); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO dnsx_company_domain_results (scope_target_id, domain, last_scanned_at, last_scan_id, raw_output, created_at, updated_at)
-		 VALUES ($1, $2, NOW(), $3, $4, NOW(), NOW())`,
+		`INSERT INTO dnsx_company_domain_results AS stored (scope_target_id, domain, last_scanned_at, last_scan_id, raw_output, created_at, updated_at)
+		 VALUES ($1, $2, NOW(), $3, $4, NOW(), NOW())
+		 ON CONFLICT (scope_target_id, domain) DO UPDATE SET
+			last_scan_id = EXCLUDED.last_scan_id,
+			raw_output = COALESCE(stored.raw_output || E'\n', '') || EXCLUDED.raw_output,
+			last_scanned_at = NOW(), updated_at = NOW()`,
 		scopeTargetID, domain, scanID, rawOutput); err != nil {
 		return err
 	}

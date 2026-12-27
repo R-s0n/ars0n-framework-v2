@@ -372,8 +372,9 @@ func init() {
 				"command line that does nothing.\n" +
 				"3. It passes -v, which measurably does nothing on v1.7.0: request, response.headers and " +
 				"response.body all appear with -j alone.\n" +
-				"4. Each domain has a 10 minute limit. A crawl that reaches it counts as failed, so set " +
-				"crawlDurationSeconds below 600 to keep what a long crawl found.\n" +
+				"4. Each domain has a 10 minute limit. The runner passes -ct 540, so a long crawl ends by itself " +
+				"and keeps what it found. A domain that is stopped at the limit is reported as incomplete and " +
+				"what it found is added to its earlier results.\n" +
 				"5. It never passes -kf, so robots.txt and sitemap.xml are never crawled, while the URL workflow " +
 				"defaults knownFiles to 'all'. Two workflows, same binary, different behaviour, no stated reason.\n" +
 				"6. FIXED: it never passed -duc, so every katana process could contact the update endpoint before " +

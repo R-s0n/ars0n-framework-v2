@@ -7,7 +7,9 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -109,6 +111,9 @@ func RunKatanaCompanyScan(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"scan_id": scanID})
 }
 
+// katanaParallelDomains is how many domains of one scan are crawled at the same time.
+const katanaParallelDomains = 3
+
 func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID string) {
 	log.Printf("[KATANA-COMPANY] [INFO] Starting Katana Company scan execution (scan ID: %s) for %d domains", scanID, len(domains))
 	startTime := time.Now()
@@ -151,11 +156,36 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 	settingsRecorded := false
 	var failures []companyDomainFailure
 
+	var progressMu sync.Mutex
+	finished, running := 0, []string{}
+	reportProgress := func(domain string, started bool) {
+		progressMu.Lock()
+		defer progressMu.Unlock()
+		if started {
+			running = append(running, domain)
+		} else {
+			finished++
+			if i := slices.Index(running, domain); i >= 0 {
+				running = slices.Delete(running, i, i+1)
+			}
+		}
+		ReportScanStep(ctx, "katana_company", scanID, finished, len(domains), "Domain", strings.Join(running, ", "))
+	}
+
+	// Each crawl writes only its own element, and they are read after the last crawl ended.
+	crawls := make([]katanaDomainCrawl, len(domains))
+	slots := make(chan struct{}, katanaParallelDomains)
+	var crawling sync.WaitGroup
+
 	for i, domain := range domains {
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+		}
 		if ScanStopped(ctx, "katana_company", scanID) {
 			break
 		}
-		ReportScanProgress(ctx, "katana_company", scanID, i, len(domains), "Domain", domain)
+		reportProgress(domain, true)
 		log.Printf("[KATANA-COMPANY] [INFO] Processing domain %d/%d: %s", i+1, len(domains), domain)
 
 		// Ensure domain has protocol
@@ -171,36 +201,27 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 			settingsRecorded = true
 		}
 		log.Printf("[KATANA-COMPANY] [INFO] Executing command: %s", strings.Join(argv, " "))
-		run := runCompanyDomainTool(ctx, scanID, 10*time.Minute, argv, "")
-		commandsExecuted = append(commandsExecuted, run.Command)
-		if ScanStopped(ctx, "katana_company", scanID) {
-			break
-		}
-		if run.Err != nil {
-			log.Printf("[KATANA-COMPANY] [ERROR] Katana scan failed for domain %s: %v", domain, run.Err)
-			log.Printf("[KATANA-COMPANY] [ERROR] stderr output: %s", run.Stderr)
-			failures = append(failures, companyDomainFailure{domain, companyDomainFailureReason(run)})
-			continue
-		}
 
-		log.Printf("[KATANA-COMPANY] [INFO] Katana scan completed for domain %s", domain)
-		log.Printf("[KATANA-COMPANY] [DEBUG] Raw output length: %d bytes", len(run.Stdout))
+		crawling.Add(1)
+		go func() {
+			defer crawling.Done()
+			defer func() { <-slots }()
+			crawls[i] = crawlKatanaDomain(ctx, scanID, scopeTargetID, domain, argv)
+			if !crawls[i].stopped {
+				reportProgress(domain, false)
+			}
+		}()
+	}
+	crawling.Wait()
 
-		cloudAssets, pages := ParseKatanaResults(domain, run.Stdout)
-		if pages == 0 {
-			// Katana exits 0 when the site never answered, so an empty crawl is not proof that the old
-			// assets are gone.
-			failures = append(failures, companyDomainFailure{domain, "no page could be loaded"})
-			continue
+	for _, crawl := range crawls {
+		if crawl.command != "" {
+			commandsExecuted = append(commandsExecuted, crawl.command)
 		}
-		if reason, ok := storeCompanyDomain("KATANA-COMPANY", domain, func(tx pgx.Tx) error {
-			return replaceKatanaDomain(tx, scopeTargetID, domain, cloudAssets)
-		}); !ok {
-			failures = append(failures, companyDomainFailure{domain, reason})
-			continue
+		if crawl.failure != nil {
+			failures = append(failures, *crawl.failure)
 		}
-		allCloudAssets = append(allCloudAssets, cloudAssets...)
-		ReportScanProgress(ctx, "katana_company", scanID, i+1, len(domains), "Domain", domain)
+		allCloudAssets = append(allCloudAssets, crawl.assets...)
 	}
 
 	log.Printf("[KATANA-COMPANY] [INFO] Found %d cloud assets", len(allCloudAssets))
@@ -221,7 +242,7 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 
 	result := map[string]interface{}{
 		"cloud_assets":    deduplicatedCloudAssets,
-		"domains_scanned": len(domains) - len(failures),
+		"domains_scanned": companyDomainsStored(failures, len(domains)),
 		"summary": map[string]int{
 			"total_cloud_assets": len(deduplicatedCloudAssets),
 			"aws_assets":         countAssetsByService(deduplicatedCloudAssets, "aws"),
@@ -250,6 +271,69 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 	scanCompleted = true // Mark scan as completed
 
 	log.Printf("[KATANA-COMPANY] [INFO] Katana Company scan completed (scan ID: %s) in %s", scanID, execTime)
+}
+
+// katanaDomainCrawl is what the crawl of one domain leaves for the scan's summary.
+type katanaDomainCrawl struct {
+	command string
+	assets  []KatanaCloudAsset
+	failure *companyDomainFailure
+	stopped bool // the scan was cancelled during this crawl
+}
+
+// crawlKatanaDomain crawls one domain and stores its cloud assets.
+func crawlKatanaDomain(ctx context.Context, scanID, scopeTargetID, domain string, argv []string) (crawl katanaDomainCrawl) {
+	fail := func(reason string) {
+		crawl.failure = &companyDomainFailure{Domain: domain, Reason: reason}
+	}
+	// This runs in its own goroutine, where a panic would end the whole api process.
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[KATANA-COMPANY] [ERROR] Panic while crawling domain %s: %v", domain, r)
+			fail("the results could not be read")
+		}
+	}()
+
+	run := runCompanyDomainTool(ctx, scanID, katanaCompanyDomainLimit, argv, "")
+	crawl.command = run.Command
+	if ScanStopped(ctx, "katana_company", scanID) {
+		crawl.stopped = true
+		return crawl
+	}
+	output, partial, ok := companyDomainOutput(run)
+	if !ok {
+		log.Printf("[KATANA-COMPANY] [ERROR] Katana scan failed for domain %s: %v", domain, run.Err)
+		log.Printf("[KATANA-COMPANY] [ERROR] stderr output: %s", run.Stderr)
+		fail(companyDomainFailureReason(run))
+		return crawl
+	}
+
+	log.Printf("[KATANA-COMPANY] [INFO] Katana scan ended for domain %s (stopped at the time limit: %v)", domain, partial)
+	log.Printf("[KATANA-COMPANY] [DEBUG] Raw output length: %d bytes", len(output))
+
+	cloudAssets, pages := ParseKatanaResults(domain, output)
+	if pages == 0 {
+		// Katana exits 0 when the site never answered, so an empty crawl is not proof that the old
+		// assets are gone.
+		if partial {
+			fail(companyDomainFailureReason(run))
+		} else {
+			fail("no page could be loaded")
+		}
+		return crawl
+	}
+	if reason, ok := storeCompanyDomain("KATANA-COMPANY", domain, func(tx pgx.Tx) error {
+		return storeKatanaDomain(tx, scopeTargetID, domain, cloudAssets, partial)
+	}); !ok {
+		fail(reason)
+		return crawl
+	}
+	crawl.assets = cloudAssets
+	if partial {
+		fail(companyDomainFailureReason(run))
+		crawl.failure.Partial = true
+	}
+	return crawl
 }
 
 // ParseKatanaResults reads one domain's Katana output and returns the cloud assets in it and the number
@@ -315,13 +399,15 @@ func ParseKatanaResults(domain, result string) ([]KatanaCloudAsset, int) {
 	return cloudAssets, pages
 }
 
-// replaceKatanaDomain replaces the cloud assets stored for one domain.
-func replaceKatanaDomain(tx pgx.Tx, scopeTargetID, domain string, cloudAssets []KatanaCloudAsset) error {
+// storeKatanaDomain replaces the cloud assets stored for one domain. A partial crawl only adds to them.
+func storeKatanaDomain(tx pgx.Tx, scopeTargetID, domain string, cloudAssets []KatanaCloudAsset, partial bool) error {
 	ctx := context.Background()
-	if _, err := tx.Exec(ctx,
-		`DELETE FROM katana_company_cloud_assets WHERE scope_target_id = $1 AND root_domain = $2`,
-		scopeTargetID, domain); err != nil {
-		return err
+	if !partial {
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM katana_company_cloud_assets WHERE scope_target_id = $1 AND root_domain = $2`,
+			scopeTargetID, domain); err != nil {
+			return err
+		}
 	}
 	for _, asset := range cloudAssets {
 		sourceURL := ""

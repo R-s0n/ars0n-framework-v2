@@ -562,6 +562,7 @@ func TestKatanaCompanyDefaultCommandIsUnchanged(t *testing.T) {
 		"-retry", "3",
 		"-rd", "1",
 		"-rl", "10",
+		"-ct", "540",
 	}
 	got, notes := katanaCompanyCommandArgs("https://example.com", tool, nil)
 	assertArgs(t, got, want, "katana with no settings must be the runner's original command")
