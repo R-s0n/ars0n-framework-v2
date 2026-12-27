@@ -150,10 +150,10 @@ func NewScanClient(budget *HostBudget, timeout time.Duration, userAgent string, 
 	}
 	transport := &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
-		DialContext: (&net.Dialer{
+		DialContext: TargetEgressDialContext(&net.Dialer{
 			Timeout:   10 * time.Second,
 			KeepAlive: 30 * time.Second,
-		}).DialContext,
+		}),
 		MaxIdleConns:        100,
 		MaxIdleConnsPerHost: 8,
 		IdleConnTimeout:     60 * time.Second,

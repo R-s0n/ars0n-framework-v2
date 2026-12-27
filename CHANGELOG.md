@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [2.0.0-rc.1] - 2026-12-15
 
+**Coming from beta-0.1?** Its own update script cannot install v2. Follow [Upgrade from the beta](server/docs/run/upgrade-from-the-beta.md), which keeps your data.
+
+### Install and update
+- `update.sh` and `update.ps1` find the newest v2 version, betas included, never go back to an older one, keep the Compose files you installed with, and move a database from another PostgreSQL version to PostgreSQL 18.
+- `ARS0N_HTTP_PORT` and `ARS0N_MCP_PORT` in `.env` change the ports of the web app and the MCP server.
+- The `docker-broker` finds the group of the Docker socket itself, so `DOCKER_SOCK_GID` is gone. Every install gets its own random broker token.
+
 ### Security
 - **Unified Authentication & Multi-User RBAC (Phase 2A/2B):** Added Argon2id password authentication, WebAuthn passkeys, TOTP MFA with hashed recovery codes, invite-only user onboarding, `admin` / `member` instance roles, per-target visibility (`workspace` vs `restricted`) and collaborator ACLs (`owner`, `editor`, `viewer`) with audited admin override, and fail-closed RBAC middleware across all 775+ Go route bindings.
 - **External Master KEK Secrets Vault:** Moved AES-256-GCM master key out of PostgreSQL into `ARS0N_MASTER_KEY` / `/run/secrets/ars0n_master_key` (required in `ARS0N_PUBLIC_MODE=true`), encrypting API keys, webhook secrets, Burp credentials, and session tokens with table/row AAD.

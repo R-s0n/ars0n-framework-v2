@@ -1,8 +1,9 @@
 # Pre-Built Multi-Arch GHCR Overlay for Ars0n Framework v2.
 #
-# Usage (2-5 min pull instead of local source builds):
-#   docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
-#   docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d
+# Usage (2-5 min pull instead of local source builds): put these two lines in .env
+#   COMPOSE_PATH_SEPARATOR=,
+#   COMPOSE_FILE=docker-compose.yml,docker-compose.ghcr.yml
+# and run: docker compose pull, then: docker compose up -d
 #
 # Pin a specific release tag with ARS0N_IMAGE_TAG=v2.0.0-rc.1 (default: latest).
 

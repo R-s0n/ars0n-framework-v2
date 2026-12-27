@@ -16,7 +16,7 @@ PostgreSQL major versions cannot read data directories from older major versions
 
 ### `database files are incompatible with server` (PostgreSQL major-version mismatch)
 
-Never edit the `postgres:18.6-trixie` image pin in `docker-compose.yml` to another major version. If you are upgrading from an older Beta using PostgreSQL 14, 15, 16, or 17, run the built-in update script (`./update.sh` or `.\update.ps1`), which dumps your old database, recreates the volume cleanly on PostgreSQL 18.6, and restores it automatically. See [Upgrade from the beta](../run/upgrade-from-the-beta.md).
+Never edit the `postgres:18.6-trixie` image pin in `docker-compose.yml` to another major version. If your database comes from an older beta, use the v2 update script as described on [Upgrade from the beta](../run/upgrade-from-the-beta.md). It copies the data out with the old PostgreSQL version, puts it into PostgreSQL 18, and keeps the old files in the volume.
 
 ### `pg_restore` says `input file appears to be a text format dump` or `invalid header`
 
@@ -41,7 +41,7 @@ docker logs --tail 100 ars0n-framework-v2-api-1
 
 ### Saved API keys or TOTP secrets cannot decrypt after an update or move
 
-The Master KEK (`ARS0N_MASTER_KEY` or `/app/temp/.ars0n_master_key` in the `api_secrets` volume) changed or was not restored. Verify `docker volume ls` still shows the original `api_secrets` volume (do not run `docker compose down -v`), or restore your backed-up key and restart `api`.
+The Master KEK (`ARS0N_MASTER_KEY` or `/app/temp/.ars0n_master_key` in the `api_secrets` volume) changed or was not restored. Verify `docker volume ls` still shows the original `api_secrets` volume (do not run `docker compose down -v`), or put your backed-up key in `.env` as `ARS0N_MASTER_KEY` and run `docker compose up -d`.
 
 ### Version mismatch between API and MCP after updating
 
@@ -52,7 +52,7 @@ curl -sS http://localhost/api/version
 curl -sS http://127.0.0.1:3001/health
 ```
 
-If one is behind, re-run `./update.sh`, `.\update.ps1`, or `docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull && docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d`.
+If one is behind, get the images again. With ready-made images run `docker compose pull` and then `docker compose up -d`. With a build from source run `build.ps1` or `./build.sh`.
 
 ## Still stuck
 
