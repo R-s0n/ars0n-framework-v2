@@ -2995,6 +2995,7 @@ func TestTheStrongestNoSQLOracleActuallyReachesTheWire(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	rr := triageUnitRunner(t, triage.ClassNoSQL)
+	rr.budget.AllowWrites = true
 	rr.settings.Tier = string(triage.TierOptIn)
 	cs := rr.settings.Classes[TriageClassKey(triage.ClassNoSQL)]
 	cs.Enabled, cs.Tier, cs.MaxRisk = true, string(triage.TierOptIn), string(triage.RiskR3)

@@ -38,6 +38,7 @@
 // a candidate, because the crawl almost never sends a character worth encoding.
 export const REFLECTION_STATUS_RANK = [
   'reflected_raw',
+  'reflected_in_location',
   'reflected_observed',
   'reflected_encoded',
   'blocked',
@@ -255,6 +256,14 @@ export const REFLECTION_BADGE = {
       + 'not known is whether a dangerous character survives, because the crawl never sent one: the '
       + 'active pass is what answers that and upgrades this row. Echoed is not a clean result and '
       + 'it is not a candidate either.',
+  },
+  reflected_in_location: {
+    label: 'In the redirect',
+    tone: 'warning',
+    color: 'var(--warning-text)',
+    border: 'var(--warning-icon)',
+    background: 'transparent',
+    why: 'The page redirects to an address that starts with the test word, so this input decides where the browser goes. Worth a look as an open redirect.',
   },
   reflected_encoded: {
     label: 'Encoded',

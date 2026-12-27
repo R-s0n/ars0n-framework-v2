@@ -595,7 +595,8 @@ func eliCheckGates(ctx triage.PlanCtx) (eliGate, bool) {
 			"baseline_degraded: the baseline body was over the cap, truncated or failed to tokenize, so the " +
 				"absence guards this class's two computation rules depend on cannot be evaluated"}, true
 	}
-	if ctx.Budget.Exhausted() {
+	// Answers that came back before the cap are still judged.
+	if ctx.Budget.Exhausted() && ctx.Own.Len() == 0 {
 		return eliGate{triage.StateNotRun,
 			"probe_budget_exhausted: the per-slot or per-run cap was already spent before this class reached the " +
 				"slot, so nothing was sent"}, true
@@ -644,7 +645,7 @@ func eliPreludeName(p triage.PreludeState) string {
 // reaches a completely different sink shape. The only early exit is a CONFIRMED hit, and it stops
 // the delimiter battery only after the two identification probes have run.
 func (c eliClassifier) Plan(ctx triage.PlanCtx) []triage.ProbeRequest {
-	if _, closed := eliCheckGates(ctx); closed {
+	if _, closed := eliCheckGates(ctx); closed || ctx.Budget.Exhausted() {
 		return nil
 	}
 	if _, closed := eliRouteGate(ctx); closed {
@@ -1328,6 +1329,7 @@ type eliParseResult struct {
 	Outcome   eliParseOutcome
 	Delimiter string
 	Why       string
+	Ordinal   uint64 // the request that did not parse
 }
 
 // eliParsePair is one (parses, does not parse) pair and the delimiter it names.
@@ -1408,8 +1410,9 @@ func eliParseDifferential(owned []eliOwn, stable, degraded bool, gateReason stri
 		detail = append(detail, d)
 	}
 	if len(signs) == 2 && signs[0] == signs[1] {
+		broken, _ := eliFind(owned, eliParsePairs()[0].Bad)
 		return eliParseResult{
-			Outcome: eliParseSeparated, Delimiter: "${ } and %{ }",
+			Outcome: eliParseSeparated, Delimiter: "${ } and %{ }", Ordinal: broken.Ordinal,
 			Why: "parse_differential: both delimiter pairs separated an expression that PARSES from one that " +
 				"does not, in the same direction, on a stable endpoint whose inert length control stayed put. " +
 				"The two members of each pair are the same byte length, so this is not an echo. Something " +
@@ -1511,6 +1514,7 @@ func eliParseFired(key triage.SlotKey, parse eliParseResult, ordinals []uint64, 
 	v := eliOne(key, triage.StateSuspicious, reason, ordinals, "")
 	v[0].Grade = triage.GradeLow
 	v[0].Oracle = eliOracleParse
+	v[0].Evidence = triage.TriageEvidence{Ordinal: parse.Ordinal, Phrase: "parse_differential"}
 	v[0].Untested = eliUntestedAlways()
 	return v
 }

@@ -648,6 +648,40 @@ const click = async (el) => {
 // found nothing because it has barely started says THAT rather than showing two zeroes.
 // ------------------------------------------------------------------------------------------------
 
+test('a poll reads the status only, one at a time, and the verdicts are read again when the run ends', async () => {
+  vi.useFakeTimers();
+  try {
+    const count = (part) => requested.filter((u) => u.includes(part)).length;
+    serve({ status: LIVE_STATUS, verdicts: [] });
+    await mount();
+    expect(count('/run/verdicts')).toBe(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+    expect(count('/run/status')).toBe(4);
+    expect(count('/run/verdicts')).toBe(1);
+
+    // A slow answer does not pile up polls behind it.
+    const answer = global.fetch;
+    let release;
+    global.fetch = vi.fn((url) => {
+      requested.push(String(url));
+      return new Promise((resolve) => { release = () => resolve(answer(url)); });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+    expect(count('/run/status')).toBe(5);
+    global.fetch = answer;
+    await act(async () => { release(); await vi.advanceTimersByTimeAsync(0); });
+
+    serve({ status: EXAM_STATUS });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    await settle();
+    expect(count('/run/verdicts')).toBe(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+    expect(count('/run/verdicts')).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test('the first thing on the screen is what triage is for, not what it cannot certify', async () => {
   serve({ status: LIVE_STATUS, verdicts: [] });
   await mount();

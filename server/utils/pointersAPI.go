@@ -1494,7 +1494,9 @@ func collectReflectionPointers(ctx context.Context, scopeTargetID string) ([]Poi
 		if grade == XSSCandidateUnknown {
 			cov.Unknown++
 			cov.UnknownByReason[status]++
-			continue
+			if status != ReflectionInLocation {
+				continue
+			}
 		}
 		if grade == XSSCandidateNone {
 			continue
@@ -1520,6 +1522,11 @@ func collectReflectionPointers(ctx context.Context, scopeTargetID string) ([]Poi
 		rank := EvidenceRank(provenance, deltaChecked)
 
 		class := triage.ClassXSSReflected.String()
+		gradeSource := "XSSCandidateGrade, the server's own reflection grade, carried unchanged"
+		if status == ReflectionInLocation {
+			class, grade = triage.ClassRedirect.String(), string(triage.GradeLow)
+			gradeSource = "One redirect whose address starts with the test word"
+		}
 		nextTool, nextReason := pointerNextTool(class, nil)
 		p := Pointer{
 			ID:               PointerSourceReflection + ":" + id,
@@ -1528,7 +1535,7 @@ func collectReflectionPointers(ctx context.Context, scopeTargetID string) ([]Poi
 			AttackClass:      class,
 			AttackClassLabel: pointerClassLabel(class),
 			Grade:            grade,
-			GradeSource:      "XSSCandidateGrade, the server's own reflection grade, carried unchanged",
+			GradeSource:      gradeSource,
 			Strength:         pointerStrengthFor(rank),
 			StrengthRank:     rank,
 			DeltaChecked:     deltaChecked,
@@ -1570,6 +1577,8 @@ func reflectionPointerRule(status, evidenceSource string) string {
 			return "A value the crawl sent was found echoed in the response the crawl stored. The escaping was never tested, because nothing dangerous was ever sent."
 		}
 		return "The input was observed echoed in the response."
+	case ReflectionInLocation:
+		return "The page redirects to an address that starts with the test word, so this input decides where the browser goes. Worth a look as an open redirect."
 	case ReflectionEncoded:
 		return "The canary came back encoded."
 	}
@@ -2460,6 +2469,11 @@ func reflectionPointerDetail(ctx context.Context, p Pointer, d PointerDetail) (P
 		Value:  p.Grade,
 		Source: p.GradeSource,
 		Why:    reflectionGradeWhy(p),
+	}
+	if p.AttackClass == triage.ClassRedirect.String() {
+		d.Rule.Means = "This input reaches the address the browser is sent to."
+		d.Rule.DidNotEstablish = "Whether the page also accepts an address on another site. The test word is not an address."
+		d.Grade.Why = "Graded low until a redirect to another site has been seen."
 	}
 	return d, nil
 }

@@ -1,6 +1,7 @@
 package triageclasses
 
 import (
+	"bytes"
 	"net/url"
 	"strconv"
 	"strings"
@@ -113,6 +114,7 @@ const (
 	hppS1  triage.ProbeID = "HPP-S1"
 	hppS2  triage.ProbeID = "HPP-S2"
 	hppNC1 triage.ProbeID = "HPP-NC1"
+	hppNC2 triage.ProbeID = "HPP-NC2"
 )
 
 // hppInjectedName is the parameter arm S asks a second parser to see. It is ours, it is not a
@@ -209,11 +211,19 @@ func (hppClassifier) Probes() []triage.ProbeSpec {
 				"HIT ON THIS PROBE IS IMPOSSIBLE BY CONSTRUCTION: it has no oracle of its own, it is only " +
 				"ever the right-hand side of a comparison",
 		},
+		{
+			ID: hppNC2, Class: c, Logical: []byte("hppa" + m + "!" + hppInjectedName + ":hppb" + m),
+			Encoders: hppValueEncoders, Points: hppValuePoints,
+			Tier: triage.TierReduced, Risk: triage.RiskR0, IsControl: true,
+			Notes: "Sent only when " + string(hppS1) + " came back cut at its separator. It carries two special " +
+				"characters that separate nothing, so a filter that keeps only the first word cuts it too " +
+				"and a query string parser does not",
+		},
 	}
 }
 
 func hppAllProbeIDs() []triage.ProbeID {
-	return []triage.ProbeID{hppD1, hppD2, hppD3, hppS1, hppS2, hppNC1}
+	return []triage.ProbeID{hppD1, hppD2, hppD3, hppS1, hppS2, hppNC1, hppNC2}
 }
 
 // hppSeparatorProbes is arm S's payload set, and hppDuplicateProbes is arm D's. They are functions
@@ -397,6 +407,9 @@ func (c hppClassifier) Plan(ctx triage.PlanCtx) []triage.ProbeRequest {
 		ids = hppRound0For(ctx.Slot, ctx.Vector.ComposedURL)
 	case 1:
 		ids = []triage.ProbeID{hppS2}
+		if _, cut := hppCutAtSeparator(faOwn(ctx.Own)); cut {
+			ids = append(ids, hppNC2)
+		}
 		if _, _, ok := hppArmDApplies(ctx.Slot, ctx.Vector.ComposedURL); ok {
 			ids = append(ids, hppD3)
 		}
@@ -1133,6 +1146,25 @@ func hppSeparatorEffect(honest []faOwnObs, ann map[string]any, ords []uint64,
 		}
 		return v, true, tally
 	}
+	if s, cut := hppCutAtSeparator(honest); cut {
+		// A filter that keeps the first word cuts every special character. Only a parser cuts this one alone.
+		other, ok := faFind(honest, hppNC2)
+		if ok && bytes.Contains(other.Obs.Body, other.Obs.Payload.Logical) {
+			ann["winning_probe"] = string(s.ProbeID)
+			v := one(triage.StateSuspicious,
+				"value_cut_at_separator: the value came back whole with hyphens and with other special "+
+					"characters in it, and cut exactly at the ampersand. Something on the way splits this value "+
+					"into parameters, or the page keeps only the part before an ampersand on purpose, and one "+
+					"response cannot tell the two apart. Worth a look: replace "+hppInjectedName+" with a "+
+					"parameter this application reads and see whether it takes effect",
+				"value_cut_at_separator", triage.GradeLow, ords)
+			v[0].Untested = skips
+			v[0].Evidence = triage.TriageEvidence{Ordinal: s.Ordinal, Phrase: "value cut at the separator", Wire: s.Obs.Payload}
+			return v, true, tally
+		}
+		ann["value_cut_at_separator"] = "the value came back cut at the ampersand, and so was the control with " +
+			"other special characters or it was not sent, so this can be a filter that keeps the first word"
+	}
 	if degraded > 0 {
 		ann["arm_s_degraded"] = pxCount(degraded, "separator probe(s)") + " could not be compared " +
 			"structurally: the body was truncated, or it is neither HTML nor JSON so there is no element " +
@@ -1141,6 +1173,20 @@ func hppSeparatorEffect(honest []faOwnObs, ann map[string]any, ords []uint64,
 			"empty comparison"
 	}
 	return nil, false, tally
+}
+
+// hppCutAtSeparator reports that the page printed the hyphen control whole and the ampersand payload
+// only up to its ampersand.
+func hppCutAtSeparator(own []faOwnObs) (faOwnObs, bool) {
+	s, okS := faFind(own, hppS1)
+	nc, okNC := faFind(own, hppNC1)
+	if !okS || !okNC || !s.Obs.Delivered() || !nc.Obs.Delivered() {
+		return faOwnObs{}, false
+	}
+	before, _, found := bytes.Cut(s.Obs.Payload.Logical, []byte("&"))
+	cut := found && len(nc.Obs.Payload.Logical) > 0 && bytes.Contains(nc.Obs.Body, nc.Obs.Payload.Logical) &&
+		bytes.Contains(s.Obs.Body, before) && !bytes.Contains(s.Obs.Body, []byte(hppInjectedName))
+	return s, cut
 }
 
 // hppArmSTally is what arm S managed to MEASURE, as opposed to what it concluded.
@@ -1366,6 +1412,12 @@ func (hppClassifier) OracleCases() []faOracleCase {
 			Why: "the same with ';' as the separator and '&' left alone. It is what proves S1 and S2 are " +
 				"two probes rather than two spellings: every WAF rule for pollution looks for the " +
 				"ampersand and a long tail of stacks still split on the semicolon",
+		},
+		{
+			Name: "value_cut_at_the_separator", Route: "/hpp/forwarded", Expect: faExpectPositive, Exists: false,
+			Probes: []triage.ProbeID{hppS1, hppNC1, hppNC2}, WantState: triage.StateSuspicious,
+			Why: "a route that parses the value as a second query string and prints the field. The page keeps " +
+				"its shape, so only the cut in the printed value shows it",
 		},
 		{
 			Name: "reflection_is_not_a_reparse", Route: "/clean/echo", Expect: faExpectNegative, Exists: true,

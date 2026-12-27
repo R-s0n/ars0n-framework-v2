@@ -1199,26 +1199,26 @@ func TestACookieGetsTheCommentFormAndSaysWhichProbesItCannotCarry(t *testing.T) 
 	}
 }
 
-// The flow probe is never planned unless the operator budgeted a mutating request, and never on a
-// verb that deletes. It writes a value that persists, and that is the one thing the safety rule
-// refuses outright.
-func TestTheSecondOrderFlowProbeIsDeclinedUnlessTheOperatorBudgetedAWrite(t *testing.T) {
+// The flow probe is never planned unless the operator allowed writes, and never on a verb that
+// deletes. It writes a value that persists, and that is the one thing the safety rule refuses
+// outright.
+func TestTheSecondOrderFlowProbeIsDeclinedUnlessTheOperatorAllowedWrites(t *testing.T) {
 	cases := []struct {
 		name    string
 		method  string
-		mutting int
+		writes  bool
 		allowed bool
 	}{
-		{"a GET is never a write", "GET", 4, false},
-		{"a DELETE is refused even with budget", "DELETE", 4, false},
-		{"a POST with no mutating allowance is refused", "POST", 0, false},
-		{"a POST the operator budgeted is allowed", "POST", 4, true},
+		{"a GET is never a write", "GET", true, false},
+		{"a DELETE is refused even with writes on", "DELETE", true, false},
+		{"a POST with writes off is refused", "POST", false, false},
+		{"a POST with writes on is allowed", "POST", true, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := sqlTestCtx()
 			ctx.Slot.Method = tc.method
-			ctx.Budget.RemainingMutating = tc.mutting
+			ctx.Budget.AllowWrites, ctx.Budget.AllowDeletes = tc.writes, true
 			if got := sqlFlowProbeAllowed(ctx.PlanCtx); got != tc.allowed {
 				t.Fatalf("allowed=%v want %v", got, tc.allowed)
 			}

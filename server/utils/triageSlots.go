@@ -542,13 +542,9 @@ func triageJSONBodySlots(row triageVectorRow, body []byte, media triage.BodyMedi
 	var slots []triage.Slot
 	var walk func(node any, pointer string)
 	walk = func(node any, pointer string) {
-		ptr := pointer
-		if ptr == "" {
-			ptr = "/"
-		}
 		switch n := node.(type) {
 		case map[string]any:
-			slots = append(slots, triageJSONNodeSlot(row, media, ptr, "", triage.EncodeJSONNodeReplace, ":node"))
+			slots = append(slots, triageJSONNodeSlot(row, media, pointer, "", triage.EncodeJSONNodeReplace, ":node"))
 			keys := make([]string, 0, len(n))
 			for k := range n {
 				keys = append(keys, k)
@@ -558,14 +554,14 @@ func triageJSONBodySlots(row triageVectorRow, body []byte, media triage.BodyMedi
 				walk(n[k], pointer+"/"+triageJSONPointerEscape(k))
 			}
 		case []any:
-			slots = append(slots, triageJSONNodeSlot(row, media, ptr, "", triage.EncodeJSONNodeReplace, ":node"))
+			slots = append(slots, triageJSONNodeSlot(row, media, pointer, "", triage.EncodeJSONNodeReplace, ":node"))
 			for i, v := range n {
 				walk(v, pointer+"/"+strconv.Itoa(i))
 			}
 		default:
-			slots = append(slots, triageJSONNodeSlot(row, media, ptr, triageJSONScalarText(node),
+			slots = append(slots, triageJSONNodeSlot(row, media, pointer, triageJSONScalarText(node),
 				triage.EncodeJSONString, ""))
-			slots = append(slots, triageJSONNodeSlot(row, media, ptr, triageJSONScalarText(node),
+			slots = append(slots, triageJSONNodeSlot(row, media, pointer, triageJSONScalarText(node),
 				triage.EncodeJSONNodeReplace, ":node"))
 		}
 	}
@@ -578,7 +574,11 @@ func triageJSONBodySlots(row triageVectorRow, body []byte, media triage.BodyMedi
 }
 
 func triageJSONNodeSlot(row triageVectorRow, media triage.BodyMedia, pointer, value string, enc triage.EncoderMode, suffix string) triage.Slot {
-	s := triageValueSlot(row, triage.KindBody, triage.SlotKey("body:"+pointer+suffix), "", value, triage.ValueObserved,
+	key := pointer
+	if key == "" {
+		key = "/" // the name of the whole document. As a pointer, "/" is the member with an empty name.
+	}
+	s := triageValueSlot(row, triage.KindBody, triage.SlotKey("body:"+key+suffix), "", value, triage.ValueObserved,
 		triage.SlotObserved, enc)
 	s.BodyMedia = media
 	s.FieldPath = pointer
