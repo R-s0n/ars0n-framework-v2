@@ -410,11 +410,16 @@ console.log(r.status, await r.json());
 };
 
 const ENV_DESCRIPTIONS = {
-  ARS0N_BROKER_TOKEN: 'Shared secret authenticating the Go API to the isolated docker-broker container.',
+  ARS0N_ALLOWED_ORIGINS: 'Extra addresses you open the app with, comma-separated, for example https://ars0n.example.com. Only needed behind your own proxy.',
+  ARS0N_BOOTSTRAP_TOKEN: 'Setup token for the first account. Choose a long random one. Empty means the api makes one and writes it to its log.',
+  ARS0N_BROKER_TOKEN: 'Secret the api sends to docker-broker. Empty means docker-broker makes a random one on its first start. A server install must set it.',
   ARS0N_DOMAIN: 'Public hostname for Caddy TLS certificates in docker-compose.prod.yml.',
+  ARS0N_HTTP_PORT: 'Port of the web app on your computer. Set 8080 if port 80 is in use.',
   ARS0N_MASTER_KEY: '64-hex-character AES-256-GCM key encrypting API keys, tokens, and session credentials.',
+  ARS0N_MCP_PORT: 'Port of the MCP server on your computer. Set another one if port 3001 is in use.',
   ARS0N_PUBLIC_MODE: 'Set true for internet-facing deployments to block private/loopback target egress and enforce external master key.',
   ARS0N_SEED_API_KEYS: 'Optional flag to disable or control initial API key seeding.',
+  COMPOSE_PROJECT_NAME: 'Set by Docker Compose from the folder name. Do not set it yourself.',
   DATABASE_URL: 'PostgreSQL 18 connection string used by the Go API.',
   DB_APP_PASSWORD: 'Password for the least-privilege ars0n_app PostgreSQL role in production mode.',
   DB_MCP_RO_PASSWORD: 'Password for the read-only ars0n_mcp_ro PostgreSQL role used by the MCP server.',
@@ -1005,7 +1010,7 @@ Every MCP call is authenticated and checked against your token scopes (\`mcp:rea
           return `| \`${s.name}\` | ${ports} | ${nets} | ${profs} | ${vols} |`;
         }),
       ].join('\n'),
-      notes: 'Only `nginx` (port 80) and `mcp-server` (loopback `127.0.0.1:3001`) publish host ports in the default local stack. All scanner containers stay on isolated Docker networks.',
+      notes: 'Only `nginx` (port 80, or `ARS0N_HTTP_PORT`) and `mcp-server` (loopback `127.0.0.1:3001`, or `ARS0N_MCP_PORT`) publish host ports in the default local stack. All scanner containers stay on isolated Docker networks.',
       related: '- [How it is built](../run/how-it-is-built.md)\n- [Use less memory](../run/use-less-memory.md)\n- [How scanners are kept apart](../security/how-scanners-are-kept-apart.md)',
     },
   };

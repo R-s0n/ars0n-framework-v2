@@ -22,12 +22,10 @@ Do **not** run `docker compose up -d --build`. Parallel builds race on Docker 29
 === Windows
 powershell -ExecutionPolicy Bypass -File build.ps1
 === macOS and Linux
-chmod +x build.sh
 ./build.sh
-=== Ready-made images (GHCR)
-docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
-docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d
 ```
+
+To use ready-made images instead, see option A on [Install](../start/install.md).
 
 ### `429 toomanyrequests` (Docker Hub rate limit)
 
@@ -39,7 +37,31 @@ docker login
 
 ### `port is already allocated` on port `80`
 
-Another local web server (IIS, Apache, nginx, or another container) is already listening on port `80`. Stop that service, or create a `docker-compose.override.yml` remapping `nginx` to another port such as `"8080:80"`.
+Another program (IIS, Apache, nginx or another container) already uses port `80`. Stop that program, or give the app another port. Put this line in the file `.env` in the folder of the framework. Create the file if it is not there.
+
+```text
+ARS0N_HTTP_PORT=8080
+```
+
+Then run `docker compose up -d` and open `http://localhost:8080`. Pair the browser extension again with the new address.
+
+For port `3001`, which AI assistants use, the line is `ARS0N_MCP_PORT=3101`. Change the port in the settings of your assistant too.
+
+### `cross-origin request blocked by Origin check`
+
+The app only accepts changes from the address you opened it with. If you put your own proxy in front of it, add the address you type in the browser to `.env` and run `docker compose up -d`:
+
+```text
+ARS0N_ALLOWED_ORIGINS=https://ars0n.example.com
+```
+
+### Scans fail with `permission denied` on the Docker socket
+
+`docker-broker` starts the scanners and needs the Docker socket. It finds the right group by itself. Look for the reason in its log:
+
+```bash
+docker logs ars0n-framework-v2-docker-broker-1
+```
 
 ### `docker-compose: command not found` or Compose v1 errors
 
