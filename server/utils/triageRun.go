@@ -5830,6 +5830,15 @@ func (rr *triageRunner) planCtx(u *triageUnitPlan, slot triage.Slot, class triag
 		Budget: budget,
 		OOB:    triageOOBFrom(rr.settings.OOB),
 		Round:  round,
+
+		Refused: map[triage.ProbeID]string{},
+	}
+	if row := rr.coverage[rr.coverageKey(u.VectorID, slot.Key, class)]; row != nil {
+		for _, skip := range row.Skipped {
+			if skip.ProbeID != "" {
+				ctxOut.Refused[skip.ProbeID] = skip.Reason
+			}
+		}
 	}
 	if routeOK {
 		ctxOut.Route = route
@@ -6037,7 +6046,8 @@ func (rr *triageRunner) sendProbe(ctx context.Context, u *triageUnitPlan, slot t
 	if !rr.tierAllows(class, spec) {
 		rr.cov(u.VectorID, slot.Key, class).Skipped = append(
 			rr.cov(u.VectorID, slot.Key, class).Skipped,
-			triage.ProbeSkip{ProbeID: req.Spec, Reason: "tier: " + string(spec.Tier) + " is above the tier the operator bought for this class"})
+			triage.ProbeSkip{ProbeID: req.Spec, Reason: fmt.Sprintf(
+				"not sent at depth %s; set the depth of this class to %s to send it", rr.tierFor(class), spec.Tier)})
 		return false
 	}
 
@@ -6778,11 +6788,7 @@ func triageRiskRank(r triage.RiskTier) int {
 // opt_in is never included by a tier: the registry's own rule is that it is chosen per run with
 // the cost named, so it is allowed only when the class's own setting names it explicitly.
 func (rr *triageRunner) tierAllows(class triage.ClassID, spec triage.ProbeSpec) bool {
-	want := rr.settings.Tier
-	if cs, ok := rr.settings.Classes[TriageClassKey(class)]; ok && strings.TrimSpace(cs.Tier) != "" {
-		want = cs.Tier
-	}
-	switch triage.ProbeTier(want) {
+	switch rr.tierFor(class) {
 	case triage.TierOptIn:
 		return true
 	case triage.TierFull:
@@ -6790,6 +6796,15 @@ func (rr *triageRunner) tierAllows(class triage.ClassID, spec triage.ProbeSpec) 
 	default:
 		return spec.Tier == triage.TierReduced
 	}
+}
+
+// tierFor is the depth this run works at for one class: its own setting, or else the run's.
+func (rr *triageRunner) tierFor(class triage.ClassID) triage.ProbeTier {
+	want := rr.settings.Tier
+	if cs, ok := rr.settings.Classes[TriageClassKey(class)]; ok && strings.TrimSpace(cs.Tier) != "" {
+		want = cs.Tier
+	}
+	return triage.ProbeTier(want)
 }
 
 func triageSpecFor(c triage.Classifier, id triage.ProbeID) (triage.ProbeSpec, bool) {
