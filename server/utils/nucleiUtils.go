@@ -755,11 +755,11 @@ func ExecuteNucleiScanForScopeTarget(ctx context.Context, scanID string, scopeTa
 
 	targets, err := convertAttackSurfaceAssetsToTargets(scanID, selectedTargets, scopeTargetID, dbPool)
 	if err != nil {
-		return "", nil, fmt.Errorf("failed to convert targets: %v", err)
+		return "", nil, err
 	}
 
 	if len(targets) == 0 {
-		return "", nil, fmt.Errorf("no valid targets found")
+		return "", nil, errors.New("None of the selected targets can be scanned. Select the targets again in the Nuclei settings.")
 	}
 
 	outputDir := filepath.Join(os.TempDir(), "nuclei_scans")
