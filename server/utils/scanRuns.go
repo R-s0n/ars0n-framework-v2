@@ -209,7 +209,7 @@ func BeginScanRun(kind, runID string) (context.Context, func()) {
 				scanProgressMu.Lock()
 				delete(scanProgressLast, runID)
 				scanProgressMu.Unlock()
-				go closeRowLeftOpen(kind, runID)
+				startRowCheck(kind, runID)
 				return
 			}
 			scanRunsMu.Unlock()

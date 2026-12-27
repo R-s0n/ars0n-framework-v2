@@ -7,36 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-// stopTestDatabase makes every query fail as it does while the database restarts, until start is called.
-func stopTestDatabase(t *testing.T) (start func()) {
-	t.Helper()
-	down, err := pgxpool.New(context.Background(), "postgres://nobody:nothing@127.0.0.1:1/none?sslmode=disable&connect_timeout=2")
-	if err != nil {
-		t.Fatal(err)
-	}
-	up := dbPool
-	dbPool = down
-	started := false
-	start = func() {
-		if !started {
-			started = true
-			dbPool = up
-			down.Close()
-		}
-	}
-	t.Cleanup(start)
-	return start
-}
-
-func shortOutageWaits(t *testing.T) {
-	t.Helper()
-	retry, grace, after := databaseRetryEvery, abandonedGrace, abandonedAfter
-	databaseRetryEvery, abandonedGrace, abandonedAfter = 50*time.Millisecond, 100*time.Millisecond, 300*time.Millisecond
-	t.Cleanup(func() { databaseRetryEvery, abandonedGrace, abandonedAfter = retry, grace, after })
-}
 
 func insertScanRow(t *testing.T, ctx context.Context, table, targetID, status string) string {
 	t.Helper()
@@ -67,7 +38,6 @@ func waitForStatus(t *testing.T, ctx context.Context, table, scanID string) (sta
 
 func TestAScanThatEndsWhileTheDatabaseIsDownKeepsItsResult(t *testing.T) {
 	ctx := wildcardTestDB(t)
-	shortOutageWaits(t)
 	targetID := wildcardTestTarget(t, ctx, "Wildcard", "*."+uuid.New().String()+".test", "workspace", nil)
 	scanID := insertScanRow(t, ctx, "httpx_scans", targetID, "pending")
 	runCtx, end := BeginScanRun("httpx", scanID)
@@ -97,7 +67,6 @@ func TestAScanThatEndsWhileTheDatabaseIsDownKeepsItsResult(t *testing.T) {
 
 func TestARowThatItsRunnerLeftOpenIsClosed(t *testing.T) {
 	ctx := wildcardTestDB(t)
-	shortOutageWaits(t)
 	targetID := wildcardTestTarget(t, ctx, "Wildcard", "*."+uuid.New().String()+".test", "workspace", nil)
 
 	left := insertScanRow(t, ctx, "httpx_scans", targetID, "pending")
@@ -179,7 +148,6 @@ func TestAFailedRunSaysWhy(t *testing.T) {
 
 func autoScanWithNucleiHook(t *testing.T, ctx context.Context, hook func(targetID string) string) autoScanStored {
 	t.Helper()
-	shortOutageWaits(t)
 	targetID := wildcardTestTarget(t, ctx, "Wildcard", "*."+uuid.New().String()+".test", "workspace", nil)
 	if _, err := dbPool.Exec(ctx, `INSERT INTO target_urls (url, scope_target_id) VALUES ($1, $2)`, "https://a."+uuid.New().String()+".test", targetID); err != nil {
 		t.Fatalf("insert target url: %v", err)
@@ -219,7 +187,6 @@ func TestAutoScanGoesOnAfterAnOutage(t *testing.T) {
 
 func TestAPausedAutoScanStaysPausedDuringAnOutage(t *testing.T) {
 	ctx := wildcardTestDB(t)
-	shortOutageWaits(t)
 	targetID := wildcardTestTarget(t, ctx, "Wildcard", "*."+uuid.New().String()+".test", "workspace", nil)
 	pauseAutoScanAtStep(targetID, "httpx")
 	run := &autoScanRun{ctx: ctx, sessionID: uuid.New().String(), targetID: targetID}
