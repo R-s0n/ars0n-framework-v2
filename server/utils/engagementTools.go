@@ -283,8 +283,11 @@ type httpTool struct {
 	joined string
 	// agents is empty for a tool that takes the User-Agent as a header.
 	agents []string
-	// limit keeps the tool at or under the rate. Nil when it has no option for one.
-	limit func(args *toolArgs, rps float64)
+	// rate are the flags with which a person can have typed a rate, and limit writes the one of the target.
+	// Both are empty when the tool has no option for it. slider is its key in Settings > Rate limits.
+	rate   []string
+	limit  func(args *toolArgs, rps float64)
+	slider string
 	// refuses gives the reason a header cannot be sent, or "".
 	refuses func(line string) string
 	// also passes the User-Agent on where the flags above do not reach.
@@ -292,14 +295,20 @@ type httpTool struct {
 }
 
 var httpTools = []httpTool{
-	{container: "katana", program: "katana", headers: []string{"-H", "-headers"}, limit: limitKatana},
-	{container: "httpx", program: "httpx", headers: []string{"-H", "-header"}, limit: limitHttpx},
-	{container: "nuclei", program: "nuclei", headers: []string{"-H", "-header"}, limit: limitNuclei, also: nameScreenshotAgent},
+	{container: "katana", program: "katana", headers: []string{"-H", "-headers"},
+		rate: []string{"-rl", "-rate-limit", "-rlm", "-rate-limit-minute"}, limit: limitKatana, slider: "katana"},
+	{container: "httpx", program: "httpx", headers: []string{"-H", "-header"},
+		rate: []string{"-rl", "-rate-limit", "-rlm", "-rate-limit-minute"}, limit: limitHttpx, slider: "httpx"},
+	{container: "nuclei", program: "nuclei", headers: []string{"-H", "-header"}, also: nameScreenshotAgent,
+		rate: []string{"-rl", "-rate-limit"}, limit: limitNuclei, slider: "nuclei"},
 	{container: "gospider", program: "gospider", headers: []string{"-H", "--header"}, agents: []string{"-u", "--user-agent"}},
 	{container: "cewl", program: "cewl.rb", headers: []string{"--header", "-H"}, agents: []string{"--ua", "-u"}, refuses: cewlRefuses},
-	{container: "ffuf", program: "ffuf", headers: []string{"-H"}, limit: limitFfuf},
-	{container: "arjun", program: "arjun", headers: []string{"--headers"}, joined: "\n", limit: limitArjun},
-	{container: "x8", program: "x8", headers: []string{"-H"}, joined: " ", limit: limitX8},
+	{container: "ffuf", program: "ffuf", headers: []string{"-H"},
+		rate: []string{"-rate"}, limit: limitFfuf, slider: "ffuf"},
+	{container: "arjun", program: "arjun", headers: []string{"--headers"}, joined: "\n",
+		rate: []string{"--rate-limit"}, limit: limitArjun},
+	{container: "x8", program: "x8", headers: []string{"-H"}, joined: " ",
+		rate: []string{"--delay", "-d"}, limit: limitX8},
 	{container: "linkfinder", program: "linkfinder.py", headers: []string{"-H", "--header"}},
 	{container: "subdomainizer", program: "SubDomainizer.py", refuses: func(string) string {
 		return "it has no option for one"
@@ -316,9 +325,14 @@ func cewlRefuses(line string) string {
 
 // The screenshot template sets a User-Agent of its own on every request. Our image lets a variable replace it.
 func nameScreenshotAgent(a *toolArgs, userAgent string) {
-	if _, template, _ := a.find("-t"); path.Base(template) == "screenshot.yaml" && !slices.Contains(*a, "agent="+userAgent) {
+	if a.takesScreenshots() && !slices.Contains(*a, "agent="+userAgent) {
 		a.add("-V", "agent="+userAgent)
 	}
+}
+
+func (a toolArgs) takesScreenshots() bool {
+	_, template, _ := a.find("-t")
+	return path.Base(template) == "screenshot.yaml"
 }
 
 // toolArgs is what follows the program name on a command line.
@@ -372,15 +386,7 @@ func (a *toolArgs) set(value string, flags ...string) {
 	a.add(flags[0], value)
 }
 
-// lower sets a flag to value unless the flag already asks for less. unset is what the tool does when the
-// flag is missing. Zero means no limit in all of these tools.
-func (a *toolArgs) lower(value, unset float64, flags ...string) {
-	if now := a.number(unset, flags...); now <= 0 || now > value {
-		a.set(formatNumber(value), flags...)
-	}
-}
-
-// raise is the opposite, for a wait between requests.
+// raise sets a wait between requests, unless the wait is longer already.
 func (a *toolArgs) raise(value float64, flags ...string) {
 	if a.number(0, flags...) < value {
 		a.set(formatNumber(value), flags...)
@@ -389,52 +395,85 @@ func (a *toolArgs) raise(value float64, flags ...string) {
 
 func formatNumber(n float64) string { return strconv.FormatFloat(n, 'f', -1, 64) }
 
+// pickRate is the one rule for how fast a tool goes, in requests per second: the rate typed in the tool's
+// own settings, then the one of the target, then the slider in Settings > Rate limits, then the tool's own.
+// 0 means that nothing was set. A slider nobody moved does not replace a tool's own rate.
+func pickRate(typed, target float64, slider string, own float64) float64 {
+	switch {
+	case typed > 0:
+		return typed
+	case target > 0:
+		return target
+	case slider == "":
+		return own
+	}
+	if set := GetRateLimit(slider); set != rateSliderDefaults[slider] || own == 0 {
+		return float64(set)
+	}
+	return own
+}
+
+type ownRateKey struct{}
+
+// withOwnRate is for a runner that starts a tool slower than the slider does by default.
+func withOwnRate(ctx context.Context, rps float64) context.Context {
+	return context.WithValue(ctx, ownRateKey{}, rps)
+}
+
+// setRate writes the rate that pickRate chose. Nuclei opens the pages of a screenshot run without looking at
+// its rate, as measured, so for those the slider sets how many are open at once. See screenshotPages.
+func (tool httpTool) setRate(args *toolArgs, target, own float64) {
+	if tool.limit == nil || args.takesScreenshots() {
+		return
+	}
+	typed := 0.0
+	for _, flag := range tool.rate {
+		typed = math.Max(typed, args.number(0, flag))
+	}
+	switch rate := pickRate(typed, target, tool.slider, own); {
+	case typed > 0 || rate <= 0:
+	case target > 0:
+		tool.limit(args, rate)
+	default:
+		args.set(formatNumber(rate), tool.rate...)
+	}
+}
+
+// withFfufRate is for HTTP request flows, which write the headers into the request themselves.
+func withFfufRate(argv []string, target float64) []string {
+	args := toolArgs(argv)
+	httpTools[slices.IndexFunc(httpTools, func(tool httpTool) bool { return tool.program == "ffuf" })].setRate(&args, target, 0)
+	return args
+}
+
 // The three ProjectDiscovery tools count whole requests per second. Their limits per minute let the
 // whole minute go out at once, so under one per second they get a single worker that waits.
 
 func limitKatana(a *toolArgs, rps float64) {
-	rps = a.takePerMinute(rps, "-rlm", "-rate-limit-minute")
 	if rps < 1 {
 		a.set("1", "-c", "-concurrency")
 		a.set("1", "-p", "-parallelism")
 		a.raise(math.Ceil(1/rps), "-rd", "-delay")
 	}
-	a.lower(math.Max(1, math.Floor(rps)), 150, "-rl", "-rate-limit")
+	a.set(wholeRate(rps), "-rl", "-rate-limit", "-rlm", "-rate-limit-minute")
 }
 
 func limitHttpx(a *toolArgs, rps float64) {
-	rps = a.takePerMinute(rps, "-rlm", "-rate-limit-minute")
 	if rps < 1 {
 		a.set("1", "-t", "-threads")
 		a.set(formatNumber(math.Ceil(1/rps))+"s", "-delay")
 	}
-	a.lower(math.Max(1, math.Floor(rps)), 150, "-rl", "-rate-limit")
+	a.set(wholeRate(rps), "-rl", "-rate-limit", "-rlm", "-rate-limit-minute")
 }
 
-// takePerMinute drops a limit per minute and returns the lower of the two in requests per second.
-func (a *toolArgs) takePerMinute(rps float64, flags ...string) float64 {
-	if perMinute := a.number(0, flags...); perMinute > 0 {
-		rps = math.Min(rps, perMinute/60)
-	}
-	a.remove(flags...)
-	return rps
-}
+func wholeRate(rps float64) string { return formatNumber(math.Max(1, math.Floor(rps))) }
 
 func limitNuclei(a *toolArgs, rps float64) {
-	seconds := 1.0
-	if _, value, ok := a.find("-rld", "-rate-limit-duration"); ok {
-		if every, err := time.ParseDuration(value); err == nil && every > 0 {
-			seconds = every.Seconds()
-		}
-	}
-	if now := a.number(150, "-rl", "-rate-limit"); now > 0 && now/seconds <= rps {
-		return
-	}
 	a.remove("-rld", "-rate-limit-duration")
 	if rps < 1 {
 		a.add("-rld", formatNumber(math.Ceil(1/rps))+"s")
 	}
-	a.set(formatNumber(math.Max(1, math.Floor(rps))), "-rl", "-rate-limit")
+	a.set(wholeRate(rps), "-rl", "-rate-limit")
 }
 
 func limitFfuf(a *toolArgs, rps float64) {
@@ -442,7 +481,7 @@ func limitFfuf(a *toolArgs, rps float64) {
 		a.set("1", "-t")
 		a.raise(math.Ceil(1/rps), "-p")
 	}
-	a.lower(math.Max(1, math.Floor(rps)), 0, "-rate")
+	a.set(wholeRate(rps), "-rate")
 }
 
 // Arjun uses one thread as soon as it has a delay.
@@ -450,7 +489,7 @@ func limitArjun(a *toolArgs, rps float64) {
 	if rps < 1 {
 		a.raise(math.Ceil(1/rps), "-d")
 	}
-	a.lower(math.Max(1, math.Floor(rps)), 0, "--rate-limit")
+	a.set(wholeRate(rps), "--rate-limit")
 }
 
 // x8 has no rate, only a wait in milliseconds that every worker keeps by itself.
@@ -501,8 +540,8 @@ func (tool httpTool) addHeader(args *toolArgs, line string) {
 }
 
 // apply writes the values into a command line. What a person set for the tool itself stays: a header of
-// the same name, a User-Agent, a lower rate. Applying it twice changes nothing.
-func (tool httpTool) apply(args toolArgs, target TargetHTTP) (toolArgs, []string) {
+// the same name, a User-Agent, a rate. Applying it twice changes nothing.
+func (tool httpTool) apply(args toolArgs, target TargetHTTP, ownRate float64) (toolArgs, []string) {
 	var notes []string
 	names := tool.headerNames(args)
 	send := func(line string) {
@@ -528,9 +567,7 @@ func (tool httpTool) apply(args toolArgs, target TargetHTTP) (toolArgs, []string
 			tool.also(&args, target.UserAgent)
 		}
 	}
-	if target.MaxRPS > 0 && tool.limit != nil {
-		tool.limit(&args, target.MaxRPS)
-	}
+	tool.setRate(&args, target.MaxRPS, ownRate)
 	return args, notes
 }
 
@@ -568,10 +605,8 @@ func targetHTTPCommand(ctx context.Context, argv []string) ([]string, []string, 
 	if err != nil {
 		return argv, nil, err
 	}
-	if target.isEmpty() {
-		return argv, nil, nil
-	}
-	args, notes := tool.apply(toolArgs(slices.Clone(argv[at:])), target)
+	ownRate, _ := ctx.Value(ownRateKey{}).(float64)
+	args, notes := tool.apply(toolArgs(slices.Clone(argv[at:])), target, ownRate)
 	return append(slices.Clone(argv[:at]), args...), notes, nil
 }
 

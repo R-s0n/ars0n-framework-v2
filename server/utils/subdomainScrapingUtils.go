@@ -773,9 +773,6 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 	startTime := time.Now()
 
 	// GAU asks archives, not the target, so it never gets the custom header or User-Agent.
-	rateLimit := GetGauRateLimit()
-	log.Printf("[INFO] Using rate limit of %d for GAU scan", rateLimit)
-
 	// The operator's stored Wildcard configuration for gau, if any. Absent is the normal case and
 	// leaves the command line below byte-identical to what it was before this store existed.
 	gauSettings := wildcardStoredSettings(ctx,

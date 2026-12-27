@@ -42,7 +42,7 @@ This table is generated directly from the application registries so names, defau
 | Retries per host (`-retries`) | 1, which is what the runner passes. | 0 to 5 | 1, which is what the runner passes. |
 | Use the container's installed Chrome (`-sc`) | Off, which is what the runner does today: it passes -headless and never -sc. | On or off | google-chrome is already installed at /usr/bin/google-chrome in ars0n-framework-v2-nuclei-1, which is the container this step runs in. Warning: MEASURED ON THIS EXACT CONTAINER, and it is a defect in the screenshot runner rather than a preference. `nuclei -headless` without -sc starts downloading chrome-linux.zip, about 150MB, from storage.googleapis.com AT SCAN TIME, despite the browser already being present; the same run with -sc completed RC=0 with no download. On an egress-filtered host that download is also how the screenshot step comes to produce no images. -sc is safe here only because this runner always passes -headless: on its own it exits with `[FTL] Program exiting: headless mode (-headless) is required if -ho, -sb, -sc or -lha are set`. |
 | Per-page timeout (`-timeout`) | 10, which is what the runner passes. | 1 to 120 seconds | A slow-loading host holds a browser open for the whole timeout, so on a large target this is what decides whether the step finishes. |
-| Global rate limit (Settings, Rate limits) | `20` | 1 to 100 | Concurrent screenshot captures. |
+| Global rate limit (Settings, Rate limits) | `5` | 1 to 20 | Pages open at the same time. |
 <!-- /generated -->
 
 ## Read the results

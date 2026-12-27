@@ -43,9 +43,10 @@ Tools that ask an outside service instead of your target never get your header o
 
 ## The rate limit of a target
 
-**Rate limit** under **Engagement rules** is the upper limit for each tool on that target once you set it. A tool that is set to go slower stays slower. The limit counts for each tool, so two tools that run at the same time can each use it. The requests Ars0n Framework sends itself share one limit.
+**Rate limit** under **Engagement rules** is the speed of each tool on that target once you set it. It replaces the value from **Settings > Rate limits**. A rate you type in a tool's own settings wins over both, also when it is higher, so leave that field empty when a program has a limit. The limit counts for each tool, so two tools that run at the same time can each use it. The requests Ars0n Framework sends itself share one limit.
 
 - **No option for a rate:** CacheBoom, clairvoyance, CeWL, domdig, Forbidden, git-dumper, GitTools, GoSpider, graphql-cop, graphw00f, http2smugl, LFIHunt, LinkFinder, Mantra, snallygaster, SQLiDetector, SSRFmap, SubDomainizer, TruffleHog and xssFuzz can go faster than your limit. Leave them out when a program has a strict limit.
+- **Pages opened in a browser:** Screenshots, and Nuclei templates that use a browser, open several pages at once and load everything on them. To slow screenshots down, lower **Nuclei screenshot** in **Settings > Rate limits**.
 - **Not under one request per second:** Dalfox and pphack send one per second when your limit is lower.
 - **Routing and WAF probe:** With a rate limit it skips its burst and concurrency tests. With a User-Agent it skips the test that compares different clients.
 

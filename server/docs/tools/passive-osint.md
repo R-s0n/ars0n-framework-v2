@@ -27,9 +27,7 @@ summary: Subdomains from search engines and public datasets.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
-| --- | --- | --- | --- |
-| Global rate limit (Settings, Rate limits) | `10` | 1 to 50 | Request rate for public passive sources. |
+This tool runs with framework defaults and has no separate per-tool configuration table. Global settings in [Custom HTTP](../reference/custom-http.md) and [API keys](../reference/api-keys.md) apply where relevant.
 <!-- /generated -->
 
 ## Read the results

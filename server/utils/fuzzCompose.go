@@ -578,13 +578,8 @@ func RenderFuzzStepFor(ctx context.Context, step FuzzStep, scope *ScanScope, sco
 		out.Warnings = append(out.Warnings, msg)
 	}
 
-	if target.MaxRPS > 0 {
-		limited := toolArgs(args)
-		limitFfuf(&limited, target.MaxRPS)
-		args = limited
-	}
-	out.Args = args
-	out.Command = "docker exec " + ffufContainer + " ffuf " + strings.Join(args, " ")
+	out.Args = withFfufRate(args, target.MaxRPS)
+	out.Command = "docker exec " + ffufContainer + " ffuf " + strings.Join(out.Args, " ")
 	return out
 }
 
@@ -658,7 +653,7 @@ func formatCount(n int64) string {
 // caller that can see the list can be told which of its keys did nothing.
 var FuzzOptionKeys = map[string]string{
 	"threads":                 "Requests sent at the same time. Lower it for a fragile target.",
-	"rate":                    "The most requests per second, for all threads together. 0 means no limit.",
+	"rate":                    "The most requests per second, for all threads together. Empty uses the rate of the target, then the one from Settings.",
 	"timeout":                 "How long to wait for each answer, in seconds.",
 	"delay":                   "Pause between requests in seconds. A range such as 0.1-2.0 picks a random pause.",
 	"matchStatus":             "Status codes that count as a result. If you leave it empty, ffuf uses 200-299, 301, 302, 307, 401, 403, 405 and 500. If you set another matcher, set this too, because ffuf then drops its default list. \"all\" accepts every status.",
@@ -760,7 +755,7 @@ var FuzzOptionGroups = []string{"Pacing", "Connection", "Matchers", "Filters", "
 
 var FuzzOptionMetas = map[string]FuzzOptionMeta{
 	"threads":    {Kind: "int", Group: "Pacing", Label: "Requests at the same time", Flag: "-t", Placeholder: "40"},
-	"rate":       {Kind: "int", Group: "Pacing", Label: "Rate limit", Flag: "-rate", Placeholder: "no limit"},
+	"rate":       {Kind: "int", Group: "Pacing", Label: "Rate limit", Flag: "-rate", Placeholder: "From Settings"},
 	"delay":      {Kind: "string", Group: "Pacing", Label: "Pause between requests", Flag: "-p", Placeholder: "0.1 or 0.1-2.0"},
 	"timeout":    {Kind: "int", Group: "Pacing", Label: "Request timeout", Flag: "-timeout", Placeholder: "10 seconds"},
 	"maxTime":    {Kind: "int", Group: "Pacing", Label: "Time limit for the step", Flag: "-maxtime", Placeholder: "no limit, in seconds"},

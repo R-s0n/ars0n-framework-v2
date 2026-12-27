@@ -291,6 +291,7 @@ var katanaCompanyBaseArity = map[string]int{
 const (
 	katanaCompanyDomainLimit  = 10 * time.Minute
 	katanaCompanyCrawlSeconds = 540
+	katanaCompanyRate         = 10
 )
 
 // katanaCompanyCommandArgs builds the argv for ONE domain of a Company katana crawl.
@@ -298,13 +299,13 @@ const (
 // With no stored settings this is token for token what ExecuteKatanaCompanyScan built inline, plus
 // the runner-owned -duc (no update check per process) and -ct (end before the domain's time limit):
 //
-//	docker exec ars0n-framework-v2-katana-1 katana -duc -u <url> -d 3 -jc -j -v -timeout 15 -c 20 -p 20 -retry 3 -rd 1 -rl 10 -ct 540
+//	docker exec ars0n-framework-v2-katana-1 katana -duc -u <url> -d 3 -jc -j -v -timeout 15 -c 20 -p 20 -retry 3 -rd 1 -ct 540
 //
 // THREE OF THOSE ARE ALREADY DOING NOTHING AND THE VOCABULARY SAYS SO RATHER THAN QUIETLY FIXING IT:
 // -p 20 has nothing to parallelise because the runner passes one -u per process; -v was measured to
 // add nothing on v1.7.0 because request, response.headers and response.body all appear with -j alone;
-// and -rd 1 dominates -rl 10, so the effective rate is about 1/s and raising rateLimit alone changes
-// nothing an operator can see. All three are framework-owned or reported as advisories.
+// and -rd 1 dominates the rate limit, so the effective rate is about 1/s and raising rateLimit alone changes
+// nothing an operator can see. The runner fills in a rate limit nobody set, see katanaCompanyRate. All three are framework-owned or reported as advisories.
 func katanaCompanyCommandArgs(targetURL string, tool CompanyTool, settings map[string]any) ([]string, []string) {
 	base := []string{
 		"docker", "exec", "ars0n-framework-v2-katana-1",
@@ -320,7 +321,6 @@ func katanaCompanyCommandArgs(targetURL string, tool CompanyTool, settings map[s
 		"-p", "20",
 		"-retry", "3",
 		"-rd", "1",
-		"-rl", "10",
 		"-ct", strconv.Itoa(katanaCompanyCrawlSeconds),
 	}
 

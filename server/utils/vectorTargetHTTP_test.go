@@ -165,8 +165,9 @@ func TestAttackToolsKeepTheRateOfTheTarget(t *testing.T) {
 		{tool: "commix", rps: 2, want: map[string]any{"delay": 1.0}},
 		{tool: "nomore403", rps: 2, want: map[string]any{"hostDelay": 500.0}},
 		{tool: "jwt-tool", rps: 2, want: map[string]any{"rate": 120.0}},
-		{tool: "dalfox", rps: 2, in: map[string]any{"rateLimit": 50}, want: map[string]any{"rateLimit": 2.0}},
-		{tool: "dalfox", rps: 2, in: map[string]any{"rateLimit": 1}, want: map[string]any{"rateLimit": 1}},
+		{tool: "sqlmap", rps: 2, in: map[string]any{"delay": 0.1}, want: map[string]any{"delay": 0.1}},
+		{tool: "dalfox", rps: 2, in: map[string]any{"rateLimit": 50}, want: map[string]any{"rateLimit": 50}},
+		{tool: "dalfox", rps: 2, in: map[string]any{"rateLimit": 0}, want: map[string]any{"rateLimit": 2.0}},
 		{tool: "dalfox", rps: 0.5, want: map[string]any{"rateLimit": 1.0}, slow: true},
 		{tool: "wcvs", rps: 0.5, want: map[string]any{"reqrate": 0.5}},
 	} {

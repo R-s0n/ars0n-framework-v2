@@ -26,6 +26,11 @@ const (
 	maxHeadlessPages       = 20
 )
 
+// screenshotPages is how many pages a screenshot run opens at once when its own settings do not say so.
+func screenshotPages() int {
+	return min(max(GetRateLimit("nuclei_screenshot"), 1), maxHeadlessPages)
+}
+
 // headlessSlot is held by the one browser job that runs in the Nuclei container. Browsers are what
 // fills its process and memory limits, so the other jobs wait for their turn.
 var headlessSlot = make(chan struct{}, 1)

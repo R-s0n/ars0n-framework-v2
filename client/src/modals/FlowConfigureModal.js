@@ -1935,7 +1935,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                 <Field
                   label="Rate limit"
                   provenance={renderProvenance('rps')}
-                  hint={`= ${formatCount(Math.round(rps * 60))} requests per minute. Once you set it, it is the upper limit for each tool.`}
+                  hint={`= ${formatCount(Math.round(rps * 60))} requests per minute. Once you set it, each tool keeps to it. A rate typed in a tool's own settings wins.`}
                 >
                   <div className="af-option-num-row">
                     <Form.Control

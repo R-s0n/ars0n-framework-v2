@@ -134,8 +134,7 @@ func buildNucleiScreenshotCommandWithList(listPath string, tool WildcardTool, se
 		"-t", "/root/nuclei-templates/headless/screenshot.yaml",
 		"-list", listPath,
 		"-headless",
-		"-hbs", strconv.Itoa(defaultScreenshotPages),
-		"-rl", "150",
+		"-hbs", strconv.Itoa(screenshotPages()),
 		"-timeout", "10",
 		"-retries", "1",
 	}

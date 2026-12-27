@@ -389,7 +389,6 @@ func nucleiScreenshotDefaultArgv() []string {
 		"-list", "/urls.txt",
 		"-headless",
 		"-hbs", "5",
-		"-rl", "150",
 		"-timeout", "10",
 		"-retries", "1",
 	}
@@ -465,7 +464,7 @@ func TestNucleiWildcardDefaultCommandIsUnchanged(t *testing.T) {
 }
 
 // If nuclei_configs won this contest the Wildcard rate limit could never take effect under any
-// circumstances, because the runner emits -rl on EVERY scan whether or not anything is stored. That
+// circumstances, because the runner emits these flags on EVERY scan whether or not anything is stored. That
 // is the difference between a setting and a decoration.
 func TestNucleiWildcardSettingBeatsTheAdvancedConfigValue(t *testing.T) {
 	tool := wildcardTestTool(t, "nuclei")

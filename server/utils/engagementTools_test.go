@@ -116,8 +116,9 @@ func TestEveryToolCarriesTheTargetsHeader(t *testing.T) {
 			if strings.Contains(ownLine, "tester") || !strings.Contains(ownLine, "x-bug-bounty: mine") {
 				t.Errorf("a header set for the tool itself has to win: %s", ownLine)
 			}
-			if plain := withTargetHTTPArgs(WithTargetHTTP(ctx, targetWithHTTP(t, ctx, TargetHTTP{})), argv); !slices.Equal(plain, argv) {
-				t.Errorf("nothing is set, but the command changed: %v", plain)
+			plain := withTargetHTTPArgs(WithTargetHTTP(ctx, targetWithHTTP(t, ctx, TargetHTTP{})), argv)
+			if want := len(argv) + 2*min(1, rateSliderDefaults[tool.slider]); len(plain) != want {
+				t.Errorf("nothing is set, so only the rate of the slider belongs here: %v", plain)
 			}
 		})
 	}
@@ -221,21 +222,24 @@ func TestToolsThatAskOutsideServicesNeverGetTheHeader(t *testing.T) {
 	}
 }
 
-func TestTheRateIsOnlyEverLowered(t *testing.T) {
+// What a person typed for the tool wins, then the rate of the target counts.
+func TestTheRateOfTheTargetIsWritten(t *testing.T) {
 	for _, tc := range []struct {
 		tool string
 		rps  float64
 		in   []string
 		want []string
 	}{
-		{"katana", 5, []string{"-rl", "150"}, []string{"-rl", "5"}},
+		{"katana", 5, []string{"-rl", "150"}, []string{"-rl", "150"}},
+		{"katana", 5, []string{"-rl", "0"}, []string{"-rl", "5"}},
 		{"katana", 5, []string{"-rl", "2"}, []string{"-rl", "2"}},
 		{"katana", 5, nil, []string{"-rl", "5"}},
-		{"katana", 5, []string{"-rl", "150", "-rlm", "60"}, []string{"-rl", "1"}},
+		{"katana", 5, []string{"-rlm", "600"}, []string{"-rlm", "600"}},
 		{"katana", 0.5, []string{"-c", "10"}, []string{"-rl", "1", "-rd", "2", "-p", "1", "-c", "1"}},
 		{"httpx", 0.5, nil, []string{"-rl", "1", "-delay", "2s", "-t", "1"}},
-		{"nuclei", 5, []string{"-rl", "150"}, []string{"-rl", "5"}},
-		{"nuclei", 0.5, []string{"-rate-limit", "10"}, []string{"-rl", "1", "-rld", "2s"}},
+		{"nuclei", 5, []string{"-rate-limit", "10"}, []string{"-rate-limit", "10"}},
+		{"nuclei", 5, []string{"-rld", "60s"}, []string{"-rl", "5"}},
+		{"nuclei", 0.5, nil, []string{"-rl", "1", "-rld", "2s"}},
 		{"nuclei", 5, []string{"-rl", "10", "-rld", "10s"}, []string{"-rl", "10", "-rld", "10s"}},
 		{"ffuf", 5, []string{"-rate", "0"}, []string{"-rate", "5"}},
 		{"ffuf", 0.5, []string{"-t", "40"}, []string{"-rate", "1", "-p", "2", "-t", "1"}},
@@ -245,7 +249,7 @@ func TestTheRateIsOnlyEverLowered(t *testing.T) {
 		{"x8", 4, []string{"-d", "900"}, []string{"-d", "900"}},
 	} {
 		i := slices.IndexFunc(httpTools, func(tool httpTool) bool { return tool.container == tc.tool })
-		got, _ := httpTools[i].apply(toolArgs(slices.Clone(tc.in)), TargetHTTP{MaxRPS: tc.rps})
+		got, _ := httpTools[i].apply(toolArgs(slices.Clone(tc.in)), TargetHTTP{MaxRPS: tc.rps}, 0)
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("%s at %v from %v: got %v, want %v", tc.tool, tc.rps, tc.in, got, tc.want)
 		}
@@ -254,7 +258,7 @@ func TestTheRateIsOnlyEverLowered(t *testing.T) {
 
 func TestCeWLSaysWhatItCannotSend(t *testing.T) {
 	i := slices.IndexFunc(httpTools, func(tool httpTool) bool { return tool.container == "cewl" })
-	args, notes := httpTools[i].apply(nil, TargetHTTP{HeaderName: "X-Contact", HeaderValue: "https://example.com/me"})
+	args, notes := httpTools[i].apply(nil, TargetHTTP{HeaderName: "X-Contact", HeaderValue: "https://example.com/me"}, 0)
 	if len(args) != 0 || len(notes) != 1 || !strings.Contains(notes[0], "X-Contact was not sent") {
 		t.Errorf("got %v, %v", args, notes)
 	}
@@ -262,7 +266,7 @@ func TestCeWLSaysWhatItCannotSend(t *testing.T) {
 
 func TestAScreenshotTakesTheUserAgentAsAVariable(t *testing.T) {
 	i := slices.IndexFunc(httpTools, func(tool httpTool) bool { return tool.container == "nuclei" })
-	args, _ := httpTools[i].apply(toolArgs{"-t", "/root/nuclei-templates/headless/screenshot.yaml"}, testTargetHTTP)
+	args, _ := httpTools[i].apply(toolArgs{"-t", "/root/nuclei-templates/headless/screenshot.yaml"}, testTargetHTTP, 0)
 	if argvValue(args, "-V") != "agent=Tester/1 (a; b)" {
 		t.Errorf("the template would send its own User-Agent: %v", args)
 	}
