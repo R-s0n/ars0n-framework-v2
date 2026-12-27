@@ -236,6 +236,7 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 		ScanStopped(ctx, "nuclei_screenshot", scanID)
 		return
 	}
+	defer releaseSlot()
 	pages := flagNumber(argv, nucleiScreenshotBaseArity, "-hbs", defaultScreenshotPages)
 	runCtx, runCancel := RunWithTimeLimit(ctx, screenshotTimeLimit(len(urls), pages))
 	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
@@ -256,25 +257,16 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 	limitCause, isLimitStop := ScanStopCauseOf(runCtx)
 	isLimitStop = isLimitStop && limitCause.By == "limit"
 	runCancel()
-	releaseSlot()
 	if isLimitStop {
 		RecordScanStop(context.Background(), "nuclei_screenshot", scanID, limitCause)
 	}
 	isCancelled := isLimitStop || ScanStopped(ctx, "nuclei_screenshot", scanID)
+	// Images that were taken before Nuclei stopped are kept, so a failure is reported further down.
+	failure := ""
 	if err != nil && !isCancelled {
 		log.Printf("[ERROR] Nuclei command failed for scan ID %s: %v", scanID, err)
-		UpdateNucleiScreenshotScanStatus(
-			scanID,
-			"error",
-			stdout.String(),
-			fmt.Sprintf("Nuclei stopped: %s\n%s", nucleiFailureReason(err, stderr.String()), stderr.String()),
-			MaskedCommand(cmd.Args),
-			time.Since(startTime).String(),
-		)
-		return
-	}
-
-	if !isCancelled {
+		failure = fmt.Sprintf("Nuclei stopped: %s", nucleiFailureReason(err, stderr.String()))
+	} else if !isCancelled {
 		log.Printf("[INFO] Successfully completed Nuclei screenshot scan for scan ID: %s", scanID)
 		log.Printf("[INFO] Scan duration for %s: %s", scanID, time.Since(startTime).String())
 	} else {
@@ -288,16 +280,22 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 			return
 		}
 		log.Printf("[ERROR] Screenshots of scan %s: %v", scanID, err)
-		UpdateNucleiScreenshotScanStatus(scanID, "error", "", err.Error(), MaskedCommand(cmd.Args), time.Since(startTime).String())
+		UpdateNucleiScreenshotScanStatus(scanID, "error", "", strings.TrimSpace(failure+"\n"+err.Error()), MaskedCommand(cmd.Args), time.Since(startTime).String())
 		return
+	}
+	if !isCancelled && failure == "" {
+		var more []string
+		more, missing = shots.tryAgain(ctx, scanID, scopeTargetID, argv, urlsPath, missing)
+		results = append(results, more...)
+		isCancelled = ScanStopped(ctx, "nuclei_screenshot", scanID)
 	}
 
 	finalStatus := "success"
 	report := stderr.String()
 	if isCancelled {
 		finalStatus = "cancelled"
-	} else if note := missingScreenshotsNote(missing, len(urls)); note != "" {
-		if len(results) == 0 {
+	} else if note := strings.TrimSpace(failure + "\n" + missingScreenshotsNote(missing, len(urls))); note != "" {
+		if len(results) == 0 || failure != "" {
 			finalStatus = "error"
 		}
 		report = strings.TrimSpace(report + "\n" + note)

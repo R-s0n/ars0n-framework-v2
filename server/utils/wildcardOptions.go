@@ -1364,13 +1364,6 @@ var nucleiWildcardOptions = map[string]WildcardOptionMeta{
 		Why:         "Stops the scan from reaching addresses on your own network when a target's DNS name points there.",
 		Danger:      "Do not use it when your targets are on a private network. The scan then finds nothing.",
 	},
-	"systemResolvers": {
-		Kind: "bool", Group: "Network & Scope Safety", Label: "Use the computer's DNS as well",
-		Flag: "-sr", Provenance: "runner",
-		ShadowedBy:  "The scan settings have this option too. A value here wins.",
-		Placeholder: "Off. Nuclei uses its own list of DNS servers.",
-		Why:         "Turn it on when names only resolve on your own network.",
-	},
 	"scanAllIps": {
 		Kind: "bool", Group: "Network & Scope Safety", Label: "Scan every address of a host",
 		Flag: "-sa", Provenance: "unverified",

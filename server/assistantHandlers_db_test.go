@@ -149,11 +149,13 @@ func TestDeletingAnUnknownIDIsNotFound(t *testing.T) {
 	}
 }
 
-func TestParseNucleiTemplateListSkipsTheBanner(t *testing.T) {
-	templates, directories := parseNucleiTemplateList("\n   ____  __  _______/ /__  (_)\r\n" +
-		"\t\tprojectdiscovery.io\n\n" +
-		"Listing available v10.2.5 nuclei templates for /root/nuclei-templates\n" +
-		"http/takeovers/example-takeover.yaml\nhttp/cves/2024/CVE-2024-0001.yaml\nroot-level.yml\n")
+func TestNucleiTemplateRowsLeaveOutWhatCannotRun(t *testing.T) {
+	templates, directories := nucleiTemplateRows([]utils.NucleiTemplate{
+		{ID: "example-takeover", Path: "http/takeovers/example.yaml"},
+		{ID: "needs-an-option", Path: "code/needs-an-option.yaml", Blocked: true},
+		{ID: "CVE-2024-0001", Path: "http/cves/2024/CVE-2024-0001.yaml"},
+		{ID: "root-level", Path: "root-level.yml"},
+	})
 
 	var ids []string
 	for _, tpl := range templates {

@@ -169,9 +169,7 @@ const listNucleiTemplatesSchema = z.object({
 async function listNucleiTemplates(params) {
   // manage_tool_config can already WRITE nuclei template_ids and exclude_ids, but nothing could
   // read the catalogue those ids come from, so an agent selecting individual templates was
-  // guessing at strings. A wrong id is not rejected: the config saves, the scan runs fewer
-  // templates than intended, and nothing reports a problem. Reading the list first is the only
-  // way to know an id is real.
+  // guessing at strings. A wrong id is not rejected on save; the scan names it afterwards.
   let templates = await apiGet('/nuclei-templates');
   if (!Array.isArray(templates)) {
     templates = (templates && (templates.templates || templates.data)) || [];
@@ -204,7 +202,7 @@ async function listNucleiTemplates(params) {
       .sort((a, b) => b[1] - a[1]).slice(0, 40)
       .map(([dir, count]) => ({ dir, count })),
     note: 'Ids here are what manage_tool_config tool="nuclei" accepts in template_ids and ' +
-          'exclude_ids. An id that does not exist is accepted on save and then silently not run.',
+          'exclude_ids. An id that is not in this list is accepted on save, and the scan then says that it did not run.',
     ...limitResults(rows, lim),
   };
 }
