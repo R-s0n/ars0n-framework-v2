@@ -233,8 +233,8 @@ func adviseOnState(s TargetState) []AdvisorFinding {
 		add("blocker", "content-discovery", "No content discovery has ever run on this target",
 			"No fuzz flow on this target has purpose content-discovery, and no fuzz run has ever "+
 				"executed. Nothing has asked this target whether an unlinked path exists.",
-			"Create a fuzz flow with purpose content-discovery and a step that puts FUZZ in the PATH "+
-				"at the web root, then run it. This is the first command of an engagement, and every "+
+			"Create a fuzz flow with purpose content-discovery and a step whose request starts with "+
+				"GET /{{p01}} at the web root, then run it. This is the first command of an engagement, and every "+
 				"later step is bounded by the endpoint list it produces.",
 			"recon")
 	} else if s.ContentDiscovery == 0 && s.FuzzRuns > 0 {
