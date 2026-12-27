@@ -8,6 +8,7 @@ import {
   SettingsPane,
   useConfigDraft,
 } from '../components/ui';
+import { formatCount } from '../utils/formatters';
 
 const AVAILABLE_SERVICES = {
   aws: [
@@ -66,18 +67,47 @@ const PRESET_DNS = [
 
 const formatServiceName = (s) => s.split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
 
+const FILE_FIELDS = ['mutations_file', 'brute_file', 'resolver_file'];
+
+/** A list for Cloud Enum: the saved file or the one picked just now, and a way back to the built-in list. */
+const ListFile = ({ id, file, onChange, withoutFile, children }) => {
+  const inputRef = useRef(null);
+  return (
+    <div className="d-flex flex-column gap-2">
+      <div className="d-flex flex-wrap align-items-center gap-2">
+        <input
+          id={id}
+          ref={inputRef}
+          type="file"
+          accept=".txt"
+          className="d-none"
+          onChange={(e) => {
+            const picked = e.target.files?.[0];
+            if (picked) onChange({ name: picked.name, upload: picked });
+            e.target.value = '';
+          }}
+        />
+        <Button tier="secondary" size="sm" icon="bi-upload" onClick={() => inputRef.current?.click()}>
+          Upload file
+        </Button>
+        {children}
+        {file && <Button tier="link" size="sm" onClick={() => onChange(null)}>Remove</Button>}
+      </div>
+      <div className="af-option-note">
+        {!file && withoutFile}
+        {file?.upload && `${file.name} is used after you save.`}
+        {file && !file.upload && !file.missing && `In use: ${file.name}, ${formatCount(file.lines)} ${file.lines === 1 ? 'line' : 'lines'}.`}
+        {file?.missing && `${file.name} is no longer on the server. Upload it again or remove it.`}
+      </div>
+    </div>
+  );
+};
+
 const CloudEnumConfigModal = ({ show, handleClose, activeTarget, onSaveConfig }) => {
   const [newKeyword, setNewKeyword] = useState('');
-  const [customMutationsFile, setCustomMutationsFile] = useState(null);
-  const [customBruteFile, setCustomBruteFile] = useState(null);
-  const [customResolverFile, setCustomResolverFile] = useState(null);
   const [buildingMutations, setBuildingMutations] = useState(false);
   const [buildingBrute, setBuildingBrute] = useState(false);
   const [activePlatform, setActivePlatform] = useState('aws');
-
-  const mutationsFileRef = useRef(null);
-  const bruteFileRef = useRef(null);
-  const resolverFileRef = useRef(null);
 
   const defaultValues = useMemo(
     () => ({
@@ -88,6 +118,9 @@ const CloudEnumConfigModal = ({ show, handleClose, activeTarget, onSaveConfig })
       dns_resolver_mode: 'multiple',
       resolver_config: 'default',
       additional_resolvers: '',
+      mutations_file: null,
+      brute_file: null,
+      resolver_file: null,
       selected_services: { aws: ['s3'], azure: ['storage-accounts'], gcp: ['gcp-buckets'] },
       selected_regions: { aws: ['us-east-1'], azure: ['eastus'], gcp: ['us-central1'] },
     }),
@@ -114,6 +147,9 @@ const CloudEnumConfigModal = ({ show, handleClose, activeTarget, onSaveConfig })
           dns_resolver_mode: cfg.dns_resolver_mode || 'single',
           resolver_config: cfg.resolver_config || 'default',
           additional_resolvers: cfg.additional_resolvers || '',
+          mutations_file: cfg.mutations_file || null,
+          brute_file: cfg.brute_file || null,
+          resolver_file: cfg.resolver_file || null,
           selected_services: cfg.selected_services || defaultValues.selected_services,
           selected_regions: cfg.selected_regions || defaultValues.selected_regions,
         },
@@ -123,6 +159,9 @@ const CloudEnumConfigModal = ({ show, handleClose, activeTarget, onSaveConfig })
       const validKeywords = (values.keywords || []).filter((k) => String(k || '').trim().length > 0);
       if (validKeywords.length === 0) {
         return { blockedReason: 'Add at least one keyword to save.' };
+      }
+      if (values.dns_resolver_mode === 'multiple' && values.resolver_config === 'custom' && !values.resolver_file) {
+        return { blockedReason: 'Upload a file with resolvers, or choose another resolver pool.' };
       }
       return { blockedReason: null };
     },
@@ -142,18 +181,23 @@ const CloudEnumConfigModal = ({ show, handleClose, activeTarget, onSaveConfig })
         created_at: new Date().toISOString(),
       };
       const formData = new FormData();
-      formData.append('config', JSON.stringify(config));
-      if (customMutationsFile) formData.append('mutations_file', customMutationsFile);
-      if (customBruteFile) formData.append('brute_file', customBruteFile);
-      if (customResolverFile) formData.append('resolver_file', customResolverFile);
+      const removed = Object.fromEntries(FILE_FIELDS.map((field) => [`remove_${field}`, !values[field]]));
+      formData.append('config', JSON.stringify({ ...config, ...removed }));
+      FILE_FIELDS.forEach((field) => {
+        if (values[field]?.upload) formData.append(field, values[field].upload, values[field].name);
+      });
 
       const res = await fetch(`/api/cloud-enum-config/${activeTarget.id}`, {
         method: 'POST',
         body: formData,
       });
-      if (!res.ok) return { ok: false, error: 'Failed to save Cloud Enum configuration.' };
+      if (!res.ok) {
+        const reason = res.status === 400 ? (await res.text()).trim() : '';
+        return { ok: false, error: reason || 'Could not save the Cloud Enum settings. Try again.' };
+      }
+      const stored = await res.json();
       onSaveConfig?.(config);
-      return { ok: true };
+      return { ok: true, values: Object.fromEntries(FILE_FIELDS.map((field) => [field, stored[field] || null])) };
     },
   });
 
@@ -176,8 +220,7 @@ const CloudEnumConfigModal = ({ show, handleClose, activeTarget, onSaveConfig })
       if (!res.ok) throw new Error('Failed to build wordlist');
       const blob = await res.blob();
       const file = new File([blob], `${type}_${activeTarget.scope_target || 'wordlist'}.txt`, { type: 'text/plain' });
-      if (type === 'mutations') setCustomMutationsFile(file);
-      else setCustomBruteFile(file);
+      draft.setValue(`${type}_file`, { name: file.name, upload: file });
     } catch {
       draft.setSaveError(`Failed to build ${type} wordlist.`);
     } finally {
@@ -268,62 +311,30 @@ const CloudEnumConfigModal = ({ show, handleClose, activeTarget, onSaveConfig })
           </div>
 
           <div className="af-settings-grid">
-            <FormField label="Mutations wordlist" hint="Optional custom wordlist for keyword permutations.">
-              <div className="d-flex flex-wrap align-items-center gap-2">
-                <input
-                  ref={mutationsFileRef}
-                  type="file"
-                  accept=".txt"
-                  className="d-none"
-                  onChange={(e) => setCustomMutationsFile(e.target.files?.[0] || null)}
-                />
-                <Button tier="secondary" size="sm" icon="bi-upload" onClick={() => mutationsFileRef.current?.click()}>
-                  Upload file
-                </Button>
-                <Button
-                  tier="secondary"
-                  size="sm"
-                  busy={buildingMutations}
-                  onClick={() => handleBuildWordlist('mutations')}
-                >
+            <FormField label="Mutations wordlist" hint="Words that are put next to each keyword.">
+              <ListFile
+                id="cloud-enum-mutations-file"
+                file={v.mutations_file}
+                onChange={(file) => draft.setValue('mutations_file', file)}
+                withoutFile="No file uploaded, so the default list is used."
+              >
+                <Button tier="secondary" size="sm" busy={buildingMutations} onClick={() => handleBuildWordlist('mutations')}>
                   Build from target
                 </Button>
-                {customMutationsFile && (
-                  <span className="af-option-note">
-                    {customMutationsFile.name}{' '}
-                    <Button tier="link" size="sm" onClick={() => setCustomMutationsFile(null)}>Clear</Button>
-                  </span>
-                )}
-              </div>
+              </ListFile>
             </FormField>
 
-            <FormField label="Brute-force wordlist" hint="Optional secondary wordlist for nested service enumeration.">
-              <div className="d-flex flex-wrap align-items-center gap-2">
-                <input
-                  ref={bruteFileRef}
-                  type="file"
-                  accept=".txt"
-                  className="d-none"
-                  onChange={(e) => setCustomBruteFile(e.target.files?.[0] || null)}
-                />
-                <Button tier="secondary" size="sm" icon="bi-upload" onClick={() => bruteFileRef.current?.click()}>
-                  Upload file
-                </Button>
-                <Button
-                  tier="secondary"
-                  size="sm"
-                  busy={buildingBrute}
-                  onClick={() => handleBuildWordlist('brute')}
-                >
+            <FormField label="Brute-force wordlist" hint="Names to try inside a service that was found.">
+              <ListFile
+                id="cloud-enum-brute-file"
+                file={v.brute_file}
+                onChange={(file) => draft.setValue('brute_file', file)}
+                withoutFile="No file uploaded, so the default list is used."
+              >
+                <Button tier="secondary" size="sm" busy={buildingBrute} onClick={() => handleBuildWordlist('brute')}>
                   Build from target
                 </Button>
-                {customBruteFile && (
-                  <span className="af-option-note">
-                    {customBruteFile.name}{' '}
-                    <Button tier="link" size="sm" onClick={() => setCustomBruteFile(null)}>Clear</Button>
-                  </span>
-                )}
-              </div>
+              </ListFile>
             </FormField>
           </div>
         </div>
@@ -534,19 +545,12 @@ const CloudEnumConfigModal = ({ show, handleClose, activeTarget, onSaveConfig })
 
                       {v.resolver_config === 'custom' && (
                         <FormField label="Resolver file">
-                          <div className="d-flex align-items-center gap-2">
-                            <input
-                              ref={resolverFileRef}
-                              type="file"
-                              accept=".txt"
-                              className="d-none"
-                              onChange={(e) => setCustomResolverFile(e.target.files?.[0] || null)}
-                            />
-                            <Button tier="secondary" size="sm" icon="bi-upload" onClick={() => resolverFileRef.current?.click()}>
-                              Upload resolvers
-                            </Button>
-                            {customResolverFile && <span className="af-option-note">{customResolverFile.name}</span>}
-                          </div>
+                          <ListFile
+                            id="cloud-enum-resolver-file"
+                            file={v.resolver_file}
+                            onChange={(file) => draft.setValue('resolver_file', file)}
+                            withoutFile="No file yet. One IP address per line."
+                          />
                         </FormField>
                       )}
                     </>
