@@ -237,6 +237,8 @@ func buildVectorEligibility(tool VectorTool, vectors []vectorRow, settings map[s
 			verdict.Reason = "Deselected for " + tool.Name + " in its Config. The vector is still " +
 				"here and still scanned by every other tool it was not deselected for; switch it " +
 				"back on to include it in this one."
+		case v.ScopeRefusal != "":
+			verdict.Reason = v.ScopeRefusal
 		case !VectorToolCanReach(tool, v.InsertionPoint):
 			verdict.Reason = vectorSkipReason(tool, v.InsertionPoint)
 		case vectorPointNeedsOptIn(tool, v.InsertionPoint, settings):
@@ -315,10 +317,15 @@ func joinAnd(items []string) string {
 // runner but forgotten in the eligibility report, which would then describe a scan of the wrong
 // table.
 func loadRowsFor(ctx context.Context, tool VectorTool, scopeTargetID string) ([]vectorRow, error) {
+	source := loadVectorRows
 	if tool.RowSource != nil {
-		return tool.RowSource(ctx, scopeTargetID)
+		source = tool.RowSource
 	}
-	return loadVectorRows(ctx, scopeTargetID)
+	vectors, err := source(ctx, scopeTargetID)
+	if err == nil && len(vectors) > 0 {
+		stampScopeRefusals(LoadScanScope(scopeTargetID), vectors)
+	}
+	return vectors, err
 }
 
 // loadVectorRows reads the attack vectors a scan would run against.
@@ -390,6 +397,12 @@ func loadVectorRows(ctx context.Context, scopeTargetID string) ([]vectorRow, err
 
 // vectorRow is one attack_vectors row, as much of it as a scan needs.
 type vectorRow struct {
+	// ScopeRefusal is why the scope boundary forbids this row, or empty. Set by loadRowsFor.
+	ScopeRefusal string
+	// IsCanary marks the positive control. It is aimed at the framework's own oracle, which is in no
+	// target's scope, and it is the only row the scope check lets through.
+	IsCanary bool
+
 	ID             string
 	Method         string
 	Scheme         string

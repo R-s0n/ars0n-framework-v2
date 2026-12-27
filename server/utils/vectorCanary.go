@@ -327,6 +327,7 @@ func canaryVectorRow(scopeTargetID, toolKey string, spec CanarySpec) vectorRow {
 		EvidenceURL:    url,
 		// Routes the verdict to the target_url column, which has no foreign key. See the comment above.
 		IsGraphQLTarget: true,
+		IsCanary:        true,
 	}
 	row.Scheme, row.Domain, row.Port, row.Path = splitURLParts(url)
 	return row

@@ -319,6 +319,10 @@ func RenderFuzzStepFor(ctx context.Context, step FuzzStep, scope *ScanScope, sco
 	for _, m := range fuzzTokenRe.FindAllString(step.RawRequest, -1) {
 		found[m] = true
 	}
+	if len(found) == 0 {
+		out.Errors = append(out.Errors, "No position is marked. Select a value and click Mark position, "+
+			"or write {{p01}} in the request.")
+	}
 	declared := map[string]FuzzPosition{}
 	for _, p := range step.Positions {
 		declared[p.Token] = p

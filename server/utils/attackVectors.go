@@ -173,8 +173,18 @@ func upsertAttackVector(ctx context.Context, scopeTargetID string, v attackVecto
 		        SELECT COALESCE(array_agg(DISTINCT g ORDER BY g), '{}')
 		        FROM unnest(attack_vectors.signals || EXCLUDED.signals) AS g
 		    ),
-		    evidence_url = COALESCE(attack_vectors.evidence_url, EXCLUDED.evidence_url),
-		    raw_request = COALESCE(NULLIF(attack_vectors.raw_request, ''), NULLIF(EXCLUDED.raw_request, ''))
+		    -- A request the operator pastes again is the one they want sent, fresh cookies and all.
+		    -- Otherwise the first one stays, unless it carried no values and the new one does.
+		    scheme = CASE WHEN EXCLUDED.manual_added THEN EXCLUDED.scheme
+		        ELSE attack_vectors.scheme END,
+		    evidence_url = CASE
+		        WHEN EXCLUDED.manual_added OR (EXCLUDED.evidence_url LIKE '%?%'
+		            AND attack_vectors.evidence_url NOT LIKE '%?%')
+		        THEN COALESCE(EXCLUDED.evidence_url, attack_vectors.evidence_url)
+		        ELSE COALESCE(attack_vectors.evidence_url, EXCLUDED.evidence_url) END,
+		    raw_request = CASE WHEN EXCLUDED.manual_added
+		        THEN COALESCE(NULLIF(EXCLUDED.raw_request, ''), NULLIF(attack_vectors.raw_request, ''))
+		        ELSE COALESCE(NULLIF(attack_vectors.raw_request, ''), NULLIF(EXCLUDED.raw_request, '')) END
 		RETURNING (xmax = 0)`,
 		scopeTargetID, v.key(), strings.ToUpper(v.Method), v.MethodConfidence, v.Scheme,
 		strings.ToLower(v.Domain), v.Port, v.Path, v.InsertionPoint, v.InsertionConfidence,
@@ -214,6 +224,10 @@ func ConsolidateAttackVectors(w http.ResponseWriter, r *http.Request) {
 		// asked of the same table.
 		func(c context.Context, id string) (sourceResult, error) {
 			res, err := vectorsFromClientRoutes(c, id)
+			return sourceResult(res), err
+		},
+		func(c context.Context, id string) (sourceResult, error) {
+			res, err := vectorsFromEndpointPaths(c, id)
 			return sourceResult(res), err
 		},
 		func(c context.Context, id string) (sourceResult, error) {
@@ -596,7 +610,9 @@ func vectorsFromEndpoints(ctx context.Context, scopeTargetID string) (vectorSour
 	rows, err := dbPool.Query(ctx, `
 		SELECT e.url, upper(COALESCE(e.method,'GET')), COALESCE(e.method_confidence,''),
 		       COALESCE(e.domain,''), e.port, COALESCE(e.path,'/'), COALESCE(e.scheme,'https'),
-		       COALESCE(e.sources,'{}'), p.param_type, array_agg(DISTINCT p.param_name)
+		       COALESCE(e.sources,'{}'), p.param_type, array_agg(DISTINCT p.param_name),
+		       COALESCE(jsonb_object_agg(p.param_name, p.example_values->>0)
+		           FILTER (WHERE COALESCE(p.example_values->>0,'') <> ''), '{}')
 		FROM consolidated_url_endpoints e
 		JOIN consolidated_url_parameters p ON p.endpoint_id = e.id
 		WHERE e.scope_target_id = $1
@@ -616,8 +632,9 @@ func vectorsFromEndpoints(ctx context.Context, scopeTargetID string) (vectorSour
 		var rawURL, method, confidence, domain, path, scheme, paramType string
 		var port *int
 		var sources, names []string
+		var examples map[string]string
 		if rows.Scan(&rawURL, &method, &confidence, &domain, &port, &path, &scheme,
-			&sources, &paramType, &names) != nil {
+			&sources, &paramType, &names, &examples) != nil {
 			continue
 		}
 		out.Seen++
@@ -630,6 +647,9 @@ func vectorsFromEndpoints(ctx context.Context, scopeTargetID string) (vectorSour
 		path, pathSignals := templateVectorPath(path)
 		if confidence == "" {
 			confidence = "implied"
+		}
+		if point == "query" {
+			rawURL = urlWithExampleValues(rawURL, examples)
 		}
 		v := attackVector{
 			Method: method, MethodConfidence: confidence, Scheme: scheme, Domain: domain,
@@ -649,6 +669,72 @@ func vectorsFromEndpoints(ctx context.Context, scopeTargetID string) (vectorSour
 	}
 
 	return out, nil
+}
+
+// urlWithExampleValues puts back the query values consolidation keeps beside the URL and not in it.
+// Without them a tool starts from the placeholder, and a page that answers 500 to rs0n has no working
+// baseline to compare a payload with.
+func urlWithExampleValues(rawURL string, examples map[string]string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+	query := u.Query()
+	for name, value := range examples {
+		if query.Get(name) == "" {
+			query.Set(name, value)
+		}
+	}
+	u.RawQuery = query.Encode()
+	return u.String()
+}
+
+// vectorsFromEndpointPaths finds the identifiers in crawled paths, as the manual crawl already does.
+// It is its own query because an endpoint with an identifier in its path often has no parameters, and
+// vectorsFromEndpoints only reads endpoints that have some.
+func vectorsFromEndpointPaths(ctx context.Context, scopeTargetID string) (vectorSourceResult, error) {
+	out := vectorSourceResult{Source: "crawl_archive_paths"}
+	rows, err := dbPool.Query(ctx, `
+		SELECT e.url, upper(COALESCE(e.method,'GET')), COALESCE(e.method_confidence,''),
+		       e.domain, COALESCE(e.port,0), COALESCE(e.path,'/'), COALESCE(e.scheme,'https'),
+		       COALESCE(e.sources,'{}')
+		FROM consolidated_url_endpoints e
+		WHERE e.scope_target_id = $1
+		  AND e.deleted_at IS NULL
+		  AND COALESCE(e.override_status, e.validation_status, '') <> 'ruled_out'
+		  AND upper(COALESCE(e.method,'GET')) NOT IN ('OPTIONS','HEAD')
+		  AND COALESCE(e.domain,'') <> ''
+		ORDER BY e.url`, scopeTargetID)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		v := attackVector{InsertionPoint: "path", InsertionConfidence: "observed",
+			ParametersOrigin: "observed"}
+		if rows.Scan(&v.EvidenceURL, &v.Method, &v.MethodConfidence, &v.Domain, &v.Port, &v.Path,
+			&v.Scheme, &v.Sources) != nil {
+			continue
+		}
+		out.Seen++
+		static := vectorPathIsStaticAsset(v.Path)
+		v.Path, v.Signals = templateVectorPath(v.Path)
+		if len(v.Signals) == 0 || static {
+			out.Excluded++
+			continue
+		}
+		if v.MethodConfidence == "" {
+			v.MethodConfidence = "implied"
+		}
+		if len(v.Sources) == 0 {
+			v.Sources = []string{"crawl"}
+		}
+		if ins, upErr := upsertAttackVector(ctx, scopeTargetID, v); upErr == nil && ins {
+			out.Added++
+		}
+	}
+	return out, rows.Err()
 }
 
 // vectorsFromClientRoutes promotes the client_route consolidation already stores.

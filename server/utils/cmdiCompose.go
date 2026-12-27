@@ -1,6 +1,9 @@
 package utils
 
 import (
+	"encoding/json"
+	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -162,20 +165,29 @@ func cmdiCredentialsFor(v VectorInput, settings map[string]any, targetHeader str
 	// 3. The operator's own settings, which win over both. Their headers are emitted by
 	// composeVectorSettings for the tools that take a repeatable header flag, so they are recorded
 	// here only to stop the layers below duplicating a name the operator has already set.
-	addCookies(stringifySetting(settings["cookie"]), "your Cookies setting")
-	for _, item := range settingValues(settings["header"]) {
-		name := headerNameOf(item)
-		if name == "" || strings.TrimSpace(item) == "" {
-			continue
+	//
+	// The tools do not agree on what these two settings are called.
+	for _, key := range []string{"cookie", "cookies"} {
+		for _, item := range settingValues(settings[key]) {
+			addCookies(item, "your Cookies setting")
 		}
-		// Dropped from this list rather than added to it: the tools with a stackable header flag get
-		// the operator's own headers from composeVectorSettings, and emitting them here as well would
-		// put the same header on the command line twice.
-		delete(headerByName, name)
-		// It still counts as authentication. Without this an operator whose only credential is a
-		// bearer typed into the Headers field would be told the scan ran with NO CREDENTIALS, which is
-		// the opposite of true and trains them to ignore the warning.
-		sources["your Headers setting"] = true
+	}
+	for _, key := range []string{"header", "headers", "extraHeaders"} {
+		for _, item := range settingValues(settings[key]) {
+			for _, name := range headerNamesIn(item) {
+				// Dropped from this list rather than added to it: the tools with a stackable header flag
+				// get the operator's own headers from composeVectorSettings, and emitting them here as
+				// well would put the same header on the command line twice.
+				delete(headerByName, name)
+				if name == "cookie" {
+					cookieOrder = nil
+				}
+				// It still counts as authentication. Without this an operator whose only credential is a
+				// bearer typed into the Headers field would be told the scan ran with NO CREDENTIALS,
+				// which is the opposite of true and trains them to ignore the warning.
+				sources["your Headers setting"] = true
+			}
+		}
 	}
 
 	for _, key := range cookieOrder {
@@ -214,6 +226,20 @@ func cmdiCredentialsFor(v VectorInput, settings map[string]any, targetHeader str
 	}
 	sort.Strings(out.Marked)
 	return out
+}
+
+// headerNamePattern finds each header name in a headers setting. One setting can hold several: one
+// per line, or comma separated for xssFuzz, and domdig writes name=value.
+var headerNamePattern = regexp.MustCompile(`(?:^|\n|,)\s*"?([A-Za-z0-9_-]+)"?\s*[:=]`)
+
+// headerNamesIn lists the header names, in lower case, that one value of a headers setting carries.
+func headerNamesIn(item string) []string {
+	item = strings.ReplaceAll(strings.TrimLeft(strings.TrimSpace(item), "{"), `\n`, "\n")
+	var names []string
+	for _, match := range headerNamePattern.FindAllStringSubmatch(item, -1) {
+		names = append(names, strings.ToLower(match[1]))
+	}
+	return names
 }
 
 // cmdiCredentialWarnings turns the credential state into something the operator reads next to the
@@ -265,14 +291,19 @@ func ComposeCommix(v VectorInput, settings map[string]any, reportPath string) ([
 	if method != "" && method != "GET" {
 		args = append(args, "--method", method)
 	}
+	body := vectorRequestBody(v)
+	marked := ""
 	if v.InsertionPoint == "body" {
-		args = append(args, "--data", cmdiBodyFor(v))
+		marked = commixOnlyJSONField(body, markableParam(v))
+	}
+	if body = firstNonEmpty(marked, body); body != "" {
+		args = append(args, "--data", body)
 	}
 
 	// -p keeps commix on the parameter this vector claims. Without it a URL carrying three
 	// parameters costs three times as long and can attribute a finding to a vector that never
 	// named the parameter that produced it.
-	if (v.InsertionPoint == "query" || v.InsertionPoint == "body") && len(v.Parameters) > 0 {
+	if (v.InsertionPoint == "query" || v.InsertionPoint == "body") && len(v.Parameters) > 0 && marked == "" {
 		args = append(args, "-p", strings.Join(v.Parameters, ","))
 	}
 
@@ -388,8 +419,8 @@ func ComposeSSTImap(v VectorInput, settings map[string]any, reportPath string) (
 	if method != "" && method != "GET" {
 		args = append(args, "-m", method)
 	}
-	if v.InsertionPoint == "body" {
-		args = append(args, "-d", cmdiBodyFor(v))
+	if body := vectorRequestBody(v); body != "" {
+		args = append(args, "-d", body)
 	}
 
 	targetCookie, targetHeader := "", ""
@@ -459,9 +490,9 @@ func ComposeTInjA(v VectorInput, settings map[string]any, reportPath string) ([]
 
 	args := []string{"url", "-u", v.TargetURL()}
 
-	if v.InsertionPoint == "body" {
+	if body := vectorRequestBody(v); body != "" {
 		// TInjA switches to POST when -d is given; it has no method flag of its own.
-		args = append(args, "-d", cmdiBodyFor(v))
+		args = append(args, "-d", body)
 	}
 	targetHeader := ""
 	if v.InsertionPoint == "header" {
@@ -492,6 +523,22 @@ func ComposeTInjA(v VectorInput, settings map[string]any, reportPath string) ([]
 	return args, warnings
 }
 
+// commixOnlyJSONField marks the value of a JSON body with a single field, and answers "" for any other
+// body. Measured: commix does not find that field by name. It prints "Provided parameter 'x' is not
+// inside the POST" and tests nothing, while the marker works.
+func commixOnlyJSONField(body, name string) string {
+	var fields map[string]any
+	if json.Unmarshal([]byte(body), &fields) != nil || len(fields) != 1 {
+		return ""
+	}
+	switch value := fields[name].(type) {
+	case string, float64, bool:
+		marked, _ := jsonWithValue(body, name, fmt.Sprint(value)+commixMarker)
+		return marked
+	}
+	return ""
+}
+
 // commixTargetURL places commix's INJECT_HERE marker in a path segment.
 //
 // REPLACING the segment, not appended to it. Measured against a target whose path segment reaches a
@@ -502,7 +549,7 @@ func commixTargetURL(v VectorInput) string {
 	if v.InsertionPoint != "path" {
 		return v.TargetURL()
 	}
-	return markLastPathSegment(v.TargetURL(), commixMarker, true)
+	return v.markPathSegment(commixMarker, true)
 }
 
 // sstimapTargetURL places SSTImap's * marker in a path segment.
@@ -510,70 +557,14 @@ func sstimapTargetURL(v VectorInput) string {
 	if v.InsertionPoint != "path" {
 		return v.TargetURL()
 	}
-	return markLastPathSegment(v.TargetURL(), "*", true)
-}
-
-// markLastPathSegment replaces or suffixes the last path segment with a marker.
-//
-// Edited as TEXT rather than through net/url, for the reason the SQL section found the hard way:
-// URL.String() percent-encodes an asterisk to %2A, and a tool looking for a literal marker then
-// finds none, falls back to whatever parameters exist, and reports the path clean.
-//
-// replace says whether the marker stands IN PLACE of the segment (SSTImap's *, which marks where a
-// payload goes) or is appended to it (commix's INJECT_HERE, which it substitutes).
-func markLastPathSegment(rawURL, marker string, replace bool) string {
-	pathPart, queryPart, hasQuery := strings.Cut(rawURL, "?")
-	scheme, rest, hasScheme := strings.Cut(pathPart, "://")
-	if !hasScheme {
-		return rawURL
-	}
-	host, path, hasPath := strings.Cut(rest, "/")
-	if !hasPath {
-		return rawURL
-	}
-
-	segments := strings.Split(path, "/")
-
-	// The TEMPLATED segment is the injectable one when there is one. /users/{uuid}/settings has its
-	// identifier in the middle, and marking the last segment would test the literal word settings
-	// while the thing the vector is actually about goes untouched. Falls back to the last segment
-	// when nothing is templated, which is the concrete-identifier case.
-	target := -1
-	for i, seg := range segments {
-		if strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}") {
-			target = i
-			break
-		}
-	}
-	if target == -1 {
-		for i := len(segments) - 1; i >= 0; i-- {
-			if segments[i] != "" {
-				target = i
-				break
-			}
-		}
-	}
-	if target >= 0 {
-		templated := strings.HasPrefix(segments[target], "{") && strings.HasSuffix(segments[target], "}")
-		if replace || templated {
-			segments[target] = marker
-		} else {
-			segments[target] += marker
-		}
-	}
-
-	out := scheme + "://" + host + "/" + strings.Join(segments, "/")
-	if hasQuery {
-		out += "?" + queryPart
-	}
-	return out
+	return v.markPathSegment("*", true)
 }
 
 // cmdiBodyFor returns the body to send, building one from the vector's parameter names when no body
 // was recorded. Without it the tool is handed an empty body and tests nothing.
 func cmdiBodyFor(v VectorInput) string {
-	if strings.TrimSpace(v.Body) != "" {
-		return v.Body
+	if strings.TrimSpace(v.Body) != "" || strings.Contains(strings.ToLower(v.ContentType), "json") {
+		return vectorBodyFor(v)
 	}
 	var pairs []string
 	for _, name := range v.Parameters {

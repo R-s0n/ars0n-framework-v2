@@ -193,7 +193,7 @@ var methodologySteps = map[string]MethodologyStep{
 			"route or the forgotten API version. Those are the least protected things on the target " +
 			"precisely because nobody remembers they are there.",
 		DoFirst: []string{
-			"FUZZ THE WEB ROOT FIRST: https://target/FUZZ. Before parameters, before headers, before " +
+			"FUZZ THE WEB ROOT FIRST: https://target/{{p01}}. Before parameters, before headers, before " +
 				"anything clever. This is the first command of the engagement.",
 			"Start with a SMALL curated list (common.txt or quickhits.txt) to learn the target's " +
 				"response shapes and set filters, before spending tens of thousands of requests.",

@@ -481,7 +481,9 @@ func GetReplayRequestCaptureRaw(w http.ResponseWriter, r *http.Request) {
 type replaySendPayload struct {
 	RawRequest string `json:"raw_request"`
 	BaseURL    string `json:"base_url"`
-	RawMode    bool   `json:"raw_mode"`
+	// ScopeTargetID decides http or https when there is no BaseURL.
+	ScopeTargetID string `json:"scope_target_id"`
+	RawMode       bool   `json:"raw_mode"`
 	// Off unless the operator asked. A repeater's default job is to show one exchange, and a 302
 	// followed silently is a 302 the operator cannot see.
 	FollowRedirects bool `json:"follow_redirects"`
@@ -561,6 +563,10 @@ func SendReplayRequest(w http.ResponseWriter, r *http.Request) {
 			Note: note,
 		})
 		return
+	}
+
+	if strings.TrimSpace(payload.BaseURL) == "" && payload.ScopeTargetID != "" {
+		payload.BaseURL = baseURLForTarget(r.Context(), payload.ScopeTargetID, request)
 	}
 
 	// A fresh jar per send. The repeater is for isolated experiments, and a jar that outlived one
