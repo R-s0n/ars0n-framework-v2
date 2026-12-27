@@ -398,7 +398,7 @@ func CreateAuthFlowFromCaptures(w http.ResponseWriter, r *http.Request) {
 
 	rows, err := dbPool.Query(context.Background(), `
 		SELECT id, url, endpoint, method, status_code, headers, response_headers,
-		       COALESCE(post_data,''), COALESCE(response_body,''), timestamp
+		       `+capturePostDataSQL+`, COALESCE(response_body,''), timestamp
 		FROM manual_crawl_captures
 		WHERE scope_target_id = $1 AND id = ANY($2)
 		ORDER BY timestamp ASC`, scopeTargetID, payload.CaptureIDs)

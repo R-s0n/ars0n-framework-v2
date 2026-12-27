@@ -75,7 +75,10 @@ export default function ExportModal({ show, handleClose, onHide, initialSelected
         throw new Error(errorText || `Export failed (HTTP ${response.status})`);
       }
 
-      const blob = await response.blob();
+      // The server cuts the connection when an export fails halfway, and then reading it fails here.
+      const blob = await response.blob().catch(() => {
+        throw new Error('the download broke off before the file was complete, so nothing was saved. Try again. The server log has the reason.');
+      });
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       const stamp = new Date().toISOString().slice(0, 19).replace(/:/g, '-');

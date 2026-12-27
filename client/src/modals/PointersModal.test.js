@@ -281,15 +281,15 @@ test('the coverage chips report every source, with the reason each unknown is un
   const chips = coverageChips(COVERAGE);
   const byKey = Object.fromEntries(chips.map((c) => [c.key, c]));
 
-  expect(byKey.vectors.text).toContain('218 vectors');
-  expect(byKey.vectors.text).toContain('186 with no conclusion');
+  expect(byKey.vectors.text).toContain('218 attack vectors');
+  expect(byKey.vectors.text).toContain('186 without a result');
   expect(byKey.vectors.unknown).toBe(true);
 
   expect(byKey.reflection.text).toContain('1714 unknown');
   expect(byKey.reflection.text).toContain('is credential 1555');
   expect(byKey.reflection.text).toContain('error 110');
 
-  expect(byKey.findings.text).toContain('390 positive control');
+  expect(byKey.findings.text).toContain('390 from the test application');
   expect(byKey.findings.text).toContain('16 dismissed');
 
   // A source that has never run is an unknown, not a zero to be read as a clean result.
@@ -301,7 +301,7 @@ test('the coverage chips report every source, with the reason each unknown is un
 test('a target with no coverage at all still gets a chip per source rather than a blank strip', () => {
   const chips = coverageChips(undefined);
   expect(chips.map((c) => c.key)).toEqual(['vectors', 'reflection', 'findings', 'triage']);
-  expect(chips[0].text).toContain('0 vectors');
+  expect(chips[0].text).toContain('0 attack vectors');
 });
 
 // --- the two empties --------------------------------------------------------------------------
@@ -318,11 +318,11 @@ test('never scanned and scanned-with-no-lead are different states and read diffe
     triage: { verdicts: 0 },
   });
   expect(scanned.kind).toBe('scanned_nothing_found');
-  expect(scanned.title).toContain('1764 probe rows');
-  expect(scanned.title).toContain('415 stored findings');
+  expect(scanned.title).toContain('1764 reflection results');
+  expect(scanned.title).toContain('415 earlier findings');
   // And it is still not a clean bill while unknowns remain.
   expect(scanned.detail).toContain('1714');
-  expect(scanned.detail).toMatch(/gap in coverage rather than a clean result/i);
+  expect(scanned.detail).toMatch(/a gap and not a clean result/i);
   expect(scanned.title).not.toBe(never.title);
 });
 
@@ -338,12 +338,12 @@ test('a lead and a measurement are never the same colour or the same sentence', 
 
   expect(STRENGTH_NOTE.passive_echo).toMatch(/nothing was sent/i);
   expect(STRENGTH_NOTE.prior_finding).toMatch(/not a measurement of the application today/i);
-  expect(STRENGTH_NOTE.delta_checked).toMatch(/compared against a baseline/i);
+  expect(STRENGTH_NOTE.delta_checked).toMatch(/compared the response with a normal one/i);
 });
 
 test('a composed request never describes itself as a recording', () => {
   expect(originNote({ origin: 'reconstructed' })).toMatch(/not a recording/i);
-  expect(originNote({ origin: 'captured' })).toMatch(/recorded on the wire/i);
+  expect(originNote({ origin: 'captured' })).toMatch(/exactly what was sent or what came back/i);
   // The server's own note wins when it sent one.
   expect(originNote({ origin: 'captured', note: 'server said this' })).toBe('server said this');
   expect(originNote(undefined)).toMatch(/nothing was recorded/i);
@@ -426,9 +426,9 @@ test('the list names the class, the vector and the strength on every row, worst 
   // Rank 1 first, whatever order the server listed them in.
   expect(r[0].getAttribute('data-pointer-id')).toBe(FINDING.id);
   expect(r[0].textContent).toContain('Exposed secret');
-  expect(r[0].textContent).toContain('prior_finding');
+  expect(r[0].textContent).toContain('earlier finding');
   expect(r[1].textContent).toContain('Reflected XSS');
-  expect(r[1].textContent).toContain('passive_echo');
+  expect(r[1].textContent).toContain('captured traffic');
   expect(r[1].textContent).toContain('/api/v1/accounts/{uuid}/trade_account/margin');
   // The row says which tool to point at it without a click.
   expect(r[1].textContent).toContain('run dalfox');
@@ -465,8 +465,8 @@ test('the highlighted pointer opens with its evidence, and the attack path is dr
   expect(pane).toContain('Input the attacker controls');
   expect(pane).toContain('Where it travels');
   expect(pane).toContain('Where it lands');
-  expect(pane).toContain('What an attacker could do from there, IF the class confirms');
-  expect(pane).toContain('Point this next');
+  expect(pane).toContain('What an attacker could do if this is confirmed');
+  expect(pane).toContain('Next step');
   expect(pane).toContain('Script in the victim\'s origin');
   expect(pane).toContain('dalfox');
   // The open question, stated as the server stated it.
@@ -497,7 +497,7 @@ test('a pointer with no baseline and a composed request says both, in the pane',
   const pane = detailPane().textContent;
   expect(pane).toContain('Not compared.');
   expect(pane).toContain('trufflehog ran its own comparison');
-  expect(pane).toContain('no baseline compared');
+  expect(pane).toContain('not compared');
   expect(pane).toContain('COMPOSED');
   // A prior finding says out loud that it is about the past.
   expect(pane).toMatch(/not a measurement of the application today/i);
@@ -535,8 +535,8 @@ test('a scan that found no lead says what it examined, and does not read as clea
     counts: { by_attack_class: {}, by_source: {}, by_grade: {}, by_insertion_point: {}, by_strength: {} },
   }, detailRouter);
   const body = await mount();
-  expect(body.textContent).toContain('No pointer from 1764 probe rows, 415 stored findings');
-  expect(body.textContent).toContain('1714 of those probe rows are unknown rather than clean');
+  expect(body.textContent).toContain('No pointer from 1764 reflection results, 415 earlier findings');
+  expect(body.textContent).toContain('1714 of the reflection results are unknown');
   expect(body.textContent).not.toContain('Nothing has been scanned on this target yet');
 });
 

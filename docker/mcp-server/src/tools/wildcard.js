@@ -215,13 +215,15 @@ const populateBurpSchema = z.object({
   action: z.enum(['urls', 'api_spec']).describe(
     'urls: push discovered live web servers or any URL list through the configured Burp proxy so ' +
     'they appear in its sitemap. This is the standard handoff from recon into manual testing. ' +
-    'api_spec: push the endpoints of an uploaded OpenAPI/Swagger document through the same proxy.'),
+    'api_spec: push one request of an API through the same proxy. Build it from the OpenAPI/Swagger ' +
+    'document first: call this once per endpoint.'),
   urls: z.array(z.string()).optional()
     .describe('urls: the URLs to send. Omit and give target_id to send every live web server for that target.'),
   target_id: z.string().uuid().optional()
     .describe('urls: send every live web server discovered for this scope target.'),
   endpoint: z.record(z.any()).optional()
-    .describe('api_spec: one parsed endpoint object, as the API Populator sends it.'),
+    .describe('api_spec: one finished request: { method, url, headers, body }. url is absolute, with ' +
+      'path and query values filled in. body is the exact text, or an object to send as JSON.'),
   max_urls: z.number().optional().describe('Safety cap on how many URLs to push (default 200)'),
 });
 
@@ -252,7 +254,9 @@ async function populateBurp(params) {
   const results = { sent: 0, failed: 0, errors: [] };
   try {
     const res = await apiPost('/burpsuite/populate', { urls: sending });
-    results.sent = sending.length;
+    results.sent = res?.succeeded ?? sending.length;
+    results.failed = res?.failed ?? 0;
+    results.errors = res?.errors || [];
     results.api_response = res;
   } catch (err) {
     results.failed = sending.length;
@@ -264,13 +268,12 @@ async function populateBurp(params) {
     source,
     requested: urls.length,
     truncated: urls.length > sending.length,
-    // "sent" means the API accepted the POST. PopulateBurpsuite returns nil unconditionally, so a
-    // success here is not evidence that Burp itself received anything.
     note: [
       urls.length > sending.length
         ? `Only the first ${cap} were sent. Raise max_urls to send more.`
         : null,
-      'sent counts URLs the API accepted, not URLs Burp confirmed receiving.',
+      'sent counts URLs that got an answer through the proxy. A 502 or 504 counts as failed, because ' +
+        'Burp gives those for a host it cannot reach.',
     ].filter(Boolean).join(' '),
   };
 }

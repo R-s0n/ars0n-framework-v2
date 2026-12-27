@@ -318,10 +318,10 @@ func TestReplayRequestVersionIdentityRefusesNoise(t *testing.T) {
 			identical: true,
 		},
 		{
-			name:      "a trailing newline a textarea added",
+			name:      "blank lines after the headers, which are sent as a body",
 			parent:    base,
 			child:     base + "\r\n\r\n",
-			identical: true,
+			identical: false,
 		},
 		{
 			name:      "one character of the cookie",
@@ -360,6 +360,12 @@ func TestReplayRequestVersionIdentityRefusesNoise(t *testing.T) {
 			child:     "POST /x HTTP/1.1\r\nHost: h\r\n\r\nq=1 ",
 			identical: false,
 		},
+		{
+			name:      "a line break at the end of the body",
+			parent:    "POST /x HTTP/1.1\r\nHost: h\r\n\r\nq=1",
+			child:     "POST /x HTTP/1.1\r\nHost: h\r\n\r\nq=1\n",
+			identical: false,
+		},
 	}
 
 	for _, tc := range cases {
@@ -380,7 +386,8 @@ func TestReplayRequestVersionNormalizeBytes(t *testing.T) {
 	}{
 		{"CRLF becomes LF", "GET / HTTP/1.1\r\nHost: h\r\n\r\n", "GET / HTTP/1.1\nHost: h"},
 		{"a lone CR becomes LF", "GET / HTTP/1.1\rHost: h", "GET / HTTP/1.1\nHost: h"},
-		{"trailing newlines are dropped", "GET / HTTP/1.1\n\n\n\n", "GET / HTTP/1.1"},
+		{"the blank line after the headers is not an edit", "GET / HTTP/1.1\n\n", "GET / HTTP/1.1"},
+		{"line breaks in a body stay", "POST /x HTTP/1.1\r\nHost: h\r\n\r\na\r\nb\n", "POST /x HTTP/1.1\nHost: h\n\na\r\nb\n"},
 		{"nothing else is touched", "POST /x HTTP/1.1\n\n  q=1  ", "POST /x HTTP/1.1\n\n  q=1  "},
 	}
 	for _, tc := range cases {
