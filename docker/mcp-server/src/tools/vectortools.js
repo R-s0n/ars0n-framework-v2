@@ -109,6 +109,7 @@ const buildSchema = (tools, extraActions = [], sectionNote = '') => z.object({
     'triage: the finding to mark. results: return only this finding, with everything stored about it.'),
   triage: z.enum(['new', 'interesting', 'dismissed']).optional(),
   max_results: z.number().optional().describe('results: maximum findings per tool (default 50, max 1000).'),
+  offset: z.number().optional().describe('results: skip this many findings, to read the next page.'),
   detail: z.enum(DETAIL_LEVELS).optional().describe(detailDescription(
     'one short row per finding, the explanation once per kind, and counts for the rest.',
     'the stored rows: requests, responses, reproduction steps, traces and skipped vectors. Large.')),

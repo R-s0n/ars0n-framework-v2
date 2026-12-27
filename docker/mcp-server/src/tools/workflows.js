@@ -273,7 +273,31 @@ async function startAutoScan(params) {
         + `Use ${WORKFLOWS[type] ? WORKFLOWS[type].tool : 'the tools for its type'} instead.`,
     };
   }
-  return apiPost('/api/auto-scan/session/start', { scope_target_id: params.target_id });
+  try {
+    const started = await apiPost('/api/auto-scan/session/start', { scope_target_id: params.target_id });
+    return {
+      ...started,
+      next: 'The server runs the steps one after another, which can take hours. get_auto_scan_sessions shows '
+        + 'the steps that are done, skipped and failed.',
+    };
+  } catch (err) {
+    return autoScanRefusal(err);
+  }
+}
+
+// The server refuses a second run on the same target and says which one is running. As a thrown error
+// that sentence sat behind the route and the status code.
+function autoScanRefusal(err) {
+  const match = String(err.message || err).match(/failed \((\d+)\):\s*([\s\S]*)$/);
+  if (!match || Number(match[1]) >= 500) throw err;
+  let body = {};
+  try { body = JSON.parse(match[2]); } catch { /* plain text */ }
+  return {
+    started: false,
+    error: body.message || match[2].trim(),
+    session_id: body.session_id,
+    next: body.session_id && 'get_auto_scan_sessions shows how far it is. The user can cancel it in the app.',
+  };
 }
 
 const getAutoScanSessionsSchema = z.object({
@@ -286,7 +310,7 @@ async function getAutoScanSessions(params) {
     const lim = clampLimit(params.max_results, 10);
     const vis = accessibleTargetSql(getCurrentPrincipal(), 'st', 1);
     const whereSql = vis.clause ? `WHERE ${vis.clause}` : '';
-    const sql = `SELECT a.id, a.scope_target_id, a.status, a.started_at, a.ended_at, a.steps_run,
+    const sql = `SELECT a.id, a.scope_target_id, st.scope_target AS target, a.status, a.started_at, a.ended_at, a.steps_run,
       a.skipped_steps, a.failed_steps, a.error_message, a.final_consolidated_subdomains, a.final_live_web_servers
       FROM auto_scan_sessions a
       JOIN scope_targets st ON st.id = a.scope_target_id
