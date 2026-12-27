@@ -310,6 +310,7 @@ func init() {
 			InsertionPoints: VectorHTTPInsertionPoints,
 			Compose:         ComposeCommix,
 			Parse:           parseCommixOutput,
+			Inconclusive:    commixMissedInput,
 			SkipReason:      commixSkipReason,
 			VectorEligible:  commixVectorEligible,
 			// Generous, because commix is SLOW: with its default technique set it spends around two

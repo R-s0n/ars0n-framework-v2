@@ -195,6 +195,16 @@ func sqliTargetURL(v VectorInput) string {
 	return v.markPathSegment("*", false)
 }
 
+// sqlmapInconclusive catches the run sqlmap itself does not call clean: its first check saw a database
+// error, and then none of its techniques confirmed it.
+func sqlmapInconclusive(stdout string, row vectorRow) string {
+	if !strings.Contains(stdout, "heuristic test turned out positive") {
+		return ""
+	}
+	return "sqlmap's first check says this may be injectable, but none of its techniques confirmed it. " +
+		"Raise its level or risk and run it again, or run Ghauri on this vector."
+}
+
 // parseSqlmapReport reads sqlmap's --report-json.
 //
 // The structure is {"success":bool,"data":[{"type_name":"TECHNIQUES","value":[{place,parameter,

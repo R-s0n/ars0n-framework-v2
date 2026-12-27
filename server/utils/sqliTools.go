@@ -299,6 +299,7 @@ func init() {
 			UsesReportFile:  true,
 			Compose:         ComposeSqlmap,
 			Parse:           parseSqlmapReport,
+			Inconclusive:    sqlmapInconclusive,
 			// No blinding map. sqlmap has no setting that silently removes an insertion point the way
 			// dalfox's skipReflectionPath does, because the composer marks its target explicitly and
 			// never depends on --level to reach a cookie or a header. --skip-heuristics was considered
