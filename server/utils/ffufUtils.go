@@ -3,6 +3,7 @@ package utils
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -180,6 +181,29 @@ func GetFFUFConfig(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(config)
 }
 
+// readableWordlistPath gives a wordlist that was stored under a name ffuf cannot read a plain one, and
+// returns the path to use. New uploads never need it.
+func readableWordlistPath(id, stored string) (string, error) {
+	if !strings.ContainsAny(filepath.Base(stored), ",:") {
+		return stored, nil
+	}
+	current, ok := isSafeFFUFWordlistPath(ffufCustomWordlistDir, stored)
+	if !ok {
+		return "", fmt.Errorf("the wordlist is stored outside the wordlist folder. Upload it again")
+	}
+	renamed := filepath.Join(filepath.Dir(current), id+".txt")
+	if err := os.Rename(current, renamed); err != nil {
+		return "", fmt.Errorf("ffuf cannot read a wordlist with a comma or colon in its name. Rename the file and upload it again")
+	}
+	if _, err := dbPool.Exec(context.Background(),
+		`UPDATE ffuf_wordlists SET path = $1 WHERE id = $2`, renamed, id); err != nil {
+		// Put back, or the row would point at a file that is no longer there.
+		_ = os.Rename(renamed, current)
+		return "", err
+	}
+	return renamed, nil
+}
+
 func UploadFFUFWordlist(w http.ResponseWriter, r *http.Request) {
 	err := r.ParseMultipartForm(50 << 20)
 	if err != nil {
@@ -203,7 +227,9 @@ func UploadFFUFWordlist(w http.ResponseWriter, r *http.Request) {
 	}
 
 	filename := filepath.Base(handler.Filename)
-	filepath := filepath.Join(wordlistDir, wordlistID+"_"+filename)
+	// Stored under its id alone. ffuf splits the -w value on commas and colons, so a name that contains
+	// one points it at a file that does not exist. The name column keeps the original.
+	filepath := filepath.Join(wordlistDir, wordlistID+".txt")
 
 	dst, err := os.Create(filepath)
 	if err != nil {

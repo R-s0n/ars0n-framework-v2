@@ -179,7 +179,11 @@ func resolveWordlist(id, fallback string) (string, error) {
 			`SELECT path FROM ffuf_wordlists WHERE id = $1`, id).Scan(&custom); err != nil {
 			return "", fmt.Errorf("wordlist %q is not in the database", id)
 		}
-		path = custom
+		readable, err := readableWordlistPath(id, custom)
+		if err != nil {
+			return "", err
+		}
+		path = readable
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
