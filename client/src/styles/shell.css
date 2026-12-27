@@ -2,7 +2,7 @@
    Uses only house design tokens from tokens.css. Zero raw hex, zero font sizes below 12px. */
 
 .af-shell {
-  min-height: 100dvh;
+  min-height: var(--view-h);
   display: flex;
   flex-direction: column;
   background: var(--surface-canvas);
@@ -437,7 +437,7 @@
 
 .af-target-menu {
   width: min(27rem, calc(100vw - 2 * var(--space-4)));
-  max-height: min(34rem, calc(100dvh - var(--toolbar-h) - var(--target-bar-h) - var(--space-5)));
+  max-height: min(34rem, calc(var(--view-h) - var(--toolbar-h) - var(--target-bar-h) - var(--space-5)));
   padding: 0;
   overflow: hidden;
 }
@@ -805,7 +805,7 @@
   position: fixed;
   top: var(--toolbar-h);
   right: 0;
-  bottom: 0;
+  bottom: var(--notice-h);
   width: min(var(--drawer-w), 100vw);
   z-index: var(--z-drawer);
   background: var(--surface-overlay);
@@ -1045,7 +1045,7 @@
 .af-rail {
   position: sticky;
   top: calc(var(--toolbar-h) + var(--target-bar-h));
-  height: calc(100dvh - var(--toolbar-h) - var(--target-bar-h));
+  height: calc(var(--view-h) - var(--toolbar-h) - var(--target-bar-h));
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--border-hairline);
@@ -3407,7 +3407,7 @@ button.af-kpi:focus-visible {
 .af-docs {
   display: flex;
   flex-direction: column;
-  min-height: calc(100dvh - var(--toolbar-h));
+  min-height: calc(var(--view-h) - var(--toolbar-h));
   position: relative;
 }
 
@@ -4370,7 +4370,7 @@ button.af-kpi:focus-visible {
 /* Ctrl+K Search Overlay */
 .af-docs-sover {
   position: fixed;
-  inset: 0;
+  inset: 0 0 var(--notice-h);
   background: var(--backdrop);
   display: flex;
   justify-content: center;
@@ -4382,7 +4382,7 @@ button.af-kpi:focus-visible {
 .af-docs-sbox {
   width: 100%;
   max-width: 760px;
-  max-height: calc(100dvh - 120px);
+  max-height: calc(var(--view-h) - 120px);
   display: flex;
   flex-direction: column;
   background: var(--surface-panel);
@@ -4534,7 +4534,7 @@ button.af-kpi:focus-visible {
   flex-direction: column;
   position: sticky;
   top: calc(var(--toolbar-h) + var(--target-bar-h));
-  height: calc(100dvh - var(--toolbar-h) - var(--target-bar-h));
+  height: calc(var(--view-h) - var(--toolbar-h) - var(--target-bar-h));
   overflow: hidden;
   z-index: 40;
 }
@@ -4724,7 +4724,7 @@ html.af-resizing-col * {
     position: fixed;
     top: var(--toolbar-h);
     right: 0;
-    bottom: 0;
+    bottom: var(--notice-h);
     height: auto;
     box-shadow: var(--shadow-overlay);
     /* Above the target bar, or the panel's own search and close buttons are covered. */

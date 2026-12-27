@@ -51,7 +51,7 @@ const initiateShuffleDNSScan = async (
 
     return data;
   } catch (error) {
-    notifyScanError('Shuffle DNS scan', error);
+    notifyScanError('shuffledns', error, activeTarget?.id);
     console.error('Error initiating ShuffleDNS scan:', error);
     setIsShuffleDNSScanning(false);
     return false;

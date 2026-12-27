@@ -48,7 +48,7 @@ export const initiateKatanaCompanyScan = async (
     );
 
   } catch (error) {
-    notifyScanError('Katana Company scan', error);
+    notifyScanError('katana-company', error, activeTarget?.id);
     console.error('[KATANA-COMPANY] Error initiating Katana Company scan:', error);
     setIsKatanaCompanyScanning(false);
     return false;

@@ -48,7 +48,7 @@ const initiateShodanCompanyScan = async (
 
     return data;
   } catch (error) {
-    notifyScanError('Shodan Company scan', error);
+    notifyScanError('shodan-company', error, activeTarget?.id);
     console.error('[SHODAN-COMPANY] Error initiating Shodan Company scan:', error);
     setIsShodanCompanyScanning(false);
     return false;
