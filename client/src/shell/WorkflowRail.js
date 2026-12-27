@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button } from '../components/ui';
+import ResizeHandle from './ResizeHandle';
 import { useScanStoreContext } from '../scan/ScanStateProvider';
 import { AUTO_SCAN_STEP_SECTION } from '../utils/autoScanConstants';
 import { formatCount } from '../utils/formatters';
@@ -203,6 +204,7 @@ export default function WorkflowRail({
   childTargetsBySection = null,
   onSelectChildTarget = null,
   hrefForSection = null,
+  resizeHandleProps = null,
 }) {
   const store = useScanStoreContext();
   const storeVersion = useStoreVersion(store);
@@ -480,7 +482,7 @@ export default function WorkflowRail({
         className={itemClasses}
         href={hrefFor(sec.id)}
         aria-current={isCurrent ? 'page' : undefined}
-        title={mode === 'collapsed' ? sec.title : undefined}
+        title={mode === 'collapsed' ? sec.title : (whyText ? `${sec.title}: ${whyText}` : sec.title)}
         aria-label={mode === 'collapsed' ? collapsedLabel : undefined}
       >
         {renderGuides(guides)}
@@ -608,6 +610,7 @@ export default function WorkflowRail({
         key={row.id}
         type="button"
         className="af-rail-item af-rail-item--tree af-rail-child"
+        title={child.name || child.scope_target}
         onClick={() => onSelectChildTarget?.(child)}
       >
         {renderGuides(guides)}
@@ -677,7 +680,7 @@ export default function WorkflowRail({
           const isLast = i === railPath.length - 1;
           if (isLast) {
             return (
-              <div key={nodeId} className="af-rail-path-node af-rail-path-node--here">
+              <div key={nodeId} className="af-rail-path-node af-rail-path-node--here" title={node.name}>
                 {renderGuides(g)}
                 <span className="af-rail-tx">
                   <span className="af-rail-title af-rail-mono">{node.name}</span>
@@ -691,6 +694,7 @@ export default function WorkflowRail({
               key={nodeId}
               type="button"
               className="af-rail-item af-rail-item--tree af-rail-path-btn"
+              title={node.sublabel ? `${node.name} (${node.sublabel})` : node.name}
               onClick={node.onClick}
             >
               {renderGuides(g)}
@@ -707,6 +711,7 @@ export default function WorkflowRail({
 
   return (
     <nav
+      id="af-workflow-rail"
       className={`af-rail af-rail--${mode}`}
       data-mode={mode}
       aria-label="Workflow sections"
@@ -749,6 +754,14 @@ export default function WorkflowRail({
           })
         )}
       </div>
+      {mode === 'expanded' && resizeHandleProps && (
+        <ResizeHandle
+          {...resizeHandleProps}
+          controlsId="af-workflow-rail"
+          label="Resize workflow sidebar"
+          className="af-resize-handle--rail"
+        />
+      )}
     </nav>
   );
 }

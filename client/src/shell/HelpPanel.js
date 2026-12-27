@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Button, Callout, LoadingState } from '../components/ui';
 import { useOptionalHelpPanel } from '../contexts/HelpPanelContext';
+import ResizeHandle from './ResizeHandle';
 import { placementsFor } from '../workspace/sections/derive';
 import { TOOL_NAMES } from '../data/toolNames';
 import DocsMarkdown from '../workspace/docs/DocsMarkdown';
@@ -32,6 +33,7 @@ export default function HelpPanel({
   activeWorkflowDef = null,
   onNavigate,
   onOpenSettings = null,
+  resizeHandleProps = null,
 }) {
   const help = useOptionalHelpPanel();
   const [index, setIndex] = useState(null);
@@ -177,7 +179,15 @@ export default function HelpPanel({
 
   return (
     <>
-      <aside className="af-help-panel" aria-label="Help">
+      <aside id="af-help-panel" className="af-help-panel" aria-label="Help">
+        {resizeHandleProps && (
+          <ResizeHandle
+            {...resizeHandleProps}
+            controlsId="af-help-panel"
+            label="Resize help panel"
+            className="af-resize-handle--help"
+          />
+        )}
         <div className="af-help-head">
           <h2>Help</h2>
           <button

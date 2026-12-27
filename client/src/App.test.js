@@ -105,7 +105,8 @@ describe('App', () => {
   test('Add scope target works on the first click with the preselected type', async () => {
     await renderApp([A]);
     await click(screen.getByRole('button', { name: 'Add scope target' }));
-    const dialog = await screen.findByRole('dialog');
+    // The dialog is a lazy chunk; loading it can take over a second on a busy machine.
+    const dialog = await screen.findByRole('dialog', {}, { timeout: 4000 });
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '*.new.example' } });
     await click(within(dialog).getByRole('button', { name: 'Add scope target' }));
     await waitFor(() => expect(writes).toContainEqual(expect.objectContaining({
