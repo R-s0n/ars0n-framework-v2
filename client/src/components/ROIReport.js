@@ -11,6 +11,7 @@ import {
   standardRowActions,
 } from './ui';
 import { ALL_SERVERS_GONE, NoLongerLiveSwitch, isNoLongerLive, renderServerUrl } from './NoLongerLive';
+import { urlTargetKey } from '../data/targetTypes';
 import { addChildScopeTarget } from '../utils/addChildTarget';
 import { formatBytes, countOf, formatCount } from '../utils/formatters';
 import { useOptionalWorkspace } from '../workspace/WorkspaceContext';
@@ -713,7 +714,7 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
   const existingUrlSet = useMemo(() => {
     const s = new Set();
     for (const t of existingScopeTargets) {
-      if (t.type === 'URL' && t.scope_target) s.add(t.scope_target);
+      if (t.type === 'URL' && t.scope_target) s.add(urlTargetKey(t.scope_target));
     }
     return s;
   }, [existingScopeTargets]);
@@ -744,7 +745,7 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
 
   const handleAddAsScopeTarget = useCallback(async (urlObj) => {
     if (!urlObj?.url || addingUrls.has(urlObj.id)) return;
-    if (existingUrlSet.has(urlObj.url)) {
+    if (existingUrlSet.has(urlTargetKey(urlObj.url))) {
       showToast(`${urlObj.url} is already a URL scope target`, 'info');
       return;
     }
@@ -961,7 +962,7 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
           { label: 'Updated', value: t.updated_at || '-' },
         ];
 
-        const isAdded = existingUrlSet.has(t.url);
+        const isAdded = existingUrlSet.has(urlTargetKey(t.url));
         const isDeleting = deletingUrls.has(t.id);
         const showConfirm = drawerDeleteId === t.id;
 
