@@ -57,6 +57,27 @@ func loadToolAPIKey(ctx context.Context, toolName string) (toolAPIKey, error) {
 	return key, nil
 }
 
+// GetAPIKeyStatus handles GET /api/api-keys/status: which tools have a key their scans can use. Any
+// signed-in user may ask, so it says nothing else about the keys.
+func GetAPIKeyStatus(w http.ResponseWriter, r *http.Request) {
+	type toolStatus struct {
+		ToolName string `json:"tool_name"`
+		HasKey   bool   `json:"has_key"`
+	}
+	status := []toolStatus{}
+	for _, toolName := range []string{"SecurityTrails", "GitHub", "Shodan", "Censys"} {
+		_, err := loadToolAPIKey(r.Context(), toolName)
+		// Only a failed query wraps another error. It says nothing about the key.
+		if cause := errors.Unwrap(err); cause != nil {
+			log.Printf("[API-KEYS] Failed to look up the %s key: %v", toolName, cause)
+			WriteError(w, http.StatusInternalServerError, "db_error", "Could not look up the API keys. Try again.")
+			return
+		}
+		status = append(status, toolStatus{ToolName: toolName, HasKey: err == nil})
+	}
+	WriteJSON(w, http.StatusOK, status)
+}
+
 // SelectAPIKey handles PUT /api/api-keys/{id}/select: the scans of the key's tool use this key from now on.
 func SelectAPIKey(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()

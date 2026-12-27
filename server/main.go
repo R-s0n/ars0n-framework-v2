@@ -592,6 +592,7 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/api/reverse-whois-domains/{domain_id}", deleteReverseWhoisDomain).Methods("DELETE", "OPTIONS")
 	r.HandleFunc("/api/api-keys", getAPIKeys).Methods("GET", "OPTIONS")
 	r.HandleFunc("/api/api-keys", createAPIKey).Methods("POST", "OPTIONS")
+	r.HandleFunc("/api/api-keys/status", utils.GetAPIKeyStatus).Methods("GET", "OPTIONS")
 	r.HandleFunc("/api/api-keys/{id}", updateAPIKey).Methods("PUT", "OPTIONS")
 	r.HandleFunc("/api/api-keys/{id}", deleteAPIKey).Methods("DELETE", "OPTIONS")
 	r.HandleFunc("/api/api-keys/{id}/select", utils.SelectAPIKey).Methods("PUT", "OPTIONS")

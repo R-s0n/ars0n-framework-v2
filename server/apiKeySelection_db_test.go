@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -61,5 +62,41 @@ func TestOneKeyOfAToolIsSelected(t *testing.T) {
 	}
 	if _, selected := list(); len(selected) != 1 || selected[0] != "two" {
 		t.Errorf("selected %v, want only the second key", selected)
+	}
+}
+
+// The tool cards of a member who is no admin depend on this answer. It must not say more than they need.
+func TestMembersSeeWhichToolsHaveAKeyAndNothingElse(t *testing.T) {
+	w := newWildcardWorkflowTest(t)
+	member := *w.user
+	w.user.Role = "admin"
+	name, value := "Test "+uuid.New().String(), uuid.New().String()
+	t.Cleanup(func() { _, _ = dbPool.Exec(context.Background(), `DELETE FROM api_keys WHERE api_key_name = $1`, name) })
+	body := `{"tool_name":"Shodan","api_key_name":"` + name + `","key_values":{"api_key":"` + value + `"}}`
+	if code, text := w.call(http.MethodPost, "/api/api-keys", body, nil); code != http.StatusCreated {
+		t.Fatalf("add answered %d %s", code, text)
+	}
+	if _, err := dbPool.Exec(w.ctx, `INSERT INTO api_keys (tool_name, api_key_name, api_key_value) VALUES ('SecurityTrails', $1, '{}')`, name); err != nil {
+		t.Fatal(err)
+	}
+
+	w.user = &member
+	if code, _ := w.call(http.MethodGet, "/api/api-keys", "", nil); code != http.StatusForbidden {
+		t.Errorf("the key list answered a member with %d, want 403", code)
+	}
+	var status []map[string]interface{}
+	code, text := w.call(http.MethodGet, "/api/api-keys/status", "", &status)
+	if code != http.StatusOK || strings.Contains(text, name) || strings.Contains(text, value) {
+		t.Fatalf("status answered %d %s", code, text)
+	}
+	hasKey := map[string]interface{}{}
+	for _, s := range status {
+		if len(s) != 2 {
+			t.Errorf("%v holds more than the tool name and has_key", s)
+		}
+		hasKey[s["tool_name"].(string)] = s["has_key"]
+	}
+	if len(hasKey) != 4 || hasKey["Shodan"] != true || hasKey["SecurityTrails"] != false {
+		t.Errorf("status %v, want Shodan with a key and SecurityTrails, whose key is empty, without", hasKey)
 	}
 }
