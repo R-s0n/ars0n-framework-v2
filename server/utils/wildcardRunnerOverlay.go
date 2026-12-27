@@ -353,7 +353,7 @@ func wildcardSettingsPreamble(tool WildcardTool, scopeTargetID string, settings 
 	fmt.Fprintf(&b, "Source: wildcard_tool_settings for scope target %s, the same store the Settings screen and the "+
 		"MCP wildcard tool both write. With nothing stored this command line is unchanged.\n", scopeTargetID)
 	for _, key := range keys {
-		fmt.Fprintf(&b, "  %s = %v\n", key, settings[key])
+		fmt.Fprintf(&b, "  %s = %s\n", key, maskedSetting(key, settings[key]))
 	}
 	if inert := WildcardInertOptions(tool, settings); len(inert) > 0 {
 		inertKeys := make([]string, 0, len(inert))

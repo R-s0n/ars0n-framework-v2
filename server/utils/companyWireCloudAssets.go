@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -356,6 +357,7 @@ func katanaCompanyCommandArgs(targetURL string, tool CompanyTool, settings map[s
 		baseArity: katanaCompanyBaseArity,
 	}
 	args, notes := overlay.apply(base)
+	args = katanaKnownFilesScope(args, extractDomain(targetURL))
 
 	// The advisories are computed by the SAME function the save endpoint uses, so the settings screen
 	// and the scan record can never disagree about them.
@@ -367,6 +369,19 @@ func katanaCompanyCommandArgs(targetURL string, tool CompanyTool, settings map[s
 			"What a stopped domain found is added to its earlier results and the domain is reported as incomplete.")
 	}
 	return args, notes
+}
+
+// katanaKnownFilesScope gives a crawl that reads robots.txt and sitemap.xml its field scope as a pattern,
+// because Katana drops every page of those files when it is one of its words. See katanaFieldScope.
+func katanaKnownFilesScope(args []string, host string) []string {
+	if !slices.Contains(args, "-kf") {
+		return args
+	}
+	if i := slices.Index(args, "-fs"); i >= 0 && i+1 < len(args) {
+		args[i+1] = katanaFieldScope(args[i+1], host)
+		return args
+	}
+	return append(args, "-fs", katanaFieldScope("rdn", host))
 }
 
 // companyWireCloudAssets.go wires these four, so it claims these four.

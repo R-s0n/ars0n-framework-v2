@@ -201,7 +201,7 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 			companyLogNotes("KATANA-COMPANY", notes)
 			settingsRecorded = true
 		}
-		log.Printf("[KATANA-COMPANY] [INFO] Executing command: %s", strings.Join(argv, " "))
+		log.Printf("[KATANA-COMPANY] [INFO] Executing command: %s", MaskedCommand(argv))
 
 		crawling.Add(1)
 		go func() {
