@@ -239,15 +239,19 @@ func ExecuteAndParseShuffleDNSWithWordlist(scanID, domain, wordlist string) {
 	stopWatch()
 	execTime := time.Since(startTime).String()
 
+	result := stdout.String()
+	limited := false
 	if err != nil {
 		if ScanRunCancelled(ctx) {
 			return
 		}
-		if sc, ok := ScanStopCauseOf(runCtx); ok && sc.By == "limit" {
-			RecordScanStop(ctx, "shuffledns", scanID, sc)
+		result, limited = resultsAtTimeLimit(ctx, runCtx, "shuffledns", scanID, result)
+		if limited && result == "" {
 			UpdateShuffleDNSScanStatus(scanID, "cancelled", "", stderr.String(), cmd.String(), execTime)
 			return
 		}
+	}
+	if err != nil && !limited {
 		log.Printf("[ERROR] ShuffleDNS scan failed for wordlist: %v", err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
 		UpdateShuffleDNSScanStatus(scanID, "error", "", stderr.String(), cmd.String(), execTime)
@@ -258,7 +262,6 @@ func ExecuteAndParseShuffleDNSWithWordlist(scanID, domain, wordlist string) {
 		return
 	}
 
-	result := stdout.String()
 	log.Printf("[INFO] ShuffleDNS scan completed in %s for wordlist", execTime)
 	log.Printf("[DEBUG] Raw output length: %d bytes", len(result))
 
@@ -361,15 +364,19 @@ func ExecuteAndParseShuffleDNSScan(scanID, domain string) {
 	stopWatch()
 	execTime := time.Since(startTime).String()
 
+	result := stdout.String()
+	limited := false
 	if err != nil {
 		if ScanRunCancelled(ctx) {
 			return
 		}
-		if sc, ok := ScanStopCauseOf(runCtx); ok && sc.By == "limit" {
-			RecordScanStop(ctx, "shuffledns", scanID, sc)
+		result, limited = resultsAtTimeLimit(ctx, runCtx, "shuffledns", scanID, result)
+		if limited && result == "" {
 			UpdateShuffleDNSScanStatus(scanID, "cancelled", "", wildcardAnnotatedStderr(stderr.String(), configNotes), cmd.String(), execTime)
 			return
 		}
+	}
+	if err != nil && !limited {
 		log.Printf("[ERROR] ShuffleDNS scan failed for %s: %v", domain, err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
 		UpdateShuffleDNSScanStatus(scanID, "error", "", wildcardAnnotatedStderr(stderr.String(), configNotes), cmd.String(), execTime)
@@ -380,7 +387,6 @@ func ExecuteAndParseShuffleDNSScan(scanID, domain string) {
 		return
 	}
 
-	result := stdout.String()
 	log.Printf("[INFO] ShuffleDNS scan completed in %s for domain %s", execTime, domain)
 	log.Printf("[DEBUG] Raw output length: %d bytes", len(result))
 
@@ -903,15 +909,19 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 	stopShuffle()
 	shuffleExecTime := time.Since(startTime).String()
 
+	shuffleResult := shuffleStdout.String()
+	limited := false
 	if err != nil {
 		if ScanRunCancelled(shuffleBaseCtx) {
 			return
 		}
-		if sc, ok := ScanStopCauseOf(shuffleCtx); ok && sc.By == "limit" {
-			RecordScanStop(shuffleBaseCtx, "shufflednscustom", shuffleDNSScanID, sc)
+		shuffleResult, limited = resultsAtTimeLimit(shuffleBaseCtx, shuffleCtx, "shufflednscustom", shuffleDNSScanID, shuffleResult)
+		if limited && shuffleResult == "" {
 			UpdateShuffleDNSCustomScanStatus(shuffleDNSScanID, "cancelled", "", wildcardAnnotatedStderr(shuffleStderr.String(), shuffleNotes), shuffleCmd.String(), shuffleExecTime)
 			return
 		}
+	}
+	if err != nil && !limited {
 		log.Printf("[ERROR] ShuffleDNS custom scan failed: %v", err)
 		log.Printf("[DEBUG] ShuffleDNS stderr: %s", shuffleStderr.String())
 		log.Printf("[DEBUG] ShuffleDNS stdout: %s", shuffleStdout.String())
@@ -923,7 +933,6 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 		return
 	}
 
-	shuffleResult := shuffleStdout.String()
 	log.Printf("[DEBUG] ShuffleDNS stdout length: %d bytes", len(shuffleResult))
 	if len(shuffleResult) > 0 {
 		log.Printf("[DEBUG] ShuffleDNS results: %s", shuffleResult)
