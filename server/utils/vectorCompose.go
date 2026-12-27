@@ -83,6 +83,9 @@ type VectorInput struct {
 	// safe default, so a bare open redirect, an unknown signal and an unreadable row all stay on
 	// portscan. Only SSRFmap reads it; it is meaningless for every other tool.
 	SSRFFetchConfirmed bool
+	// TargetHeaders are the header and User-Agent a person set for all tools, as the lines that were
+	// added to this tool. They are not credentials. See vectorTargetHTTP.go.
+	TargetHeaders []string
 }
 
 // TargetURL rebuilds the URL to scan.
