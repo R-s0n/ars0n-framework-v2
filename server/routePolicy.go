@@ -44,7 +44,7 @@ type RoutePolicy struct {
 	// The handler must not touch anything else.
 	ReadScope bool
 	// SessionOnly refuses every Bearer token. A token that could reach these routes could give itself
-	// a stronger token, a passkey or a new password.
+	// a stronger token, a passkey, a new password or a new admin.
 	SessionOnly bool
 	// NameField is the body field a PolicyTargetBody handler finds its target by when the body has no
 	// id: "fqdn", "company_name" or "url".
@@ -107,12 +107,12 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/users/collaborators":            {Kind: PolicyAuth},
 
 	// --- Admin-only instance administration, secrets, wordlists & full DB management ---
-	"/admin/users":                 {Kind: PolicyAdmin},
-	"/admin/users/{id}":            {Kind: PolicyAdmin},
+	"/admin/users":                 {Kind: PolicyAdmin, SessionOnly: true},
+	"/admin/users/{id}":            {Kind: PolicyAdmin, SessionOnly: true},
 	"/admin/users/{id}/reset-password": {Kind: PolicyAdmin, SessionOnly: true},
 	"/admin/users/{id}/reset-two-factor": {Kind: PolicyAdmin, SessionOnly: true},
-	"/admin/invites":               {Kind: PolicyAdmin},
-	"/admin/invites/{id}":          {Kind: PolicyAdmin},
+	"/admin/invites":               {Kind: PolicyAdmin, SessionOnly: true},
+	"/admin/invites/{id}":          {Kind: PolicyAdmin, SessionOnly: true},
 	"/admin/audit-log":             {Kind: PolicyAdmin},
 	"/api/api-keys":                {Kind: PolicyAdmin},
 	"/api/api-keys/{id}":           {Kind: PolicyAdmin},

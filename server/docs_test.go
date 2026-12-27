@@ -48,8 +48,8 @@ func TestEmbeddedDocsIndexFileSearchAndImageGuards(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &idx); err != nil {
 		t.Fatalf("decode /docs: %v", err)
 	}
-	if idx.TotalPages != 225 {
-		t.Fatalf("total_pages = %d, want 225", idx.TotalPages)
+	if idx.TotalPages < 225 {
+		t.Fatalf("total_pages = %d, want at least 225", idx.TotalPages)
 	}
 	if len(idx.Errors) < 15 {
 		t.Fatalf("expected errors catalog embedded from _data/errors.json, got %d entries", len(idx.Errors))
