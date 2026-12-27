@@ -15,9 +15,18 @@
 # the scripts also retry transient failures and clear a corrupted build cache.
 # FUTURE WORK: a shared base image / prebuilt GHCR images to remove the duplicate-compile load.
 # ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+# Without a limit Docker keeps every line a container ever printed, until the disk is full.
+x-logging: &log-limit
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   nginx:
     container_name: ars0n-framework-v2-nginx-1
+    logging: *log-limit
     build: ./nginx
     ports:
       # Another port: put ARS0N_HTTP_PORT=8080 in .env. An override file would only add a second port.
@@ -42,6 +51,7 @@ services:
   # becomes uid 1000 before it accepts a request (docker/docker-broker/privileges_linux.go).
   docker-broker:
     container_name: ars0n-framework-v2-docker-broker-1
+    logging: *log-limit
     build: ./docker/docker-broker
     user: "0:0"
     environment:
@@ -69,6 +79,8 @@ services:
 
   api:
     container_name: ars0n-framework-v2-api-1
+    logging: *log-limit
+    init: true
     build: ./server
     depends_on:
       db:
@@ -122,6 +134,7 @@ services:
 
   db:
     container_name: ars0n-framework-v2-db-1
+    logging: *log-limit
     # NEVER CHANGE THE MAJOR. Pinned to PostgreSQL 18.6-trixie by multi-arch digest.
     image: postgres:18.6-trixie@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
     shm_size: 512m
@@ -161,6 +174,7 @@ services:
   # api nor mcp-server ever receives PostgreSQL superuser credentials.
   db-init:
     container_name: ars0n-framework-v2-db-init-1
+    logging: *log-limit
     image: postgres:18.6-trixie@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
     depends_on:
       db:
@@ -187,6 +201,7 @@ services:
 
   client:
     container_name: ars0n-framework-v2-client-1
+    logging: *log-limit
     build: ./client
     depends_on:
       - api
@@ -201,6 +216,8 @@ services:
 
   mcp-server:
     container_name: ars0n-framework-v2-mcp-server-1
+    logging: *log-limit
+    init: true
     build: ./docker/mcp-server
     depends_on:
       db:
@@ -234,6 +251,7 @@ services:
   # there. Without it they pile up until the container can start nothing more.
   assetfinder:
     container_name: ars0n-framework-v2-assetfinder-1
+    logging: *log-limit
     build: ./docker/assetfinder
     depends_on:
       - api
@@ -250,6 +268,7 @@ services:
 
   metabigor:
     container_name: ars0n-framework-v2-metabigor-1
+    logging: *log-limit
     build: ./docker/metabigor
     depends_on:
       - api
@@ -266,6 +285,7 @@ services:
 
   subfinder:
     container_name: ars0n-framework-v2-subfinder-1
+    logging: *log-limit
     build: ./docker/subfinder
     depends_on:
       - api
@@ -282,6 +302,7 @@ services:
 
   shuffledns:
     container_name: ars0n-framework-v2-shuffledns-1
+    logging: *log-limit
     build: ./docker/shuffledns
     volumes:
       - ./docker/shuffledns/wordlists:/app/wordlists:ro
@@ -300,6 +321,7 @@ services:
 
   cewl:
     container_name: ars0n-framework-v2-cewl-1
+    logging: *log-limit
     build: ./docker/cewl
     depends_on:
       - api
@@ -316,6 +338,7 @@ services:
 
   gospider:
     container_name: ars0n-framework-v2-gospider-1
+    logging: *log-limit
     build:
       context: .
       dockerfile: docker/gospider/Dockerfile
@@ -342,6 +365,7 @@ services:
 
   subdomainizer:
     container_name: ars0n-framework-v2-subdomainizer-1
+    logging: *log-limit
     build:
       context: .
       dockerfile: docker/subdomainizer/Dockerfile
@@ -360,6 +384,7 @@ services:
 
   nuclei:
     container_name: ars0n-framework-v2-nuclei-1
+    logging: *log-limit
     build: ./docker/nuclei
     depends_on:
       - api
@@ -385,6 +410,7 @@ services:
   # session warm; shm_size so Chromium does not die as "target closed".
   session-keeper:
     container_name: ars0n-framework-v2-session-keeper-1
+    logging: *log-limit
     build: ./docker/session-keeper
     init: true
     depends_on:
@@ -406,6 +432,7 @@ services:
 
   katana:
     container_name: ars0n-framework-v2-katana-1
+    logging: *log-limit
     build:
       context: ./docker/katana
       dockerfile: Dockerfile
@@ -433,6 +460,7 @@ services:
 
   httpx:
     container_name: ars0n-framework-v2-httpx-1
+    logging: *log-limit
     build: ./docker/httpx
     depends_on:
       - api
@@ -451,6 +479,7 @@ services:
 
   dnsx:
     container_name: ars0n-framework-v2-dnsx-1
+    logging: *log-limit
     build: ./docker/dnsx
     depends_on:
       - api
@@ -467,6 +496,7 @@ services:
 
   ffuf:
     container_name: ars0n-framework-v2-ffuf-1
+    logging: *log-limit
     build: ./docker/ffuf
     depends_on:
       - api
@@ -488,6 +518,7 @@ services:
 
   waf-probe:
     container_name: ars0n-framework-v2-waf-probe-1
+    logging: *log-limit
     build: ./docker/waf-probe
     depends_on:
       - api
@@ -504,6 +535,7 @@ services:
 
   github-recon:
     container_name: ars0n-framework-v2-github-recon-1
+    logging: *log-limit
     build: ./docker/github-recon
     depends_on:
       - api
@@ -520,6 +552,7 @@ services:
 
   cloud_enum:
     container_name: ars0n-framework-v2-cloud_enum-1
+    logging: *log-limit
     build:
       context: .
       dockerfile: docker/cloud_enum/Dockerfile
@@ -538,6 +571,7 @@ services:
 
   linkfinder:
     container_name: ars0n-framework-v2-linkfinder-1
+    logging: *log-limit
     build: ./docker/linkfinder
     depends_on:
       - api
@@ -554,6 +588,7 @@ services:
 
   waybackurls:
     container_name: ars0n-framework-v2-waybackurls-1
+    logging: *log-limit
     build: ./docker/waybackurls
     depends_on:
       - api
@@ -570,6 +605,7 @@ services:
 
   gau:
     container_name: ars0n-framework-v2-gau-1
+    logging: *log-limit
     build: ./docker/gau
     depends_on:
       - api
@@ -586,6 +622,7 @@ services:
 
   arjun:
     container_name: ars0n-framework-v2-arjun-1
+    logging: *log-limit
     build: ./docker/arjun
     depends_on:
       - api
@@ -615,6 +652,7 @@ services:
 
   x8:
     container_name: ars0n-framework-v2-x8-1
+    logging: *log-limit
     build: ./docker/x8
     depends_on:
       - api
@@ -640,6 +678,7 @@ services:
   # they idle here rather than running anything of their own, same as every other tool container.
   dalfox:
     container_name: ars0n-framework-v2-dalfox-1
+    logging: *log-limit
     build: ./docker/dalfox
     depends_on:
       - api
@@ -663,6 +702,7 @@ services:
 
   domdig:
     container_name: ars0n-framework-v2-domdig-1
+    logging: *log-limit
     build: ./docker/domdig
     depends_on:
       - api
@@ -684,6 +724,7 @@ services:
 
   xssfuzz:
     container_name: ars0n-framework-v2-xssfuzz-1
+    logging: *log-limit
     build: ./docker/xssfuzz
     depends_on:
       - api
@@ -707,6 +748,7 @@ services:
   # `docker exec`, so they idle here like every other tool container.
   sqlmap:
     container_name: ars0n-framework-v2-sqlmap-1
+    logging: *log-limit
     build: ./docker/sqlmap
     depends_on:
       - api
@@ -729,6 +771,7 @@ services:
 
   ghauri:
     container_name: ars0n-framework-v2-ghauri-1
+    logging: *log-limit
     build: ./docker/ghauri
     depends_on:
       - api
@@ -749,6 +792,7 @@ services:
 
   sqlidetector:
     container_name: ars0n-framework-v2-sqlidetector-1
+    logging: *log-limit
     build: ./docker/sqlidetector
     depends_on:
       - api
@@ -769,6 +813,7 @@ services:
   # per distinct URL rather than once per attack vector.
   wcvs:
     container_name: ars0n-framework-v2-wcvs-1
+    logging: *log-limit
     build: ./docker/wcvs
     depends_on:
       - api
@@ -789,6 +834,7 @@ services:
 
   cacheboom:
     container_name: ars0n-framework-v2-cacheboom-1
+    logging: *log-limit
     build: ./docker/cacheboom
     depends_on:
       - api
@@ -808,6 +854,7 @@ services:
   # Command injection and server-side template injection.
   commix:
     container_name: ars0n-framework-v2-commix-1
+    logging: *log-limit
     build: ./docker/commix
     depends_on:
       - api
@@ -828,6 +875,7 @@ services:
 
   sstimap:
     container_name: ars0n-framework-v2-sstimap-1
+    logging: *log-limit
     build: ./docker/sstimap
     depends_on:
       - api
@@ -846,6 +894,7 @@ services:
 
   tinja:
     container_name: ars0n-framework-v2-tinja-1
+    logging: *log-limit
     build: ./docker/tinja
     depends_on:
       - api
@@ -868,6 +917,7 @@ services:
   # exists; these two only have work to do once it has found something.
   recollapse:
     container_name: ars0n-framework-v2-recollapse-1
+    logging: *log-limit
     build: ./docker/recollapse
     depends_on:
       - api
@@ -886,6 +936,7 @@ services:
 
   ssrfmap:
     container_name: ars0n-framework-v2-ssrfmap-1
+    logging: *log-limit
     build: ./docker/ssrfmap
     depends_on:
       - api
@@ -905,6 +956,7 @@ services:
   # Local file inclusion.
   lfimap:
     container_name: ars0n-framework-v2-lfimap-1
+    logging: *log-limit
     build: ./docker/lfimap
     depends_on:
       - api
@@ -925,6 +977,7 @@ services:
 
   lfihunt:
     container_name: ars0n-framework-v2-lfihunt-1
+    logging: *log-limit
     build: ./docker/lfihunt
     depends_on:
       - api
@@ -943,6 +996,7 @@ services:
 
   smugglex:
     container_name: ars0n-framework-v2-smugglex-1
+    logging: *log-limit
     build: ./docker/smugglex
     depends_on:
       - api
@@ -961,6 +1015,7 @@ services:
 
   http2smugl:
     container_name: ars0n-framework-v2-http2smugl-1
+    logging: *log-limit
     build: ./docker/http2smugl
     depends_on:
       - api
@@ -979,6 +1034,7 @@ services:
 
   nomore403:
     container_name: ars0n-framework-v2-nomore403-1
+    logging: *log-limit
     build: ./docker/nomore403
     depends_on:
       - api
@@ -999,6 +1055,7 @@ services:
 
   forbidden:
     container_name: ars0n-framework-v2-forbidden-1
+    logging: *log-limit
     build: ./docker/forbidden
     depends_on:
       - api
@@ -1019,6 +1076,7 @@ services:
 
   graphql-cop:
     container_name: ars0n-framework-v2-graphql-cop-1
+    logging: *log-limit
     build: ./docker/graphql-cop
     depends_on:
       - api
@@ -1039,6 +1097,7 @@ services:
 
   clairvoyance:
     container_name: ars0n-framework-v2-clairvoyance-1
+    logging: *log-limit
     build: ./docker/clairvoyance
     depends_on:
       - api
@@ -1059,6 +1118,7 @@ services:
 
   graphw00f:
     container_name: ars0n-framework-v2-graphw00f-1
+    logging: *log-limit
     build: ./docker/graphw00f
     depends_on:
       - api
@@ -1079,6 +1139,7 @@ services:
 
   git-dumper:
     container_name: ars0n-framework-v2-git-dumper-1
+    logging: *log-limit
     build: ./docker/git-dumper
     depends_on:
       - api
@@ -1099,6 +1160,7 @@ services:
 
   gittools:
     container_name: ars0n-framework-v2-gittools-1
+    logging: *log-limit
     build: ./docker/gittools
     depends_on:
       - api
@@ -1119,6 +1181,7 @@ services:
 
   snallygaster:
     container_name: ars0n-framework-v2-snallygaster-1
+    logging: *log-limit
     build: ./docker/snallygaster
     depends_on:
       - api
@@ -1139,6 +1202,7 @@ services:
 
   mantra:
     container_name: ars0n-framework-v2-mantra-1
+    logging: *log-limit
     build: ./docker/mantra
     depends_on:
       - api
@@ -1159,6 +1223,7 @@ services:
 
   trufflehog:
     container_name: ars0n-framework-v2-trufflehog-1
+    logging: *log-limit
     build: ./docker/trufflehog
     depends_on:
       - api
@@ -1179,6 +1244,7 @@ services:
 
   upload-bypass:
     container_name: ars0n-framework-v2-upload-bypass-1
+    logging: *log-limit
     build: ./docker/upload-bypass
     depends_on:
       - api
@@ -1199,6 +1265,7 @@ services:
 
   jwt-tool:
     container_name: ars0n-framework-v2-jwt-tool-1
+    logging: *log-limit
     build: ./docker/jwt-tool
     depends_on:
       - api
@@ -1219,6 +1286,7 @@ services:
 
   pphack:
     container_name: ars0n-framework-v2-pphack-1
+    logging: *log-limit
     build: ./docker/pphack
     depends_on:
       - api
@@ -1254,6 +1322,8 @@ services:
   # nowhere else, so a deliberately vulnerable service is not exposed to the host or the LAN.
   oracle:
     container_name: ars0n-framework-v2-oracle-1
+    logging: *log-limit
+    init: true
     build: ./docker/oracle
     restart: unless-stopped
     environment:
