@@ -250,6 +250,80 @@ func TestKatanaCompanyUnreachableSiteKeepsOldAssets(t *testing.T) {
 	assertStrings(t, companyColumn(t, ctx, `SELECT status FROM katana_company_scans WHERE scan_id = $1`, scanID), []string{"error"}, "status")
 }
 
+// Katana and Amass exit 0 when their own timer ends a run, which is no proof that older results are gone.
+func TestCompanyRunsEndedByTheToolsTimerAreIncomplete(t *testing.T) {
+	ctx := companyTestDB(t)
+	target := companyTestTarget(t, ctx)
+	prev := runCompanyDomainTool
+	t.Cleanup(func() { runCompanyDomainTool = prev })
+	var limit time.Duration
+	var command string
+	scan := func(table string, execute func(string, []string, string), run companyDomainRun) string {
+		t.Helper()
+		scanID := uuid.New().String()
+		companyMustExec(t, ctx, `INSERT INTO `+table+` (scan_id, domains, status, scope_target_id) VALUES ($1, '[]', 'pending', $2)`, scanID, target)
+		runCompanyDomainTool = func(_ context.Context, _ string, l time.Duration, argv []string, _ string) companyDomainRun {
+			limit, command = l, strings.Join(argv, " ")
+			return run
+		}
+		execute(scanID, []string{"example.com"}, target)
+		return companyColumn(t, ctx, `SELECT status || ' ' || COALESCE(split_part(error, '. ', 1), '') FROM `+table+` WHERE scan_id = $1`, scanID)[0]
+	}
+
+	page := func(asset string) string {
+		return `{"request":{"endpoint":"https://example.com/"},"response":{"body":"` + asset + `.s3.amazonaws.com"}}` + "\n"
+	}
+	assets := func() []string {
+		return companyColumn(t, ctx, `SELECT split_part(asset_url, '.', 1) FROM katana_company_cloud_assets WHERE scope_target_id = $1 ORDER BY 1`, target)
+	}
+	katana := func(run companyDomainRun) string {
+		return scan("katana_company_scans", ExecuteKatanaCompanyScan, run)
+	}
+	katana(companyDomainRun{Stdout: page("old")})
+	timerEnd := "[\x1b[33mWRN\x1b[0m] Could not crawl https://example.com: cause=\"context deadline exceeded\" chain=\"standard\"\n"
+	if got := katana(companyDomainRun{Stdout: page("new"), Stderr: timerEnd}); got != "success Katana did not finish 1 of 1 domains: example.com (stopped at the 9 minute limit)" {
+		t.Errorf("crawl ended by its timer: %q", got)
+	}
+	assertStrings(t, assets(), []string{"https://new", "https://old"}, "assets after a crawl ended by its timer")
+	slowPage := "[WRN] Could not request seed URL https://example.com: cause=\"context deadline exceeded\"\n"
+	if got := katana(companyDomainRun{Stdout: page("third"), Stderr: slowPage}); got != "success " {
+		t.Errorf("complete crawl with a slow page: %q", got)
+	}
+	assertStrings(t, assets(), []string{"https://third"}, "assets after a complete crawl")
+
+	name := func(host string) string { return host + ".example.com (FQDN) --> a_record --> 192.0.2.1 (IPAddress)\n" }
+	names := func() []string {
+		return companyColumn(t, ctx, `SELECT split_part(record, '.', 1) FROM amass_enum_company_dns_records WHERE scope_target_id = $1 ORDER BY 1`, target)
+	}
+	amass := func(run companyDomainRun) string {
+		return scan("amass_enum_company_scans", ExecuteAmassEnumCompanyScan, run)
+	}
+	t.Setenv("ARS0N_SCAN_TIMEOUT_MINUTES", "")
+	if got := amass(companyDomainRun{Stdout: name("old"), Elapsed: 24 * time.Minute}); got != "success " {
+		t.Errorf("complete Amass run: %q", got)
+	}
+	if limit != 30*time.Minute || !strings.Contains(command, " -timeout 25 ") {
+		t.Errorf("default Amass limits: runner %s, command %q", limit, command)
+	}
+	if got := amass(companyDomainRun{Stdout: name("new"), Elapsed: 25 * time.Minute}); got != "success Amass Enum did not finish 1 of 1 domains: example.com (stopped at the 25 minute limit)" {
+		t.Errorf("Amass run ended by its own limit: %q", got)
+	}
+	assertStrings(t, names(), []string{"new", "old"}, "records after a run ended by its own limit")
+
+	companyMustExec(t, ctx, `INSERT INTO company_tool_settings (scope_target_id, tool, settings) VALUES ($1, 'amass_enum_company', '{"timeoutMinutes": 300}')`, target)
+	if got := amass(companyDomainRun{Stdout: name("third"), Elapsed: 40 * time.Minute}); got != "success " {
+		t.Errorf("Amass run within a longer limit: %q", got)
+	}
+	if limit != 305*time.Minute || !strings.Contains(command, " -timeout 300 ") {
+		t.Errorf("Amass limits after a longer time was saved: runner %s, command %q", limit, command)
+	}
+	assertStrings(t, names(), []string{"third"}, "records after a complete run")
+
+	if got := (companyDomainLimitError{90 * time.Second}).Error(); got != "stopped at the 90 second limit" {
+		t.Errorf("limit in seconds: %q", got)
+	}
+}
+
 func TestKatanaCompanyCrawlsThreeDomainsAtOnce(t *testing.T) {
 	ctx := companyTestDB(t)
 	target := companyTestTarget(t, ctx)

@@ -154,6 +154,7 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 			scopeTargetID, companySettingsSummary(settings))
 	}
 	settingsRecorded := false
+	crawlLimit := time.Duration(companyIntSetting(settings, "crawlDurationSeconds", katanaCompanyCrawlSeconds)) * time.Second
 	var failures []companyDomainFailure
 
 	var progressMu sync.Mutex
@@ -206,7 +207,7 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 		go func() {
 			defer crawling.Done()
 			defer func() { <-slots }()
-			crawls[i] = crawlKatanaDomain(ctx, scanID, scopeTargetID, domain, argv)
+			crawls[i] = crawlKatanaDomain(ctx, scanID, scopeTargetID, domain, argv, crawlLimit)
 			if !crawls[i].stopped {
 				reportProgress(domain, false)
 			}
@@ -281,8 +282,12 @@ type katanaDomainCrawl struct {
 	stopped bool // the scan was cancelled during this crawl
 }
 
-// crawlKatanaDomain crawls one domain and stores its cloud assets.
-func crawlKatanaDomain(ctx context.Context, scanID, scopeTargetID, domain string, argv []string) (crawl katanaDomainCrawl) {
+// katanaTimerEnd is what Katana prints on stderr when its -ct timer ends a crawl. It exits 0 then. A page
+// or a site that does not answer in time is reported as "Could not request".
+var katanaTimerEnd = regexp.MustCompile(`Could not crawl .*context deadline exceeded`)
+
+// crawlKatanaDomain crawls one domain and stores its cloud assets. crawlLimit is Katana's own timer.
+func crawlKatanaDomain(ctx context.Context, scanID, scopeTargetID, domain string, argv []string, crawlLimit time.Duration) (crawl katanaDomainCrawl) {
 	fail := func(reason string) {
 		crawl.failure = &companyDomainFailure{Domain: domain, Reason: reason}
 	}
@@ -300,6 +305,9 @@ func crawlKatanaDomain(ctx context.Context, scanID, scopeTargetID, domain string
 		crawl.stopped = true
 		return crawl
 	}
+	if run.Err == nil && katanaTimerEnd.MatchString(run.Stderr) {
+		run.Err = companyDomainLimitError{crawlLimit}
+	}
 	output, partial, ok := companyDomainOutput(run)
 	if !ok {
 		log.Printf("[KATANA-COMPANY] [ERROR] Katana scan failed for domain %s: %v", domain, run.Err)
@@ -308,7 +316,7 @@ func crawlKatanaDomain(ctx context.Context, scanID, scopeTargetID, domain string
 		return crawl
 	}
 
-	log.Printf("[KATANA-COMPANY] [INFO] Katana scan ended for domain %s (stopped at the time limit: %v)", domain, partial)
+	log.Printf("[KATANA-COMPANY] [INFO] Katana scan ended for domain %s (stopped at a time limit: %v)", domain, partial)
 	log.Printf("[KATANA-COMPANY] [DEBUG] Raw output length: %d bytes", len(output))
 
 	cloudAssets, pages := ParseKatanaResults(domain, output)
