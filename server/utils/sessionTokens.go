@@ -2688,6 +2688,9 @@ func SessionStillHonoured(ctx context.Context, scopeTargetID string) (alive bool
 		return true, ""
 	}
 
+	// One credential that works is enough. A browser jar also holds cookies that never signed anyone in,
+	// and one of those must not end the run.
+	dead := ""
 	for _, token := range tokens {
 		status, detail, _ := runSessionTokenValidation(token)
 		switch status {
@@ -2702,9 +2705,10 @@ func SessionStillHonoured(ctx context.Context, scopeTargetID string) (alive bool
 		default:
 			// The reason aborts a scan and lands in the run record, so it names the row exactly as
 			// the operator labelled it and quotes the verdict as it was measured.
-			return false, fmt.Sprintf("the stored credential %q validated as %q: %s",
-				token.Name, status, detail)
+			if dead == "" {
+				dead = fmt.Sprintf("the stored credential %q validated as %q: %s", token.Name, status, detail)
+			}
 		}
 	}
-	return true, ""
+	return dead == "", dead
 }

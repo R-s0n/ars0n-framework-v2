@@ -64,12 +64,15 @@ function html() {
   return document.body.innerHTML;
 }
 
-function mockFetch(rows) {
+function mockFetch(rows, keepers = []) {
   calls = [];
   global.fetch = vi.fn((url, init) => {
     calls.push({ url: String(url), init });
     if (String(url).includes('/auth-flows/')) {
       return Promise.resolve({ ok: true, json: () => Promise.resolve(FLOWS) });
+    }
+    if (String(url).includes('/session-keepers/target/')) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ keepers }) });
     }
     if (init && init.method) {
       return Promise.resolve({ ok: true, text: () => Promise.resolve('{}'), json: () => Promise.resolve({}) });
@@ -78,8 +81,8 @@ function mockFetch(rows) {
   });
 }
 
-async function openModal(rows = ROWS) {
-  mockFetch(rows);
+async function openModal(rows = ROWS, keepers = []) {
+  mockFetch(rows, keepers);
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -314,4 +317,34 @@ test('a row sends every field it always did', async () => {
   const body = JSON.parse(put.init.body);
   expect(body.name).toBe('php session');
   expect(body.cookie_name).toBe('PHPSESSID');
+});
+
+// The username used to be sent only together with a new password, so a corrected username was
+// reported as saved and lost.
+async function changeKeeperUsername(hasCredentials) {
+  await openModal(ROWS, [{
+    id: 'keeper-1', name: 'default', enabled: true, status: 'live', target_url: 'https://app.example.test',
+    login_url: 'https://app.example.test/login', fill_sequence: [{ selector: '#u', action: 'type', value_ref: 'username' }],
+    success_probe: { kind: 'bearer' }, username: 'old-name', has_credentials: hasCredentials,
+  }]);
+  await clickButton('Session keepers (1)');
+  await clickButton('Auto-login');
+  const box = [...document.querySelectorAll('input')].find((el) => el.value === 'old-name');
+  await act(async () => {
+    nativeSetValue(box, 'new-name');
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    await Promise.resolve();
+  });
+  await clickButton('Save auto-login');
+  return calls.find((c) => c.url.endsWith('/session-keepers/keeper-1/credentials'));
+}
+
+test('a changed keeper username is saved without typing the password again', async () => {
+  const put = await changeKeeperUsername(true);
+  expect(JSON.parse(put.init.body)).toEqual({ username: 'new-name', password: '' });
+});
+
+test('a keeper username without any password says what is missing', async () => {
+  expect(await changeKeeperUsername(false)).toBeUndefined();
+  expect(html()).toContain('enter the password too');
 });
