@@ -1211,9 +1211,9 @@ func PlanFlowDetection(scopeTargetID string, cfg FlowDetectionConfig) (*FlowDete
 	// message becomes a wrong one.
 	if plan.RequestCount == 0 && plan.DeselectedCount > 0 {
 		plan.Warning = fmt.Sprintf(
-			"Nothing would be sent. %d endpoint(s) are deselected for this target; the rest were "+
-				"filtered out by the method, scope or exclusion rules listed above. Open Configure "+
-				"to select the endpoints you want detection to reach.", plan.DeselectedCount)
+			"Nothing would be sent. Endpoints that are not selected for this target: %d. The method, "+
+				"scope or exclusion rules above leave out the rest. Open Configure to select "+
+				"endpoints.", plan.DeselectedCount)
 	}
 
 	return plan, nil
@@ -1405,22 +1405,18 @@ func flowDetectionBodyNote(plan *FlowDetectionPlan) string {
 		return ""
 	}
 	if !plan.BodiesEnabled {
-		return fmt.Sprintf("%d request(s) use a verb that takes a body, and send_recorded_bodies is "+
-			"off, so all of them go out with an empty body.", plan.BodyTakingCount)
+		return fmt.Sprintf("Requests with an empty body: %d, because sending recorded bodies is off.",
+			plan.BodyTakingCount)
 	}
 	switch {
 	case plan.BodiesEmpty == 0:
-		return fmt.Sprintf("%d request(s) use a verb that takes a body and all of them carry the body "+
-			"recorded for that endpoint.", plan.BodyTakingCount)
+		return fmt.Sprintf("Requests with the body recorded for their endpoint: %d.", plan.BodyTakingCount)
 	case plan.BodiesAttached == 0:
-		return fmt.Sprintf("%d request(s) use a verb that takes a body and NONE of them have one: this "+
-			"target has no recorded bodies for those endpoints. They will be sent empty, which most "+
-			"endpoints answer 400 or 415 regardless of what they do with a real body.",
-			plan.BodyTakingCount)
+		return fmt.Sprintf("Requests with an empty body: %d, because no body was recorded for these "+
+			"endpoints. Most endpoints answer 400 or 415 to an empty body.", plan.BodyTakingCount)
 	default:
-		return fmt.Sprintf("%d of %d body-taking request(s) carry a recorded body; the other %d are sent "+
-			"empty and will mostly answer 400 or 415 whatever the endpoint does with a real body.",
-			plan.BodiesAttached, plan.BodyTakingCount, plan.BodiesEmpty)
+		return fmt.Sprintf("Requests with a recorded body: %d. With an empty body: %d. Most endpoints "+
+			"answer 400 or 415 to an empty body.", plan.BodiesAttached, plan.BodiesEmpty)
 	}
 }
 

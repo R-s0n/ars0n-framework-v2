@@ -173,15 +173,13 @@ func applySessionTokens(raw, scopeTargetID string) (string, []string) {
 		// preview, the position list and every finding still claimed it was there.
 		if strings.Contains(line, "§") || fuzzTokenRe.MatchString(line) {
 			notes = append(notes, fmt.Sprintf(
-				"%s was NOT refreshed from the Session Manager because it carries a fuzz position. "+
-					"Replacing it would delete the marker and silently drop that position from the step.",
+				"%s was not updated from the Session Manager, because this step fuzzes it.",
 				strings.TrimSpace(name)))
 			continue
 		}
 		lines[i] = strings.TrimSpace(name) + ": " + fresh
 		notes = append(notes, fmt.Sprintf(
-			"%s was replaced with the current value from the Session Manager, so this step is not "+
-				"replaying the credential frozen into it when it was seeded.", strings.TrimSpace(name)))
+			"%s now has the current value from the Session Manager.", strings.TrimSpace(name)))
 	}
 	out := strings.Join(lines, "\n")
 	if hadBody {

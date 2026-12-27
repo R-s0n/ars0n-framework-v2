@@ -255,8 +255,8 @@ func ConsolidateAttackVectors(w http.ResponseWriter, r *http.Request) {
 	// The count next to what the count is made of. A total on its own reads as input variety and is
 	// not: see attackVectorDiversity.
 	diversity := attackVectorDiversity(ctx, scopeTargetID)
-	summary := fmt.Sprintf("%d unique vectors across %d host(s); %d new this run.",
-		total, hosts, added)
+	summary := fmt.Sprintf("%s on %s, %d new in this run.",
+		plural(total, "unique vector"), plural(hosts, "host"), added)
 	for _, d := range diversity {
 		if d.Note != "" {
 			summary += " " + d.Note

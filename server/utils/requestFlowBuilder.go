@@ -970,9 +970,8 @@ func requestFlowBranchNote(steps []RequestFlowStep) string {
 	if branching == 0 {
 		return ""
 	}
-	return fmt.Sprintf("%d of %d step(s) branch on their response, so which steps actually run "+
-		"depends on what the target answers. The counts above are for the straight-line path and a "+
-		"run may send fewer, or, where a step is jumped back to, more.", branching, len(steps))
+	return fmt.Sprintf("%d of %s branch on their response, so the answers of the target decide which "+
+		"steps run. A run can send fewer or more requests than the numbers above.", branching, plural(len(steps), "step"))
 }
 
 // previewEngagementConfig resolves the engagement config for display, falling back to the resolved
@@ -1343,10 +1342,10 @@ func CreateRequestFlowFromCaptures(w http.ResponseWriter, r *http.Request) {
 
 	name := strings.TrimSpace(payload.Name)
 	if name == "" {
-		name = "Built from " + fmt.Sprint(len(seeded)) + " recorded request(s)"
+		name = "Built from " + plural(len(seeded), "recorded request")
 	}
-	description := fmt.Sprintf("Built from %d recorded request(s) on %s",
-		len(seeded), time.Now().Format("2006-01-02 15:04"))
+	description := fmt.Sprintf("Built from %s on %s",
+		plural(len(seeded), "recorded request"), time.Now().Format("2006-01-02 15:04"))
 
 	writeSeededRequestFlow(w, scopeTargetID, name, description, baseURL, "captures", "", seeded)
 }
