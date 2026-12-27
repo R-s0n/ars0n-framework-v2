@@ -1,0 +1,339 @@
+/* Activity page (#/activity) and AI mode (#/ai). */
+
+.af-act-page {
+  gap: var(--space-5);
+}
+
+.af-act-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.af-act-h2,
+.af-ai-feed-head h2 {
+  margin: 0;
+  font-size: var(--font-size-16);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text);
+}
+
+.af-act-count {
+  margin-left: var(--space-2);
+  font-size: var(--font-size-13);
+  font-weight: var(--font-weight-regular);
+  color: var(--text-secondary);
+}
+
+.af-act-none {
+  margin: 0;
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+}
+
+.af-act-running {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: var(--space-3);
+}
+
+.af-act-card {
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel);
+}
+
+.af-act-card .af-activity-job {
+  padding: 0;
+  border: 0;
+}
+
+.af-act-target {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-12);
+  color: var(--text-secondary);
+}
+
+.af-act-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.af-act-filters .form-select {
+  width: auto;
+  max-width: 260px;
+}
+
+.af-act-scan {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.af-act-scan:hover {
+  text-decoration: underline;
+  text-underline-offset: var(--link-offset);
+}
+
+.af-activity-head-links {
+  display: flex;
+  gap: var(--space-4);
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-size-13);
+}
+
+/* Toolbar: shown only while an assistant is working. */
+.af-tb-ai {
+  color: var(--text);
+}
+
+.af-tb-ai-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success-icon);
+  animation: af-ai-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes af-ai-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* AI mode */
+.af-ai {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  background: var(--surface-canvas);
+}
+
+.af-ai-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.af-ai-bar h1 {
+  margin: 0;
+  font-size: var(--font-size-16);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text);
+  outline: none;
+}
+
+.af-ai-client,
+.af-ai-muted {
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+}
+
+.af-ai-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.af-ai-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(360px, 1fr);
+}
+
+.af-ai-feed,
+.af-ai-side {
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.af-ai-side {
+  gap: var(--space-6);
+  border-left: 1px solid var(--border-hairline);
+}
+
+.af-ai-side > section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.af-ai-now {
+  padding: var(--space-5);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel);
+}
+
+.af-ai-now.is-live {
+  border-color: var(--border-control);
+}
+
+.af-ai-now-title {
+  font-size: var(--font-size-24);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.25;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.af-ai-now-sub {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-top: var(--space-2);
+  font-size: var(--font-size-14);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.af-ai-feed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.af-ai-feed-head .af-ai-target {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.af-ai-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.af-ai-row {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.af-ai-row-mark {
+  flex: none;
+  width: 18px;
+  padding-top: 1px;
+  color: var(--success-icon);
+}
+
+.af-ai-row.is-failed .af-ai-row-mark,
+.af-ai-row-failed {
+  color: var(--danger-text);
+}
+
+.af-ai-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.af-ai-row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--font-size-14);
+  font-weight: var(--font-weight-medium);
+  color: var(--text);
+}
+
+.af-ai-row-count,
+.af-ai-row-failed,
+.af-ai-row-time {
+  font-size: var(--font-size-12);
+  font-weight: var(--font-weight-regular);
+}
+
+.af-ai-row-count,
+.af-ai-row-time {
+  color: var(--text-tertiary);
+}
+
+.af-ai-row-sub,
+.af-ai-row-error {
+  margin-top: 2px;
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.af-ai-row-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.af-ai-row-time {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  padding-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.af-ai-done {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--font-size-13);
+  color: var(--text);
+}
+
+.af-ai-done-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 959px) {
+  .af-ai {
+    height: auto;
+    min-height: 100dvh;
+  }
+
+  .af-ai-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .af-ai-feed,
+  .af-ai-side {
+    overflow: visible;
+    padding: var(--space-4);
+  }
+
+  .af-ai-side {
+    border-left: 0;
+    border-top: 1px solid var(--border-hairline);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .af-tb-ai-dot {
+    animation: none;
+  }
+}

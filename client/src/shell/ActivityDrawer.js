@@ -108,7 +108,7 @@ function isAgentStarted(startedBy) {
   return startedBy?.via === 'mcp';
 }
 
-function RunningJobRow({
+export function RunningJobRow({
   job,
   autoScan,
   activeTargetId,
@@ -741,6 +741,10 @@ export default function ActivityDrawer() {
             Activity
           </h2>
           <p className="af-activity-head-hint">{headParts.join(' \u00b7 ')}</p>
+          <p className="af-activity-head-links">
+            <a href="#/activity" onClick={() => closeDrawer(false)}>History</a>
+            <a href="#/ai" onClick={() => closeDrawer(false)}>AI mode</a>
+          </p>
         </div>
         <button
           type="button"

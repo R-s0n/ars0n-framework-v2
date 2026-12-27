@@ -1171,39 +1171,69 @@
   background: var(--success-bg);
 }
 
+/* The number badge is 20px tall and starts 10px down, so its middle is at 20px and its foot at 30px. */
+.af-rail-item {
+  --gd-mid: 20px;
+  --gd-stem-top: 30px;
+}
+
+.af-rail-item--plain {
+  --gd-mid: 50%;
+  --gd-stem-top: calc(100% - 5px);
+}
+
+/* Tree lines (TreeGuides). Rows can sit a few pixels apart, so every vertical line also covers the gap
+   above and below it. A row sets --gd-mid to where its label is centred, and --gd-reach to how far the
+   branch has to run past its cell to touch the label. */
+.af-gds {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-self: stretch;
+}
+
 .af-gd {
   position: relative;
   flex: none;
   width: 18px;
 }
 
+.af-gd-stem {
+  position: absolute;
+  left: calc(100% + 8px);
+  top: var(--gd-stem-top);
+  bottom: calc(-1 * var(--gd-gap));
+  width: 0;
+  border-left: 1px solid var(--gd-line);
+}
+
 .af-gd::before,
 .af-gd::after {
   content: '';
   position: absolute;
-  border: 0 solid var(--border-control);
+  border: 0 solid var(--gd-line);
 }
 
 .af-gd--v::before,
 .af-gd--t::before {
   left: 8px;
-  top: 0;
-  bottom: 0;
+  top: calc(-1 * var(--gd-gap));
+  bottom: calc(-1 * var(--gd-gap));
   border-left-width: 1px;
 }
 
 .af-gd--t::after {
   left: 8px;
-  top: 20px;
-  width: 9px;
+  top: var(--gd-mid);
+  width: calc(10px + var(--gd-reach));
   border-top-width: 1px;
 }
 
 .af-gd--e::before {
   left: 8px;
-  top: 0;
-  height: 20px;
-  width: 9px;
+  top: calc(-1 * var(--gd-gap));
+  height: calc(var(--gd-mid) + var(--gd-gap) + 1px);
+  width: calc(10px + var(--gd-reach));
   border-left-width: 1px;
   border-bottom-width: 1px;
   border-bottom-left-radius: 5px;
@@ -1247,7 +1277,7 @@
   gap: 1px;
 }
 
-.af-gd + .af-rail-tx {
+.af-gds--in + .af-rail-tx {
   padding-left: 4px;
 }
 
@@ -1596,7 +1626,18 @@
   gap: 1px;
 }
 
-.af-target-option--tree .af-gd + .af-target-option-stack {
+.af-target-option--tree,
+.af-target-option--more {
+  gap: 0;
+}
+
+/* The name is the first of two lines, so the branch meets it there and not between the lines. */
+.af-target-option--tree {
+  --gd-mid: 14px;
+}
+
+.af-gds--in + .af-target-option-stack,
+.af-gds--in + .af-target-option-name {
   padding-left: 6px;
 }
 
@@ -1860,16 +1901,9 @@
 .af-wfcard-tree-child {
   display: flex;
   align-items: center;
+  gap: var(--space-1);
   min-height: 24px;
   color: var(--text-secondary);
-}
-
-.af-gd--sm {
-  height: 24px;
-}
-
-.af-gd--sm.af-gd--e::before {
-  height: 14px;
 }
 
 .af-wfcard-meta {

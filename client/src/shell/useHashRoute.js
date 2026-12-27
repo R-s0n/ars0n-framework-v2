@@ -93,6 +93,9 @@ export function parseHashRoute(rawHash) {
   if (head === 'tools') {
     return { view: 'tools', workflow: null, sectionId: null };
   }
+  if (head === 'activity' || head === 'ai') {
+    return { view: head, workflow: null, sectionId: null };
+  }
   if (WORKFLOW_KEYS.has(head)) {
     const out = {
       view: 'workspace',
@@ -123,6 +126,8 @@ export function serializeHashRoute(route) {
     return q.length ? `${base}?${q.join('&')}` : base;
   }
   if (route.view === 'tools') return '#/tools';
+  if (route.view === 'activity') return '#/activity';
+  if (route.view === 'ai') return '#/ai';
   if (route.view === 'workspace' && route.workflow) {
     const base = `#/${route.workflow}/${route.sectionId || 'overview'}`;
     if (route.targetId) {

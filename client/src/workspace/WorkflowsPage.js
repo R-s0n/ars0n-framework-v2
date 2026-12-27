@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Button, Callout, confirmDialog } from '../components/ui';
+import { Button, Callout, TreeGuides, confirmDialog } from '../components/ui';
 import { showToast } from '../components/ui/ToastProvider';
 import { PLANNED_TARGET_TYPES, TARGET_TYPES } from '../data/targetTypes';
 import { formatCount } from '../utils/formatters';
@@ -242,7 +242,7 @@ export default function WorkflowsPage({ onOpenEditor }) {
                         <div className="af-wfcard-tree-parent">{row.label}</div>
                         {row.child && (
                           <div className="af-wfcard-tree-child">
-                            <span className="af-gd af-gd--e af-gd--sm" />
+                            <TreeGuides guides={['e']} />
                             <span>{row.child}</span>
                           </div>
                         )}

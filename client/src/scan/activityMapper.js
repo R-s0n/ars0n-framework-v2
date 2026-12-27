@@ -198,7 +198,8 @@ export function mapServerActivityItem(
   }
 
   const resultCount = typeof item.result?.count === 'number' ? item.result.count : null;
-  const resultNoun = item.result?.noun || null;
+  // The server's nouns are plural: "1 subdomain", "2 subdomains".
+  const resultNoun = resultCount === 1 ? item.result?.noun?.replace(/s$/, '') || null : item.result?.noun || null;
   const resultSummary =
     resultCount !== null && resultNoun
       ? `${formatCount(resultCount)} ${resultNoun}`

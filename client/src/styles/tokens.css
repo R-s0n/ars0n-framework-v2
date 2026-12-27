@@ -263,6 +263,13 @@
   --z-menu: 1040;
   --z-drawer: 1045;
 
+  /* Tree lines (TreeGuides). A row sets --gd-mid to where its label is centred. */
+  --gd-line: var(--border-control);
+  --gd-gap: 2px;
+  --gd-mid: 50%;
+  --gd-reach: 2px;
+  --gd-stem-top: calc(100% - 5px);
+
   /* Data visualization tokens (rs0n-io palette, colour-blind safe on #272727) */
   --dv-offense: #d95926;
   --dv-defense: #3987e5;

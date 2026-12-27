@@ -121,15 +121,21 @@ function registerOAuthRoutes(app) {
   const formParser = express.urlencoded({ extended: false, limit: '64kb' });
 
   // RFC 9728 OAuth 2.0 Protected Resource Metadata
-  app.get('/.well-known/oauth-protected-resource', (req, res) => {
-    const origin = getIssuerOrigin(req);
-    res.json({
-      resource: `${origin}/mcp`,
-      authorization_servers: [origin],
-      scopes_supported: SUPPORTED_SCOPES,
-      bearer_methods_supported: ['header'],
+  //
+  // A client refuses to sign in when `resource` is not the address it connects to, and people connect
+  // to either /mcp or /sse. So each address has its own document, and the plain one names the whole
+  // server, which covers both.
+  for (const path of ['', '/mcp', '/sse']) {
+    app.get(`/.well-known/oauth-protected-resource${path}`, (req, res) => {
+      const origin = getIssuerOrigin(req);
+      res.json({
+        resource: `${origin}${path}`,
+        authorization_servers: [origin],
+        scopes_supported: SUPPORTED_SCOPES,
+        bearer_methods_supported: ['header'],
+      });
     });
-  });
+  }
 
   // RFC 8414 OAuth 2.0 Authorization Server Metadata
   app.get('/.well-known/oauth-authorization-server', (req, res) => {

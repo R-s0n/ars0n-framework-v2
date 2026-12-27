@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Callout } from '../components/ui';
+import { Button, Callout, TreeGuides } from '../components/ui';
 import { showToast } from '../components/ui/ToastProvider';
 import { TARGET_TYPES } from '../data/targetTypes';
 import { TOOL_NAMES } from '../data/toolNames';
@@ -522,9 +522,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
                       <i className="bi bi-grip-vertical" />
                     </span>
                   )}
-                  {guides.map((g, i) => (
-                    <span key={i} className={`af-gd af-gd--${g}`} aria-hidden="true" />
-                  ))}
+                  <TreeGuides guides={guides} stem={Boolean(guideMap.get(row.id)?.hasChildren)} />
 
                   <button
                     type="button"

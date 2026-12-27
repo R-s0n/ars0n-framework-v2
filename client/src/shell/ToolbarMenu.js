@@ -98,22 +98,46 @@ export default function ToolbarMenu({
 
   items.push(
     { type: 'separator' },
-    { type: 'caption', label: 'About' },
+    { type: 'caption', label: 'More from rs0n' },
+    {
+      id: 'about-rs0n',
+      label: 'Who is rs0n?',
+      icon: 'bi-person-badge',
+      href: 'https://rs0n.xyz',
+      external: true,
+    },
+    {
+      id: 'about-community',
+      label: 'Got questions? Ask the community',
+      icon: 'bi-chat-dots',
+      href: 'https://rs0n.win',
+      external: true,
+    },
+    {
+      id: 'about-tools',
+      label: 'Webhooks, scanners and payloads',
+      icon: 'bi-tools',
+      href: 'https://rs0n.io',
+      external: true,
+    },
     {
       id: 'about-youtube',
       label: 'YouTube channel',
+      icon: 'bi-youtube',
       href: 'https://www.youtube.com/@rs0n_live',
       external: true,
     },
     {
       id: 'about-github',
       label: 'GitHub',
+      icon: 'bi-github',
       href: 'https://github.com/R-s0n',
       external: true,
     },
     {
       id: 'about-coffee',
       label: 'Buy me a coffee',
+      icon: 'bi-cup-hot',
       href: 'https://coff.ee/rs0n.evolv3',
       external: true,
     }
@@ -144,7 +168,7 @@ export default function ToolbarMenu({
       label={`Account menu, ${displayName}`}
       align="right"
       itemHeight="tall"
-      minWidth={240}
+      minWidth={300}
       onOpenChange={handleOpenChange}
       renderTrigger={(triggerProps) => (
         <button
