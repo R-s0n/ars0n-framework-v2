@@ -350,7 +350,8 @@ export default function ToolCard({
       effectiveStatus === 'running' && elapsedMs !== null
         ? formatElapsedClock(elapsedMs)
         : undefined;
-    return <StatusPill status={effectiveStatus} suffix={suffix} />;
+    const label = effectiveStatus === scan?.status ? scan.statusLabel : null;
+    return <StatusPill status={effectiveStatus} label={label} suffix={suffix} />;
   };
 
   // Build fixedMore items (BUILD-SPEC 2.8.2, D3)

@@ -6,6 +6,7 @@ import SectionHeader from '../../shell/SectionHeader';
 import { useScanStoreContext } from '../../scan/ScanStateProvider';
 import { useScanActions, useScanActivity } from '../../scan/useScanState';
 import { useNow } from '../../scan/useNow';
+import { partialTitle } from '../../scan/unprovenRun';
 import { TARGET_TYPES } from '../../data/targetTypes';
 import { TOOL_NAMES } from '../../data/toolNames';
 import { AUTO_SCAN_STEP_SECTION } from '../../utils/autoScanConstants';
@@ -355,7 +356,7 @@ export default function OverviewPane({
             sectionId: sec.id,
             sectionTitle: sec.title,
             sectionHref: secHref,
-            text: `${label} finished with partial data: ${reason}`,
+            text: `${partialTitle(label, snap.statusLabel)}: ${reason}`,
           });
         }
       }
