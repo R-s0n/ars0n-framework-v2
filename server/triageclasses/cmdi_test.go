@@ -393,6 +393,25 @@ func TestASlotThatEchoesNothingWithNoCollaboratorIsNeverCleanAndSaysNeedsCommix(
 	}
 }
 
+func TestACallbackServerThatNobodyReadsIsNoProofOfACleanSlot(t *testing.T) {
+	const page = "<html>nothing here</html>"
+	env := cmdiHealthyEnv()
+	env.oobMode = triage.OOBWildcardDNS
+	env.route.body, env.route.sha = []byte(page), [32]byte{}
+	shots := cmdiFullSweep(t, env, cmdiMarkOne, func(triage.ProbeID) string { return page })
+
+	v := cmdiVerdict(env, shots)
+	cmdiAssertNoneClean(t, v)
+	if !strings.Contains(v[0].Reason, cmdiReasonCallbacksUnread) {
+		t.Errorf("the reason %q does not say that nobody read the callbacks", v[0].Reason)
+	}
+
+	env.oobRead = true
+	if v = cmdiVerdict(env, shots); len(v) != 1 || v[0].State != triage.StateClean {
+		t.Errorf("with callbacks that are read and none that arrived the answer is %+v, want clean", v)
+	}
+}
+
 func TestEveryUnreachableOrUndecidablePathYieldsAnUnknownRatherThanAClean(t *testing.T) {
 	m := cmdiMarkOne
 	quiet := "<html>nothing</html>"

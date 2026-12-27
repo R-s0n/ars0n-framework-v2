@@ -616,6 +616,7 @@ type cmdiEnv struct {
 	baseline  triage.BaselineModel
 	oobMode   triage.OOBMode
 	oobServes bool
+	oobRead   bool // does this run see the callbacks that arrive
 	callbacks []triage.CallbackRec
 }
 
@@ -662,6 +663,7 @@ func cmdiEnvOfPlan(ctx triage.PlanCtx) cmdiEnv {
 		baseline:  ctx.Baseline,
 		oobMode:   ctx.OOB.Mode,
 		oobServes: ctx.OOB.ServesContent,
+		oobRead:   ctx.OOB.ReadsCallbacks,
 	}
 }
 
@@ -922,25 +924,26 @@ func cmdiShotsOf(own triage.OwnedResponses) ([]cmdiShot, error) {
 // distinct words as there are ways of not knowing, and because a reader of the report has to be
 // able to tell them apart at a glance.
 const (
-	cmdiReasonPlaceholder   = "classifier_placeholder_unexpanded"
-	cmdiReasonNotDelivered  = "probe_not_delivered"
-	cmdiReasonWireUnproven  = "wire_survival_unproven"
-	cmdiReasonDetectorBad   = "detector_unverified"
-	cmdiReasonBlocked       = "blocked"
-	cmdiReasonBlindNoOracle = "no_oob_endpoint"
-	cmdiReasonEgress        = "egress_resolver"
-	cmdiReasonNoPostBase    = "post_baseline_unresolved"
-	cmdiReasonDrift         = "drift"
-	cmdiReasonNothing       = "no_probe_reached_this_slot"
-	cmdiReasonFragment      = "fragment"
-	cmdiReasonCredential    = "is_credential"
-	cmdiReasonPrelude       = "prelude_failed"
-	cmdiReasonRoute         = "route_unresolved"
-	cmdiReasonBudget        = "probe_budget_exhausted"
-	cmdiReasonCanary        = "canary_resource"
-	cmdiReasonForeignMarker = "foreign_marker_observed"
-	cmdiReasonNoMarker      = "marker_never_minted"
-	cmdiReasonFamilies      = "families_not_sent"
+	cmdiReasonPlaceholder     = "classifier_placeholder_unexpanded"
+	cmdiReasonNotDelivered    = "probe_not_delivered"
+	cmdiReasonWireUnproven    = "wire_survival_unproven"
+	cmdiReasonDetectorBad     = "detector_unverified"
+	cmdiReasonBlocked         = "blocked"
+	cmdiReasonBlindNoOracle   = "no_oob_endpoint"
+	cmdiReasonCallbacksUnread = "callbacks_not_read"
+	cmdiReasonEgress          = "egress_resolver"
+	cmdiReasonNoPostBase      = "post_baseline_unresolved"
+	cmdiReasonDrift           = "drift"
+	cmdiReasonNothing         = "no_probe_reached_this_slot"
+	cmdiReasonFragment        = "fragment"
+	cmdiReasonCredential      = "is_credential"
+	cmdiReasonPrelude         = "prelude_failed"
+	cmdiReasonRoute           = "route_unresolved"
+	cmdiReasonBudget          = "probe_budget_exhausted"
+	cmdiReasonCanary          = "canary_resource"
+	cmdiReasonForeignMarker   = "foreign_marker_observed"
+	cmdiReasonNoMarker        = "marker_never_minted"
+	cmdiReasonFamilies        = "families_not_sent"
 )
 
 // The annotation key that splits a slot's verdict into two routes when a uniform block lands. The
@@ -1214,7 +1217,15 @@ func cmdiSilentVerdict(env cmdiEnv, shots []cmdiShot, ordinals []uint64, unteste
 	// THE BLIND CASE, AND IT IS THE POINT OF THIS CLASS. No echo and no collaborator means there
 	// was no oracle to be silent with.
 	echo := cmdiEchoAvailable(shots)
-	oob := env.oobMode != triage.OOBNone
+	oob := env.oobMode != triage.OOBNone && env.oobRead
+	if !echo && !oob && env.oobMode != triage.OOBNone {
+		v := cmdiOneFull(key, triage.StateCannotDetermine, cmdiReasonCallbacksUnread,
+			"the response shows nothing of what was sent, so only a callback can show a command that ran. "+
+				"Investigate does not read callbacks. Look on your callback server for hits from this run",
+			ordinals, untested, map[string]any{"cmdi_echo_available": false, "cmdi_oob_configured": true})
+		v[0].Label = cmdiLabel("", "")
+		return v
+	}
 	if !echo && !oob {
 		v := cmdiOneFull(key, triage.StateCannotDetermine, cmdiReasonBlindNoOracle,
 			"this slot echoes nothing: the census probe CMDI-C0's own marker did not come back in the body, any response header or any redirect hop, and no collaborator is configured. Blind command injection has NO non-timing oracle, so this class did not measure this slot and cannot say it is clean. Point commix at it",

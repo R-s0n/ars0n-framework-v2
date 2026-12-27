@@ -604,12 +604,11 @@ func LoadFlowSendRails(scopeTargetID string) (flowSendRails, error) {
 // host for a different reason; then the scope boundary; then the exclusion rules.
 func requestFlowScopeRefusal(rawRequest, baseURL string, rails flowSendRails) (host, refusal string) {
 	if rails.Unreadable != "" {
-		return requestFlowStepHost(rawRequest, baseURL), "not sent: " + rails.Unreadable
+		return requestFlowStepHost(rawRequest, baseURL), "Not sent: " + rails.Unreadable
 	}
 	host = requestFlowStepHost(rawRequest, baseURL)
 	if host == "" {
-		return "", "not sent: this step has no Host header and the flow has no base URL, " +
-			"so there is no way to tell which server to send it to."
+		return "", "Not sent: this step has no Host header and the flow has no base URL."
 	}
 	// A host the operator classified as an auth host (an OAuth/SSO/token-mint host, reachable to
 	// establish or refresh a session but never scanned) is admitted past the in_scope deny and the
@@ -620,11 +619,11 @@ func requestFlowScopeRefusal(rawRequest, baseURL string, rails flowSendRails) (h
 	authHost := rails.Scope.IsAuthHost(address)
 	if !authHost && IsDeniedFlowHost(rails.Denied, host) {
 		return host, fmt.Sprintf(
-			"not sent: %s is marked out of scope for this target.", host)
+			"Not sent: %s is marked out of scope for this target.", host)
 	}
 	if !authHost && !rails.Scope.AllowsURL(address) {
-		return host, fmt.Sprintf("not sent: %s is outside this target's scope. In scope: %s. "+
-			"Add the host in the scope settings if the engagement covers it.", host,
+		return host, fmt.Sprintf("Not sent: %s is not in the scope of this target. In scope: %s. "+
+			"You can add the host in the scope settings.", host,
 			rails.Scope.Describe())
 	}
 	if d := FirstFlowExclusionMatch(rails.Exclusions, address); d.Excluded {
@@ -692,7 +691,7 @@ func replayRequestFlowStepByID(stepID string) error {
 		// Recorded on the step rather than returned as an error, so the reason is where the operator
 		// is looking instead of only in a toast that vanishes.
 		return updateRequestFlowStepResponse(stepID, 0, nil, "", 0, refusal+
-			" Replay the whole flow, or run the earlier step first, so its captures are recorded.")
+			" Run the whole flow, or send the earlier step first.")
 	}
 	if host, scopeRefusal := requestFlowScopeRefusal(request, step.baseFor(request, flow.BaseURL), rails); scopeRefusal != "" {
 		rails.Scope.Refuse(host)
@@ -979,8 +978,8 @@ func requestFlowBranchNote(steps []RequestFlowStep) string {
 	if branching == 0 {
 		return ""
 	}
-	return fmt.Sprintf("%d of %s branch on their response, so the answers of the target decide which "+
-		"steps run. A run can send fewer or more requests than the numbers above.", branching, plural(len(steps), "step"))
+	return fmt.Sprintf("Conditions are set on %d of %s, so the answers of the target decide which steps run. "+
+		"A run can send fewer or more requests than this.", branching, plural(len(steps), "step"))
 }
 
 // previewEngagementConfig resolves the engagement config for display, falling back to the resolved
@@ -1015,7 +1014,7 @@ func requestFlowPreview(steps []RequestFlowStep, baseURL string, rails flowSendR
 			Refusal:      refusal,
 		}
 		if !s.Enabled && row.Refusal == "" {
-			row.Refusal = "not sent: this step is turned off"
+			row.Refusal = "Not sent: this step is turned off."
 		}
 		out = append(out, row)
 	}

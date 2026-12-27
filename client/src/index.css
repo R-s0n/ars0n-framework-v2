@@ -376,8 +376,6 @@
 .kb-group-label {
   font-size: var(--font-size-12);
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--af-text-secondary);
   padding: 0.35rem 0;
   border-bottom: 1px solid var(--af-border-hairline);

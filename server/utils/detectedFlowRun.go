@@ -437,8 +437,7 @@ func detectedFlowStepTarget(rawRequest, capturedURL string) (absolute, host stri
 // live target produces a meaningless 400 and a step the operator has to work out for themselves.
 func detectedFlowIsReplayable(node detectedFlowNode) (bool, string) {
 	if strings.EqualFold(strings.TrimSpace(node.ResourceType), "websocket") {
-		return false, "not sent: this is a WebSocket upgrade. The handshake and the frames after it " +
-			"are not an HTTP request this runner can re-send; use a WebSocket client for it."
+		return false, "Not sent: this request opens a WebSocket, which a run cannot repeat."
 	}
 	scheme := ""
 	if u, err := url.Parse(strings.TrimSpace(node.URL)); err == nil {
@@ -448,8 +447,7 @@ func detectedFlowIsReplayable(node detectedFlowNode) (bool, string) {
 	case "", "http", "https":
 		return true, ""
 	}
-	return false, fmt.Sprintf("not sent: %s:// is not a scheme this runner speaks. Only http and "+
-		"https requests can be replayed.", scheme)
+	return false, fmt.Sprintf("Not sent: a run can only send http and https requests, not %s.", scheme)
 }
 
 // detectedFlowCarriesCredentials reports whether these bytes carry the operator's session.
@@ -530,21 +528,18 @@ func detectedFlowPaceInterval(rps float64) time.Duration {
 func detectedFlowStopSentence(code string, value int) string {
 	switch code {
 	case detectedFlowStopStepBudget:
-		return fmt.Sprintf("Stopped: the run hit the MAX EXECUTED STEPS budget of %d. That counts "+
-			"requests actually sent, not steps in the flow. Raise max_steps (ceiling %d) or run the "+
-			"rest of the flow separately.", value, detectedFlowMaxStepBudget)
+		return fmt.Sprintf("The run stopped at its limit of %d requests. Raise the limit (at most %d), or "+
+			"run the rest of the flow separately.", value, detectedFlowMaxStepBudget)
 	case detectedFlowStopPerStepCap:
-		return fmt.Sprintf("Stopped: the run hit the PER-STEP EXECUTION CAP of %d. One step was about "+
-			"to be sent more than %d time(s) in a single run, which a linear runner must never do.",
-			detectedFlowPerStepExecutions, detectedFlowPerStepExecutions)
+		return fmt.Sprintf("The run stopped, because one request was about to be sent more than %s.",
+			plural(detectedFlowPerStepExecutions, "time"))
 	case detectedFlowStopEngagement:
-		return fmt.Sprintf("Stopped: the run hit this target's ENGAGEMENT REQUEST BUDGET of %d "+
-			"requests per run. That is the programme's own cap, set in the engagement config, not the "+
-			"framework's.", value)
+		return fmt.Sprintf("The run stopped at the request limit of this target, %s for one run. The limit is "+
+			"Max requests per run in the flow settings.", plural(value, "request"))
 	case detectedFlowStopOnError:
-		return "Stopped: stop_on_error was set and a step failed. The steps after it were not sent."
+		return "A request failed, so the run stopped. The requests after it were not sent."
 	case detectedFlowStopCancelled:
-		return "Stopped: the run was cancelled. The steps it had already sent are kept."
+		return "The run was stopped. The results so far are kept."
 	}
 	return ""
 }
@@ -705,8 +700,8 @@ func detectedFlowStepRefusal(node detectedFlowNode, step DetectedFlowRunStep,
 	// one thing the operator did by hand.
 	if !node.Significant && !in.Options.IncludeAll && !overridden {
 		return detectedFlowSkipSubresource, fmt.Sprintf(
-			"not sent: %s is a subresource the flow diagram hides by default. Set include_all to "+
-				"send the whole flow, or edit this request to include just this one.",
+			"Not sent: this is a page resource (%s). Turn on include_all to send page resources too, or "+
+				"edit this request to send only this one.",
 			strings.TrimSpace(node.ResourceType)), ""
 	}
 
@@ -715,13 +710,12 @@ func detectedFlowStepRefusal(node detectedFlowNode, step DetectedFlowRunStep,
 	}
 
 	if strings.TrimSpace(step.RawRequest) == "" {
-		return detectedFlowSkipNoBytes, "not sent: this capture's request could not be rebuilt, so " +
-			"there are no bytes to send. It may have been pruned from the capture table.", ""
+		return detectedFlowSkipNoBytes, "Not sent: the request was not fully recorded, or its record was " +
+			"deleted.", ""
 	}
 
 	if step.Host == "" {
-		return detectedFlowSkipNoHost, "not sent: these bytes have no Host header and no usable URL, " +
-			"so there is no way to tell which server to send them to.", ""
+		return detectedFlowSkipNoHost, "Not sent: the request has no Host header and no usable URL.", ""
 	}
 
 	// The operator's own explicit "never send here", BEFORE the boundary. A host marked in_scope=false
@@ -729,22 +723,22 @@ func detectedFlowStepRefusal(node detectedFlowNode, step DetectedFlowRunStep,
 	// this check is not redundant with the next one. See ExcludedScopeHosts.
 	if IsDeniedFlowHost(in.Denied, step.Host) {
 		return detectedFlowSkipHostExcluded, fmt.Sprintf(
-			"not sent: %s is marked out of scope for this target.", step.Host), ""
+			"Not sent: %s is marked out of scope for this target.", step.Host), ""
 	}
 
 	if !in.Scope.AllowsURL(step.URL) {
 		return detectedFlowSkipOutOfScope, fmt.Sprintf(
-			"not sent: %s is outside this target's boundary (%s). Add the host in the scope settings "+
-				"if the engagement covers it.", step.Host, in.Scope.Describe()), ""
+			"Not sent: %s is not in the scope of this target. In scope: %s. You can add the host in the "+
+				"scope settings.", step.Host, in.Scope.Describe()), ""
 	}
 
 	if d := FirstFlowExclusionMatch(in.Exclusions, step.URL); d.Excluded {
 		why := d.Reason
 		if strings.TrimSpace(why) == "" {
-			why = "no reason was recorded on the rule"
+			why = "none was written down"
 		}
 		return detectedFlowSkipExclusion, fmt.Sprintf(
-			"not sent: an exclusion rule covers this URL (%s). Reason: %s", d.Pattern, why), d.Pattern
+			"Not sent: an exclusion rule matches this URL (%s). Reason: %s", d.Pattern, why), d.Pattern
 	}
 
 	// Nothing below this line judges the verb. A POST, a PUT, a PATCH, a DELETE or a verb nobody has
@@ -759,13 +753,12 @@ func detectedFlowPlanNotes(plan *DetectedFlowRunPlan, in detectedFlowPlanInput) 
 	notes := []string{}
 
 	if plan.CredentialCount > 0 {
-		note := fmt.Sprintf("%d of the %d requests carry a Cookie or Authorization header from the "+
-			"recording, so the run acts as the session you captured with.",
+		note := fmt.Sprintf("%d of the %d requests carry the recorded Cookie or Authorization header, "+
+			"so the run acts as the recorded user.",
 			plan.CredentialCount, plan.RequestCount)
 		if !in.Engagement.SendCookies {
-			note += " send_cookies is off in this target's engagement config; the captured bytes are " +
-				"sent as they are, because stripping the session would make every step redirect to a " +
-				"login page and complete without proving anything."
+			note += " This is also so when sending cookies is turned off for this target, because without " +
+				"the session every request would only lead to the sign-in page."
 		}
 		notes = append(notes, note)
 	}
@@ -774,8 +767,8 @@ func detectedFlowPlanNotes(plan *DetectedFlowRunPlan, in detectedFlowPlanInput) 
 	// redirect destination as its own node, because the browser requested it and the recorder stored
 	// it. Following the 302 as well would send that destination twice.
 	if in.Engagement.FollowRedirects {
-		notes = append(notes, "Redirects are not followed. The flow already contains the destination "+
-			"of each redirect as its own step, so following them would send it twice.")
+		notes = append(notes, "Redirects are not followed, because the page a redirect leads to is "+
+			"already a request of this flow.")
 	}
 
 	if name := strings.TrimSpace(in.Engagement.CustomHeaderName); name != "" && in.Engagement.CustomHeaderValue != "" {
@@ -785,15 +778,14 @@ func detectedFlowPlanNotes(plan *DetectedFlowRunPlan, in detectedFlowPlanInput) 
 
 	switch source := in.Engagement.Source["custom_user_agent"]; source {
 	case EngagementFromTarget, EngagementFromParent, EngagementFromGlobal:
-		notes = append(notes, fmt.Sprintf("The User-Agent is set by this engagement config (%s), so "+
-			"it replaces the one in the recording.", source))
+		notes = append(notes, fmt.Sprintf("The User-Agent from the settings (%s) replaces the "+
+			"recorded one.", source))
 	default:
-		notes = append(notes, "No User-Agent is configured for this target, so each request keeps the "+
-			"one it was recorded with.")
+		notes = append(notes, "Every request keeps its recorded User-Agent.")
 	}
 
 	if plan.RequestCount > 0 {
-		notes = append(notes, fmt.Sprintf("Paced at %.2f requests per second (%s), which is about %d "+
+		notes = append(notes, fmt.Sprintf("At most %.2f requests per second (%s), so about %d "+
 			"seconds for %d requests.", plan.RPS, in.Engagement.Source["max_rps"],
 			plan.EstimatedSeconds, plan.RequestCount))
 	}
@@ -816,7 +808,7 @@ func detectedFlowPlanWarning(plan *DetectedFlowRunPlan) string {
 		}
 	}
 	if len(plan.Steps) == 0 {
-		return "Nothing would be sent: this flow has no requests in it."
+		return "This flow has no requests, so nothing would be sent."
 	}
 
 	parts := make([]string, 0, len(counts))
@@ -830,9 +822,9 @@ func detectedFlowPlanWarning(plan *DetectedFlowRunPlan) string {
 		}
 	}
 
-	msg := "Nothing would be sent. Every step was skipped: " + strings.Join(parts, ", ") + "."
+	msg := "Nothing would be sent, because every request is skipped: " + strings.Join(parts, ", ") + "."
 	if counts[detectedFlowSkipSubresource] > 0 {
-		msg += " This flow is all subresources; include_all would send them."
+		msg += " Turn on include_all to send page resources too."
 	}
 	return msg
 }
@@ -1114,7 +1106,7 @@ func sendDetectedFlowRequest(ctx context.Context, raw, capturedURL string, jar h
 
 	req, body, err := readRawRequest(decodeBinaryBody(raw))
 	if err != nil {
-		return out, fmt.Errorf("these bytes are not a request an HTTP client can send: %w", err)
+		return out, fmt.Errorf("this is not a valid HTTP request: %w", err)
 	}
 
 	absolute, _ := detectedFlowStepTarget(raw, capturedURL)

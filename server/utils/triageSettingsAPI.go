@@ -752,6 +752,34 @@ func triageValidateSessionRenewal(v *TriageSettingsValidation, r TriageSessionRe
 	}
 }
 
+// triageDepthWords and triageRiskWords are the names that the Investigate settings show for the two
+// levels. The stored keys stay as they are.
+func triageDepthWords(tier triage.ProbeTier) string {
+	switch tier {
+	case triage.TierReduced:
+		return "Quick"
+	case triage.TierFull:
+		return "Full"
+	case triage.TierOptIn:
+		return "Everything"
+	}
+	return string(tier)
+}
+
+func triageRiskWords(risk triage.RiskTier) string {
+	switch risk {
+	case triage.RiskR0:
+		return "only reads"
+	case triage.RiskR1:
+		return "may save a harmless value"
+	case triage.RiskR2:
+		return "may create or change records"
+	case triage.RiskR3:
+		return "may damage data or slow the server down"
+	}
+	return string(risk)
+}
+
 func triageValidateTier(v *TriageSettingsValidation, field, tier string) {
 	switch triage.ProbeTier(tier) {
 	case triage.TierReduced, triage.TierFull, triage.TierOptIn:
@@ -844,7 +872,7 @@ func triageValidateClasses(v *TriageSettingsValidation, classes map[string]Triag
 		triageValidateTier(v, field+".tier", cs.Tier)
 		if len(info.Tiers) > 0 && !triageContainsString(info.Tiers, cs.Tier) {
 			v.warn(field+".tier", "tier_has_no_probes",
-				fmt.Sprintf("%s has no tests at the depth %s, so it sends nothing.", info.Name, cs.Tier))
+				fmt.Sprintf("%s has no tests at the depth %s, so it sends nothing.", info.Name, triageDepthWords(triage.ProbeTier(cs.Tier))))
 		}
 		switch triage.RiskTier(cs.MaxRisk) {
 		case triage.RiskR0, triage.RiskR1, triage.RiskR2, triage.RiskR3:
@@ -896,15 +924,22 @@ func triageValidateRiskCeiling(v *TriageSettingsValidation, field string, info T
 	}
 	if len(above) == len(info.Risks) {
 		v.warn(field, "risk_ceiling_refuses_every_probe",
-			fmt.Sprintf("%s is on but has no test at or below risk level %s, so it would send nothing. Its tests "+
-				"have the levels %s.",
-				info.Name, ceiling, strings.Join(info.Risks, ", ")))
+			fmt.Sprintf("%s is on but sends nothing, because each of its tests %s. Allow that, or turn it off.",
+				info.Name, triageRiskList(above)))
 		return
 	}
 	v.warn(field, "risk_ceiling_refuses_some_probes",
-		fmt.Sprintf("%s also has tests at risk level %s, above the limit %s. They are not sent and count as "+
+		fmt.Sprintf("%s also has tests that are not allowed here: a test %s. They are not sent and count as "+
 			"unknown, never as clean.",
-			info.Name, strings.Join(above, ", "), ceiling))
+			info.Name, triageRiskList(above)))
+}
+
+func triageRiskList(risks []string) string {
+	words := make([]string, 0, len(risks))
+	for _, r := range risks {
+		words = append(words, triageRiskWords(triage.RiskTier(r)))
+	}
+	return strings.Join(words, " or ")
 }
 
 func (v *TriageSettingsValidation) err(field, code, message string) {

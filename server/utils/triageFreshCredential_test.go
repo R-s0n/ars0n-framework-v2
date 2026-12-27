@@ -61,7 +61,7 @@ var triageWireVerdictCorpus = []triageWireVerdictCase{
 
 	// Declined, because it names a principal instead of proving one.
 	{name: "CognitoIdentityServiceProvider.7cd3keuknr18mv2boiaesbgce3.LastAuthUser",
-		value: "aaaaaaaa-bbbb-cccc-dddd-000000000001", send: false, why: "principal"},
+		value: "aaaaaaaa-bbbb-cccc-dddd-000000000001", send: false, why: "does not prove it"},
 
 	// Kept. Every one of these is a real credential of a real application and declining one
 	// reopens the false clean the auth gate exists to close.
@@ -529,13 +529,13 @@ func TestTheTwoExhaustionsDoNotShareASentence(t *testing.T) {
 	if partialSentence == emptySentence {
 		t.Fatal("both exhaustions produce the same sentence, so the operator cannot tell a run holding nothing from a run holding only carriers it cannot measure")
 	}
-	for _, forbidden := range []string{"holds none now", "the bytes on the wire were the captured ones"} {
+	for _, forbidden := range []string{"has none now", "was sent with the recorded one"} {
 		if strings.Contains(partialSentence, forbidden) {
 			t.Errorf("the partial exhaustion sentence claims %q, which is false: this run is still substituting %d credential(s): %s",
 				forbidden, partial.Fresh, partialSentence)
 		}
 	}
-	for _, want := range []string{"refreshToken", "expiry it could read"} {
+	for _, want := range []string{"refreshToken", "when it expires"} {
 		if !strings.Contains(strings.ToLower(partialSentence), strings.ToLower(want)) {
 			t.Errorf("the partial exhaustion sentence does not name %q, so nothing tells the operator which carriers are still going out unmeasured: %s",
 				want, partialSentence)
@@ -546,10 +546,10 @@ func TestTheTwoExhaustionsDoNotShareASentence(t *testing.T) {
 	// the end of the row limit. When nothing was observed to expire, nothing may say one did.
 	noneExpired := triageCarryExhaustion(&start, left, statusFor(host, left, 0, nil), t0.Add(time.Hour))
 	clause := triageCredUnmeasuredClause(noneExpired)
-	if strings.Contains(clause, "expiry had passed") {
+	if strings.Contains(clause, "already expired") {
 		t.Errorf("the sentence says a credential expired and this source counted none expiring on that read: %s", clause)
 	}
-	if !strings.Contains(triageCredUnmeasuredClause(partial), "expiry had passed") {
+	if !strings.Contains(triageCredUnmeasuredClause(partial), "already expired") {
 		t.Errorf("the sentence drops the %d expiries that WERE observed: %s", partial.Expired, triageCredUnmeasuredClause(partial))
 	}
 
@@ -580,7 +580,7 @@ func TestADeclineReachesTheOperatorEvenWhenTheSourceStillHoldsSomething(t *testi
 			"is empty, so the card shows nothing and the only record is a line in the API log. A wrongly held " +
 			"credential stays invisible exactly where it costs the most.")
 	}
-	for _, want := range []string{"myapp_sid", "metrics_session", "not substituted"} {
+	for _, want := range []string{"myapp_sid", "metrics_session", "not used as a session"} {
 		if !strings.Contains(note, want) {
 			t.Errorf("the note does not name %q: %s", want, note)
 		}
@@ -780,7 +780,7 @@ func TestAFirstReadOfZeroVerifiableIsSaidOutLoud(t *testing.T) {
 		t.Errorf("a first read of zero was reported as an exhaustion: exhausted=%v kind=%q",
 			first.Exhausted, first.ExhaustionKind)
 	}
-	if !strings.Contains(first.Note, "NEVER held a credential for this host whose expiry it could READ") {
+	if !strings.Contains(first.Note, "no session for this host ever showed when it expires") {
 		t.Errorf("the note does not say it out loud: %q", first.Note)
 	}
 	// AND IT SURVIVES THE REFRESH, because it is a statement about the run.
@@ -800,7 +800,7 @@ func TestAFirstReadOfZeroVerifiableIsSaidOutLoud(t *testing.T) {
 	if lost.NeverVerifiable {
 		t.Error("a run that lost a readable lifetime also claimed it never had one")
 	}
-	if strings.Contains(lost.Note, "has NEVER held") {
+	if strings.Contains(lost.Note, "ever showed when it expires") {
 		t.Errorf("the two states shared a sentence: %q", lost.Note)
 	}
 	// AND AN EMPTY SET IS STILL THE FIRST EXHAUSTION AND NOT THIS. Fresh is zero there, so there
@@ -860,7 +860,7 @@ func TestTheCapturedJarsHoldWhatTheApplicationGivesAnAnonymousVisitor(t *testing
 		if send {
 			t.Errorf("%s rode the probe although the application hands it to an anonymous visitor", n)
 		}
-		if !strings.Contains(why, "carry no session of any kind") {
+		if !strings.Contains(why, "without any session") {
 			t.Errorf("%s was held without saying what was read: %q", n, why)
 		}
 	}

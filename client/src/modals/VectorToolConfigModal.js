@@ -9,9 +9,10 @@ import {
   SettingsPane,
   useConfigDraft,
 } from '../components/ui';
+import ReflectionTag from '../components/ReflectionTag';
+import { insertionPointLabel } from '../workspace/shared/threatHelpers';
 import GraphQLEndpointHelper, { appendEndpoints } from './GraphQLEndpointHelper';
 import {
-  reflectionBadge,
   vectorReflectionStatus,
   byReflectionInterest,
   isReflecting,
@@ -26,38 +27,6 @@ function isOptionShown(option, value) {
   if (!option?.hidden) return true;
   return value !== undefined && value !== null && value !== '' && value !== false;
 }
-
-const POINT_LABEL = {
-  query: 'query',
-  body: 'body',
-  header: 'header',
-  cookie: 'cookie',
-  path: 'path',
-  fragment: 'fragment',
-};
-
-const ReflectionBadge = ({ vector }) => {
-  const b = reflectionBadge(vector);
-  return (
-    <span
-      title={b.why}
-      style={{
-        display: 'inline-block',
-        flexShrink: 0,
-        fontSize: 'var(--font-size-12)',
-        lineHeight: 1.4,
-        padding: '0 var(--space-2)',
-        borderRadius: 'var(--radius-sm)',
-        border: `1px solid ${b.border}`,
-        background: b.background,
-        color: b.color,
-        whiteSpace: 'nowrap',
-      }}
-    >
-      {b.label}
-    </span>
-  );
-};
 
 /**
  * Vector selector rendered on PickerTable (BUILD-SPEC 3.9.8 / 3.15.1 row 139).
@@ -376,7 +345,7 @@ export const VectorSelector = ({
                 color: 'var(--text-secondary)',
               }}
             >
-              {POINT_LABEL[p] || p}
+              {insertionPointLabel(p)}
             </span>
           ))}
         </div>
@@ -416,22 +385,17 @@ export const VectorSelector = ({
               className="d-flex align-items-center gap-3 flex-wrap"
               style={{ fontSize: 'var(--font-size-13)' }}
             >
-              <span style={{ color: 'var(--red-fg)', fontWeight: 600 }}>
-                {reflection.counts.xss_candidate_high} XSS High
+              <span style={{ color: reflection.counts.xss_candidate_high ? 'var(--warning-text)' : 'var(--text-secondary)' }}>
+                {reflection.counts.xss_candidate_high} XSS high
               </span>
-              <span style={{ color: 'var(--af-chain-text)' }}>
-                {reflection.counts.xss_candidate_chain ?? 0} Needs a Chain
-              </span>
-              <span style={{ color: 'var(--warning-text)' }}>
-                {reflection.counts.xss_candidate_low} XSS Low
-              </span>
+              <span>{reflection.counts.xss_candidate_chain ?? 0} need a chain</span>
+              <span>{reflection.counts.xss_candidate_low} XSS low</span>
               <span style={{ color: 'var(--text-secondary)' }}>
                 {reflection.counts.xss_candidate_none} no candidate
               </span>
               {reflection.blocked > 0 && (
                 <span
-                  style={{ color: 'var(--severity-high)' }}
-                  title="The target blocked the probe, so it is unknown if these vectors reflect."
+                  title="The target refused the test request, so it is not known if these inputs come back."
                 >
                   {reflection.blocked} blocked by the target
                 </span>
@@ -552,7 +516,7 @@ export const VectorSelector = ({
                     color: pointIsUnreachable ? 'var(--text-secondary)' : 'var(--red-fg)',
                   }}
                 >
-                  {POINT_LABEL[point] || point}
+                  {insertionPointLabel(point)}
                 </span>
                 <span style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
                   {`${st.selected} of ${st.items.length} selected, ${st.eligible} will be scanned`}
@@ -569,7 +533,7 @@ export const VectorSelector = ({
                 )}
                 {pointIsUnreachable && (
                   <span style={{ fontSize: 'var(--font-size-13)', color: 'var(--warning-text)' }}>
-                    {name} cannot test {POINT_LABEL[point] || point} vectors
+                    {name} cannot test {insertionPointLabel(point).toLowerCase()} vectors
                   </span>
                 )}
                 <span
@@ -645,7 +609,7 @@ export const VectorSelector = ({
             label: 'Reflection',
             type: 'text',
             sortable: false,
-            render: (v) => <ReflectionBadge vector={v} />,
+            render: (v) => <ReflectionTag vector={v} />,
           },
           {
             key: 'status',
@@ -1103,7 +1067,7 @@ function VectorToolConfigModal({ show, handleClose, activeTarget, tool, category
                 color: 'var(--text-secondary)',
               }}
             >
-              {POINT_LABEL[p] || p}
+              {insertionPointLabel(p)}
             </span>
           ))}
         </div>
@@ -1119,7 +1083,7 @@ function VectorToolConfigModal({ show, handleClose, activeTarget, tool, category
                 {keys.map((k) => `"${meta[k]?.label || k}"`).join(' and ')}{' '}
                 {point === 'all'
                   ? 'stops this tool from testing anything.'
-                  : `stops this tool from testing ${POINT_LABEL[point] || point} vectors.`}
+                  : `stops this tool from testing ${insertionPointLabel(point).toLowerCase()} vectors.`}
                 {' '}The results list them as skipped.
               </div>
             ))}
