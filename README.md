@@ -14,7 +14,7 @@ Ars0n Framework v2
 </p>
 
 <p align="center">
-  <em>v2.0.0-rc.1 Out Now! (GPL-3.0 Open Source)</em>
+  <em>New v2 beta in final testing (GPL-3.0 Open Source)</em>
 </p>
 
 <div align="center"><img src="server/docs/images/tour-workspace.png" alt="Ars0n Framework v2 workspace showing nested workflows, step tree, and tool cards" width="840"></div>
@@ -34,20 +34,11 @@ It combines three strengths in one workspace without trying to replace manual hu
 
 ## Install
 
+> The `main` branch is the new v2 beta while it goes through final testing. For the last tagged release, clone [`beta-0.1.2`](https://github.com/R-s0n/ars0n-framework-v2/releases/tag/beta-0.1.2) instead: `git clone --branch beta-0.1.2 https://github.com/R-s0n/ars0n-framework-v2.git`
+
 Requires Docker Engine with **Docker Compose v2** (`docker compose`) and Git. See [What you need](server/docs/start/what-you-need.md) for memory and disk guidelines.
 
-### Option A: Fast Install via Prebuilt GHCR Images (2 to 5 Minutes)
-
-```bash
-git clone https://github.com/R-s0n/ars0n-framework-v2.git
-cd ars0n-framework-v2
-docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
-docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d
-```
-
-Running on 8 GB RAM or less? Combine with `-f docker-compose.profiles.yml` so unused scanners stay stopped and auto-start on demand via `docker-broker`. See [Use less memory](server/docs/run/use-less-memory.md).
-
-### Option B: Build from Source
+### Option A: Build from Source
 
 Always use the sequential build script (never raw `docker compose up -d --build`):
 
@@ -64,6 +55,19 @@ git clone https://github.com/R-s0n/ars0n-framework-v2.git
 cd ars0n-framework-v2
 chmod +x build.sh && ./build.sh
 ```
+
+### Option B: Prebuilt GHCR Images (2 to 5 Minutes)
+
+Published with every v2 release tag. Until the first v2 release is tagged, use Option A.
+
+```bash
+git clone https://github.com/R-s0n/ars0n-framework-v2.git
+cd ars0n-framework-v2
+docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
+docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d
+```
+
+Running on 8 GB RAM or less? Combine with `-f docker-compose.profiles.yml` so unused scanners stay stopped and auto-start on demand via `docker-broker`. See [Use less memory](server/docs/run/use-less-memory.md).
 
 ## First Sign-In
 
