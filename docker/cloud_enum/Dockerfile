@@ -20,12 +20,14 @@ RUN python -m pip install --no-cache-dir --no-deps --require-hashes --only-binar
 
 WORKDIR /app
 
+COPY docker/cloud_enum/s3-rate-limit-check.patch /tmp/
 RUN sha=bcbbc0e2fcf4e7d31afec4b2b9a5e7324ce742f6 \
     && git init -q /app \
     && git -C /app fetch -q --depth 1 https://github.com/R-s0n/cloud_enum.git "$sha" \
     && git -C /app checkout -q --detach FETCH_HEAD \
     && test "$(git -C /app rev-parse HEAD)" = "$sha" \
-    && rm -rf /app/.git \
+    && git -C /app apply --verbose /tmp/s3-rate-limit-check.patch \
+    && rm -rf /app/.git /tmp/s3-rate-limit-check.patch \
     && python cloud_enum.py --help > /dev/null
 
 COPY docker/shuffledns/wordlists/resolvers.txt /app/resolvers.txt

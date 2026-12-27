@@ -7704,7 +7704,14 @@ function App() {
     if (activeTarget) {
       try {
         // Refresh individual tool scan data to update domain counts on cards
-        
+
+        // The Trim window also deletes network ranges, and the server takes what was trimmed
+        // out of both consolidated lists.
+        fetchAmassIntelScans(activeTarget, setAmassIntelScans, setMostRecentAmassIntelScan, setMostRecentAmassIntelScanStatus, setAmassIntelNetworkRanges);
+        fetchMetabigorCompanyScans(activeTarget, setMetabigorCompanyScans, setMostRecentMetabigorCompanyScan, setMostRecentMetabigorCompanyScanStatus, setMetabigorNetworkRanges);
+        fetchConsolidatedNetworkRanges(activeTarget, setConsolidatedNetworkRanges, setConsolidatedNetworkRangesCount);
+        fetchConsolidatedCompanyDomains(activeTarget, setConsolidatedCompanyDomains, setConsolidatedCompanyDomainsCount);
+
         // Refresh Google Dorking domains
         await fetchGoogleDorkingDomains();
         
