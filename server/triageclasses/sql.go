@@ -138,8 +138,7 @@ const (
 	// sqlVarMarkerForm is "percent_bytes" for the decode probe, where the marker goes on the wire
 	// as its own percent escapes and the question is whether the application decodes them.
 	sqlVarMarkerForm = "sql_marker_form"
-	// sqlVarWhitespaceForm records that a payload substitutes /**/ for SP, so a null result can be
-	// reported as whitespace_form_unproven on an engine we have not identified.
+	// sqlVarWhitespaceForm records that a payload substitutes /**/ for SP.
 	sqlVarWhitespaceForm = "sql_whitespace_form"
 )
 
@@ -360,15 +359,15 @@ func (sqlClassifier) Probes() []triage.ProbeSpec {
 			Logical:   []byte("'/**/AND/**/" + sqlTrueExpr + "/**/AND/**/'a'='a"),
 			Encoders:  []triage.EncoderMode{triage.EncodeCookie},
 			Points:    []triage.SlotKind{triage.KindCookie},
-			MarkerPos: triage.MarkerSuffix, Tier: triage.TierFull, Risk: triage.RiskR0,
-			Notes: "the whitespace-free true arm, for a cookie whose decode_depth is 0 and which therefore cannot carry %20. VERIFIED PG 18 and MariaDB 11.8.9. UNVERIFIED on Oracle, MSSQL and SQLite, so a null result here is cannot_determine (whitespace_form_unproven) on an unidentified engine rather than clean",
+			MarkerPos: triage.MarkerSuffix, Tier: triage.TierReduced, Risk: triage.RiskR0,
+			Notes: "the whitespace-free true arm, for a cookie. Tomcat and ASP.NET Core drop a cookie that contains a space, and then neither arm of the plain pair reaches the database. VERIFIED PG 18, MariaDB 11.8.9 and SQLite 3. UNVERIFIED on Oracle and MSSQL, and the clean of this arm says so",
 		},
 		{
 			ID: sqlA2w, Class: triage.ClassSQL,
 			Logical:   []byte("'/**/AND/**/" + sqlFalseExpr + "/**/AND/**/'a'='a"),
 			Encoders:  []triage.EncoderMode{triage.EncodeCookie},
 			Points:    []triage.SlotKind{triage.KindCookie},
-			MarkerPos: triage.MarkerSuffix, Tier: triage.TierFull, Risk: triage.RiskR0,
+			MarkerPos: triage.MarkerSuffix, Tier: triage.TierReduced, Risk: triage.RiskR0,
 			Notes: "the whitespace-free false arm",
 		},
 
@@ -553,7 +552,7 @@ func sqlLadderFor(slot triage.Slot) [][]triage.ProbeID {
 			{sqlB1, sqlB2, sqlK1, sqlK2},
 			{sqlQ1, sqlQ2, sqlP1, sqlP2, sqlP3, sqlP4},
 			{sqlC2, sqlC5, sqlC6},
-			{sqlA1, sqlA2, sqlA3},
+			{sqlA1, sqlA2, sqlA1w, sqlA2w, sqlA3},
 			{sqlL1, sqlL2},
 		}
 	default:
@@ -564,7 +563,7 @@ func sqlLadderFor(slot triage.Slot) [][]triage.ProbeID {
 			{sqlD1P, sqlD2P, sqlL1, sqlL2},
 			{sqlC1, sqlC3, sqlP1, sqlP2},
 			{sqlB1, sqlB2, sqlK1, sqlK2, sqlP3, sqlP4},
-			{sqlA1, sqlA2, sqlA3},
+			{sqlA1, sqlA2, sqlA1w, sqlA2w, sqlA3},
 			{sqlC2, sqlC4},
 		}
 	}
@@ -634,7 +633,7 @@ func sqlNextRequests(ctx triage.PlanCtx, ev *sqlEvidence) []triage.ProbeRequest 
 		if ev.booleanPairLooksTrue() || ev.numericPairLooksTrue() {
 			return sqlNextRung(ctx, ev, [][]triage.ProbeID{{sqlA3}})
 		}
-		return sqlNextRung(ctx, ev, [][]triage.ProbeID{{sqlA4, sqlA5}, {sqlA1, sqlA2}})
+		return sqlNextRung(ctx, ev, [][]triage.ProbeID{{sqlA4, sqlA5}, {sqlA1, sqlA2, sqlA1w, sqlA2w}})
 	}
 	// X4: the cast is proven. The delimiter ladder and the boolean arm cannot add anything, and
 	// the verdict is a statement rather than an absence.
@@ -678,8 +677,12 @@ func sqlNextRequests(ctx triage.PlanCtx, ev *sqlEvidence) []triage.ProbeRequest 
 // A1, A2, A1 alternation: a page that simply differs on every second request produces the same shape
 // as a working boolean injection, and only the repeat kills it.
 func sqlBooleanRepeat(ctx triage.PlanCtx, ev *sqlEvidence) []triage.ProbeRequest {
-	if ev.booleanPairLooksTrue() && ev.count(sqlA1) < 2 {
-		return []triage.ProbeRequest{sqlRequest(sqlA1, ctx.Slot)}
+	trueArm := sqlA1
+	if ctx.Slot.Kind == triage.KindCookie {
+		trueArm = sqlA1w
+	}
+	if ev.booleanPairLooksTrue() && ev.count(trueArm) < 2 {
+		return []triage.ProbeRequest{sqlRequest(trueArm, ctx.Slot)}
 	}
 	if ev.numericPairLooksTrue() && ev.count(sqlA4) < 2 {
 		return []triage.ProbeRequest{sqlRequest(sqlA4, ctx.Slot)}
@@ -730,7 +733,7 @@ func sqlFlowProbeAllowed(ctx triage.PlanCtx) bool {
 	if m == "" || m == "GET" || m == "HEAD" || m == "OPTIONS" || m == "DELETE" {
 		return false
 	}
-	return ctx.Budget.RemainingMutating > 0
+	return ctx.Budget.AllowWrites
 }
 
 // sqlSkipReason says why a declared probe is not planned on this slot, or "" when it is. Every
@@ -749,13 +752,13 @@ func sqlSkipReason(id triage.ProbeID, ctx triage.PlanCtx) string {
 			return "not_planned (no_percent_question): no payload in this class needs a percent escape in a header value, so a decode probe here would measure nothing"
 		}
 	case sqlA1w, sqlA2w:
-		if cookieNoDecode {
+		if s.Kind == triage.KindCookie {
 			return ""
 		}
-		return "not_planned (whitespace_available): the /**/ substitution is only for a cookie that does not percent-decode, and this slot carries a space"
+		return "not_planned (whitespace_available): the /**/ substitution is only for a cookie, and this slot carries a space"
 	case sqlA1, sqlA2:
-		if cookieNoDecode {
-			return "not_reachable (decode_depth_0): the boolean arm needs a space this cookie cannot carry, and SQL-A1w and SQL-A2w are sent in its place"
+		if s.Kind == triage.KindCookie {
+			return "not_planned (cookie_space): some servers drop a cookie that contains a space, so SQL-A1w and SQL-A2w are sent in its place"
 		}
 		return ""
 	case sqlC3:
@@ -1844,7 +1847,7 @@ func sqlDecide(ctx triage.ClassifyCtx, ev *sqlEvidence, drifted bool) []triage.C
 	}
 	if ev.junkSensitive {
 		boolean := "The boolean pairs were not sent either"
-		if len(ev.arm(sqlA1, sqlA2, sqlA4, sqlA5)) > 0 {
+		if len(ev.arm(sqlA1, sqlA2, sqlA1w, sqlA2w, sqlA4, sqlA5)) > 0 {
 			boolean = "The boolean pairs were still sent, and none of them separated a true arm from a false one"
 		}
 		return []triage.ClassVerdict{sqlFill(v(triage.StateCannotDetermine,
@@ -1904,6 +1907,7 @@ func sqlDecide(ctx triage.ClassifyCtx, ev *sqlEvidence, drifted bool) []triage.C
 				"rank 5 is the ceiling, the next move is a tool that can widen the pattern and read the extra rows, and if this class had also broken the parser this row would not be the top of the ladder",
 			sqlL1, sqlL2)), ordinals, untested, anno, ev)
 		out.Oracle = "like_widening"
+		out.Evidence = triage.TriageEvidence{Ordinal: l1.ordinal, Phrase: "like_widening"}
 		out.Grade = triage.GradeLow
 		out.Ordinals = sqlOrdinalsOf(l1, l2)
 		out.Label = sqlLabel(ev.engine)
@@ -2121,7 +2125,7 @@ func sqlD2Reason(arm triage.ProbeID, ev *sqlEvidence, ctx triage.ClassifyCtx,
 		b += fmt.Sprintf(" The stability gate did NOT pass here (%d baseline samples), so the separation is capped at a suspicion: an endpoint that moves on its own can produce this shape without a query behind it.", ctx.Baseline.Samples)
 	}
 	if arm == sqlA1w {
-		b += " The arm could only be delivered in its /**/ whitespace form, which is verified on PostgreSQL and MariaDB and unverified elsewhere."
+		b += " The arm was sent with /**/ in place of each space, because some servers drop a cookie that contains a space."
 	}
 	b += fmt.Sprintf(" Shipped as %s at grade %s. Nothing was read out of the database: this is a pointer for sqlmap's boolean-blind technique.", state, sqlGradeWord(grade))
 	return b
@@ -2315,18 +2319,6 @@ func sqlNegativeVerdicts(v func(triage.TriageState, string) triage.ClassVerdict,
 		out = append(out, row)
 	}
 
-	// The whitespace caveat, on a cookie that could only carry the comment form against an engine
-	// we never identified.
-	if ev.count(sqlA1w) > 0 && ev.engine == "" {
-		for i := range out {
-			if out[i].Oracle == "boolean_differential" && out[i].State == triage.StateClean {
-				out[i].State = triage.StateCannotDetermine
-				out[i].Grade = triage.GradeUnrated
-				out[i].Reason = "whitespace_form_unproven: the boolean arm could only be delivered in its /**/ form, which is VERIFIED on PostgreSQL 18 and MariaDB 11.8.9 and UNVERIFIED on Oracle, MSSQL and SQLite, and no engine was identified on this slot"
-			}
-		}
-	}
-
 	if ctx.Budget.Exhausted() {
 		for i := range out {
 			if out[i].State == triage.StateClean {
@@ -2375,6 +2367,9 @@ func sqlBooleanArmCleanReason(ev *sqlEvidence, ctx triage.ClassifyCtx, ran int) 
 		} else {
 			control = fmt.Sprintf("this class's invalid-syntax control %s did not read as a true arm, so the detector had a working discriminator on this slot", sqlA3)
 		}
+	}
+	if ev.count(sqlA1w) > 0 {
+		control += ". The pair went out with /**/ in place of each space, a form this class was never run with against Oracle or SQL Server"
 	}
 	return fmt.Sprintf("clean (boolean_differential): %d of this class's own boolean probes ran against a baseline the stability gate passed over %d samples, no true arm separated from its false arm on any pair, and %s. "+
 		"THIS ROW IS ONE ORACLE'S SILENCE AND NOTHING WIDER: it is the only detector in this class that can see an endpoint suppressing its errors, the error oracle is reported on its own row above, and neither stands for the other",

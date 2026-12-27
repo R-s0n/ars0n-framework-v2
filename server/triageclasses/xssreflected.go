@@ -3204,6 +3204,7 @@ func xssrNegativeVerdicts(ctx triage.ClassifyCtx, run xssrRun, el xssrEligibilit
 			v.Grade = triage.GradeLow
 			v.Oracle = "allowlist_sanitizer"
 			v.Ordinals = []uint64{it.Ordinal}
+			v.Evidence = triage.TriageEvidence{Ordinal: it.Ordinal, Phrase: "allowlist_sanitizer"}
 			v.Label = triage.TriageLabel{Tools: []string{"domdig", "dalfox"}, Hints: map[string]string{
 				"why_domdig": "mutation XSS against a sanitizer cannot be established from an HTTP response",
 			}}

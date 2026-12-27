@@ -1002,6 +1002,8 @@ type PointerTriageCoverage struct {
 	// asked. Those are NEITHER pointers NOR cleans: they are unknowns. The gate is
 	// triageUnprovenFidelity, used rather than reimplemented.
 	PayloadUnproven int `json:"payload_unproven"`
+	// FromEarlierRuns counts the pointers of earlier runs that no later run has answered again.
+	FromEarlierRuns int `json:"from_earlier_runs"`
 	// ReadError is set when a query against the triage tables failed. NOT KNOWING IS NOT CLEAN: an
 	// unreadable table used to return exactly the zeros an unused one returns, so a missing
 	// migration and a target nobody has triaged were indistinguishable on the card.
@@ -1539,7 +1541,9 @@ func collectReflectionPointers(ctx context.Context, scopeTargetID string) ([]Poi
 		if grade == XSSCandidateUnknown {
 			cov.Unknown++
 			cov.UnknownByReason[status]++
-			continue
+			if status != ReflectionInLocation {
+				continue
+			}
 		}
 		if grade == XSSCandidateNone {
 			continue
@@ -1566,6 +1570,11 @@ func collectReflectionPointers(ctx context.Context, scopeTargetID string) ([]Poi
 		rank := EvidenceRank(provenance, deltaChecked)
 
 		class := triage.ClassXSSReflected.String()
+		gradeSource := "The grade comes from the reflection probe."
+		if status == ReflectionInLocation {
+			class, grade = triage.ClassRedirect.String(), string(triage.GradeLow)
+			gradeSource = "One redirect whose address starts with the test value."
+		}
 		nextTool, nextReason := pointerNextTool(class, nil)
 		p := Pointer{
 			ID:               PointerSourceReflection + ":" + id,
@@ -1574,7 +1583,7 @@ func collectReflectionPointers(ctx context.Context, scopeTargetID string) ([]Poi
 			AttackClass:      class,
 			AttackClassLabel: pointerClassLabel(class),
 			Grade:            grade,
-			GradeSource:      "The grade comes from the reflection probe.",
+			GradeSource:      gradeSource,
 			Strength:         pointerStrengthFor(rank),
 			StrengthRank:     rank,
 			DeltaChecked:     deltaChecked,
@@ -1618,6 +1627,8 @@ func reflectionPointerRule(status, evidenceSource string) string {
 				"was sent, so it is not known whether the application encodes it."
 		}
 		return "The input appears in the response."
+	case ReflectionInLocation:
+		return "The page redirects to an address that starts with the test value, so this input decides where the browser goes. Worth a look as an open redirect."
 	case ReflectionEncoded:
 		return "The test value came back encoded."
 	}
@@ -1865,12 +1876,20 @@ func collectTriagePointers(ctx context.Context, scopeTargetID string) ([]Pointer
 		cov.ReadError = err.Error()
 	}
 
+	// A finding needs only its own evidence to have arrived as asked: the request it names, or the ones it
+	// cites when it names none. Every other answer needs all requests of the pair.
 	unprovenForThisPair := `
 			SELECT count(*) FROM triage_fidelity fid
 			WHERE fid.run_id = v.run_id AND fid.vector_id = v.vector_id
 			  AND fid.slot_key = v.slot_key AND fid.class_id = v.class_id
+			  AND (v.state_kind <> 'positive'
+			       OR (v.evidence_ordinal > 0 AND fid.ordinal = v.evidence_ordinal)
+			       OR (v.evidence_ordinal = 0 AND (cardinality(v.ordinals) = 0 OR fid.ordinal = ANY(v.ordinals))))
 			  AND ` + triageUnprovenFidelity
 
+	// A FINDING STAYS UNTIL ITS INPUT WAS ANSWERED AGAIN. A later run that was cancelled, was smaller or got
+	// no answer says nothing about it. What replaces it is a new finding of the class, a negative answer that
+	// is about the same rule or leaves nothing open, or an answer to the same request that proves nothing now.
 	rows, err := dbPool.Query(ctx, `
 		SELECT v.id::text, v.vector_id, v.slot_key, v.class_id, v.class_name, v.arm, v.state,
 		       v.state_kind, v.is_unknown, v.reason, v.grade, v.oracle, v.provenance,
@@ -1879,17 +1898,46 @@ func collectTriagePointers(ctx context.Context, scopeTargetID string) ([]Pointer
 		       (`+unprovenForThisPair+`),
 		       COALESCE(av.method,'GET'), COALESCE(av.domain,''), COALESCE(av.path,''),
 		       COALESCE(av.evidence_url,''), COALESCE(av.insertion_point,''),
-		       COALESCE(av.scheme,'https')
+		       COALESCE(av.scheme,'https'),
+		       v.run_id = $1, to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI')
 		FROM triage_verdicts v
+		JOIN triage_runs r ON r.id = v.run_id
 		LEFT JOIN attack_vectors av ON av.id::text = v.vector_id
-		WHERE v.run_id = $1`, runUUID)
+		WHERE v.run_id = $1
+		   OR (r.scope_target_id = $2 AND v.state_kind = 'positive' AND av.id IS NOT NULL
+		       AND NOT EXISTS (
+		           SELECT 1 FROM triage_runs nr
+		           CROSS JOIN LATERAL (
+		               SELECT COALESCE(bool_or(n.state_kind = 'positive'), FALSE) AS fired,
+		                      COALESCE(bool_or(n.state_kind = 'negative' AND n.arm = v.arm), FALSE) AS same_rule_negative,
+		                      COALESCE(bool_or(n.state_kind = 'negative'), FALSE) AS negative,
+		                      COALESCE(bool_or(n.state_kind = 'unknown'), FALSE) AS open,
+		                      COALESCE(bool_or(n.annotations ?| ARRAY['no_answer', 'auth_wall']), FALSE) AS no_answer
+		               FROM triage_verdicts n
+		               WHERE n.run_id = nr.id AND n.vector_id = v.vector_id AND n.slot_key = v.slot_key
+		                 AND n.class_id = v.class_id) later
+		           WHERE nr.scope_target_id = $2 AND nr.created_at > r.created_at
+		             AND (later.fired OR later.same_rule_negative OR (later.negative AND NOT later.open)
+		                  OR (NOT later.no_answer AND EXISTS (
+		                      SELECT 1 FROM triage_fidelity was
+		                      JOIN triage_fidelity again ON again.run_id = nr.id AND again.vector_id = v.vector_id
+		                       AND again.slot_key = v.slot_key AND again.class_id = v.class_id AND again.probe_id = was.probe_id
+		                      WHERE was.run_id = v.run_id AND was.ordinal = v.evidence_ordinal
+		                        AND again.survived IN ('intact', 'encoded')
+		                        AND (again.http_status BETWEEN 200 AND 299 OR again.http_status IN (400, 404, 422)
+		                             OR again.http_status = was.http_status))))))
+		ORDER BY v.created_at, v.id`, runUUID, scopeTargetID)
 	if err != nil {
 		return nil, cov, fmt.Errorf("pointers: triage verdicts: %w", err)
 	}
 	defer rows.Close()
 
 	out := []Pointer{}
+	// Two rules of one class that fire on one input are one thing to look at, so the stronger one is kept.
+	samePlace := map[string]int{}
 	for rows.Next() {
+		var newestRun bool
+		var measured string
 		var id, vectorID, slotKey, className, arm, state, stateKind, reason, grade string
 		var oracle, provenance, provenanceDetail, phrase string
 		var method, domain, path, evidenceURL, vectorPoint, scheme string
@@ -1900,8 +1948,11 @@ func collectTriagePointers(ctx context.Context, scopeTargetID string) ([]Pointer
 		if err := rows.Scan(&id, &vectorID, &slotKey, &classID, &className, &arm, &state,
 			&stateKind, &isUnknown, &reason, &grade, &oracle, &provenance, &provenanceDetail,
 			&deltaChecked, &phrase, &label, &unproven, &method, &domain, &path, &evidenceURL,
-			&vectorPoint, &scheme); err != nil {
+			&vectorPoint, &scheme, &newestRun, &measured); err != nil {
 			return nil, cov, fmt.Errorf("pointers: scan triage verdict: %w", err)
+		}
+		if unproven > 0 && !newestRun {
+			continue
 		}
 		if unproven > 0 {
 			// NEITHER A POINTER NOR A CLEAN. The payload cannot be shown to have reached the wire
@@ -1912,7 +1963,9 @@ func collectTriagePointers(ctx context.Context, scopeTargetID string) ([]Pointer
 		if isUnknown || triage.TriageState(state).Kind() != triage.StateKindPositive {
 			continue
 		}
-		cov.Positive++
+		if newestRun {
+			cov.Positive++
+		}
 
 		rank := EvidenceRank(TriageProvenance(provenance), deltaChecked)
 		class := firstNonEmpty(className, triage.ClassID(classID).String())
@@ -1928,10 +1981,10 @@ func collectTriagePointers(ctx context.Context, scopeTargetID string) ([]Pointer
 		// composed, and it says which.
 		pointerURL, urlOrigin, urlNote := pointerURLWithOrigin("", "", evidenceURL, scheme, domain, path)
 
-		out = append(out, Pointer{
+		p := Pointer{
 			ID:               PointerSourceTriage + ":" + id,
 			Source:           PointerSourceTriage,
-			SourceDetail:     fmt.Sprintf("Triage: attack class %s, state %s, method %s", class, state, firstNonEmpty(provenance, "unnamed")),
+			SourceDetail:     fmt.Sprintf("Triage: attack class %s, state %s, method %s, run of %s UTC", class, state, firstNonEmpty(provenance, "unnamed"), measured),
 			AttackClass:      class,
 			AttackClassLabel: pointerClassLabel(class),
 			Grade:            grade,
@@ -1957,12 +2010,32 @@ func collectTriagePointers(ctx context.Context, scopeTargetID string) ([]Pointer
 			NextToolReason:   nextReason,
 			severity:         string(grade),
 			rowID:            id,
-		})
+		}
+		place := vectorID + "\n" + slotKey + "\n" + class
+		if at, seen := samePlace[place]; seen {
+			if triagePointerStronger(p, out[at]) {
+				out[at] = p
+			}
+			continue
+		}
+		samePlace[place] = len(out)
+		out = append(out, p)
+		if !newestRun {
+			cov.FromEarlierRuns++
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, cov, fmt.Errorf("pointers: read triage verdicts: %w", err)
 	}
 	return out, triageCoverageFinish(cov), nil
+}
+
+// triagePointerStronger compares two pointers of one class on one input.
+func triagePointerStronger(a, b Pointer) bool {
+	if a.StrengthRank != b.StrengthRank {
+		return a.StrengthRank > b.StrengthRank
+	}
+	return pointerSeverityWeight(a.severity) > pointerSeverityWeight(b.severity)
 }
 
 // triageCoverageFinish stamps the derived Status and Note onto the coverage block. It is called on
@@ -2021,6 +2094,10 @@ func triageCoverageNote(cov PointerTriageCoverage) string {
 		cov.RunID, cov.RunStatus, plural(cov.ProbesSent, "request"), cov.CompletedPairs, cov.PlannedPairs,
 		plural(cov.Pairs, "combination"), plural(cov.Slots, "input"), plural(cov.Verdicts, "result"),
 		cov.Positive, cov.Unknown, cov.PayloadUnproven)
+
+	if cov.FromEarlierRuns > 0 {
+		note += fmt.Sprintf(" %d of the pointers here come from earlier runs, because no later run has answered those inputs again.", cov.FromEarlierRuns)
+	}
 
 	switch triageCoverageStatus(cov) {
 	case PointerTriageRunning:
@@ -2472,6 +2549,11 @@ func reflectionPointerDetail(ctx context.Context, p Pointer, d PointerDetail) (P
 		Value:  p.Grade,
 		Source: p.GradeSource,
 		Why:    reflectionGradeWhy(p),
+	}
+	if p.AttackClass == triage.ClassRedirect.String() {
+		d.Rule.Means = "This input reaches the address the browser is sent to."
+		d.Rule.DidNotEstablish = "Whether the page also accepts an address on another site. The test word is not an address."
+		d.Grade.Why = "Graded low until a redirect to another site has been seen."
 	}
 	return d, nil
 }
