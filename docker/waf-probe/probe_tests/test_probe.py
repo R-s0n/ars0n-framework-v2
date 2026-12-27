@@ -773,6 +773,62 @@ class TestNewCharacterisationTests(unittest.TestCase):
         self.assertEqual(ctx.sent, [], "attributing a limit that does not exist must cost nothing")
 
 
+class TestUnreachableTarget(unittest.TestCase):
+    """A host that never answers used to cost four minutes and come back as partially defended."""
+
+    def test_the_run_stops_after_the_first_check(self):
+        from probe import http, runner
+        sent = []
+
+        def silent(_self, _method, url, **_kw):
+            sent.append(url)
+            return http.Response(status=0, class_="error", error="connection refused", headers={}, ms=1)
+
+        original = http.Recorder.request
+        http.Recorder.request = silent
+        try:
+            cfg = config.default_config()
+            cfg["target"]["url"] = "https://down.example.test"
+            cfg["global"].update({"cooldown_between_phases_ms": 0, "pin_resolved_ip": False})
+            cfg["tests"]["preflight_baseline"]["interval_ms"] = 0
+            doc = runner.run(cfg, "scan-1")
+        finally:
+            http.Recorder.request = original
+
+        self.assertEqual(sent, ["https://down.example.test/"] * 3)
+        self.assertEqual(doc["run"]["status"], "aborted")
+        self.assertEqual(doc["run"]["abort_reason"]["rule_id"], "target_unreachable")
+        self.assertEqual(doc["verdict"]["posture"], "UNREACHABLE")
+        self.assertIsNone(doc["verdict"]["safe_rps"])
+        self.assertEqual(doc["recommendations"]["by_tool"], {})
+
+
+class TestCanonicalURL(unittest.TestCase):
+    def canonical(self, configured, answers):
+        from probe import tests_routing
+
+        class _Resp:
+            def __init__(self, status=0, location=""):
+                self.status = status
+                self.headers = {"location": location} if location else {}
+
+        ctx = TestNewCharacterisationTests._Ctx({}, lambda _m, url, _kw: _Resp(*answers.get(url, ())),
+                                                base_url=configured)
+        ctx.cfg["tests"]["redirect_topology"]["seeds"] = ["https_host", "http_host", "https_apex", "http_apex"]
+        out = tests_routing.redirect_topology(ctx)
+        return out["canonical_base_url"], out["configured_is_canonical"]
+
+    def test_only_a_redirect_from_the_configured_url_moves_it(self):
+        app = "https://app.example.test/"
+        self.assertEqual(self.canonical(app, {"https://example.test/": (200,)}), (app, True))
+        self.assertEqual(self.canonical("http://app.example.test/",
+                                        {"http://app.example.test/": (200,), app: (200,)}),
+                         ("http://app.example.test/", True))
+        self.assertEqual(self.canonical("http://app.example.test/",
+                                        {"http://app.example.test/": (301, app), app: (200,)}), (app, False))
+        self.assertEqual(self.canonical(app, {app: (302, "https://gone.example.test/")}), (app, True))
+
+
 class TestRegistryIntegrity(unittest.TestCase):
     def test_every_registry_entry_is_dispatchable(self):
         # The runner used to drop an unimplemented test with a bare `continue`: no result, no skip

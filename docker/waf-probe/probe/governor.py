@@ -164,6 +164,10 @@ class Governor:
             self._fire("tarpit",
                        f"{int(ratio_delayed * 100)}% of responses were deliberately delayed")
 
+    def note_unreachable(self):
+        """Nothing answered the first check, so every later request would only wait for a timeout."""
+        self._fire("target_unreachable", "nothing answered the first check, so no other test was run")
+
     # ------------------------------------------------------------------ control
 
     def _fire(self, rule_id, detail):
