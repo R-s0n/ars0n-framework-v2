@@ -4,6 +4,7 @@ import {
 } from 'react-bootstrap';
 import { confirmDialog as openConfirmDialog } from './ui';
 import QueryLanguageHelp from './QueryLanguageHelp';
+import { applyTextEdit, indentJsonText } from '../utils/rawRequestText';
 
 // Single Request: a repeater over the requests the manual crawl already recorded.
 //
@@ -43,13 +44,10 @@ import QueryLanguageHelp from './QueryLanguageHelp';
 //        a <pre> and to nothing else), with a Raw/Pretty toggle because sometimes the exact bytes are
 //        the finding.
 //
-//      The request body IS pretty-printed by default, unlike the response's display-only path, because
-//      the request pane is editable and the buffer has to BE what is shown -- so prettifyRequestJson
-//      folds the formatting into the loaded bytes on load and recomputes Content-Length. It only ever
-//      touches a JSON body (whitespace-insensitive), leaves everything else byte-exact, matches the
-//      "Format JSON body" button's own logic, and Raw mode still sends the buffer byte for byte. This
-//      is the deliberate reversal of the old "never reformat the request" rule, at the user's request,
-//      to match how Burp and Caido show a request by default.
+//        THE FORMATTED VIEW OF A JSON REQUEST BODY is display only too, although the request pane is
+//        editable. The buffer keeps the bytes that were loaded and the pane shows an indented copy of
+//        them. An edit of the headers changes the headers only. An edit of the formatted body makes
+//        the buffer that copy, and a note says that the layout of the body changed with it.
 //
 //   3. Nothing the operator typed disappears without them being told. Before this file had
 //      versions, that was one confirm on every path that replaced the buffer. It still is, but the
@@ -220,14 +218,6 @@ function headerValueFrom(head, name) {
   return '';
 }
 
-// JSON.stringify emits \n and nothing else for its own line breaks, and escapes any newline inside a
-// string value as the two characters \ and n. So rewriting every \n to \r\n retargets the
-// indentation and cannot reach the data.
-function formatJsonText(value, newline) {
-  const text = JSON.stringify(value, null, 2);
-  return newline === '\r\n' ? text.replace(/\n/g, '\r\n') : text;
-}
-
 // Rewrites the Content-Length of a header block, or adds one. Returns null rather than guessing when
 // the block declares Content-Length twice: that disagreement is a smuggling probe often enough that
 // silently collapsing it would delete the test.
@@ -246,7 +236,7 @@ function withContentLength(head, length, newline) {
 // The one hard rule: highlighting NEVER changes a character. It wraps the exact bytes in coloured
 // spans and nothing else, because the request mirror sits pixel-for-pixel behind an editable
 // textarea and a single added or dropped character walks the caret off the text. Pretty-printing a
-// JSON body is a separate, explicit step (prettifyRequestJson / the response Pretty toggle) that
+// JSON body is a separate, explicit step (formattedRequest / the response Pretty toggle) that
 // happens BEFORE this runs; by the time the colouriser sees the text, what it is given is what it
 // paints. Palette is VS Code Dark+, which is the dark-repeater look these tools share.
 const HL = {
@@ -478,24 +468,33 @@ function renderHttpNodes(segments, showEol, highlightTerms) {
   return nodes;
 }
 
-// Pretty-prints a JSON request body and fixes its Content-Length, or returns the request unchanged
-// when there is nothing safe to do: no body, a chunked body, a body that is not JSON, one already
-// formatted this way, or a request that declares Content-Length twice (a smuggling shape we must not
-// collapse). This runs on load so a JSON request reads formatted by default, the way Burp and Caido
-// show it; non-JSON bodies are never touched, and Raw mode still sends the buffer byte for byte.
-function prettifyRequestJson(raw, newline) {
+// The request with its JSON body indented, for reading. The headers stay as they are, Content-Length
+// too, because the bytes that are sent do not change. Anything without a JSON body comes back as it is.
+function formattedRequest(raw) {
   const parts = splitHttpMessage(raw);
-  if (!parts.found || parts.body.trim() === '') return raw;
-  if (/^\s*transfer-encoding\s*:.*chunked/im.test(parts.head)) return raw;
-  const trimmed = parts.body.trim();
-  if (!(trimmed.startsWith('{') || trimmed.startsWith('['))) return raw;
-  let value;
-  try { value = JSON.parse(parts.body); } catch (err) { return raw; }
-  const formatted = formatJsonText(value, newline);
-  if (formatted === parts.body) return raw;
-  const head = withContentLength(parts.head, byteLength(formatted), newline);
-  if (head === null) return raw;
-  return head + newline + newline + formatted;
+  if (!/^\s*[{[]/.test(parts.body)) return raw;
+  const body = indentJsonText(parts.body, parts.separator === '\r\n\r\n' ? '\r\n' : '\n');
+  return body === null ? raw : parts.head + parts.separator + body;
+}
+
+// The recorder keeps a body that is not text as "base64," and the bytes in base64. The server turns it
+// back into the bytes when it sends the request (decodeBinaryBody), and has to agree on what counts.
+function isBinaryBody(raw) {
+  const { body } = splitHttpMessage(raw);
+  if (!/^base64,[A-Za-z0-9+/]+={0,2}$/.test(body)) return false;
+  let bytes;
+  try {
+    bytes = Uint8Array.from(atob(body.slice(7)), (c) => c.charCodeAt(0));
+  } catch (err) {
+    return false;
+  }
+  if (bytes.includes(0)) return true;
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return false;
+  } catch (err) {
+    return true;
+  }
 }
 
 // Builds the sitemap. Hosts at the top, then one node per path segment, leaves are individual
@@ -868,6 +867,13 @@ export const SingleRequestPane = ({
   // What the Format JSON body button did, or why it declined. Not an alert: it sits under the
   // button, and the operator is looking at the button.
   const [formatNote, setFormatNote] = useState('');
+  // Whether a JSON request body is shown indented. Sticky, like responseFormat.
+  const [formattedView, setFormattedView] = useState(true);
+  // Set by the first edit: from then on the pane shows the buffer itself, or the formatter would move
+  // the text under the cursor. Holds the text the edit was made in and the bytes behind it, so taking
+  // the edit back brings the recorded bytes back too.
+  const [editedFrom, setEditedFrom] = useState(null);
+  const [bodyCut, setBodyCut] = useState(false);
 
   // Where the bytes in the editor came from, when they did not come from the corpus. Empty for
   // everything the sitemap loaded, because for those the selected row already says it. Non-empty
@@ -1128,6 +1134,8 @@ export const SingleRequestPane = ({
     setHopIndex(0);
     setRedirectCapped(false);
     setFormatNote('');
+    setEditedFrom(null);
+    setBodyCut(false);
     setHandoverNote('');
     setShowEol(false);
     setRawMode(false);
@@ -1517,6 +1525,7 @@ export const SingleRequestPane = ({
     setHopIndex(0);
     setRedirectCapped(false);
     setFormatNote('');
+    setEditedFrom(null);
     setVersionNote('');
     if (version.response_status) showSavedResponse(version);
   }, [showSavedResponse]);
@@ -1639,19 +1648,15 @@ export const SingleRequestPane = ({
         const url = pickString(data, ['url']) || '';
         try { base = new URL(url).origin; } catch (err) { base = ''; }
       }
-      // A JSON body is pretty-printed on load, so a sitemap click reads formatted by default the way
-      // Burp and Caido show it. It is folded into the loaded bytes rather than left as a separate view
-      // because the request pane is editable: the buffer has to BE what is shown. baseline is set to
-      // the same value, so this normalisation does not read as an unsaved edit. Non-JSON bodies are
-      // returned untouched, and Raw mode still sends the buffer byte for byte.
-      const shown = prettifyRequestJson(raw, raw.includes('\r\n') ? '\r\n' : '\n');
-      setRawRequest(shown);
-      setLoadedRequest(shown);
+      setRawRequest(raw);
+      setLoadedRequest(raw);
       // Both refs move now rather than on the next render, so an auto-save decided between here
       // and that render compares against the request that was just loaded.
-      bufferRef.current = shown;
-      baselineRef.current = shown;
-      setEol(shown.includes('\r\n') ? 'CRLF' : 'LF');
+      bufferRef.current = raw;
+      baselineRef.current = raw;
+      setEditedFrom(null);
+      setBodyCut(Boolean(data && data.request_body_truncated));
+      setEol(raw.includes('\r\n') ? 'CRLF' : 'LF');
       setBaseUrl(base);
       baseUrlRef.current = base;
 
@@ -1809,6 +1814,8 @@ export const SingleRequestPane = ({
     setHopIndex(0);
     setRedirectCapped(false);
     setFormatNote('');
+    setEditedFrom(null);
+    setBodyCut(false);
 
     // Versioning is OFF for these bytes, and that is not an oversight. A version tree is rooted in
     // the request as the crawl recorded it; there is no such row here, so inventing one would put a
@@ -1904,15 +1911,35 @@ export const SingleRequestPane = ({
     loadCapture(variant.id);
   };
 
-  // The browser hands back an LF-only value no matter what the buffer held, so the CRs go back in
-  // to match the terminator style the document was loaded with. Without this, the first keystroke
-  // in a CRLF request silently rewrites every line ending in it.
+  // What the request pane shows. Raw mode is for the exact bytes, so it never shows a formatted copy.
+  const requestView = useMemo(
+    () => (formattedView && !rawMode && !editedFrom ? formattedRequest(rawRequest) : rawRequest),
+    [rawRequest, formattedView, rawMode, editedFrom]
+  );
+  const layoutChanged = Boolean(editedFrom && editedFrom.view !== editedFrom.raw);
+  const bodyIsBinary = useMemo(() => isBinaryBody(rawRequest), [rawRequest]);
+
+  // The browser gives every line break back as \n. applyTextEdit puts the edit into the text it was
+  // made in, so nothing changes except what was typed.
   const handleRequestChange = (event) => {
-    const typed = event.target.value;
+    const typed = event.target.value.replace(/\r\n|\r/g, '\n');
     setFormatNote('');
-    setRawRequest(eol === 'CRLF'
-      ? typed.replace(/\r\n|\r|\n/g, '\r\n')
-      : typed.replace(/\r\n|\r/g, '\n'));
+    if (editedFrom && typed === editedFrom.view.replace(/\r\n|\r/g, '\n')) {
+      setRawRequest(editedFrom.raw);
+      setEditedFrom(null);
+      return;
+    }
+    const edited = applyTextEdit(requestView, typed, eol === 'CRLF' ? '\r\n' : '\n');
+    if (!editedFrom) {
+      // An edit of the headers leaves the body as it was recorded.
+      const [before, after] = [splitHttpMessage(requestView), splitHttpMessage(edited)];
+      if (before.separator === after.separator && before.body === after.body) {
+        setRawRequest(after.head + after.separator + splitHttpMessage(rawRequest).body);
+        return;
+      }
+      setEditedFrom({ view: requestView, raw: rawRequest });
+    }
+    setRawRequest(edited);
   };
 
   // The one thing in this file that rewrites the request on purpose.
@@ -1936,15 +1963,14 @@ export const SingleRequestPane = ({
       setFormatNote('The body is chunked. Reformatting it would break the chunk framing, so it was left alone.');
       return;
     }
-    let value;
     try {
-      value = JSON.parse(parts.body);
+      JSON.parse(parts.body);
     } catch (err) {
       setFormatNote(`The body did not parse as JSON, so nothing was changed: ${err.message}`);
       return;
     }
     const newline = eol === 'CRLF' ? '\r\n' : '\n';
-    const formatted = formatJsonText(value, newline);
+    const formatted = indentJsonText(parts.body, newline);
     if (formatted === parts.body) {
       setFormatNote('The body was already formatted this way, so nothing changed.');
       return;
@@ -1956,6 +1982,7 @@ export const SingleRequestPane = ({
         + 'point, so the body was left alone rather than collapsing it.');
       return;
     }
+    setEditedFrom(null);
     setRawRequest(head + newline + newline + formatted);
     setFormatNote(`Body reformatted as indented JSON. Content-Length is now ${length.toLocaleString()}.`);
   };
@@ -1965,6 +1992,7 @@ export const SingleRequestPane = ({
     // Changing the terminator changes the byte count of every line, so any Content-Length the format
     // button just reported no longer describes the buffer.
     setFormatNote('');
+    setEditedFrom(null);
     setRawRequest((prev) => (next === 'CRLF'
       ? prev.replace(/\r\n|\r|\n/g, '\r\n')
       : prev.replace(/\r\n|\r/g, '\n')));
@@ -1978,7 +2006,7 @@ export const SingleRequestPane = ({
     mirror.scrollLeft = area.scrollLeft;
   };
 
-  useEffect(() => { syncMirrorScroll(); }, [showEol, wrapText, rawRequest]);
+  useEffect(() => { syncMirrorScroll(); }, [showEol, wrapText, requestView]);
 
   const replay = async () => {
     if (!rawRequest.trim()) {
@@ -2086,11 +2114,11 @@ export const SingleRequestPane = ({
 
   // The syntax-coloured rendering that sits behind the editable textarea. Always on now (colour is
   // the readability the request pane exists to give), with the line-ending glyphs folded in when that
-  // view is toggled. It colours the EXACT bytes in the buffer, so it stays character-aligned with the
+  // view is toggled. It colours the exact text the textarea holds, so it stays aligned with the
   // textarea whatever is typed. Line endings do not change the colours, so wrap is not a dependency.
   const requestNodes = useMemo(
-    () => renderHttpNodes(httpSegments(rawRequest), showEol, highlightTerms),
-    [rawRequest, showEol, highlightTerms]
+    () => renderHttpNodes(httpSegments(requestView), showEol, highlightTerms),
+    [requestView, showEol, highlightTerms]
   );
 
   // Which exchange the response pane is describing. With no chain that is simply the response; with
@@ -2130,10 +2158,11 @@ export const SingleRequestPane = ({
       return { isJson: false, pretty: '', parseError: '' };
     }
     try {
+      JSON.parse(trimmed);
       const newline = parts.separator === '\r\n\r\n' ? '\r\n' : '\n';
       return {
         isJson: true,
-        pretty: parts.head + parts.separator + formatJsonText(JSON.parse(trimmed), newline),
+        pretty: parts.head + parts.separator + indentJsonText(trimmed, newline),
         parseError: '',
       };
     } catch (err) {
@@ -2905,7 +2934,8 @@ export const SingleRequestPane = ({
               </pre>
               <textarea
                 ref={textareaRef}
-                value={rawRequest}
+                value={requestView}
+                aria-label="Request"
                 onChange={handleRequestChange}
                 onScroll={syncMirrorScroll}
                 // "soft" and never "hard". A soft wrap is defined to leave the element's value
@@ -2968,6 +2998,32 @@ export const SingleRequestPane = ({
                     label={`${GLYPH_CR}${GLYPH_LF} line endings`}
                     checked={showEol}
                     onChange={(e) => setShowEol(e.target.checked)}
+                  />
+                </span>
+              </OverlayTrigger>
+
+              <OverlayTrigger
+                placement="top"
+                overlay={(
+                  <Tooltip>
+                    Shows a JSON body with indents. The request is still sent as it was recorded,
+                    unless you edit it in this view. Raw mode always shows the exact bytes.
+                  </Tooltip>
+                )}
+              >
+                <span>
+                  <Form.Check
+                    type="switch"
+                    id="replay-formatted-view"
+                    className="text-white-50"
+                    style={{ fontSize: 'var(--font-size-12)' }}
+                    label="Formatted view"
+                    checked={formattedView && !rawMode && !layoutChanged}
+                    disabled={rawMode}
+                    onChange={(e) => {
+                      setEditedFrom(null);
+                      setFormattedView(e.target.checked);
+                    }}
                   />
                 </span>
               </OverlayTrigger>
@@ -3088,9 +3144,8 @@ export const SingleRequestPane = ({
                 placement="top"
                 overlay={(
                   <Tooltip>
-                    The terminator every line in this buffer carries. A browser textarea cannot hold a
-                    bare CR, so edits are written back in the style chosen here. Switch to LF only when
-                    you mean to send LF terminated lines.
+                    The line ending of new lines. Changing it rewrites every line break in the request,
+                    the body too. Switch to LF only when you mean to send LF terminated lines.
                   </Tooltip>
                 )}
               >
@@ -3111,15 +3166,25 @@ export const SingleRequestPane = ({
               </span>
             </div>
 
-            {formatNote && (
+            {[
+              formatNote,
+              layoutChanged && 'You edited the formatted view, so the body is now sent with the line '
+                + 'breaks and indents you see. Undo the edit to get the recorded layout back.',
+              bodyIsBinary && (rawMode
+                ? 'This body is binary and shown as base64. Raw mode sends the base64 text, so turn '
+                  + 'it off to send the binary body.'
+                : 'This body is binary. It is shown as base64 and sent as the original bytes.'),
+              bodyCut && 'The crawl kept only the first part of this body, so only that part is sent.',
+            ].filter(Boolean).map((note) => (
               <div
+                key={note}
                 className="text-info px-2 pb-2"
-                style={{ fontSize: '0.75rem' }}
+                style={{ fontSize: 'var(--font-size-12)' }}
               >
                 <i className="bi bi-info-circle me-1" />
-                {formatNote}
+                {note}
               </div>
-            )}
+            ))}
             <div className="af-a6-d14-hint px-2 pb-2">
               Captured headers stay visible here because this is your own request to edit. Masking applies to History, What runs and copied commands.
             </div>

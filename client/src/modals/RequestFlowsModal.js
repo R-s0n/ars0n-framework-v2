@@ -5,6 +5,7 @@ import RequestFlowChart from '../components/RequestFlowChart';
 import BuiltFlowRunMap from '../components/BuiltFlowRunMap';
 import QueryLanguageHelp from '../components/QueryLanguageHelp';
 import { countOf } from '../utils/formatters';
+import { applyTextEdit } from '../utils/rawRequestText';
 
 // Request Flows: the flow view, standing on its own.
 //
@@ -430,15 +431,16 @@ async function requestJSON(url, options) {
   return { ok: res.ok, status: res.status, data, body };
 }
 
-// The server's own comparison form (normalizeVersionBytes in replayRequestVersions.go): line endings
-// unified, trailing newlines dropped, and nothing else. Deliberately does NOT recompute
-// Content-Length, because a deliberately wrong Content-Length is the entire content of a smuggling
-// probe and must count as a change.
+// The server's own comparison form (normalizeVersionBytes in replayRequestVersions.go): the line
+// endings of the headers unified, and nothing else. The body is compared as it is. Deliberately does
+// NOT recompute Content-Length, because a deliberately wrong Content-Length is the entire content of
+// a smuggling probe and must count as a change.
 function normalizeVersionBytes(raw) {
-  return String(raw == null ? '' : raw)
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .replace(/\n+$/, '');
+  const text = String(raw == null ? '' : raw);
+  const blank = /\r\n\r\n|\n\n/.exec(text);
+  const head = (blank ? text.slice(0, blank.index) : text).replace(/\r\n|\r/g, '\n').replace(/\n+$/, '');
+  const body = blank ? text.slice(blank.index + blank[0].length) : '';
+  return body ? `${head}\n\n${body}` : head;
 }
 
 // Reads the detection source off a flow row, whichever shape the flows endpoint reports it in, and
@@ -2085,6 +2087,7 @@ export const RequestFlowsModal = ({
           body: JSON.stringify({
             flow_id: selectedFlowId,
             include_all: Boolean(showAllResources),
+            overrides: overridesPayload,
           }),
         }
       );
@@ -2444,7 +2447,13 @@ export const RequestFlowsModal = ({
         <Form.Control
           as="textarea"
           value={draft}
-          onChange={(e) => { setDraft(e.target.value); setSaveNotice(''); setSaveError(''); }}
+          onChange={(e) => {
+            const typed = e.target.value;
+            setDraft((prev) => applyTextEdit(prev, typed, prev.includes('\r\n') ? '\r\n' : '\n'));
+            setSaveNotice('');
+            setSaveError('');
+          }}
+          aria-label="Request"
           spellCheck={false}
           disabled={editorLoading}
           rows={14}
