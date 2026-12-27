@@ -8,7 +8,7 @@ export const initiateAmassScan = async (activeTarget, monitorScanStatus, setIsSc
     }
   
     try {
-      const body = { fqdn };
+      const body = { scope_target_id: activeTarget.id, fqdn };
       if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
       const response = await targetFetch(`/api/amass/run`, {
         method: 'POST',

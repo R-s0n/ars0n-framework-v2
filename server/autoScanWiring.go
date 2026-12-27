@@ -44,7 +44,7 @@ func autoScanRunNuclei(targetID, sessionID string) (string, error) {
 	code, body := callMainHandler(getWildcardNucleiTargets, "GET",
 		"/scopetarget/"+targetID+"/wildcard-nuclei-targets", map[string]string{"id": targetID}, nil)
 	if code < 200 || code > 299 {
-		return "", fmt.Errorf("could not read nuclei targets (%d)", code)
+		return "", fmt.Errorf("Could not read the live web servers to scan (%d).", code)
 	}
 	targets := extractNucleiTargets(body)
 	if len(targets) == 0 {
@@ -88,13 +88,13 @@ func autoScanRunNuclei(targetID, sessionID string) (string, error) {
 
 	if code, resp := callMainHandler(saveNucleiConfig, "POST", "/nuclei-config/"+targetID,
 		map[string]string{"scope_target_id": targetID, "id": targetID}, cfg); code < 200 || code > 299 {
-		return "", fmt.Errorf("could not save nuclei config (%d): %s", code, string(resp))
+		return "", utils.AutoScanRefusal(code, resp)
 	}
 
 	code, resp := callMainHandler(startNucleiScan, "POST",
 		"/scopetarget/"+targetID+"/scans/nuclei/start", map[string]string{"id": targetID}, nil)
 	if code < 200 || code > 299 {
-		return "", fmt.Errorf("nuclei refused to start (%d): %s", code, string(resp))
+		return "", utils.AutoScanRefusal(code, resp)
 	}
 	var out map[string]interface{}
 	if json.Unmarshal(resp, &out) == nil {
@@ -104,7 +104,7 @@ func autoScanRunNuclei(targetID, sessionID string) (string, error) {
 			}
 		}
 	}
-	return "", fmt.Errorf("nuclei started but returned no scan id")
+	return "", fmt.Errorf("Nuclei started without a scan id, so its result is unknown.")
 }
 
 func callMainHandler(h func(http.ResponseWriter, *http.Request), method, path string,

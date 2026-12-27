@@ -677,7 +677,7 @@ function createServer() {
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('start_auto_scan', 'Start an automated scan session for a target (runs the full workflow automatically)', startAutoScanSchema.shape, async (params) => {
+  server.tool('start_auto_scan', 'Start an Auto scan on a Wildcard target (runs the Wildcard workflow automatically)', startAutoScanSchema.shape, async (params) => {
     const result = await startAutoScan(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });

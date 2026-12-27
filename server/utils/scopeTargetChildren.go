@@ -113,6 +113,7 @@ type scopeTargetChildItem struct {
 	Name        string         `json:"name"`
 	TargetID    *string        `json:"target_id"`
 	Linked      bool           `json:"linked"`
+	LinkedTo    string         `json:"linked_to,omitempty"` // the other parent it belongs to
 	WorkflowID  *string        `json:"workflow_id,omitempty"`
 	Status      string         `json:"status"`
 	CurrentStep string         `json:"current_step"`
@@ -125,6 +126,7 @@ type existingChildRow struct {
 	Type        string
 	ScopeTarget string
 	ParentID    string
+	ParentName  string
 	WorkflowID  string
 }
 
@@ -262,7 +264,9 @@ func collectChildMetricsAndStatus(ctx context.Context, childType string, targetI
 			SELECT DISTINCT ON (scope_target_id) scope_target_id::text, result
 			  FROM nuclei_scans
 			 WHERE scope_target_id = ANY($1::uuid[]) AND status = 'success'
-			 ORDER BY scope_target_id, created_at DESC`, targetIDs); err == nil {
+			 ORDER BY scope_target_id, created_at DESC`, targetIDs); err != nil {
+			log.Printf("[CHILDREN] latest nuclei scans: %v", err)
+		} else {
 			defer rows.Close()
 			for rows.Next() {
 				var id string
@@ -285,7 +289,9 @@ func collectChildMetricsAndStatus(ctx context.Context, childType string, targetI
 			SELECT DISTINCT ON (scope_target_id) scope_target_id::text, COALESCE(status, '')
 			  FROM auto_scan_sessions
 			 WHERE scope_target_id = ANY($1::uuid[])
-			 ORDER BY scope_target_id, created_at DESC`, targetIDs); err == nil {
+			 ORDER BY scope_target_id, started_at DESC`, targetIDs); err != nil {
+			log.Printf("[CHILDREN] latest auto scans: %v", err)
+		} else {
 			defer rows.Close()
 			for rows.Next() {
 				var id, st string
@@ -381,10 +387,12 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 
 	// Load accessible targets of childType.
 	rows, err := dbPool.Query(ctx, `
-		SELECT id::text, type, scope_target, COALESCE(parent_id::text, ''), COALESCE(workflow_id::text, '')
-		  FROM scope_targets
-		 WHERE type = $1
-		 ORDER BY created_at ASC`, childType)
+		SELECT st.id::text, st.type, st.scope_target, COALESCE(st.parent_id::text, ''), COALESCE(p.scope_target, ''),
+		       COALESCE(st.workflow_id::text, '')
+		  FROM scope_targets st
+		  LEFT JOIN scope_targets p ON p.id = st.parent_id
+		 WHERE st.type = $1
+		 ORDER BY st.created_at ASC`, childType)
 	if err != nil {
 		log.Printf("[CHILDREN] list targets of type %s: %v", childType, err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
@@ -395,11 +403,14 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 	var accessible []existingChildRow
 	for rows.Next() {
 		var row existingChildRow
-		if rows.Scan(&row.ID, &row.Type, &row.ScopeTarget, &row.ParentID, &row.WorkflowID) != nil {
+		if rows.Scan(&row.ID, &row.Type, &row.ScopeTarget, &row.ParentID, &row.ParentName, &row.WorkflowID) != nil {
 			continue
 		}
 		if allowedIDs != nil && !allowedIDs[row.ID] {
 			continue
+		}
+		if allowedIDs != nil && !allowedIDs[row.ParentID] {
+			row.ParentName = ""
 		}
 		accessible = append(accessible, row)
 	}
@@ -422,6 +433,7 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 
 	matchedByKey := map[string]existingChildRow{}
 	linkedTargets := make([]existingChildRow, 0)
+	var elsewhere []existingChildRow
 	for _, t := range accessible {
 		k := matchKey(t.ScopeTarget)
 		if t.ParentID == parentID {
@@ -430,6 +442,7 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if t.ParentID != "" {
+			elsewhere = append(elsewhere, t)
 			continue
 		}
 		// Unlinked target matching by name so existing installs work immediately.
@@ -448,7 +461,16 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Build unified target list (explicitly linked + name-matched unlinked) and collect their IDs.
+	// Two parents can share a child, and a target has one parent. Where the other parent holds it, the
+	// row still has to open it: offering to add it again would change nothing.
+	for _, t := range elsewhere {
+		k := matchKey(t.ScopeTarget)
+		if _, exists := matchedByKey[k]; !exists && candidateKeys[k] {
+			matchedByKey[k] = t
+		}
+	}
+
+	// Build unified target list (explicitly linked + name-matched) and collect their IDs.
 	includedTargetByID := map[string]existingChildRow{}
 	for _, t := range linkedTargets {
 		includedTargetByID[t.ID] = t
@@ -510,10 +532,16 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		linkedTo := ""
+		if t.ParentID != parentID {
+			linkedTo = t.ParentName
+		}
+
 		return scopeTargetChildItem{
 			Name:        t.ScopeTarget,
 			TargetID:    &idCopy,
 			Linked:      t.ParentID == parentID,
+			LinkedTo:    linkedTo,
 			WorkflowID:  wfPtr,
 			Status:      status,
 			CurrentStep: currentStep,
@@ -697,16 +725,22 @@ func HandleCreateScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 	var workflowIDStr string
 	if wfID := strings.TrimSpace(req.WorkflowID); wfID != "" {
 		var wfBase string
-		if err := tx.QueryRow(ctx, `SELECT base FROM custom_workflows WHERE id = $1`, wfID).Scan(&wfBase); err != nil {
+		err := tx.QueryRow(ctx, `SELECT base FROM custom_workflows WHERE id = $1`, wfID).Scan(&wfBase)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			// The parent's step can still name a workflow that has been deleted. The step shows the
+			// default one then, so that is what the child gets.
+			log.Printf("[CHILDREN] workflow %s no longer exists; children of %s get the default", wfID, parentID)
+		case err != nil:
 			http.Error(w, "Selected workflow was not found", http.StatusBadRequest)
 			return
-		}
-		if !strings.EqualFold(wfBase, childType) {
+		case !strings.EqualFold(wfBase, childType):
 			http.Error(w, "Selected workflow does not match child type", http.StatusBadRequest)
 			return
+		default:
+			workflowIDParam = wfID
+			workflowIDStr = wfID
 		}
-		workflowIDParam = wfID
-		workflowIDStr = wfID
 	}
 
 	// Read parent's collaborator ACL rows so newly created children inherit identical access.

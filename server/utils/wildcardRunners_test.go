@@ -256,21 +256,23 @@ func subdomainizerDefaultArgv(url string) []string {
 		"python3", "SubDomainizer.py",
 		"-u", url,
 		"-k",
-		"-o", "/tmp/subdomainizer-mounts/output.txt",
-		"-sop", "/tmp/subdomainizer-mounts/secrets.txt",
+		"-o", subdomainizerTestMount + "/output.txt",
+		"-sop", subdomainizerTestMount + "/secrets.txt",
 	}
 }
+
+var subdomainizerTestMount = subdomainizerWildcardMount("scan-1")
 
 func TestSubdomainizerWildcardDefaultCommandIsUnchanged(t *testing.T) {
 	tool := wildcardTestTool(t, "subdomainizer")
 
-	argv, notes := buildSubdomainizerWildcardCommand("https://www.example.com", tool, map[string]any{})
+	argv, notes := buildSubdomainizerWildcardCommand(subdomainizerTestMount, "https://www.example.com", tool, map[string]any{})
 	assertArgv(t, argv, subdomainizerDefaultArgv("https://www.example.com"))
 	if len(notes) != 0 {
 		t.Errorf("an unconfigured scan should produce no notes, got %v", notes)
 	}
 
-	argv, _ = buildSubdomainizerWildcardCommand("https://www.example.com", tool, nil)
+	argv, _ = buildSubdomainizerWildcardCommand(subdomainizerTestMount, "https://www.example.com", tool, nil)
 	assertArgv(t, argv, subdomainizerDefaultArgv("https://www.example.com"))
 }
 
@@ -290,7 +292,7 @@ func TestSubdomainizerWildcardVerifyTLSIsTheInverseOfItsFlag(t *testing.T) {
 		{"verification off keeps -k", map[string]any{"verifyTls": false}, true},
 		{"verification on removes -k", map[string]any{"verifyTls": true}, false},
 	} {
-		argv, _ := buildSubdomainizerWildcardCommand("https://www.example.com", tool, tc.settings)
+		argv, _ := buildSubdomainizerWildcardCommand(subdomainizerTestMount, "https://www.example.com", tool, tc.settings)
 		if got := argvHas(argv, "-k"); got != tc.wantK {
 			t.Errorf("%s: -k present = %v, want %v (%s)", tc.name, got, tc.wantK, strings.Join(argv, " "))
 		}
@@ -304,7 +306,7 @@ func TestSubdomainizerWildcardVerifyTLSIsTheInverseOfItsFlag(t *testing.T) {
 func TestSubdomainizerWildcardGitScanWithoutATokenIsRefused(t *testing.T) {
 	tool := wildcardTestTool(t, "subdomainizer")
 
-	argv, notes := buildSubdomainizerWildcardCommand("https://www.example.com", tool, map[string]any{
+	argv, notes := buildSubdomainizerWildcardCommand(subdomainizerTestMount, "https://www.example.com", tool, map[string]any{
 		"gitScan": true,
 	})
 	if argvHas(argv, "-g") {
@@ -315,7 +317,7 @@ func TestSubdomainizerWildcardGitScanWithoutATokenIsRefused(t *testing.T) {
 	}
 
 	// With a token it goes through.
-	argv, _ = buildSubdomainizerWildcardCommand("https://www.example.com", tool, map[string]any{
+	argv, _ = buildSubdomainizerWildcardCommand(subdomainizerTestMount, "https://www.example.com", tool, map[string]any{
 		"gitScan":  true,
 		"gitToken": "ghp_example",
 	})
@@ -327,7 +329,7 @@ func TestSubdomainizerWildcardGitScanWithoutATokenIsRefused(t *testing.T) {
 func TestSubdomainizerWildcardSettingsReachTheCommandLine(t *testing.T) {
 	tool := wildcardTestTool(t, "subdomainizer")
 
-	argv, _ := buildSubdomainizerWildcardCommand("https://www.example.com", tool, map[string]any{
+	argv, _ := buildSubdomainizerWildcardCommand(subdomainizerTestMount, "https://www.example.com", tool, map[string]any{
 		"extraDomains": "iana.org,example.net",
 		"sanMode":      "same",
 		"cookie":       "session=abc",
@@ -350,23 +352,23 @@ func TestSubdomainizerWildcardCollectSwitchesOwnTheirPaths(t *testing.T) {
 
 	// Secret extraction is paid for on every run today. Turning it off is the one thing that changes
 	// the command line as things stand.
-	argv, _ := buildSubdomainizerWildcardCommand("https://www.example.com", tool, map[string]any{
+	argv, _ := buildSubdomainizerWildcardCommand(subdomainizerTestMount, "https://www.example.com", tool, map[string]any{
 		"collectSecrets": false,
 	})
 	if argvHas(argv, "-sop") {
 		t.Errorf("collectSecrets off should drop -sop: %s", strings.Join(argv, " "))
 	}
 
-	argv, _ = buildSubdomainizerWildcardCommand("https://www.example.com", tool, map[string]any{
+	argv, _ = buildSubdomainizerWildcardCommand(subdomainizerTestMount, "https://www.example.com", tool, map[string]any{
 		"collectCloudAssets": true,
 	})
-	if argvValue(argv, "-cop") != subdomainizerWildcardCloudPath {
+	if argvValue(argv, "-cop") != subdomainizerTestMount+"/cloud.txt" {
 		t.Errorf("collectCloudAssets did not add -cop with the runner's own path: %s", strings.Join(argv, " "))
 	}
 
 	// -gop is only meaningful with a working git scan, and a git scan without a token is refused, so
 	// this must not produce a -gop for a scan that will not run a GitHub search at all.
-	argv, _ = buildSubdomainizerWildcardCommand("https://www.example.com", tool, map[string]any{
+	argv, _ = buildSubdomainizerWildcardCommand(subdomainizerTestMount, "https://www.example.com", tool, map[string]any{
 		"collectGithubSecrets": true,
 		"gitScan":              true,
 	})
@@ -374,12 +376,12 @@ func TestSubdomainizerWildcardCollectSwitchesOwnTheirPaths(t *testing.T) {
 		t.Errorf("-gop was added for a gitScan that was refused for having no token: %s", strings.Join(argv, " "))
 	}
 
-	argv, _ = buildSubdomainizerWildcardCommand("https://www.example.com", tool, map[string]any{
+	argv, _ = buildSubdomainizerWildcardCommand(subdomainizerTestMount, "https://www.example.com", tool, map[string]any{
 		"collectGithubSecrets": true,
 		"gitScan":              true,
 		"gitToken":             "ghp_example",
 	})
-	if argvValue(argv, "-gop") != subdomainizerWildcardGithubSecret {
+	if argvValue(argv, "-gop") != subdomainizerTestMount+"/github-secrets.txt" {
 		t.Errorf("collectGithubSecrets did not add -gop: %s", strings.Join(argv, " "))
 	}
 }

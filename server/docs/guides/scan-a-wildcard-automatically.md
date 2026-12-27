@@ -44,6 +44,7 @@ Ars0n Framework gives you three levels of Wildcard automation:
 
 ## If something goes wrong
 
+- **Auto scan finished, but some steps failed:** One failed step does not stop the run. The message on the run names the steps that failed. Open the tool card of each one to see why, then start that tool again on its own.
 - **Auto scan skips a step:** Check whether the step is toggled off in Auto scan configuration, omitted from the target's custom workflow (`not_in_workflow`), or skipped because the target exceeded your max subdomain or live-server limit.
 - **Imported `.rs0n` target shows Auto scan as interrupted:** By design, `.rs0n` imports never auto-resume running scans so importing a file never generates unexpected traffic. Restart Auto scan manually if needed.
 
