@@ -20,7 +20,8 @@ import (
 
 // scanPollInterval matches the browser's 5s poll. Not tuned down: several of these tools take
 // minutes and the interval only decides how quickly the run notices, not how fast the tool goes.
-const scanPollInterval = 5 * time.Second
+// A variable only so a test does not have to wait it out.
+var scanPollInterval = 5 * time.Second
 
 // callHandler runs one of the existing HTTP handlers in process and returns its status and body.
 //
@@ -90,7 +91,8 @@ func (r *autoScanRun) recordStepStart(kind, step, scanID string) {
 	})
 }
 
-// waitForScanRow blocks until a scan row reaches a terminal status.
+// waitForScanRow blocks until a scan row reaches a terminal status, and returns why when the scan
+// did not finish its work.
 //
 // Keyed on scan_id, unlike the browser, which took the NEWEST row of that type by created_at
 // (wildcardAutoScan.js:118). That was wrong in a way that only showed up on a second run: httpx
@@ -101,9 +103,9 @@ func (r *autoScanRun) recordStepStart(kind, step, scanID string) {
 // and treating an unknown status as terminal would end a step early.
 func (r *autoScanRun) waitForScanRow(table, scanID string) error {
 	if scanID == "" {
-		return fmt.Errorf("no scan id returned")
+		return errors.New("It started without a scan id, so its result is unknown.")
 	}
-	query := fmt.Sprintf(`SELECT status FROM %s WHERE scan_id = $1`, table)
+	query := fmt.Sprintf(`SELECT status, COALESCE(error, ''), COALESCE(stderr, '') FROM %s WHERE scan_id = $1`, table)
 	seen := false
 	misses := 0
 	for {
@@ -121,8 +123,8 @@ func (r *autoScanRun) waitForScanRow(table, scanID string) error {
 			return errAutoScanStopped
 		}
 
-		var status string
-		if err := dbPool.QueryRow(r.ctx, query, scanID).Scan(&status); err != nil {
+		var status, scanError, stderr string
+		if err := dbPool.QueryRow(r.ctx, query, scanID).Scan(&status, &scanError, &stderr); err != nil {
 			if r.ctx.Err() != nil {
 				return errAutoScanStopped
 			}
@@ -144,7 +146,7 @@ func (r *autoScanRun) waitForScanRow(table, scanID string) error {
 		}
 		seen = true
 		if isAutoScanStepFinished(status) {
-			return nil
+			return autoScanRowFailure(status, scanError, stderr)
 		}
 	}
 }
@@ -157,7 +159,7 @@ func (r *autoScanRun) runTool(tool, table string) error {
 	}
 	code, resp := callHandler(h, "POST", path, vars, body)
 	if code < 200 || code > 299 {
-		return fmt.Errorf("%s refused to start (%d): %s", tool, code, autoScanTruncate(string(resp)))
+		return AutoScanRefusal(code, resp)
 	}
 	scanID := scanIDFrom(resp)
 	r.recordStepStart(tool, tool, scanID)
@@ -167,7 +169,7 @@ func (r *autoScanRun) runTool(tool, table string) error {
 // autoScanToolRequest maps a step to the handler and body the browser sent it.
 func autoScanToolRequest(tool string, r *autoScanRun) (http.HandlerFunc, interface{}, string, map[string]string) {
 	session := r.sessionID
-	fqdnBody := map[string]interface{}{"fqdn": r.domain, "auto_scan_session_id": session}
+	fqdnBody := map[string]interface{}{"scope_target_id": r.targetID, "fqdn": r.domain, "auto_scan_session_id": session}
 
 	switch tool {
 	case "amass":
@@ -210,7 +212,7 @@ func (r *autoScanRun) consolidate(stepName string) error {
 	code, resp := callHandler(HandleConsolidateSubdomains, "GET",
 		"/consolidate-subdomains/"+r.targetID, map[string]string{"id": r.targetID}, nil)
 	if code < 200 || code > 299 {
-		return fmt.Errorf("consolidation failed (%d): %s", code, autoScanTruncate(string(resp)))
+		return fmt.Errorf("The subdomains could not be merged: %s", autoScanAnswerText(code, resp))
 	}
 
 	count, err := autoScanCount(`SELECT count(*) FROM consolidated_subdomains WHERE scope_target_id = $1`, r.targetID)
@@ -223,7 +225,7 @@ func (r *autoScanRun) consolidate(stepName string) error {
 	if r.config.MaxConsolidatedSubdomains > 0 && count > r.config.MaxConsolidatedSubdomains {
 		log.Printf("[AUTO-SCAN] %s pausing at %s: %d consolidated subdomains exceeds the cap of %d",
 			r.sessionID, stepName, count, r.config.MaxConsolidatedSubdomains)
-		setAutoScanState(r.targetID, stepName, true, false)
+		pauseAutoScanAtStep(r.targetID, stepName)
 		return errAutoScanPaused
 	}
 	return nil
@@ -244,18 +246,22 @@ func (r *autoScanRun) httpx(stepName string) error {
 		}
 	}
 
-	body := map[string]interface{}{"fqdn": r.domain, "auto_scan_session_id": r.sessionID}
+	body := map[string]interface{}{"scope_target_id": r.targetID, "fqdn": r.domain, "auto_scan_session_id": r.sessionID}
 	if cfg != nil {
 		body["config"] = cfg
 	}
 	code, resp := callHandler(RunHttpxScan, "POST", "/httpx/run", nil, body)
 	if code < 200 || code > 299 {
-		return fmt.Errorf("httpx refused to start (%d): %s", code, autoScanTruncate(string(resp)))
+		return AutoScanRefusal(code, resp)
 	}
 	httpxScanID := scanIDFrom(resp)
 	r.recordStepStart("httpx", stepName, httpxScanID)
-	if err := r.waitForScanRow("httpx_scans", httpxScanID); err != nil {
+	if err := r.waitForScanRow("httpx_scans", httpxScanID); err == errAutoScanStopped {
 		return err
+	} else if err != nil {
+		// Recorded here rather than returned: the cap below still has to hold back the later steps,
+		// which run on the servers found so far.
+		r.recordFailure(stepName, err)
 	}
 
 	// 1s settle before counting, matching autoScanSteps.js:630, :944, :1216.
@@ -270,7 +276,7 @@ func (r *autoScanRun) httpx(stepName string) error {
 	if r.config.MaxLiveWebServers > 0 && count > r.config.MaxLiveWebServers {
 		log.Printf("[AUTO-SCAN] %s pausing at %s: %d live web servers exceeds the cap of %d",
 			r.sessionID, stepName, count, r.config.MaxLiveWebServers)
-		setAutoScanState(r.targetID, stepName, true, false)
+		pauseAutoScanAtStep(r.targetID, stepName)
 		return errAutoScanPaused
 	}
 	return nil
@@ -292,9 +298,9 @@ func (r *autoScanRun) cewl() error {
 		WHERE scope_target_id = $1 ORDER BY created_at DESC LIMIT 1`, r.targetID).Scan(&prevShuffleID)
 
 	code, resp := callHandler(RunCeWLScan, "POST", "/cewl/run",
-		nil, map[string]interface{}{"fqdn": r.domain, "auto_scan_session_id": r.sessionID})
+		nil, map[string]interface{}{"scope_target_id": r.targetID, "fqdn": r.domain, "auto_scan_session_id": r.sessionID})
 	if code < 200 || code > 299 {
-		return fmt.Errorf("cewl refused to start (%d): %s", code, autoScanTruncate(string(resp)))
+		return AutoScanRefusal(code, resp)
 	}
 	cewlScanID := scanIDFrom(resp)
 	r.recordStepStart("cewl", "shuffledns_cewl", cewlScanID)
@@ -320,12 +326,12 @@ func (r *autoScanRun) cewl() error {
 		if !r.sleep(scanPollInterval) {
 			return errAutoScanStopped
 		}
-		var newScanID, status string
+		var newScanID, status, scanError, stderr string
 		err := dbPool.QueryRow(r.ctx, `
-			SELECT scan_id::text, status FROM shufflednscustom_scans
+			SELECT scan_id::text, status, COALESCE(error, ''), COALESCE(stderr, '') FROM shufflednscustom_scans
 			WHERE scope_target_id = $1
 			  AND ($2 = '' OR scan_id::text <> $2)
-			ORDER BY created_at DESC LIMIT 1`, r.targetID, prevShuffleID).Scan(&newScanID, &status)
+			ORDER BY created_at DESC LIMIT 1`, r.targetID, prevShuffleID).Scan(&newScanID, &status, &scanError, &stderr)
 		if err != nil {
 			if r.ctx.Err() != nil {
 				return errAutoScanStopped
@@ -342,10 +348,10 @@ func (r *autoScanRun) cewl() error {
 			if !r.sleep(5 * time.Second) {
 				return errAutoScanStopped
 			}
-			return nil
+			return autoScanRowFailure(status, scanError, stderr)
 		}
 	}
-	return fmt.Errorf("shufflednscustom did not finish within 2h")
+	return errors.New("The brute force with the CeWL word list did not finish within 2 hours.")
 }
 
 func (r *autoScanRun) nucleiScreenshot() error {
@@ -354,7 +360,7 @@ func (r *autoScanRun) nucleiScreenshot() error {
 		map[string]string{"id": r.targetID},
 		map[string]interface{}{"fqdn": r.domain, "auto_scan_session_id": r.sessionID})
 	if code < 200 || code > 299 {
-		return fmt.Errorf("nuclei-screenshot refused to start (%d): %s", code, autoScanTruncate(string(resp)))
+		return AutoScanRefusal(code, resp)
 	}
 	screenshotScanID := scanIDFrom(resp)
 	r.recordStepStart("nuclei_screenshot", "nuclei-screenshot", screenshotScanID)
@@ -390,6 +396,10 @@ func (r *autoScanRun) nuclei() error {
 	scanID, err := AutoScanNucleiStep(r.targetID, r.sessionID)
 	if err != nil {
 		return err
+	}
+	if scanID == "" {
+		log.Printf("[AUTO-SCAN] %s: no live web server for nuclei, skipping", r.sessionID)
+		return nil
 	}
 	r.recordStepStart("nuclei", "nuclei", scanID)
 	return r.waitForScanRow("nuclei_scans", scanID)
@@ -452,10 +462,116 @@ func (r *autoScanRun) waitWhilePaused(stepName string) bool {
 	}
 }
 
-func autoScanTruncate(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) > 200 {
-		return s[:200]
+// maxAutoScanReason keeps a reason short enough for one line of the run panel.
+const maxAutoScanReason = 200
+
+// shortReason turns tool output into one short line. The last line is the one that says why a tool
+// gave up, so that is the one kept.
+func shortReason(s string) string {
+	line := ""
+	for _, l := range strings.FieldsFunc(stripANSI(s), func(c rune) bool { return c == '\n' || c == '\r' }) {
+		if l = strings.TrimSpace(l); l != "" {
+			line = l
+		}
 	}
-	return s
+	if runes := []rune(line); len(runes) > maxAutoScanReason {
+		line = strings.TrimSpace(string(runes[:maxAutoScanReason])) + "..."
+	}
+	return line
+}
+
+// autoScanAnswerText is the sentence inside a handler's refusal, which is plain text from some
+// handlers and {"error": ..., "message": ...} from others.
+func autoScanAnswerText(code int, resp []byte) string {
+	var body struct {
+		Message string `json:"message"`
+		Error   string `json:"error"`
+	}
+	text := string(resp)
+	if json.Unmarshal(resp, &body) == nil {
+		if body.Message != "" {
+			text = body.Message
+		} else if body.Error != "" {
+			text = body.Error
+		}
+	}
+	if text = shortReason(text); text == "" {
+		text = fmt.Sprintf("the api answered %d.", code)
+	}
+	return text
+}
+
+// AutoScanRefusal is the reason recorded for a step whose tool would not start.
+func AutoScanRefusal(code int, resp []byte) error {
+	return fmt.Errorf("Could not start: %s", autoScanAnswerText(code, resp))
+}
+
+// autoScanRowFailure says why a finished scan row counts as a failed step, or nil when it does not.
+// A partial scan kept its results, so it is not a failure.
+func autoScanRowFailure(status, scanError, stderr string) error {
+	var plain string
+	switch status {
+	case "failed", "error":
+		plain = "The scan failed. Open its log for the reason."
+	case "aborted":
+		plain = "The scan was stopped before it finished."
+	case "timeout":
+		plain = "The scan ran out of time."
+	case "cancelled":
+		return errors.New("The scan was cancelled before it finished.")
+	default:
+		return nil
+	}
+	if reason := shortReason(scanError); reason != "" {
+		return errors.New(reason)
+	}
+	if reason := shortReason(stderr); reason != "" {
+		return errors.New(reason)
+	}
+	return errors.New(plain)
+}
+
+// autoScanStepLabels are the names the client shows for the steps (autoScanConstants.js).
+var autoScanStepLabels = map[string]string{
+	"amass": "Amass Enum", "sublist3r": "Passive OSINT", "assetfinder": "Assetfinder", "gau": "GAU",
+	"ctl": "CTL", "subfinder": "Subfinder",
+	"consolidate": "Consolidate (round 1)", "httpx": "httpx (round 1)",
+	"shuffledns": "ShuffleDNS", "shuffledns_cewl": "CeWL and ShuffleDNS",
+	"consolidate_round2": "Consolidate (round 2)", "httpx_round2": "httpx (round 2)",
+	"gospider": "GoSpider", "subdomainizer": "Subdomainizer",
+	"consolidate_round3": "Consolidate (round 3)", "httpx_round3": "httpx (round 3)",
+	"nuclei-screenshot": "Screenshots", "metadata": "Metadata", "nuclei": "Nuclei",
+}
+
+// recordFailure keeps the reason a step failed on the session.
+func (r *autoScanRun) recordFailure(stepName string, err error) {
+	log.Printf("[AUTO-SCAN] %s step %s failed: %v (continuing)", r.sessionID, stepName, err)
+	reason := shortReason(err.Error())
+	if reason == "" {
+		reason = "It failed without a reason."
+	}
+	if r.failedSteps == nil {
+		r.failedSteps = map[string]string{}
+	}
+	r.failedSteps[stepName] = reason
+	recordAutoScanFailedSteps(r.sessionID, r.failedSteps)
+}
+
+// failureSummary is the session's error message, such as "2 of 14 steps failed: Nuclei, Metadata",
+// or "" when every step that ran worked.
+func (r *autoScanRun) failureSummary() string {
+	var names []string
+	for _, step := range autoScanSequence() {
+		if _, failed := r.failedSteps[step.Name]; failed {
+			names = append(names, autoScanStepLabels[step.Name])
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	unit := "steps"
+	if len(r.stepsRun) == 1 {
+		unit = "step"
+	}
+	return fmt.Sprintf("%d of %d %s failed: %s", len(names), len(r.stepsRun), unit, strings.Join(names, ", "))
 }
