@@ -218,7 +218,7 @@ export default function SettingsModal({
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       if (data?.settings) {
-        setOobConfig(data.settings);
+        setOobConfig({ ...data.settings, saved_provider: data.settings.provider });
         setOobApiKeyInput('');
         setOobAuthHeaderInput('');
         setOobFeedback(null);
@@ -391,6 +391,8 @@ export default function SettingsModal({
   };
 
   // OOB handlers
+  // A saved key only counts for the provider it was saved for.
+  const oobKeySaved = oobConfig.provider === oobConfig.saved_provider;
   const selectOobProvider = (providerId) => {
     setOobFeedback(null);
     setOobNeedsCreate(false);
@@ -544,10 +546,10 @@ export default function SettingsModal({
         setOobFeedback({ tone: 'danger', text: data.message || 'Could not save OOB webhook settings.' });
         return;
       }
-      if (data.settings) setOobConfig(data.settings);
+      if (data.settings) setOobConfig({ ...data.settings, saved_provider: data.settings.provider });
       setOobApiKeyInput('');
       setOobAuthHeaderInput('');
-      setOobFeedback({ tone: 'success', text: 'Global OOB webhook settings saved.' });
+      setOobFeedback({ tone: 'success', text: data.message || 'Global OOB webhook settings saved.' });
     } catch (err) {
       setOobFeedback({ tone: 'danger', text: `Save failed: ${err.message}` });
     } finally {
@@ -1286,7 +1288,7 @@ export default function SettingsModal({
                       <div>
                         <Form.Label className="af-a5-muted mb-1">
                           rs0n.io API key{' '}
-                          {oobConfig.has_api_key && (
+                          {oobKeySaved && oobConfig.has_api_key && (
                             <span className="af-a5-tag is-success">
                               Saved: {oobConfig.api_key_preview}
                             </span>
@@ -1301,7 +1303,7 @@ export default function SettingsModal({
                             value={oobApiKeyInput}
                             onChange={(e) => setOobApiKeyInput(e.target.value)}
                             placeholder={
-                              oobConfig.has_api_key
+                              oobKeySaved && oobConfig.has_api_key
                                 ? 'Leave blank to keep saved key, or paste a new key'
                                 : 'rsk_live_...'
                             }
@@ -1413,7 +1415,7 @@ export default function SettingsModal({
                       <div>
                         <Form.Label className="af-a5-muted mb-1">
                           Results auth header (optional){' '}
-                          {oobConfig.has_auth_header && (
+                          {oobKeySaved && oobConfig.has_auth_header && (
                             <span className="af-a5-tag is-success">
                               Saved: {oobConfig.auth_header_preview}
                             </span>
@@ -1472,7 +1474,7 @@ export default function SettingsModal({
                     >
                       Test round-trip capture
                     </Button>
-                    {(oobConfig.has_api_key || oobConfig.has_auth_header) && (
+                    {oobKeySaved && (oobConfig.has_api_key || oobConfig.has_auth_header) && (
                       <Button
                         tier="secondary"
                         size="md"
