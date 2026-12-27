@@ -175,4 +175,35 @@ describe('SettingsModal (4-A9)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(screen.getByRole('button', { name: saveLabel })).toBeEnabled());
   });
+
+  it('shows the MCP address as text and saves the limits without a port', async () => {
+    const posted = [];
+    const base = buildFetchMock();
+    window.fetch = vi.fn((url, init) => {
+      if (url === '/api/mcp-config/health') {
+        return jsonResponse({ online: true, enabled: false, tools: 163 });
+      }
+      if (url === '/api/mcp-config') {
+        if (init?.method === 'POST') posted.push(JSON.parse(init.body));
+        return jsonResponse({ enabled: true, port: 4444, max_results: 50, result_truncation_length: 3000 });
+      }
+      return base(url, init);
+    });
+    render(
+      <AuthProvider>
+        <SettingsModal show handleClose={() => {}} initialTab="mcp-server" />
+      </AuthProvider>
+    );
+
+    expect(await screen.findByText(/http:\/\/127\.0\.0\.1:3001\/mcp/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Port')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Results per query'), { target: { value: '25' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save MCP settings' }));
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toEqual({ enabled: true, max_results: 25, result_truncation_length: 3000 });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Check status' }));
+    expect(await screen.findByText(/^Turned off\./)).toBeInTheDocument();
+  });
 });
