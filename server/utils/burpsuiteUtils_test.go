@@ -18,7 +18,7 @@ func burpTestProxy(t *testing.T) *[]string {
 	// 127.0.0.1 would be turned into the name of the computer outside the container.
 	listener, err := net.Listen("tcp", "127.0.0.2:0")
 	if err != nil {
-		t.Skipf("no second loopback address here: %v", err)
+		t.Fatalf("this test needs 127.0.0.2 (on a Mac: sudo ifconfig lo0 alias 127.0.0.2): %v", err)
 	}
 	seen := &[]string{}
 	proxy := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
