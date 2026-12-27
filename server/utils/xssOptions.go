@@ -354,6 +354,7 @@ func init() {
 			VectorEligible:  vectorMethodEligible("xssFuzz", false),
 			Compose:         ComposeXSSFuzz,
 			Parse:           parseXSSFuzzOutput,
+			Incomplete:      xssFuzzIncomplete,
 			Limitation: "xssFuzz issues requests.get only. Its body, file input and crawl options exist in " +
 				"the source but are commented out, so only query vectors are eligible. Where a parameter " +
 				"was discovered without an observed value, the framework supplies one, because xssFuzz " +
