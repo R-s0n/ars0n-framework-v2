@@ -340,6 +340,10 @@ export default function AttackSurfaceVisualizationModal({
               body="Consolidate company assets first to populate the graph."
             />
           </div>
+        ) : matching.length === 0 ? (
+          <div className="af-a6-scroll">
+            <EmptyState icon="bi-search" title="No assets match these filters" body="Change or clear them to see the graph again." />
+          </div>
         ) : (
           <div style={{ display: 'flex', flex: '1 1 auto', minHeight: 0, overflow: 'hidden' }}>
             <div ref={canvasArea} style={{ flex: '1 1 auto', position: 'relative', minWidth: 0, overflow: 'hidden' }}>

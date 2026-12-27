@@ -284,4 +284,6 @@ test('the attack surface graph shows one node for each type until it is opened',
   // Few assets are readable one by one, so a search shows what it finds.
   typeFilter('h1199');
   expect(nodes().filter((n) => n.asset).map((n) => n.label)).toEqual(['h1199.example']);
+  typeFilter('nothing like this');
+  expect(screen.getByText('No assets match these filters')).toBeInTheDocument();
 });

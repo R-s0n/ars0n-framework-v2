@@ -243,7 +243,7 @@ export default function AddApiKeyModal({
               <Form.Control
                 type={field.secret ? 'password' : 'text'}
                 autoComplete="off"
-                placeholder={`Enter ${field.label.toLowerCase()}`}
+                placeholder="Paste it here"
                 value={fieldValues[field.name] || ''}
                 onChange={(e) =>
                   setFieldValues((prev) => ({ ...prev, [field.name]: e.target.value }))
