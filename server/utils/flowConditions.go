@@ -1503,8 +1503,7 @@ func applyEngagementToRawRequest(raw string, eng ResolvedEngagementConfig) (stri
 			raw = setRawRequestHeader(raw, "User-Agent", eng.EffectiveUserAgent)
 			notes = append(notes, "set the engagement User-Agent")
 		}
-	case eng.Source["custom_user_agent"] == EngagementFromTarget ||
-		eng.Source["custom_user_agent"] == EngagementFromGlobal:
+	case eng.IsSet("custom_user_agent"):
 		// Somebody deliberately set a User-Agent for this engagement, so it wins over the recorded one.
 		if current != eng.EffectiveUserAgent {
 			raw = setRawRequestHeader(raw, "User-Agent", eng.EffectiveUserAgent)

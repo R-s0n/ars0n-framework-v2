@@ -46,11 +46,11 @@ func IsSafeContainerPath(p string) bool {
 
 // BuildMetaDataScreenshotArgs constructs the direct argv slice for capturing
 // metadata screenshots via nuclei without invoking a shell.
-func BuildMetaDataScreenshotArgs(urlsPath, customUserAgent, customHeader string) ([]string, error) {
+func BuildMetaDataScreenshotArgs(urlsPath string) ([]string, error) {
 	if !IsSafeContainerPath(urlsPath) {
 		return nil, fmt.Errorf("unsafe container urls path: %q", urlsPath)
 	}
-	args := []string{
+	return []string{
 		"exec", "ars0n-framework-v2-nuclei-1",
 		"nuclei",
 		"-t", "/root/nuclei-templates/headless/screenshot.yaml",
@@ -60,14 +60,7 @@ func BuildMetaDataScreenshotArgs(urlsPath, customUserAgent, customHeader string)
 		"-rl", "150",
 		"-timeout", "10",
 		"-retries", "1",
-	}
-	if customHeader != "" {
-		args = append(args, "-H", customHeader)
-	}
-	if customUserAgent != "" {
-		args = append(args, "-H", "User-Agent: "+customUserAgent)
-	}
-	return args, nil
+	}, nil
 }
 
 // BuildHybridResolverContent merges default resolver lines with additional

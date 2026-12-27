@@ -707,7 +707,7 @@ var cewlWildcardGroups = []string{"Crawl", "Word filtering", "URL structure capt
 var cewlWildcardOwned = map[string]string{
 	"-c":              "Count output. The Go parser at bruteForceUtils.go:580 splits each line on a comma and takes the first part, which only works because -c makes CeWL emit `word, count`.",
 	"--count":         "Long form of -c.",
-	"--ua":            "Already wired to the framework's global custom User-Agent (GetCustomHTTPSettings). A second User-Agent field here would give the operator two places to set one value.",
+	"--ua":            "The shared step for all tools sets it (engagementTools.go), from the target's engagement rules or Settings, Custom HTTP. A second User-Agent field here would give the operator two places to set one value.",
 	"-u":              "Long form of --ua, and note this is NOT gospider's -u. Same reason.",
 	"-w":              "Output file. The runner captures stdout.",
 	"--write":         "Long form of -w.",
@@ -1038,10 +1038,9 @@ var gospiderWildcardOptions = map[string]WildcardOptionMeta{
 	"userAgent": {
 		Kind: "string", Group: "Request", Label: "User-Agent",
 		Flag: "-u", Provenance: "runner",
-		ShadowedBy:  "GetCustomHTTPSettings custom User-Agent",
-		Placeholder: "The runner appends --user-agent only when the framework's global custom User-Agent is non-empty. Otherwise GoSpider's default is the literal string 'web', meaning a random desktop browser UA.",
+		Placeholder: "The User-Agent from the target's engagement rules or from Settings, Custom HTTP. When neither is set, GoSpider's default is the literal string 'web', meaning a random desktop browser UA.",
 		Why:         "Accepts three forms: 'web' for a random desktop UA, 'mobi' for a random mobile UA, or any literal string. 'mobi' is a real testing lever, because mobile responses often expose a different API host.",
-		Danger:      "It competes with the framework's GLOBAL custom User-Agent setting, which the runner appends today. Whichever is applied second wins, so precedence has to be decided and shown rather than left to ordering.",
+		Danger:      "A value here replaces the shared User-Agent for GoSpider alone. If the program asks for a User-Agent that names you, put it here as well or leave this empty.",
 	},
 	"cookie": {
 		Kind: "string", Group: "Request", Label: "Cookie",
@@ -1053,10 +1052,9 @@ var gospiderWildcardOptions = map[string]WildcardOptionMeta{
 	"headers": {
 		Kind: "list", Group: "Request", Label: "Extra headers",
 		Flag: "-H", Repeatable: true, Provenance: "runner",
-		ShadowedBy:  "GetCustomHTTPSettings custom header",
-		Placeholder: "The runner appends a single --header only when the framework's global custom header setting is non-empty.",
-		Why:         "Repeatable (help says `-H, --header stringArray`), and the only route for an Authorization or bypass header. The runner can pass exactly one today; the flag itself accepts many.",
-		Danger:      "Competes with the global custom header setting in the same way as userAgent, and carries the same plaintext-at-rest caveat when the value is a credential.",
+		Placeholder: "Only the header from the target's engagement rules or from Settings, Custom HTTP, when one is set.",
+		Why:         "Repeatable (help says `-H, --header stringArray`), and the only route for an Authorization or bypass header. The shared header is sent as well, unless a header here has the same name.",
+		Danger:      "Carries the same plaintext-at-rest caveat as cookie when the value is a credential.",
 	},
 	"proxy": {
 		Kind: "string", Group: "Request", Label: "Proxy",
@@ -1585,7 +1583,7 @@ var screenshotWildcardOwned = map[string]string{
 	"-t":        "/root/nuclei-templates/headless/screenshot.yaml. This scan IS that one template; another template would not produce screenshots.",
 	"-list":     "/urls.txt, written inside the container from the httpx results by the same shell command.",
 	"-headless": "Screenshots require the headless browser. Without it the template does nothing, and it is also the flag that makes -sc legal at all.",
-	"-H":        "Set from the framework's global custom header and User-Agent settings (GetCustomHTTPSettings), so a per-tool value here would be displaced.",
+	"-H":        "Set from the target's engagement rules or Settings, Custom HTTP, like the other tools (engagementTools.go).",
 	"-o":        "The runner reads screenshots back out of /app/screenshots with `docker exec ls` and `docker exec cat`, not from a nuclei output file.",
 	"-silent":   "Console presentation. The runner's `bash -c` string depends on the current stdout shape.",
 	"-sb":       "Requires a display and is fatal in a container. Verified on this image: `[FTL] Program exiting: headless mode (-headless) is required if -ho, -sb, -sc or -lha are set` is the error when the pairing is wrong, and -sb additionally needs an X server that is not there.",
@@ -1771,8 +1769,8 @@ func init() {
 				"value is threaded through the gau_rate_limit column, main.go, SettingsModal.js:94 and the MCP " +
 				"settings tool to reach nothing. That control cannot be made to work by any flag. Decide whether to " +
 				"remove it or relabel it; leaving it is a lie to the operator.\n\n" +
-				"NO CUSTOM USER-AGENT OR HEADERS EITHER, which is why the runner's comment at line 792-794 discards " +
-				"GetCustomHTTPSettings(). There is nothing to expose.\n\n" +
+				"NO CUSTOM USER-AGENT OR HEADERS EITHER. gau asks archives, not the target, so the custom header must " +
+				"not reach it.\n\n" +
 				"THE FALLBACK PATH NEEDS A DECISION BEFORE ANY OF THIS IS WIRED. The second attempt at lines 839-848 " +
 				"hardcodes a DIFFERENT provider list, thread count, timeout and retry count, and drops --json and " +
 				"--verbose. Given how many ways the first attempt can return empty, it fires often, so an operator " +

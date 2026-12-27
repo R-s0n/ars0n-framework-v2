@@ -233,7 +233,8 @@ func GraphQLKnownEndpoints(w http.ResponseWriter, r *http.Request) {
 // hand, with the operator still deciding.
 func DetectGraphQLEndpoints(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Host string `json:"host"`
+		Host          string `json:"host"`
+		ScopeTargetID string `json:"scope_target_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Host) == "" {
 		http.Error(w, "host is required", http.StatusBadRequest)
@@ -253,9 +254,20 @@ func DetectGraphQLEndpoints(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tool, _ := VectorToolByKey("graphw00f")
-	cmd := exec.CommandContext(r.Context(), "docker", "exec", tool.Container,
-		"graphw00f-batch", "-d", "-t", target)
-	output, err := cmd.CombinedOutput()
+	source := newTargetHTTPSource(body.ScopeTargetID)
+	engagement, err := source.get()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	args := []string{"exec", tool.Container, "graphw00f-batch", "-d", "-t", target}
+	if engagement.HeaderName != "" {
+		args = append(args, "-H", engagement.headerLine())
+	}
+	if engagement.UserAgent != "" {
+		args = append(args, "-u", engagement.UserAgent)
+	}
+	output, err := exec.CommandContext(r.Context(), "docker", args...).CombinedOutput()
 
 	found := ParseGraphw00fDetect(string(output))
 

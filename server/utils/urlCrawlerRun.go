@@ -186,6 +186,9 @@ func seedAnswer(ctx context.Context, seedURL string, auth crawlAuth) (int, strin
 		return 0, "", err
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+	if err := labelRequest(ctx, req); err != nil {
+		return 0, "", err
+	}
 	for _, h := range auth.Headers {
 		req.Header.Set(h.Name, h.Value)
 	}
@@ -330,7 +333,7 @@ func executeCrawlerScan(
 		}
 
 		startURL := crawlStart(ctx, seedURL, auth, scope)
-		cmdArgs := build(startURL, target, auth)
+		cmdArgs := withTargetHTTPArgs(ctx, build(startURL, target, auth))
 		res.Command = strings.Join(cmdArgs, " ")
 		res.Authenticated = auth.sends()
 		res.AuthNote = auth.Withheld

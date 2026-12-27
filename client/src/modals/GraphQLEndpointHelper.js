@@ -108,7 +108,7 @@ function GraphQLEndpointHelper({ activeTarget, current, onAppend, onSet, categor
       const res = await fetch('/api/graphql/detect-endpoints', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ host: activeTarget.scope_target }),
+        body: JSON.stringify({ host: activeTarget.scope_target, scope_target_id: activeTarget.id }),
       });
       if (!res.ok) throw new Error(`detection failed (${res.status})`);
       setResult(await res.json());

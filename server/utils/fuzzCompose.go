@@ -401,6 +401,12 @@ func RenderFuzzStepFor(ctx context.Context, step FuzzStep, scope *ScanScope, sco
 		out.Warnings = append(out.Warnings, notes...)
 	}
 
+	target, err := LoadTargetHTTP(scopeTargetID)
+	if err != nil {
+		out.Errors = append(out.Errors, err.Error())
+	}
+	raw = target.addToRawRequest(raw)
+
 	out.Raw = raw
 	out.Host = HostFromRawRequest(raw)
 
@@ -558,6 +564,11 @@ func RenderFuzzStepFor(ctx context.Context, step FuzzStep, scope *ScanScope, sco
 		out.Warnings = append(out.Warnings, msg)
 	}
 
+	if target.MaxRPS > 0 {
+		limited := toolArgs(args)
+		limitFfuf(&limited, target.MaxRPS)
+		args = limited
+	}
 	out.Args = args
 	out.Command = "docker exec " + ffufContainer + " ffuf " + strings.Join(args, " ")
 	return out

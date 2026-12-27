@@ -596,17 +596,18 @@ func SendReplayRequest(w http.ResponseWriter, r *http.Request) {
 	// travels to the next hop. The jar files cookies against the host that issued them, so a chain
 	// that leaves the target does not carry the target's cookies with it.
 	jar, _ := cookiejar.New(nil)
+	note = replayJoinNotes(note, targetHTTPAddedNote(payload.ScopeTargetID, request))
 
 	if payload.FollowRedirects {
 		hops, capReached, finalHeaders, finalBody := runReplayRedirectChain(
-			request, payload.BaseURL, jar, replayRedirectCap(payload.MaxRedirects))
+			payload.ScopeTargetID, request, payload.BaseURL, jar, replayRedirectCap(payload.MaxRedirects))
 		chain := buildReplayChainResult(hops, capReached, note, finalHeaders, finalBody)
 		chain.VersionID = saveReplayVersionResponse(payload.ScopeTargetID, payload.VersionID, payload.BaseURL, chain)
 		writeReplaySendResult(w, chain)
 		return
 	}
 
-	status, headers, body, bodyNote, elapsed, sendErr := sendRawRequestWithNote(request, payload.BaseURL, jar)
+	status, headers, body, bodyNote, elapsed, sendErr := sendRawRequestFor(payload.ScopeTargetID, request, payload.BaseURL, jar)
 	note = replayJoinNotes(note, bodyNote)
 
 	result := replaySendResponse{
@@ -697,7 +698,7 @@ func replayIsRedirect(status int) bool {
 // runReplayRedirectChain sends the request, and keeps sending the request each Location names, until
 // something that is not a followable redirect comes back or the cap is hit. Every exchange is
 // returned, in order. The bool says the cap stopped a chain that was still going.
-func runReplayRedirectChain(firstRequest, baseURL string, jar http.CookieJar, maxHops int) (
+func runReplayRedirectChain(scopeTargetID, firstRequest, baseURL string, jar http.CookieJar, maxHops int) (
 	[]replayHop, bool, map[string][]string, string) {
 
 	hops := []replayHop{}
@@ -722,7 +723,7 @@ func runReplayRedirectChain(firstRequest, baseURL string, jar http.CookieJar, ma
 		method, absURL := replayRequestTarget(request, origin)
 		seen[method+" "+absURL] = true
 
-		status, headers, body, bodyNote, elapsed, sendErr := sendRawRequestWithNote(request, sendBase, jar)
+		status, headers, body, bodyNote, elapsed, sendErr := sendRawRequestFor(scopeTargetID, request, sendBase, jar)
 		lastHeaders, lastBody = headers, body
 		hop := replayHop{
 			Index:     len(hops),

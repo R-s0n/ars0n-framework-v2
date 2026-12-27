@@ -100,24 +100,6 @@ func GetNucleiScreenshotRateLimit() int {
 	return GetRateLimit("nuclei_screenshot")
 }
 
-// GetCustomHTTPSettings retrieves the custom HTTP settings from the database
-func GetCustomHTTPSettings() (string, string) {
-	var customUserAgent, customHeader sql.NullString
-
-	err := dbPool.QueryRow(context.Background(), `
-		SELECT custom_user_agent, custom_header
-		FROM user_settings
-		LIMIT 1
-	`).Scan(&customUserAgent, &customHeader)
-
-	if err != nil {
-		log.Printf("[ERROR] Failed to fetch custom HTTP settings: %v", err)
-		return "", ""
-	}
-
-	return customUserAgent.String, customHeader.String
-}
-
 func GetBurpSuiteProxySettings() (string, int) {
 	var burpProxyIP sql.NullString
 	var burpProxyPort int

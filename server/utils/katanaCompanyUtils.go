@@ -195,6 +195,7 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 		}
 
 		argv, configNotes := katanaCompanyCommandArgs(targetURL, tool, settings)
+		argv = withTargetHTTPArgs(ctx, argv)
 		if !settingsRecorded {
 			notes = append(notes, configNotes...)
 			companyLogNotes("KATANA-COMPANY", notes)

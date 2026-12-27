@@ -681,6 +681,7 @@ func ProbeSSRFVector(ctx context.Context, v VectorInput, mutations []string,
 
 	client := ssrfProbeClient()
 	creds := cmdiCredentialsFor(v, settings, headerNameFor(v))
+	targetCtx := WithTargetHTTP(ctx, v.ScopeTargetID)
 
 	for index, param := range params {
 		// ALWAYS narrowed, including for a path vector whose parameter name is empty. Using the bare
@@ -729,6 +730,10 @@ func ProbeSSRFVector(ctx context.Context, v VectorInput, mutations []string,
 			if err != nil {
 				out.Failed++
 				continue
+			}
+			if err := labelRequest(targetCtx, req); err != nil {
+				out.Untested = "The probe stopped after " + itoa(out.Sent) + " requests: " + err.Error()
+				return out
 			}
 			resp, err := client.Do(req)
 			out.Sent++

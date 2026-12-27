@@ -208,10 +208,6 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 	rateLimit := GetHttpxRateLimit()
 	log.Printf("[INFO] Using rate limit of %d for HTTPX scan", rateLimit)
 
-	customUserAgent, customHeader := GetCustomHTTPSettings()
-	log.Printf("[DEBUG] Custom User Agent: %s", customUserAgent)
-	log.Printf("[DEBUG] Custom Header: %s", customHeader)
-
 	var scopeTargetID string
 	err := dbPool.QueryRow(context.Background(),
 		`SELECT scope_target_id FROM httpx_scans WHERE scan_id = $1`,
@@ -545,13 +541,6 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 		if scanConfig.Body != "" {
 			dockerCmd = append(dockerCmd, "-body", scanConfig.Body)
 		}
-	}
-
-	if customUserAgent != "" {
-		dockerCmd = append(dockerCmd, "-H", fmt.Sprintf("User-Agent: %s", customUserAgent))
-	}
-	if customHeader != "" {
-		dockerCmd = append(dockerCmd, "-H", customHeader)
 	}
 
 	dockerCmd = append(dockerCmd, "-o", containerOutputFile)

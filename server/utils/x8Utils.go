@@ -504,13 +504,13 @@ func runX8Group(ctx context.Context, scanID, scopeTargetID string, config X8Conf
 	}
 	sort.Strings(verbs)
 
-	args := buildX8Args(config, g.Mode, urlsFile, outputFile, verbs)
-	cmdStr := "docker exec ars0n-framework-v2-x8-1 x8 " + strings.Join(args, " ")
+	argv := withTargetHTTPArgs(ctx, append([]string{"docker", "exec", "ars0n-framework-v2-x8-1", "x8"},
+		buildX8Args(config, g.Mode, urlsFile, outputFile, verbs)...))
+	cmdStr := strings.Join(argv, " ")
 
 	runCtx, cancel := context.WithTimeout(ctx, x8GroupTimeout)
 	defer cancel()
-	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID,
-		append([]string{"docker", "exec", "ars0n-framework-v2-x8-1", "x8"}, args...))
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
 	output, err := cmd.CombinedOutput()
 	stopWatch()
 
