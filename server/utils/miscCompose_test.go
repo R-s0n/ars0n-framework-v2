@@ -276,6 +276,7 @@ func TestJWTScanModesRefuseWithoutSomewhereToSendTokens(t *testing.T) {
 	}
 
 	// With a target it runs.
+	v.TokenPlace = "Authorization: Bearer "
 	args, _ := ComposeJWTTool(v, map[string]any{
 		"playbook": true, "targetURL": "https://x.test/api", "canaryValue": "Welcome",
 	}, "/tmp/rep")
@@ -491,4 +492,91 @@ func warnsAbout(warnings []string, phrase string) bool {
 		}
 	}
 	return false
+}
+
+// jwt_tool replaces a token that is already in the request it sends. Without one it stops, and the run
+// used to end as a note about the token on an application that accepts alg:none.
+func TestJWTToolIsToldWhereTheTokenGoes(t *testing.T) {
+	settings := map[string]any{"algNone": true, "targetURL": "http://app.example.com/profile", "canaryValue": "hi"}
+	compose := func(place string, extra map[string]any) ([]string, []string) {
+		all := map[string]any{}
+		for _, from := range []map[string]any{settings, extra} {
+			for key, value := range from {
+				all[key] = value
+			}
+		}
+		return ComposeJWTTool(VectorInput{RawRequestOverride: sampleJWT, TokenPlace: place}, all, "/tmp/rep")
+	}
+
+	if args, _ := compose("Cookie: session=", nil); !argsContainPair(args, "-rc", "session="+sampleJWT) {
+		t.Errorf("a token from a cookie goes back into that cookie: %v", args)
+	}
+	if args, _ := compose("Cookie: session=", map[string]any{"cookies": "csrf=1; session=old"}); !argsContainPair(args, "-rc", "csrf=1; session="+sampleJWT) {
+		t.Errorf("the operator's other cookies are kept: %v", args)
+	}
+	if args, _ := compose("Authorization: Bearer ", nil); !argsContainPair(args, "-rh", "Authorization: Bearer "+sampleJWT) {
+		t.Errorf("a token from a header goes back into that header: %v", args)
+	}
+	args, _ := compose("Cookie: session=", map[string]any{"headers": "X-Token: " + sampleJWT})
+	if argsContain(args, "-rc") || !argsContainPair(args, "-rh", "X-Token: "+sampleJWT) {
+		t.Errorf("a token the operator placed must be the only one: %v", args)
+	}
+	if args, warnings := compose("", nil); args != nil || !warnsAbout(warnings, "Cookies setting") {
+		t.Errorf("an unknown place is refused with what to do: %v %v", args, warnings)
+	}
+}
+
+func TestJWTPlaceIsReadFromTheRequestTheTokenCameFrom(t *testing.T) {
+	for blob, want := range map[string]string{
+		`{"Accept":"*/*","Cookie":"a=b; session=` + sampleJWT + `; c=d"}`:              "Cookie: session=",
+		`{"authorization":"Bearer ` + sampleJWT + `"}`:                                 "authorization: Bearer ",
+		"GET / HTTP/1.1\r\nHost: app.example.com\r\nX-Auth: " + sampleJWT + "\r\n\r\n": "X-Auth: ",
+		"GET / HTTP/1.1\nHost: app.example.com\nCookie: a=b; session=" + sampleJWT + "\n\n": "Cookie: session=",
+		`{"Cookie":["a=b","session=` + sampleJWT + `"]}`: "Cookie: session=",
+		"POST / HTTP/1.1\nHost: app.example.com\n\ntoken=" + sampleJWT:                 "",
+	} {
+		if got := jwtPlaceIn(blob, sampleJWT); got != want {
+			t.Errorf("%q: got %q, want %q", blob, got, want)
+		}
+	}
+}
+
+func TestJWTRunThatSentNothingIsUntested(t *testing.T) {
+	stopped := "\x1b[31m[-] No substitution occurred - check that a token is included in a cookie/header in the request\x1b[0m\n"
+	if got := jwtToolIncomplete(stopped, ""); !strings.Contains(got, "sent nothing") {
+		t.Errorf("a run that sent no token is not a result: %q", got)
+	}
+	if got := jwtToolIncomplete("jwttool_68e6790b Exploit: \"alg\":\"none\" Response Code: 401, 14 bytes\n", ""); got != "" {
+		t.Errorf("a refused forgery is a result: %q", got)
+	}
+}
+
+// The forgery goes to the address in the settings, so that is the address of the finding.
+func TestAnAcceptedForgeryNamesWhereItWasSent(t *testing.T) {
+	row := vectorRow{ID: "v1", RawRequest: sampleJWT, SentTo: "http://app.example.com/profile"}
+	stdout := "[+] FOUND \"hi\" in response:\njwttool_49bb89f6 Exploit: \"alg\":\"none\" Response Code: 200, 14 bytes\n"
+	if got := parseJWTToolOutput(stdout, "", row); len(got) != 1 || got[0].URL != row.SentTo {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestJWTCrackRunIsNotCalledADecode(t *testing.T) {
+	_, warnings := ComposeJWTTool(VectorInput{RawRequestOverride: sampleJWT},
+		map[string]any{"crack": true, "password": "secret"}, "/tmp/rep")
+	if warnsAbout(warnings, "only decodes") {
+		t.Errorf("a crack run was described as one that does nothing: %v", warnings)
+	}
+}
+
+// pphack exits 0 and prints nothing for a clean page and for a page it never loaded.
+func TestPphackThatLoadedNoPageIsUntested(t *testing.T) {
+	for stdout, want := range map[string]string{
+		"banner only\n": "",
+		"[page error] http://app.example.com/?a=1: page load error net::ERR_CONNECTION_REFUSED\n": "ERR_CONNECTION_REFUSED",
+		"[\x1b[35mFTL\x1b[0m] error starting browser: chrome failed to start\n":                   "did not start",
+	} {
+		if got := pphackIncomplete(stdout, ""); (want == "") != (got == "") || !strings.Contains(got, want) {
+			t.Errorf("%q: got %q", stdout, got)
+		}
+	}
 }

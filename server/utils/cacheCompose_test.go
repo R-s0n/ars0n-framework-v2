@@ -291,3 +291,19 @@ func TestCacheBoomRunsUnbuffered(t *testing.T) {
 		t.Errorf("the target URL was lost: %v", args)
 	}
 }
+
+// A deception run was killed with nothing printed and stored as clean, and so was a target that was down.
+func TestCacheBoomWithoutAConclusionIsUntested(t *testing.T) {
+	for stdout, untested := range map[string]bool{
+		"": true,
+		"Error during request: HTTPConnectionPool(host='app.example.com', port=80): Max retries exceeded\n": true,
+		"\x1b[31m[!] Error with header X-Forwarded-Host: timed out\x1b[0m\n":                                true,
+		"[-] Not Vulnerable to Cache Deception\n":                                                           false,
+		"\x1b[31m[-] [Not vulnerable] URL: http://app.example.com/?a=1 | Header: Via | Payload: x\x1b[0m\n": false,
+		"\x1b[32m[+] Vulnerable:\nFirst Request | Status Code: 200\n":                                       false,
+	} {
+		if got := cacheBoomIncomplete(stdout, ""); (got != "") != untested {
+			t.Errorf("%q: got %q", stdout, got)
+		}
+	}
+}

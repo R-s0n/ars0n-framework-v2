@@ -1350,3 +1350,19 @@ func TestTheBypassControlRefusesAnOutOfScopeHost(t *testing.T) {
 			"first live control panics")
 	}
 }
+
+// nomore403 leaves -X out of its curl when it sent a GET. Read as the row's own method, every header
+// bypass it found was thrown away as a request that writes.
+func TestNomore403HeaderBypassIsAGet(t *testing.T) {
+	row := vectorRow{Method: "POST", EvidenceURL: "http://app.example.com/admin"}
+	for curl, want := range map[string]string{
+		"curl -i -s -k -H 'X-Original-URL: /admin' 'http://app.example.com/admin'": "GET",
+		"curl -i -s -k -X 'PUT' 'http://app.example.com/admin'":                    "PUT",
+		"": "POST",
+	} {
+		result := nomore403Result{ReproCurl: curl, Payload: "X-Original-URL: /admin"}
+		if got := nomore403Method(result, row); got != want {
+			t.Errorf("%q was read as %s, want %s", curl, got, want)
+		}
+	}
+}

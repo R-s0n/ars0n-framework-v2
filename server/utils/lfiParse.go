@@ -210,6 +210,22 @@ func lfiTechniqueFor(line string) (technique, severity string) {
 	return "lfi-file-read", "high"
 }
 
+// lfihuntIncomplete spots a target that did not answer. LFIHunt says so in passing and exits 0 with no
+// report, which is also how it ends on a clean target. Path traversal is its last check.
+func lfihuntIncomplete(stdout, report string) string {
+	text := stripANSI(stdout)
+	switch {
+	case strings.Contains(report, "Vulnerable URL:"):
+		return ""
+	case strings.Contains(text, "Request Failed"):
+		return "The target did not answer, or stopped answering during the scan. Check that it is up, " +
+			"lower the Threads setting, then run it again."
+	case !strings.Contains(text, "Running LFIChecker"):
+		return "It stopped before its path traversal check: " + tailOf(text)
+	}
+	return ""
+}
+
 // parseLFIHuntReport reads LFIHunt's OUTPUT FILE, not its stdout.
 //
 // stdout is progress bars, rewritten in place with escape codes and repeated fragments; the output

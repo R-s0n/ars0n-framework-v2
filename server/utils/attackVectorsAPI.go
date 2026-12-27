@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"sort"
@@ -712,7 +714,7 @@ func queryKeys(rawQuery string) []string {
 	return attackVectorSetKeys(seen)
 }
 
-// bodyKeys reads parameter names out of a JSON or form-encoded body. Nested JSON contributes its
+// bodyKeys reads parameter names out of a JSON, multipart or form-encoded body. Nested JSON contributes its
 // top-level keys only, which is the same thing the manual crawl capture stores.
 func bodyKeys(body, contentType string) []string {
 	body = strings.TrimSpace(body)
@@ -721,6 +723,18 @@ func bodyKeys(body, contentType string) []string {
 	}
 	if strings.Contains(strings.ToLower(contentType), "json") || strings.HasPrefix(body, "{") {
 		return jsonObjectKeys(body)
+	}
+	if media, params, err := mime.ParseMediaType(contentType); err == nil && media == "multipart/form-data" {
+		seen := map[string]bool{}
+		for parts := multipart.NewReader(strings.NewReader(body), params["boundary"]); ; {
+			part, err := parts.NextPart()
+			if err != nil {
+				return attackVectorSetKeys(seen)
+			}
+			if name := strings.TrimSpace(part.FormName()); name != "" {
+				seen[name] = true
+			}
+		}
 	}
 	return queryKeys(body)
 }

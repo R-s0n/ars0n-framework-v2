@@ -22,8 +22,10 @@ RUN python -m pip install --no-cache-dir --no-deps --require-hashes --only-binar
     && git -C /opt/SSRFmap remote add origin https://github.com/swisskyrepo/SSRFmap.git \
     && git -C /opt/SSRFmap fetch -q --depth 1 origin "$SSRFMAP_COMMIT" \
     && git -C /opt/SSRFmap checkout -q --detach FETCH_HEAD \
-    && test "$(git -C /opt/SSRFmap rev-parse HEAD)" = "$SSRFMAP_COMMIT" \
-    && python /opt/SSRFmap/ssrfmap.py --help > /dev/null
+    && test "$(git -C /opt/SSRFmap rev-parse HEAD)" = "$SSRFMAP_COMMIT"
+# See patch.py for what is changed and why.
+COPY patch.py /opt/lock/
+RUN python /opt/lock/patch.py && python /opt/SSRFmap/ssrfmap.py --help > /dev/null
 
 # Build gate. Fails if any CA bundle in the image (Debian's, certifi's, pip's vendored copy) still
 # trusts the compromised emSign ECC Root CA - G3, matched by DER sha256 so labels and line wrapping
@@ -58,4 +60,12 @@ RUN python -m pip uninstall -y pip
 WORKDIR /opt/SSRFmap
 ENV HOME=/home/ars0n
 USER ars0n
+# Build gate, run as the user that scans: a small server that fetches any URL it is given has to give a
+# file back through SSRFmap, and the run has to reach its last line.
+RUN printf '%s\r\n' 'GET /?url=x HTTP/1.1' 'Host: 127.0.0.1:8099' '' '' > /tmp/gate.req \
+    && printf '%s\n' 'import http.server, urllib.parse, urllib.request' 'class H(http.server.BaseHTTPRequestHandler):' ' def do_GET(self):' '  url = urllib.parse.unquote(self.path.partition("url=")[2])' '  body = urllib.request.urlopen(url).read() if url else b""' '  self.send_response(200); self.end_headers(); self.wfile.write(body)' 'http.server.HTTPServer(("127.0.0.1", 8099), H).serve_forever()' > /tmp/gate.py \
+    && { python /tmp/gate.py 2> /dev/null & sleep 2; \
+         timeout 60 python /opt/SSRFmap/ssrfmap.py -r /tmp/gate.req -p url -m readfiles --rfiles /etc/passwd > /tmp/gate.out 2>&1; \
+         tail -5 /tmp/gate.out; grep -q 'root:x:0:0' /tmp/gate.out && grep -q 'Requests answered: 2, failed: 0' /tmp/gate.out; } \
+    && rm -rf /tmp/gate.req /tmp/gate.req.log /tmp/gate.req.loot /tmp/gate.py /tmp/gate.out
 ENTRYPOINT ["python", "/opt/SSRFmap/ssrfmap.py"]

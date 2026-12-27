@@ -176,6 +176,12 @@ var vectorCanaries = map[string]CanarySpec{
 			"payloads went somewhere else, which is a defect that has affected every section sharing " +
 			"that code path.",
 	},
+	"lfihunt": {
+		Path: "/lfi", Param: "file", Method: "GET", InsertionPoint: "query",
+		Why: "LFIHunt found no path traversal on a page that returns a password file for a traversal " +
+			"path. It is not testing what it is given, so its clean results mean nothing. Open the " +
+			"stored output to see where it stopped.",
+	},
 	// PARAMETER NAME "cmd", NOT "host". The control was declared against /cmdi?host= and did not fire
 	// on the first full run. Measured, commix 4.2.dev76, controller.py line 314:
 	//
@@ -251,6 +257,13 @@ var vectorCanaries = map[string]CanarySpec{
 			"reaction to four polyglots, so a miss means the polyglots did not arrive: check the trace " +
 			"for a rejected flag, and check that --reportpath still ends in a slash, because TInjA " +
 			"treats it as a prefix and a path without one produces a report file nothing ever reads.",
+	},
+	"pphack": {
+		Path: "/pp/client", Param: "q", Method: "GET", InsertionPoint: "query",
+		Why: "pphack found nothing on a page whose own script writes every query parameter into an " +
+			"object, which is exactly what it looks for. The usual reason is that its browser did not " +
+			"start. Read the output of this run, and check the settings for a custom payload or " +
+			"custom JavaScript that no longer fits.",
 	},
 }
 
