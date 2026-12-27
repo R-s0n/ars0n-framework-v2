@@ -8,7 +8,7 @@ summary: Every outside service the app talks to, and when.
 
 Ars0n Framework v2 runs locally on your computer or on your own server with **zero telemetry, zero usage analytics, zero crash reporting, and zero background phone-home**. When the app sits idle and no scans or session keepers are running, it sends no outbound network requests.
 
-All UI assets (React bundle, fonts, Bootstrap icons, all 225 Docs pages, all 130 methodology lessons, and the entire Knowledge base) ship inside your local containers and work offline without external CDNs.
+All UI assets (React bundle, fonts, Bootstrap icons, all Docs pages, all 130 methodology lessons, and the entire Knowledge base) ship inside your local containers and work offline without external CDNs.
 
 ## Why it matters
 
