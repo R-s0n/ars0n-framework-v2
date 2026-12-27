@@ -194,7 +194,7 @@ var amassWildcardOptions = map[string]WildcardOptionMeta{
 		Flag: "-timeout", Provenance: "measured", Min: wfNum(1), Max: wfNum(1440),
 		Placeholder: "The wildcard runner hardcodes 60, which is SIXTY MINUTES. amass's own default of 0 means no wall-clock cap at all.",
 		Why:         "The single biggest lever on how long a wildcard scan blocks the workflow. The unit is MINUTES; --help says 'Number of minutes to let enumeration run before quitting', and timing confirms it (-timeout 1 finished in 48s while -timeout 0 ran 73s to natural completion).",
-		Danger:      "Two-sided, and both sides are silent. Too small truncates: -timeout 1 returned 15 result lines where -timeout 0 returned 18 on the same target, both exit 0, with nothing marking the run incomplete. Too large, or 0, is unbounded: ExecuteAndParseAmassScan uses plain exec.Command with no context deadline and never kills the child, so nothing else will ever stop it. 0 is refused here for that reason.",
+		Danger:      "Two-sided, and both sides are silent. Too small truncates: -timeout 1 returned 15 result lines where -timeout 0 returned 18 on the same target, both exit 0, with nothing marking the run incomplete. Too large holds up every step after it. If amass has not stopped by itself five minutes after this limit, the framework stops it and keeps what it found. 0 means no limit and is refused.",
 	},
 	"activePorts": {
 		Kind: "list", Group: "Runtime", Label: "Ports used for certificate name grabbing",

@@ -623,7 +623,8 @@ func ExecuteAndParseAmassScan(scanID, domain string) {
 	}
 
 	// Labelled with the scan id so a cancel or timeout stops this run's ephemeral container.
-	runCtx, runCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(60*time.Minute))
+	// Amass ends its own run at -timeout, so ours only steps in when it did not.
+	runCtx, runCancel := RunWithTimeLimit(ctx, amassRunLimit(args))
 	defer runCancel()
 	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, append([]string{"docker"}, args...))
 
@@ -637,22 +638,25 @@ func ExecuteAndParseAmassScan(scanID, domain string) {
 	stopWatch()
 	execTime := time.Since(startTime).String()
 
+	result := stdout.String()
+	limited := false
 	if err != nil {
 		if ScanRunCancelled(ctx) {
 			return
 		}
-		if sc, ok := ScanStopCauseOf(runCtx); ok && sc.By == "limit" {
-			RecordScanStop(ctx, "amass", scanID, sc)
+		result, limited = resultsAtTimeLimit(ctx, runCtx, "amass", scanID, result)
+		if limited && result == "" {
 			UpdateScanStatus(scanID, "cancelled", "", stderr.String(), cmd.String(), execTime)
 			return
 		}
+	}
+	if err != nil && !limited {
 		log.Printf("[ERROR] Amass scan failed for %s: %v", domain, err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
 		UpdateScanStatus(scanID, "error", "", stderr.String(), cmd.String(), execTime)
 		return
 	}
 
-	result := stdout.String()
 	log.Printf("[INFO] Amass scan completed in %s for domain %s", execTime, domain)
 	log.Printf("[DEBUG] Raw output length: %d bytes", len(result))
 

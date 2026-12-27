@@ -579,15 +579,19 @@ func ExecuteAndParseAssetfinderScan(scanID, domain string) {
 	stopWatch()
 	execTime := time.Since(startTime).String()
 
+	result := stdout.String()
+	limited := false
 	if err != nil {
 		if ScanRunCancelled(ctx) {
 			return
 		}
-		if sc, ok := ScanStopCauseOf(runCtx); ok && sc.By == "limit" {
-			RecordScanStop(ctx, "assetfinder", scanID, sc)
+		result, limited = resultsAtTimeLimit(ctx, runCtx, "assetfinder", scanID, result)
+		if limited && result == "" {
 			UpdateAssetfinderScanStatus(scanID, "cancelled", "", stderr.String(), cmd.String(), execTime)
 			return
 		}
+	}
+	if err != nil && !limited {
 		log.Printf("[ERROR] Assetfinder scan failed for %s: %v", domain, err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
 		UpdateAssetfinderScanStatus(scanID, "error", "", stderr.String(), cmd.String(), execTime)
@@ -598,7 +602,6 @@ func ExecuteAndParseAssetfinderScan(scanID, domain string) {
 		return
 	}
 
-	result := stdout.String()
 	log.Printf("[INFO] Assetfinder scan completed in %s for domain %s", execTime, domain)
 	log.Printf("[DEBUG] Raw output length: %d bytes", len(result))
 
@@ -842,16 +845,22 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 	stopGau()
 	execTime := time.Since(startTime).String()
 
+	result := stdout.String()
+	limited := false
 	if err != nil {
-		gauCancel()
 		if ScanRunCancelled(ctx) {
+			gauCancel()
 			return
 		}
-		if sc, ok := ScanStopCauseOf(gauCtx); ok && sc.By == "limit" {
-			RecordScanStop(ctx, "gau", scanID, sc)
+		result, limited = resultsAtTimeLimit(ctx, gauCtx, "gau", scanID, result)
+		if limited && result == "" {
+			gauCancel()
 			UpdateGauScanStatus(scanID, "cancelled", "", wildcardAnnotatedStderr(stderr.String(), configNotes), cmd.String(), execTime)
 			return
 		}
+	}
+	if err != nil && !limited {
+		gauCancel()
 		log.Printf("[ERROR] GAU scan failed for %s: %v", domain, err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
 		UpdateGauScanStatus(scanID, "error", "", wildcardAnnotatedStderr(stderr.String(), configNotes), cmd.String(), execTime)
@@ -859,7 +868,6 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 	}
 	gauCancel()
 
-	result := stdout.String()
 	log.Printf("[INFO] GAU scan completed in %s for domain %s", execTime, domain)
 	log.Printf("[DEBUG] Raw output length: %d bytes", len(result))
 	if stderr.Len() > 0 {
@@ -904,10 +912,13 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 			if ScanRunCancelled(ctx) {
 				return
 			}
-			if sc, ok := ScanStopCauseOf(retryCtx); ok && sc.By == "limit" {
-				RecordScanStop(ctx, "gau", scanID, sc)
+			partial, retryLimited := resultsAtTimeLimit(ctx, retryCtx, "gau", scanID, stdout.String())
+			if retryLimited && partial == "" {
 				UpdateGauScanStatus(scanID, "cancelled", "", wildcardAnnotatedStderr(stderr.String(), configNotes), cmd.String(), time.Since(startTime).String())
 				return
+			}
+			if retryLimited {
+				result = partial
 			}
 		} else {
 			retryCancel()
@@ -1648,15 +1659,19 @@ func ExecuteAndParseSubfinderScan(scanID, domain string) {
 	stopWatch()
 	execTime := time.Since(startTime).String()
 
+	result := stdout.String()
+	limited := false
 	if err != nil {
 		if ScanRunCancelled(ctx) {
 			return
 		}
-		if sc, ok := ScanStopCauseOf(runCtx); ok && sc.By == "limit" {
-			RecordScanStop(ctx, "subfinder", scanID, sc)
+		result, limited = resultsAtTimeLimit(ctx, runCtx, "subfinder", scanID, result)
+		if limited && result == "" {
 			UpdateSubfinderScanStatus(scanID, "cancelled", "", stderr.String(), cmd.String(), execTime)
 			return
 		}
+	}
+	if err != nil && !limited {
 		log.Printf("[ERROR] Subfinder scan failed for %s: %v", domain, err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
 		UpdateSubfinderScanStatus(scanID, "error", "", stderr.String(), cmd.String(), execTime)
@@ -1667,7 +1682,6 @@ func ExecuteAndParseSubfinderScan(scanID, domain string) {
 		return
 	}
 
-	result := stdout.String()
 	log.Printf("[INFO] Subfinder scan completed in %s for domain %s", execTime, domain)
 	log.Printf("[DEBUG] Raw output length: %d bytes", len(result))
 

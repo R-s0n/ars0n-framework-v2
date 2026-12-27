@@ -247,6 +247,12 @@ func activityState(in activityStateInput) activityStateResult {
 		if in.Kind == "vector_scan" && in.CancelRequested {
 			return activityStateResult{State: "cancelled", ForceStopResults: "kept"}
 		}
+		if in.StopReason == "run_time_limit" {
+			return activityStateResult{
+				State:         "partial",
+				ErrorOverride: "Stopped at the run limit. Results found up to then are kept.",
+			}
+		}
 		return activityStateResult{State: "completed"}
 	case "approved":
 		if in.Kind == "scan_approval" {
