@@ -11,41 +11,50 @@ summary: Start only the parts you need.
 
 ## Steps
 
-Combine `docker-compose.yml` with `docker-compose.profiles.yml` and pick the profile that fits your machine:
+### 1. Tell Compose to use the profiles
 
-### Core only (8 containers, lowest memory)
+Put these two lines in the file `.env` in the folder of the framework. Create the file if it is not there. If it has a `COMPOSE_FILE` line already, add `docker-compose.profiles.yml` to that line instead.
 
-Runs only the web UI, Go API, PostgreSQL 18.6, MCP server, Docker broker, session keeper, canary oracle, and `nginx` (plus one-shot `db-init`):
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.profiles.yml up -d
+```text
+COMPOSE_PATH_SEPARATOR=,
+COMPOSE_FILE=docker-compose.yml,docker-compose.profiles.yml
 ```
 
-### Core + Recon scanners (Company and Wildcard workflows, crawling, fuzzing)
+With ready-made images, use `COMPOSE_FILE=docker-compose.yml,docker-compose.ghcr.yml,docker-compose.profiles.yml`. If you have your own `docker-compose.override.yml`, add it to the end of the line.
 
-Adds `subfinder`, `httpx`, `nuclei`, `katana`, `ffuf`, `waf-probe`, `gospider`, `gau`, `waybackurls`, `linkfinder`, `arjun`, `x8`, `dnsx`, `cloud_enum`, `metabigor`, `cewl`, `shuffledns`, `assetfinder`, `github-recon`, and `subdomainizer`:
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.profiles.yml --profile recon up -d
-```
-
-### Core + Active Vector scanners (URL attack steps)
-
-Adds `dalfox`, `domdig`, `xssfuzz`, `sqlmap`, `ghauri`, `sqlidetector`, `commix`, `sstimap`, `tinja`, `lfimap`, `lfihunt`, `recollapse`, `ssrfmap`, `wcvs`, `cacheboom`, `smugglex`, `http2smugl`, `nomore403`, `forbidden`, `graphql-cop`, `clairvoyance`, `graphw00f`, `snallygaster`, `mantra`, `trufflehog`, `git-dumper`, `gittools`, `upload-bypass`, `jwt-tool`, and `pphack`:
+### 2. Start only the core (8 containers, lowest memory)
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.profiles.yml --profile vectors up -d
+docker compose --profile full stop
+docker compose --profile full up --no-start
+docker compose up -d
 ```
 
-### Full stack (all services)
+The first line stops what runs now. The second one creates every scanner without starting it, because `docker-broker` can start a scanner but cannot create one. The third one starts the web UI, Go API, PostgreSQL 18.6, MCP server, Docker broker, session keeper, canary oracle and `nginx`. It also runs `db-init` once.
+
+### 3. Keep more scanners running if you like
+
+A scanner that already runs starts its work a little faster. Each line below also starts a group of scanners.
+
+**Recon scanners** for the Company and Wildcard workflows, crawling and fuzzing: `subfinder`, `httpx`, `nuclei`, `katana`, `ffuf`, `waf-probe`, `gospider`, `gau`, `waybackurls`, `linkfinder`, `arjun`, `x8`, `dnsx`, `cloud_enum`, `metabigor`, `cewl`, `shuffledns`, `assetfinder`, `github-recon`, and `subdomainizer`.
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.profiles.yml --profile full up -d
+docker compose --profile recon up -d
 ```
 
-You can combine `docker-compose.profiles.yml` with `-f docker-compose.ghcr.yml` (for prebuilt pulls) and `-f docker-compose.prod.yml` (for a VPS).
+**Attack scanners** for the URL workflow: `dalfox`, `domdig`, `xssfuzz`, `sqlmap`, `ghauri`, `sqlidetector`, `commix`, `sstimap`, `tinja`, `lfimap`, `lfihunt`, `recollapse`, `ssrfmap`, `wcvs`, `cacheboom`, `smugglex`, `http2smugl`, `nomore403`, `forbidden`, `graphql-cop`, `clairvoyance`, `graphw00f`, `snallygaster`, `mantra`, `trufflehog`, `git-dumper`, `gittools`, `upload-bypass`, `jwt-tool`, and `pphack`.
 
-### Also tune Docker Desktop RAM (Windows and macOS)
+```bash
+docker compose --profile vectors up -d
+```
+
+**Everything:**
+
+```bash
+docker compose --profile full up -d
+```
+
+### 4. Also tune Docker Desktop RAM (Windows and macOS)
 
 If you are on an 8 GB laptop, allocate at least 4 to 6 GB to Docker Desktop (8 GB+ if you have 16 GB host RAM) and stop unused containers after finishing a heavy vector scan.
 
@@ -62,7 +71,7 @@ docker stats --no-stream
 
 ## If something goes wrong
 
-- **Tool fails to start on demand:** The scanner image was never pulled or built on this host. Pull it with `docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull <service>` or build that single service with `docker compose build <service>`.
+- **A scan fails with `the container ... does not exist`:** The scanner was never created. Run `docker compose --profile full up --no-start`. If its image is missing too, run `docker compose --profile full pull` first (ready-made images) or run `build.ps1` or `build.sh` (build from source).
 - **Browser-heavy tools (`domdig`, `session-keeper`, screenshots) crash with OOM:** Close other heavy scans running at the same time or increase Docker memory allocation.
 
 ## Related pages

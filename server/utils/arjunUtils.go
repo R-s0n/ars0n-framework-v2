@@ -251,10 +251,8 @@ func ExecuteArjunScan(scanID, scopeTargetID string) {
 		_ = UnmarshalConfigTolerant(configJSON, &config)
 	}
 
-	// Overlay the framework's stored credentials for this target's own host. Without this, arjun is
-	// authenticated only by whatever was pasted into its config, which on a target issuing
-	// short-lived tokens is guaranteed to be dead before a full pass finishes. See ParamAuthHeaders.
-	config.Headers = ParamAuthHeaders(scopeTargetID, config.Headers)
+	// The stored credentials, asked for one host at a time as each pass starts. See ParamAuthHeaders.
+	auth := LoadScopedAuthContext(scopeTargetID)
 
 	sel, err := SelectParamEnumTargets(ctx, scopeTargetID,
 		ParamTargetOptions{Tool: "arjun", IncludeScripts: config.IncludeScripts})
@@ -289,7 +287,7 @@ func ExecuteArjunScan(scanID, scopeTargetID string) {
 			cancelled = true
 			break
 		}
-		gr, out, cmdStr, n := runArjunGroup(ctx, scanID, scopeTargetID, config, g)
+		gr, out, cmdStr, n := runArjunGroup(ctx, scanID, scopeTargetID, config, auth, g)
 		found += n
 		processed += len(g.Targets)
 		results = append(results, gr)
@@ -353,7 +351,7 @@ func ExecuteArjunScan(scanID, scopeTargetID string) {
 
 // runArjunGroup runs one verb group and stores whatever it found.
 func runArjunGroup(ctx context.Context, scanID, scopeTargetID string, config ArjunConfig,
-	g VerbGroup) (paramEnumGroupResult, string, string, int) {
+	auth *ScopedAuthContext, g VerbGroup) (paramEnumGroupResult, string, string, int) {
 
 	res := paramEnumGroupResult{Label: g.Label, Mode: g.Mode, Endpoints: len(g.Targets)}
 
@@ -361,8 +359,10 @@ func runArjunGroup(ctx context.Context, scanID, scopeTargetID string, config Arj
 	// both pick up the same POST overrides, which is the intent: they are one decision about
 	// how hard to hit body routes, not two.
 	config = config.ForVerb(g.Verb)
+	// After the per-verb settings, which can replace the headers.
+	config.Headers = ParamAuthHeaders(auth, g.Host, config.Headers)
 
-	safeLabel := strings.NewReplacer(" ", "_", "(", "", ")", "").Replace(g.Label)
+	safeLabel := safeGroupLabel(g.Label)
 	urlsFile := fmt.Sprintf("/tmp/arjun_urls_%s_%s.txt", scanID, safeLabel)
 	outputFile := fmt.Sprintf("/tmp/arjun_output_%s_%s.json", scanID, safeLabel)
 	defer func() {
@@ -373,7 +373,7 @@ func runArjunGroup(ctx context.Context, scanID, scopeTargetID string, config Arj
 
 	urls := make([]string, 0, len(g.Targets))
 	for _, t := range g.Targets {
-		urls = append(urls, t.URL)
+		urls = append(urls, t.RequestURL())
 	}
 	if err := writeContainerFile(ctx, "ars0n-framework-v2-arjun-1", urlsFile, strings.Join(urls, "\n")+"\n"); err != nil {
 		res.Failed, res.Detail = true, fmt.Sprintf("could not write URL list: %v", err)
@@ -416,7 +416,9 @@ func runArjunGroup(ctx context.Context, scanID, scopeTargetID string, config Arj
 }
 
 func buildArjunArgs(config ArjunConfig, mode, urlsFile, outputFile string) []string {
-	args := []string{"-i", urlsFile, "-o", outputFile}
+	// Arjun opens each URL once first and then works on wherever that led. Following a redirect there
+	// would move the whole pass, headers included, to a host nobody checked.
+	args := []string{"-i", urlsFile, "-o", outputFile, "--disable-redirects"}
 
 	if config.Threads > 0 {
 		args = append(args, "-t", fmt.Sprintf("%d", config.Threads))
@@ -521,6 +523,7 @@ func parseArjunOutputBytes(ctx context.Context, data []byte, scanID, scopeTarget
 		if method != "GET" {
 			paramType = "body"
 		}
+		url = g.EndpointURL(url)
 		for _, name := range r.Params {
 			if strings.TrimSpace(name) == "" {
 				continue

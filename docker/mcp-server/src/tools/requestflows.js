@@ -142,7 +142,7 @@ const replayRequestSchema = z.object({
 
   target_id: z.string().uuid().optional().describe(
     'search_captures / list_findings: the URL scope target UUID. On load_finding it is optional ' +
-    'and only narrows the search.'),
+    'and only narrows the search. On send without a base_url it decides http or https.'),
   capture_id: z.string().uuid().optional().describe(
     'get_capture: the capture\'s own UUID, the "id" field search_captures returns. It is not the ' +
     'scope target id and not a flow id.'),
@@ -208,7 +208,8 @@ const replayRequestSchema = z.object({
   base_url: z.string().optional().describe(
     'send: scheme://host to aim the bytes at, e.g. https://app.example.com. It WINS over the ' +
     'request\'s own Host header, which is how you re-point a captured request at another ' +
-    'environment without editing it. Required only when the request carries no Host header.'),
+    'environment without editing it. Required only when the request carries no Host header. Without ' +
+    'it and without target_id the request goes over https.'),
   raw_mode: z.boolean().optional().describe(
     'send: send the bytes as typed instead of recomputing Content-Length to match the body. Turn ' +
     'this ON for a request-smuggling probe, where the disagreement between Content-Length and ' +
@@ -328,6 +329,7 @@ async function replayRequest(params) {
         res = await apiPost('/replay-request/send', {
           raw_request: params.raw_request,
           base_url: params.base_url || '',
+          scope_target_id: params.target_id || '',
           raw_mode: Boolean(params.raw_mode),
           follow_redirects: Boolean(params.follow_redirects),
           max_redirects: params.max_redirects || 0,

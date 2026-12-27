@@ -484,7 +484,7 @@ func CreateAttackVector(w http.ResponseWriter, r *http.Request) {
 
 // schemeForHost says whether a request that names only its host goes over http or https. hostHeader is
 // the Host header's value, port included. The scope target knows best, then whatever was already seen
-// on that host.
+// on that host, then resolveBaseURL's rule for a host nobody has seen yet.
 func schemeForHost(ctx context.Context, scopeTargetID, hostHeader string) string {
 	host, portText, _ := strings.Cut(strings.ToLower(strings.TrimSpace(hostHeader)), ":")
 	port, _ := strconv.Atoi(strings.TrimSpace(portText))
@@ -500,12 +500,10 @@ func schemeForHost(ctx context.Context, scopeTargetID, hostHeader string) string
 	var target string
 	_ = dbPool.QueryRow(ctx, `SELECT scope_target FROM scope_targets WHERE id = $1`,
 		scopeTargetID).Scan(&target)
-	targetScheme := ""
 	if u, err := url.Parse(strings.TrimSpace(target)); err == nil && strings.EqualFold(u.Hostname(), host) &&
 		(u.Scheme == "http" || u.Scheme == "https") {
-		targetScheme = u.Scheme
 		if _, targetPort := splitHostPort(u); targetPort == port {
-			return targetScheme
+			return u.Scheme
 		}
 	}
 
@@ -523,8 +521,8 @@ func schemeForHost(ctx context.Context, scopeTargetID, hostHeader string) string
 		ORDER BY rank, scheme DESC LIMIT 1`, scopeTargetID, host, port).Scan(&seen) == nil {
 		return seen
 	}
-	if targetScheme != "" {
-		return targetScheme
+	if strings.HasPrefix(resolveBaseURL("GET / HTTP/1.1\r\nHost: "+hostHeader+"\r\n\r\n", target), "http://") {
+		return "http"
 	}
 	return "https"
 }
@@ -1002,9 +1000,14 @@ func DeleteAttackVector(w http.ResponseWriter, r *http.Request) {
 	if restore {
 		clause = "deleted_at = NULL"
 	}
-	if _, err := dbPool.Exec(context.Background(),
-		`UPDATE attack_vectors SET `+clause+` WHERE id = $1`, id); err != nil {
+	tag, err := dbPool.Exec(context.Background(),
+		`UPDATE attack_vectors SET `+clause+` WHERE id = $1`, id)
+	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		writeJSONError(w, http.StatusNotFound, "unknown_vector", "There is no attack vector with this id.")
 		return
 	}
 	json.NewEncoder(w).Encode(map[string]interface{}{"deleted": !restore, "restored": restore})

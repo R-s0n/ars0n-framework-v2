@@ -192,7 +192,7 @@ function loudBlock(targetId, axisOffset, goal, coverageFragment) {
       'positive control, a session that is not expired (read the token exp), request count greater than ' +
       'zero. A clean row on a dead session or an unsent scan measured the wall, not the app.',
     you_have_not_tried: pickAxes(axisOffset),
-    next_move: 'Go back to enumeration now: manage_fuzz for new endpoints and FUZZ-in-path content ' +
+    next_move: 'Go back to enumeration now: manage_fuzz for new endpoints with {{p01}} in the path, for content ' +
       'discovery, manage_param_enum for hidden params, then the header and value axes by hand. Or call ' +
       `whats_next${idPart} for the target-specific next move. The next move is always available.`,
     not_a_stop: 'If you are genuinely blocked on the operator (a second account, an APK, a scope ruling, ' +

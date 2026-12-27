@@ -1012,8 +1012,41 @@ func firstKnownSQL(column string) string {
 	return `(ARRAY_AGG(` + column + ` ORDER BY source_rank) FILTER (WHERE ` + column + `::text <> ''))[1] as ` + column
 }
 
+// renameOldWebServers gives web servers from before webServerIdentifierSQL their new name, so that the
+// rebuild updates the row and its id stays valid in a saved Nuclei selection. The old names could list
+// one server several times: the row that is selected keeps its id, and the others are removed as unseen.
+func renameOldWebServers(ctx context.Context, tx pgx.Tx, scopeTargetID string) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE consolidated_attack_surface_assets asset
+		SET asset_identifier = renamed.identifier
+		FROM (
+			SELECT DISTINCT ON (named.identifier) named.id, named.identifier
+			FROM (
+				SELECT id, asset_identifier, `+webServerIdentifierSQL("url", "asset_identifier")+` as identifier
+				FROM consolidated_attack_surface_assets
+				WHERE scope_target_id = $1::uuid AND asset_type = 'live_web_server'
+				AND COALESCE(source, 'consolidate') <> 'manual'
+			) named
+			WHERE named.identifier <> named.asset_identifier
+			AND NOT EXISTS (
+				SELECT 1 FROM consolidated_attack_surface_assets taken
+				WHERE taken.scope_target_id = $1::uuid AND taken.asset_type = 'live_web_server'
+				AND taken.asset_identifier = named.identifier
+			)
+			ORDER BY named.identifier, named.id::text IN (
+				SELECT unnest(targets) FROM nuclei_configs WHERE scope_target_id = $1::uuid
+			) DESC, named.id
+		) renamed
+		WHERE asset.id = renamed.id`, scopeTargetID)
+	return err
+}
+
 func consolidateLiveWebServers(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int, error) {
 	log.Printf("[LIVE WEB SERVER CONSOLIDATION] Starting live web server consolidation for scope target: %s", scopeTargetID)
+
+	if err := renameOldWebServers(ctx, tx, scopeTargetID); err != nil {
+		return 0, err
+	}
 
 	// Debug query to check data availability
 	debugQuery := `

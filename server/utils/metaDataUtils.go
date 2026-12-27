@@ -304,33 +304,16 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 			}
 		}
 	} else {
-		var httpxResults string
-		err = dbPool.QueryRow(context.Background(), `
-			SELECT result 
-			FROM httpx_scans 
-			WHERE scope_target_id = $1 
-			AND status = 'success' 
-			ORDER BY created_at DESC 
-			LIMIT 1`, scopeTargetID).Scan(&httpxResults)
+		liveServers, err := LatestLiveWebServers(context.Background(), scopeTargetID)
 		if err != nil {
 			log.Printf("[ERROR] Failed to get httpx results: %v", err)
 			UpdateMetaDataScanStatus(scanID, "error", "", noLiveServersReason(err), "", time.Since(startTime).String())
 			return
 		}
 
-		for _, line := range strings.Split(httpxResults, "\n") {
-			if line == "" {
-				continue
-			}
-			var result struct {
-				URL string `json:"url"`
-			}
-			if err := json.Unmarshal([]byte(line), &result); err != nil {
-				log.Printf("[WARN] Failed to parse httpx result line for scan ID %s: %v", scanID, err)
-				continue
-			}
-			if result.URL != "" && (strings.HasPrefix(result.URL, "http://") || strings.HasPrefix(result.URL, "https://")) {
-				urls = append(urls, result.URL)
+		for _, address := range liveServers {
+			if strings.HasPrefix(address, "http://") || strings.HasPrefix(address, "https://") {
+				urls = append(urls, address)
 			}
 		}
 	}
@@ -377,7 +360,7 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 	stepFailed := func(step, reason string) {
 		failedSteps = append(failedSteps, step+": "+reason)
 	}
-	var shotErrors string
+	var shotErrors, shotNote string
 
 	// Run screenshots if enabled
 	if runScreenshots {
@@ -401,6 +384,7 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 		writeCmd.Stdin = strings.NewReader(strings.Join(urls, "\n") + "\n")
 		var writeStderr bytes.Buffer
 		writeCmd.Stderr = &writeStderr
+		started, limited := false, false
 		if writeErr := writeCmd.Run(); writeErr != nil {
 			err = writeErr
 			log.Printf("[WARN] Failed to write screenshot URL list %s for scan ID %s: %v (stderr: %s)", urlsPath, scanID, writeErr, writeStderr.String())
@@ -411,8 +395,11 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 			if argErr != nil {
 				err = argErr
 				log.Printf("[WARN] Invalid screenshot command args for scan ID %s: %v", scanID, argErr)
+			} else if releaseSlot, ok := takeHeadlessSlot(runCtx, "metadata", scanID); !ok {
+				err = runCtx.Err()
 			} else {
-				shotCtx, shotCancel := context.WithTimeout(runCtx, ScanWallClockTimeout(30*time.Minute))
+				started = true
+				shotCtx, shotCancel := RunWithTimeLimit(runCtx, screenshotTimeLimit(len(urls), defaultScreenshotPages))
 				nucleiArgs = append(nucleiArgs, shots.templateArgs()...)
 				screenshotCmd, stopShot := NewTaggedDockerCommand(shotCtx, scanID, append([]string{"docker"}, nucleiArgs...))
 
@@ -427,23 +414,36 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 				err = screenshotCmd.Run()
 				shotErrors = screenshotStderr.String()
 				stopShot()
+				if cause, ok := ScanStopCauseOf(shotCtx); ok && cause.By == "limit" {
+					limited = true
+				}
 				shotCancel()
+				releaseSlot()
 			}
 		}
 		if err != nil {
 			log.Printf("[WARN] Screenshot command failed for scan ID %s: %v (continuing with other steps)", scanID, err)
-			if runCtx.Err() == nil {
+		}
+		if runCtx.Err() == nil {
+			var stored, missing []string
+			var collectErr error
+			if started {
+				// A run that failed or was cut off still left the images it took before that.
+				stored, missing, collectErr = shots.collect(context.Background(), scopeTargetID, urls)
+				log.Printf("[INFO] Stored %d screenshots for scan ID: %s", len(stored), scanID)
+			}
+			switch {
+			case limited:
+				stepFailed("screenshots", fmt.Sprintf("stopped at the time limit after %d of %d pages", len(stored), len(urls)))
+			case err != nil:
 				stepFailed("screenshots", nucleiFailureReason(err, shotErrors))
-			}
-		} else {
-			log.Printf("[INFO] Screenshots captured successfully for scan ID: %s, processing files...", scanID)
-
-			stored, collectErr := shots.collect(context.Background(), scopeTargetID, urls)
-			if collectErr != nil {
-				log.Printf("[WARN] Screenshots of scan %s: %v (continuing with other steps)", scanID, collectErr)
+			case collectErr != nil:
 				stepFailed("screenshots", collectErr.Error())
+			case len(stored) == 0:
+				stepFailed("screenshots", missingScreenshotsNote(missing, len(urls)))
+			default:
+				shotNote = missingScreenshotsNote(missing, len(urls))
 			}
-			log.Printf("[INFO] Stored %d screenshots for scan ID: %s", len(stored), scanID)
 		}
 	} else {
 		log.Printf("[INFO] Screenshot capture skipped (disabled in config)")
@@ -751,7 +751,7 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 		scanID,
 		"success",
 		"",
-		"",
+		shotNote,
 		"",
 		time.Since(startTime).String(),
 	)

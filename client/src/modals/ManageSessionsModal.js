@@ -374,6 +374,7 @@ export default function ManageSessionsModal({
       probe_kind: (k.success_probe && k.success_probe.kind) || 'bearer',
       probe_value: (k.success_probe && k.success_probe.value) || '',
       username: k.username || '',
+      stored_username: k.username || '',
       password: '',
       auto_login_enabled: k.auto_login_enabled === true,
       has_credentials: k.has_credentials === true,
@@ -399,11 +400,16 @@ export default function ManageSessionsModal({
     setError('');
     setNotice('');
     try {
-      if (loginCfg.password !== '') {
+      const username = loginCfg.username.trim();
+      const usernameChanged = username !== loginCfg.stored_username;
+      if (usernameChanged && loginCfg.password === '' && !loginCfg.has_credentials) {
+        throw new Error('enter the password too. None is stored for this keeper yet.');
+      }
+      if (loginCfg.password !== '' || usernameChanged) {
         const credRes = await fetch(`/api/session-keepers/${loginCfg.keeper_id}/credentials`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: loginCfg.username.trim(), password: loginCfg.password }),
+          body: JSON.stringify({ username, password: loginCfg.password }),
         });
         if (!credRes.ok) throw new Error((await credRes.text()) || `framework returned ${credRes.status}`);
       }
@@ -586,10 +592,10 @@ export default function ManageSessionsModal({
       setDomainDraft('');
       if (!form.id && created && created.id) {
         setForm((prev) => ({ ...prev, id: created.id, scope_domains: domains, has_value: true }));
-        setNotice('Token saved. It is now available to every tool that sends authenticated requests.');
+        setNotice(created.detail || 'Token saved. It is now available to every tool that sends authenticated requests.');
       } else {
         setForm((prev) => ({ ...prev, scope_domains: domains }));
-        setNotice('Token updated.');
+        setNotice(created?.detail ? `Token updated. ${created.detail}` : 'Token updated.');
       }
     } catch (e) {
       setError(e.message);
@@ -631,6 +637,7 @@ export default function ManageSessionsModal({
       const data = await res.json();
       const parsed = Array.isArray(data) ? data : (data.tokens || []);
       setPasteResult(parsed);
+      if (data.detail) setNotice(data.detail);
       await fetchTokens();
       if (parsed.length === 0) {
         setNotice('Nothing recognisable in that text. A Set-Cookie line, Cookie header, or name=value list all work.');
@@ -935,7 +942,7 @@ export default function ManageSessionsModal({
                     <div>
                       <strong className="af-a5-card-title">Session keepers</strong>
                       <div className="af-a5-hint">
-                        A headless browser that keeps a short-lived bearer token fresh hands-free.
+                        A headless browser that reloads the app to keep its session alive and stores each fresh token.
                       </div>
                     </div>
                     <Button tier="secondary" size="sm" disabled={busy} onClick={fetchKeepers}>
@@ -1022,7 +1029,7 @@ export default function ManageSessionsModal({
                             value={loginCfg.probe_kind}
                             onChange={(e) => setLoginCfg({ ...loginCfg, probe_kind: e.target.value })}
                           >
-                            <option value="bearer">Fresh bearer harvested (default)</option>
+                            <option value="bearer">Signed in to the app (default)</option>
                             <option value="url">URL contains</option>
                             <option value="selector">Element matches</option>
                             <option value="cookie">Cookie is set</option>
@@ -1134,7 +1141,8 @@ export default function ManageSessionsModal({
                     </Button>
                   </div>
                   <div className="af-a5-hint">
-                    Paste a <code>Set-Cookie</code> line, a <code>Cookie</code> header, or a <code>a=1; b=2</code> string.
+                    Paste a <code>Set-Cookie</code> line, a <code>Cookie</code> header, a <code>a=1; b=2</code> string, or a request copied as cURL from your browser.
+                    To keep two accounts, give each one its own name.
                   </div>
                   <Form.Control
                     as="textarea"
@@ -1150,7 +1158,7 @@ export default function ManageSessionsModal({
                       {renderFlowSelect(pasteFlowId, setPasteFlowId, 'paste-flow')}
                     </div>
                     <div>
-                      <Form.Label className="af-a5-hint mb-1">Name prefix (optional)</Form.Label>
+                      <Form.Label className="af-a5-hint mb-1">Account name (optional)</Form.Label>
                       <Form.Control
                         size="sm"
                         placeholder="e.g. admin session"

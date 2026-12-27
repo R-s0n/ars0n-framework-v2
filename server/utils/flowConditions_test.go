@@ -81,7 +81,7 @@ func (c *condRunner) deps() flowRunDeps {
 		c.clock = time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
 	}
 	return flowRunDeps{
-		send: func(raw, baseURL string, jar http.CookieJar, timeout time.Duration) (int, map[string][]string, string, float64, error) {
+		send: func(raw, baseURL string, jar http.CookieJar, timeout time.Duration) (int, map[string][]string, string, string, float64, error) {
 			c.sent = append(c.sent, raw)
 			c.jars = append(c.jars, jar)
 			// A send costs time, so a wall-clock cap can actually be reached in a test.
@@ -102,7 +102,7 @@ func (c *condRunner) deps() flowRunDeps {
 				}
 				body = c.bodies[bi]
 			}
-			return status, c.headers, body, 12.0, c.sendErr
+			return status, c.headers, body, "", 12.0, c.sendErr
 		},
 		persist: func(stepID string, status int, headers map[string][]string, body string, ms float64, errStr string) error {
 			c.persisted = append(c.persisted, stepID)

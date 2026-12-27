@@ -486,7 +486,7 @@ var findingExplanations = map[string]FindingExplanation{
 			"Confirm it is the PROTOTYPE and not one object: an empty object literal should inherit the value.",
 			"Load the same page WITHOUT the payload and repeat. The property must be absent.",
 			"If the check fails, reload a few times before concluding anything: pphack is flaky and so is the underlying race.",
-			"To turn it into an impact, find a gadget: somewhere the page reads a property it never set. On this target searchLogger.js reads config.transport_url and assigns it to a script src.",
+			"To turn it into an impact, find a gadget: somewhere the page reads a property it never set. One example is a setting it uses as the src of a script it adds.",
 		},
 		References: []string{
 			"https://portswigger.net/web-security/prototype-pollution",
@@ -506,7 +506,7 @@ var findingExplanations = map[string]FindingExplanation{
 			"Confirm it is the PROTOTYPE and not one object: an empty object literal should inherit the value.",
 			"Load the same page WITHOUT the payload and repeat. The property must be absent.",
 			"If the check fails, reload a few times before concluding anything: pphack is flaky and so is the underlying race.",
-			"To turn it into an impact, find a gadget: somewhere the page reads a property it never set. On this target searchLogger.js reads config.transport_url and assigns it to a script src.",
+			"To turn it into an impact, find a gadget: somewhere the page reads a property it never set. One example is a setting it uses as the src of a script it adds.",
 		},
 		References: []string{
 			"https://portswigger.net/web-security/prototype-pollution",

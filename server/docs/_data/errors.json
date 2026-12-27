@@ -25,8 +25,8 @@
     "area": "Install",
     "what_you_see": "The app does not start because port 80 is busy",
     "why": "Another program on your computer is already listening on port 80.",
-    "fix": "Stop the other program, or override the published port in a docker-compose.override.yml file (for example 8080:80).",
-    "code": "services:\n  nginx:\n    ports:\n      - \"8080:80\"",
+    "fix": "Stop the other program, or put a free port in the file .env in the folder of the framework. Then run docker compose up -d and open http://localhost:8080.",
+    "code": "ARS0N_HTTP_PORT=8080",
     "tools": []
   },
   {

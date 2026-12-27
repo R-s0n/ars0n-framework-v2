@@ -27,6 +27,24 @@
 
 $ErrorActionPreference = 'Continue'
 
+# Without these checks the base images build for minutes before the first compose command fails.
+docker compose version *> $null
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "!!! Docker Compose v2 is missing. Install or update Docker Desktop."
+    exit 1
+}
+docker info *> $null
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "!!! Docker does not answer. Start Docker Desktop and wait until it is ready."
+    exit 1
+}
+# Every profile, so a low-memory install gets the images of its stopped scanners too.
+$services = docker compose --profile '*' config --services
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "Could not read services from docker-compose.yml. Run this from the folder that contains it."
+    exit 1
+}
+
 $bases = @(
     @{ Tag = "ars0n-base-alpine:v2";        Context = "docker/_bases/alpine" },
     @{ Tag = "ars0n-base-debian:v2";        Context = "docker/_bases/debian" },
@@ -53,12 +71,6 @@ foreach ($b in $bases) {
         $attempt++
         Start-Sleep -Seconds 8
     }
-}
-
-$services = docker compose config --services
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "Could not read services from docker-compose.yml. Run this from the folder that contains it."
-    exit 1
 }
 
 Write-Host ">>> Building service images sequentially (avoids parallel-build races; cached layers are instant)..."
@@ -92,6 +104,17 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host ">>> All images built. Starting the stack..."
+# Compose skips the scanners of a profile that is not active. Create them stopped, so that the
+# docker-broker can start each one when a scan needs it.
+if ((docker compose config --profiles) -contains 'full') {
+    docker compose --profile full up --no-start
+    if ($LASTEXITCODE -ne 0) { Write-Host "!!! Could not create the scanner containers; see output above."; exit 1 }
+}
 docker compose up -d
-if ($LASTEXITCODE -ne 0) { Write-Host "!!! 'docker compose up -d' failed; see output above."; exit 1 }
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "!!! The images are built, but the stack did not start. See the error above."
+    Write-Host "!!! For 'port is already allocated', put a free port in .env, for example ARS0N_HTTP_PORT=8080,"
+    Write-Host "!!! and run: docker compose up -d"
+    exit 1
+}
 Write-Host ">>> Done. Check status with: docker compose ps"

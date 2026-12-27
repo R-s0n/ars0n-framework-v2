@@ -84,10 +84,13 @@ func loadVectorSectionSettings(ctx context.Context, scopeTargetID, category stri
 	if category == "redirect-ssrf" && !sectionWebhookConfigured(out) &&
 		strings.TrimSpace(stringifySetting(out["listeningWebhookURL"])) == "" {
 		if global := loadGlobalOOBWebhookSectionMap(ctx); len(global) > 0 {
+			// The URLs and the auth header are one set. Mixed, the global key would go to this
+			// target's own results URL.
+			for _, k := range []string{"listeningWebhookURL", "resultsWebhookURL", "resultsAuthHeader", "webhookProvider", "webhookPollAfterParam"} {
+				delete(out, k)
+			}
 			for k, v := range global {
-				if _, exists := out[k]; !exists {
-					out[k] = v
-				}
+				out[k] = v
 			}
 		}
 	}

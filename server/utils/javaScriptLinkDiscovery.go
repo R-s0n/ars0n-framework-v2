@@ -380,16 +380,7 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 			len(gospiderSettings), gospiderScopeTargetID)
 	}
 
-	var httpxResults string
-	err := dbPool.QueryRow(context.Background(), `
-		SELECT result FROM httpx_scans 
-		WHERE scope_target_id = (
-			SELECT scope_target_id FROM gospider_scans WHERE scan_id = $1
-		)
-		AND status = 'success'
-		ORDER BY created_at DESC 
-		LIMIT 1`, scanID).Scan(&httpxResults)
-
+	httpxResults, err := LatestHttpxResult(ctx, gospiderScopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get httpx results: %v", err)
 		updateGoSpiderScanStatus(scanID, "error", "", noLiveServersReason(err), "", time.Since(startTime).String(), "")
@@ -956,26 +947,16 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 		return
 	}
 
-	var httpxResults string
-	err := dbPool.QueryRow(ctx, `
-		SELECT result FROM httpx_scans 
-		WHERE scope_target_id = (
-			SELECT scope_target_id FROM subdomainizer_scans WHERE scan_id = $1
-		)
-		AND status = 'success'
-		ORDER BY created_at DESC 
-		LIMIT 1`, scanID).Scan(&httpxResults)
-
-	if err != nil {
-		log.Printf("[ERROR] Failed to get httpx results: %v", err)
-		updateSubdomainizerScanStatus(scanID, "error", "", noLiveServersReason(err), "", time.Since(startTime).String(), "")
-		return
-	}
-
 	var subdomainizerScopeTargetID string
 	if err := dbPool.QueryRow(ctx,
 		`SELECT scope_target_id FROM subdomainizer_scans WHERE scan_id = $1`, scanID).Scan(&subdomainizerScopeTargetID); err != nil {
 		log.Printf("[WARN] Could not resolve scope target for Subdomainizer scan %s, running on tool defaults: %v", scanID, err)
+	}
+	httpxResults, err := LatestHttpxResult(ctx, subdomainizerScopeTargetID)
+	if err != nil {
+		log.Printf("[ERROR] Failed to get httpx results: %v", err)
+		updateSubdomainizerScanStatus(scanID, "error", "", noLiveServersReason(err), "", time.Since(startTime).String(), "")
+		return
 	}
 	subdomainizerTool, subdomainizerSettings := wildcardRunnerSettings(subdomainizerScopeTargetID, "subdomainizer")
 	if len(subdomainizerSettings) > 0 {

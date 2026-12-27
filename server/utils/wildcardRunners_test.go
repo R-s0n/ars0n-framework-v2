@@ -425,15 +425,14 @@ func nucleiScreenshotDefaultArgv() []string {
 		"-t", "/root/nuclei-templates/headless/screenshot.yaml",
 		"-list", "/urls.txt",
 		"-headless",
-		"-c", "25",
+		"-hbs", "5",
 		"-rl", "150",
 		"-timeout", "10",
 		"-retries", "1",
-		"-bs", "25",
 	}
 }
 
-func TestNucleiScreenshotDefaultCommandIsUnchanged(t *testing.T) {
+func TestNucleiScreenshotDefaultCommand(t *testing.T) {
 	tool := wildcardTestTool(t, "nuclei-screenshot")
 
 	argv, notes := buildNucleiScreenshotCommand("", "", tool, map[string]any{})
@@ -451,12 +450,12 @@ func TestNucleiScreenshotSettingReachesTheCommandLine(t *testing.T) {
 	tool := wildcardTestTool(t, "nuclei-screenshot")
 
 	argv, _ := buildNucleiScreenshotCommand("", "", tool, map[string]any{
-		"concurrency":  5,
+		"concurrency":  8,
 		"rateLimit":    20,
 		"systemChrome": true,
 	})
-	if got := argvValue(argv, "-c"); got != "5" {
-		t.Errorf("concurrency did not reach the command line: -c is %q", got)
+	if got := argvValue(argv, "-hbs"); got != "8" {
+		t.Errorf("concurrency did not reach the command line: -hbs is %q", got)
 	}
 	if got := argvValue(argv, "-rl"); got != "20" {
 		t.Errorf("rateLimit did not reach the command line: -rl is %q", got)
@@ -464,13 +463,19 @@ func TestNucleiScreenshotSettingReachesTheCommandLine(t *testing.T) {
 	if !argvHas(argv, "-sc") {
 		t.Errorf("systemChrome did not reach the command line: %s", strings.Join(argv, " "))
 	}
-	if strings.Count(strings.Join(argv, " "), " -c ") != 1 {
-		t.Errorf("the runner's hardcoded -c survived alongside the setting: %s", strings.Join(argv, " "))
+	if strings.Count(strings.Join(argv, " "), " -hbs ") != 1 {
+		t.Errorf("the runner's hardcoded -hbs survived alongside the setting: %s", strings.Join(argv, " "))
 	}
-	// bulkSize was not configured, so the runner's own value is still there. Wiring one option must
+	// retries was not configured, so the runner's own value is still there. Wiring one option must
 	// not disturb the others.
-	if got := argvValue(argv, "-bs"); got != "25" {
-		t.Errorf("an unconfigured flag changed: -bs is %q, want the runner's 25", got)
+	if got := argvValue(argv, "-retries"); got != "1" {
+		t.Errorf("an unconfigured flag changed: -retries is %q, want the runner's 1", got)
+	}
+
+	// A value stored before the limit existed may be far above what the container can hold.
+	argv, notes := buildNucleiScreenshotCommand("", "", tool, map[string]any{"concurrency": 90})
+	if got := argvValue(argv, "-hbs"); got != "20" || len(notes) == 0 {
+		t.Errorf("-hbs is %q with notes %v, want it lowered to 20 and said", got, notes)
 	}
 }
 

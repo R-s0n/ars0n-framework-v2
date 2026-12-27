@@ -152,6 +152,12 @@ func RunHttpxScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A caller that sends no settings gets the ones saved for the target, so the page, MCP and Auto scan
+	// all probe the same ports.
+	if payload.Config == nil {
+		payload.Config = storedHttpxConfig(r.Context(), scopeTargetID)
+	}
+
 	scanID := uuid.New().String()
 	log.Printf("[DEBUG] Generated new scan ID: %s", scanID)
 
@@ -181,6 +187,12 @@ func RunHttpxScan(w http.ResponseWriter, r *http.Request) {
 // liveness check and is the kind of load a program's "no service degradation" rule forbids. Anyone
 // who wants the wide sweep passes the ports explicitly.
 var defaultHttpxPorts = []int{443}
+
+const defaultHttpxRetries = 2
+
+// defaultHttpxMatchCodes is every status code a web server answers with, so by default httpx keeps
+// any server that answers at all.
+const defaultHttpxMatchCodes = "100,101,200,201,202,203,204,205,206,207,208,226,300,301,302,303,304,305,307,308,400,401,402,403,404,405,406,407,408,409,410,411,412,413,414,415,416,417,418,421,422,423,424,426,428,429,431,451,500,501,502,503,504,505,506,507,508,510,511"
 
 // ExecuteAndParseHttpxScan runs the httpx scan and processes its results
 func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig) {
@@ -266,9 +278,9 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 
 	ports := append([]int(nil), defaultHttpxPorts...)
 	timeout := 10
-	retries := 2
+	retries := defaultHttpxRetries
 	threads := 0
-	matchCodes := "100,101,200,201,202,203,204,205,206,207,208,226,300,301,302,303,304,305,307,308,400,401,402,403,404,405,406,407,408,409,410,411,412,413,414,415,416,417,418,421,422,423,424,426,428,429,431,451,500,501,502,503,504,505,506,507,508,510,511"
+	matchCodes := defaultHttpxMatchCodes
 
 	if scanConfig != nil {
 		if len(scanConfig.Ports) > 0 {
@@ -593,42 +605,39 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 		return
 	}
 
-	resultStr := string(result)
-	if resultStr == "" {
-		log.Printf("[INFO] No results found in output file")
-		UpdateHttpxScanStatus(scanID, "completed", "", "No results found", cmd.String(), execTime)
-		return
-	}
-	// Process results and update target URLs
-	var liveURLs []string
-	lines := strings.Split(resultStr, "\n")
-	for _, line := range lines {
-		if line == "" {
-			continue
-		}
+	status, resultStr, notes := storeHttpxResults(context.Background(), scopeTargetID, domain, string(result), domainsToScan, ports, scanConfig)
+	UpdateHttpxScanStatus(scanID, status, resultStr, strings.TrimSpace(notes+"\n"+stderr.String()), cmd.String(), execTime)
+	log.Printf("[INFO] HTTPX scan completed in %s", execTime)
+}
 
-		var httpxResult map[string]interface{}
-		if err := json.Unmarshal([]byte(line), &httpxResult); err != nil {
-			log.Printf("[WARN] Failed to parse result line: %v", err)
-			continue
-		}
-
-		if url, ok := httpxResult["url"].(string); ok {
-			liveURLs = append(liveURLs, url)
-			if err := UpdateTargetURLFromHttpx(scopeTargetID, httpxResult); err != nil {
-				log.Printf("[WARN] Failed to store URL %s: %v", url, err)
-			}
+// storeHttpxResults saves what a finished httpx run found as the target's live web servers, and
+// returns the scan's status, the result text later tools read, and what to say about the run.
+func storeHttpxResults(ctx context.Context, scopeTargetID, domain, output string, hosts []string, ports []int, scanConfig *HttpxScanConfig) (status, result, notes string) {
+	lines, results, outside := httpxLinesWithinDomain(output, domain)
+	liveURLs := make([]string, 0, len(results))
+	for _, httpxResult := range results {
+		url, _ := httpxResult["url"].(string)
+		liveURLs = append(liveURLs, url)
+		if err := UpdateTargetURLFromHttpx(scopeTargetID, httpxResult); err != nil {
+			log.Printf("[WARN] Failed to store URL %s: %v", url, err)
 		}
 	}
 	log.Printf("[INFO] HTTPX scan complete - %d live URLs found and stored", len(liveURLs))
 
-	// Mark URLs not found in this scan as no longer live
-	if err := MarkOldTargetURLsAsNoLongerLive(scopeTargetID, liveURLs); err != nil {
-		log.Printf("[WARN] Failed to mark old target URLs as no longer live: %v", err)
+	var gone int64
+	hidesServers := httpxConfigHidesServers(scanConfig)
+	if !hidesServers {
+		var err error
+		if gone, err = markUnansweredTargetURLs(ctx, scopeTargetID, hosts, ports, liveURLs); err != nil {
+			log.Printf("[WARN] Failed to mark old target URLs as no longer live: %v", err)
+		}
 	}
 
-	UpdateHttpxScanStatus(scanID, "success", resultStr, stderr.String(), cmd.String(), execTime)
-	log.Printf("[INFO] HTTPX scan completed in %s", execTime)
+	status = "success"
+	if len(lines) == 0 {
+		status = "completed"
+	}
+	return status, strings.Join(lines, "\n"), httpxRunNotes(len(lines), outside, gone, hidesServers)
 }
 
 // UpdateHttpxScanStatus updates the status of a httpx scan in the database
@@ -750,6 +759,22 @@ func GetHttpxScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewEncoder(w).Encode(response); err != nil {
 		log.Printf("[ERROR] Failed to encode response: %v", err)
 	}
+}
+
+// gauResultURL is the address on one line of a stored GAU result. GAU writes JSON when asked to and
+// plain addresses otherwise, and older results hold both.
+func gauResultURL(line string) string {
+	line = strings.TrimSpace(line)
+	if strings.HasPrefix(line, "http://") || strings.HasPrefix(line, "https://") {
+		return line
+	}
+	var parsed struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal([]byte(line), &parsed); err != nil {
+		return ""
+	}
+	return parsed.URL
 }
 
 // ConsolidateSubdomains consolidates subdomains from various sources
@@ -950,19 +975,14 @@ func ConsolidateSubdomains(scopeTargetID string) ([]string, error) {
 				if line == "" {
 					continue
 				}
-				var gauResult struct {
-					URL string `json:"url"`
-				}
-				if err := json.Unmarshal([]byte(line), &gauResult); err != nil {
-					log.Printf("[ERROR] Failed to parse GAU result line %d: %v", i, err)
+				gauURL := gauResultURL(line)
+				if gauURL == "" {
+					log.Printf("[ERROR] Failed to parse GAU result line %d", i)
 					continue
 				}
-				if gauResult.URL == "" {
-					continue
-				}
-				parsedURL, err := url.Parse(gauResult.URL)
+				parsedURL, err := url.Parse(gauURL)
 				if err != nil {
-					log.Printf("[ERROR] Failed to parse URL %s: %v", gauResult.URL, err)
+					log.Printf("[ERROR] Failed to parse URL %s: %v", gauURL, err)
 					continue
 				}
 				hostname := strings.ToLower(parsedURL.Hostname())
@@ -1194,7 +1214,8 @@ func UpdateTargetURLFromHttpx(scopeTargetID string, httpxData map[string]interfa
 			log.Printf("[STATUS_CODE] URL: %s | Status: %d | ROI: %d | Inserted from HTTPX", url, statusCode, initialScore)
 		}
 	} else if err == nil {
-		// Update existing target URL
+		// Update existing target URL. The findings Metadata stored stay; only the technology entries of
+		// an earlier httpx run are replaced.
 		updateQuery := `UPDATE target_urls SET 
 			status_code = $1,
 			title = $2,
@@ -1204,7 +1225,11 @@ func UpdateTargetURLFromHttpx(scopeTargetID string, httpxData map[string]interfa
 			no_longer_live = false,
 			newly_discovered = $6,
 			updated_at = NOW(),
-			findings_json = $7::jsonb
+			findings_json = COALESCE((
+				SELECT jsonb_agg(finding) FROM jsonb_array_elements(
+					CASE WHEN jsonb_typeof(findings_json) = 'array' THEN findings_json ELSE '[]'::jsonb END) AS finding
+				 WHERE finding ? 'template-id' OR finding->>'type' IS DISTINCT FROM 'technology'
+			), '[]'::jsonb) || $7::jsonb
 		WHERE id = $8`
 
 		_, err = dbPool.Exec(context.Background(),
@@ -1234,20 +1259,6 @@ func UpdateTargetURLFromHttpx(scopeTargetID string, httpxData map[string]interfa
 	}
 
 	return nil
-}
-
-// MarkOldTargetURLsAsNoLongerLive marks URLs not found in recent scans as no longer live
-func MarkOldTargetURLsAsNoLongerLive(scopeTargetID string, liveURLs []string) error {
-	_, err := dbPool.Exec(context.Background(),
-		`UPDATE target_urls SET 
-			no_longer_live = true,
-			newly_discovered = false,
-			updated_at = NOW()
-		WHERE scope_target_id = $1 
-		AND url NOT IN (SELECT unnest($2::text[]))`,
-		scopeTargetID, liveURLs)
-
-	return err
 }
 
 // GetTargetURLsForScopeTarget retrieves all target URLs for a scope target
@@ -1299,6 +1310,8 @@ func getLeanTargetURLsForScopeTarget(ctx context.Context, w http.ResponseWriter,
 			has_untrusted_root_ssl,
 			roi_score,
 			created_at,
+			COALESCE(no_longer_live, false),
+			COALESCE(newly_discovered, false),
 			(EXISTS (SELECT 1 FROM target_url_screenshots s WHERE s.target_url_id = target_urls.id) OR (screenshot IS NOT NULL AND screenshot != '')) AS has_screenshot
 		FROM target_urls
 		WHERE scope_target_id = $1
@@ -1331,6 +1344,8 @@ func getLeanTargetURLsForScopeTarget(ctx context.Context, w http.ResponseWriter,
 			hasUntrustedRootSSL bool
 			roiScore            float64
 			createdAt           time.Time
+			noLongerLive        bool
+			newlyDiscovered     bool
 			hasScreenshot       bool
 		)
 		if err := rows.Scan(
@@ -1350,6 +1365,8 @@ func getLeanTargetURLsForScopeTarget(ctx context.Context, w http.ResponseWriter,
 			&hasUntrustedRootSSL,
 			&roiScore,
 			&createdAt,
+			&noLongerLive,
+			&newlyDiscovered,
 			&hasScreenshot,
 		); err != nil {
 			log.Printf("[ERROR] Failed to scan lean target URL row: %v", err)
@@ -1374,6 +1391,8 @@ func getLeanTargetURLsForScopeTarget(ctx context.Context, w http.ResponseWriter,
 			"roi_score":              roiScore,
 			"created_at":             createdAt.Format(time.RFC3339),
 			"has_screenshot":         hasScreenshot,
+			"no_longer_live":         noLongerLive,
+			"newly_discovered":       newlyDiscovered,
 		})
 	}
 
@@ -1441,6 +1460,8 @@ func GetTargetURLsForScopeTarget(w http.ResponseWriter, r *http.Request) {
 			dns_srv_records,
 			roi_score,
 			created_at,
+			COALESCE(no_longer_live, false),
+			COALESCE(newly_discovered, false),
 			` + screenshotExpr + ` AS screenshot,
 			(EXISTS (SELECT 1 FROM target_url_screenshots s WHERE s.target_url_id = target_urls.id) OR (screenshot IS NOT NULL AND screenshot != '')) AS has_screenshot
 		FROM target_urls
@@ -1487,6 +1508,8 @@ func GetTargetURLsForScopeTarget(w http.ResponseWriter, r *http.Request) {
 			dnsSRVRecords       []string
 			roiScore            float64
 			createdAt           time.Time
+			noLongerLive        bool
+			newlyDiscovered     bool
 			screenshot          sql.NullString
 			hasScreenshot       bool
 		)
@@ -1521,6 +1544,8 @@ func GetTargetURLsForScopeTarget(w http.ResponseWriter, r *http.Request) {
 			&dnsSRVRecords,
 			&roiScore,
 			&createdAt,
+			&noLongerLive,
+			&newlyDiscovered,
 			&screenshot,
 			&hasScreenshot,
 		)
@@ -1561,6 +1586,8 @@ func GetTargetURLsForScopeTarget(w http.ResponseWriter, r *http.Request) {
 			"created_at":             createdAt.Format(time.RFC3339),
 			"screenshot":             nullStringToString(screenshot),
 			"has_screenshot":         hasScreenshot,
+			"no_longer_live":         noLongerLive,
+			"newly_discovered":       newlyDiscovered,
 		}
 
 		targetURLs = append(targetURLs, targetURL)

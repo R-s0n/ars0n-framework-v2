@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -63,7 +64,8 @@ func expiredBearer(value string) bool {
 // else. A crawl of app.target.com captures an Authorization header; the endpoint list also contains
 // cdn.target.com and, if adjacent capture was on, a third-party analytics host. Attaching that
 // token to every request would hand the operator's session to hosts they never authenticated to.
-// Cookies are matched by registrable domain, which is how a browser would scope them.
+// Cookies follow the browser's rule: a cookie goes back to the host it was captured on, and to other
+// hosts only when the server set it with a Domain attribute that covers them.
 
 type ScopedAuthMaterial struct {
 	Host    string
@@ -75,18 +77,38 @@ type ScopedAuthMaterial struct {
 	// any actual scan.
 	QueryParams map[string]string
 	Source      string
+	// accounts maps a slot such as "header:authorization" to the name of the Session Manager token that
+	// fills it, so a scan can say which account it ran as.
+	accounts map[string]string
+}
+
+// Accounts lists the names of the Session Manager tokens in use, in a stable order.
+func (m *ScopedAuthMaterial) Accounts() []string {
+	if m == nil {
+		return nil
+	}
+	names := []string{}
+	for _, name := range m.accounts {
+		if name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 type ScopedAuthContext struct {
-	// byHost carries material only usable on that exact host: Authorization and similar. This is
-	// where inferred credentials go, because a header guessed from a capture of app.target.com must
-	// not travel to cdn.target.com.
+	// byHost carries what was inferred for one exact host, from captures or the FFUF config. A
+	// header or cookie guessed from a capture of app.target.com must not travel to cdn.target.com.
 	byHost map[string]*ScopedAuthMaterial
-	// byDomain carries material usable across a registrable domain like a browser would scope a
-	// cookie. Inferred material only ever puts cookies here. Operator-declared session tokens may
-	// also put headers here, because naming a domain in the Session Manager is explicit consent for
-	// that domain, which a guess from a capture is not.
+	// byDomain carries captured cookies whose Set-Cookie named a Domain, keyed by that domain. It
+	// never holds headers.
 	byDomain map[string]*ScopedAuthMaterial
+	// tokensByHost and tokensByDomain carry the operator's Session Manager tokens. They are kept
+	// apart from the inferred layers so For() can always let them win. Headers are allowed in the
+	// domain layer here, because naming a domain in the Session Manager is explicit consent for it.
+	tokensByHost   map[string]*ScopedAuthMaterial
+	tokensByDomain map[string]*ScopedAuthMaterial
 
 	// Everything below exists so a long-running scan can pick up a credential that was refreshed
 	// after the run started. See refreshIfStale.
@@ -146,12 +168,19 @@ func (c *ScopedAuthContext) refreshIfStale() {
 		return
 	}
 	c.loadedAt = time.Now()
-	if len(fresh.byHost) == 0 && len(fresh.byDomain) == 0 {
+	if fresh.empty() {
 		log.Printf("[SCAN-CREDS] %s: credential refresh returned nothing usable; "+
 			"keeping the previously loaded material rather than going anonymous mid-run", id)
 		return
 	}
 	c.byHost, c.byDomain = fresh.byHost, fresh.byDomain
+	c.tokensByHost, c.tokensByDomain = fresh.tokensByHost, fresh.tokensByDomain
+}
+
+// empty reports whether no layer holds anything. The caller holds the lock.
+func (c *ScopedAuthContext) empty() bool {
+	return len(c.byHost) == 0 && len(c.byDomain) == 0 &&
+		len(c.tokensByHost) == 0 && len(c.tokensByDomain) == 0
 }
 
 // Apply attaches whatever this material permits and reports what happened, so a result can say
@@ -194,6 +223,9 @@ func authMaterialSource(m *ScopedAuthMaterial) string {
 	if m.Source == "" {
 		return "unknown"
 	}
+	if names := m.Accounts(); len(names) > 0 {
+		return m.Source + ": " + strings.Join(names, ", ")
+	}
 	return m.Source
 }
 
@@ -209,7 +241,12 @@ func (m *ScopedAuthMaterial) merge(host string, other *ScopedAuthMaterial) *Scop
 	}
 	out := &ScopedAuthMaterial{
 		Host: host, Cookies: m.Cookies, Source: m.Source,
-		Headers: map[string]string{}, QueryParams: map[string]string{},
+		Headers: map[string]string{}, QueryParams: map[string]string{}, accounts: map[string]string{},
+	}
+	for _, from := range []map[string]string{m.accounts, other.accounts} {
+		for slot, name := range from {
+			out.accounts[slot] = name
+		}
 	}
 	for k, v := range m.Headers {
 		out.Headers[k] = v
@@ -217,19 +254,55 @@ func (m *ScopedAuthMaterial) merge(host string, other *ScopedAuthMaterial) *Scop
 	for k, v := range m.QueryParams {
 		out.QueryParams[k] = v
 	}
-	if other.Cookies != "" {
-		out.Cookies = other.Cookies
-	}
+	out.Cookies = mergeCookieHeaders(m.Cookies, other.Cookies)
 	for k, v := range other.Headers {
 		out.Headers[k] = v
 	}
 	for k, v := range other.QueryParams {
 		out.QueryParams[k] = v
 	}
-	if other.Source != "" && other.Source != m.Source {
-		out.Source = m.Source + "+" + other.Source
+	for _, source := range strings.Split(other.Source, "+") {
+		if source != "" && !slices.Contains(strings.Split(out.Source, "+"), source) {
+			out.Source = strings.TrimPrefix(out.Source+"+"+source, "+")
+		}
 	}
 	return out
+}
+
+// mergeCookieHeaders overlays one Cookie header value on another, by cookie name.
+//
+// Every name appears once in the result. Most servers read the first of two cookies with the same
+// name, so sending the old and the new session together is the same as sending only the old one.
+func mergeCookieHeaders(base, over string) string {
+	order := []string{}
+	pairs := map[string]string{}
+	add := func(header string, replace bool) {
+		inThisHeader := map[string]bool{}
+		for _, part := range strings.Split(header, ";") {
+			part = strings.TrimSpace(part)
+			name, _, _ := strings.Cut(part, "=")
+			name = strings.TrimSpace(name)
+			// A browser lists the cookie with the most specific path first, so the first one stays.
+			if part == "" || inThisHeader[name] {
+				continue
+			}
+			inThisHeader[name] = true
+			_, had := pairs[name]
+			if !had {
+				order = append(order, name)
+			}
+			if !had || replace {
+				pairs[name] = part
+			}
+		}
+	}
+	add(base, false)
+	add(over, true)
+	out := make([]string, 0, len(order))
+	for _, name := range order {
+		out = append(out, pairs[name])
+	}
+	return strings.Join(out, "; ")
 }
 
 // LoadScopedAuthContext builds credential material from the manual crawl captures, falling back to
@@ -269,7 +342,9 @@ func buildScopedAuthContext(scopeTargetID string) *ScopedAuthContext {
 		WHERE scope_target_id = $1
 		  AND headers IS NOT NULL
 		  AND status_code BETWEEN 200 AND 299
-		ORDER BY created_at DESC
+		-- A whole upload shares one created_at, so the request time decides within it. Without that a
+		-- login page and the page after it are a coin toss.
+		ORDER BY created_at DESC, timestamp DESC
 		LIMIT 500`, scopeTargetID)
 	// Expired captures are counted and reported once at the end rather than logged per row.
 	//
@@ -322,20 +397,21 @@ func buildScopedAuthContext(scopeTargetID string) *ScopedAuthContext {
 				}
 			}
 
-			if _, seen := ctx.byHost[host]; !seen && (cookie != "" || len(hostOnly) > 0) {
-				ctx.byHost[host] = &ScopedAuthMaterial{
-					Host: host, Cookies: cookie, Headers: hostOnly, Source: "manual_crawl",
-				}
-			}
-			if cookie != "" {
-				d := RegistrableDomain(host)
-				if _, seen := ctx.byDomain[d]; !seen {
-					ctx.byDomain[d] = &ScopedAuthMaterial{
-						Host: host, Cookies: cookie, Source: "manual_crawl",
+			if seen := ctx.byHost[host]; seen == nil {
+				if cookie != "" || len(hostOnly) > 0 {
+					ctx.byHost[host] = &ScopedAuthMaterial{
+						Host: host, Cookies: cookie, Headers: hostOnly, Source: "manual_crawl",
 					}
 				}
+			} else if seen.Cookies == "" {
+				// The newest request may carry only a header. The newest one that did carry cookies
+				// still says what the browser sends this host.
+				seen.Cookies = cookie
 			}
 		}
+	}
+	for domain, cookies := range capturedDomainCookies(scopeTargetID) {
+		ctx.byDomain[domain] = &ScopedAuthMaterial{Host: domain, Cookies: cookies, Source: "manual_crawl"}
 	}
 	for host, n := range expiredByHost {
 		log.Printf("[SCAN-CREDS] %s: ignoring %d EXPIRED captured credential(s) for %s; "+
@@ -357,7 +433,8 @@ func buildScopedAuthContext(scopeTargetID string) *ScopedAuthContext {
 	// Session Manager already gets and for the same reason.
 	targetHost := scopeTargetHost(scopeTargetID)
 	if targetHost != "" {
-		if headers, cookies := ffufAuthMaterial(scopeTargetID); len(headers) > 0 || cookies != "" {
+		// The session tokens are added after this, in their own layer.
+		if headers, cookies := ffufConfigAuth(scopeTargetID); len(headers) > 0 || cookies != "" {
 			existing := ctx.byHost[targetHost]
 			if existing == nil {
 				existing = &ScopedAuthMaterial{
@@ -387,15 +464,9 @@ func buildScopedAuthContext(scopeTargetID string) *ScopedAuthContext {
 				}
 				existing.Headers[name] = h.Value
 			}
-			if cookies != "" {
-				existing.Cookies = cookies
-				d := RegistrableDomain(targetHost)
-				if _, seen := ctx.byDomain[d]; !seen {
-					ctx.byDomain[d] = &ScopedAuthMaterial{
-						Host: targetHost, Cookies: cookies, Source: "ffuf_config",
-					}
-				}
-			}
+			// Only for the target's own host. A cookie typed for one host says nothing about its
+			// siblings.
+			existing.Cookies = mergeCookieHeaders(existing.Cookies, cookies)
 		}
 	}
 
@@ -412,15 +483,10 @@ func buildScopedAuthContext(scopeTargetID string) *ScopedAuthContext {
 
 // For returns the material usable against one host, and the reason when nothing is.
 //
-// Host material and domain material are MERGED rather than checked in order, with the domain layer
-// winning. That ordering is the whole point: everything in byHost is inferred, and the operator's
-// declared session tokens land in byDomain when they name a domain. Returning the first hit instead
-// meant a stale bearer guessed from a month-old capture beat the fresh token the operator had just
-// typed in, and nothing anywhere said so. The documented contract is that the Session Manager
-// overlays the guesses, so it has to actually overlay them.
-//
-// Inferred material never puts headers in byDomain, so a header returned from the domain layer can
-// only be one the operator explicitly scoped to that domain.
+// Four layers are merged, by header name and by cookie name, lowest precedence first: cookies captured
+// elsewhere whose Set-Cookie covers this host, what was captured on this exact host, a Session Manager
+// token for a domain above it, and a Session Manager token for the host itself. A stale value guessed
+// from a capture can therefore never beat, or travel next to, the one the operator declared.
 func (c *ScopedAuthContext) For(host string) (*ScopedAuthMaterial, string) {
 	if c == nil {
 		return nil, "no_credentials_available"
@@ -430,13 +496,24 @@ func (c *ScopedAuthContext) For(host string) (*ScopedAuthMaterial, string) {
 	// corpus. No-op for a hand-built context or one loaded within the TTL.
 	c.refreshIfStale()
 	host = strings.ToLower(host)
+	domains := cookieDomainsAbove(host)
 
 	c.mu.RLock()
-	hostMaterial := c.byHost[host]
-	domainMaterial := c.byDomain[RegistrableDomain(host)]
+	layers := make([]*ScopedAuthMaterial, 0, 2*len(domains)+2)
+	for _, d := range domains {
+		layers = append(layers, c.byDomain[d])
+	}
+	layers = append(layers, c.byHost[host])
+	for _, d := range domains {
+		layers = append(layers, c.tokensByDomain[d])
+	}
+	layers = append(layers, c.tokensByHost[host])
 	c.mu.RUnlock()
 
-	merged := hostMaterial.merge(host, domainMaterial)
+	var merged *ScopedAuthMaterial
+	for _, layer := range layers {
+		merged = merged.merge(host, layer)
+	}
 	if merged == nil {
 		return nil, "no_credentials_for_host"
 	}
@@ -446,7 +523,113 @@ func (c *ScopedAuthContext) For(host string) (*ScopedAuthMaterial, string) {
 	// Preserve the host the caller asked about rather than whichever layer supplied the material.
 	out := *merged
 	out.Host = host
+	// One layer alone was never merged, and a browser may list one name twice.
+	out.Cookies = mergeCookieHeaders("", out.Cookies)
 	return &out, ""
+}
+
+// cookieDomainsAbove lists the domains whose cookies a browser would send to this host, widest first:
+// for a.b.example.com that is example.com, b.example.com, a.b.example.com. An address has only itself.
+func cookieDomainsAbove(host string) []string {
+	widest := RegistrableDomain(host)
+	out := []string{}
+	for d := host; ; {
+		out = append(out, d)
+		if d == widest {
+			break
+		}
+		_, parent, found := strings.Cut(d, ".")
+		if !found {
+			break
+		}
+		d = parent
+	}
+	slices.Reverse(out)
+	return out
+}
+
+// capturedDomainCookies reads the cookies servers set for a whole domain, as Domain -> Cookie header.
+//
+// Only a Set-Cookie can say that a cookie travels. A Cookie request header never does, so a cookie
+// seen only in requests stays on the host it was seen on.
+func capturedDomainCookies(scopeTargetID string) map[string]string {
+	out := map[string]string{}
+	rows, err := dbPool.Query(context.Background(), `
+		SELECT url, response_headers
+		FROM manual_crawl_captures
+		WHERE scope_target_id = $1
+		  AND response_headers ?| ARRAY['set-cookie','Set-Cookie']
+		ORDER BY created_at DESC, timestamp DESC
+		LIMIT 1000`, scopeTargetID)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+
+	seen := map[string]bool{}
+	for rows.Next() {
+		var rawURL string
+		var headersJSON []byte
+		if rows.Scan(&rawURL, &headersJSON) != nil {
+			continue
+		}
+		u, parseErr := url.Parse(rawURL)
+		var headers map[string]interface{}
+		if parseErr != nil || u.Hostname() == "" || json.Unmarshal(headersJSON, &headers) != nil {
+			continue
+		}
+		cookies := (&http.Response{Header: http.Header{"Set-Cookie": capturedSetCookies(headers)}}).Cookies()
+		// Backwards, because the last Set-Cookie for a name in one response is the one that counts.
+		for i := len(cookies) - 1; i >= 0; i-- {
+			cookie := cookies[i]
+			domain := settableCookieDomain(cookie.Domain, u.Hostname())
+			key := domain + " " + cookie.Name
+			if domain == "" || seen[key] {
+				continue
+			}
+			seen[key] = true
+			expired := cookie.MaxAge < 0 || (cookie.MaxAge == 0 && !cookie.Expires.IsZero() && cookie.Expires.Before(time.Now()))
+			if cookie.Value == "" || expired {
+				continue
+			}
+			out[domain] = mergeCookieHeaders(out[domain], cookie.Name+"="+cookie.Value)
+		}
+	}
+	return out
+}
+
+// capturedSetCookies returns the Set-Cookie lines of a stored response, which is one string or a list
+// depending on how many the response had.
+func capturedSetCookies(headers map[string]interface{}) []string {
+	lines := []string{}
+	for name, value := range headers {
+		if !strings.EqualFold(name, "set-cookie") {
+			continue
+		}
+		switch v := value.(type) {
+		case string:
+			lines = append(lines, v)
+		case []interface{}:
+			for _, item := range v {
+				if line, ok := item.(string); ok {
+					lines = append(lines, line)
+				}
+			}
+		}
+	}
+	return lines
+}
+
+// settableCookieDomain returns the domain a Domain attribute covers, or "" when there is none or when
+// a browser would refuse it because the answering host is not inside it.
+func settableCookieDomain(attribute, host string) string {
+	domain := strings.Trim(strings.ToLower(strings.TrimSpace(attribute)), ".")
+	host = strings.ToLower(host)
+	if domain == "" || isIPLiteralHost(host) || !hostWithinDomain(host, domain) ||
+		!hostWithinDomain(domain, RegistrableDomain(host)) {
+		return ""
+	}
+	return domain
 }
 
 // HasAny reports whether the run has credentials at all, so a login wall can be reported as
@@ -457,7 +640,7 @@ func (c *ScopedAuthContext) HasAny() bool {
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return len(c.byHost) > 0 || len(c.byDomain) > 0
+	return !c.empty()
 }
 
 // RegistrableDomain approximates the public-suffix boundary well enough to scope cookies.

@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateHttpxScan = async (
   activeTarget,
@@ -32,9 +32,7 @@ const initiateHttpxScan = async (
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate httpx scan');
-    }
+    await throwIfRefused(response);
 
     const data = await response.json();
     console.log(data);

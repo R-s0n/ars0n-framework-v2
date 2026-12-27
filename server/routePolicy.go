@@ -116,6 +116,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/admin/audit-log":             {Kind: PolicyAdmin},
 	"/api/api-keys":                {Kind: PolicyAdmin},
 	"/api/api-keys/{id}":           {Kind: PolicyAdmin},
+	"/api/api-keys/{id}/select":    {Kind: PolicyAdmin},
 	"/api/ai-api-keys":             {Kind: PolicyAdmin},
 	"/api/ai-api-keys/{id}":        {Kind: PolicyAdmin},
 	"/api/database-export":         {Kind: PolicyAdmin},
@@ -403,6 +404,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/manual-crawl/captures/{session_id}":       {Kind: PolicyChildResource, ParamName: "session_id", Child: utils.ChildTargetLookup{Table: "manual_crawl_sessions", IDColumn: "id"}, ExtScope: "crawl:write"},
 	"/replay-request/capture/{id}/raw":          {Kind: PolicyChildResource, ParamName: "id", Child: utils.ChildTargetLookup{Table: "manual_crawl_captures", IDColumn: "id"}},
 	"/replay-request/versions/{id}/send":        {Kind: PolicyChildResource, ParamName: "id", Child: utils.ChildTargetLookup{Table: "replay_request_versions", IDColumn: "id"}, Write: true},
+	"/replay-request/versions/{id}/response":    {Kind: PolicyChildResource, ParamName: "id", Child: utils.ChildTargetLookup{Table: "replay_request_versions", IDColumn: "id"}},
 	"/replay-request/versions/{id}":             {Kind: PolicyChildResource, ParamName: "id", Child: utils.ChildTargetLookup{Table: "replay_request_versions", IDColumn: "id"}},
 	"/flow-detection/exclusions/{id}":           {Kind: PolicyChildResource, ParamName: "id", Child: utils.ChildTargetLookup{Table: "flow_detection_exclusions", IDColumn: "id"}},
 	"/request-flow-builder/flow/{flow_id}/steps/order": {Kind: PolicyChildResource, ParamName: "flow_id", Child: utils.ChildTargetLookup{Table: "request_flows", IDColumn: "id"}, Write: true},
@@ -654,11 +656,12 @@ func authorizeBodyTargets(ctx context.Context, w http.ResponseWriter, r *http.Re
 				utils.WriteError(w, http.StatusNotFound, "target_not_found", "No target has this "+policy.NameField+". Add it as a target first.")
 				return false
 			}
-			// Two targets can share a name. The Wildcard handlers run on the id when a body has both. The
-			// Company and URL handlers read only the name, so there an id settles nothing.
+			// Two targets can share a name. The Wildcard and URL handlers run on the id when a body has
+			// both. The Company handlers read only the name, so there an id settles nothing.
+			idDecides := policy.NameField == "fqdn" || policy.NameField == "url"
 			settled := false
 			for _, id := range matches {
-				settled = settled || (policy.NameField == "fqdn" && named[id])
+				settled = settled || (idDecides && named[id])
 			}
 			if settled {
 				continue
@@ -667,7 +670,7 @@ func authorizeBodyTargets(ctx context.Context, w http.ResponseWriter, r *http.Re
 				for _, id := range matches {
 					if allowed, _, _, err := utils.CanAccessScopeTarget(ctx, user, id, requireWrite); err != nil || !allowed {
 						hint := "Ask an admin for access to all of them."
-						if policy.NameField == "fqdn" {
+						if idDecides {
 							hint = "Send scope_target_id to say which one you mean."
 						}
 						utils.WriteError(w, http.StatusConflict, "target_ambiguous",

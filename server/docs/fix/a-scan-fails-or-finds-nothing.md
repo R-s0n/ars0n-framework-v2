@@ -23,6 +23,8 @@ Most failed or empty scans come from one of six causes: missing prerequisite dat
 ### 2. Check prerequisite inputs
 
 - **httpx, Screenshots, Metadata, or Nuclei found nothing:** Confirm **Consolidate** ran in the current round and produced subdomains or live web servers first.
+- **"The last httpx run found no live web servers":** Later tools use the newest finished **httpx** run, also when it found nothing. Check the ports and filters under **Configure** on the **httpx** card, then run it again.
+- **A server is missing from Metadata or the ROI report:** It did not answer the last **httpx** run. Turn on **Show servers that are no longer live** to see it.
 - **URL crawlers or attack steps found nothing:** Confirm you ran **Manual Crawl** or **Target URL endpoints > Consolidate** and **Consolidate attack vectors** so endpoints and insertion points exist.
 
 ### 3. Check API keys and provider quotas

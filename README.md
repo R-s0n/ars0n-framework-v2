@@ -53,7 +53,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 ```bash
 git clone https://github.com/R-s0n/ars0n-framework-v2.git
 cd ars0n-framework-v2
-chmod +x build.sh && ./build.sh
+./build.sh
 ```
 
 ### Option B: Prebuilt GHCR Images (2 to 5 Minutes)
@@ -63,11 +63,20 @@ Published with every v2 release tag. Until the first v2 release is tagged, use O
 ```bash
 git clone https://github.com/R-s0n/ars0n-framework-v2.git
 cd ars0n-framework-v2
-docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
-docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d
+echo "COMPOSE_PATH_SEPARATOR=," >> .env
+echo "COMPOSE_FILE=docker-compose.yml,docker-compose.ghcr.yml" >> .env
+docker compose pull
+docker compose up -d
 ```
 
-Running on 8 GB RAM or less? Combine with `-f docker-compose.profiles.yml` so unused scanners stay stopped and auto-start on demand via `docker-broker`. See [Use less memory](server/docs/run/use-less-memory.md).
+On Windows PowerShell, write the two lines with `Add-Content .env "..."` instead of `echo`. See [Install](server/docs/start/install.md).
+
+- **Port 80 is in use?** Put `ARS0N_HTTP_PORT=8080` in `.env`, run `docker compose up -d` and open `http://localhost:8080`.
+- **8 GB of RAM or less?** Let scanners start only when you need them. See [Use less memory](server/docs/run/use-less-memory.md).
+
+### Coming from Beta 0.1?
+
+Do not run the `update.sh` or `update.ps1` of the beta, because it cannot install v2. Follow [Upgrade from the beta](server/docs/run/upgrade-from-the-beta.md). It keeps your data.
 
 ## First Sign-In
 

@@ -118,46 +118,13 @@ func ExecuteSecurityTrailsCompanyScan(scanID, companyName string) {
 		return
 	}
 
-	// Get SecurityTrails API key from database
-	var keyRowID, rawKeyValue string
-	err := dbPool.QueryRow(context.Background(), `
-		SELECT id, api_key_value 
-		FROM api_keys 
-		WHERE tool_name = 'SecurityTrails' 
-		ORDER BY created_at DESC 
-		LIMIT 1
-	`).Scan(&keyRowID, &rawKeyValue)
+	key, err := loadToolAPIKey(ctx, "SecurityTrails")
 	if err != nil {
-		if err == pgx.ErrNoRows {
-			log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] No SecurityTrails API key found in database")
-			UpdateSecurityTrailsCompanyScanStatus(scanID, "error", "", "No SecurityTrails API key found. Please configure your API key in the settings.", "", time.Since(startTime).String())
-		} else {
-			log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] Failed to get SecurityTrails API key: %v", err)
-			UpdateSecurityTrailsCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Failed to get SecurityTrails API key: %v", err), "", time.Since(startTime).String())
-		}
+		log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] %v", err)
+		UpdateSecurityTrailsCompanyScanStatus(scanID, "error", "", err.Error(), "", time.Since(startTime).String())
 		return
 	}
-	apiKeyJSON, derr := DecryptSecretString("api_keys", keyRowID, "api_key_value", rawKeyValue)
-	if derr != nil {
-		log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] Failed to decrypt SecurityTrails API key: %v", derr)
-		UpdateSecurityTrailsCompanyScanStatus(scanID, "error", "", "Failed to decrypt SecurityTrails API key.", "", time.Since(startTime).String())
-		return
-	}
-
-	// Parse the API key JSON to extract the actual key
-	var keyData map[string]interface{}
-	if err := json.Unmarshal([]byte(apiKeyJSON), &keyData); err != nil {
-		log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] Failed to parse API key JSON: %v", err)
-		UpdateSecurityTrailsCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Failed to parse API key JSON: %v", err), "", time.Since(startTime).String())
-		return
-	}
-
-	apiKey, ok := keyData["api_key"].(string)
-	if !ok || apiKey == "" {
-		log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] SecurityTrails API key is empty or invalid")
-		UpdateSecurityTrailsCompanyScanStatus(scanID, "error", "", "SecurityTrails API key is empty or invalid. Please configure your API key in the settings.", "", time.Since(startTime).String())
-		return
-	}
+	apiKey := key.APIKey
 
 	log.Printf("[SECURITYTRAILS-COMPANY] [INFO] Successfully retrieved SecurityTrails API key")
 
