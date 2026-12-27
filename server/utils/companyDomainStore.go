@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -33,11 +34,12 @@ func (e companyDomainLimitError) Error() string {
 }
 
 // runCompanyDomainTool runs one domain's command. It is a variable so tests can stand in for the
-// tool container.
+// tool container. Domains of one scan can run at the same time, so each command gets a part id and
+// reaching the limit stops only that domain.
 var runCompanyDomainTool = func(ctx context.Context, scanID string, limit time.Duration, argv []string, stdin string) companyDomainRun {
 	runCtx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
+	cmd, stopWatch := NewTaggedDockerPartCommand(runCtx, scanID, uuid.New().String(), argv)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -52,27 +54,63 @@ var runCompanyDomainTool = func(ctx context.Context, scanID string, limit time.D
 	return companyDomainRun{Stdout: stdout.String(), Stderr: stderr.String(), Command: cmd.String(), Err: err}
 }
 
+// companyDomainOutput returns the part of a run's output that can be stored. partial is true when the
+// domain was stopped at its time limit: the tool was killed, so its last line can be cut short and is
+// left out. ok is false when the run failed.
+func companyDomainOutput(run companyDomainRun) (output string, partial, ok bool) {
+	if run.Err == nil {
+		return run.Stdout, false, true
+	}
+	var limit companyDomainLimitError
+	if !errors.As(run.Err, &limit) {
+		return "", false, false
+	}
+	return run.Stdout[:strings.LastIndexByte(run.Stdout, '\n')+1], true, true
+}
+
 type companyDomainFailure struct {
 	Domain string
 	Reason string
+	// Partial marks a domain that was stopped at its time limit and whose results so far were added.
+	Partial bool
 }
 
-// companyDomainOutcome turns the failed domains of a finished run into its status and error text.
-// Earlier results of a failed domain are still stored, so the text says so.
-func companyDomainOutcome(toolName string, failures []companyDomainFailure, total int) (status, errText string) {
-	if len(failures) == 0 {
-		return "success", ""
-	}
-	names := make([]string, 0, len(failures))
+// companyDomainsStored is how many domains of a finished run have results in it.
+func companyDomainsStored(failures []companyDomainFailure, total int) int {
 	for _, f := range failures {
-		names = append(names, fmt.Sprintf("%s (%s)", f.Domain, f.Reason))
+		if !f.Partial {
+			total--
+		}
 	}
-	status, scope := "success", fmt.Sprintf("%d of %d domains", len(failures), total)
-	if len(failures) >= total {
-		status, scope = "error", "every domain"
+	return total
+}
+
+// companyDomainOutcome turns the failed and incomplete domains of a finished run into its status and
+// error text. Earlier results of these domains are still stored, so the text says so.
+func companyDomainOutcome(toolName string, failures []companyDomainFailure, total int) (status, errText string) {
+	var failed, partial, sentences []string
+	for _, f := range failures {
+		name := fmt.Sprintf("%s (%s)", f.Domain, f.Reason)
+		if f.Partial {
+			partial = append(partial, name)
+		} else {
+			failed = append(failed, name)
+		}
 	}
-	return status, fmt.Sprintf("%s failed for %s: %s. Results from earlier scans of these domains were kept. Run the scan again for them.",
-		toolName, scope, strings.Join(names, ", "))
+	status = "success"
+	if len(failed) > 0 {
+		scope := fmt.Sprintf("%d of %d domains", len(failed), total)
+		if len(failed) >= total {
+			status, scope = "error", "every domain"
+		}
+		sentences = append(sentences, fmt.Sprintf("%s failed for %s: %s. Results from earlier scans of these domains were kept. Run the scan again for them.",
+			toolName, scope, strings.Join(failed, ", ")))
+	}
+	if len(partial) > 0 {
+		sentences = append(sentences, fmt.Sprintf("%s did not finish %d of %d domains: %s. What it found was added to the earlier results, but these domains are incomplete. Choose a smaller scan in the tool's settings to finish them.",
+			toolName, len(partial), total, strings.Join(partial, ", ")))
+	}
+	return status, strings.Join(sentences, " ")
 }
 
 // replaceCompanyDomainRows runs one domain's delete and inserts in one transaction, so a domain

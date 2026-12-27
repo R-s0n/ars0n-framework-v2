@@ -158,6 +158,7 @@ export function fromLegacyRow({
   const error = norm.unrecognized
     ? { summary: `Unrecognized status "${norm.unrecognized}".`, detail: norm.unrecognized }
     : (norm.key === 'failed' || rawError ? explainScanError(toolKey, rawError) : null);
+  const missedPart = norm.key === 'completed' && error?.partial ? error.partial : null;
 
   const goodRow = lastGood(list);
   const lastGoodSummary = goodRow
@@ -175,7 +176,7 @@ export function fromLegacyRow({
     targetId,
     sectionKey,
     rawStatus,
-    status: norm.key,
+    status: missedPart ? 'partial' : norm.key,
     unrecognized: norm.unrecognized || null,
     runId,
     startedAt,
@@ -190,7 +191,7 @@ export function fromLegacyRow({
     hasEverRun,
     runCount: list.length || (row ? 1 : 0),
     error,
-    partialReason,
+    partialReason: partialReason || missedPart,
     autoScanSessionId: row?.auto_scan_session_id || null,
     source: 'legacy-row',
     openResults,

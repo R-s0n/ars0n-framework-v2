@@ -165,10 +165,10 @@ func TestCompanyDomainRunsKeepOldResultsUntilReplaced(t *testing.T) {
 				}
 				return gotStatus, gotError
 			}
-			expect := func(step, goodRow, badRow string) {
+			expect := func(step, goodRow string, badRows ...string) {
 				t.Helper()
 				assertStrings(t, companyColumn(t, ctx, tool.rows, target, good), []string{goodRow}, step+", "+good)
-				assertStrings(t, companyColumn(t, ctx, tool.rows, target, bad), []string{badRow}, step+", "+bad)
+				assertStrings(t, companyColumn(t, ctx, tool.rows, target, bad), badRows, step+", "+bad)
 			}
 			both := []string{good, bad}
 
@@ -182,14 +182,27 @@ func TestCompanyDomainRunsKeepOldResultsUntilReplaced(t *testing.T) {
 
 			status, errText = scan("pending", both, func(d string) companyDomainRun {
 				if d == bad {
-					return companyDomainRun{Stdout: tool.output(d, "partial"), Err: companyDomainLimitError{10 * time.Minute}}
+					return companyDomainRun{Err: companyDomainLimitError{10 * time.Minute}}
 				}
 				return companyDomainRun{Stdout: tool.output(d, "second")}
 			})
-			if status != "success" || !strings.Contains(errText, bad) || strings.Contains(errText, good) {
+			if status != "success" || !strings.Contains(errText, "failed for 1 of 2 domains: "+bad) || strings.Contains(errText, good) {
 				t.Errorf("one failed domain: status %q, error %q", status, errText)
 			}
 			expect("one failed domain", "second", "first")
+
+			// The tool is killed at the limit, in the middle of a line.
+			status, errText = scan("pending", both, func(d string) companyDomainRun {
+				if d == bad {
+					cut := strings.TrimSuffix(tool.output(d, "cut"), "\n")
+					return companyDomainRun{Stdout: tool.output(d, "partial") + cut, Err: companyDomainLimitError{10 * time.Minute}}
+				}
+				return companyDomainRun{Stdout: tool.output(d, "second")}
+			})
+			if status != "success" || !strings.Contains(errText, "did not finish 1 of 2 domains: "+bad+" (stopped at the 10 minute limit)") || strings.Contains(errText, "failed") {
+				t.Errorf("one incomplete domain: status %q, error %q", status, errText)
+			}
+			expect("one incomplete domain", "second", "first", "partial")
 
 			status, errText = scan("pending", both, func(d string) companyDomainRun {
 				return companyDomainRun{Stderr: "resolver refused\n", Err: errors.New("exit status 1")}
@@ -197,7 +210,7 @@ func TestCompanyDomainRunsKeepOldResultsUntilReplaced(t *testing.T) {
 			if status != "error" || !strings.Contains(errText, bad) || !strings.Contains(errText, good) || !strings.Contains(errText, "resolver refused") {
 				t.Errorf("every domain failed: status %q, error %q", status, errText)
 			}
-			expect("every domain failed", "second", "first")
+			expect("every domain failed", "second", "first", "partial")
 
 			status, _ = scan("pending", both, func(d string) companyDomainRun {
 				return companyDomainRun{Err: context.Canceled}
@@ -205,7 +218,15 @@ func TestCompanyDomainRunsKeepOldResultsUntilReplaced(t *testing.T) {
 			if status != "cancelled" {
 				t.Errorf("cancelled run: status %q", status)
 			}
-			expect("cancelled run", "second", "first")
+			expect("cancelled run", "second", "first", "partial")
+
+			status, errText = scan("pending", both, func(d string) companyDomainRun {
+				return companyDomainRun{Stdout: tool.output(d, "third")}
+			})
+			if status != "success" || errText != "" {
+				t.Errorf("clean run after the others: status %q, error %q", status, errText)
+			}
+			expect("clean run after the others", "third", "third")
 		})
 	}
 }
@@ -227,4 +248,170 @@ func TestKatanaCompanyUnreachableSiteKeepsOldAssets(t *testing.T) {
 	assertStrings(t, companyColumn(t, ctx, `SELECT asset_url FROM katana_company_cloud_assets WHERE scope_target_id = $1`, target),
 		[]string{"https://old.s3.amazonaws.com"}, "stored assets")
 	assertStrings(t, companyColumn(t, ctx, `SELECT status FROM katana_company_scans WHERE scan_id = $1`, scanID), []string{"error"}, "status")
+}
+
+func TestKatanaCompanyCrawlsThreeDomainsAtOnce(t *testing.T) {
+	ctx := companyTestDB(t)
+	target := companyTestTarget(t, ctx)
+	domains := []string{"a.example.com", "b.example.com", "c.example.com", "d.example.com", "e.example.com"}
+
+	started := make(chan string, len(domains))
+	release := map[string]chan struct{}{}
+	for _, d := range domains {
+		release[d] = make(chan struct{})
+	}
+	prev := runCompanyDomainTool
+	t.Cleanup(func() { runCompanyDomainTool = prev })
+	runCompanyDomainTool = func(ctx context.Context, _ string, _ time.Duration, argv []string, _ string) companyDomainRun {
+		call := strings.Join(argv, " ")
+		for _, d := range domains {
+			if !strings.Contains(call, d) {
+				continue
+			}
+			started <- d
+			select {
+			case <-release[d]:
+			case <-ctx.Done():
+				return companyDomainRun{Command: "crawl " + d, Err: ctx.Err()}
+			}
+			if d == "b.example.com" {
+				return companyDomainRun{Command: "crawl " + d, Err: errors.New("exit status 1")}
+			}
+			return companyDomainRun{Command: "crawl " + d, Stdout: `{"request":{"endpoint":"https://` + d + `/"},"response":{"body":"` + d[:1] + `.s3.amazonaws.com"}}` + "\n"}
+		}
+		return companyDomainRun{Err: errors.New("unknown domain")}
+	}
+	start := func() (scanID string, ended chan struct{}) {
+		scanID, ended = uuid.New().String(), make(chan struct{})
+		companyMustExec(t, ctx, `INSERT INTO katana_company_scans (scan_id, status, scope_target_id) VALUES ($1, 'pending', $2)`, scanID, target)
+		go func() {
+			defer close(ended)
+			ExecuteKatanaCompanyScan(scanID, domains, target)
+		}()
+		return scanID, ended
+	}
+	// nextStarted waits for n crawls to start and fails when one more starts with them.
+	nextStarted := func(n int) {
+		t.Helper()
+		for i := 0; i < n; i++ {
+			select {
+			case <-started:
+			case <-time.After(20 * time.Second):
+				t.Fatalf("only %d of %d crawls started", i, n)
+			}
+		}
+		select {
+		case d := <-started:
+			t.Fatalf("%s started while three domains were being crawled", d)
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	wait := func(ended chan struct{}) {
+		t.Helper()
+		select {
+		case <-ended:
+		case <-time.After(20 * time.Second):
+			t.Fatal("the scan did not end")
+		}
+	}
+	progress := func(scanID, want string) {
+		t.Helper()
+		assertStrings(t, companyColumn(t, ctx, `SELECT CONCAT_WS(' ', status, progress_done, progress_total, progress_item) FROM katana_company_scans WHERE scan_id = $1`, scanID), []string{want}, "progress")
+	}
+
+	cancelled, ended := start()
+	nextStarted(3)
+	companyMustExec(t, ctx, `UPDATE katana_company_scans SET status = 'cancelled' WHERE scan_id = $1`, cancelled)
+	CancelScanRun(cancelled, ErrCancelledByOperator)
+	wait(ended)
+	if len(started) != 0 {
+		t.Error("a crawl started after the cancel")
+	}
+	progress(cancelled, "cancelled 0 5 a.example.com, b.example.com, c.example.com")
+
+	scanID, ended := start()
+	nextStarted(3)
+	progress(scanID, "running 0 5 a.example.com, b.example.com, c.example.com")
+	close(release["b.example.com"])
+	nextStarted(1)
+	progress(scanID, "running 1 5 a.example.com, c.example.com, d.example.com")
+	// These end in the same moment, and each of them has to count.
+	close(release["c.example.com"])
+	close(release["a.example.com"])
+	nextStarted(1)
+	progress(scanID, "running 3 5 d.example.com, e.example.com")
+	close(release["d.example.com"])
+	close(release["e.example.com"])
+	wait(ended)
+	progress(scanID, "success 5 5")
+
+	assertStrings(t, companyColumn(t, ctx, `SELECT asset_url FROM katana_company_cloud_assets WHERE scope_target_id = $1 ORDER BY 1`, target),
+		[]string{"https://a.s3.amazonaws.com", "https://c.s3.amazonaws.com", "https://d.s3.amazonaws.com", "https://e.s3.amazonaws.com"}, "stored assets")
+	assertStrings(t, companyColumn(t, ctx, `SELECT command || ' | ' || (result::jsonb->>'domains_scanned') || ' | ' || split_part(error, '.', 1) FROM katana_company_scans WHERE scan_id = $1`, scanID),
+		[]string{"crawl a.example.com; crawl b.example.com; crawl c.example.com; crawl d.example.com; crawl e.example.com | 4 | Katana failed for 1 of 5 domains: b"}, "summary")
+}
+
+// A domain that reaches its limit must not stop the other domains of the same scan.
+func TestScanPartCommandStopsOnlyItsPart(t *testing.T) {
+	prevScan, prevPart := remoteKillFn, remoteKillPartFn
+	t.Cleanup(func() { remoteKillFn, remoteKillPartFn = prevScan, prevPart })
+	killed := make(chan string, 4)
+	remoteKillFn = func(isRun bool, _, scanID string) { killed <- "scan " + scanID }
+	remoteKillPartFn = func(container, partID string) { killed <- container + " part " + partID }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd, stop := NewTaggedDockerPartCommand(ctx, "s1", "p1", []string{"docker", "exec", "-i", "ars0n-framework-v2-katana-1", "katana"})
+	assertStrings(t, cmd.Args, []string{"docker", "exec", "-e", "ARS0N_SCAN_ID=s1", "-e", "ARS0N_SCAN_PART=p1", "-i", "ars0n-framework-v2-katana-1", "katana"}, "exec")
+	cancel()
+	stop()
+	if got := <-killed; got != "ars0n-framework-v2-katana-1 part p1" {
+		t.Errorf("the end of one part stopped %q", got)
+	}
+
+	// Amass runs in its own container, which is found by the scan id.
+	ctx, cancel = context.WithCancel(context.Background())
+	_, stop = NewTaggedDockerPartCommand(ctx, "s1", "p2", []string{"docker", "run", "--rm", "caffix/amass", "enum"})
+	cancel()
+	stop()
+	if got := <-killed; got != "scan s1" {
+		t.Errorf("the end of a container run stopped %q", got)
+	}
+}
+
+func TestNucleiReportsSelectedAssetsItCannotScan(t *testing.T) {
+	ctx := companyTestDB(t)
+	target := companyTestTarget(t, ctx)
+	asset := func(assetType, identifier, url, domain string) string {
+		id := uuid.New().String()
+		companyMustExec(t, ctx, `INSERT INTO consolidated_attack_surface_assets (id, scope_target_id, asset_type, asset_identifier, url, domain) VALUES ($1, $2, $3, $4, $5, $6)`,
+			id, target, assetType, identifier, url, domain)
+		return id
+	}
+	server := asset("live_web_server", "https://www.example.test", "https://www.example.test", "")
+	bucket := asset("cloud_asset", "files.s3.amazonaws.com", "", "files.s3.amazonaws.com")
+	empty := asset("live_web_server", "empty", "", "")
+	gone := uuid.New().String()
+	scanID := uuid.New().String()
+	companyMustExec(t, ctx, `INSERT INTO nuclei_scans (scan_id, scope_target_id, status) VALUES ($1, $2, 'running')`, scanID, target)
+	scanError := func() []string {
+		return companyColumn(t, ctx, `SELECT COALESCE(error, '') FROM nuclei_scans WHERE scan_id = $1`, scanID)
+	}
+
+	targets, err := convertAttackSurfaceAssetsToTargets(scanID, []string{server, bucket}, target, dbPool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertStrings(t, targets, []string{"https://www.example.test", "files.s3.amazonaws.com"}, "targets")
+	assertStrings(t, scanError(), []string{""}, "error of a scan with every asset")
+
+	targets, err = convertAttackSurfaceAssetsToTargets(scanID, []string{gone, server, empty, "not-an-id"}, target, dbPool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertStrings(t, targets, []string{"https://www.example.test"}, "targets that are left")
+	assertStrings(t, scanError(), []string{"2 of 4 selected assets no longer exist and were not scanned. Select the targets again in the Nuclei settings. 1 of 4 selected assets have no address to scan."}, "error")
+
+	if _, err = convertAttackSurfaceAssetsToTargets(scanID, []string{gone}, target, dbPool); err == nil || !strings.Contains(err.Error(), "1 of 1 selected assets no longer exist") {
+		t.Errorf("nothing left to scan: %v", err)
+	}
 }

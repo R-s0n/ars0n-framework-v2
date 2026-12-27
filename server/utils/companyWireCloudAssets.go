@@ -3,6 +3,7 @@ package utils
 import (
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Wiring the Cloud Asset Enumeration phase: amass enum (company), dnsx, cloud_enum and katana.
@@ -305,15 +306,22 @@ func cloudEnumRedactCredentials(command string, settings map[string]any) string 
 // katanaCompanyBaseArity is the arity of the flags the RUNNER hardcodes.
 var katanaCompanyBaseArity = map[string]int{
 	"-u": 1, "-d": 1, "-jc": 0, "-j": 0, "-v": 0,
-	"-timeout": 1, "-c": 1, "-p": 1, "-retry": 1, "-rd": 1, "-rl": 1, "-duc": 0,
+	"-timeout": 1, "-c": 1, "-p": 1, "-retry": 1, "-rd": 1, "-rl": 1, "-duc": 0, "-ct": 1,
 }
+
+// A domain's crawl is stopped from outside at katanaCompanyDomainLimit. Katana ends by itself a minute
+// earlier, so the crawl of a large site ends normally and keeps every page it loaded.
+const (
+	katanaCompanyDomainLimit  = 10 * time.Minute
+	katanaCompanyCrawlSeconds = 540
+)
 
 // katanaCompanyCommandArgs builds the argv for ONE domain of a Company katana crawl.
 //
 // With no stored settings this is token for token what ExecuteKatanaCompanyScan built inline, plus
-// the runner-owned -duc (no update check per process):
+// the runner-owned -duc (no update check per process) and -ct (end before the domain's time limit):
 //
-//	docker exec ars0n-framework-v2-katana-1 katana -duc -u <url> -d 3 -jc -j -v -timeout 15 -c 20 -p 20 -retry 3 -rd 1 -rl 10
+//	docker exec ars0n-framework-v2-katana-1 katana -duc -u <url> -d 3 -jc -j -v -timeout 15 -c 20 -p 20 -retry 3 -rd 1 -rl 10 -ct 540
 //
 // THREE OF THOSE ARE ALREADY DOING NOTHING AND THE VOCABULARY SAYS SO RATHER THAN QUIETLY FIXING IT:
 // -p 20 has nothing to parallelise because the runner passes one -u per process; -v was measured to
@@ -336,6 +344,7 @@ func katanaCompanyCommandArgs(targetURL string, tool CompanyTool, settings map[s
 		"-retry", "3",
 		"-rd", "1",
 		"-rl", "10",
+		"-ct", strconv.Itoa(katanaCompanyCrawlSeconds),
 	}
 
 	overlay := companyOverlay{
@@ -350,10 +359,9 @@ func katanaCompanyCommandArgs(targetURL string, tool CompanyTool, settings map[s
 	for key, advisory := range CompanyAdvisories(tool, settings) {
 		notes = append(notes, key+": "+advisory)
 	}
-	if !companySettingIsSet(settings, "crawlDurationSeconds") && len(settings) > 0 {
-		notes = append(notes, "crawlDurationSeconds is not set, so a domain that is still being crawled after "+
-			"10 minutes is stopped, counted as failed and keeps its earlier results. Set it below 600 to keep "+
-			"what a long crawl found.")
+	if companyIntSetting(settings, "crawlDurationSeconds", katanaCompanyCrawlSeconds) >= int(katanaCompanyDomainLimit.Seconds()) {
+		notes = append(notes, "crawlDurationSeconds is 600 or more, but every domain is stopped after 10 minutes. "+
+			"What a stopped domain found is added to its earlier results and the domain is reported as incomplete.")
 	}
 	return args, notes
 }
