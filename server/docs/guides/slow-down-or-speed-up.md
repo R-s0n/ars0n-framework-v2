@@ -14,9 +14,11 @@ summary: Rate limits for one tool or for all of them.
 ### 1. Set global default rate limits
 
 1. Click **Settings** in the top bar and open the **Rate limits** tab.
-2. Adjust the requests-per-second or thread limits for the tools you use (such as **httpx**, **Nuclei**, **Katana**, **GoSpider**, **FFUF**, **ShuffleDNS**, **CTL**, and **Amass**).
-   Each slider shows its allowed range and default value. See [Rate limits](../reference/rate-limits.md) for the complete generated table.
-3. Click **Save rate limits**. Every subsequent scan uses your new defaults automatically.
+2. Move the slider of the tools you use: **Amass**, **Subfinder**, **ShuffleDNS**, **httpx**, **Katana**, **Nuclei**, **Nuclei screenshot** and **FFUF**.
+   See [Rate limits](../reference/rate-limits.md) for what each value means.
+3. Click **Save rate limits**. Every new scan uses the values.
+
+GAU, CTL, CeWL, GoSpider and Subdomainizer have no option for a rate. For GoSpider, raise the pause between requests in its own settings.
 
 ### 2. Override speed for a single tool or target
 
