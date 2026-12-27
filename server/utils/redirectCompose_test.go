@@ -134,7 +134,7 @@ func TestWebhookValidationRejectsWhatCannotWork(t *testing.T) {
 	if len(problems) == 0 {
 		t.Fatal("a localhost listening URL must be refused")
 	}
-	if !strings.Contains(strings.Join(problems, " "), "made by the TARGET") {
+	if !strings.Contains(strings.Join(problems, " "), "target cannot reach") {
 		t.Errorf("the refusal must explain why, got %v", problems)
 	}
 
@@ -363,7 +363,7 @@ func TestAnAuthRedirectOnTheResultsURLIsAnErrorNotAnEmptyInbox(t *testing.T) {
 		t.Fatal("an authentication redirect was reported as an inbox with no callbacks in it, which " +
 			"is how a real SSRF gets recorded as clean")
 	}
-	for _, want := range []string{"302", "auth", "Api-Key"} {
+	for _, want := range []string{"302", "private", "Api-Key"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the error must tell the operator how to fix it; %q is missing from: %s", want, err)
 		}
@@ -426,7 +426,7 @@ func TestDeselectedVectorIsSkippedWithTheOperatorReason(t *testing.T) {
 			if v.Eligible {
 				t.Error("v1 was deselected but came back eligible")
 			}
-			if !strings.Contains(v.Reason, "Deselected") {
+			if !strings.Contains(v.Reason, "turned this vector off") {
 				t.Errorf("v1 should say it was deselected, got %q", v.Reason)
 			}
 		}
