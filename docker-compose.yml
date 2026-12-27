@@ -45,10 +45,13 @@ services:
     build: ./docker/docker-broker
     user: "0:0"
     environment:
-      ARS0N_BROKER_TOKEN: ${ARS0N_BROKER_TOKEN:-ars0n-local-dev-broker-token-change-in-prod}
+      # Empty means: use the random token that the broker makes for this install on its first start.
+      ARS0N_BROKER_TOKEN: ${ARS0N_BROKER_TOKEN:-}
+      ARS0N_BROKER_TOKEN_FILE: /run/broker/token
       BROKER_SCANNER_NETWORK: ${COMPOSE_PROJECT_NAME}_scanner-net
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - broker_token:/run/broker
     cap_drop:
       - ALL
     cap_add:
@@ -78,7 +81,8 @@ services:
       ARS0N_CANARY_HOST: "oracle:8000"
       ARS0N_PUBLIC_MODE: ${ARS0N_PUBLIC_MODE:-false}
       ARS0N_BROKER_URL: http://docker-broker:23750
-      ARS0N_BROKER_TOKEN: ${ARS0N_BROKER_TOKEN:-ars0n-local-dev-broker-token-change-in-prod}
+      ARS0N_BROKER_TOKEN: ${ARS0N_BROKER_TOKEN:-}
+      ARS0N_BROKER_TOKEN_FILE: /run/broker/token
       ARS0N_MASTER_KEY: ${ARS0N_MASTER_KEY:-}
       ARS0N_BOOTSTRAP_TOKEN: ${ARS0N_BOOTSTRAP_TOKEN:-}
       ARS0N_ALLOWED_ORIGINS: ${ARS0N_ALLOWED_ORIGINS:-}
@@ -94,6 +98,7 @@ services:
       # Holds the generated encryption key. Without a volume every update made a new key, and saved
       # API keys and two-factor secrets could no longer be read.
       - api_secrets:/app/temp
+      - broker_token:/run/broker:ro
       - ffuf_ipc:/run/ffuf
       - session_keeper_ipc:/run/session-keeper
       - ./wordlists:/app/wordlists
@@ -1265,6 +1270,7 @@ volumes:
   postgres_data:
   api_temp:
   api_secrets:
+  broker_token:
   ffuf_ipc:
   session_keeper_ipc:
   mcp_exports:

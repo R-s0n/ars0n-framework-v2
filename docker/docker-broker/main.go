@@ -27,27 +27,6 @@ const (
 
 var brokerTokenHash [32]byte
 
-func loadBrokerToken() error {
-	secretFile := strings.TrimSpace(os.Getenv("ARS0N_BROKER_TOKEN_FILE"))
-	if secretFile == "" {
-		secretFile = "/run/secrets/ars0n_broker_token"
-	}
-	if raw, err := os.ReadFile(secretFile); err == nil {
-		tok := strings.TrimSpace(string(raw))
-		if len(tok) >= 16 {
-			brokerTokenHash = sha256.Sum256([]byte(tok))
-			log.Printf("[BROKER] Loaded shared token from %s", secretFile)
-			return nil
-		}
-	}
-	if tok := strings.TrimSpace(os.Getenv("ARS0N_BROKER_TOKEN")); len(tok) >= 16 {
-		brokerTokenHash = sha256.Sum256([]byte(tok))
-		log.Printf("[BROKER] Loaded shared token from ARS0N_BROKER_TOKEN")
-		return nil
-	}
-	return errors.New("ARS0N_BROKER_TOKEN (min 16 chars) or /run/secrets/ars0n_broker_token is required")
-}
-
 func checkAuth(r *http.Request) bool {
 	authz := strings.TrimSpace(r.Header.Get("Authorization"))
 	if len(authz) <= 7 || !strings.EqualFold(authz[:7], "Bearer ") {
@@ -282,9 +261,12 @@ func main() {
 	if err := checkDockerSocket(dockerSocket); err != nil {
 		log.Printf("[BROKER] Cannot use the Docker socket, so no scan can run: %v", err)
 	}
-	if err := loadBrokerToken(); err != nil {
+	token, source, err := loadBrokerToken(secretTokenFile)
+	if err != nil {
 		log.Fatalf("[BROKER] Startup refused: %v", err)
 	}
+	brokerTokenHash = sha256.Sum256([]byte(token))
+	log.Printf("[BROKER] Using the token from %s", source)
 	addr := strings.TrimSpace(os.Getenv("BROKER_LISTEN_ADDR"))
 	if addr == "" {
 		addr = defaultListenAddr

@@ -14,16 +14,24 @@ import (
 	"syscall"
 )
 
-func readBrokerToken() string {
-	if p := strings.TrimSpace(os.Getenv("ARS0N_BROKER_TOKEN_FILE")); p != "" {
+const secretTokenFile = "/run/secrets/ars0n_broker_token"
+
+// readBrokerToken looks where the broker looks, in the same order (docker/docker-broker/token.go). It
+// runs for every command, so a token that the broker makes after the api has started is found too.
+func readBrokerToken(secretFile string) string {
+	if token := strings.TrimSpace(os.Getenv("ARS0N_BROKER_TOKEN")); token != "" {
+		return token
+	}
+	for _, p := range []string{secretFile, strings.TrimSpace(os.Getenv("ARS0N_BROKER_TOKEN_FILE"))} {
+		if p == "" {
+			continue
+		}
 		if b, err := os.ReadFile(p); err == nil && strings.TrimSpace(string(b)) != "" {
 			return strings.TrimSpace(string(b))
 		}
 	}
-	if b, err := os.ReadFile("/run/secrets/ars0n_broker_token"); err == nil && strings.TrimSpace(string(b)) != "" {
-		return strings.TrimSpace(string(b))
-	}
-	return strings.TrimSpace(os.Getenv("ARS0N_BROKER_TOKEN"))
+	fmt.Fprintln(os.Stderr, "docker-shim: there is no broker token yet. Check that the docker-broker container runs.")
+	return ""
 }
 
 func hasInteractiveFlag(args []string) bool {
@@ -46,7 +54,7 @@ func main() {
 	if brokerURL == "" {
 		brokerURL = "http://docker-broker:23750"
 	}
-	token := readBrokerToken()
+	token := readBrokerToken(secretTokenFile)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

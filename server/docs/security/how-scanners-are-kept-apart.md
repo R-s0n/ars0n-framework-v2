@@ -17,7 +17,8 @@ Recon and active attack tools parse untrusted HTML, JavaScript, DNS packets, HTT
 ### 1. Isolated Docker Execution Broker (`docker-broker`)
 
 - `docker-broker` is the **only** container in `docker-compose.yml` that mounts `/var/run/docker.sock` (verified automatically by `scripts/supply-chain/release-audit.mjs` and CI).
-- It lives strictly on `control-net` (`internal: true`) at `http://docker-broker:23750` and requires the shared `ARS0N_BROKER_TOKEN` (`X-Broker-Token` header) on every call.
+- It lives strictly on `control-net` (`internal: true`) at `http://docker-broker:23750` and requires a token on every call. On its first start it makes a random token for this install and keeps it in the `broker_token` volume, which only `docker-broker` and `api` mount. If you set `ARS0N_BROKER_TOKEN` in `.env`, that one is used. A server install must set it.
+- Requests that `api` sends to a target, for example from the Request Repeater, are refused when they point at `docker-broker`, `db`, `api` or another service of the framework, by name or by address. Your own private lab targets still work.
 - Inside `api`, a lightweight `docker` shim binary translates internal `exec`, `run`, `cp`, `ps`, and `inspect` requests into authenticated HTTP calls to `docker-broker`.
 - `docker/docker-broker/policy.go` enforces an explicit allowlist:
   - Only allowlisted Ars0n scanner container names and allowlisted images may be run or exec'd.
