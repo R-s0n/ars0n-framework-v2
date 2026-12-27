@@ -83,6 +83,18 @@ describe('OverviewPane and AutoScanPanel (BUILD-SPEC 1.17 A15)', () => {
     expect(screen.getByText('Skipped: turned off')).toBeInTheDocument();
   });
 
+  it.each([
+    ['completed', '2 of 14 steps failed: Nuclei, Metadata', 'status'],
+    ['failed', 'The api restarted during this run.', 'alert'],
+  ])('AutoScanPanel says how a run that ended %s went', (status, endMessage, role) => {
+    render(
+      <WorkspaceContext.Provider value={{ autoScan: { status, isLive: false, endMessage, ...computeAutoScanProgress({}) } }}>
+        <AutoScanPanel />
+      </WorkspaceContext.Provider>
+    );
+    expect(screen.getByText(endMessage).closest(`[role="${role}"]`)).toBeInTheDocument();
+  });
+
   it('names a step the custom workflow leaves out by its title, and says "1 section"', () => {
     const workflow = resolveEffectiveWorkflow('wildcard', {
       id: 'cw-1', name: 'Nuclei only', base: 'wildcard', steps: [{ id: 'nuclei', parent: null }],
