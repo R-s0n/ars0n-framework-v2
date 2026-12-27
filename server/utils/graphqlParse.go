@@ -77,9 +77,8 @@ func parseGraphqlCopOutput(stdout, report string, row vectorRow) []VectorFinding
 
 // graphqlNotTested is the record for an endpoint that was skipped rather than cleared.
 func graphqlNotTested(row vectorRow, tool, output string) []VectorFinding {
-	reason := "graphql-cop decided this endpoint is not running GraphQL and skipped every check. " +
-		"That is not a clean result: nothing was tested. If you know GraphQL is there, turn on " +
-		"\"Scan even when GraphQL is not detected\"."
+	reason := "Nothing was tested, because graphql-cop did not find GraphQL at this URL. Turn on " +
+		"\"Scan even if GraphQL is not found\" if you know that it is there."
 	// WHATEVER IT SAID, HOWEVER LONG. The length gate here was backwards: a tool that printed 400
 	// characters explaining why it refused had all of them dropped, and the operator was left with
 	// a generic sentence and no way to tell a detection miss from a broken invocation.
@@ -163,9 +162,8 @@ func parseGraphw00fOutput(stdout, report string, row vectorRow) []VectorFinding 
 		Tool:     "graphw00f",
 		Kind:     "graphql-engine-identified",
 		Severity: "info",
-		Confidence: "not a vulnerability: this is which implementation is answering, and where its " +
-			"known weaknesses are documented. graphw00f ships no CVE data, so the Threat Matrix link " +
-			"is the starting point rather than a finding.",
+		Confidence: "not a vulnerability: this is the GraphQL engine in use. The Threat Matrix link lists " +
+			"its known weaknesses.",
 		InsertionPoint:  row.InsertionPoint,
 		Method:          row.Method,
 		URL:             row.EvidenceURL,
@@ -187,7 +185,7 @@ func graphqlDetectFinding(row vectorRow, found []string) VectorFinding {
 		Tool:            "graphw00f",
 		Kind:            "graphql-endpoint-discovered",
 		Severity:        "info",
-		Confidence:      "not a vulnerability: these are GraphQL endpoints found on this host that you may not have marked yet",
+		Confidence:      "not a vulnerability: other GraphQL URLs on this host",
 		InsertionPoint:  row.InsertionPoint,
 		Method:          row.Method,
 		URL:             row.EvidenceURL,
@@ -270,14 +268,12 @@ func parseClairvoyanceSchema(stdout, report string, row vectorRow) []VectorFindi
 			Tool:           "clairvoyance",
 			Kind:           "not-recovered",
 			Severity:       "info",
-			Confidence:     "not a vulnerability, and not a clean result either: nothing was recovered",
+			Confidence:     "nothing was recovered",
 			InsertionPoint: row.InsertionPoint,
 			Method:         row.Method,
 			URL:            row.EvidenceURL,
-			Evidence: "clairvoyance produced a schema containing only GraphQL's own built-in types, " +
-				"which is what it writes when the server does not return field suggestions. That is " +
-				"the technique failing, not the schema being empty. Check whether suggestions are " +
-				"disabled, and whether the wordlist suits this API.",
+			Evidence: "The server did not suggest field names, so the schema could not be rebuilt. Try " +
+				"another word list.",
 			DetectionMethod: "clairvoyance",
 			IsGraphQLTarget: row.IsGraphQLTarget,
 		}}
@@ -288,9 +284,8 @@ func parseClairvoyanceSchema(stdout, report string, row vectorRow) []VectorFindi
 		Tool:     "clairvoyance",
 		Kind:     "graphql-schema-recovered",
 		Severity: "medium",
-		Confidence: "not a vulnerability in itself: the schema was reconstructed from the field " +
-			"suggestions in error messages, which is only possible because those suggestions are on. " +
-			"The schema is the map for everything else you test here.",
+		Confidence: "not a vulnerability in itself: the schema was rebuilt from the field names that the " +
+			"server suggests in its errors.",
 		InsertionPoint: row.InsertionPoint,
 		Method:         row.Method,
 		URL:            row.EvidenceURL,
