@@ -486,7 +486,7 @@ export default function WorkflowRail({
         {mode !== 'collapsed' && (
           <>
             <span className="af-rail-tx">
-              <span className="af-rail-title">{sec.title}</span>
+              <span className="af-rail-title af-rail-title--wrap">{sec.title}</span>
               {whyText && (
                 <>
                   {' '}

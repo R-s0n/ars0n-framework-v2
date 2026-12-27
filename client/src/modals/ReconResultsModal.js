@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AppModal, DataTable } from '../components/ui';
+import { AppModal, Callout, DataTable } from '../components/ui';
 
 function getHostLabel(url) {
   try {
@@ -123,6 +123,7 @@ export const ReconResultsModal = ({
       link: t.link,
       host: getHostLabel(t.link),
       status: t.results?.status || 'idle',
+      older: Boolean(t.results?.newerRun),
       count: getSubdomainCount(t.results, t.tool),
       executionTime: t.results?.execution_time || null,
     }));
@@ -163,6 +164,8 @@ export const ReconResultsModal = ({
     []
   );
 
+  const olderTools = rows.filter((r) => r.older).map((r) => r.name);
+
   return (
     <AppModal
       show={showReconResultsModal}
@@ -174,6 +177,11 @@ export const ReconResultsModal = ({
       showDefaultClose
       footerMeta={footerMeta}
     >
+      {olderTools.length > 0 && (
+        <Callout tone="info" compact className="mb-3">
+          {`The newest run has no results yet for ${olderTools.join(', ')}. The last finished run is shown.`}
+        </Callout>
+      )}
       <DataTable
         tableId="recon-results-summary"
         noun={{ one: 'tool', many: 'tools' }}

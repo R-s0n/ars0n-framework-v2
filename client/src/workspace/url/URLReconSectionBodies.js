@@ -346,9 +346,10 @@ export function URLAuthenticationBody({ ws }) {
                 },
               ]}
               actions={{
+                // With no tokens there is nothing to refresh, so the button goes where they are added.
                 primary: {
-                  label: 'Capture session',
-                  onClick: ws.handleOpenRefreshSessionModal,
+                  label: st.total > 0 ? 'Refresh sessions' : 'Capture session',
+                  onClick: st.total > 0 ? ws.handleOpenRefreshSessionModal : ws.handleOpenManageSessionsModal,
                   disabled: !ws.activeTarget,
                 },
                 views: [
