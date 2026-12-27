@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Wiring the Company workflow's NETWORK-DISCOVERY phase: amass intel, metabigor and the on-prem
@@ -49,11 +50,8 @@ var amassIntelCompanyBaseArity = map[string]int{
 // really is minutes on this binary. Nothing here multiplies or divides it. The vocabulary spells the
 // unit out and caps it at 1440 for that reason.
 //
-// AND A HONESTY NOTE THE RUNNER EMITS RATHER THAN HIDES: -timeout was MEASURED not to bound this
-// subcommand (`intel -timeout 1` was still running at 14m21s), and ExecuteAmassIntelScan uses plain
-// exec.Command with no context deadline, so nothing in the framework can stop the child either.
-// Composing the flag is correct; letting an operator believe it is a guarantee is not, so setting it
-// produces a note on the scan record saying so.
+// amass ignores -timeout on `intel -org`: a run with -timeout 1 was still going after 14 minutes. The
+// time limit that works is the run limit in amassIntelRunLimit.
 func amassIntelCompanyCommandArgs(companyName string, tool CompanyTool, settings map[string]any) ([]string, []string) {
 	base := []string{
 		"docker", "run", "--rm",
@@ -79,18 +77,22 @@ func amassIntelCompanyCommandArgs(companyName string, tool CompanyTool, settings
 	}
 	args, notes := overlay.apply(base)
 
-	if companySettingIsSet(settings, "timeoutMinutes") {
-		notes = append(notes, "timeoutMinutes reached the command line, but do not read it as a guarantee that "+
-			"the scan stops: `intel -org ... -timeout 1` was measured still running at 14m21s, and "+
-			"ExecuteAmassIntelScan has no context deadline of its own, so nothing here can kill the child "+
-			"process. The honest fix is a Go-side deadline in the runner.")
-	}
 	if companyBoolSetting(settings, "whoisMode", true) && companySettingIsSet(settings, "whoisMode") {
 		notes = append(notes, "whoisMode is on, but --help pairs -whois with -d and this runner passes no -d and "+
 			"no -df, so there are no provided domains for reverse whois to act on. Do not read a result here "+
 			"as evidence that reverse whois ran.")
 	}
 	return args, notes
+}
+
+// amassIntelRunLimit is how long one amass intel run may take: the stored timeoutMinutes, or an hour.
+// ARS0N_SCAN_TIMEOUT_MINUTES still wins.
+func amassIntelRunLimit(settings map[string]any) time.Duration {
+	limit := DefaultScanWallClockTimeout
+	if mins, ok := numericSetting(settings["timeoutMinutes"]); ok && mins >= 1 {
+		limit = time.Duration(mins * float64(time.Minute))
+	}
+	return ScanWallClockTimeout(limit)
 }
 
 // ---------------------------------------------------------------------------------------------
