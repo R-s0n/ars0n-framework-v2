@@ -33,8 +33,8 @@ Some assistants load the text of every tool at the start, about 100,000 tokens. 
 | Name | Tools | Characters | For |
 | --- | --- | --- | --- |
 | `core` | 53 | 64,000 | Targets, scans, results, goals, notes, the knowledge base and these docs. |
-| `wildcard` | 65 | 80,000 | `core` and the tools for Wildcard targets. |
-| `company` | 75 | 97,000 | `core` and the tools for Company targets. |
+| `wildcard` | 65 | 77,000 | `core` and the tools for Wildcard targets. |
+| `company` | 75 | 92,000 | `core` and the tools for Company targets. |
 | `url` | 130 | 355,000 | `core` and the tools for URL targets, such as attack vectors, logins and the repeater. |
 | `all` | 163 | 405,000 | Everything, also the tools for settings and exports. This is what you get without `?tools=`. |
 
