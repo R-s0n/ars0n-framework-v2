@@ -146,7 +146,7 @@ func init() {
 			// for being the wrong insertion point. What varies is how many DISTINCT scans result.
 			InsertionPoints: VectorHTTPInsertionPoints,
 			UsesReportFile:  true,
-			DedupeKey:       cacheURLKey,
+			DedupeKey:       VectorInput.templatedBaseURL,
 			Compose:         ComposeWCVS,
 			Parse:           parseWCVSReport,
 			Timeout:         45 * time.Minute,
@@ -162,21 +162,17 @@ func init() {
 			Binary: "python", Container: "ars0n-framework-v2-cacheboom-1",
 			Groups: cacheBoomGroups, Options: cacheBoomOptions, OwnedFlags: cacheBoomOwned,
 			InsertionPoints: VectorHTTPInsertionPoints,
-			DedupeKey:       cacheURLKey,
+			DedupeKey:       VectorInput.templatedBaseURL,
 			// -m is required and takes one mode, so covering deception and poisoning means two runs.
 			Runs:    []string{"cd", "cp"},
 			Compose: ComposeCacheBoom,
 			Parse:   parseCacheBoomOutput,
-			// Short, and a timeout is the NORMAL end of a deception run: CacheBoom's cd mode blocks on
-			// task_queue.join() forever, because its workers return on the found flag without calling
-			// task_done() for the items still queued. It prints its finding and then never exits.
-			// Three minutes, not thirty. CacheBoom's work is BOUNDED: 55 extensions for deception and
-			// 17 headers for poisoning, paced at one request per 1/threads of a second. It is only the
-			// join() afterwards that never returns, so every second past the work is dead waiting, paid
-			// once per URL. Measured: the deception run prints its findings within about ten seconds.
-			Timeout:         3 * time.Minute,
-			TimeoutIsNormal: true,
-			Limitation:      "CacheBoom tests 17 headers and web cache deception. A header finding means that the value shows up on the page, so check by hand that it is really stored in the cache. Host names without a dot are not tested.",
+			// What it proved before a time limit counts. A run that printed no conclusion does not.
+			Incomplete: cacheBoomIncomplete,
+			// Three minutes, not thirty. CacheBoom's work is BOUNDED: about 120 probes for deception and
+			// 17 headers for poisoning, paced at one request per 1/threads of a second.
+			Timeout: 3 * time.Minute,
+			Limitation: "CacheBoom tests 17 headers and web cache deception. A header finding means that the value shows up on the page, so check by hand that it is really stored in the cache. Host names without a dot are not tested.",
 		},
 	)
 	VectorCategories = append(VectorCategories, struct {
@@ -185,7 +181,9 @@ func init() {
 	}{"cache", "Web Cache Poisoning & Deception"})
 }
 
-// cacheURLKey is what makes two vectors one scan: same scheme, host and path.
+// cacheURLKey is the URL both cache tools are given: scheme, host and path. Vectors are grouped into
+// one scan by the same three with the path as stored, so /users/{id} is one scan whichever id was
+// observed.
 //
 // The query string is deliberately EXCLUDED. /search?q=a and /search?q=b are one endpoint behind one
 // cache, and both tools append their own cachebuster anyway, so keying on the query would run the
@@ -201,6 +199,20 @@ func cacheURLKey(v VectorInput) string {
 		path = "/"
 	}
 	return parsed.Scheme + "://" + parsed.Host + path
+}
+
+// cacheCredentials is the session a cache scan carries: the stored one, or the tool's own Cookies
+// setting alone when that is filled in, so a scan never mixes two sessions. Both tools have their own
+// names for these settings, which is why they are passed in.
+func cacheCredentials(tool string, v VectorInput, settings map[string]any, cookieSetting, headerSetting string) (cmdiCredentials, []string) {
+	if strings.TrimSpace(strings.Join(settingValues(settings[cookieSetting]), "")) != "" {
+		own := cmdiCredentials{Sources: []string{"your Cookies setting"}}
+		return own, cmdiCredentialWarnings(tool, own)
+	}
+	creds := cmdiCredentialsFor(v, map[string]any{"headers": settings[headerSetting]}, "")
+	// Neither tool reads an asterisk as a marker.
+	creds.Marked = nil
+	return creds, cmdiCredentialWarnings(tool, creds)
 }
 
 // ComposeWCVS builds the WCVS argv for one URL.
@@ -222,6 +234,15 @@ func ComposeWCVS(v VectorInput, settings map[string]any, reportPath string) ([]s
 	}
 
 	args = append(args, composeVectorSettings(tool, settings, "", nil, &warnings)...)
+
+	creds, said := cacheCredentials(tool.Name, v, settings, "setcookies", "setheaders")
+	warnings = append(warnings, said...)
+	for _, cookie := range creds.Cookies {
+		args = append(args, "--setcookies", cookie)
+	}
+	for _, header := range creds.Headers {
+		args = append(args, "--setheaders", header)
+	}
 
 	// The combined wordlists, but only where the operator has not named one of their own. A wordlist
 	// they chose deliberately must not be silently swapped for ours.
@@ -254,14 +275,24 @@ func ComposeCacheBoom(v VectorInput, settings map[string]any, reportPath string)
 
 	// -u UNBUFFERED, and this is load bearing rather than tidiness.
 	//
-	// CacheBoom's deception mode never exits: it blocks on task_queue.join() after its workers have
-	// returned. So the runner always kills it. Python block-buffers stdout when it is a pipe rather
-	// than a terminal, and a killed process never flushes, so everything it printed dies in the
-	// buffer. Measured on a target with a real deception bug: 0 bytes captured buffered, 1570 bytes
-	// and five findings with -u. Its findings only exist on stdout, so without this the tool reports
-	// clean every single time and nothing anywhere says why.
+	// Python block-buffers stdout when it is a pipe rather than a terminal, and a run stopped at its
+	// time limit never flushes, so everything it printed dies in the buffer. Measured on a target with
+	// a real deception bug: 0 bytes captured buffered, 1570 bytes and five findings with -u. Its
+	// findings only exist on stdout.
 	args := []string{"-u", "/opt/CacheBoom/cacheboom.py", "-u", cacheURLKey(v), "-m", mode}
 	args = append(args, composeVectorSettings(tool, settings, "", nil, &warnings)...)
+	creds, said := cacheCredentials(tool.Name, v, settings, "cookie", "")
+	if len(creds.Cookies) > 0 {
+		args = append(args, "-c", strings.Join(creds.Cookies, "; "))
+	}
+	if len(creds.Headers) > 0 {
+		if len(creds.Cookies) == 0 {
+			said = nil
+		}
+		said = append(said, "CacheBoom can only send cookies, so the stored credential headers were NOT "+
+			"sent. Use the Web Cache Vulnerability Scanner for pages that need them.")
+	}
+	warnings = append(warnings, said...)
 	args = append(args, "-s")
 
 	// -o is only wired up for the poisoning mode: scanner.py calls scan_cd WITHOUT the output

@@ -19,7 +19,8 @@ summary: Bring everything back, step by step.
 
 ```bash
 docker compose stop api mcp-server session-keeper
-docker compose up -d db
+docker compose up -d --wait db
+docker compose up -d db-init
 ```
 
 2. Wait until PostgreSQL is healthy, then copy your `.dump` file into the database container:
@@ -28,19 +29,24 @@ docker compose up -d db
 docker cp ./ars0n-backup.dump ars0n-framework-v2-db-1:/tmp/restore.dump
 ```
 
-3. Restore the database and delete the temporary dump inside the container:
+3. Remove the current database, make an empty one, and restore into it. Then delete the copy inside the container:
 
 ```bash
-docker exec ars0n-framework-v2-db-1 pg_restore -U postgres -d ars0n --clean --if-exists /tmp/restore.dump
+docker exec ars0n-framework-v2-db-1 dropdb -U postgres --force ars0n
+docker exec ars0n-framework-v2-db-1 createdb -U postgres ars0n
+docker exec ars0n-framework-v2-db-1 pg_restore -U postgres -d ars0n /tmp/restore.dump
 docker exec ars0n-framework-v2-db-1 rm -f /tmp/restore.dump
 ```
 
-4. If you are restoring onto a new local machine (where `ARS0N_MASTER_KEY` is not set in `.env`), restore your Master KEK file into the `api_secrets` volume before starting `api`, or set `ARS0N_MASTER_KEY` in `.env` to match the backed-up key.
+4. On a new computer, or if the `api_secrets` volume is gone, put the key from your backup in `.env`. Use the text in `ars0n-master-key.backup`:
 
-5. Re-run role provisioning (in case roles were recreated) and bring the full stack back up:
+```text
+ARS0N_MASTER_KEY=<the 64 characters in ars0n-master-key.backup>
+```
+
+5. Start everything. This also gives the app its rights on the restored database:
 
 ```bash
-docker compose up -d db-init
 docker compose up -d
 ```
 
@@ -55,7 +61,7 @@ On startup, `api` checks `schema_migrations` and applies any newer SQL migration
 ## If something goes wrong
 
 - **`pg_restore` reports role errors for `ars0n_app` or `ars0n_mcp_ro`:** Run `docker compose up -d db-init` first so both roles exist, then re-run `pg_restore`.
-- **Saved API keys or TOTP codes fail to decrypt after restore:** The `ARS0N_MASTER_KEY` (or `/app/temp/.ars0n_master_key`) does not match the key used when the backup was taken. Restore the original key and restart `api`.
+- **Saved API keys or TOTP codes fail to decrypt after restore:** The `ARS0N_MASTER_KEY` (or `/app/temp/.ars0n_master_key`) does not match the key used when the backup was taken. Put the original key in `.env` as `ARS0N_MASTER_KEY` and run `docker compose up -d`.
 - **Restoring onto an older version:** Check out the matching git tag before starting `api` so the code matches the restored schema. See [Go back to an older version](./go-back-to-an-older-version.md).
 
 ## Related pages

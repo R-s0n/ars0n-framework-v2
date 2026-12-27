@@ -3,90 +3,20 @@ import {
   AppModal,
   Button,
   Callout,
+  DataTable,
   PickerTable,
   SegmentedControl,
 } from '../components/ui';
+import { importScopeTargets } from '../utils/addChildTarget';
 import { formatBytes, formatCount } from '../utils/formatters';
+import { COMMON_TLDS, parseBurpScope, parseHackerOneCsv } from '../utils/scopeImport';
 
-const COMMON_TLDS = ['com', 'net', 'org', 'io', 'app'];
+const EMPTY_REVIEW = { skipped: [], notes: [] };
 
-function expandTLDWildcard(target) {
-  if (target.type === 'Wildcard' && target.scope_target.endsWith('.*')) {
-    const basePattern = target.scope_target.slice(0, -2);
-    return COMMON_TLDS.map((tld) => ({
-      ...target,
-      scope_target: `${basePattern}.${tld}`,
-      original: target.scope_target,
-    }));
-  }
-  return [target];
-}
-
-function parseBurpConfig(jsonData) {
-  const scopeTargets = [];
-  const include = jsonData?.target?.scope?.include || [];
-  const seenHosts = new Set();
-
-  for (const item of include) {
-    if (!item.enabled || !item.host) continue;
-    let host = item.host;
-    host = host.replace(/^\^/, '').replace(/\$$/, '');
-    host = host.replace(/\\\./g, '.');
-    host = host.replace(/\.\*/g, '*');
-    if (host.startsWith('.*\\.')) {
-      host = '*.' + host.substring(4);
-    }
-    if (seenHosts.has(host)) continue;
-    seenHosts.add(host);
-
-    if (host.includes('*')) {
-      scopeTargets.push(
-        ...expandTLDWildcard({ type: 'Wildcard', scope_target: host, mode: 'Passive', active: false })
-      );
-    } else {
-      const protocol = item.protocol || 'https';
-      const port = item.port?.replace(/^\^/, '').replace(/\$$/, '') || '443';
-      let url = `${protocol}://${host}`;
-      if ((protocol === 'http' && port !== '80') || (protocol === 'https' && port !== '443')) {
-        url += `:${port}`;
-      }
-      scopeTargets.push({ type: 'URL', scope_target: url, mode: 'Passive', active: false });
-    }
-  }
-  return scopeTargets;
-}
-
-function parseCSV(csvText) {
-  const scopeTargets = [];
-  const lines = csvText.split('\n');
-  if (lines.length < 2) throw new Error('CSV file is empty or invalid');
-
-  const headers = lines[0].split(',').map((h) => h.trim());
-  const identifierIndex = headers.indexOf('identifier');
-  const assetTypeIndex = headers.indexOf('asset_type');
-  if (identifierIndex === -1 || assetTypeIndex === -1) {
-    throw new Error('CSV must contain "identifier" and "asset_type" columns');
-  }
-
-  for (let i = 1; i < lines.length; i += 1) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    const cols = line.split(',');
-    if (cols.length <= Math.max(identifierIndex, assetTypeIndex)) continue;
-    const identifier = cols[identifierIndex].trim();
-    const assetType = cols[assetTypeIndex].trim();
-    if (!identifier || !assetType) continue;
-
-    if (assetType === 'WILDCARD') {
-      scopeTargets.push(
-        ...expandTLDWildcard({ type: 'Wildcard', scope_target: identifier, mode: 'Passive', active: false })
-      );
-    } else if (assetType === 'URL') {
-      scopeTargets.push({ type: 'URL', scope_target: identifier, mode: 'Passive', active: false });
-    }
-  }
-  return scopeTargets;
-}
+const SKIPPED_COLUMNS = [
+  { key: 'name', label: 'Entry', type: 'text', mono: true },
+  { key: 'reason', label: 'Why', type: 'text' },
+];
 
 function Stepper({ step }) {
   const steps = [
@@ -139,6 +69,7 @@ export default function ConfigUploadModal({
   const [step, setStep] = useState(1);
   const [parsedTargets, setParsedTargets] = useState([]);
   const [selectedTargets, setSelectedTargets] = useState(() => new Set());
+  const [review, setReview] = useState(EMPTY_REVIEW);
   const fileInputRef = useRef(null);
 
   useEffect(() => {
@@ -155,6 +86,7 @@ export default function ConfigUploadModal({
     setStep(1);
     setParsedTargets([]);
     setSelectedTargets(new Set());
+    setReview(EMPTY_REVIEW);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -194,14 +126,15 @@ export default function ConfigUploadModal({
     setUploadResult(null);
     try {
       const content = await selectedFile.text();
-      const targets =
-        fileType === 'burp' ? parseBurpConfig(JSON.parse(content)) : parseCSV(content);
-      if (targets.length === 0) {
-        throw new Error('No valid scope targets found in this file.');
+      const { targets, skipped, notes } =
+        fileType === 'burp' ? parseBurpScope(JSON.parse(content)) : parseHackerOneCsv(content);
+      if (targets.length === 0 && skipped.length === 0) {
+        throw new Error('no scope targets found in this file.');
       }
       const withIds = targets.map((t, idx) => ({ ...t, id: `target-${idx}` }));
       setParsedTargets(withIds);
       setSelectedTargets(new Set(withIds.map((t) => t.id)));
+      setReview({ skipped: skipped.map((entry, idx) => ({ ...entry, id: `skipped-${idx}` })), notes });
       setStep(2);
     } catch (err) {
       setError(`Could not parse file: ${err.message}`);
@@ -219,42 +152,12 @@ export default function ConfigUploadModal({
     setUploadResult(null);
 
     try {
-      let successCount = 0;
-      let failCount = 0;
-      const errors = [];
-
-      for (const target of targetsToImport) {
-        try {
-          const { id, original, ...payload } = target;
-          // eslint-disable-next-line no-await-in-loop
-          const response = await fetch('/api/scopetarget/add', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          });
-          if (response.ok) {
-            successCount += 1;
-          } else {
-            failCount += 1;
-            // eslint-disable-next-line no-await-in-loop
-            errors.push(`${target.scope_target}: ${(await response.text()) || response.status}`);
-          }
-        } catch (err) {
-          failCount += 1;
-          errors.push(`${target.scope_target}: ${err.message}`);
-        }
-      }
-
-      setUploadResult({
-        total: targetsToImport.length,
-        success: successCount,
-        failed: failCount,
-        errors: errors.slice(0, 5),
-      });
+      const result = await importScopeTargets(targetsToImport.map(({ id, original, ...payload }) => payload));
+      setUploadResult(result);
       setStep(1);
       setSelectedFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
-      onSuccess?.({ imported_targets: successCount });
+      onSuccess?.({ imported_targets: result.success });
     } catch (err) {
       setError(`Import failed: ${err.message}`);
     } finally {
@@ -359,6 +262,8 @@ export default function ConfigUploadModal({
           <Callout tone={uploadResult.failed > 0 ? 'warning' : 'success'} compact>
             <strong>Import complete.</strong> Imported {uploadResult.success} of {uploadResult.total}{' '}
             targets.
+            {uploadResult.alreadyAdded > 0
+              && ` ${formatCount(uploadResult.alreadyAdded)} ${uploadResult.alreadyAdded === 1 ? 'was' : 'were'} already in your target list.`}
             {uploadResult.errors.length > 0 && (
               <ul className="af-drawer-md-list mt-1 mb-0">
                 {uploadResult.errors.map((e, idx) => (
@@ -460,6 +365,15 @@ export default function ConfigUploadModal({
           </>
         ) : (
           <>
+            {review.notes.map((note) => (
+              <Callout key={note} tone="warning" compact>{note}</Callout>
+            ))}
+            {review.skipped.some((entry) => entry.covered) && (
+              <Callout tone="warning" compact>
+                Some entries that are out of scope are still covered by a wildcard target below. Leave
+                those hosts alone, or do not import the wildcard.
+              </Callout>
+            )}
             {parsedTargets.some((t) => t.original) && (
               <Callout tone="info" compact>
                 TLD wildcards (*.domain.*) were expanded to common TLDs: {COMMON_TLDS.join(', ')}.
@@ -476,6 +390,19 @@ export default function ConfigUploadModal({
               searchPlaceholder="Filter parsed targets…"
               maxHeight="44vh"
             />
+            {review.skipped.length > 0 && (
+              <section className="af-form-stack" aria-label="Not imported">
+                <strong>Not imported ({formatCount(review.skipped.length)})</strong>
+                <DataTable
+                  tableId="config-upload-skipped"
+                  noun={{ one: 'entry', many: 'entries' }}
+                  rows={review.skipped}
+                  columns={SKIPPED_COLUMNS}
+                  rowKey={(entry) => entry.id}
+                  maxHeight="30vh"
+                />
+              </section>
+            )}
           </>
         )}
 

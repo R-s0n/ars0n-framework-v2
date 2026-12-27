@@ -151,6 +151,12 @@ var vectorCanaries = map[string]CanarySpec{
 		Path: "/lfi", Param: "file", Method: "GET", InsertionPoint: "query",
 		Why: "The payloads probably did not reach the page. Read the output of the scan.",
 	},
+	"lfihunt": {
+		Path: "/lfi", Param: "file", Method: "GET", InsertionPoint: "query",
+		Why: "LFIHunt found no path traversal on a page that returns a password file for a traversal " +
+			"path. It is not testing what it is given, so its clean results mean nothing. Open the " +
+			"stored output to see where it stopped.",
+	},
 	// PARAMETER NAME "cmd", NOT "host". The control was declared against /cmdi?host= and did not fire
 	// on the first full run. Measured, commix 4.2.dev76, controller.py line 314:
 	//
@@ -214,6 +220,13 @@ var vectorCanaries = map[string]CanarySpec{
 		Path: "/ssti", Param: "tpl", Method: "GET", InsertionPoint: "query",
 		Why: "It probably sent no request. Check its settings and read the output of the scan.",
 	},
+	"pphack": {
+		Path: "/pp/client", Param: "q", Method: "GET", InsertionPoint: "query",
+		Why: "pphack found nothing on a page whose own script writes every query parameter into an " +
+			"object, which is exactly what it looks for. The usual reason is that its browser did not " +
+			"start. Read the output of this run, and check the settings for a custom payload or " +
+			"custom JavaScript that no longer fits.",
+	},
 }
 
 // canarySettings strips the settings that identify the TARGET, keeping the ones that configure the
@@ -276,6 +289,7 @@ func canaryVectorRow(scopeTargetID, toolKey string, spec CanarySpec) vectorRow {
 		EvidenceURL:    url,
 		// Routes the verdict to the target_url column, which has no foreign key. See the comment above.
 		IsGraphQLTarget: true,
+		IsCanary:        true,
 	}
 	row.Scheme, row.Domain, row.Port, row.Path = splitURLParts(url)
 	return row

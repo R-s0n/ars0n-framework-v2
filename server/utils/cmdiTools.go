@@ -311,6 +311,7 @@ func init() {
 			InsertionPoints: VectorHTTPInsertionPoints,
 			Compose:         ComposeCommix,
 			Parse:           parseCommixOutput,
+			Inconclusive:    commixMissedInput,
 			SkipReason:      commixSkipReason,
 			VectorEligible:  commixVectorEligible,
 			// Generous, because commix is SLOW: with its default technique set it spends around two
@@ -334,6 +335,7 @@ func init() {
 			Groups: tinjaGroups, Options: tinjaOptions, OwnedFlags: tinjaOwned,
 			InsertionPoints: []string{"query", "body", "header"},
 			UsesReportFile:  true,
+			VectorEligible:  vectorMethodEligible("TInjA", true),
 			Compose:         ComposeTInjA,
 			Parse:           parseTInjAReport,
 			SkipReason:      tinjaSkipReason,

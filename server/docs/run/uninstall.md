@@ -13,33 +13,29 @@ summary: Remove the app, with or without your data.
 
 ### Option A: Remove containers and keep your data
 
-Run this in your `ars0n-framework-v2` directory. This stops and removes all containers and networks while preserving `postgres_data`, `api_secrets`, `api_temp`, `session_keeper_ipc`, `ffuf_ipc`, `mcp_exports`, and Caddy volumes:
+Run this in your `ars0n-framework-v2` directory. This stops and removes all containers and networks while keeping the volumes with your data:
 
 ```bash
-docker compose down
+docker compose --profile '*' down
 ```
 
-If you deployed with production or profile overlays, include the same `-f` flags:
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.prod.yml down
-```
+If you started the app with `-f` flags and have no `COMPOSE_FILE` line in `.env`, add the same `-f` flags here.
 
 ### Option B: Remove containers, volumes, and all data permanently
 
 > [!WARNING]
 > **This deletes your PostgreSQL database, local encryption key, and all scan data permanently.** Make sure you have verified backups before running `docker compose down -v`.
 
-1. Stop and remove containers, networks, and all 8 named Docker volumes:
+1. Stop and remove containers, networks, and all named Docker volumes:
 
 ```bash
-docker compose down -v
+docker compose --profile '*' down -v
 ```
 
 2. Remove the local container images to reclaim disk space (replace `ars0n-framework-v2` only if you changed the Compose project name):
 
 ```bash
-docker compose down --rmi local -v
+docker compose --profile '*' down --rmi local -v
 ```
 
 3. Remove the Chrome extension (if installed): open `chrome://extensions`, find **Ars0n Framework**, and click **Remove**.

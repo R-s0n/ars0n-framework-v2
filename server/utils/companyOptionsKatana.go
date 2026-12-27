@@ -199,9 +199,9 @@ var katanaCompanyOptions = map[string]CompanyOptionMeta{
 	},
 	"crawlDurationSeconds": {
 		Kind: "int", Group: "Timeouts & Retries", Label: "Time limit for each domain", Unit: "seconds",
-		Flag: "-ct", Provenance: "unverified", Min: cfNum(10), Max: cfNum(86400),
-		Placeholder: "No limit in Katana itself. The framework stops a domain after 10 minutes, reports it as failed and keeps its earlier results.",
-		Why:         "Set it to less than 600, such as 540, so that Katana ends in time and everything it found is stored.",
+		Flag: "-ct", Provenance: "runner", Min: cfNum(10), Max: cfNum(86400),
+		Placeholder: "540. Every domain is stopped after 10 minutes, so 600 and more have no use.",
+		Why:         "Lower it to spend less time on each domain. A domain that reaches the limit is reported as incomplete, and what was found is added to its earlier results.",
 	},
 	"timeStable": {
 		Kind: "int", Group: "Timeouts & Retries", Label: "Wait until a page is stable", Unit: "seconds",

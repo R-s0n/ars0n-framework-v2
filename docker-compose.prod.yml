@@ -1,14 +1,7 @@
 # Production Internet-Exposed Overlay for Ars0n Framework v2.
 #
-# Usage:
-#   export ARS0N_DOMAIN=ars0n.example.com
-#   export ARS0N_MASTER_KEY=$(openssl rand -hex 32)
-#   export ARS0N_BROKER_TOKEN=$(openssl rand -hex 32)
-#   export DB_PASSWORD=$(openssl rand -hex 24)
-#   export DB_APP_PASSWORD=$(openssl rand -hex 24)
-#   export DB_MCP_RO_PASSWORD=$(openssl rand -hex 24)
-#   export DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock)
-#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# Usage: put the secrets and the COMPOSE_FILE line in .env as server/docs/run/run-it-on-a-server.md
+# shows, then run: docker compose up -d
 #
 # Security guarantees enforced by this overlay:
 #   1. ARS0N_PUBLIC_MODE=true requires external Master KEK, least-privilege DB roles, and strong secrets.

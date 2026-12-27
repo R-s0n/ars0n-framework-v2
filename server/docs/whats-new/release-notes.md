@@ -10,6 +10,9 @@ Release history for **Ars0n Framework v2** (follows Keep a Changelog and Semanti
 
 ### `2.0.0-rc.1` (2026-12-15, plus pre-GA updates on `golive-v2`)
 
+> [!WARNING]
+> **Coming from Beta 0.1?** Do not run the `update.sh` or `update.ps1` of the beta, because it cannot install v2. Follow [Upgrade from the beta](../run/upgrade-from-the-beta.md). It keeps your data.
+
 #### Security
 - **Unified authentication and multi-user RBAC:** Argon2id passwords, WebAuthn passkeys, TOTP MFA with hashed recovery codes, single-use invites, `admin` and `member` instance roles, `workspace` and `restricted` target visibility with per-target `owner`/`editor`/`viewer` roles, and fail-closed RBAC middleware across all 801 Go route bindings.
 - **External Master KEK vault:** AES-256-GCM encryption for API keys, webhook secrets, Burp credentials, TOTP secrets, and session tokens using `ARS0N_MASTER_KEY` or `/run/secrets/ars0n_master_key` (persisted locally in the `api_secrets` volume).

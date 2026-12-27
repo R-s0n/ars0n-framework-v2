@@ -654,7 +654,7 @@ func ProbeSSRFVector(ctx context.Context, v VectorInput, mutations []string,
 	host := webhookHost(webhook)
 	if host == "" {
 		out.Untested = "The webhook URL is not a valid address, so this vector was not tested. Correct it in " +
-			"the settings of REcollapse."
+			webhookSettingPlaces + "."
 		return out
 	}
 

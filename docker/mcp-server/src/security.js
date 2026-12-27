@@ -443,8 +443,16 @@ async function authenticateHttpRequest(req, verifyAuthStatus, env = process.env)
 }
 
 // Enforces per-scope-target collaboration ACL for direct MCP SQL reads/tool calls.
+// Without this an id that names no target reads as an empty target, and a write or a request to the
+// target still goes ahead.
+const TARGET_NOT_FOUND = {
+  allowed: false,
+  error: 'TARGET_NOT_FOUND',
+  message: 'Target not found. It may have been deleted. list_targets shows the targets there are.',
+};
+
 async function assertTargetAccessForPrincipal(principal, targetId, dbQuery, requireWrite = false) {
-  if (!principal || principal.isAdmin || !targetId || typeof dbQuery !== 'function') {
+  if (!principal || !targetId || typeof dbQuery !== 'function') {
     return { allowed: true };
   }
   try {
@@ -456,11 +464,11 @@ async function assertTargetAccessForPrincipal(principal, targetId, dbQuery, requ
          LEFT JOIN scope_target_members m
            ON m.scope_target_id = st.id AND m.user_id = $2
         WHERE st.id = $1`,
-      [targetId, principal.userId]
+      // An admin needs no membership, and the static token has no user id to look one up with.
+      [targetId, principal.isAdmin ? null : principal.userId]
     );
-    if (!res || !res.rows || res.rows.length === 0) {
-      return { allowed: true }; // Let downstream handler return canonical not-found.
-    }
+    if (!res || !res.rows || res.rows.length === 0) return TARGET_NOT_FOUND;
+    if (principal.isAdmin) return { allowed: true };
     const row = res.rows[0];
     const isCreator = row.created_by && row.created_by === principal.userId;
     if (isCreator) return { allowed: true };
@@ -483,7 +491,9 @@ async function assertTargetAccessForPrincipal(principal, targetId, dbQuery, requ
       error: 'TARGET_ACCESS_DENIED',
       message: 'This scope target is restricted and you are not listed as a collaborator.',
     };
-  } catch {
+  } catch (err) {
+    if (err && err.code === '22P02') return TARGET_NOT_FOUND; // Not a UUID.
+    if (principal.isAdmin) return { allowed: true };
     return {
       allowed: false,
       error: 'TARGET_ACCESS_DENIED',

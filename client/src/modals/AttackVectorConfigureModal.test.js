@@ -1,7 +1,7 @@
 import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import AttackVectorConfigureModal, {
   assertSelectionShape, domainOf, groupByDomain, problemsByField, riskChoicesFor,
-  renewalProofAction, renewalProofSentence,
+  renewalProofAction, renewalProofSentence, withDefaultDepth,
 } from './AttackVectorConfigureModal';
 
 // These render for real, in jsdom. Two modals added to this app before compiled cleanly and threw
@@ -360,6 +360,22 @@ test('the class list is exactly the served list, with nothing added and nothing 
   names.forEach((n) => expect(screen.getByText(n)).toBeInTheDocument());
   expect(screen.queryByText('EXAMPLE')).toBeNull();
   expect(screen.getByText(`2 of ${names.length} classes enabled.`)).toBeInTheDocument();
+});
+
+test('changing the default depth takes the classes on the old default with it', () => {
+  const cfg = {
+    tier: 'reduced',
+    classes: { ssti: { tier: 'reduced', enabled: true }, sql: { tier: 'opt_in' }, onerisk: { tier: 'reduced' } },
+  };
+  const classes = [
+    { key: 'ssti', tiers: ['reduced', 'full'] },
+    { key: 'sql', tiers: ['reduced', 'full', 'opt_in'] },
+    { key: 'onerisk', tiers: ['reduced'] },
+  ];
+  expect(withDefaultDepth(cfg, classes, 'full')).toEqual({
+    tier: 'full',
+    classes: { ssti: { tier: 'full', enabled: true }, sql: { tier: 'opt_in' }, onerisk: { tier: 'reduced' } },
+  });
 });
 
 test('a class with one tier gets no depth control, and one with two does', async () => {

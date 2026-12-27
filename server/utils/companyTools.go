@@ -1,7 +1,6 @@
 package utils
 
 import (
-	"math"
 	"net"
 	"sort"
 	"strconv"
@@ -246,7 +245,7 @@ func CompanyAdvisories(tool CompanyTool, settings map[string]any) map[string]str
 		// -timeout is PER DOMAIN and the runner loops over every selected domain with no aggregate cap.
 		if mins, ok := numericSetting(settings["timeoutMinutes"]); ok && mins > 0 {
 			out["timeoutMinutes"] = "The time limit applies to each selected domain. Ten domains can take up to " +
-				strconv.FormatFloat(math.Min(mins, 30)*10/60, 'g', 3, 64) + " hours."
+				strconv.FormatFloat(mins*10/60, 'g', 3, 64) + " hours."
 		}
 	case "shodan_company":
 		if pages, ok := numericSetting(settings["maxPages"]); ok && pages > 1 {

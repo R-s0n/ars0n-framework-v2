@@ -534,6 +534,16 @@ func ReportScanProgress(ctx context.Context, kindKey, runID string, done, total 
 	}
 }
 
+// ReportScanStep is ReportScanProgress without the limit of one write per second. It is for scans with
+// few, long steps that run side by side: two can end in the same second, and the count would then stay
+// wrong until the next one ends.
+func ReportScanStep(ctx context.Context, kindKey, runID string, done, total int, label, item string) {
+	scanProgressMu.Lock()
+	delete(scanProgressLast, strings.TrimSpace(runID))
+	scanProgressMu.Unlock()
+	ReportScanProgress(ctx, kindKey, runID, done, total, label, item)
+}
+
 // sleepCtx sleeps for d or returns early with ctx.Err() if ctx is cancelled.
 func sleepCtx(ctx context.Context, d time.Duration) error {
 	if d <= 0 {

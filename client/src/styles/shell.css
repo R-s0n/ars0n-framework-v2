@@ -2948,6 +2948,12 @@ button.af-kpi:focus-visible {
   color: var(--warning-icon);
 }
 
+.af-step-circle.is-failed {
+  background: var(--danger-bg);
+  border-color: transparent;
+  color: var(--danger-icon);
+}
+
 .af-step-circle.is-current {
   border-color: var(--text);
   color: var(--text);

@@ -2,10 +2,15 @@ package utils
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -102,6 +107,46 @@ type BudgetObservation struct {
 	// RecommendedRPS is what the headers say a polite scan should run at, or 0 when they did not say
 	// enough to compute one. Zero means UNKNOWN here too, never unlimited.
 	RecommendedRPS float64
+	// NetworkError is why the control request got no answer, short enough to put in a sentence.
+	NetworkError string
+}
+
+// unreachableSentence tells the operator what to check when a host did not answer. It names the URL
+// because the usual cause is in it: the wrong scheme or the wrong port.
+func (obs BudgetObservation) unreachableSentence() string {
+	where := obs.URL
+	if parsed, err := url.Parse(obs.URL); err == nil && parsed.Host != "" {
+		where = parsed.Scheme + "://" + parsed.Host
+	}
+	return "The target could not be reached (" + firstNonEmpty(obs.NetworkError, "no answer") + " at " +
+		where + "). Check the scheme, port and that the site is up."
+}
+
+// networkErrorText is the cause of a failed request without Go's wrapping around it.
+func networkErrorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	var timeout net.Error
+	if errors.As(err, &timeout) && timeout.Timeout() {
+		return "timed out"
+	}
+	var dns *net.DNSError
+	if errors.As(err, &dns) {
+		return "the host name does not resolve"
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) || strings.Contains(err.Error(), "refused") {
+		return "connection refused"
+	}
+	var op *net.OpError
+	if errors.As(err, &op) && op.Err != nil {
+		return op.Err.Error()
+	}
+	var wrapped *url.Error
+	if errors.As(err, &wrapped) && wrapped.Err != nil {
+		return wrapped.Err.Error()
+	}
+	return err.Error()
 }
 
 // ParseRateLimitHeaders reads whatever budget the response chose to publish.
@@ -359,8 +404,12 @@ func BudgetUntestedReason(before, after BudgetObservation) string {
 	// and on every one of those an after control that never connected landed on clean. A target with
 	// junk headers got the guard that an honest header-less target did not.
 	case after.Verdict == BudgetProbeFailed:
-		return "Not tested: the target stopped answering during this vector (" + after.Detail +
-			"). Check that it is still reachable and run the scan again."
+		why := "Not tested: " + after.unreachableSentence()
+		if budgetSideCompleted(before) {
+			why += " It answered before this vector was tested, so it may be down now or block these " +
+				"requests."
+		}
+		return why
 	default:
 		return ""
 	}
@@ -411,8 +460,76 @@ func ProbeVectorBudget(ctx context.Context, client *ScanClient, auth *ScopedAuth
 	obs.Status = resp.Status
 	obs.Snapshot = ParseRateLimitHeaders(resp.Header, time.Now())
 	obs.Verdict, obs.Detail = ClassifyBudget(resp.Status, obs.Snapshot, resp.Err)
+	obs.NetworkError = networkErrorText(resp.Err)
 	obs.RecommendedRPS = obs.Snapshot.RecommendedRPS()
 	return obs
+}
+
+// payloadNeedsARoute reports whether a tool's zero means nothing on a page that does not exist.
+//
+// True for the tools that inject into something the application reads. The cache and smuggling tools
+// test the servers in front of it, the access bypass and leak tools expect a refusal, and domdig
+// reads the page in a browser, where a single page application may answer 404 and still run.
+func payloadNeedsARoute(tool VectorTool) bool {
+	if tool.RowSource != nil || tool.Key == "domdig" {
+		return false
+	}
+	switch tool.Category {
+	case "xss", "sqli", "cmdi", "lfi", "redirect-ssrf":
+		return true
+	}
+	return false
+}
+
+// routeNotFoundReason is the untested reason for a vector whose URL does not exist, or "".
+//
+// Both control requests have to say so. They are plain GETs, and a route that only takes POST may
+// answer one with 404, so any other vector is asked once more with its own method and body.
+func routeNotFoundReason(ctx context.Context, client *ScanClient, auth *ScopedAuthContext,
+	vector vectorRow, before, after BudgetObservation) string {
+
+	if !routeNotFound(before.Status) || !routeNotFound(after.Status) || vector.InsertionPoint == "fragment" {
+		return ""
+	}
+	method, status, target := http.MethodGet, after.Status, vector.toInput().TargetURL()
+	if own := strings.ToUpper(strings.TrimSpace(vector.Method)); own != "" && own != http.MethodGet {
+		answer := client.Do(ctx, vectorOwnRequest(vector, auth))
+		if answer.Err != nil || !routeNotFound(answer.Status) {
+			return ""
+		}
+		method, status = own, answer.Status
+	}
+	return fmt.Sprintf("UNTESTED: %s %s answered %d, so the payloads went to a page that does not "+
+		"exist. Check the path of this vector and run it again.", method, target, status)
+}
+
+func routeNotFound(status int) bool {
+	return status == http.StatusNotFound || status == http.StatusGone
+}
+
+// vectorOwnRequest is the vector's recorded request, unmodified: its method, headers and body.
+func vectorOwnRequest(vector vectorRow, auth *ScopedAuthContext) ScanRequest {
+	input := vector.toInput()
+	req := ScanRequest{URL: input.TargetURL(), Method: input.Method, Body: input.Body,
+		Headers: map[string]string{}}
+	for name, value := range observedRequestValues(vector.RawRequest, "header") {
+		switch strings.ToLower(name) {
+		case "host", "content-length", "connection", "transfer-encoding", "accept-encoding":
+			// Written by the client from the request it is actually sending.
+		default:
+			req.Headers[name] = value
+		}
+	}
+	if req.Body == "" && input.InsertionPoint == "body" {
+		req.Body = vectorBodyFor(input)
+	}
+	if req.Body != "" && input.ContentType == "" {
+		req.Headers["Content-Type"] = "application/x-www-form-urlencoded"
+	}
+	if auth != nil && vector.Domain != "" {
+		req.Auth, _ = auth.For(vector.Domain)
+	}
+	return req
 }
 
 // RecordBudgetObservation stores one control so the question "was this scan rate limited" can be

@@ -2,6 +2,7 @@ package utils
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 	"unicode"
@@ -55,6 +56,8 @@ type VectorEligibilityReport struct {
 	ScanUnit string              `json:"scan_unit"`
 	Blinded  map[string][]string `json:"blinded,omitempty"`
 	Vectors  []VectorEligibility `json:"vectors,omitempty"`
+	// NothingToTest is set when Eligible is 0: why a run would send nothing, and what to do about it.
+	NothingToTest string `json:"nothing_to_test,omitempty"`
 }
 
 // vectorSkipReason says, in the operator's terms, why this tool cannot test this insertion point.
@@ -247,7 +250,7 @@ func buildVectorEligibility(tool VectorTool, vectors []vectorRow, settings map[s
 	for _, v := range vectors {
 		verdict := VectorEligibility{VectorID: v.ID, InsertionPoint: v.InsertionPoint,
 			IsBypassTarget: v.IsBypassTarget, IsGraphQLTarget: v.IsGraphQLTarget,
-			IsLeakTarget: v.IsLeakTarget, TargetURL: v.EvidenceURL}
+			IsLeakTarget: v.IsLeakTarget, TargetURL: v.scanRowURL()}
 		perVectorOK, perVectorWhy := true, ""
 		if tool.VectorEligible != nil {
 			perVectorOK, perVectorWhy = tool.VectorEligible(v.toInput())
@@ -264,6 +267,8 @@ func buildVectorEligibility(tool VectorTool, vectors []vectorRow, settings map[s
 		// which is the honest order to learn them in.
 		case deselected[v.ID]:
 			verdict.Reason = "You turned this vector off for " + tool.Name + "."
+		case v.ScopeRefusal != "":
+			verdict.Reason = v.ScopeRefusal
 		case !VectorToolCanReach(tool, v.InsertionPoint):
 			verdict.Reason = vectorSkipReason(tool, v.InsertionPoint)
 		case vectorPointNeedsOptIn(tool, v.InsertionPoint, settings):
@@ -272,7 +277,7 @@ func buildVectorEligibility(tool VectorTool, vectors []vectorRow, settings map[s
 			verdict.Reason = perVectorWhy
 		case tool.RequiresSectionSetting != "" &&
 			strings.TrimSpace(stringifySetting(sectionSettings[tool.RequiresSectionSetting])) == "":
-			verdict.Reason = "Set a webhook URL in the settings of " + tool.Name + " first."
+			verdict.Reason = "Set a webhook URL first, in " + webhookSettingPlaces + "."
 		case tool.RequiresFinding != "" && !alreadyFound[v.ID]:
 			verdict.Reason = tool.Name + " needs a finding on this vector. Run the other tools of this " +
 				"section first."
@@ -310,7 +315,55 @@ func buildVectorEligibility(tool VectorTool, vectors []vectorRow, settings map[s
 		}
 		report.ScanCount = len(seen)
 	}
+	if report.Eligible == 0 {
+		report.NothingToTest = nothingToTest(tool, report)
+	}
 	return report
+}
+
+// webhookSettingPlaces is where the UI keeps the webhook pair REcollapse needs.
+const webhookSettingPlaces = "the Webhook section on REcollapse's Options tab, or in Settings, OOB and webhooks"
+
+// nothingToTest says why this tool can test nothing here, and what would change that. A run is refused
+// with it, because a run that sends nothing ends with zero findings and reads as a clean target.
+func nothingToTest(tool VectorTool, report VectorEligibilityReport) string {
+	if report.Total == 0 {
+		_, picksEndpoints := tool.Options[graphqlEndpointsSetting]
+		switch {
+		case tool.Needs != "":
+			return tool.Name + " has nothing to test on this target. It needs " + tool.Needs + "."
+		case picksEndpoints:
+			return tool.Name + " has no endpoint to test. Pick at least one endpoint on its Targets tab."
+		}
+		return "This target has no attack vectors yet. Consolidate attack vectors first."
+	}
+
+	// The most common reason, but one the operator can act on wins over "this tool cannot reach it".
+	counts, order := map[string]int{}, []string{}
+	add := func(reachable bool) {
+		for _, v := range report.Vectors {
+			if VectorToolCanReach(tool, v.InsertionPoint) != reachable {
+				continue
+			}
+			if counts[v.Reason]++; counts[v.Reason] == 1 {
+				order = append(order, v.Reason)
+			}
+		}
+	}
+	if add(true); len(order) == 0 {
+		add(false)
+	}
+	main := order[0]
+	for _, reason := range order {
+		if counts[reason] > counts[main] {
+			main = reason
+		}
+	}
+	unit := "attack vectors"
+	if tool.RowSource != nil {
+		unit = "targets"
+	}
+	return fmt.Sprintf("%s can test none of the %d %s here. %s", tool.Name, report.Total, unit, main)
 }
 
 func joinAnd(items []string) string {
@@ -339,10 +392,15 @@ func joinAnd(items []string) string {
 // runner but forgotten in the eligibility report, which would then describe a scan of the wrong
 // table.
 func loadRowsFor(ctx context.Context, tool VectorTool, scopeTargetID string) ([]vectorRow, error) {
+	source := loadVectorRows
 	if tool.RowSource != nil {
-		return tool.RowSource(ctx, scopeTargetID)
+		source = tool.RowSource
 	}
-	return loadVectorRows(ctx, scopeTargetID)
+	vectors, err := source(ctx, scopeTargetID)
+	if err == nil && len(vectors) > 0 {
+		stampScopeRefusals(LoadScanScope(scopeTargetID), vectors)
+	}
+	return vectors, err
 }
 
 // loadVectorRows reads the attack vectors a scan would run against.
@@ -414,6 +472,12 @@ func loadVectorRows(ctx context.Context, scopeTargetID string) ([]vectorRow, err
 
 // vectorRow is one attack_vectors row, as much of it as a scan needs.
 type vectorRow struct {
+	// ScopeRefusal is why the scope boundary forbids this row, or empty. Set by loadRowsFor.
+	ScopeRefusal string
+	// IsCanary marks the positive control. It is aimed at the framework's own oracle, which is in no
+	// target's scope, and it is the only row the scope check lets through.
+	IsCanary bool
+
 	ID             string
 	Method         string
 	Scheme         string
@@ -428,6 +492,12 @@ type vectorRow struct {
 	Signals     []string
 	EvidenceURL string
 	RawRequest  string
+	// IsToken marks a found JSON Web Token. TokenPlace is what stood in front of it, such as "Cookie:
+	// session=" or "Authorization: Bearer ". SentTo is where jwt_tool sends its forgeries, which is
+	// the only address a token scan contacts. Only token rows have them.
+	IsToken    bool
+	TokenPlace string
+	SentTo     string
 	// Fragment is the client-side route or anchor, without its leading hash. Only a fragment vector
 	// carries one, and without it a browser-driven tool would be pointed at the page rather than at
 	// the view the payload has to be read in.
@@ -470,6 +540,16 @@ type vectorRow struct {
 // toInput converts a stored row into the composer's input, pulling the content type and body out of
 // the recorded raw request. A JSON body targeted as form-encoded is injected in the wrong syntax and
 // silently misses, so the content type is worth the parse.
+// scanRowURL is the URL this row's result is stored under. Tokens found on the same page, or on none,
+// are told apart by a mark of their own, because a scan keeps one row per URL and the second token's
+// result would be dropped.
+func (v vectorRow) scanRowURL() string {
+	if !v.IsToken {
+		return v.EvidenceURL
+	}
+	return v.EvidenceURL + "#token-" + strings.SplitN(v.ID, "-", 2)[0]
+}
+
 func (v vectorRow) toInput() VectorInput {
 	in := VectorInput{
 		VectorID:       v.ID,
@@ -482,6 +562,7 @@ func (v vectorRow) toInput() VectorInput {
 		Parameters:     v.Parameters,
 		EvidenceURL:    v.EvidenceURL,
 		Fragment:       v.Fragment,
+		TokenPlace:     v.TokenPlace,
 
 		ResponseContentType: v.ResponseContentType,
 

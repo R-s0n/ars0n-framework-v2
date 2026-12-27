@@ -163,6 +163,7 @@ func init() {
 			Options: uploadBypassOptions, OwnedFlags: uploadBypassOwned,
 			InsertionPoints: VectorHTTPInsertionPoints,
 			RowSource:       uploadRequestRowSource,
+			Needs:           "a captured request that uploads a file, picked on its Targets tab",
 			ScanUnit:        "request",
 			UsesReportFile:  true,
 			Compose:         ComposeUploadBypass,
@@ -177,9 +178,11 @@ func init() {
 			Options: jwtToolOptions, OwnedFlags: jwtToolOwned,
 			InsertionPoints: VectorHTTPInsertionPoints,
 			RowSource:       jwtRowSource,
+			Needs:           "a JSON Web Token in the captured traffic",
 			ScanUnit:        "token",
 			Compose:         ComposeJWTTool,
 			Parse:           parseJWTToolOutput,
+			Incomplete:      jwtToolIncomplete,
 			Timeout:         30 * time.Minute,
 			Limitation:      "The tokens come from the recorded traffic of this target, each one once. Set a URL and a text that only a logged-in user sees, so the scan can prove that a changed token is accepted.",
 		},
@@ -192,10 +195,12 @@ func init() {
 			// vector is a request spent on something that cannot fire.
 			InsertionPoints: []string{"query", "path"},
 			RowSource:       getVectorRowSource,
+			Needs:           "an attack vector on a GET request",
 			DedupeKey:       func(v VectorInput) string { return v.TargetURL() },
 			ScanUnit:        "URL",
 			Compose:         ComposePphack,
 			Parse:           parsePphackOutput,
+			Incomplete:      pphackIncomplete,
 			// Measured on ginandjuice.shop/blog, which pphack reports as VULN from the command line:
 			// 3 hits in 6 identical runs. Whether the page's own scripts have loaded and merged the
 			// payload by the time it looks is a race, so one run is a coin flip and 24 vectors came

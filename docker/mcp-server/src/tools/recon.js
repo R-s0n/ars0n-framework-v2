@@ -326,8 +326,14 @@ async function queryParameters(params) {
           WHERE scope_target_id = $1 AND scan_type = $2
           ORDER BY created_at DESC, endpoint_url, http_method, parameter_name
           LIMIT $3`,
-        [params.target_id, tool, limit]
+        [params.target_id, tool, limit + 1]
       );
+      const { rows: [{ count }] } = await query(
+        `SELECT COUNT(*)::int AS count FROM parameter_enumeration_results
+          WHERE scope_target_id = $1 AND scan_type = $2`,
+        [params.target_id, tool]
+      );
+      const { data: parameters, ...page } = limitFetched(found.rows, limit, count);
 
       const scans = await query(
         `SELECT scan_id, status, parameters_found, total_endpoints, processed_endpoints,
@@ -357,7 +363,7 @@ async function queryParameters(params) {
       });
 
       if (found.rows.length > 0 || runs.length > 0) {
-        results[tool] = { parameters: found.rows, recent_scans: runs };
+        results[tool] = { parameters, ...page, recent_scans: runs };
       }
     } catch (err) {
       results[tool] = { error: String(err.message || err) };

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +18,89 @@ import (
 // the same time. Everything here keeps one run's files and errors apart from another's.
 
 const nucleiContainer = "ars0n-framework-v2-nuclei-1"
+
+// Every open page costs about 50 processes and 120 MB in the Nuclei container. Five pages take the
+// same time as ten on a normal machine and need half of that.
+const (
+	defaultScreenshotPages = 5
+	maxHeadlessPages       = 20
+)
+
+// headlessSlot is held by the one browser job that runs in the Nuclei container. Browsers are what
+// fills its process and memory limits, so the other jobs wait for their turn.
+var headlessSlot = make(chan struct{}, 1)
+
+// takeHeadlessSlot waits until no other browser job runs. ok is false when the scan was stopped
+// while it waited. Take it before the scan's own time limit starts, so waiting costs no scan time.
+func takeHeadlessSlot(ctx context.Context, kind, scanID string) (release func(), ok bool) {
+	free := func() { <-headlessSlot }
+	select {
+	case headlessSlot <- struct{}{}:
+		return free, true
+	default:
+	}
+	log.Printf("[INFO] %s scan %s waits for another browser job to finish", kind, scanID)
+	ReportScanProgress(ctx, kind, scanID, 0, 0, "Waiting for another browser scan to finish", "")
+	shown := time.Now()
+	select {
+	case headlessSlot <- struct{}{}:
+	case <-ctx.Done():
+		return nil, false
+	}
+	// Progress is written at most once a second, so an earlier write would be dropped.
+	_ = sleepCtx(ctx, time.Until(shown.Add(1100*time.Millisecond)))
+	ReportScanProgress(ctx, kind, scanID, 0, 0, "", "")
+	return free, true
+}
+
+// screenshotTimeLimit grows with the number of pages. 45 seconds covers a page that uses up its
+// timeout, so a run that is still going after this hangs.
+func screenshotTimeLimit(urls, pagesAtOnce int) time.Duration {
+	if pagesAtOnce < 1 {
+		pagesAtOnce = 1
+	}
+	rounds := (urls + pagesAtOnce - 1) / pagesAtOnce
+	return ScanWallClockTimeout(5*time.Minute + time.Duration(rounds)*45*time.Second)
+}
+
+// flagNumber reads the number after a flag, or fallback when the flag is missing.
+func flagNumber(args []string, arity map[string]int, flag string, fallback int) int {
+	at := wildcardFlagIndex(args, arity, flag)
+	if at < 0 || at+1 >= len(args) {
+		return fallback
+	}
+	n, err := strconv.Atoi(args[at+1])
+	if err != nil {
+		return fallback
+	}
+	return n
+}
+
+// limitHeadlessPages lowers the two headless settings of a Nuclei scan when together they would open
+// more than maxHeadlessPages pages at once. Nuclei opens one for each template and host.
+func limitHeadlessPages(args []string) ([]string, string) {
+	if wildcardFlagIndex(args, nucleiWildcardBaseArity, "-headless") < 0 {
+		return args, ""
+	}
+	hosts := flagNumber(args, nucleiWildcardBaseArity, "-hbs", 10)
+	templates := flagNumber(args, nucleiWildcardBaseArity, "-headc", 10)
+	if hosts*templates <= maxHeadlessPages {
+		return args, ""
+	}
+	const hostLimit = 5
+	hosts = min(hosts, hostLimit)
+	templates = min(templates, maxHeadlessPages/hostLimit)
+	limited := append([]string{}, args...)
+	for flag, value := range map[string]int{"-hbs": hosts, "-headc": templates} {
+		if at := wildcardFlagIndex(limited, nucleiWildcardBaseArity, flag); at >= 0 && at+1 < len(limited) {
+			limited[at+1] = strconv.Itoa(value)
+		} else {
+			limited = append(limited, flag, strconv.Itoa(value))
+		}
+	}
+	return limited, fmt.Sprintf("The browser opens at most %d pages at once, so this ran with -hbs %d and -headc %d.",
+		maxHeadlessPages, hosts, templates)
+}
 
 // nucleiFailureReason picks the line that says why Nuclei stopped. Its exit status is 1 for every
 // cause, so without this the person sees "exit status 1".
@@ -70,23 +154,22 @@ func screenshotFileName(url string) string {
 	return strings.ReplaceAll(strings.TrimRight(url, "/"), "/", "_") + ".png"
 }
 
-// collect stores every image this run took and returns one JSON line per image. Files are looked up by
-// the name their URL gives, because the name cannot be turned back: "_" may be a slash or part of the
-// host.
-func (s nucleiScreenshotRun) collect(ctx context.Context, scopeTargetID string, urls []string) ([]string, error) {
+// collect stores every image this run took and returns one JSON line per image, plus the addresses
+// without one. Files are looked up by the name their URL gives, because the name cannot be turned
+// back: "_" may be a slash or part of the host.
+func (s nucleiScreenshotRun) collect(ctx context.Context, scopeTargetID string, urls []string) (results, missing []string, err error) {
 	lsCtx, lsCancel := scanHousekeepingCtx(ctx)
 	listing, err := exec.CommandContext(lsCtx, "docker", "exec", nucleiContainer, "sh", "-c",
 		`[ -d "$1" ] && ls -1 "$1" || true`, "_", s.folder()).Output()
 	lsCancel()
 	if err != nil {
-		return nil, fmt.Errorf("could not list the screenshots: %w", err)
+		return nil, nil, fmt.Errorf("could not list the screenshots: %w", err)
 	}
 	urlOf := make(map[string]string, len(urls))
 	for _, u := range urls {
 		urlOf[screenshotFileName(u)] = u
 	}
 
-	var results []string
 	for _, file := range strings.Split(string(listing), "\n") {
 		file = strings.TrimSpace(file)
 		if file == "" {
@@ -118,8 +201,29 @@ func (s nucleiScreenshotRun) collect(ctx context.Context, scopeTargetID string, 
 			continue
 		}
 		results = append(results, string(line))
+		delete(urlOf, file)
 	}
-	return results, nil
+	for _, u := range urls {
+		if _, open := urlOf[screenshotFileName(u)]; open {
+			missing = append(missing, u)
+		}
+	}
+	return results, missing, nil
+}
+
+// missingScreenshotsNote names the pages that gave no image, or is "" when all did. Nuclei ends
+// normally and prints nothing about them.
+func missingScreenshotsNote(missing []string, total int) string {
+	const shown = 5
+	if len(missing) == 0 {
+		return ""
+	}
+	names := missing
+	more := ""
+	if len(missing) > shown {
+		names, more = missing[:shown], fmt.Sprintf(" and %d more", len(missing)-shown)
+	}
+	return fmt.Sprintf("%d of %d pages gave no screenshot: %s%s.", len(missing), total, strings.Join(names, ", "), more)
 }
 
 // sslFindingURLs are the forms a target URL is stored in for a "host:port" that Nuclei matched. httpx

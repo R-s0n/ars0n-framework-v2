@@ -298,6 +298,7 @@ func init() {
 			UsesReportFile:  true,
 			Compose:         ComposeSqlmap,
 			Parse:           parseSqlmapReport,
+			Inconclusive:    sqlmapInconclusive,
 			// No blinding map. sqlmap has no setting that silently removes an insertion point the way
 			// dalfox's skipReflectionPath does, because the composer marks its target explicitly and
 			// never depends on --level to reach a cookie or a header. --skip-heuristics was considered
@@ -308,6 +309,7 @@ func init() {
 			Binary: "ghauri", Container: "ars0n-framework-v2-ghauri-1",
 			Groups: ghauriGroups, Options: ghauriOptions, OwnedFlags: ghauriOwned,
 			InsertionPoints: VectorHTTPInsertionPoints,
+			VectorEligible:  vectorMethodEligible("Ghauri", true),
 			Compose:         ComposeGhauri,
 			Parse:           parseGhauriOutput,
 		},
@@ -316,6 +318,7 @@ func init() {
 			Binary: "python", Container: "ars0n-framework-v2-sqlidetector-1",
 			Groups: sqliDetectorGroups, Options: sqliDetectorOptions, OwnedFlags: sqliDetectorOwned,
 			InsertionPoints: []string{"query"},
+			VectorEligible:  vectorMethodEligible("SQLiDetector", false),
 			UsesReportFile:  true,
 			Compose:         ComposeSQLiDetector,
 			Parse:           parseSQLiDetectorReport,

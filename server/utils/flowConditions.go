@@ -1088,7 +1088,7 @@ const (
 // that can only be exercised by pointing a real runner at a real target is a cap nobody will ever
 // check. With these four, every cap has a test.
 type flowRunDeps struct {
-	send    func(raw, baseURL string, jar http.CookieJar, timeout time.Duration) (int, map[string][]string, string, float64, error)
+	send    func(raw, baseURL string, jar http.CookieJar, timeout time.Duration) (status int, headers map[string][]string, body, note string, ms float64, err error)
 	persist func(stepID string, status int, headers map[string][]string, body string, ms float64, errStr string) error
 	sleep   func(time.Duration)
 	now     func() time.Time
@@ -1217,7 +1217,7 @@ func runRequestFlowConditional(flow RequestFlow, steps []RequestFlowStep, rails 
 		if refusal == "" {
 			// Judged on the SUBSTITUTED text: a placeholder can sit in the Host header, and the host
 			// that matters is the one that will actually be dialled.
-			if host, scopeRefusal := requestFlowScopeRefusal(request, flow.BaseURL, rails); scopeRefusal != "" {
+			if host, scopeRefusal := requestFlowScopeRefusal(request, step.baseFor(request, flow.BaseURL), rails); scopeRefusal != "" {
 				if host != "" {
 					rails.Scope.Refuse(host)
 				}
@@ -1276,9 +1276,12 @@ func runRequestFlowConditional(flow RequestFlow, steps []RequestFlowStep, rails 
 			entry.Notes = append(entry.Notes, credNotes...)
 		}
 
-		effBase := resolveBaseURL(outbound, flow.BaseURL)
-		status, headers, body, ms, sendErr := deps.send(outbound, effBase, jar, timeout)
+		effBase := step.baseFor(outbound, flow.BaseURL)
+		status, headers, body, bodyNote, ms, sendErr := deps.send(outbound, effBase, jar, timeout)
 		result.RequestsSent++
+		if bodyNote != "" {
+			entry.Notes = append(entry.Notes, bodyNote)
+		}
 
 		entry.Sent = true
 		entry.Status = status
@@ -1582,11 +1585,11 @@ func setRawRequestHeader(raw, name, value string) string {
 // identical: the same parser, the same "capture the 3xx instead of following it", the same 2MB body
 // cap, so a step behaves the same way whether it is run alone or inside a conditional flow.
 func sendFlowStepRequest(rawRequest, baseURL string, jar http.CookieJar,
-	timeout time.Duration) (int, map[string][]string, string, float64, error) {
+	timeout time.Duration) (int, map[string][]string, string, string, float64, error) {
 
 	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(rawRequest)))
 	if err != nil {
-		return 0, nil, "", 0, fmt.Errorf("failed to parse raw request: %w", err)
+		return 0, nil, "", "", 0, fmt.Errorf("failed to parse raw request: %w", err)
 	}
 
 	var bodyBytes []byte
@@ -1599,7 +1602,7 @@ func sendFlowStepRequest(rawRequest, baseURL string, jar http.CookieJar,
 	if baseURL != "" {
 		u, perr := url.Parse(baseURL)
 		if perr != nil || u.Host == "" {
-			return 0, nil, "", 0, fmt.Errorf("invalid base_url %q", baseURL)
+			return 0, nil, "", "", 0, fmt.Errorf("invalid base_url %q", baseURL)
 		}
 		if u.Scheme != "" {
 			scheme = u.Scheme
@@ -1607,7 +1610,7 @@ func sendFlowStepRequest(rawRequest, baseURL string, jar http.CookieJar,
 		host = u.Host
 	}
 	if host == "" {
-		return 0, nil, "", 0, fmt.Errorf("no Host header and no base_url; cannot determine target")
+		return 0, nil, "", "", 0, fmt.Errorf("no Host header and no base_url; cannot determine target")
 	}
 
 	hostHeader := req.Host
@@ -1621,6 +1624,7 @@ func sendFlowStepRequest(rawRequest, baseURL string, jar http.CookieJar,
 	} else {
 		req.Host = host
 	}
+	dropCookiesTheJarSends(req, jar)
 
 	if timeout <= 0 {
 		timeout = time.Duration(engagementDefaultTimeoutS) * time.Second
@@ -1638,12 +1642,12 @@ func sendFlowStepRequest(rawRequest, baseURL string, jar http.CookieJar,
 	resp, err := client.Do(req)
 	elapsed := float64(time.Since(start).Microseconds()) / 1000.0
 	if err != nil {
-		return 0, nil, "", elapsed, err
+		return 0, nil, "", "", elapsed, err
 	}
 	defer resp.Body.Close()
 
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
-	return resp.StatusCode, resp.Header, string(respBody), elapsed, nil
+	body, note := readResponseBody(resp.Body)
+	return resp.StatusCode, resp.Header, body, note, elapsed, nil
 }
 
 // liveFlowRunDeps is the real world.

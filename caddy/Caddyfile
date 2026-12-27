@@ -31,6 +31,19 @@
         }
     }
 
+    # A wordlist may be larger than the 10MB cap. The API refuses one over 64 MB with a clear message.
+    @wordlist_upload path /api/ffuf-wordlists/upload
+    handle @wordlist_upload {
+        request_body {
+            max_size 66MB
+        }
+        uri strip_prefix /api
+        reverse_proxy api:8443 {
+            header_up X-Forwarded-Proto {scheme}
+            header_up X-Forwarded-Host {host}
+        }
+    }
+
     # All other API endpoints: strict 10MB body cap.
     handle_path /api/* {
         request_body {

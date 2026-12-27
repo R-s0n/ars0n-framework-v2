@@ -73,6 +73,24 @@ test('report_exhausted PASSES when every required axis has completed (earned, no
   assert.ok(/2\/2/.test(out.note), 'it reports N of N coverage');
 });
 
+test('an exhausted report names the open findings and never says "no PoC" over them', async () => {
+  ACTIVE = { title: 'xss flag', status: 'active', vuln_class: 'xss' };
+  const report = (open_findings) => {
+    _resetCoverageCache();
+    COVERAGE = { ...FULL, message: 'server message', open_findings };
+    return manageGoals({ action: 'report_exhausted', target_id: 'T1' });
+  };
+  const top = [{ id: 'f1', tool: 'dalfox', severity: 'high', url: 'http://a.test/search?q=1' }];
+  const some = await report({ total: 4, top });
+  assert.match(some.note, /4 attack tool findings of this goal are open, so do NOT report "no PoC"/);
+  assert.doesNotMatch(some.note, /EARNED/);
+  assert.deepStrictEqual(some.open_findings.top, top);
+  assert.strictEqual(some.message, 'server message');
+
+  assert.match((await report({ total: 0, top: [] })).note, /no PoC" is EARNED/);
+  assert.match((await report(undefined)).note, /could not be read/, 'an unread list is not an empty one');
+});
+
 test('a confirmed candidate short-circuits the gate (a finding is always allowed)', async () => {
   ACTIVE = { title: 'ssrf flag', status: 'candidate', vuln_class: 'ssrf' };
   COVERAGE = PARTIAL; // incomplete, but a candidate exists

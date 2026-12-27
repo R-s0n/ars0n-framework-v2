@@ -476,7 +476,7 @@ func TestAmassEnumCompanyDefaultCommandIsUnchanged(t *testing.T) {
 		// change to the composed command. Both references resolve to the same image.
 		"caffix/amass:v4.2.0@sha256:b11100806a4fd31990103a92d296cd5b7dd5442502e3cf51aceeeaa397305d08",
 		"enum", "-passive", "-alts", "-brute", "-nocolor",
-		"-min-for-recursive", "2", "-timeout", "300",
+		"-min-for-recursive", "2", "-timeout", "25",
 		"-d", "example.com",
 	}
 	for _, resolver := range []string{
@@ -562,6 +562,7 @@ func TestKatanaCompanyDefaultCommandIsUnchanged(t *testing.T) {
 		"-retry", "3",
 		"-rd", "1",
 		"-rl", "10",
+		"-ct", "540",
 	}
 	got, notes := katanaCompanyCommandArgs("https://example.com", tool, nil)
 	assertArgs(t, got, want, "katana with no settings must be the runner's original command")

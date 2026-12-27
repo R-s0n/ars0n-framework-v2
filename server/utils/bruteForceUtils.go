@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -559,6 +561,102 @@ func RunCeWLScan(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"scan_id": scanID})
 }
 
+// cewlArgs crawls exactly the address httpx found. A site that sends the bare domain to its www name
+// gives no words when it is crawled without the www, because CeWL does not leave the host it was given.
+func cewlArgs(siteURL, userAgent string) []string {
+	args := []string{
+		"docker", "exec",
+		"ars0n-framework-v2-cewl-1",
+		"timeout", "600",
+		"ruby", "/app/cewl.rb",
+		siteURL,
+		"-d", "2",
+		"-m", "5",
+		"-c",
+		"--with-numbers",
+	}
+	if userAgent != "" {
+		args = append(args, "--ua", userAgent)
+	}
+	return args
+}
+
+// cewlWords reads the usable words out of CeWL's output. message is what CeWL printed besides words:
+// it exits normally and says so there when it could not reach a site.
+func cewlWords(output string) (words []string, message string) {
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+
+		parts := strings.Split(line, ",")
+		if message == "" && !strings.HasPrefix(line, "CeWL ") {
+			if _, err := strconv.Atoi(strings.TrimSpace(parts[len(parts)-1])); err != nil {
+				message = line
+			}
+		}
+
+		word := strings.ToLower(strings.TrimSpace(parts[0]))
+		word = strings.Map(func(r rune) rune {
+			if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+				return r
+			}
+			return -1
+		}, word)
+
+		if len(word) >= 3 && len(word) <= 20 &&
+			!strings.Contains(word, "http") &&
+			!strings.Contains(word, "www") {
+			words = append(words, word)
+		}
+	}
+	return words, message
+}
+
+// cewlCrawls keeps one line for each site CeWL was started on, so a run without words says why.
+type cewlCrawls struct {
+	lines  []string
+	failed int
+}
+
+func (c *cewlCrawls) addWords(siteURL string, count int, message string) {
+	switch {
+	case count > 0:
+		c.lines = append(c.lines, fmt.Sprintf("%s: %d words", siteURL, count))
+	case message != "":
+		c.failed++
+		c.lines = append(c.lines, siteURL+": failed. "+message)
+	default:
+		c.lines = append(c.lines, siteURL+": no words found")
+	}
+}
+
+func (c *cewlCrawls) addFailure(siteURL string, err error, stderr string) {
+	c.failed++
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && (exit.ExitCode() == 124 || exit.ExitCode() == 143) {
+		c.lines = append(c.lines, siteURL+": stopped at the 10 minute limit for one site")
+		return
+	}
+	reason := shortReason(stderr)
+	if reason == "" {
+		reason = err.Error()
+	}
+	c.lines = append(c.lines, siteURL+": failed. "+reason)
+}
+
+func (c *cewlCrawls) report() string { return strings.Join(c.lines, "\n") }
+
+// emptyOutcome is the status and text of a run that found no words. It is a failure when no site
+// could be read.
+func (c *cewlCrawls) emptyOutcome() (status, message string) {
+	if len(c.lines) > 0 && c.failed == len(c.lines) {
+		return "error", "CeWL could not read any of the web servers, so there are no words to brute force with.\n" + c.report()
+	}
+	return "completed", "CeWL found no words, so there was nothing to brute force with.\n" + c.report()
+}
+
 func ExecuteAndParseCeWLScan(scanID, domain string) {
 	ctx, end := BeginScanRun("cewl", scanID)
 	defer end()
@@ -580,25 +678,13 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 	shuffleSettings := wildcardStoredSettings(ctx, scopeTargetID, "shuffledns")
 
 	// First, get all live web servers from the latest httpx scan
-	var httpxResults string
-	err := dbPool.QueryRow(ctx, `
-		SELECT result FROM httpx_scans 
-		WHERE scope_target_id = (
-			SELECT scope_target_id FROM cewl_scans WHERE scan_id = $1
-		)
-		AND status = 'success'
-		ORDER BY created_at DESC 
-		LIMIT 1`, scanID).Scan(&httpxResults)
-
+	urls, err := LatestLiveWebServers(ctx, scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get httpx results: %v", err)
 		UpdateCeWLScanStatus(scanID, "error", "", noLiveServersReason(err), "", time.Since(startTime).String())
 		return
 	}
 
-	log.Printf("[DEBUG] Found httpx results length: %d bytes", len(httpxResults))
-
-	urls := strings.Split(httpxResults, "\n")
 	log.Printf("[DEBUG] Processing %d URLs from httpx results", len(urls))
 
 	tempDir := "/tmp/cewl-" + scanID
@@ -637,46 +723,15 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 	}
 
 	var executedCommands []string
+	var crawls cewlCrawls
 
 	// Process each URL
-	for _, line := range urls {
-		if line == "" {
-			continue
-		}
+	for _, siteURL := range urls {
 		if ScanStopped(ctx, "cewl", scanID) {
 			return
 		}
 
-		var result struct {
-			URL string `json:"url"`
-		}
-		if err := json.Unmarshal([]byte(line), &result); err != nil {
-			log.Printf("[WARN] Failed to parse httpx result line: %v", err)
-			continue
-		}
-
-		if result.URL == "" {
-			continue
-		}
-
-		cleanURL := strings.Replace(result.URL, "www.", "", 1)
-
-		baseArgs := []string{
-			"docker", "exec",
-			"ars0n-framework-v2-cewl-1",
-			"timeout", "600",
-			"ruby", "/app/cewl.rb",
-			cleanURL,
-			"-d", "2",
-			"-m", "5",
-			"-c",
-			"--with-numbers",
-		}
-
-		if customUserAgent != "" {
-			baseArgs = append(baseArgs, "--ua", customUserAgent)
-		}
-		baseArgs = append(baseArgs, excludeArgs...)
+		baseArgs := append(cewlArgs(siteURL, customUserAgent), excludeArgs...)
 
 		cmdArgs, urlNotes := wildcardCommandWithSettings(baseArgs, "cewl", cewlSettings)
 		if len(executedCommands) == 0 {
@@ -694,7 +749,7 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
 
-		log.Printf("[DEBUG] Running CeWL on URL: %s", cleanURL)
+		log.Printf("[DEBUG] Running CeWL on URL: %s", siteURL)
 		err := cmd.Run()
 		stopCewl()
 		cewlCancel()
@@ -702,43 +757,19 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 			if ScanRunCancelled(ctx) {
 				return
 			}
-			log.Printf("[WARN] CeWL failed for URL %s: %v", cleanURL, err)
+			log.Printf("[WARN] CeWL failed for URL %s: %v", siteURL, err)
 			log.Printf("[WARN] stderr: %s", stderr.String())
+			crawls.addFailure(siteURL, err, stderr.String())
 			continue
 		}
 
-		output := stdout.String()
-
-		// Process CeWL output
-		words := strings.Split(output, "\n")
-		wordCount := 0
-		for _, line := range words {
-			line = strings.TrimSpace(line)
-			if line == "" {
-				continue
-			}
-
-			parts := strings.Split(line, ",")
-			word := strings.TrimSpace(parts[0])
-
-			word = strings.ToLower(word)
-			word = strings.Map(func(r rune) rune {
-				if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-					return r
-				}
-				return -1
-			}, word)
-
-			if word != "" && len(word) >= 3 && len(word) <= 20 &&
-				!strings.ContainsAny(word, " \t") &&
-				!strings.Contains(word, "http") &&
-				!strings.Contains(word, "www") {
-				wordSet[word] = true
-				wordCount++
-			}
+		words, message := cewlWords(stdout.String())
+		for _, word := range words {
+			wordSet[word] = true
 		}
+		crawls.addWords(siteURL, len(words), message)
 
-		log.Printf("[DEBUG] Processed %d words from URL %s", wordCount, cleanURL)
+		log.Printf("[DEBUG] Processed %d words from URL %s", len(words), siteURL)
 	}
 
 	var wordlist []string
@@ -747,13 +778,22 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 	}
 	sort.Strings(wordlist)
 
-	if len(wordlist) > 0 {
-		previewSize := 10
-		if len(wordlist) < previewSize {
-			previewSize = len(wordlist)
+	// Without words there is nothing to brute force, so the run ends here and says why.
+	if len(wordlist) == 0 {
+		if ScanStopped(ctx, "cewl", scanID) {
+			return
 		}
-		log.Printf("[DEBUG] First %d words: %v", previewSize, wordlist[:previewSize])
+		status, message := crawls.emptyOutcome()
+		UpdateCeWLScanStatus(scanID, status, "", wildcardAnnotatedStderr(message, configNotes),
+			strings.Join(executedCommands, "\n"), time.Since(startTime).String())
+		return
 	}
+
+	previewSize := 10
+	if len(wordlist) < previewSize {
+		previewSize = len(wordlist)
+	}
+	log.Printf("[DEBUG] First %d words: %v", previewSize, wordlist[:previewSize])
 
 	if err := os.WriteFile(wordlistFile, []byte(strings.Join(wordlist, "\n")), 0644); err != nil {
 		log.Printf("[ERROR] Failed to write combined wordlist: %v", err)
@@ -802,7 +842,7 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 	}
 
 	UpdateCeWLScanStatus(scanID, "success", strings.Join(wordlist, "\n"),
-		wildcardAnnotatedStderr("", configNotes), strings.Join(executedCommands, "\n"),
+		wildcardAnnotatedStderr(crawls.report(), configNotes), strings.Join(executedCommands, "\n"),
 		time.Since(startTime).String())
 
 	// Start ShuffleDNS custom scan

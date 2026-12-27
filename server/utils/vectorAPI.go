@@ -3,6 +3,7 @@ package utils
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -20,6 +21,16 @@ func RunVectorScan(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	vars := mux.Vars(r)
 	scanID, err := StartVectorScan(context.Background(), vars["scope_target_id"], vars["tool"])
+	var refusal *VectorScanRefusal
+	if errors.As(err, &refusal) {
+		body := map[string]string{"error": refusal.Code, "message": refusal.Message}
+		if refusal.ScanID != "" {
+			body["scan_id"] = refusal.ScanID
+		}
+		w.WriteHeader(refusal.Status)
+		json.NewEncoder(w).Encode(body)
+		return
+	}
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "scan_failed", err.Error())
 		return
@@ -66,21 +77,25 @@ func GetVectorScanStatus(w http.ResponseWriter, r *http.Request) {
 		Error          *string        `json:"error"`
 		CreatedAt      string         `json:"created_at"`
 		CompletedAt    *string        `json:"completed_at,omitempty"`
+		Verdict        string         `json:"verdict"`
+		VerdictReason  string         `json:"verdict_reason,omitempty"`
 		SeverityCounts map[string]int `json:"severity_counts,omitempty"`
 	}
 	err := dbPool.QueryRow(ctx, `
 		SELECT id::text, status, total_vectors, eligible_vectors, completed_vectors,
-		       finding_count, current_host, error, created_at::text, completed_at::text
-		FROM vector_scans WHERE scope_target_id = $1 AND tool = $2
+		       finding_count, current_host, error, created_at::text, completed_at::text,
+		       `+vectorVerdictSQL("s")+`, `+vectorVerdictReasonSQL("s")+`
+		FROM vector_scans s WHERE scope_target_id = $1 AND tool = $2
 		ORDER BY created_at DESC LIMIT 1`, scopeTargetID, toolKey).
 		Scan(&scan.ID, &scan.Status, &scan.Total, &scan.Eligible, &scan.Completed,
-			&scan.Findings, &scan.Host, &scan.Error, &scan.CreatedAt, &scan.CompletedAt)
+			&scan.Findings, &scan.Host, &scan.Error, &scan.CreatedAt, &scan.CompletedAt,
+			&scan.Verdict, &scan.VerdictReason)
 	if err == nil {
 		sevCounts := map[string]int{}
 		if sRows, serr := dbPool.Query(ctx, `
 			SELECT LOWER(COALESCE(NULLIF(BTRIM(severity), ''), 'info')), count(*)::int
 			FROM vector_findings
-			WHERE scan_id = $1
+			WHERE scan_id = $1 AND NOT (`+controlURLSQL("url")+`)
 			GROUP BY 1`, scan.ID); serr == nil {
 			for sRows.Next() {
 				var sev string
@@ -126,12 +141,15 @@ func GetVectorScanRuns(category string) http.HandlerFunc {
 			CompletedVectors int     `json:"completed_vectors"`
 			FindingCount     int     `json:"finding_count"`
 			Error            string  `json:"error,omitempty"`
+			Verdict          string  `json:"verdict"`
+			VerdictReason    string  `json:"verdict_reason,omitempty"`
 		}
 		runs := []vectorRunRow{}
 		rows, err := dbPool.Query(r.Context(), `
 			SELECT id::text, status, created_at::text, completed_at::text,
-			       eligible_vectors, completed_vectors, finding_count, COALESCE(error, '')
-			FROM vector_scans
+			       eligible_vectors, completed_vectors, finding_count, COALESCE(error, ''),
+			       `+vectorVerdictSQL("s")+`, `+vectorVerdictReasonSQL("s")+`
+			FROM vector_scans s
 			WHERE scope_target_id = $1 AND tool = $2
 			ORDER BY created_at DESC
 			LIMIT 200`, scopeTargetID, toolKey)
@@ -143,7 +161,8 @@ func GetVectorScanRuns(category string) http.HandlerFunc {
 		for rows.Next() {
 			var row vectorRunRow
 			if rows.Scan(&row.ID, &row.Status, &row.CreatedAt, &row.CompletedAt,
-				&row.EligibleVectors, &row.CompletedVectors, &row.FindingCount, &row.Error) == nil {
+				&row.EligibleVectors, &row.CompletedVectors, &row.FindingCount, &row.Error,
+				&row.Verdict, &row.VerdictReason) == nil {
 				runs = append(runs, row)
 			}
 		}
@@ -332,7 +351,7 @@ func GetVectorResults(category string) http.HandlerFunc {
 		       COALESCE(v.method,''), COALESCE(v.domain,''), COALESCE(v.path,'')
 		FROM vector_scan_vectors sv
 		LEFT JOIN attack_vectors v ON v.id = sv.vector_id
-		WHERE sv.scan_id = $1 AND sv.status = 'skipped'
+		WHERE sv.scan_id = $1 AND sv.status = 'skipped' AND NOT (`+controlURLSQL("sv.target_url")+`)
 		ORDER BY v.insertion_point, v.domain, v.path`, scanID)
 		if err == nil {
 			defer skipRows.Close()
@@ -362,7 +381,7 @@ func GetVectorResults(category string) http.HandlerFunc {
 		       COALESCE(sv.target_url,'')
 		FROM vector_scan_vectors sv
 		LEFT JOIN attack_vectors v ON v.id = sv.vector_id
-		WHERE sv.scan_id = $1 AND sv.status = 'error'
+		WHERE sv.scan_id = $1 AND sv.status = 'error' AND NOT (`+controlURLSQL("sv.target_url")+`)
 		ORDER BY v.insertion_point, v.domain, v.path`, scanID)
 		if err == nil {
 			defer untestedRows.Close()
@@ -471,15 +490,18 @@ func GetVectorResults(category string) http.HandlerFunc {
 			}
 		}
 
+		verdict, verdictReason, err := readVectorVerdict(ctx, scanID)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "db_error", "Could not work out what this scan proves")
+			return
+		}
 		scanOut := map[string]any{
 			"id": scan.ID, "status": scan.Status, "error": scan.ScanError,
 			"total_vectors": scan.Total, "eligible_vectors": scan.Eligible,
 			"completed_vectors": scan.Done, "finding_count": scan.Findings,
 			"created_at": scan.CreatedAt, "untested_count": len(untested),
-			// A run that produced no findings is only a clean result if it actually finished the work it
-			// said it would. This is the one field a caller can check to tell those two apart, and it is
-			// computed here rather than in each client so they cannot disagree about it.
-			"verdict": vectorScanVerdict(scan.Status, scan.ScanError, len(untested)),
+			// What the run proves, and why it is not clean when it is not. See vectorVerdict.go.
+			"verdict": verdict, "verdict_reason": verdictReason,
 		}
 		if scan.CompletedAt != nil {
 			scanOut["completed_at"] = *scan.CompletedAt
@@ -500,7 +522,7 @@ func GetVectorResults(category string) http.HandlerFunc {
 			"rate_observations": rateObservations,
 			// Separate key, never merged into findings. The control belongs in the operator's view as
 			// evidence that the tool works, and nowhere near the list of things wrong with their target.
-			"canary": canaryOutcome(toolKey, canaryFindings, scan.ScanError, canaryWasReused),
+			"canary": canaryOutcome(toolKey, canaryFindings, scan.ScanError, canaryWasReused, verdict),
 		})
 	}
 }
@@ -582,26 +604,6 @@ func GetVectorTrace(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// vectorScanVerdict answers the only question that matters about a run with no findings: does that
-// zero mean anything?
-//
-// "clean" is reserved for a run that finished and left nothing untested. Everything else is
-// "unverified", which is not a failure state so much as a refusal to make a claim. The distinction
-// exists because a scan that stopped after 8 of 53 vectors and a scan that tested all 53 and found
-// nothing are both rendered as "0 findings", and an operator acts on the second.
-func vectorScanVerdict(status, scanError string, untestedCount int) string {
-	switch {
-	case status == "running":
-		return "running"
-	case strings.TrimSpace(scanError) != "":
-		return "unverified"
-	case untestedCount > 0:
-		return "unverified"
-	default:
-		return "clean"
-	}
-}
-
 // findingEvidenceNote says, in one sentence, what an operator can actually do with this finding's
 // stored bytes.
 //
@@ -676,7 +678,7 @@ func hostWithoutPort(hostPort string) string {
 // Reported even when it passed. A control that is only mentioned when it fails trains people to
 // assume silence means success, which is the same reasoning error as reading "0 findings" as "0
 // vulnerabilities".
-func canaryOutcome(tool string, hits []map[string]any, scanError string, reused bool) map[string]any {
+func canaryOutcome(tool string, hits []map[string]any, scanError string, reused bool, verdict string) map[string]any {
 	out := map[string]any{
 		"tool":       tool,
 		"host":       canaryHost(),
@@ -687,6 +689,9 @@ func canaryOutcome(tool string, hits []map[string]any, scanError string, reused 
 		"is_control": true,
 	}
 	switch {
+	case verdict == verdictNothingTested && (reused || len(hits) > 0):
+		out["meaning"] = "The positive control passed, so " + tool + " works, but this run tested nothing " +
+			"on the target. Its zero says nothing about the target."
 	// A REUSED PASS STORES NO FINDINGS, because it ran no tool. Without this branch the panel
 	// derives everything from len(hits) and shows the "no control hit ... unproven either way"
 	// warning for a control that PASSED, which is the fastest way to teach an operator to ignore

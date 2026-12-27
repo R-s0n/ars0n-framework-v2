@@ -175,3 +175,15 @@ func TestTargetEgressDialContextBlocksIMDSAlwaysAndRFC1918InPublicMode(t *testin
 		}
 	}
 }
+
+// A 2 GB bundle takes longer than the 30 seconds allowed for connecting and answering.
+func TestImportDownloadMayOutlastTheAnswerTimeout(t *testing.T) {
+	client := newImportDownloadClient()
+	if client.Timeout != 0 {
+		t.Errorf("client timeout %v also covers reading the file", client.Timeout)
+	}
+	tr, ok := client.Transport.(*http.Transport)
+	if !ok || tr.ResponseHeaderTimeout != 30*time.Second || tr.DialContext == nil {
+		t.Errorf("lost the answer timeout or the address checks: %+v", client.Transport)
+	}
+}

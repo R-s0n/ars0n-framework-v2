@@ -859,6 +859,7 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 			"gau",
 			domain,
 			"--providers", "wayback,otx,urlscan",
+			"--json",
 			"--subs",
 			"--threads", "5",
 			"--timeout", "30",
@@ -878,7 +879,9 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 		stdout.Reset()
 		stderr.Reset()
 		retryCtx, retryCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(45*time.Minute))
-		cmd, stopRetry := NewTaggedDockerCommand(retryCtx, scanID, dockerCmd)
+		// The stored command is the one whose results are stored, so this replaces the first attempt's.
+		var stopRetry func()
+		cmd, stopRetry = NewTaggedDockerCommand(retryCtx, scanID, dockerCmd)
 		log.Printf("[INFO] No results from first attempt, trying second attempt with command: %s", cmd.String())
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
@@ -894,9 +897,11 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 				UpdateGauScanStatus(scanID, "cancelled", "", wildcardAnnotatedStderr(stderr.String(), configNotes), cmd.String(), time.Since(startTime).String())
 				return
 			}
-			if retryLimited {
-				result = partial
+			if !retryLimited {
+				UpdateGauScanStatus(scanID, "error", "", wildcardAnnotatedStderr(stderr.String(), configNotes), cmd.String(), time.Since(startTime).String())
+				return
 			}
+			result = partial
 		} else {
 			retryCancel()
 			result = stdout.String()

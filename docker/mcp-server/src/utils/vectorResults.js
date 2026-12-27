@@ -19,6 +19,7 @@ function compactFinding(finding) {
   for (const field of FINDING_FIELDS) {
     row[field] = typeof finding[field] === 'string' ? clip(finding[field], VALUE_CHARS) : finding[field];
   }
+  if (row.kind_label === row.kind) delete row.kind_label;
   return dropEmpty(row);
 }
 
@@ -29,9 +30,31 @@ function explainKinds(findings, full) {
   for (const { kind, explain } of findings) {
     if (!explain || kinds[kind]) continue;
     const { validation_steps: steps, references, ...claims } = explain;
-    kinds[kind] = dropEmpty(full ? { ...claims, validation_steps: steps, references } : claims);
+    const text = dropEmpty(full ? { ...claims, validation_steps: steps, references } : claims);
+    if (Object.keys(text).length > 0) kinds[kind] = text;
   }
-  return kinds;
+  return Object.keys(kinds).length > 0 ? kinds : undefined;
+}
+
+// Some scanners write the same sentences on every finding of a kind. Said once, 18 rows of "no cache
+// here" take a third of the room.
+const REPEATED_FIELDS = ['kind_label', 'confidence', 'evidence', 'detection_method',
+  'raw_request_origin', 'raw_response_origin'];
+
+function takeOutRepeated(rows) {
+  const same = {};
+  const kinds = [...new Set(rows.map((r) => r.kind))];
+  for (const kind of kinds) {
+    const group = rows.filter((r) => r.kind === kind);
+    if (group.length < 3) continue;
+    for (const field of REPEATED_FIELDS) {
+      const value = group[0][field];
+      if (value === undefined || !group.every((r) => r[field] === value)) continue;
+      same[kind] = { ...same[kind], [field]: value };
+      for (const row of group) delete row[field];
+    }
+  }
+  return Object.keys(same).length > 0 ? same : undefined;
 }
 
 function countBy(rows, keyOf) {
@@ -84,15 +107,18 @@ function shapeResults(data, params, tool) {
   }
 
   const limit = clampLimit(params.max_results);
-  const page = findings.slice(0, limit);
+  const offset = Math.max(0, Math.trunc(params.offset || 0));
+  const page = findings.slice(offset, offset + limit);
+  const rows = full ? page.map(withoutExplain) : page.map(compactFinding);
   const { findings: canaryHits, ...canary } = data.canary || {};
   return {
     scan_id: data.scan_id,
     scan: data.scan,
     findings_total: findings.length,
-    findings_truncated: findings.length > limit,
-    findings: full ? page.map(withoutExplain) : page.map(compactFinding),
-    explain_by_kind: page.length > 0 ? explainKinds(page, full) : undefined,
+    findings_truncated: findings.length > offset + limit,
+    same_for_all_of_kind: full ? undefined : takeOutRepeated(rows),
+    findings: rows,
+    explain_by_kind: explainKinds(page, full),
     skipped: summarise(skipped, limit, full, (rows) => ({ by_reason: groupByReason(rows).slice(0, limit) })),
     untested: summarise(data.untested, limit, full, (rows) => ({ by_reason: groupByReason(rows).slice(0, limit) })),
     traces: summarise(data.traces, limit, full, (rows) => ({
@@ -114,6 +140,9 @@ function shapeResults(data, params, tool) {
 
 function noteFor(data, skipped, tool) {
   if (!data.scan) return `${tool} has not run on this target yet, so this is not a clean result.`;
+  if (data.scan.verdict === 'nothing_tested') {
+    return `This ${tool} run tested nothing, so zero findings is not a clean result. ${data.scan.verdict_reason || ''}`.trim();
+  }
   if (skipped.length > 0) {
     return `${skipped.length} attack vectors were never sent to ${tool}. They are unknown, not clean. `
       + 'skipped says why.';

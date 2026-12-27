@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"os/exec"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -107,18 +109,34 @@ func graphqlEndpointsFor(ctx context.Context, scopeTargetID, toolKey string) []s
 	return out
 }
 
+// A comma or semicolon is legal inside a URL (/a;v=1, ?ids=1,2), so it only ends an address when
+// another one follows it. Between plain host names it always does.
+var (
+	endpointListBreak = regexp.MustCompile(`[,;]+(https?://)`)
+	bareEndpointBreak = regexp.MustCompile(`^([^?]*?)[,;]+((?:[\w-]+\.)+[a-zA-Z]{2,}(?::\d+)?/.*)$`)
+	bareHostListBreak = regexp.MustCompile(`^([\w.:-]+)[,;]+([\w.:-]+(?:[,;].*)?)$`)
+)
+
 // splitEndpointList turns whatever the operator typed into a clean list of URLs.
 func splitEndpointList(raw string) []string {
-	fields := strings.FieldsFunc(raw, func(r rune) bool {
-		// ";" is in here as well as the whitespace and comma separators, so a list that has already
-		// been flattened by stringifySetting somewhere upstream still splits correctly rather than
-		// leaving the separator glued to the end of every URL but the last.
-		return r == '\n' || r == '\r' || r == ',' || r == ' ' || r == '\t' || r == ';'
-	})
+	var fields []string
+	for _, piece := range strings.Fields(endpointListBreak.ReplaceAllString(raw, "\n$1")) {
+		for {
+			match := bareHostListBreak.FindStringSubmatch(piece)
+			if match == nil {
+				match = bareEndpointBreak.FindStringSubmatch(piece)
+			}
+			if match == nil {
+				break
+			}
+			fields, piece = append(fields, match[1]), match[2]
+		}
+		fields = append(fields, piece)
+	}
 	seen := map[string]bool{}
 	var out []string
 	for _, field := range fields {
-		field = strings.TrimSpace(field)
+		field = strings.Trim(field, ",;")
 		if field == "" {
 			continue
 		}
@@ -143,11 +161,17 @@ func splitEndpointList(raw string) []string {
 // interpret.
 func graphqlRowSource(toolKey string) func(context.Context, string) ([]vectorRow, error) {
 	return func(ctx context.Context, scopeTargetID string) ([]vectorRow, error) {
+		// Only the GraphQL tools send a body. The others fetch the address, and their results are
+		// checked again with this method.
+		method := "GET"
+		if slices.Contains(graphqlSectionTools, toolKey) {
+			method = "POST"
+		}
 		var out []vectorRow
 		for _, endpoint := range graphqlEndpointsFor(ctx, scopeTargetID, toolKey) {
 			row := vectorRow{
 				ID:              graphqlEndpointID(scopeTargetID, toolKey, endpoint),
-				Method:          "POST",
+				Method:          method,
 				InsertionPoint:  "body",
 				EvidenceURL:     endpoint,
 				IsGraphQLTarget: true,
@@ -449,6 +473,7 @@ func GitCandidateEndpoints(w http.ResponseWriter, r *http.Request) {
 		JOIN vector_scans s ON s.id = f.scan_id
 		WHERE s.scope_target_id = $1
 		  AND f.triage <> 'dismissed'
+		  AND NOT (`+controlURLSQL("f.url")+`)
 		  AND (f.kind IN ('leak-git_dir', 'leak-svn_dir') OR f.url ILIKE '%/.git/%')
 		ORDER BY f.url`, scopeTargetID)
 	if err != nil {

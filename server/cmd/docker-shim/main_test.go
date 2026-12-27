@@ -2,9 +2,37 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestTheBrokerTokenIsFoundInTheOrderTheBrokerUses(t *testing.T) {
+	dir := t.TempDir()
+	secret, file := filepath.Join(dir, "secret"), filepath.Join(dir, "token")
+	t.Setenv("ARS0N_BROKER_TOKEN", "")
+	t.Setenv("ARS0N_BROKER_TOKEN_FILE", file)
+	expect := func(want string) {
+		t.Helper()
+		if got := readBrokerToken(secret); got != want {
+			t.Errorf("token = %q, want %q", got, want)
+		}
+	}
+	write := func(path, token string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(token+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect("") // The api can be up before the broker has made the file.
+	write(file, "generated")
+	expect("generated")
+	write(secret, "docker-secret")
+	expect("docker-secret")
+	t.Setenv("ARS0N_BROKER_TOKEN", "from-env")
+	expect("from-env")
+}
 
 func TestCopyStreamWritesOutputAsItComesAndReturnsTheExitCode(t *testing.T) {
 	body := `{"o":"aGVs"}` + "\n" + `{"e":"d2Fybg=="}` + "\n" + `{"o":"bG8="}` + "\n" + `{"exit_code":3}` + "\n"

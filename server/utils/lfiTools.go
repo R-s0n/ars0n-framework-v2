@@ -11,8 +11,8 @@ import "time"
 //     placeholder, so it maps onto an attack vector directly. Measured: found the inclusion through
 //     the query string, the body, a cookie and a custom header.
 //   - LFIHunt, whose menu is interactive but which ships scanner.py, an argparse batch scanner that
-//     takes a FILE OF URLS. Its checks are PHP's: filter chains, php://input, data://,
-//     /proc/self/environ. Measured: found the PHP filter chain and filter wrapper on the same target.
+//     takes a FILE OF URLS. Its checks are path traversal and PHP's own: filter chains, php://input,
+//     data://, /proc/self/environ. Measured: found the PHP filter chain and filter wrapper on the same target.
 //
 // VhostFinder was in this section and is not any more. Its required inputs are an IP address and a
 // wordlist of candidate hostnames, so its unit of work is neither a vector nor a URL, and nothing in
@@ -75,7 +75,7 @@ var lfimapOptions = map[string]VectorOptionMeta{
 		Help: "Use an address the LFImap container can reach."},
 	"delay":        {Kind: "int", Group: "Request", Label: "Pause between requests", Flag: "--delay", Placeholder: "0 milliseconds"},
 	"maxTimeout":   {Kind: "int", Group: "Request", Label: "Request timeout", Flag: "--max-timeout", Placeholder: "5 seconds"},
-	"httpOk":       {Kind: "string", Group: "Request", Label: "Status codes that count as success", Flag: "--http-ok", Placeholder: "200"},
+	"httpOk":       {Kind: "string", Group: "Request", Label: "More status codes that count as success", Flag: "--http-ok", Placeholder: "400, 500", Help: "200, 204, 301, 302, 303 and 404 always count."},
 	"forceSSL":     {Kind: "bool", Group: "Request", Label: "Always use HTTPS", Flag: "--force-ssl"},
 	"csrfParam":    {Kind: "string", Group: "Request", Label: "Name of the CSRF token parameter", Flag: "--csrf-param"},
 	"csrfURL":      {Kind: "string", Group: "Request", Label: "Page with the CSRF token", Flag: "--csrf-url"},
@@ -151,9 +151,10 @@ func init() {
 			ScanUnit:   "URL",
 			Compose:    ComposeLFIHunt,
 			Parse:      parseLFIHuntReport,
+			Incomplete: lfihuntIncomplete,
 			SkipReason: lfihuntSkipReason,
 			Timeout:    20 * time.Minute,
-			Limitation: "LFIHunt checks query vectors of PHP applications. It cannot send a session, so use LFImap for pages behind a login.",
+			Limitation: "LFIHunt tests query vectors. Path traversal works on every application, the other checks need PHP. It cannot send a session, so use LFImap for pages behind a login.",
 		},
 	)
 	VectorCategories = append(VectorCategories, struct {

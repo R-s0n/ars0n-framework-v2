@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -593,6 +594,7 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/api/api-keys", createAPIKey).Methods("POST", "OPTIONS")
 	r.HandleFunc("/api/api-keys/{id}", updateAPIKey).Methods("PUT", "OPTIONS")
 	r.HandleFunc("/api/api-keys/{id}", deleteAPIKey).Methods("DELETE", "OPTIONS")
+	r.HandleFunc("/api/api-keys/{id}/select", utils.SelectAPIKey).Methods("PUT", "OPTIONS")
 	r.HandleFunc("/api/hackerone/test-key", utils.TestHackerOneAPIKey).Methods("POST", "OPTIONS")
 	r.HandleFunc("/api/hackerone/program", utils.GetHackerOneProgram).Methods("GET", "OPTIONS")
 	r.HandleFunc("/api/hackerone/programs", utils.ListHackerOnePrograms).Methods("GET", "OPTIONS")
@@ -1039,6 +1041,7 @@ func buildRouter() *mux.Router {
 	// /{scope_target_id}/versions below and goes first for the reason given above: the two are the
 	// same shape with the literal in opposite positions, so declaration order is what separates them.
 	r.HandleFunc("/replay-request/versions/{id}/send", utils.SendReplayRequestVersion).Methods("POST", "OPTIONS")
+	r.HandleFunc("/replay-request/versions/{id}/response", utils.GetReplayRequestVersionResponse).Methods("GET", "OPTIONS")
 	r.HandleFunc("/replay-request/versions/{id}", utils.UpdateReplayRequestVersion).Methods("PUT", "OPTIONS")
 	r.HandleFunc("/replay-request/versions/{id}", utils.DeleteReplayRequestVersion).Methods("DELETE", "OPTIONS")
 	r.HandleFunc("/replay-request/{scope_target_id}/captures", utils.GetReplayRequestCaptures).Methods("GET", "OPTIONS")
@@ -1436,6 +1439,14 @@ func getUserSettings(w http.ResponseWriter, r *http.Request) {
 
 const maskedSecretPlaceholder = "********"
 
+// customHeaderRe is a header name, a colon, and a value with something in it and no line break or
+// other control character. Anything else is dropped or refused by the tools, without a word.
+var customHeaderRe = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+:[^\\x00-\\x08\\x0A-\\x1F\\x7F]*[^\\s\\x00-\\x1F\\x7F][^\\x00-\\x08\\x0A-\\x1F\\x7F]*$")
+
+func validCustomHeader(header string) bool {
+	return header == "" || customHeaderRe.MatchString(header)
+}
+
 func updateUserSettings(w http.ResponseWriter, r *http.Request) {
 	// Read the request body
 	var settings map[string]interface{}
@@ -1447,6 +1458,21 @@ func updateUserSettings(w http.ResponseWriter, r *http.Request) {
 
 	// Never log raw settings payloads: they may include burp_api_key or auth custom_header values.
 	log.Println("[SETTINGS] Updating user settings")
+
+	// Checked only when it changes, so an old bad value cannot block saving the other settings.
+	if header, ok := settings["custom_header"].(string); ok {
+		trimmed := strings.TrimSpace(header)
+		if !validCustomHeader(trimmed) {
+			stored := ""
+			_ = dbPool.QueryRow(r.Context(), `SELECT COALESCE(custom_header, '') FROM user_settings LIMIT 1`).Scan(&stored)
+			if header != stored {
+				utils.WriteError(w, http.StatusBadRequest, "invalid_custom_header",
+					"The custom header needs a name, a colon and a value on one line, such as X-Bug-Bounty: your-handle.")
+				return
+			}
+		}
+		settings["custom_header"] = trimmed
+	}
 
 	// Preserve the stored burp_api_key when the field is omitted or still holds the masked sentinel.
 	burpKeyParam := maskedSecretPlaceholder
@@ -2580,7 +2606,7 @@ func deleteReverseWhoisDomain(w http.ResponseWriter, r *http.Request) {
 
 func getAPIKeys(w http.ResponseWriter, r *http.Request) {
 	rows, err := dbPool.Query(context.Background(), `
-		SELECT id, tool_name, api_key_name, api_key_value, created_at, updated_at
+		SELECT id, tool_name, api_key_name, api_key_value, is_selected, created_at, updated_at
 		FROM api_keys
 		ORDER BY tool_name, api_key_name
 	`)
@@ -2594,9 +2620,10 @@ func getAPIKeys(w http.ResponseWriter, r *http.Request) {
 	var apiKeys []map[string]interface{}
 	for rows.Next() {
 		var id, toolName, apiKeyName, apiKeyValue string
+		var isSelected bool
 		var createdAt, updatedAt time.Time
 
-		err := rows.Scan(&id, &toolName, &apiKeyName, &apiKeyValue, &createdAt, &updatedAt)
+		err := rows.Scan(&id, &toolName, &apiKeyName, &apiKeyValue, &isSelected, &createdAt, &updatedAt)
 		if err != nil {
 			log.Printf("Error scanning API key row: %v", err)
 			continue
@@ -2647,6 +2674,7 @@ func getAPIKeys(w http.ResponseWriter, r *http.Request) {
 			"tool_name":    toolName,
 			"api_key_name": apiKeyName,
 			"key_values":   keyValues,
+			"is_selected":  isSelected,
 			"created_at":   createdAt,
 			"updated_at":   updatedAt,
 		})
@@ -2716,10 +2744,10 @@ func createAPIKey(w http.ResponseWriter, r *http.Request) {
 
 	log.Printf("[DEBUG] Storing API key in database: tool=%s key_name=%s", request.ToolName, request.KeyName)
 
-	// Try to insert the API key
+	// The first key of a tool is chosen at once, so adding a second one later does not switch the scans to it.
 	_, err = dbPool.Exec(context.Background(), `
-		INSERT INTO api_keys (id, tool_name, api_key_name, api_key_value)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO api_keys (id, tool_name, api_key_name, api_key_value, is_selected)
+		VALUES ($1, $2::text, $3, $4, NOT EXISTS (SELECT 1 FROM api_keys WHERE tool_name = $2::text))
 	`, rowID, request.ToolName, request.KeyName, encKeyValue)
 
 	if err != nil {
@@ -3600,31 +3628,11 @@ func getLiveWebServersCount(w http.ResponseWriter, r *http.Request) {
 
 	// If no results from IP/Port scans, try HTTPx scans (for Wildcard targets)
 	if count == 0 {
-		httpxQuery := `
-			SELECT COALESCE(
-				ARRAY_LENGTH(
-					ARRAY_REMOVE(
-						STRING_TO_ARRAY(TRIM(result), E'\n'), 
-						''
-					), 
-					1
-				), 
-				0
-			) as count
-			FROM httpx_scans 
-			WHERE scope_target_id = $1 
-			AND status = 'success' 
-			AND result IS NOT NULL 
-			AND TRIM(result) != ''
-			ORDER BY created_at DESC 
-			LIMIT 1
-		`
-
-		err = dbPool.QueryRow(context.Background(), httpxQuery, scopeTargetID).Scan(&count)
+		live, err := utils.LatestLiveWebServers(context.Background(), scopeTargetID)
 		if err != nil {
-			log.Printf("Error fetching live web servers count from HTTPx scans for scope target %s: %v", scopeTargetID, err)
-			count = 0
+			log.Printf("No live web servers from HTTPx scans for scope target %s: %v", scopeTargetID, err)
 		}
+		count = len(live)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -3660,9 +3668,9 @@ func populateBurpsuite(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[ERROR] Failed to populate Burpsuite: %v", err)
 		w.WriteHeader(http.StatusBadGateway)
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"status": "error",
-			"error":  err.Error(),
-			"result": result,
+			"status":  "error",
+			"error":   err.Error(),
+			"result":  result,
 		})
 		return
 	}
@@ -4783,15 +4791,28 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 		scopeTargetID).Scan(&targets, &templates, &severities, &uploadedTemplatesJSON,
 		&targetMode, &templateIDs, &excludeIDs, &excludeTags, &advancedConfigJSON)
 
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
+		templates, severities = utils.DefaultNucleiTemplates, utils.DefaultNucleiSeverities
+	} else if err != nil {
 		log.Printf("[ERROR] Failed to get Nuclei config: %v", err)
-		http.Error(w, "No Nuclei configuration found. Please configure targets and templates first.", http.StatusBadRequest)
+		http.Error(w, "Could not read the Nuclei settings of this target. Try again.", http.StatusInternalServerError)
 		return
 	}
 
+	message := "Nuclei scan started successfully"
 	if len(targets) == 0 {
-		http.Error(w, "No targets configured. Please configure targets first.", http.StatusBadRequest)
-		return
+		found, foundMode, reason, err := utils.NucleiTargetsWhenNoneChosen(r.Context(), scopeTargetID)
+		if err != nil {
+			log.Printf("[ERROR] Failed to work out the Nuclei targets of %s: %v", scopeTargetID, err)
+			http.Error(w, "Could not work out what to scan on this target. Try again.", http.StatusInternalServerError)
+			return
+		}
+		if len(found) == 0 {
+			http.Error(w, reason, http.StatusBadRequest)
+			return
+		}
+		targets, targetMode.String = found, foundMode
+		message = fmt.Sprintf("Nuclei scan started. No targets were chosen, so it runs on everything found so far: %d.", len(found))
 	}
 
 	var uploadedTemplates []map[string]interface{}
@@ -4933,7 +4954,7 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 	response := map[string]string{
 		"scan_id": scanID,
 		"status":  "pending",
-		"message": "Nuclei scan started successfully",
+		"message": message,
 	}
 
 	log.Printf("[INFO] Nuclei scan %s initiated for scope target %s", scanID, scopeTargetID)
@@ -5095,50 +5116,21 @@ func getWildcardNucleiTargets(w http.ResponseWriter, r *http.Request) {
 
 	log.Printf("[INFO] Getting wildcard Nuclei targets (HTTPX results) for scope target: %s", scopeTargetID)
 
-	var result sql.NullString
-	err := dbPool.QueryRow(context.Background(), `
-		SELECT result FROM httpx_scans 
-		WHERE scope_target_id = $1::uuid AND status = 'success'
-		ORDER BY created_at DESC LIMIT 1
-	`, scopeTargetID).Scan(&result)
-
-	if err != nil {
-		if err == pgx.ErrNoRows {
-			json.NewEncoder(w).Encode(map[string]interface{}{
-				"targets": []interface{}{},
-				"count":   0,
-			})
-			return
-		}
+	live, err := utils.LatestLiveWebServers(r.Context(), scopeTargetID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, utils.ErrLastHttpxFoundNothing) {
 		log.Printf("[ERROR] Failed to get HTTPX results: %v", err)
 		http.Error(w, "Failed to get live web servers", http.StatusInternalServerError)
 		return
 	}
 
-	var targets []map[string]interface{}
-	if result.Valid && result.String != "" {
-		lines := strings.Split(result.String, "\n")
-		for i, line := range lines {
-			line = strings.TrimSpace(line)
-			if line == "" {
-				continue
-			}
-
-			var httpxResult map[string]interface{}
-			urlStr := line
-			if err := json.Unmarshal([]byte(line), &httpxResult); err == nil {
-				if u, ok := httpxResult["url"].(string); ok && u != "" {
-					urlStr = u
-				}
-			}
-
-			targets = append(targets, map[string]interface{}{
-				"id":               fmt.Sprintf("httpx-%d", i),
-				"url":              urlStr,
-				"asset_type":       "live_web_server",
-				"asset_identifier": urlStr,
-			})
-		}
+	targets := make([]map[string]interface{}, 0, len(live))
+	for i, address := range live {
+		targets = append(targets, map[string]interface{}{
+			"id":               fmt.Sprintf("httpx-%d", i),
+			"url":              address,
+			"asset_type":       "live_web_server",
+			"asset_identifier": address,
+		})
 	}
 
 	log.Printf("[INFO] Found %d live web server targets for wildcard scope target %s", len(targets), scopeTargetID)

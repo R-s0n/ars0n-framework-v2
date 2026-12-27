@@ -82,6 +82,17 @@ export const riskChoicesFor = (c, stored) => {
   return [...set].sort((a, b) => rank(a) - rank(b) || String(a).localeCompare(String(b)));
 };
 
+// Every class stores its own depth, so changing only the default would change nothing. The classes
+// still on the old default follow it, where they have probes at the new depth.
+export const withDefaultDepth = (cfg, classes, tier) => {
+  const next = { ...cfg.classes };
+  classes.forEach((c) => {
+    const cs = next[c.key];
+    if (cs && cs.tier === cfg.tier && c.tiers.includes(tier)) next[c.key] = { ...cs, tier };
+  });
+  return { ...cfg, tier, classes: next };
+};
+
 export const renewalSeconds = (n) => `${Math.round(Number(n) || 0)}s`;
 
 export const renewalUsableOptions = (gate) => ((gate && gate.options) || []).filter((o) => o.usable);
@@ -1220,13 +1231,16 @@ export const InvestigateSettings = ({
                       id="triage-default-depth"
                       size="sm"
                       value={cfg.tier || ''}
-                      onChange={(e) => setCfg({ ...cfg, tier: e.target.value })}
+                      onChange={(e) => setCfg(withDefaultDepth(cfg, classes, e.target.value))}
                       aria-label="Default depth"
                     >
                       {((vocabulary && vocabulary.tiers) || []).map((t) => (
                         <option key={t} value={t}>{t}</option>
                       ))}
                     </Form.Select>
+                    <div className="af-field-hint">
+                      Reduced is quick and finds plain bugs. Full sends every test and takes much longer.
+                    </div>
                     <Problems index={fieldIndex} field="tier" />
                   </div>
                 </div>

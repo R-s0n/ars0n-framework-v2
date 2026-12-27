@@ -94,8 +94,28 @@ func TestCookiesAccumulateWithoutDuplicating(t *testing.T) {
 	}
 }
 
-// The routing decision itself: a scope that is a bare registrable domain goes to byDomain, anything
-// with more labels is one host and goes to byHost. This mirrors the branch in ApplySessionTokens.
+// Which scopes cover a whole domain. A Set-Cookie Domain does at any depth, a registrable domain does
+// when the operator named it, and a cookie the keeper read as host-only never does.
+func TestTokenScopeIsDomain(t *testing.T) {
+	cases := []struct {
+		scope, cookieDomain, keeper string
+		want                        bool
+	}{
+		{"example.com", "", "", true},
+		{"app.example.com", "", "", false},
+		{"app.example.com", ".app.example.com", "", true},
+		{"example.com", ".example.com", "default", true},
+		{"example.com", "", "default", false},
+	}
+	for _, tc := range cases {
+		if got := tokenScopeIsDomain(tc.scope, tc.cookieDomain, tc.keeper); got != tc.want {
+			t.Errorf("tokenScopeIsDomain(%q, %q, %q) = %v, want %v", tc.scope, tc.cookieDomain, tc.keeper, got, tc.want)
+		}
+	}
+}
+
+// The routing decision for headers and query tokens: a scope that is a bare registrable domain covers
+// the domain, anything with more labels is one host. This mirrors the branch in ApplySessionTokens.
 func TestScopeRoutingMatchesRegistrableDomain(t *testing.T) {
 	cases := map[string]bool{ // scope -> is it a registrable domain
 		"fabrikam.example":                 true,
@@ -145,14 +165,11 @@ func sessionSourceInsertToken(t *testing.T, ctx context.Context, target, name, v
 // attachedCount is how many host or domain buckets ended up with any material at all.
 func attachedCount(c *ScopedAuthContext) int {
 	n := 0
-	for _, m := range c.byHost {
-		if m != nil && (m.Cookies != "" || len(m.Headers) > 0 || len(m.QueryParams) > 0) {
-			n++
-		}
-	}
-	for _, m := range c.byDomain {
-		if m != nil && (m.Cookies != "" || len(m.Headers) > 0 || len(m.QueryParams) > 0) {
-			n++
+	for _, layer := range []map[string]*ScopedAuthMaterial{c.tokensByHost, c.tokensByDomain} {
+		for _, m := range layer {
+			if m != nil && (m.Cookies != "" || len(m.Headers) > 0 || len(m.QueryParams) > 0) {
+				n++
+			}
 		}
 	}
 	return n

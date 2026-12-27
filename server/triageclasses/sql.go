@@ -247,6 +247,9 @@ func (sqlClassifier) Probes() []triage.ProbeSpec {
 	}
 	control := func(p triage.ProbeSpec) triage.ProbeSpec { p.IsControl = true; return p }
 	at := func(p triage.ProbeSpec, pos triage.MarkerPos) triage.ProbeSpec { p.MarkerPos = pos; return p }
+	// basic marks the few probes the default depth sends: enough to confirm a plain error-based or
+	// boolean injection, with the controls those two verdicts are read against.
+	basic := func(p triage.ProbeSpec) triage.ProbeSpec { p.Tier = triage.TierReduced; return p }
 
 	return []triage.ProbeSpec{
 		// The decode probe, ruling R6b. It is THIS CLASS'S OWN probe and not a shared gate: it
@@ -293,13 +296,13 @@ func (sqlClassifier) Probes() []triage.ProbeSpec {
 		// changed. That is a tighter pair than SQL-Q1 and SQL-Q2: if both error identically the
 		// quote never reached the parser, and if only this one errors the quote was consumed as
 		// syntax. It is one request, it needs no baseline, and it is in rung 0 for that reason.
-		at(spec(sqlU1, "'"+m, "the unrepaired break: close the literal, drop the marker as a bare token and do NOT reopen. The only payload in this class that can produce pg.unterminated_quoted, mysql 1064 on an unterminated string, mssql.unclosed_quotation or sqlite.unrecognized_token, and the only one that reaches the echoed-statement line of a driver exception page. VERIFIED against the oracle /sqli: HTTP 500 with the marker inside the Query line, where SQL-Q1 is HTTP 200 and silent"), triage.MarkerSuffix),
+		at(basic(spec(sqlU1, "'"+m, "the unrepaired break: close the literal, drop the marker as a bare token and do NOT reopen. The only payload in this class that can produce pg.unterminated_quoted, mysql 1064 on an unterminated string, mssql.unclosed_quotation or sqlite.unrecognized_token, and the only one that reaches the echoed-statement line of a driver exception page. VERIFIED against the oracle /sqli: HTTP 500 with the marker inside the Query line, where SQL-Q1 is HTTP 200 and silent")), triage.MarkerSuffix),
 
 		// The delimiter ladder. Four delimiters, two payloads each: the break closes the literal,
 		// drops the marker as a bare token and reopens so the statement stays lexically complete;
 		// the control doubles the delimiter so the marker stays INSIDE the literal.
-		spec(sqlQ1, "'"+m+"'", "single-quote break. VERIFIED PostgreSQL 18 (syntax error at or near \"<marker>\") and MariaDB 11.8.9 (1064 near '<marker>'')"),
-		at(control(spec(sqlQ2, "''"+m, "the doubled-quote control. VERIFIED silent in a string context on PG 18 and MariaDB 11.8.9. If it produces the SAME parse error as SQL-Q1 the quote never reached SQL and the verdict drops to cannot_determine (metachar_not_delivered)")), triage.MarkerSuffix),
+		basic(spec(sqlQ1, "'"+m+"'", "single-quote break. VERIFIED PostgreSQL 18 (syntax error at or near \"<marker>\") and MariaDB 11.8.9 (1064 near '<marker>'')")),
+		at(basic(control(spec(sqlQ2, "''"+m, "the doubled-quote control. VERIFIED silent in a string context on PG 18 and MariaDB 11.8.9. If it produces the SAME parse error as SQL-Q1 the quote never reached SQL and the verdict drops to cannot_determine (metachar_not_delivered)"))), triage.MarkerSuffix),
 
 		spec(sqlD1P, `"`+m+`"`, "double quote: a string delimiter on MySQL without ANSI_QUOTES, an identifier delimiter on PostgreSQL, Oracle, MSSQL and SQLite. Reachable in a JSON string slot, where a raw double quote arrives as \\\" and reaches the application as a literal one"),
 		at(control(spec(sqlD2P, `""`+m, "the doubled double-quote control, and a free context classifier: silence means \" is a string delimiter, an unknown-column error naming the marker means it is an identifier delimiter")), triage.MarkerSuffix),
@@ -346,11 +349,11 @@ func (sqlClassifier) Probes() []triage.ProbeSpec {
 
 		// The boolean and arithmetic arm, for endpoints that never show an error at all. This is
 		// the only detector that can see /sqli/blind and /sqli/status200.
-		at(spec(sqlA1, "' AND "+sqlTrueExpr+" AND 'a'='a", "the true arm. VERIFIED PG 18 and MariaDB 11.8.9 return the row"), triage.MarkerSuffix),
-		at(spec(sqlA2, "' AND "+sqlFalseExpr+" AND 'a'='a", "the false arm. VERIFIED PG 18 and MariaDB 11.8.9 return none"), triage.MarkerSuffix),
-		at(control(spec(sqlA3, "' AND 28651 28652 AND 'a'='a", "the invalid-syntax control: two integers separated by a space are not an expression, so this must NOT look like the true arm. VERIFIED a syntax error on PG 18 and MariaDB 11.8.9")), triage.MarkerSuffix),
-		at(spec(sqlA4, "+4093-4093", "the numeric true arm. It contains NO metacharacter at all, so it passes every quote filter and every WAF quote rule, and it is the only probe in this class that does"), triage.MarkerSuffix),
-		at(spec(sqlA5, "+4093-4094", "the numeric false arm"), triage.MarkerSuffix),
+		at(basic(spec(sqlA1, "' AND "+sqlTrueExpr+" AND 'a'='a", "the true arm. VERIFIED PG 18 and MariaDB 11.8.9 return the row")), triage.MarkerSuffix),
+		at(basic(spec(sqlA2, "' AND "+sqlFalseExpr+" AND 'a'='a", "the false arm. VERIFIED PG 18 and MariaDB 11.8.9 return none")), triage.MarkerSuffix),
+		at(basic(control(spec(sqlA3, "' AND 28651 28652 AND 'a'='a", "the invalid-syntax control: two integers separated by a space are not an expression, so this must NOT look like the true arm. VERIFIED a syntax error on PG 18 and MariaDB 11.8.9"))), triage.MarkerSuffix),
+		at(basic(spec(sqlA4, "+4093-4093", "the numeric true arm. It contains NO metacharacter at all, so it passes every quote filter and every WAF quote rule, and it is the only probe in this class that does")), triage.MarkerSuffix),
+		at(basic(spec(sqlA5, "+4093-4094", "the numeric false arm")), triage.MarkerSuffix),
 
 		{
 			ID: sqlA1w, Class: triage.ClassSQL,
@@ -377,7 +380,7 @@ func (sqlClassifier) Probes() []triage.ProbeSpec {
 		// The junk control. This is research-sqli rank 0, owned here as SQL's own probe rather
 		// than borrowed from anybody: if a plain alphanumeric suffix already errors, then every
 		// D1 result on this slot is junk_sensitive and the marker oracle is void here.
-		at(control(spec(sqlNC1, m+sqlJunkTail, "the junk control: purely alphanumeric, no metacharacter of any kind, cannot break a statement in any dialect. If it produces an ENGINE_PHRASE the endpoint errors on any modified value and every D1 verdict on this slot becomes cannot_determine (junk_sensitive)")), triage.MarkerInline),
+		at(basic(control(spec(sqlNC1, m+sqlJunkTail, "the junk control: purely alphanumeric, no metacharacter of any kind, cannot break a statement in any dialect. If it produces an ENGINE_PHRASE the endpoint errors on any modified value and every D1 verdict on this slot becomes cannot_determine (junk_sensitive)"))), triage.MarkerInline),
 
 		// The marker-first probe. Every other payload in this class leads with V, so a field limit
 		// shorter than len(V)+17 blinds D1 completely and the class would report clean on a slot
@@ -616,14 +619,22 @@ func (c sqlClassifier) Plan(ctx triage.PlanCtx) []triage.ProbeRequest {
 // test that had to go through Plan could only ever exercise the route-unresolved path, and every
 // early exit in this class would ship unverified.
 func sqlNextRequests(ctx triage.PlanCtx, ev *sqlEvidence) []triage.ProbeRequest {
-	// X2: the junk control fired. The marker oracle is void on this slot.
-	if ev.junkSensitive {
-		return nil
-	}
-	// X3: a uniform block. Three of this class's own distinct payloads coming back byte-identical
-	// and not equal to the route control is a WAF answering everything the same way.
-	if ev.uniformBlock {
-		return nil
+	// X2: the junk control fired. The marker oracle is void on this slot, and that is always the case
+	// after an unquoted number, where any letter is a syntax error. The boolean pairs carry no junk
+	// and need no error, so they are still worth sending.
+	//
+	// X3: a uniform block. Three of this class's own distinct payloads coming back byte-identical and
+	// not equal to the route control is a WAF answering everything the same way, or an application
+	// with one error page for every broken statement. The true arm tells them apart: a filter stops it
+	// and a database runs it.
+	if ev.junkSensitive || ev.uniformBlock {
+		if repeat := sqlBooleanRepeat(ctx, ev); repeat != nil {
+			return repeat
+		}
+		if ev.booleanPairLooksTrue() || ev.numericPairLooksTrue() {
+			return sqlNextRung(ctx, ev, [][]triage.ProbeID{{sqlA3}})
+		}
+		return sqlNextRung(ctx, ev, [][]triage.ProbeID{{sqlA4, sqlA5}, {sqlA1, sqlA2}})
 	}
 	// X4: the cast is proven. The delimiter ladder and the boolean arm cannot add anything, and
 	// the verdict is a statement rather than an absence.
@@ -635,7 +646,7 @@ func sqlNextRequests(ctx triage.PlanCtx, ev *sqlEvidence) []triage.ProbeRequest 
 	// a FRESH marker, which is what separates grade high from grade medium.
 	if hit, ok := ev.firstD1Break(); ok {
 		var out []triage.ProbeRequest
-		if ctl, has := sqlBreakControls[hit]; has && ev.count(ctl) == 0 {
+		if ctl, has := sqlBreakControls[hit]; has && ev.count(ctl) == 0 && ctx.Refused[ctl] == "" {
 			out = append(out, sqlRequest(ctl, ctx.Slot))
 		}
 		if ev.count(hit) < 2 {
@@ -644,29 +655,11 @@ func sqlNextRequests(ctx triage.PlanCtx, ev *sqlEvidence) []triage.ProbeRequest 
 		return out
 	}
 
-	// The boolean arm needs the A1, A2, A1 alternation: a page that simply differs on every second
-	// request produces the same shape as a working boolean injection, and only the repeat kills it.
-	if ev.booleanPairLooksTrue() && ev.count(sqlA1) < 2 {
-		return []triage.ProbeRequest{sqlRequest(sqlA1, ctx.Slot)}
+	if repeat := sqlBooleanRepeat(ctx, ev); repeat != nil {
+		return repeat
 	}
-	if ev.numericPairLooksTrue() && ev.count(sqlA4) < 2 {
-		return []triage.ProbeRequest{sqlRequest(sqlA4, ctx.Slot)}
-	}
-
-	for _, rung := range sqlLadderFor(ctx.Slot) {
-		var out []triage.ProbeRequest
-		for _, id := range rung {
-			if ev.count(id) > 0 {
-				continue
-			}
-			if reason := sqlSkipReason(id, ctx); reason != "" {
-				continue
-			}
-			out = append(out, sqlRequest(id, ctx.Slot))
-		}
-		if len(out) > 0 {
-			return out
-		}
+	if rung := sqlNextRung(ctx, ev, sqlLadderFor(ctx.Slot)); rung != nil {
+		return rung
 	}
 
 	// The marker-first probe, only where it is the difference between a measurement and a blind
@@ -677,6 +670,37 @@ func sqlNextRequests(ctx triage.PlanCtx, ev *sqlEvidence) []triage.ProbeRequest 
 	// The flow probe, only when the operator budgeted a mutating request.
 	if sqlFlowProbeAllowed(ctx) && ev.count(sqlS1) == 0 {
 		return []triage.ProbeRequest{sqlRequest(sqlS1, ctx.Slot)}
+	}
+	return nil
+}
+
+// sqlBooleanRepeat sends the true arm a second time once a pair separated. The boolean arm needs the
+// A1, A2, A1 alternation: a page that simply differs on every second request produces the same shape
+// as a working boolean injection, and only the repeat kills it.
+func sqlBooleanRepeat(ctx triage.PlanCtx, ev *sqlEvidence) []triage.ProbeRequest {
+	if ev.booleanPairLooksTrue() && ev.count(sqlA1) < 2 {
+		return []triage.ProbeRequest{sqlRequest(sqlA1, ctx.Slot)}
+	}
+	if ev.numericPairLooksTrue() && ev.count(sqlA4) < 2 {
+		return []triage.ProbeRequest{sqlRequest(sqlA4, ctx.Slot)}
+	}
+	return nil
+}
+
+// sqlNextRung returns the first rung with something left to send. A probe the runner refused counts
+// as dealt with, or the ladder would ask for it forever and never reach the rung below.
+func sqlNextRung(ctx triage.PlanCtx, ev *sqlEvidence, rungs [][]triage.ProbeID) []triage.ProbeRequest {
+	for _, rung := range rungs {
+		var out []triage.ProbeRequest
+		for _, id := range rung {
+			if ev.count(id) > 0 || ctx.Refused[id] != "" || sqlSkipReason(id, ctx) != "" {
+				continue
+			}
+			out = append(out, sqlRequest(id, ctx.Slot))
+		}
+		if len(out) > 0 {
+			return out
+		}
 	}
 	return nil
 }
@@ -1630,6 +1654,9 @@ func sqlUntested(c sqlClassifier, ctx triage.ClassifyCtx, ev *sqlEvidence) []tri
 		}
 		reason := sqlSkipReason(p.ID, ctx.PlanCtx)
 		if reason == "" {
+			reason = ctx.Refused[p.ID]
+		}
+		if reason == "" {
 			reason = sqlLadderGapReason(ctx, ev)
 		}
 		out = append(out, triage.ProbeSkip{ProbeID: p.ID, Reason: reason})
@@ -1670,11 +1697,12 @@ func sqlLadderGapReason(ctx triage.ClassifyCtx, ev *sqlEvidence) string {
 	switch {
 	case ev.junkSensitive:
 		return "not_run (early_exit): this class's own junk control already fired on this slot, so the " +
-			"marker-in-parser-error oracle is void here and sqlNextRequests sends nothing further. It was not " +
-			"sent, and it is not clean"
+			"marker-in-parser-error oracle is void here and sqlNextRequests sends only the boolean pairs. It was " +
+			"not sent, and it is not clean"
 	case ev.uniformBlock:
 		return "not_run (early_exit): three or more of this class's distinct payloads came back byte-identical " +
-			"and different from the control, so sqlNextRequests stopped. It was not sent, and it is not clean"
+			"and different from the control, so sqlNextRequests sent only the boolean pairs. It was not sent, and " +
+			"it is not clean"
 	case ev.castProven():
 		return "not_run (early_exit): the cast detector proved this slot is parsed as an integer and the tail " +
 			"discarded, so sqlNextRequests stopped: the delimiter ladder and the boolean arm cannot add anything " +
@@ -1806,10 +1834,21 @@ func sqlDecide(ctx triage.ClassifyCtx, ev *sqlEvidence, drifted bool) []triage.C
 			ordinals, untested, anno, ev)}
 	}
 
-	// 3. The controls, before anything that could report a pass.
+	// 3. The controls, before anything that could report a pass. A confirmed boolean pair answers both
+	// of the first two: it reads no error text, and its true arm carries a quote and still got the
+	// control's own page back.
+	if ev.junkSensitive || ev.uniformBlock {
+		if arm, ok := ev.d2Confirmed(); ok {
+			return []triage.ClassVerdict{sqlD2Verdict(v, arm, ev, ctx, ordinals, untested, anno)}
+		}
+	}
 	if ev.junkSensitive {
+		boolean := "The boolean pairs were not sent either"
+		if len(ev.arm(sqlA1, sqlA2, sqlA4, sqlA5)) > 0 {
+			boolean = "The boolean pairs were still sent, and none of them separated a true arm from a false one"
+		}
 		return []triage.ClassVerdict{sqlFill(v(triage.StateCannotDetermine,
-			"junk_sensitive: this class's own junk control, which is the marker followed by four digits and carries no metacharacter of any kind, already produced a DBMS parser error. The endpoint errors on any modified value, so the marker-in-error oracle cannot distinguish a break from a rejection on this slot"),
+			"junk_sensitive: this class's own junk control, which is the marker followed by four digits and carries no metacharacter of any kind, already produced a DBMS parser error. The endpoint errors on any modified value, so the marker-in-error oracle cannot distinguish a break from a rejection on this slot. "+boolean),
 			ordinals, untested, anno, ev)}
 	}
 	if ev.uniformBlock {

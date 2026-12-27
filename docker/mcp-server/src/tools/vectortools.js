@@ -83,7 +83,9 @@ const buildSchema = (tools, extraActions = [], sectionNote = '') => z.object({
     'is where the out-of-band webhook pair lives. A tool that requires one reports every vector as ' +
     `skipped until it is set. ${sectionNote}` +
     'run: scan every eligible attack vector with one tool, one vector at a time. ' +
-    'status: how a run is going, including which vector of how many. ' +
+    'status: how a run is going, including which vector of how many. verdict says what a finished run '
+    + 'proves: clean (every vector sent was tested), unverified (some were not) or nothing_tested, with '
+    + 'the reason in verdict_reason. Only clean with zero findings is a clean result. ' +
     'results: the findings AND the vectors that were never sent, with the reason. ' +
     'triage: mark one finding new, interesting or dismissed.' +
     (extraActions.length > 0
@@ -109,6 +111,7 @@ const buildSchema = (tools, extraActions = [], sectionNote = '') => z.object({
     'triage: the finding to mark. results: return only this finding, with everything stored about it.'),
   triage: z.enum(['new', 'interesting', 'dismissed']).optional(),
   max_results: z.number().optional().describe('results: maximum findings per tool (default 50, max 1000).'),
+  offset: z.number().optional().describe('results: skip this many findings, to read the next page.'),
   detail: z.enum(DETAIL_LEVELS).optional().describe(detailDescription(
     'one short row per finding, the explanation once per kind, and counts for the rest.',
     'the stored rows: requests, responses, reproduction steps, traces and skipped vectors. Large.')),
@@ -121,6 +124,23 @@ async function resolveTargetId(params) {
   const targets = await apiGet('/scopetarget/read');
   const active = (Array.isArray(targets) ? targets : []).find((t) => t.active);
   return active ? active.id : null;
+}
+
+// The API turns a start down when there is nothing to test or when this tool already runs on the
+// target. Neither is a failure: the first says what is missing, the second which run to follow.
+async function startScan(url) {
+  try {
+    return await apiPost(url, {});
+  } catch (error) {
+    const body = String(error && error.message).match(/failed \(4\d\d\): (\{[\s\S]*\})\s*$/);
+    let refusal = {};
+    try { refusal = JSON.parse(body[1]); } catch { /* not one of these two */ }
+    if (refusal.error === 'nothing_to_test') return { started: false, skipped: refusal.message };
+    if (refusal.error === 'scan_running') {
+      return { started: false, already_running: refusal.scan_id, message: refusal.message };
+    }
+    throw error;
+  }
 }
 
 async function manageVectorTools(category, tools, params) {
@@ -169,7 +189,7 @@ async function manageVectorTools(category, tools, params) {
       const segment = MULTI_ACTIONS[params.action];
       const url = `/${category}/${targetId}/${tool}/${segment}`;
       try {
-        const answer = params.action === 'run' ? await apiPost(url, {}) : await apiGet(url);
+        const answer = params.action === 'run' ? await startScan(url) : await apiGet(url);
         results[tool] = params.action === 'results' ? shapeResults(answer, params, tool) : answer;
       } catch (error) {
         // Recorded against the tool rather than thrown, so the reply says WHICH tool did not start.
@@ -177,7 +197,7 @@ async function manageVectorTools(category, tools, params) {
         results[tool] = { error: String(error && error.message ? error.message : error) };
       }
     }
-    const failed = Object.entries(results).filter(([, r]) => r && r.error).map(([t]) => t);
+    const failed = Object.entries(results).filter(([, r]) => r && (r.error || r.skipped)).map(([t]) => t);
     return {
       tools: many,
       action: params.action,
@@ -187,7 +207,7 @@ async function manageVectorTools(category, tools, params) {
         ? 'Each tool runs over its own selection and its own eligibility, so the three coverage '
           + 'numbers are three different numbers. Poll with action status and tools, and read '
           + 'eligible per tool before reporting what was covered. A tool listed in not_started '
-          + 'never ran and has no results, which is not the same as finding nothing.'
+          + 'never ran, for the reason in its reply, which is not the same as finding nothing.'
         : 'One reply per tool. Compare them rather than merging them: a tool that cannot reach an '
           + 'insertion point reports nothing about it, and that silence looks identical to clean.',
     };
@@ -224,6 +244,7 @@ async function manageVectorTools(category, tools, params) {
           total: r.eligibility?.total ?? 0,
           can_reach: r.eligibility?.reachable || [],
           cannot_reach: r.eligibility?.unreachable || [],
+          nothing_to_test: r.eligibility?.nothing_to_test,
           skipped_by_insertion_point: r.eligibility?.skipped_by_point || {},
           blinded_by_current_settings: r.eligibility?.blinded || {},
           limitation: r.eligibility?.limitation || undefined,
@@ -276,7 +297,7 @@ async function manageVectorTools(category, tools, params) {
 
     case 'run': {
       if (!params.tool) return { error: 'tool is required for run.' };
-      return apiPost(`/${category}/${targetId}/${params.tool}/scan`, {});
+      return startScan(`/${category}/${targetId}/${params.tool}/scan`);
     }
 
     case 'status': {

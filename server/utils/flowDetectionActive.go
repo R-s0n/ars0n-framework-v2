@@ -127,8 +127,8 @@ type FlowDetectionConfig struct {
 	SendRecordedBodies *bool `json:"send_recorded_bodies"`
 
 	// OFF by default (plain bool: omitted == false == excluded). A request whose method or endpoint
-	// name reads as a mutation - PUT/PATCH/DELETE, or an RPC method beginning create/update/delete/set/
-	// register/... - is NOT replayed unless this is on. Detect Flows discovers routing; replaying a
+	// name reads as a mutation is NOT replayed unless this is on: PUT, PATCH, DELETE, every POST that
+	// is not clearly a read, or an RPC method beginning create/update/delete/set/register/... Detect Flows discovers routing; replaying a
 	// recorded createDefault or registerUser body against a live programme can seed a resource or send
 	// a verification mail, and on a VDP whose rule is "only interact with accounts you own" that is not
 	// a default worth having. The skip is reported in the plan with reason "write_op", never silent, so
@@ -502,13 +502,149 @@ var flowDetectWriteVerbs = []string{
 	"upload", "cancel", "approve", "reject", "put", "patch",
 }
 
-// flowDetectIsWrite reports whether replaying this request would likely change server state: an
-// HTTP write verb, or an RPC/gateway method whose name begins with a mutating verb.
-func flowDetectIsWrite(method, path string) bool {
-	switch strings.ToUpper(strings.TrimSpace(method)) {
-	case http.MethodPut, http.MethodPatch, http.MethodDelete:
-		return true
+// flowDetectReadWords are the first words of an endpoint name that make a POST clearly a read:
+// /users/search, /listProjects, /_search, users:batchGet.
+var flowDetectReadWords = wordSet("search find list get fetch lookup filter query count autocomplete suggest describe")
+
+// flowDetectWriteReason says why replaying this request would likely change something on the server,
+// or returns "" when it would not. A POST counts as a write unless it is clearly a read, because a
+// recorded checkout, sign-up or password reset looks like any other POST.
+func flowDetectWriteReason(method, path, body string) string {
+	method = strings.ToUpper(strings.TrimSpace(method))
+	const turnOn = ` Turn on "Replay recorded writes" to send it.`
+	if flowDetectNamesAWrite(path) {
+		return "The endpoint name says it changes something." + turnOn
 	}
+	switch method {
+	case "", http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace, "PROPFIND", "REPORT", "SEARCH", "QUERY":
+		return ""
+	case http.MethodPost:
+		if flowDetectPostIsRead(path, body) {
+			return ""
+		}
+		return "A POST usually changes something, and this one is not clearly a search, a list or a GraphQL query." + turnOn
+	}
+	return method + " changes something on the server." + turnOn
+}
+
+// flowDetectPostIsRead reports whether a POST only reads: a GraphQL query, or an endpoint named like
+// a search or a list with no changing word in the same name.
+func flowDetectPostIsRead(path, body string) bool {
+	if isQuery, isGraphQL := graphQLBodyOnlyReads(body); isGraphQL {
+		return isQuery
+	}
+	seg := strings.TrimRight(path, "/")
+	seg = seg[strings.LastIndexAny(seg, "/:")+1:]
+	words := secretNameWords(seg)
+	if len(words) == 0 {
+		return false
+	}
+	for _, w := range words {
+		for _, verb := range flowDetectWriteVerbs {
+			if w == verb {
+				return false // getOrCreate, searchAndDelete
+			}
+		}
+	}
+	if words[0] == "batch" && len(words) > 1 {
+		words = words[1:]
+	}
+	// A bare /query may run any statement it is given.
+	return flowDetectReadWords[words[0]] && !(words[0] == "query" && len(words) == 1)
+}
+
+// graphQLBodyOnlyReads reports whether a JSON body is a GraphQL request, and whether every operation
+// in it is a query. A batch is a read only when all of its operations are.
+func graphQLBodyOnlyReads(body string) (onlyReads, isGraphQL bool) {
+	type operation struct {
+		Query string `json:"query"`
+	}
+	var batch []operation
+	trimmed := strings.TrimSpace(body)
+	if strings.HasPrefix(trimmed, "[") {
+		if json.Unmarshal([]byte(trimmed), &batch) != nil {
+			return false, false
+		}
+	} else {
+		var one operation
+		if json.Unmarshal([]byte(trimmed), &one) != nil {
+			return false, false
+		}
+		batch = []operation{one}
+	}
+	onlyReads = len(batch) > 0
+	for _, op := range batch {
+		words := graphQLTopLevelWords(op.Query)
+		if len(words) == 0 {
+			onlyReads = false
+			continue
+		}
+		switch words[0] {
+		case "{", "query", "fragment", "mutation", "subscription":
+			isGraphQL = isGraphQL || strings.Contains(op.Query, "{")
+		default:
+			onlyReads = false
+		}
+		for _, w := range words {
+			if w == "mutation" || w == "subscription" {
+				onlyReads = false
+			}
+		}
+	}
+	return onlyReads && isGraphQL, isGraphQL
+}
+
+// graphQLTopLevelWords lists the names outside every selection set, with "{" for each set that
+// starts. Text in strings and comments is not a name.
+func graphQLTopLevelWords(doc string) []string {
+	var words []string
+	depth := 0
+	for i := 0; i < len(doc); {
+		c := doc[i]
+		switch {
+		case c == '#':
+			for i < len(doc) && doc[i] != '\n' && doc[i] != '\r' {
+				i++
+			}
+		case strings.HasPrefix(doc[i:], `"""`):
+			end := strings.Index(doc[i+3:], `"""`)
+			if end < 0 {
+				return words
+			}
+			i += end + 6
+		case c == '"':
+			for i++; i < len(doc) && doc[i] != '"'; i++ {
+				if doc[i] == '\\' {
+					i++
+				}
+			}
+			i++
+		case c == '{' || c == '(':
+			if depth == 0 && c == '{' {
+				words = append(words, "{")
+			}
+			depth++
+			i++
+		case c == '}' || c == ')':
+			depth--
+			i++
+		case c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z':
+			start := i
+			for i < len(doc) && (doc[i] == '_' || doc[i] >= 'a' && doc[i] <= 'z' || doc[i] >= 'A' && doc[i] <= 'Z' || doc[i] >= '0' && doc[i] <= '9') {
+				i++
+			}
+			if depth <= 0 {
+				words = append(words, doc[start:i])
+			}
+		default:
+			i++
+		}
+	}
+	return words
+}
+
+// flowDetectNamesAWrite reports whether the last part of the path begins with a changing verb.
+func flowDetectNamesAWrite(path string) bool {
 	seg := strings.TrimRight(path, "/")
 	if i := strings.LastIndex(seg, "/"); i >= 0 {
 		seg = seg[i+1:]
@@ -1176,12 +1312,13 @@ func buildFlowDetectionPlan(
 				continue
 			}
 		}
-		if !cfg.IncludeWrites && flowDetectIsWrite(method, parsed.Path) {
-			plan.Skipped = append(plan.Skipped, FlowDetectionSkip{
-				URL: sendable, Method: method, Reason: "write_op",
-				Detail: "looks like a state-changing operation; turn on \"include writes\" to send it",
-			})
-			continue
+		if !cfg.IncludeWrites {
+			if why := flowDetectWriteReason(method, parsed.Path, c.Body); why != "" {
+				plan.Skipped = append(plan.Skipped, FlowDetectionSkip{
+					URL: sendable, Method: method, Reason: "write_op", Detail: why,
+				})
+				continue
+			}
 		}
 
 		target := FlowDetectionTarget{

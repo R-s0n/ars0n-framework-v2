@@ -1,29 +1,36 @@
 name: Release Multi-Arch Images (GHCR)
 
 # Builds and publishes signed linux/amd64 + linux/arm64 container images to GHCR
-# so operators can install Ars0n Framework v2 in 2-5 minutes with:
-#   docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
-#   docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d
+# so operators can install Ars0n Framework v2 in 2-5 minutes with docker-compose.ghcr.yml.
 #
-# Stage 1 (build-bases) publishes the 5 shared internal base images (alpine, debian,
-# chromium, node-chromium, python311) and exports their immutable @sha256: digests.
-# Stage 2 (build-and-push) builds all services against those exact base digests so
-# GHCR pulls download Chromium, Python, Alpine, and Debian base layers only once.
+# Each image is built on a runner of its own platform, because compiling the larger Go and Rust tools
+# for arm64 under emulation takes longer than a job may run. Those builds get the tags <tag>-amd64
+# and <tag>-arm64. When every build has succeeded, the publish job joins each pair under <tag>, signs
+# it, and checks that everything docker-compose.ghcr.yml names can be pulled by anyone.
 #
-# Triggered automatically on release tags (v*) or manually via workflow_dispatch.
+# release.yml calls this for a version tag. Run it by hand (workflow_dispatch) with a throwaway tag
+# for a trial: that publishes images under that tag only and leaves "latest" alone.
 
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Image tag to publish'
+        type: string
+        required: true
+      services:
+        type: string
+        required: false
+        default: ''
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Image tag to publish (e.g. v2.0.0-rc.1 or latest)'
+        description: 'Image tag to publish (e.g. trial-1)'
+        type: string
         required: true
-        default: 'latest'
       services:
         description: 'Comma-separated subset of services (leave empty for all buildable services)'
+        type: string
         required: false
         default: ''
 
@@ -31,78 +38,75 @@ permissions:
   contents: read
   packages: write
   id-token: write
-  attestations: write
 
 concurrency:
   group: release-images-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  TAG: ${{ inputs.tag }}
+
 jobs:
   plan:
     name: Plan Service Matrix
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       matrix: ${{ steps.discover.outputs.matrix }}
-      tag: ${{ steps.discover.outputs.tag }}
-      owner: ${{ steps.discover.outputs.owner }}
+      images: ${{ steps.discover.outputs.images }}
+      prefix: ${{ steps.discover.outputs.prefix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: discover
         shell: bash
+        env:
+          FILTER: ${{ inputs.services }}
         run: |
           set -euo pipefail
-          TAG="${{ github.event.inputs.tag }}"
-          if [ -z "$TAG" ]; then
-            TAG="${GITHUB_REF_NAME}"
-          fi
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           OWNER=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
-          echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
-
-          FILTER="${{ github.event.inputs.services }}"
-          MATRIX=$(FILTER="$FILTER" node -e '
-            const { execFileSync } = require("node:child_process");
-            const cfg = JSON.parse(execFileSync("docker", ["compose", "config", "--format", "json"], { encoding: "utf8" }));
+          echo "prefix=ghcr.io/${OWNER}/ars0n-framework-v2-" >> "$GITHUB_OUTPUT"
+          docker compose config --format json > /tmp/compose.json
+          node -e '
+            const cfg = JSON.parse(require("node:fs").readFileSync("/tmp/compose.json", "utf8"));
             const filter = (process.env.FILTER || "").split(",").map(s => s.trim()).filter(Boolean);
-            const items = [];
-            for (const [name, svc] of Object.entries(cfg.services || {})) {
+            const platforms = [
+              { arch: "amd64", runner: "ubuntu-latest" },
+              { arch: "arm64", runner: "ubuntu-24.04-arm" },
+            ];
+            const images = [];
+            const include = [];
+            for (const [service, svc] of Object.entries(cfg.services || {})) {
               if (!svc.build) continue;
-              if (filter.length > 0 && !filter.includes(name)) continue;
-              const context = typeof svc.build === "string" ? svc.build : (svc.build.context || ".");
-              const dockerfile = typeof svc.build === "string" ? "Dockerfile" : (svc.build.dockerfile || "Dockerfile");
-              const relCtx = context.replace(process.cwd(), ".").replace(/^\/+/, "./");
-              const relDf = dockerfile.startsWith("/") ? dockerfile.replace(process.cwd() + "/", "") : (relCtx.replace(/\/$/, "") + "/" + dockerfile);
-              items.push({
-                service: name,
-                image_name: name.toLowerCase().replace(/_/g, "-"),
-                context: relCtx,
-                dockerfile: relDf
-              });
+              if (filter.length > 0 && !filter.includes(service)) continue;
+              const image_name = service.toLowerCase().replace(/_/g, "-");
+              const context = svc.build.context.replace(process.cwd(), ".");
+              const dockerfile = context.replace(/\/$/, "") + "/" + (svc.build.dockerfile || "Dockerfile");
+              images.push(image_name);
+              for (const p of platforms) include.push({ service, image_name, context, dockerfile, ...p });
             }
-            console.log(JSON.stringify({ include: items }));
-          ')
-          echo "matrix=${MATRIX}" >> "$GITHUB_OUTPUT"
+            if (images.length === 0) throw new Error("no service to build");
+            console.log("matrix=" + JSON.stringify({ include }));
+            console.log("images=" + images.join(" "));
+          ' >> "$GITHUB_OUTPUT"
 
   build-bases:
-    name: Build Shared Multi-Arch Base Images
+    name: Build Shared Base Images (${{ matrix.arch }})
     needs: plan
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
-    outputs:
-      alpine_ref: ${{ steps.refs.outputs.alpine_ref }}
-      debian_ref: ${{ steps.refs.outputs.debian_ref }}
-      chromium_ref: ${{ steps.refs.outputs.chromium_ref }}
-      node_chromium_ref: ${{ steps.refs.outputs.node_chromium_ref }}
-      python311_ref: ${{ steps.refs.outputs.python311_ref }}
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
@@ -114,132 +118,75 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build & push base-alpine
-        id: alpine
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          context: ./docker/_bases/alpine
-          file: ./docker/_bases/alpine/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          sbom: true
-          provenance: mode=max
-          cache-from: type=gha,scope=base-alpine
-          cache-to: type=gha,mode=max,scope=base-alpine
-          tags: |
-            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-base-alpine:${{ needs.plan.outputs.tag }}
-            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-base-alpine:latest
-
-      - name: Build & push base-debian
-        id: debian
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          context: ./docker/_bases/debian
-          file: ./docker/_bases/debian/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          sbom: true
-          provenance: mode=max
-          cache-from: type=gha,scope=base-debian
-          cache-to: type=gha,mode=max,scope=base-debian
-          tags: |
-            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-base-debian:${{ needs.plan.outputs.tag }}
-            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-base-debian:latest
-
-      - name: Build & push base-chromium
-        id: chromium
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          context: ./docker/_bases/chromium
-          file: ./docker/_bases/chromium/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          sbom: true
-          provenance: mode=max
-          cache-from: type=gha,scope=base-chromium
-          cache-to: type=gha,mode=max,scope=base-chromium
-          tags: |
-            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-base-chromium:${{ needs.plan.outputs.tag }}
-            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-base-chromium:latest
-
-      - name: Build & push base-node-chromium
-        id: node_chromium
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          context: ./docker/_bases/node-chromium
-          file: ./docker/_bases/node-chromium/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          sbom: true
-          provenance: mode=max
-          cache-from: type=gha,scope=base-node-chromium
-          cache-to: type=gha,mode=max,scope=base-node-chromium
-          tags: |
-            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-base-node-chromium:${{ needs.plan.outputs.tag }}
-            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-base-node-chromium:latest
-
-      - name: Build & push base-python311
-        id: python311
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          context: ./docker/_bases/python311
-          file: ./docker/_bases/python311/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          sbom: true
-          provenance: mode=max
-          cache-from: type=gha,scope=base-python311
-          cache-to: type=gha,mode=max,scope=base-python311
-          tags: |
-            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-base-python311:${{ needs.plan.outputs.tag }}
-            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-base-python311:latest
-
-      - name: Install Cosign for keyless signing
-        uses: sigstore/cosign-installer@f713795cb21599bc4e5c4b58cbad1da852d7eeb9 # v3
-
-      - name: Export immutable base digests and sign with Cosign
-        id: refs
+      - name: Build and push the five base images
         env:
-          OWNER: ${{ needs.plan.outputs.owner }}
-          ALPINE_DIGEST: ${{ steps.alpine.outputs.digest }}
-          DEBIAN_DIGEST: ${{ steps.debian.outputs.digest }}
-          CHROMIUM_DIGEST: ${{ steps.chromium.outputs.digest }}
-          NODE_CHROMIUM_DIGEST: ${{ steps.node_chromium.outputs.digest }}
-          PYTHON311_DIGEST: ${{ steps.python311.outputs.digest }}
+          PREFIX: ${{ needs.plan.outputs.prefix }}
+          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          ALPINE_REF="ghcr.io/${OWNER}/ars0n-framework-v2-base-alpine@${ALPINE_DIGEST}"
-          DEBIAN_REF="ghcr.io/${OWNER}/ars0n-framework-v2-base-debian@${DEBIAN_DIGEST}"
-          CHROMIUM_REF="ghcr.io/${OWNER}/ars0n-framework-v2-base-chromium@${CHROMIUM_DIGEST}"
-          NODE_CHROMIUM_REF="ghcr.io/${OWNER}/ars0n-framework-v2-base-node-chromium@${NODE_CHROMIUM_DIGEST}"
-          PYTHON311_REF="ghcr.io/${OWNER}/ars0n-framework-v2-base-python311@${PYTHON311_DIGEST}"
-
-          for REF in "$ALPINE_REF" "$DEBIAN_REF" "$CHROMIUM_REF" "$NODE_CHROMIUM_REF" "$PYTHON311_REF"; do
-            cosign sign --yes "$REF"
+          for base in alpine debian chromium node-chromium python311; do
+            docker buildx build --platform "linux/${ARCH}" --push --sbom=true --provenance=mode=max \
+              -t "${PREFIX}base-${base}:${TAG}-${ARCH}" "docker/_bases/${base}"
           done
 
-          echo "alpine_ref=${ALPINE_REF}" >> "$GITHUB_OUTPUT"
-          echo "debian_ref=${DEBIAN_REF}" >> "$GITHUB_OUTPUT"
-          echo "chromium_ref=${CHROMIUM_REF}" >> "$GITHUB_OUTPUT"
-          echo "node_chromium_ref=${NODE_CHROMIUM_REF}" >> "$GITHUB_OUTPUT"
-          echo "python311_ref=${PYTHON311_REF}" >> "$GITHUB_OUTPUT"
-
-  build-and-push:
-    name: Build ${{ matrix.service }}
+  build:
+    name: Build ${{ matrix.service }} (${{ matrix.arch }})
     needs: [plan, build-bases]
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
+      # One failed image does not stop the others, so "Re-run failed jobs" only repeats that one.
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 10
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push for ${{ matrix.arch }}
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/${{ matrix.arch }}
+          push: true
+          sbom: true
+          provenance: mode=max
+          build-args: |
+            ARS0N_BASE_ALPINE=${{ needs.plan.outputs.prefix }}base-alpine:${{ inputs.tag }}-${{ matrix.arch }}
+            ARS0N_BASE_DEBIAN=${{ needs.plan.outputs.prefix }}base-debian:${{ inputs.tag }}-${{ matrix.arch }}
+            ARS0N_BASE_CHROMIUM=${{ needs.plan.outputs.prefix }}base-chromium:${{ inputs.tag }}-${{ matrix.arch }}
+            ARS0N_BASE_NODE_CHROMIUM=${{ needs.plan.outputs.prefix }}base-node-chromium:${{ inputs.tag }}-${{ matrix.arch }}
+            ARS0N_BASE_PYTHON311=${{ needs.plan.outputs.prefix }}base-python311:${{ inputs.tag }}-${{ matrix.arch }}
+          tags: ${{ needs.plan.outputs.prefix }}${{ matrix.image_name }}:${{ inputs.tag }}-${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.licenses=GPL-3.0-only
+            org.opencontainers.image.version=${{ inputs.tag }}
+
+  publish:
+    name: Join, Sign, and Check All Images
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PREFIX: ${{ needs.plan.outputs.prefix }}
+      IMAGES: ${{ needs.plan.outputs.images }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
@@ -251,38 +198,50 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push multi-arch image
-        id: build
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          context: ${{ matrix.context }}
-          file: ${{ matrix.dockerfile }}
-          platforms: linux/amd64,linux/arm64
-          push: true
-          sbom: true
-          provenance: mode=max
-          cache-from: type=gha,scope=${{ matrix.service }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
-          build-args: |
-            ARS0N_BASE_ALPINE=${{ needs.build-bases.outputs.alpine_ref }}
-            ARS0N_BASE_DEBIAN=${{ needs.build-bases.outputs.debian_ref }}
-            ARS0N_BASE_CHROMIUM=${{ needs.build-bases.outputs.chromium_ref }}
-            ARS0N_BASE_NODE_CHROMIUM=${{ needs.build-bases.outputs.node_chromium_ref }}
-            ARS0N_BASE_PYTHON311=${{ needs.build-bases.outputs.python311_ref }}
-          tags: |
-            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-${{ matrix.image_name }}:${{ needs.plan.outputs.tag }}
-            ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-${{ matrix.image_name }}:latest
-          labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.licenses=GPL-3.0-only
-            org.opencontainers.image.version=${{ needs.plan.outputs.tag }}
-
       - name: Install Cosign for keyless signing
         uses: sigstore/cosign-installer@f713795cb21599bc4e5c4b58cbad1da852d7eeb9 # v3
 
-      - name: Sign published image digest with keyless Cosign
-        env:
-          IMAGE: ghcr.io/${{ needs.plan.outputs.owner }}/ars0n-framework-v2-${{ matrix.image_name }}
-          DIGEST: ${{ steps.build.outputs.digest }}
+      - name: Join the amd64 and arm64 builds and sign the result
         run: |
-          cosign sign --yes "${IMAGE}@${DIGEST}"
+          set -euo pipefail
+          for name in $IMAGES; do
+            image="${PREFIX}${name}"
+            docker buildx imagetools create -t "${image}:${TAG}" "${image}:${TAG}-amd64" "${image}:${TAG}-arm64"
+            digest=$(docker buildx imagetools inspect "${image}:${TAG}" --format '{{.Manifest.Digest}}')
+            cosign sign --yes "${image}@${digest}"
+          done
+
+      # An empty Docker config, so this sees what somebody without an account sees. A package that is
+      # published for the first time can still be private: make it public under the repository's
+      # Packages, then re-run this job.
+      - name: Check that anyone can pull every image for both platforms
+        if: inputs.services == ''
+        run: |
+          set -euo pipefail
+          DOCKER_CONFIG=$(mktemp -d)
+          export DOCKER_CONFIG
+          export ARS0N_REGISTRY="${PREFIX%/*}" ARS0N_IMAGE_TAG="$TAG"
+          docker compose -f docker-compose.yml -f docker-compose.ghcr.yml config --images \
+            | grep "^${ARS0N_REGISTRY}/" | sort -u > /tmp/images.txt
+          test -s /tmp/images.txt
+          failed=0
+          while read -r image; do
+            platforms=$(docker buildx imagetools inspect "$image" \
+              --format '{{range .Manifest.Manifests}}{{with .Platform}}{{.OS}}/{{.Architecture}} {{end}}{{end}}' < /dev/null) || platforms=""
+            for want in linux/amd64 linux/arm64; do
+              case " $platforms " in
+                *" $want "*) ;;
+                *) echo "::error::$image cannot be pulled for $want without signing in"; failed=1 ;;
+              esac
+            done
+          done < /tmp/images.txt
+          echo "$(wc -l < /tmp/images.txt) images checked"
+          exit "$failed"
+
+      - name: Point "latest" at this release
+        if: github.event_name == 'push' && inputs.services == ''
+        run: |
+          set -euo pipefail
+          for name in $IMAGES; do
+            docker buildx imagetools create -t "${PREFIX}${name}:latest" "${PREFIX}${name}:${TAG}"
+          done

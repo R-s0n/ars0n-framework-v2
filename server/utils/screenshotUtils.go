@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -113,16 +114,16 @@ func RunNucleiScreenshotScan(w http.ResponseWriter, r *http.Request) {
 }
 
 var nucleiScreenshotBaseArity = map[string]int{
-	"-t": 1, "-list": 1, "-headless": 0, "-c": 1, "-rl": 1,
-	"-timeout": 1, "-retries": 1, "-bs": 1, "-H": 1, "-sc": 0,
+	"-t": 1, "-list": 1, "-headless": 0, "-rl": 1,
+	"-timeout": 1, "-retries": 1, "-hbs": 1, "-H": 1, "-sc": 0,
 }
 
 // buildNucleiScreenshotCommand builds the screenshot argument vector.
 //
 // PURE, and argv rather than a shell string, which is what makes wiring this step safe at all: the
 // values below now travel as separate process arguments instead of being interpolated into a
-// `bash -c` command. With an empty settings map the nuclei flag sequence is exactly what it has
-// always been, pinned by TestNucleiScreenshotDefaultCommandIsUnchanged.
+// `bash -c` command. The default command is pinned by TestNucleiScreenshotDefaultCommand. -c and -bs
+// are left out because they do nothing here: the pages open at once are -hbs alone, as measured.
 func buildNucleiScreenshotCommand(customUserAgent, customHeader string,
 	tool WildcardTool, settings map[string]any) ([]string, []string) {
 	return buildNucleiScreenshotCommandWithList("/urls.txt", customUserAgent, customHeader, tool, settings)
@@ -135,11 +136,10 @@ func buildNucleiScreenshotCommandWithList(listPath, customUserAgent, customHeade
 		"-t", "/root/nuclei-templates/headless/screenshot.yaml",
 		"-list", listPath,
 		"-headless",
-		"-c", "25",
+		"-hbs", strconv.Itoa(defaultScreenshotPages),
 		"-rl", "150",
 		"-timeout", "10",
 		"-retries", "1",
-		"-bs", "25",
 	}
 	if customHeader != "" {
 		base = append(base, "-H", customHeader)
@@ -154,6 +154,11 @@ func buildNucleiScreenshotCommandWithList(listPath, customUserAgent, customHeade
 		baseArity: nucleiScreenshotBaseArity,
 	}
 	args, notes := overlay.apply(base)
+	if at := wildcardFlagIndex(args, nucleiScreenshotBaseArity, "-hbs"); at >= 0 &&
+		flagNumber(args, nucleiScreenshotBaseArity, "-hbs", defaultScreenshotPages) > maxHeadlessPages {
+		args[at+1] = strconv.Itoa(maxHeadlessPages)
+		notes = append(notes, fmt.Sprintf("Pages at once was lowered to %d, the most the Nuclei container can hold.", maxHeadlessPages))
+	}
 
 	argv := append([]string{"docker", "exec", "ars0n-framework-v2-nuclei-1", "nuclei"}, args...)
 	return argv, notes
@@ -186,45 +191,14 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 	}
 
 	// Get latest httpx results
-	var httpxResults string
-	err = dbPool.QueryRow(context.Background(), `
-		SELECT result 
-		FROM httpx_scans 
-		WHERE scope_target_id = $1 
-		AND status = 'success' 
-		ORDER BY created_at DESC 
-		LIMIT 1`, scopeTargetID).Scan(&httpxResults)
+	urls, err := LatestLiveWebServers(context.Background(), scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get httpx results: %v", err)
 		UpdateNucleiScreenshotScanStatus(scanID, "error", "", noLiveServersReason(err), "", time.Since(startTime).String())
 		return
 	}
 
-	// Process httpx results and get URLs
-	var urls []string
-	for _, line := range strings.Split(httpxResults, "\n") {
-		if line == "" {
-			continue
-		}
-		var result struct {
-			URL string `json:"url"`
-		}
-		if err := json.Unmarshal([]byte(line), &result); err != nil {
-			log.Printf("[WARN] Failed to parse httpx result line for scan ID %s: %v", scanID, err)
-			continue
-		}
-		if result.URL != "" {
-			urls = append(urls, result.URL)
-		}
-	}
-
 	log.Printf("[INFO] Processed %d URLs for scan ID: %s", len(urls), scanID)
-
-	if len(urls) == 0 {
-		log.Printf("[ERROR] No valid URLs found in httpx results for scan ID: %s", scanID)
-		UpdateNucleiScreenshotScanStatus(scanID, "error", "", "No valid URLs found in httpx results", "", time.Since(startTime).String())
-		return
-	}
 
 	// Write the target list to a unique per-scan temp file over stdin so concurrent screenshot
 	// scans cannot overwrite each other's /urls.txt.
@@ -271,7 +245,13 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 	for _, note := range settingNotes {
 		log.Printf("[INFO] Nuclei screenshot settings: %s", note)
 	}
-	runCtx, runCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(45*time.Minute))
+	releaseSlot, ok := takeHeadlessSlot(ctx, "nuclei_screenshot", scanID)
+	if !ok {
+		ScanStopped(ctx, "nuclei_screenshot", scanID)
+		return
+	}
+	pages := flagNumber(argv, nucleiScreenshotBaseArity, "-hbs", defaultScreenshotPages)
+	runCtx, runCancel := RunWithTimeLimit(ctx, screenshotTimeLimit(len(urls), pages))
 	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
 	log.Printf("[INFO] Prepared Nuclei command for scan ID %s: %s", scanID, cmd.String())
 
@@ -290,6 +270,7 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 	limitCause, isLimitStop := ScanStopCauseOf(runCtx)
 	isLimitStop = isLimitStop && limitCause.By == "limit"
 	runCancel()
+	releaseSlot()
 	if isLimitStop {
 		RecordScanStop(context.Background(), "nuclei_screenshot", scanID, limitCause)
 	}
@@ -314,7 +295,7 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 		log.Printf("[INFO] Nuclei screenshot scan %s stopped; salvaging screenshots already written", scanID)
 	}
 
-	results, err := shots.collect(ctx, scopeTargetID, urls)
+	results, missing, err := shots.collect(ctx, scopeTargetID, urls)
 	if err != nil {
 		if isCancelled {
 			UpdateNucleiScreenshotScanStatus(scanID, "cancelled", "", stderr.String(), cmd.String(), time.Since(startTime).String())
@@ -326,15 +307,25 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 	}
 
 	finalStatus := "success"
+	report := stderr.String()
 	if isCancelled {
 		finalStatus = "cancelled"
+	} else if note := missingScreenshotsNote(missing, len(urls)); note != "" {
+		if len(results) == 0 {
+			finalStatus = "error"
+		}
+		report = strings.TrimSpace(report + "\n" + note)
+		if _, err := dbPool.Exec(context.Background(),
+			`UPDATE nuclei_screenshots SET error = $1 WHERE scan_id = $2`, note, scanID); err != nil {
+			log.Printf("[ERROR] Failed to record the missing screenshots of scan %s: %v", scanID, err)
+		}
 	}
 	// Update scan status with results
 	UpdateNucleiScreenshotScanStatus(
 		scanID,
 		finalStatus,
 		strings.Join(results, "\n"),
-		stderr.String(),
+		report,
 		cmd.String(),
 		time.Since(startTime).String(),
 	)

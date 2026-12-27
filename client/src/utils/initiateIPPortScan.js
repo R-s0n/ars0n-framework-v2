@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 const initiateIPPortScan = async (scopeTargetId, autoScanSessionId = null) => {
   const API_BASE_URL = '/api';
 
@@ -19,10 +19,7 @@ const initiateIPPortScan = async (scopeTargetId, autoScanSessionId = null) => {
       body: JSON.stringify(payload),
     });
 
-    if (!response.ok) {
-      const errorData = await response.text();
-      throw new Error(`HTTP error! status: ${response.status}, message: ${errorData}`);
-    }
+    await throwIfRefused(response);
 
     const data = await response.json();
     return data;

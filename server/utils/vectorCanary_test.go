@@ -162,6 +162,7 @@ func TestNoControlNamesAParameterCommixReadsAsAnHTTPHeader(t *testing.T) {
 func TestEveryControlAimsAtAnEndpointTheOracleActuallyServes(t *testing.T) {
 	served := map[string]bool{
 		"/xss": true, "/sqli": true, "/redirect": true, "/lfi": true, "/cmdi": true, "/ssti": true,
+		"/pp/client": true,
 	}
 	for toolKey, spec := range vectorCanaries {
 		if !served[spec.Path] {
@@ -192,7 +193,7 @@ func TestTheControlURLReachesTheComposedCommandLine(t *testing.T) {
 	// oversight: nuclei-dast is driven from a raw request file rather than a URL, and SQLiDetector
 	// takes -f with a list of URLs written into its container, so neither command line carries one.
 	for _, toolKey := range []string{"commix", "sstimap", "tinja", "domdig", "dalfox", "xssfuzz",
-		"sqlmap", "ghauri", "lfimap"} {
+		"sqlmap", "ghauri", "lfimap", "pphack"} {
 		spec, ok := vectorCanaryFor(toolKey)
 		if !ok {
 			t.Errorf("no control defined for %s", toolKey)
@@ -366,7 +367,7 @@ func TestCanaryMatchIsHostNotSubstring(t *testing.T) {
 // A control that is only mentioned when it fails trains people to read silence as success, which is
 // the same reasoning error as reading "0 findings" as "0 vulnerabilities". So it reports either way.
 func TestCanaryOutcomeIsReportedWhetherOrNotItFired(t *testing.T) {
-	fired := canaryOutcome("dalfox", []map[string]any{{"id": "x"}}, "", false)
+	fired := canaryOutcome("dalfox", []map[string]any{{"id": "x"}}, "", false, verdictClean)
 	if fired["fired"] != true || fired["hit_count"] != 1 {
 		t.Errorf("a control that fired is not reported as fired: %#v", fired)
 	}
@@ -374,7 +375,7 @@ func TestCanaryOutcomeIsReportedWhetherOrNotItFired(t *testing.T) {
 		t.Errorf("the passing message does not say these are not target findings: %q", fired["meaning"])
 	}
 
-	silent := canaryOutcome("domdig", nil, "", false)
+	silent := canaryOutcome("domdig", nil, "", false, verdictClean)
 	if silent["fired"] != false || silent["hit_count"] != 0 {
 		t.Errorf("a control that did not fire is not reported as such: %#v", silent)
 	}
@@ -382,9 +383,20 @@ func TestCanaryOutcomeIsReportedWhetherOrNotItFired(t *testing.T) {
 		t.Errorf("a silent control must say the zero is unproven, got %q", silent["meaning"])
 	}
 
-	unverified := canaryOutcome("ghauri", nil, "UNVERIFIED: the canary did not fire", false)
+	unverified := canaryOutcome("ghauri", nil, "UNVERIFIED: the canary did not fire", false, verdictUnverified)
 	if !strings.Contains(unverified["meaning"].(string), "can be trusted") {
 		t.Errorf("an unverified run must say so plainly, got %q", unverified["meaning"])
+	}
+
+	// A control that passed proves the tool, not a target nothing was sent to.
+	for _, empty := range []map[string]any{
+		canaryOutcome("graphw00f", []map[string]any{{"id": "x"}}, "", false, verdictNothingTested),
+		canaryOutcome("graphw00f", nil, "", true, verdictNothingTested),
+	} {
+		if meaning := empty["meaning"].(string); strings.Contains(meaning, "real negative") ||
+			!strings.Contains(meaning, "tested nothing on the target") {
+			t.Errorf("a run that tested nothing is called a real negative: %q", meaning)
+		}
 	}
 }
 
@@ -684,7 +696,7 @@ func TestTheRecordSaysWhetherTheControlWasFreshOrReused(t *testing.T) {
 // It must also stay DISTINGUISHABLE from a fresh pass. "Verified" and "verified by a result from
 // twenty minutes ago" are different claims and the reader is entitled to know which one they have.
 func TestAReusedControlReadsAsPassedAndSaysItWasReused(t *testing.T) {
-	reused := canaryOutcome("sqlmap", nil, "", true)
+	reused := canaryOutcome("sqlmap", nil, "", true, verdictClean)
 	if reused["fired"] != true {
 		t.Errorf("a reused pass is not reported as fired: %#v", reused)
 	}
@@ -700,7 +712,7 @@ func TestAReusedControlReadsAsPassedAndSaysItWasReused(t *testing.T) {
 	}
 
 	// And a fresh pass must not claim reuse.
-	fresh := canaryOutcome("sqlmap", []map[string]any{{"id": "x"}}, "", false)
+	fresh := canaryOutcome("sqlmap", []map[string]any{{"id": "x"}}, "", false, verdictClean)
 	if fresh["reused"] != false || strings.Contains(fresh["meaning"].(string), "REUSED") {
 		t.Errorf("a fresh pass claims to be reused: %#v", fresh)
 	}

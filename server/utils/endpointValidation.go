@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -66,6 +67,9 @@ type ValidationVerdict struct {
 	ControlURL   string
 	Flags        []string
 	Evidence     map[string]interface{}
+	// MovedTo is the https (or default port) address the requested one redirected to, when it did. The
+	// tools that run after Validate do not follow redirects, so the endpoint is requested there from now on.
+	MovedTo string
 }
 
 type validationRun struct {
@@ -98,6 +102,7 @@ type validationRun struct {
 	// every target whose root is a static shell.
 	credsHonoured *bool
 	credsProbeURL string
+	credsAccounts []string // names of the Session Manager tokens the run signed in with
 
 	// One not-found control per directory, because a catch-all is usually route-scoped: /api/*
 	// returns a JSON 404 while /* returns the SPA shell, and one global control describes neither.
@@ -510,6 +515,7 @@ func (r *validationRun) calibrate() bool {
 	r.credsProbeURL = probeURL
 
 	if material, _ := r.auth.For(hostOf(probeURL)); material != nil {
+		r.credsAccounts = material.Accounts()
 		clean := r.getRaw(probeURL, true, nil)
 		authed := r.getRaw(probeURL, true, material)
 		if clean.Err == nil && authed.Err == nil {
@@ -567,7 +573,8 @@ func (r *validationRun) calibrate() bool {
 type validationCandidate struct {
 	id           string
 	key          string
-	url          string
+	url          string // the address as it was observed, which is what gets requested
+	canonicalURL string // the endpoint's own name for itself, which is what gets reported
 	method       string
 	host         string
 	path         string
@@ -617,7 +624,8 @@ func (c validationCandidate) observedInCrawl() (int, bool) {
 // otherwise insert rows before a live cursor and leave a silent gap the operator never sees.
 func (r *validationRun) buildQueue() ([]validationCandidate, error) {
 	rows, err := dbPool.Query(r.ctx, `
-		SELECT id, COALESCE(endpoint_key,''), url, COALESCE(method,'GET'), COALESCE(domain,''),
+		SELECT id, COALESCE(endpoint_key,''), COALESCE(NULLIF(observed_url,''), url), url,
+		       COALESCE(method,'GET'), COALESCE(domain,''),
 		       COALESCE(canonical_path, path, '/'), COALESCE(content_class,'unknown'),
 		       COALESCE(sources, '{}'), COALESCE(capture_count, 0),
 		       COALESCE(status_codes, '[]'::jsonb)
@@ -633,7 +641,7 @@ func (r *validationRun) buildQueue() ([]validationCandidate, error) {
 	for rows.Next() {
 		var c validationCandidate
 		var statuses []byte
-		if rows.Scan(&c.id, &c.key, &c.url, &c.method, &c.host, &c.path, &c.contentClass,
+		if rows.Scan(&c.id, &c.key, &c.url, &c.canonicalURL, &c.method, &c.host, &c.path, &c.contentClass,
 			&c.sources, &c.captureCount, &statuses) != nil {
 			continue
 		}
@@ -772,10 +780,20 @@ func pluralRequests(n int) string {
 	return fmt.Sprintf("%d times", n)
 }
 
-func (r *validationRun) probeEndpoint(c validationCandidate) ValidationVerdict {
-	v := ValidationVerdict{
+func (r *validationRun) probeEndpoint(c validationCandidate) (v ValidationVerdict) {
+	asked := c.url
+	defer func() {
+		if c.url != asked {
+			v.MovedTo = c.url
+		}
+	}()
+	v = ValidationVerdict{
 		EndpointID: c.id, EndpointKey: c.key, URL: c.url, Method: c.method,
 		Confidence: "measured", Evidence: map[string]interface{}{},
+	}
+	if c.canonicalURL != "" && c.canonicalURL != c.url {
+		v.URL = c.canonicalURL
+		v.Evidence["requested_url"] = c.url
 	}
 
 	// Scope first. Whether this framework is allowed to send a request at all outranks every
@@ -833,7 +851,7 @@ func (r *validationRun) probeEndpoint(c validationCandidate) ValidationVerdict {
 	// recorded a confident ruled_out.hard_404 against a route that exists and answers OPTIONS
 	// perfectly well, which is a false negative stated with measured confidence: the worst kind.
 	if c.method == http.MethodHead || c.method == http.MethodOptions {
-		resp := r.request(c.url, c.method, c.method != http.MethodHead)
+		resp := r.send(&c, c.method, c.method != http.MethodHead)
 		v = r.judge(v, c, resp)
 		// Absence under HEAD or OPTIONS is weaker evidence than absence under GET. A server that
 		// routes only GET on a path answers 404 to OPTIONS while the path plainly exists, which is
@@ -852,7 +870,7 @@ func (r *validationRun) probeEndpoint(c validationCandidate) ValidationVerdict {
 		return v
 	}
 
-	resp := r.get(c.url, true)
+	resp := r.send(&c, http.MethodGet, true)
 	return r.judge(v, c, resp)
 }
 
@@ -862,7 +880,7 @@ func (r *validationRun) probeEndpoint(c validationCandidate) ValidationVerdict {
 // Rails production routing both answer 404 for the wrong verb, and those are the two most common
 // stacks in scope. So absence under GET never rules the row out.
 func (r *validationRun) evaluateUnsafeMethod(v ValidationVerdict, c validationCandidate) ValidationVerdict {
-	opts := r.request(c.url, http.MethodOptions, true)
+	opts := r.send(&c, http.MethodOptions, true)
 	if opts.Err == nil && opts.Status > 0 {
 		allow := opts.Header.Get("Allow") + "," + opts.Header.Get("Access-Control-Allow-Methods")
 		if strings.Contains(strings.ToUpper(allow), c.method) {
@@ -878,7 +896,7 @@ func (r *validationRun) evaluateUnsafeMethod(v ValidationVerdict, c validationCa
 		}
 	}
 
-	probe := r.get(c.url, true)
+	probe := r.send(&c, http.MethodGet, true)
 	v.HTTPStatus = probe.Status
 	v.ResponseMS = probe.ElapsedMS
 	v.ResponseSize = probe.BodyBytes
@@ -1322,6 +1340,20 @@ func (r *validationRun) looksBlocked(resp ScanResponse, fp ResponseFingerprint) 
 
 // ---------------------------------------------------------------- requests
 
+// send requests an endpoint, and once follows a redirect that changes nothing but http to https or the
+// spelling of a default port. A server that sends every path to https says nothing about the path by
+// doing so, and that redirect used to read as proof that the endpoint exists. The candidate moves along,
+// so the not-found page it is compared with comes from the same place.
+func (r *validationRun) send(c *validationCandidate, method string, readBody bool) ScanResponse {
+	resp := r.request(c.url, method, readBody)
+	if resp.Err != nil || !resp.IsRedirect() || !redirectOnlyChangesTransport(c.url, resp.Location) ||
+		!r.scope.AllowsURL(resp.Location) {
+		return resp
+	}
+	c.url = resp.Location
+	return r.request(c.url, method, readBody)
+}
+
 func (r *validationRun) get(rawURL string, readBody bool) ScanResponse {
 	host := hostOf(rawURL)
 	material, _ := r.auth.For(host)
@@ -1391,10 +1423,10 @@ func (r *validationRun) commit(batch []ValidationVerdict) {
 			UPDATE consolidated_url_endpoints
 			SET validation_status = $1, validation_reason_code = $2, validation_reason = $3,
 			    validation_confidence = $4, validation_testable = $5, validation_scan_id = $6,
-			    validated_at = NOW()
+			    validated_at = NOW(), observed_url = COALESCE(NULLIF($8, ''), observed_url)
 			WHERE id = $7`,
 			v.Status, v.ReasonCode, v.Reason, v.Confidence, v.Testable, r.scanID,
-			nullUUID(v.EndpointID)); err != nil {
+			nullUUID(v.EndpointID), v.MovedTo); err != nil {
 			log.Printf("[VALIDATE] projection failed for %s: %v", v.URL, err)
 		}
 	}
@@ -1446,6 +1478,7 @@ func finishValidation(scanID, status, errMsg string, started time.Time, run *val
 			// rather than as a failed session.
 			"credentials_honoured":  run.credsHonoured,
 			"credentials_probe_url": run.credsProbeURL,
+			"credentials_accounts":  run.credsAccounts,
 			"control_families":      len(run.controls),
 			"control_cap_hit":       run.controlCapHit,
 			"unstable_families":     len(run.controlBad),
@@ -1540,6 +1573,32 @@ func redirectOnlyChangesHost(requestURL, location string) bool {
 	}
 	return req.EscapedPath() == loc.EscapedPath() && req.RawQuery == loc.RawQuery &&
 		!strings.EqualFold(req.Host, loc.Host)
+}
+
+// redirectOnlyChangesTransport reports whether location is the same resource on the same host, reached
+// over the other scheme or with the default port spelled differently.
+func redirectOnlyChangesTransport(requestURL, location string) bool {
+	req, err1 := url.Parse(requestURL)
+	loc, err2 := url.Parse(location)
+	if err1 != nil || err2 != nil || (loc.Scheme != "http" && loc.Scheme != "https") {
+		return false
+	}
+	path := func(u *url.URL) string {
+		if p := u.EscapedPath(); p != "" {
+			return p
+		}
+		return "/"
+	}
+	// The port, or nothing when the URL uses its scheme's own.
+	port := func(u *url.URL) string {
+		if n, err := strconv.Atoi(u.Port()); err == nil && !isDefaultPort(u.Scheme, n) {
+			return u.Port()
+		}
+		return ""
+	}
+	return strings.EqualFold(req.Hostname(), loc.Hostname()) && path(req) == path(loc) &&
+		req.RawQuery == loc.RawQuery && port(req) == port(loc) &&
+		(req.Scheme != loc.Scheme || req.Port() != loc.Port())
 }
 
 func looksLikeLoginBody(body string) bool {

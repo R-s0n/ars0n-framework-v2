@@ -30,7 +30,7 @@ import "time"
 //     redis, mysql, postgres, smbhash, fastcgi, tomcat, portscan, networkscan) against a parameter
 //     it assumes is already vulnerable. It is gated on a finding for exactly that reason.
 //
-// So the webhook belongs to REcollapse alone now, and lives on its own Webhook tab rather than on a
+// So the webhook belongs to REcollapse alone now, and lives in its own Webhook section rather than on a
 // section-wide button. Nuclei is not gated on it, which matters: before this change a target with no
 // webhook configured got NOTHING from this section, including the response-based checks that need no
 // callback at all.
@@ -186,7 +186,8 @@ var ssrfmapOptions = map[string]VectorOptionMeta{
 	"ldomain":     {Kind: "string", Group: "Modules", Label: "Domain for a zone transfer", Flag: "--ldomain", Help: "Used only by the module axfr."},
 
 	// Network
-	"ssl": {Kind: "bool", Group: "Network", Label: "Use HTTPS and accept invalid certificates", Flag: "--ssl", Placeholder: "off"},
+	"ssl": {Kind: "bool", Group: "Network", Label: "Always use HTTPS", Flag: "--ssl", Placeholder: "off",
+		Help: "An https target already uses it. Certificates are never checked."},
 	"proxy": {Kind: "string", Group: "Network", Label: "Proxy", Flag: "--proxy", Placeholder: "http://127.0.0.1:8080",
 		Help: "Use an address the SSRFmap container can reach."},
 
@@ -241,6 +242,7 @@ func init() {
 			RequiresFinding: "redirect-ssrf",
 			Compose:         ComposeSSRFmap,
 			Parse:           parseSSRFmapOutput,
+			Incomplete:      ssrfmapIncomplete,
 			Timeout:         20 * time.Minute,
 			Limitation:      "SSRFmap uses a finding, it does not look for new ones. It runs only on vectors where REcollapse or Nuclei DAST found something.",
 		},

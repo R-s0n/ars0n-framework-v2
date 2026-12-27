@@ -268,3 +268,17 @@ func placeholderRefs(clause string) []int {
 	}
 	return out
 }
+
+// A pasted upload was saved with its boundary and part headers as the parameter name.
+func TestPastedMultipartFieldsAreTheParameters(t *testing.T) {
+	body := "--b1\nContent-Disposition: form-data; name=\"note\"\n\na=b&c=d\n" +
+		"--b1\nContent-Disposition: form-data; name=\"file\"; filename=\"x.png\"\nContent-Type: image/png\n\ndata\n--b1--"
+	for _, text := range []string{body, strings.ReplaceAll(body, "\n", "\r\n")} {
+		if got := strings.Join(bodyKeys(text, "multipart/form-data; boundary=b1"), ","); got != "file,note" {
+			t.Errorf("got %q", got)
+		}
+	}
+	if got := strings.Join(bodyKeys("a=b&c=d", "application/x-www-form-urlencoded"), ","); got != "a,c" {
+		t.Errorf("got %q", got)
+	}
+}

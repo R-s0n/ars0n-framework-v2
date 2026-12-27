@@ -239,6 +239,20 @@ describe('UI Formatters', () => {
     expect(compareByType('bytes', null, 1048576, 'desc')).toBeGreaterThan(0);
   });
 
+  test('buildCsv makes text that starts a formula plain, and keeps numbers', () => {
+    const cell = (value) => buildCsv([{ key: 'v', label: 'V' }], [{ v: value }]).split('\r\n').slice(1).join('\r\n');
+    expect(cell('=HYPERLINK("http://evil.example/")')).toBe('"\'=HYPERLINK(""http://evil.example/"")"');
+    expect(cell('+1')).toBe("'+1");
+    expect(cell('-2+3')).toBe("'-2+3");
+    expect(cell('@SUM(A1)')).toBe("'@SUM(A1)");
+    expect(cell('\t=1')).toBe("'\t=1");
+    expect(cell('  =1')).toBe("'  =1");
+    expect(cell(-5)).toBe('-5');
+    expect(cell('-')).toBe('-');
+    expect(cell('a=b')).toBe('a=b');
+    expect(buildCsv([{ key: 'v', label: '=V' }], [])).toBe("'=V");
+  });
+
   test('buildCsv quotes values containing commas or quotes', () => {
     const csv = buildCsv(
       [

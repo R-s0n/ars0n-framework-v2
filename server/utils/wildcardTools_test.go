@@ -834,6 +834,7 @@ var wildcardWiringFiles = []string{
 	"wildcardWire.go",
 	"wildcardRunnerOverlay.go",
 	"wildcardWiringGauCtlShufflednsCewl.go",
+	"wildcardWiringMetadata.go",
 }
 
 // A tool whose runner reads the settings store must SAY it does, and one whose runner does not must

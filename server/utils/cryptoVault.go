@@ -115,14 +115,23 @@ func InitMasterKEK() error {
 	if localPath == "" {
 		localPath = defaultLocalMasterKeyPath
 	}
-	if data, err := os.ReadFile(localPath); err == nil {
-		if key, perr := ParseMasterKeyMaterial(string(data)); perr == nil {
+	data, err := os.ReadFile(localPath)
+	if err == nil {
+		key, perr := ParseMasterKeyMaterial(string(data))
+		if perr != nil {
+			err = perr
+		} else {
 			masterKEK = key
 			masterKEKSource = localPath
 			masterKEKExternal = false
 			log.Printf("[WARN] Using local auto-generated Master KEK from %s. Set ARS0N_MASTER_KEY or /run/secrets/ars0n_master_key before exposing this instance to the internet.", localPath)
 			return nil
 		}
+	}
+	// A new key next to one that is there but unusable would make every saved secret unreadable, and
+	// if the file cannot be replaced either, what is saved from now on is lost at the next restart.
+	if !os.IsNotExist(err) {
+		return fmt.Errorf("the encryption key file %s cannot be used: %w. Put the key itself in .env as ARS0N_MASTER_KEY=<key> and start again", localPath, err)
 	}
 
 	key := make([]byte, 32)

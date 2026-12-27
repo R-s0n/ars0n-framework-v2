@@ -8,7 +8,9 @@ import {
   PickerTable,
   SegmentedControl,
 } from '../components/ui';
+import { importScopeTargets } from '../utils/addChildTarget';
 import { formatCount } from '../utils/formatters';
+import { targetFromAsset } from '../utils/scopeImport';
 
 function extractScopeTargets(programData, includedData = []) {
   const targets = [];
@@ -29,15 +31,8 @@ function extractScopeTargets(programData, includedData = []) {
     const assetIdentifier = attrs.asset_identifier || '';
     if (!assetIdentifier) continue;
 
-    if (assetType === 'WILDCARD') {
-      targets.push({ type: 'Wildcard', scope_target: assetIdentifier, mode: 'Passive', active: false });
-    } else if (assetType === 'URL') {
-      const url =
-        assetIdentifier.startsWith('http://') || assetIdentifier.startsWith('https://')
-          ? assetIdentifier
-          : `https://${assetIdentifier}`;
-      targets.push({ type: 'URL', scope_target: url, mode: 'Passive', active: false });
-    }
+    const target = targetFromAsset(assetType, assetIdentifier);
+    if (target) targets.push(target);
   }
   return targets;
 }
@@ -320,39 +315,12 @@ export default function APIIntegrationModal({
     setSearchError('');
     setImportResult(null);
     try {
-      let successCount = 0;
-      let failCount = 0;
-      const errors = [];
-      for (const target of targetsToImport) {
-        try {
-          const { id, ...payload } = target;
-          // eslint-disable-next-line no-await-in-loop
-          const response = await fetch('/api/scopetarget/add', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          });
-          if (response.ok) successCount += 1;
-          else {
-            failCount += 1;
-            // eslint-disable-next-line no-await-in-loop
-            errors.push(`${target.scope_target}: ${(await response.text()) || response.status}`);
-          }
-        } catch (err) {
-          failCount += 1;
-          errors.push(`${target.scope_target}: ${err.message}`);
-        }
-      }
-      setImportResult({
-        total: targetsToImport.length,
-        success: successCount,
-        failed: failCount,
-        errors: errors.slice(0, 5),
-      });
+      const result = await importScopeTargets(targetsToImport.map(({ id, ...payload }) => payload));
+      setImportResult(result);
       setStep(1);
       setParsedTargets([]);
       setSelectedTargets(new Set());
-      onSuccess?.({ imported_targets: successCount });
+      onSuccess?.({ imported_targets: result.success });
     } catch (err) {
       setSearchError(`Import failed: ${err.message}`);
     } finally {
@@ -552,6 +520,8 @@ export default function APIIntegrationModal({
           <Callout tone={importResult.failed > 0 ? 'warning' : 'success'} compact>
             <strong>Import complete.</strong> Imported {importResult.success} of {importResult.total}{' '}
             targets.
+            {importResult.alreadyAdded > 0
+              && ` ${formatCount(importResult.alreadyAdded)} ${importResult.alreadyAdded === 1 ? 'was' : 'were'} already in your target list.`}
             {importResult.errors.length > 0 && (
               <ul className="af-drawer-md-list mt-1 mb-0">
                 {importResult.errors.map((e, idx) => (

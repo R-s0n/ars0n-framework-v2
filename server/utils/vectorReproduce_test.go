@@ -87,7 +87,7 @@ func TestSQLiReproductionSplitsTheNameOffThePayload(t *testing.T) {
 	}
 	// A blind technique proves nothing from one request, so both arms have to be spelled out.
 	joined := strings.Join(r.Steps, " ")
-	if !strings.Contains(joined, "1=1") || !strings.Contains(joined, "1=2") {
+	if !strings.Contains(joined, "09853=9853-- wXyW") || !strings.Contains(joined, "09853=98531-- wXyW") {
 		t.Error("a boolean-based finding must give the TRUE arm and the FALSE arm; one request " +
 			"proves nothing")
 	}

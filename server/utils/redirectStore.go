@@ -50,7 +50,7 @@ func runREcollapseProbe(ctx context.Context, v VectorInput, settings map[string]
 	// webhook inside ProbeSSRFVector, which is never reached from here.
 	if len(mutations) == 0 {
 		return nil, nil, fmt.Errorf("REcollapse created no payloads, so this vector was not " +
-			"tested. Check the webhook URL in its settings")
+			"tested. Check the webhook URL in " + webhookSettingPlaces)
 	}
 
 	result := ProbeSSRFVector(ctx, v, mutations, settings)

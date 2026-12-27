@@ -99,6 +99,9 @@ function describeCalibration(cal) {
   if (cal.login_fingerprinted) {
     out.push({ ok: true, text: 'The login page was fingerprinted, so responses that are really a login wall are reported as such instead of as content.' });
   }
+  if (cal.credentials_accounts?.length > 0) {
+    out.push({ ok: true, text: `Signed in with the saved session ${cal.credentials_accounts.map((n) => `"${n}"`).join(', ')}.` });
+  }
   const probe = cal.credentials_probe_url ? ` (${cal.credentials_probe_url})` : '';
   if (cal.credentials_honoured === true) {
     out.push({ ok: true, text: `Credentialed and anonymous requests differed${probe}, so the saved session is being honoured.` });

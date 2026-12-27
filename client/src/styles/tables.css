@@ -1476,12 +1476,6 @@
   color: var(--text);
 }
 
-.af-autoscan-history-steps {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-}
-
 /* ============================================================================
  * A2 Triage Workspace utilities (token-only, min 12px)
  * ============================================================================ */

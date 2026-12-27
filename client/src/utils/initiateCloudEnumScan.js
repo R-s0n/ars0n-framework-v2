@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateCloudEnumScan = async (
   activeTarget,
@@ -30,9 +30,7 @@ const initiateCloudEnumScan = async (
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate Cloud Enum scan');
-    }
+    await throwIfRefused(response);
 
     const data = await response.json();
     console.log('[CLOUD-ENUM] Scan initiated with ID:', data.scan_id);

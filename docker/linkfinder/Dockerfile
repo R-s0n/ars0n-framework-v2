@@ -9,7 +9,7 @@ FROM ${ARS0N_BASE_PYTHON311}
 # requirements.txt with --require-hashes --no-deps, so nothing is resolved at build time. To change a
 # version, re-resolve the lock as its header describes; do not add unpinned pip installs here.
 ARG LINKFINDER_COMMIT=1debac5dace4724fd6187c06f133578dae51c86f
-COPY pip-bootstrap.txt requirements.txt /opt/lock/
+COPY pip-bootstrap.txt requirements.txt patch_linkfinder.py /opt/lock/
 RUN python -m pip install --no-cache-dir --no-deps --require-hashes --only-binary=:all: -r /opt/lock/pip-bootstrap.txt \
     && pip install --no-cache-dir --no-deps --require-hashes --only-binary=:all: -r /opt/lock/requirements.txt \
     && pip uninstall -y setuptools wheel packaging \
@@ -18,6 +18,7 @@ RUN python -m pip install --no-cache-dir --no-deps --require-hashes --only-binar
     && git -C /app/LinkFinder fetch -q --depth 1 origin "$LINKFINDER_COMMIT" \
     && git -C /app/LinkFinder checkout -q --detach FETCH_HEAD \
     && test "$(git -C /app/LinkFinder rev-parse HEAD)" = "$LINKFINDER_COMMIT" \
+    && python /opt/lock/patch_linkfinder.py /app/LinkFinder/linkfinder.py \
     && chmod +x /app/LinkFinder/linkfinder.py \
     && python /app/LinkFinder/linkfinder.py -h > /dev/null
 
