@@ -417,7 +417,7 @@ const ENV_DESCRIPTIONS = {
   ARS0N_DOMAIN: 'Public hostname for Caddy TLS certificates in docker-compose.prod.yml.',
   ARS0N_HTTP_PORT: 'Port of the web app on your computer. Set 8080 if port 80 is in use.',
   ARS0N_IMAGE_TAG: 'Version of the ready-made images, for example v2.0.0-beta.1. Empty means latest, which is always the newest version, betas included.',
-  ARS0N_MASTER_KEY: '64-hex-character AES-256-GCM key encrypting API keys, tokens, and session credentials.',
+  ARS0N_MASTER_KEY: '64-hex-character AES-256-GCM key that encrypts API keys, webhook keys, second-factor secrets and session keeper passwords. Session tokens and recorded logins are not encrypted.',
   ARS0N_MCP_PORT: 'Port of the MCP server on your computer. Set another one if port 3001 is in use.',
   ARS0N_PUBLIC_MODE: 'Set true for internet-facing deployments to block private/loopback target egress and enforce external master key.',
   ARS0N_SEED_API_KEYS: 'Optional flag to disable or control initial API key seeding.',
