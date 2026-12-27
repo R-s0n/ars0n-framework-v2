@@ -139,14 +139,14 @@ test('every option states what leaving it alone does', async () => {
   expect(screen.getByText(/the tool uses 80,443/)).toBeInTheDocument();
 });
 
-// An option nobody proved must not look like one that was probed against the container.
-test('provenance is shown per option and unverified is distinguishable from measured', async () => {
+// How an option was checked, its key and its table are the framework's own bookkeeping.
+test('an option shows its label and flag, not the key or how it was checked', async () => {
   openModal();
-  await waitFor(() => expect(screen.getAllByText('measured').length).toBeGreaterThan(0));
-  expect(screen.getAllByText('unverified').length).toBeGreaterThan(0);
-  expect(screen.getAllByText('runner').length).toBeGreaterThan(0);
-  // And the server's own definition of each, so the badge is not just a colour.
-  expect(screen.getByText(/semantics were not proven/)).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByText('Alpha switch')).toBeInTheDocument());
+  expect(screen.queryByText('alphaSwitch')).not.toBeInTheDocument();
+  ['measured', 'unverified', 'runner', 'no flag'].forEach((word) => {
+    expect(screen.queryByText(word)).not.toBeInTheDocument();
+  });
 });
 
 // The measured caveats are expensive knowledge and every one of them survives. What changed is that
@@ -240,10 +240,44 @@ test('saving posts typed values and replaces the whole stored state', async () =
   expect(sent.settings.strayKey).toBeUndefined();
 });
 
+test('an option without an effect is left out, and its stored value is not reported', async () => {
+  mockFetch({
+    settings: {
+      ...SETTINGS,
+      settings: { alphaSwitch: true, etaThreads: 5 },
+      options: {
+        ...SETTINGS.options,
+        etaThreads: { kind: 'int', group: 'First Group', label: 'Eta threads', provenance: 'measured', hidden: true },
+      },
+    },
+  });
+  openModal();
+  await waitFor(() => expect(screen.getByText('Alpha switch')).toBeInTheDocument());
+  expect(screen.queryByText('Eta threads')).not.toBeInTheDocument();
+  expect(screen.queryByText('etaThreads')).not.toBeInTheDocument();
+  expect(screen.getByText('1 of 6 options set')).toBeInTheDocument();
+});
+
+test('a warning after a save names options by their label', async () => {
+  mockFetch({
+    saveResponse: {
+      saved: true,
+      settings: {},
+      inert: { gammaPorts: 'gammaPorts does nothing unless zetaSwitch is on.' },
+      inert_warning: 'Saved, but gammaPorts does nothing unless zetaSwitch is on.',
+      compose_warnings: ['gammaPorts does nothing unless zetaSwitch is on. It was left out.'],
+    },
+  });
+  openModal();
+  await waitFor(() => expect(screen.getByText('Alpha switch')).toBeInTheDocument());
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(await screen.findByText('Saved, but "Gamma ports" does nothing unless "Zeta switch" is on.')).toBeInTheDocument();
+});
+
 test('a stored key the vocabulary does not have is reported rather than silently dropped', async () => {
   openModal();
   await waitFor(() => expect(screen.getByText('strayKey')).toBeInTheDocument());
-  expect(screen.getByText(/not in the current vocabulary/)).toBeInTheDocument();
+  expect(screen.getByText(/no longer uses these saved settings/)).toBeInTheDocument();
 });
 
 // The server refuses an owned flag, an unknown key and an unacceptable value, each with the reason.
@@ -290,12 +324,12 @@ test('a tool that delegates links out instead of rendering a form', async () => 
   openModal({ tool: { key: 'httpx', name: 'httpx' }, onDelegate });
 
   await waitFor(() => expect(
-    screen.getByRole('button', { name: /Open the existing httpx_configs configuration/ })).toBeInTheDocument());
+    screen.getByRole('button', { name: /Open the httpx settings/ })).toBeInTheDocument());
   expect(screen.getByText(/ALREADY has a configuration store/)).toBeInTheDocument();
   // No form, and therefore no Save: there is nothing here to save.
   expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole('button', { name: /Open the existing httpx_configs configuration/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Open the httpx settings/ }));
   expect(onDelegate).toHaveBeenCalledWith('httpx_configs', expect.objectContaining({ tool: 'httpx' }));
 });
 

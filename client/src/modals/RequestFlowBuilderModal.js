@@ -2598,8 +2598,8 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                   style={{ fontFamily: MONO, fontSize: 'var(--font-size-12)', flex: '1 1 240px', minWidth: '180px' }}
                   data-bs-theme="dark"
                   title={'The escape hatch, for a test the dropdowns cannot say. The server parses this, '
-                    + 'so a typo here IS a syntax error and it is reported when the flow is saved.\n\n'
-                    + 'ONE test per rule; there is no "and" or "or". Write the second test as a second '
+                    + 'so a typo is reported when the flow is saved.\n\n'
+                    + 'One test per rule; there is no "and" or "or". Write the second test as a second '
                     + 'rule.\n\n'
                     + 'fields: status, body, size, time_ms, header.<name>, and any of those against an '
                     + 'earlier step as step.<name-or-id>.<field> - quote a step name with spaces: '
@@ -2616,9 +2616,9 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                     style={{ fontSize: 'var(--font-size-12)', width: '140px' }}
                     data-bs-theme="dark"
                     title={rule.field === 'header'
-                      ? 'There is no "is absent". A header the target did not send is ABSENT, and '
-                        + 'absent matches nothing at all - not even "is not" or "does not contain". '
-                        + 'Test that it IS present, and put the missing case in an OTHERWISE row.'
+                      ? 'There is no "is absent". A header that was not sent matches nothing, not even '
+                        + '"is not" or "does not contain". '
+                        + 'Test that it is present, and put the missing case in an Otherwise row.'
                       : undefined}
                   >
                     {opsForField(rule.field).map((op) => (
@@ -2956,7 +2956,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
               onClick={() => selectedStep && replayStep(selectedStep)}
               title={selectedStep && !selectedStep.enabled
                 ? 'This step is turned off, so it is not sent.'
-                : 'Send just this step. Cookies and captured values come from the responses the earlier steps already recorded, so nothing earlier is re-sent. Conditions are NOT evaluated: one step is one request, and there is nowhere to branch to.'}
+                : 'Send just this step. Cookies and captured values come from the responses the earlier steps already recorded, so nothing earlier is re-sent. Conditions are not evaluated: one step is one request, and there is nowhere to branch to.'}
             >
               {busy === 'replay-step'
                 ? <><Spinner animation="border" size="sm" className="me-2" />Sending</>
@@ -3759,7 +3759,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                     : `${limits.max_executed_steps} executions is the budget for one run, and it counts executions rather than steps.`}
             {trace.capCode !== 'engagement_request_budget' && trace.capCode !== 'wall_clock' && (
               <>
-                {' '}The rest of the flow did NOT run. This is a loop in the flow, not a fault in the
+                {' '}The rest of the flow did not run. This is a loop in the flow, not a fault in the
                 target: follow the gotos above and find the one that goes backwards.
               </>
             )}

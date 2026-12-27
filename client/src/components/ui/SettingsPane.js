@@ -1,7 +1,7 @@
 import React from 'react';
 import { Form } from 'react-bootstrap';
 import Callout from './Callout';
-import { ToolOptionRow, ProvenanceLegend } from '../ToolOptionField';
+import { ToolOptionRow } from '../ToolOptionField';
 import { buildSettingsPayload } from '../toolOptionSchema';
 
 function countSetInSection(ctl, keys) {
@@ -19,7 +19,6 @@ function SettingsPane({
   groups = null,
   statusStrip = null,
   probeBanner = null,
-  showProvenanceLegend = true,
   children = null,
   className = '',
 }) {
@@ -49,11 +48,10 @@ function SettingsPane({
       <div className={`af-settings-pane ${className}`.trim()}>
         {statusStrip}
         {renderProbeBanner()}
-        {showProvenanceLegend && ctl.hasVocabulary && <ProvenanceLegend meanings={ctl.meanings} />}
 
         {sections.length === 0 ? (
           <div className="af-settings-empty">
-            {group ? 'The server sent no options for this group.' : 'The registry lists no configurable options for this tool.'}
+            {group ? 'There are no settings in this group.' : 'This tool has no settings.'}
           </div>
         ) : (
           <Form noValidate className="af-settings-form">

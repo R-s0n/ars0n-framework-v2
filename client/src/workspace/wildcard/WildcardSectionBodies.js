@@ -94,6 +94,9 @@ export function WildcardActiveEnumerationBody({ ws }) {
   );
 }
 
+// These two tools have no settings, so their cards show no Configure button.
+const WITHOUT_SETTINGS = new Set(['sublist3r', 'assetfinder']);
+
 export function WildcardSubdomainScrapingBody({ ws }) {
   const { isTurnedOff } = useToolPreferences();
 
@@ -151,11 +154,14 @@ export function WildcardSubdomainScrapingBody({ ws }) {
             onStart={item.onStart}
             onResults={item.onResults}
             onHistory={ws.openRunHistory ? () => ws.openRunHistory(item.toolKey) : null}
-            onConfigure={() =>
-              ws.setWildcardConfigTool({
-                key: TOOL_NAMES[item.toolKey]?.configKey || item.toolKey,
-                name: TOOL_NAMES[item.toolKey]?.name || item.toolKey,
-              })
+            onConfigure={
+              WITHOUT_SETTINGS.has(item.toolKey)
+                ? null
+                : () =>
+                    ws.setWildcardConfigTool({
+                      key: TOOL_NAMES[item.toolKey]?.configKey || item.toolKey,
+                      name: TOOL_NAMES[item.toolKey]?.name || item.toolKey,
+                    })
             }
           />
         ),

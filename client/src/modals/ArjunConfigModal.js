@@ -27,14 +27,14 @@ const MODE_FIELDS = [
     key: 'chunkSize',
     label: 'Chunk size',
     type: 'number',
-    help: 'Arjun forces 500 for every non-GET mode, so this only affects GET.',
+    help: 'How many parameters are tried in one request. Only for GET. Other methods always use 500.',
   },
-  { key: 'wordlist', label: 'Wordlist path', type: 'text', help: 'Inside the arjun container.' },
+  { key: 'wordlist', label: 'Wordlist path', type: 'text', help: 'A file inside the Arjun container.' },
   {
     key: 'stableDetection',
     label: 'Stable detection',
     type: 'bool',
-    help: 'Forces one thread and sleeps 3-9s per request. Measured at 5.7s each.',
+    help: 'Sends one request at a time and waits 3 to 9 seconds between them. Use it when the answers change from request to request.',
   },
 ];
 

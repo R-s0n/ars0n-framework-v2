@@ -124,9 +124,9 @@ export const renewalProofAction = (option) => {
 export const renewalProofSentence = (proof) => {
   if (!proof) return '';
   const detail = proof.detail || '';
-  if (!proof.attempted) return `NOTHING WAS SENT. ${detail}`.trim();
+  if (!proof.attempted) return `Nothing was sent. ${detail}`.trim();
   if (proof.proven) return `A refresh was performed. ${detail}`.trim();
-  return `A refresh was performed and NO PROOF WAS RECORDED, so automatic renewal is still refused. ${detail}`.trim();
+  return `The new session could not be proven to work, so automatic renewal stays off. ${detail}`.trim();
 };
 
 const Problems = ({ index, field }) => {
@@ -499,9 +499,7 @@ const SessionRenewalSection = ({ gate, value, onChange, fieldIndex, onProve, pro
 
       {renewalWasRevoked(renewal, gate) && (
         <Callout tone="warning" compact>
-          This was configured ON and is no longer permitted, so it is shown off and will be
-          recorded off when you next save. Nothing renewed in the meantime: the runner asks the
-          same gate.
+          Automatic renewal is no longer allowed, so it is shown off. Saving keeps it off.
         </Callout>
       )}
 
@@ -1519,9 +1517,8 @@ export const InvestigateSettings = ({
 
       {validation && (validation.registry_violations || []).length > 0 && (
         <Callout tone="danger" compact>
-          The shipped probe registry has {validation.registry_violations.length} isolation
-          {validation.registry_violations.length === 1 ? ' violation' : ' violations'}. A run
-          refuses to start until they are fixed.
+          {validation.registry_violations.length} of the built-in probes can affect each other, so a
+          run cannot start. Update the app.
         </Callout>
       )}
       {validation && (validation.isolation_checks_not_run || []).length > 0 && (

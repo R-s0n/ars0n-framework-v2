@@ -162,8 +162,8 @@ const VERIFY_BADGES = {
     icon: 'bi-check-circle',
     word: 'verified',
     hint: 'The newest run of this flow is newer than its newest step edit, so the map below is what '
-      + 'the flow does now. It says NOTHING about whether the run succeeded - a run that failed at '
-      + 'its first step still verifies the map, because the map is a record of what happened.',
+      + 'the flow does now. It does not say whether the run succeeded. A run that failed at '
+      + 'its first step still verifies the map, because the map records what happened.',
   },
 };
 
@@ -3671,7 +3671,7 @@ export const RequestFlowsModal = ({
         >
           <i className="bi bi-eye me-1" />
           Dry run under review. The {planSkipped.length.toLocaleString()} request
-          {planSkipped.length === 1 ? '' : 's'} the run would NOT send are marked{' '}
+          {planSkipped.length === 1 ? '' : 's'} the run would not send are marked{' '}
           <span style={{ background: 'var(--warning-icon)', color: 'var(--flow-warn-deep)', fontWeight: 700, borderRadius: 3, padding: '0 4px' }}>skipped</span>{' '}
           below. Every other node still shows the status it was captured with. Nothing has been sent.
         </div>
@@ -3763,7 +3763,7 @@ export const RequestFlowsModal = ({
             {flowsBuiltCount > 0 && (
               <div className="af-a5-hint mt-1">
                 {flowsBuiltNote || (
-                  'Built flows are listed first and are NOT filtered by the query: the query matches '
+                  'Built flows are listed first and are not filtered by the query: the query matches '
                   + 'captured requests, and a built flow holds steps that may never have been sent.'
                 )}
               </div>
