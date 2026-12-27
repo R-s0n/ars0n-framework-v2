@@ -615,3 +615,38 @@ func TestLFImapShellOptionsAreNotSettable(t *testing.T) {
 		}
 	}
 }
+
+// A file parameter answers 404 to a file called PWN, and LFImap stopped there without one payload.
+func TestLFImapGoesOnAfterNoSuchFile(t *testing.T) {
+	v := VectorInput{Scheme: "http", Domain: "app.example.com", Path: "/file", Method: "GET",
+		InsertionPoint: "query", Parameters: []string{"name"}}
+	args, _ := ComposeLFImap(v, map[string]any{"httpOk": "400, 500"}, "/tmp/rep")
+	for _, status := range []string{"200", "302", "404", "400", "500"} {
+		if !argsContainPair(args, "--http-ok", status) {
+			t.Errorf("%s is not accepted: %v", status, args)
+		}
+	}
+	args, _ = ComposeLFImap(v, map[string]any{}, "/tmp/rep")
+	for _, status := range []string{"400", "401", "403", "500"} {
+		if argsContainPair(args, "--http-ok", status) {
+			t.Errorf("%s to the first request must still stop the run and say so: %v", status, args)
+		}
+	}
+}
+
+func TestLFIHuntWithoutAnAnswerIsUntested(t *testing.T) {
+	clean := "Running EnvironChecker |#####| 1/1 [100%]\nRunning LFIChecker...\nScanning... 100% 0:00:00\n"
+	found := "Vulnerable URL: http://app.example.com/file?name=x | Parameter: name | Checker: LFIChecker\n"
+	if got := lfihuntIncomplete(clean, ""); got != "" {
+		t.Errorf("a finished run is a result: %q", got)
+	}
+	if got := lfihuntIncomplete(clean+"Request Failed (possible WAF block)...\n", ""); got == "" {
+		t.Error("a target that did not answer reads as clean")
+	}
+	if got := lfihuntIncomplete("Running EnvironChecker...\n", ""); got == "" {
+		t.Error("a run that never reached path traversal reads as clean")
+	}
+	if got := lfihuntIncomplete(clean+"Request Failed (possible WAF block)...\n", found); got != "" {
+		t.Errorf("a run that found something ran: %q", got)
+	}
+}

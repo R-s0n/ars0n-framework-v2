@@ -199,7 +199,7 @@ var ssrfmapOptions = map[string]VectorOptionMeta{
 	"ldomain":     {Kind: "string", Group: "Modules", Label: "Domain for AXFR", Flag: "--ldomain"},
 
 	// Network
-	"ssl":   {Kind: "bool", Group: "Network", Label: "Use HTTPS without verification", Flag: "--ssl"},
+	"ssl":   {Kind: "bool", Group: "Network", Label: "Always use HTTPS", Flag: "--ssl", Placeholder: "off. An https target already uses it. Certificates are never checked"},
 	"proxy": {Kind: "string", Group: "Network", Label: "Proxy", Flag: "--proxy"},
 
 	// Request
@@ -266,6 +266,7 @@ func init() {
 			RequiresFinding: "redirect-ssrf",
 			Compose:         ComposeSSRFmap,
 			Parse:           parseSSRFmapOutput,
+			Incomplete:      ssrfmapIncomplete,
 			Timeout:         20 * time.Minute,
 			Limitation: "SSRFmap exploits an SSRF that has already been found; it has no detection step " +
 				"of its own and assumes the parameter it is given is vulnerable. It becomes eligible on " +
