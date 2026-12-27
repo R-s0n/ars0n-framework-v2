@@ -212,7 +212,6 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/ctl-company/run":            {Kind: PolicyTargetBody, Write: true, NameField: "company_name"},
 	"/cloud-enum/run":             {Kind: PolicyTargetBody, Write: true, NameField: "company_name"},
 	"/metabigor-company/run":      {Kind: PolicyTargetBody, Write: true, NameField: "company_name"},
-	"/metabigor-netd/run":         {Kind: PolicyTargetBody, Write: true, NameField: "company_name"},
 	"/metabigor-asn/run":          {Kind: PolicyTargetBody, Write: true, TargetOptional: true},
 	"/metabigor-ip/run":           {Kind: PolicyTargetBody, Write: true, TargetOptional: true},
 	"/subfinder/run":              {Kind: PolicyTargetBody, Write: true, NameField: "fqdn"},

@@ -1566,7 +1566,6 @@ function App() {
     try {
       setIsIPPortScanning(true);
       const response = await initiateIPPortScan(activeTarget.id);
-      console.log('IP/Port scan initiated:', response);
 
       // Start monitoring the scan status
       if (response.scan_id) {
@@ -1592,8 +1591,6 @@ function App() {
       console.error('Cannot initiate Company metadata scan: missing activeTarget or IP/Port scan');
       return;
     }
-
-    console.log('Initiating Company metadata scan for IP/Port scan:', mostRecentIPPortScan.scan_id);
     
     try {
       setIsCompanyMetaDataScanning(true);
@@ -1608,9 +1605,7 @@ function App() {
         setMostRecentCompanyMetaDataScan
       );
       
-      if (result && result.success) {
-        console.log('Company metadata scan initiated successfully');
-      } else {
+      if (!result || !result.success) {
         console.error('Failed to initiate Company metadata scan');
         setIsCompanyMetaDataScanning(false);
         return false;
@@ -1979,7 +1974,6 @@ function App() {
               : null;
               
             if (runningSession) {
-              console.log(`Found in-progress Auto Scan session: ${runningSession.id}`);
               setAutoScanSessionId(runningSession.id);
             }
           }
@@ -1994,7 +1988,6 @@ function App() {
             const currentStep = data.current_step;
             
             if (currentStep && currentStep !== AUTO_SCAN_STEPS.IDLE && currentStep !== AUTO_SCAN_STEPS.COMPLETED) {
-              console.log(`Detected in-progress Auto Scan (step: ${currentStep}). Attempting to resume...`);
               setIsAutoScanning(true);
               resumeAutoScan(currentStep);
             }
@@ -2587,7 +2580,6 @@ function App() {
 
             // If scan is paused (limit hit), cancel it and skip to next target
             if (state.is_paused && phase === 'waiting_for_complete') {
-              console.log(`[Wildfire] Scan for ${targetId} paused due to limits at step ${state.current_step}. Skipping to next target.`);
               try {
                 await fetch(`/api/api/auto-scan-state/${targetId}`, {
                   method: 'POST',
@@ -2611,32 +2603,25 @@ function App() {
             }
 
             const step = state.current_step;
-            console.log(`[Wildfire] Poll #${pollCount} for ${targetId}: step=${step}, phase=${phase}`);
 
             if (phase === 'waiting_for_idle') {
               if (step === 'idle') {
                 phase = 'waiting_for_start';
-                console.log(`[Wildfire] Scan reset to idle for ${targetId}, waiting for first step...`);
               } else if (step && step !== 'completed') {
                 phase = 'waiting_for_complete';
-                console.log(`[Wildfire] Scan already running for ${targetId}, step: ${step}`);
               } else if (step === 'completed' && pollCount > 12) {
-                console.log(`[Wildfire] Scan for ${targetId} appears already completed (timeout fallback)`);
                 resolve('completed');
                 return;
               }
             } else if (phase === 'waiting_for_start') {
               if (step && step !== 'idle' && step !== 'completed') {
                 phase = 'waiting_for_complete';
-                console.log(`[Wildfire] Scan started for ${targetId}, step: ${step}`);
               } else if (step === 'completed') {
-                console.log(`[Wildfire] Scan for ${targetId} completed (fast finish after idle)`);
                 resolve('completed');
                 return;
               }
             } else if (phase === 'waiting_for_complete') {
               if (step === 'completed') {
-                console.log(`[Wildfire] Scan completed for ${targetId}`);
                 resolve('completed');
                 return;
               }
@@ -2669,12 +2654,10 @@ function App() {
 
     for (let i = 0; i < targets.length; i++) {
       if (wildfireCancelledRef.current) {
-        console.log('[Wildfire] Cancelled by user.');
         break;
       }
 
       const target = targets[i];
-      console.log(`[Wildfire] Starting target ${i + 1}/${targets.length}: ${target.scope_target}`);
 
       setWildfireProgress((prev) => ({
         ...(prev || {}),
@@ -2712,7 +2695,6 @@ function App() {
 
       const result = await waitForAutoScanCompletion(target.id);
       wildfireTargetRef.current = null;
-      console.log(`[Wildfire] Target ${target.scope_target} finished with result: ${result}`);
 
       if (result === 'limit_skipped') {
         setWildfireProgress(prev => prev ? {
@@ -2732,7 +2714,6 @@ function App() {
     } : null);
 
     setIsWildfireRunning(false);
-    console.log('[Wildfire] All targets completed.');
   };
 
   const cancelWildfire = async () => {
@@ -3003,7 +2984,6 @@ function App() {
 
     addSlowburnLog(setSlowburnProgress, 'Slowburn scan stopped', 'info');
     setIsSlowburnRunning(false);
-    console.log('[Slowburn] Scan stopped.');
   };
 
   const waitForSlowburnScanCompletion = async (targetId) => {
@@ -3029,7 +3009,6 @@ function App() {
 
             // If scan is paused (limit hit), cancel it and skip to next target
             if (state.is_paused && phase === 'waiting_for_complete') {
-              console.log(`[Slowburn] Scan for ${targetId} paused due to limits at step ${state.current_step}. Skipping to next target.`);
               addSlowburnLog(setSlowburnProgress, `Subdomain/web server limit reached at ${state.current_step}. Skipping to next target.`, 'info');
               try {
                 await fetch(`/api/api/auto-scan-state/${targetId}`, {
@@ -3308,9 +3287,6 @@ function App() {
   const handleCloseCloudEnumConfigModal = () => setShowCloudEnumConfigModal(false);
   const handleOpenCloudEnumConfigModal = () => setShowCloudEnumConfigModal(true);
 
-  const handleCloudEnumConfigSave = async (config) => {
-    console.log('Cloud Enum configuration saved:', config);
-  };
 
   const handleCloseNucleiConfigModal = () => setShowNucleiConfigModal(false);
   const handleOpenNucleiConfigModal = () => setShowNucleiConfigModal(true);
@@ -3382,7 +3358,6 @@ function App() {
   };
 
   const handleNucleiConfigSave = async (config) => {
-    console.log('Nuclei configuration saved:', config);
     if (activeTargetRef.current?.id === activeTarget?.id) setNucleiConfig(config);
   };
 
@@ -3452,23 +3427,10 @@ function App() {
       
       if (!Array.isArray(findings)) return 0;
       
-      console.log('[getNucleiImpactfulFindings] Total findings:', findings.length);
-      
-      const impactfulFindings = findings.filter(finding => {
+      return findings.filter((finding) => {
         const severity = finding.info?.severity?.toLowerCase();
-        const isImpactful = severity && severity !== 'info' && severity !== 'informational';
-        if (isImpactful) {
-          console.log('[getNucleiImpactfulFindings] Impactful finding:', {
-            template: finding.template_id,
-            severity: severity,
-            name: finding.info?.name
-          });
-        }
-        return isImpactful;
-      });
-      
-      console.log('[getNucleiImpactfulFindings] Impactful findings count:', impactfulFindings.length);
-      return impactfulFindings.length;
+        return severity && severity !== 'info' && severity !== 'informational';
+      }).length;
     } catch (error) {
       console.error('[getNucleiImpactfulFindings] Error:', error);
       return 0;
@@ -3636,9 +3598,6 @@ function App() {
   };
   const handleOpenKatanaCompanyConfigModal = () => setShowKatanaCompanyConfigModal(true);
 
-  const handleKatanaCompanyConfigSave = async (config) => {
-    console.log('Katana Company config saved:', config);
-  };
 
   const startKatanaCompanyScan = async () => {
     if (!activeTarget) {
@@ -3977,19 +3936,11 @@ function App() {
   }, [activeTarget, wildcardReload]);
 
   const startMetaDataScan = async () => {
-    console.log('[DEBUG] startMetaDataScan called');
-    console.log('[DEBUG] isMetaDataScanning:', isMetaDataScanning);
-    console.log('[DEBUG] mostRecentMetaDataScanStatus:', mostRecentMetaDataScanStatus);
-    console.log('[DEBUG] mostRecentMetaDataScan:', mostRecentMetaDataScan);
     
     if (isMetaDataScanning || mostRecentMetaDataScanStatus === "pending" || mostRecentMetaDataScanStatus === "running") {
-      console.log('[DEBUG] Scan is running, attempting to cancel...');
       if (mostRecentMetaDataScan && mostRecentMetaDataScan.scan_id) {
-        console.log('[DEBUG] Cancelling metadata scan with ID:', mostRecentMetaDataScan.scan_id);
         const result = await cancelMetaDataScan(mostRecentMetaDataScan.scan_id);
-        console.log('[DEBUG] Cancel result:', result);
         if (result.success) {
-          console.log('[DEBUG] Metadata scan cancellation requested successfully');
           monitorMetaDataScanStatus(
             activeTarget,
             setMetaDataScans,
@@ -3998,15 +3949,11 @@ function App() {
             setMostRecentMetaDataScanStatus
           );
         } else {
-          console.error('[DEBUG] Failed to cancel metadata scan:', result.error);
+          console.error('Failed to cancel metadata scan:', result.error);
         }
-      } else {
-        console.log('[DEBUG] No scan_id available in mostRecentMetaDataScan');
       }
       return;
     }
-
-    console.log('[DEBUG] Starting new metadata scan...');
 
     return initiateMetaDataScan(
       activeTarget,
@@ -4204,7 +4151,6 @@ function App() {
         
         // The config_snapshot is stored in the database during auto scan session creation
         // and allows us to display which tools were enabled for each historical scan
-        console.log('[Auto Scan History] Loaded session data with tool configuration information');
       } else {
         setAutoScanSessions([]);
       }
@@ -6244,7 +6190,6 @@ function App() {
   };
   const handleHeaderCookieAction = (action) => {
     // Placeholder - Header/Cookie Enumeration (fuzzing, investigate, results) will be built here soon.
-    console.log('[Header/Cookie Enumeration] action:', action);
   };
   // Per-category count of documented auth flows for the active target, shown on the Authentication card.
   const fetchAuthFlowCounts = async (targetId) => {
@@ -8671,7 +8616,6 @@ function App() {
         show={showCloudEnumConfigModal}
         handleClose={handleCloseCloudEnumConfigModal}
         activeTarget={activeTarget}
-        onSaveConfig={handleCloudEnumConfigSave}
       /></Suspense>)}
 
       {showNucleiConfigModal && (<Suspense fallback={null}><NucleiConfigModal
@@ -8698,7 +8642,6 @@ function App() {
         handleClose={handleCloseKatanaCompanyConfigModal}
         activeTarget={activeTarget}
         consolidatedCompanyDomains={consolidatedCompanyDomains}
-        onSaveConfig={handleKatanaCompanyConfigSave}
       /></Suspense>)}
 
       {showKatanaCompanyResultsModal && (<Suspense fallback={null}><KatanaCompanyResultsModal

@@ -601,13 +601,11 @@ var (
 			OnCancel:       "keep",
 			StartRoutes: []StartRoute{
 				{Template: "/metabigor-company/run", Method: "POST", Handler: RunMetabigorCompanyScan},
-				{Template: "/metabigor-netd/run", Method: "POST", Handler: RunMetabigorNetdScan},
 				{Template: "/metabigor-asn/run", Method: "POST", Handler: RunMetabigorASNScan},
 				{Template: "/metabigor-ip/run", Method: "POST", Handler: RunMetabigorIPIntelligence},
 			},
 			Runners: []RunnerRef{
 				{File: "metabigorCompanyUtils.go", Func: "ExecuteMetabigorCompanyScan"},
-				{File: "metabigorCompanyUtils.go", Func: "ExecuteMetabigorNetdScan"},
 				{File: "metabigorCompanyUtils.go", Func: "ExecuteMetabigorASNScan"},
 				{File: "metabigorCompanyUtils.go", Func: "ExecuteMetabigorIPIntelligence"},
 			},
