@@ -783,7 +783,7 @@ const rawHandoverBytes = (payload) => (
 );
 
 export const SingleRequestPane = ({
-  activeTarget, loadCaptureId, loadRawRequest, onLoadedCapture,
+  activeTarget, loadCaptureId, loadRawRequest, onLoadedCapture, onUnsavedChange,
 }) => {
   const targetId = activeTarget && activeTarget.id;
 
@@ -1486,6 +1486,10 @@ export const SingleRequestPane = ({
   // fine: the row is on the server and the next open reads it back. saveVersionIfDirty never
   // changes identity, so this cleanup runs on unmount and at no other time.
   useEffect(() => () => { saveVersionIfDirty(); }, [saveVersionIfDirty]);
+
+  // A request typed from nothing belongs to no capture, so it cannot be saved as a version.
+  const unsaved = dirty && !versionCaptureId && rawRequest.trim() !== '';
+  useEffect(() => { onUnsavedChange?.(unsaved); }, [onUnsavedChange, unsaved]);
 
   // Puts a stored version into the editor. The response pane is cleared for the same reason a
   // capture load clears it: a response sitting next to bytes that did not produce it is a claim

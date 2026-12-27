@@ -667,6 +667,7 @@ export default function RefreshSessionModal({
       onHide={closeFn}
       size="xl"
       title="Refresh sessions"
+      dirty={[pasteText, ...Object.values(refreshInput)].some((text) => String(text || '').trim() !== '')}
       lead={targetHost || 'Validate active credentials and renew expired sessions'}
       headerActions={
         <Button

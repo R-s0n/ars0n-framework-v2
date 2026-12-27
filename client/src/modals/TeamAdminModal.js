@@ -498,6 +498,7 @@ export default function TeamAdminModal({ show, handleClose, onHide }) {
       size="xl"
       bodyFlush
       title="Team and audit log"
+      dirty={inviteEmail.trim() !== ''}
       lead="Manage workspace members, collaborator invites, and audit history."
       headerActions={
         <Button

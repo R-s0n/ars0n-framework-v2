@@ -128,7 +128,8 @@ export default function AddApiKeyModal({
       centered
       title="Add API key"
       lead="The provider decides which fields you fill in."
-      footerActions={
+      dirty={[keyName, ...Object.values(fieldValues)].some((text) => String(text).trim() !== '')}
+      footerActions={({ requestClose }) => (
         <>
           <Button
             tier="primary"
@@ -140,11 +141,11 @@ export default function AddApiKeyModal({
           >
             Add API key
           </Button>
-          <Button tier="link" size="lg" disabled={saving} onClick={onHide}>
+          <Button tier="link" size="lg" disabled={saving} onClick={requestClose}>
             Cancel
           </Button>
         </>
-      }
+      )}
     >
       <Form className="af-form-stack" onSubmit={handleSubmit}>
         <div className="af-a5-stack">
