@@ -27,7 +27,7 @@ import puppeteer from 'puppeteer';
 import {
   hostMatches, hostOf, toPuppeteerCookie, accessTokenFromBody, stripBearer, validateLoginConfig,
   buildLoginPlan, loginUrlAllowed, reloadIntervalMs, setCookieLine, needsReseed, isLoginURL, isAppHost,
-  judgeReload, loginAllowedAt,
+  judgeReload, loginAllowedAt, deniedByScope,
 } from './keeperLib.mjs';
 import { startEgressProxy } from './egressProxy.mjs';
 
@@ -224,7 +224,7 @@ async function wirePage(state, page) {
   page.on('request', (req) => {
     const d = state.desired;
     const host = hostOf(req.url());
-    if (!hostMatches(host, d.allowlist)) {
+    if (!hostMatches(host, d.allowlist) || deniedByScope(req.url(), d.deny_pattern)) {
       state.abortedSample.add(host);
       req.abort('blockedbyclient').catch(() => {});
       return;

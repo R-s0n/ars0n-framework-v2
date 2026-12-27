@@ -27,19 +27,26 @@ func TestURLPatternsAgreeWithTheScope(t *testing.T) {
 	addresses := []string{"https://app.example.test/", "https://app.example.test:8443/x", "https://ADMIN.example.test/x",
 		"https://admin.example.test?x", "https://a.admin.example.test/", "https://example.test.evil.test/", "https://evil.test/app.example.test/",
 		"https://evil.test/?u=https://app.example.test/", "https://app.example.test@evil.test/", "https://user@app.example.test/",
-		"https://evil.test#@app.example.test/", "https://xapp.example.test", "https://appxexample.test/"}
+		"https://evil.test#@app.example.test/", "https://xapp.example.test", "https://appxexample.test/",
+		"https://app.example.test/logout", "https://app.example.test//LogOut?next=/", "https://app.example.test/logout;jsessionid=1",
+		"https://app.example.test/logouts", "https://app.example.test/shop", "https://app.example.test/shop/1", "https://app.example.test/Shop/1",
+		"https://app.example.test/shopping", "https://other.test/logout", "https://other.test/x"}
 	for name, s := range map[string]*ScanScope{
 		"no rules": newScanScope("app.example.test", nil, nil),
 		"deny": scopeWithRules(ScopeRule{Effect: EffectAllow, Kind: KindSubtree, Value: "example.test"},
 			ScopeRule{Effect: EffectDeny, Kind: KindSubtree, Value: "admin.example.test"}),
-		"host": scopeWithRules(ScopeRule{Effect: EffectAllow, Kind: KindHost, Value: "app.example.test"}),
+		"host":          scopeWithRules(ScopeRule{Effect: EffectAllow, Kind: KindHost, Value: "app.example.test"}),
+		"denied path":   newScanScope("app.example.test", nil, scopeRulesFor(t, "!/logout")),
+		"allowed path":  newScanScope("app.example.test", nil, scopeRulesFor(t, "app.example.test/shop", "!app.example.test/shop/1")),
+		"parent denies": newScanScope("app.example.test", nil, atLevel(1, scopeRulesFor(t, "!/logout", "!admin.example.test"))),
+		"open company":  {open: true, rules: scopeRulesFor(t, "!/logout", "!app.example.test")},
 	} {
 		allow, deny, exact := s.URLPatterns()
 		if !exact || strings.Contains(allow+deny, ",") {
 			t.Fatalf("%s: exact=%v allow=%s deny=%s", name, exact, allow, deny)
 		}
 		for _, u := range addresses {
-			got := regexp.MustCompile(allow).MatchString(u) && (deny == "" || !regexp.MustCompile(deny).MatchString(u))
+			got := (allow == "" || regexp.MustCompile(allow).MatchString(u)) && (deny == "" || !regexp.MustCompile(deny).MatchString(u))
 			if got != s.AllowsURL(u) {
 				t.Errorf("%s: the pattern says %v about %s and the scope says %v", name, got, u, s.AllowsURL(u))
 			}

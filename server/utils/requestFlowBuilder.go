@@ -616,17 +616,18 @@ func requestFlowScopeRefusal(rawRequest, baseURL string, rails flowSendRails) (h
 	// scope boundary, because a built refresh flow must be able to reach it. It is NOT admitted past
 	// an exclusion rule below: an exclusion is the operator's "this path texts a real customer", which
 	// is a stronger statement than "this host is for auth" and must still win.
-	authHost := rails.Scope.IsAuthHost(host)
+	address := requestFlowStepURL(rawRequest, baseURL)
+	authHost := rails.Scope.IsAuthHost(address)
 	if !authHost && IsDeniedFlowHost(rails.Denied, host) {
 		return host, fmt.Sprintf(
 			"not sent: %s is marked out of scope for this target.", host)
 	}
-	if !authHost && !rails.Scope.AllowsURL(requestFlowStepURL(rawRequest, baseURL)) {
+	if !authHost && !rails.Scope.AllowsURL(address) {
 		return host, fmt.Sprintf("not sent: %s is outside this target's scope. In scope: %s. "+
 			"Add the host in the scope settings if the engagement covers it.", host,
 			rails.Scope.Describe())
 	}
-	if d := FirstFlowExclusionMatch(rails.Exclusions, requestFlowStepURL(rawRequest, baseURL)); d.Excluded {
+	if d := FirstFlowExclusionMatch(rails.Exclusions, address); d.Excluded {
 		why := d.Reason
 		if strings.TrimSpace(why) == "" {
 			why = "no reason was recorded on the rule"

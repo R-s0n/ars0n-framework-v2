@@ -213,6 +213,11 @@ type ipPortScanPlan struct {
 	HostDiscoveryPorts []int
 	WebPorts           []int
 
+	// Scope decides which addresses and ports of the ranges are asked. ShutOut are the addresses that
+	// hosts out of scope resolve to.
+	Scope   *ScanScope
+	ShutOut map[string]bool
+
 	// Configured is true only when a stored setting actually changed something. It is what decides
 	// whether the runner writes anything new onto the scan row, so a target that has configured
 	// nothing produces byte-identical stored output.

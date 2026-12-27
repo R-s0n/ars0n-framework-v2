@@ -579,7 +579,7 @@ section('a bad line in a block is kept for fixing while the good ones apply');
     'not a host!!: "not a host!!" is not a valid host');
 }
 
-section('a wide rule in a block is confirmed once, then stored');
+section('a rule that needs a confirmation is confirmed once, then stored');
 {
   const posted = [];
   let confirmShown = '';
@@ -595,7 +595,7 @@ section('a wide rule in a block is confirmed once, then stored');
         return {
           ok: false,
           status: 428,
-          text: async () => 'the rule can admit hosts nobody has seen yet. confirm by sending confirm_wide exactly as "~jivo", or bound it.',
+          text: async () => '"~jivo" can admit hosts nobody has seen yet. It has not been saved. To save it anyway, confirm by sending confirm_wide exactly as "~jivo", or bound it.',
           json: async () => ({}),
         };
       }

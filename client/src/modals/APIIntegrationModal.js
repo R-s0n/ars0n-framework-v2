@@ -8,11 +8,11 @@ import {
   PickerTable,
   SegmentedControl,
 } from '../components/ui';
-import { importScopeTargets } from '../utils/addChildTarget';
+import { EMPTY_REVIEW, ImportResult, ImportReview } from '../components/ImportReview';
+import { importScopeTargets, planOutOfScope } from '../utils/addChildTarget';
 import { countOf, formatCount } from '../utils/formatters';
 import { findProgram, hackerOnePage, isLastPage, readProgram, testHackerOneKey } from '../utils/hackerOne';
 import { assetsOfProgram, readHackerOneAssets } from '../utils/scopeImport';
-import SkippedEntries, { CoveredWarning } from './SkippedEntries';
 
 function Stepper({ step }) {
   const steps = [
@@ -81,22 +81,25 @@ export default function APIIntegrationModal({
 
   const [step, setStep] = useState(1);
   const [parsedTargets, setParsedTargets] = useState([]);
-  const [skipped, setSkipped] = useState([]);
   const [selectedTargets, setSelectedTargets] = useState(() => new Set());
+  const [review, setReview] = useState(EMPTY_REVIEW);
   const [isImporting, setIsImporting] = useState(false);
   const [importResult, setImportResult] = useState(null);
 
-  const openReviewStep = (assets, whenEmpty) => {
-    const { targets, skipped: leftOut } = readHackerOneAssets(assets);
-    if (targets.length === 0 && leftOut.length === 0) {
+  const openReviewStep = async (assets, whenEmpty) => {
+    const { targets, skipped } = readHackerOneAssets(assets);
+    if (targets.length === 0 && skipped.length === 0) {
       setSearchError(whenEmpty);
       return;
     }
+    const plan = await planOutOfScope(targets, skipped);
     const withIds = targets.map((t, idx) => ({ ...t, id: `target-${idx}` }));
-    setSkipped(leftOut);
     setParsedTargets(withIds);
-    setSelectedTargets(new Set(withIds.map((t) => t.id)));
+    // A target with an original is a guess.
+    setSelectedTargets(new Set(withIds.filter((t) => !t.original).map((t) => t.id)));
+    setReview({ ...plan, notes: [] });
     setStep(2);
+    return true;
   };
 
   const testApiKey = async () => {
@@ -123,7 +126,7 @@ export default function APIIntegrationModal({
     setSearchError('');
     try {
       const program = await findProgram(name, apiKey);
-      if (program) openReviewStep(assetsOfProgram(program), 'This program lists no scope.');
+      if (program) await openReviewStep(assetsOfProgram(program), 'This program lists no scope.');
       else setSearchError(`Program "${name}" not found.`);
     } catch (err) {
       setSearchError(err.message);
@@ -155,7 +158,7 @@ export default function APIIntegrationModal({
       if (readHackerOneAssets(assets).targets.length === 0) {
         setSearchError('Selected program has no eligible scope targets. Try again.');
       } else {
-        openReviewStep(assets);
+        await openReviewStep(assets);
       }
     } catch (err) {
       setSearchError(err.message);
@@ -196,7 +199,7 @@ export default function APIIntegrationModal({
           throw new Error(`${handle}: ${err.message}`);
         })));
       }
-      openReviewStep(assets, 'The selected programs list no scope.');
+      await openReviewStep(assets, 'The selected programs list no scope.');
     } catch (err) {
       setSearchError(err.message);
     } finally {
@@ -211,7 +214,7 @@ export default function APIIntegrationModal({
     setSearchError('');
     setImportResult(null);
     try {
-      const result = await importScopeTargets(targetsToImport.map(({ id, ...payload }) => payload));
+      const result = await importScopeTargets(targetsToImport.map(({ id, original, ...payload }) => payload), review.rules);
       setImportResult(result);
       setStep(1);
       setParsedTargets([]);
@@ -413,21 +416,7 @@ export default function APIIntegrationModal({
       )}
     >
       <div className="af-form-stack">
-        {importResult && (
-          <Callout tone={importResult.failed > 0 ? 'warning' : 'success'} compact>
-            <strong>Import complete.</strong> Imported {importResult.success} of {importResult.total}{' '}
-            targets.
-            {importResult.alreadyAdded > 0
-              && ` ${formatCount(importResult.alreadyAdded)} ${importResult.alreadyAdded === 1 ? 'was' : 'were'} already in your target list.`}
-            {importResult.errors.length > 0 && (
-              <ul className="af-drawer-md-list mt-1 mb-0">
-                {importResult.errors.map((e, idx) => (
-                  <li key={idx}>{e}</li>
-                ))}
-              </ul>
-            )}
-          </Callout>
-        )}
+        {importResult && <ImportResult result={importResult} />}
 
         {step === 1 ? (
           <>
@@ -601,8 +590,7 @@ export default function APIIntegrationModal({
             )}
           </>
         ) : (
-          <>
-            <CoveredWarning entries={skipped} />
+          <ImportReview targets={parsedTargets} selected={selectedTargets} review={review}>
             <PickerTable
               tableId="h1-review-targets"
               noun={{ one: 'target', many: 'targets' }}
@@ -614,8 +602,7 @@ export default function APIIntegrationModal({
               searchPlaceholder="Filter targets…"
               maxHeight="44vh"
             />
-            <SkippedEntries tableId="h1-review-skipped" entries={skipped} />
-          </>
+          </ImportReview>
         )}
 
         {searchError && <Callout tone="danger" compact>{searchError}</Callout>}

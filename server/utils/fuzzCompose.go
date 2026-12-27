@@ -414,11 +414,11 @@ func RenderFuzzStepFor(ctx context.Context, step FuzzStep, scope *ScanScope, sco
 	credErrs, credWarnings := fuzzCredentialProblems(raw, time.Now())
 	out.Errors = append(out.Errors, credErrs...)
 	out.Warnings = append(out.Warnings, credWarnings...)
-	hostTokens := fuzzTokenRe.FindAllString(fuzzHostLine(step.RawRequest), -1)
+	deciding, hostMarked := decidingPositions(step, out.Host, scope)
 	if out.Host == "" {
 		out.Errors = append(out.Errors, "The request has no Host header. Add one.")
-	} else if len(hostTokens) > 0 {
-		// Which host this is depends on the wordlist, so each of its values is checked below.
+	} else if hostMarked || len(deciding) > 0 {
+		// Which address this is depends on the wordlist, so each of its values is checked below.
 	} else if scope != nil && !scope.AllowsURL(fuzzRequestURL(raw, step.Scheme)) {
 		out.Errors = append(out.Errors, fmt.Sprintf(
 			"%s is outside the scope of this target (%s). Change the Host header or the scope rules.",
@@ -484,12 +484,12 @@ func RenderFuzzStepFor(ctx context.Context, step FuzzStep, scope *ScanScope, sco
 	}
 
 	// Every position has its wordlist here, or there would be an error by now.
-	if scope != nil && len(hostTokens) > 0 && len(out.Errors) == 0 {
+	if scope != nil && len(deciding) > 0 && len(out.Errors) == 0 {
 		paths := make([]string, len(wordlists))
 		for i, w := range wordlists {
 			paths[i] = w.path
 		}
-		checked, err := checkFuzzHosts(ctx, step, mode, active, hostTokens, paths, scope, reqFile)
+		checked, err := checkFuzzLists(ctx, step, mode, active, deciding, paths, scope, reqFile)
 		if err != nil {
 			out.Errors = append(out.Errors, err.Error())
 		}
@@ -499,8 +499,8 @@ func RenderFuzzStepFor(ctx context.Context, step FuzzStep, scope *ScanScope, sco
 			}
 		}
 		if checked.refused > 0 {
-			out.Warnings = append(out.Warnings, fmt.Sprintf("%d of %d values in the wordlist name a host "+
-				"outside this scope target. They were left out, so no request goes there.",
+			out.Warnings = append(out.Warnings, fmt.Sprintf("%d of %d values in the wordlist lead to an "+
+				"address that is out of scope. They were left out, so no request goes there.",
 				checked.refused, checked.total))
 		}
 		out.Lists = checked.lists

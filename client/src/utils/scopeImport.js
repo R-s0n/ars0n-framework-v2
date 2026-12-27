@@ -1,5 +1,6 @@
 // Reads scope files of bug bounty platforms into scope targets. Every reader returns
-// { targets, skipped: [{ name, reason }], notes: [text] }, so the review can show what was left out.
+// { targets, skipped: [{ name, reason }], notes: [text] }, so the review can show what was left out. A
+// skipped entry that the program puts out of scope has it as `outOfScope`: its host, URL or pattern.
 
 export const COMMON_TLDS = ['com', 'net', 'org', 'io', 'app'];
 
@@ -44,6 +45,9 @@ function targetFromName(assetType, name) {
   return { target: newTarget('URL', (scheme ? name : `https://${name}`).replace(/[^/]*\*.*$/, '')) };
 }
 
+// An app or a repository is no address that a scan could reach.
+const ADDRESS_TYPES = ['URL', 'WILDCARD', 'CIDR', 'IP_ADDRESS', 'DOMAIN', 'API', 'OTHER', ''];
+
 /**
  * The targets among the assets of a HackerOne program, each { type, name, eligible }. One name can hold
  * a list.
@@ -54,11 +58,16 @@ export function readHackerOneAssets(assets) {
   const seen = new Set();
   assets.forEach(({ type, name: text, eligible }) => {
     const assetType = String(type || '').trim().toUpperCase();
+    if (!eligible) {
+      // A sentence stays whole, so that a person can read what no rule can hold.
+      const parts = splitNames(text);
+      const names = parts.every((name) => /[.:*]/.test(name)) ? parts : [String(text).trim()];
+      names.forEach((name) => skipped.push({
+        name, reason: 'Not eligible for submission.', outOfScope: ADDRESS_TYPES.includes(assetType) ? name : undefined,
+      }));
+      return;
+    }
     splitNames(text).forEach((name) => {
-      if (!eligible) {
-        skipped.push({ name, reason: 'Not eligible for submission.', host: hostOf(name) });
-        return;
-      }
       if (!['URL', 'WILDCARD', 'DOMAIN'].includes(assetType)) {
         skipped.push({ name, reason: `Asset type ${assetType || 'unknown'} cannot be scanned here.` });
         return;
@@ -116,7 +125,8 @@ function wildcardCovering(targets, host) {
 
 function describeSkipped(entries, targets) {
   const once = new Map(entries.map((entry) => [`${entry.name} ${entry.reason}`, entry]));
-  return [...once.values()].map(({ name, reason, host }) => {
+  return [...once.values()].map(({ name, reason, host, outOfScope }) => {
+    if (outOfScope) return { name, reason, outOfScope };
     const wildcard = host && wildcardCovering(targets, host);
     return wildcard
       ? { name, reason: `${reason} ${wildcard.scope_target} still covers it, so scans can reach it.`, covered: true }
@@ -190,12 +200,13 @@ const burpHost = (pattern) => withoutAnchors(pattern).replace(/\\\./g, '.').repl
 const ownPort = (port) => (['80', '443'].includes(port) ? '' : port);
 
 function readBurpExclusion(item) {
-  const file = withoutAnchors(item.file);
+  // ^/admin.*$ is everything below /admin.
+  const file = withoutAnchors(item.file).replace(/\.\*$/, '').replace(/\\([./-])/g, '$1');
   return {
     name: item.host ? '' : item.prefix || 'Unnamed entry',
     host: item.host ? burpHost(item.host) : '',
     port: withoutAnchors(item.port),
-    path: ['', '/', '.*', '/.*'].includes(file) ? '' : file,
+    path: file === '/' ? '' : file,
   };
 }
 
@@ -256,6 +267,7 @@ export function parseBurpScope(json) {
       name: label,
       host,
       reason: reason || (onePort || path ? 'Excluded in Burp for this port or path only.' : 'Excluded in Burp.'),
+      outOfScope: host && reason !== 'Switched off in Burp.' ? label : undefined,
     });
   });
 

@@ -212,7 +212,7 @@ func TestBodyTargetRoutesRefuseABodyWithoutATarget(t *testing.T) {
 			t.Errorf("POST %s without a target: HTTP %d %s, want 400 target_required", path, rec.Code, strings.TrimSpace(rec.Body.String()))
 		}
 	}
-	if checked < 45 || len(optional) > 6 {
+	if checked < 45 || len(optional) > 7 {
 		t.Errorf("%d routes need a target and %d do not (%v); check the new ones on purpose", checked, len(optional), optional)
 	}
 }
