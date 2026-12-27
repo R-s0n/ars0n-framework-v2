@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -412,6 +413,15 @@ func AssessPreludeRequirement(r PreludeRequest) PreludeRequirement {
 
 	add := func(name string, where triage.SlotKind, fieldPath, observed string) {
 		kind, demand := preludeDemandFor(name, role)
+		// A browser sends a CSRF cookie with every request once the site has set it, so the cookie
+		// says nothing about this one. A site that checks it compares it with a header or a field,
+		// and that copy is the slot that has to be fresh.
+		if where == triage.KindCookie && kind != TokenKindOAuthState && !r.Mutating() {
+			return
+		}
+		if demand == demandHard && (where == triage.KindCookie || where == triage.KindHeader && !r.Mutating()) {
+			demand = demandSoft
+		}
 		if demand == demandNone {
 			return
 		}
@@ -945,6 +955,16 @@ func FetchPreludeTokens(ctx context.Context, client *http.Client, spec PreludeSp
 	if best == nil {
 		// Every candidate failed before it served a body. The last attempt's observation is on
 		// the result already, carrying the transport error kind.
+		//
+		// A soft name does not have to be a token, so it is no reason to leave the input out.
+		if !slices.ContainsFunc(spec.Required, func(s TokenSlot) bool { return !s.Soft }) {
+			res.State = triage.PreludeTokenNotRequired
+			res.Basis = spec.Basis
+			res.Reason = "no page to read a token from: " + preludeDescribeAttempts(attempts) +
+				". The checks go ahead with the recorded value of " + triageDescribeSlots(spec.Required) +
+				", which may not be a token at all"
+			return res
+		}
 		res.State = triage.PreludeTokenUnobtainable
 		res.Reason = "no prelude candidate served a usable response for " + triageDescribeSlots(spec.Required) +
 			". Tried: " + preludeDescribeAttempts(attempts)

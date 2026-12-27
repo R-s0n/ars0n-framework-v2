@@ -1,7 +1,6 @@
 package utils
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -56,6 +55,8 @@ type VectorInput struct {
 	ResponseContentType string
 	// ObservedValues are the values recorded for the vector's parameters, where any were seen.
 	ObservedValues map[string]string
+	// QueryCredentials are the stored credentials that travel in the address of this vector's host.
+	QueryCredentials map[string]string
 	// Run is the sub-scan label, for tools that need more than one invocation per target. Empty for
 	// the tools that need only one.
 	Run string
@@ -98,7 +99,9 @@ type VectorInput struct {
 //
 // Every tool gets its URL from here, so a templated path (/users/{id}) is filled in here, once, with
 // the segments the crawl observed. See concretePath.
-func (v VectorInput) TargetURL() string { return v.targetURLOn(v.baseURL()) }
+func (v VectorInput) TargetURL() string {
+	return v.withQueryCredentials(v.targetURLOn(v.baseURL()))
+}
 
 // targetURLOn adds the vector's query and fragment to a scheme, host and path.
 func (v VectorInput) targetURLOn(base string) string {
@@ -163,42 +166,6 @@ func (v VectorInput) mergeMissingParams(base string) (string, bool) {
 		return parsed.String(), true
 	}
 	return base + "?" + q.Encode(), true
-}
-
-// vectorBodyFor returns the body to send for a body vector.
-//
-// When the vector recorded a real body, that body is used. When it did not, one is BUILT from the
-// parameter names the vector claims, because the alternative is handing the tool an empty body and
-// having it test nothing while reporting clean.
-//
-// Shared rather than per tool because the same omission has now been made twice. sqlmap and ghauri
-// synthesise a body here; ComposeDalfox guarded on `v.Body != ""` and so emitted no -d at all, and
-// on this target every one of the 10 POST vectors has a NULL raw_request. The live command line was
-//
-//	dalfox scan https://ginandjuice.shop/catalog/cart -X POST -p productId:body      (no -d)
-//
-// which posts nothing, tests nothing, and is recorded as clean.
-//
-// Content type is honoured: a JSON vector gets a JSON object, because a urlencoded body sent to an
-// endpoint that parses JSON is rejected before it reaches the parameter under test.
-func vectorBodyFor(v VectorInput) string {
-	if strings.TrimSpace(v.Body) != "" {
-		return v.Body
-	}
-	if strings.Contains(strings.ToLower(v.ContentType), "json") {
-		fields := make(map[string]string, len(v.Parameters))
-		for _, name := range v.Parameters {
-			fields[name] = v.valueFor(name)
-		}
-		if encoded, err := json.Marshal(fields); err == nil {
-			return string(encoded)
-		}
-	}
-	values := url.Values{}
-	for _, name := range v.Parameters {
-		values.Set(name, v.valueFor(name))
-	}
-	return values.Encode()
 }
 
 // vectorRequestBody is the body that belongs on every request of a scan, or "".
@@ -478,12 +445,13 @@ func (v VectorInput) markPathSegment(marker string, replace bool) string {
 			target = i
 		}
 	}
-	if target >= 0 {
-		if replace {
-			segments[target] = marker
-		} else {
-			segments[target] += marker
-		}
+	if target == -1 {
+		target = len(segments) - 1 // the bare root, where the marker becomes the only segment
+	}
+	if replace {
+		segments[target] = marker
+	} else {
+		segments[target] += marker
 	}
 
 	out := scheme + "://" + host + strings.Join(segments, "/")

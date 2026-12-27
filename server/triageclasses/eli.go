@@ -399,23 +399,23 @@ func (eliClassifier) Probes() []triage.ProbeSpec {
 			"the string oracle through OGNL's delimiter"),
 
 		// ---- the error oracle, which is also the ruling R1 disambiguator
-		eliProbe(eliProbeELE, `${`+eliBodyErr+`}`, eliPointsAll, triage.TierFull,
+		eliProbe(eliProbeELE, `${`+eliBodyErr+`}`, eliPointsAll, triage.TierReduced,
 			"the error oracle. Every dialect answers a method-not-found with an exception that NAMES the dialect, so "+
 				"this rule identifies as well as detects. It is also this class's own R1 disambiguator: when the "+
 				"response is plainly perturbed and none of this class's own rules fired, ELE and ELS1 are what decide, "+
 				"and no other class's signature catalogue is ever consulted"),
 
 		// ---- confirmations. Fresh operands, so a reproduced answer cannot be a cached body.
-		eliProbe(eliProbeCF1, `${`+eliBodyGenConfirm+`}`, eliPointsAll, triage.TierFull, "confirms EL1: -694967296"),
+		eliProbe(eliProbeCF1, `${`+eliBodyGenConfirm+`}`, eliPointsAll, triage.TierReduced, "confirms EL1: -694967296"),
 		eliProbe(eliProbeCF2, `#{`+eliBodySpelConfirm+`}`, eliPointsAll, triage.TierFull, "confirms EL2"),
-		eliProbe(eliProbeCF3, `%{`+eliBodyOgnlConfirm+`}`, eliPointsPct, triage.TierFull, "confirms EL3"),
+		eliProbe(eliProbeCF3, `%{`+eliBodyOgnlConfirm+`}`, eliPointsPct, triage.TierReduced, "confirms EL3"),
 		eliProbe(eliProbeCF4, `*{`+eliBodySpelConfirm+`}`, eliPointsAll, triage.TierFull, "confirms EL4"),
 		eliProbe(eliProbeCF5, `@{`+eliBodyGenConfirm+`}`, eliPointsAll, triage.TierFull, "confirms EL5"),
-		eliProbe(eliProbeCF6, eliBodyGenConfirm, eliPointsAll, triage.TierFull, "confirms EL6. Also carries no marker"),
+		eliProbe(eliProbeCF6, eliBodyGenConfirm, eliPointsAll, triage.TierReduced, "confirms EL6. Also carries no marker"),
 		eliProbe(eliProbeCF6m, `'+(`+eliBodyGenConfirm+`)+'`, eliPointsAll, triage.TierFull, "confirms EL6m"),
 		eliProbe(eliProbeCF7, `__${`+eliBodySpelConfirm+`}__`, eliPointsAll, triage.TierFull, "confirms EL7"),
 		eliProbe(eliProbeCF8, `${{`+eliBodySpelConfirm+`}}`, eliPointsAll, triage.TierFull, "confirms EL8"),
-		eliProbe(eliProbeELS3, `${`+eliBodyStrUpper+`}`, eliPointsAll, triage.TierFull,
+		eliProbe(eliProbeELS3, `${`+eliBodyStrUpper+`}`, eliPointsAll, triage.TierReduced,
 			"confirms the string oracle with a SECOND, different method. Two distinct method invocations is evidence "+
 				"of an expression evaluator; only .replace() resolving is a String.format or a message interpolator "+
 				"with a narrow API, which is suspicious (limited_api) and not a finding"),
@@ -595,7 +595,8 @@ func eliCheckGates(ctx triage.PlanCtx) (eliGate, bool) {
 			"baseline_degraded: the baseline body was over the cap, truncated or failed to tokenize, so the " +
 				"absence guards this class's two computation rules depend on cannot be evaluated"}, true
 	}
-	if ctx.Budget.Exhausted() {
+	// Answers that came back before the cap are still judged.
+	if ctx.Budget.Exhausted() && ctx.Own.Len() == 0 {
 		return eliGate{triage.StateNotRun,
 			"probe_budget_exhausted: the per-slot or per-run cap was already spent before this class reached the " +
 				"slot, so nothing was sent"}, true
@@ -644,7 +645,7 @@ func eliPreludeName(p triage.PreludeState) string {
 // reaches a completely different sink shape. The only early exit is a CONFIRMED hit, and it stops
 // the delimiter battery only after the two identification probes have run.
 func (c eliClassifier) Plan(ctx triage.PlanCtx) []triage.ProbeRequest {
-	if _, closed := eliCheckGates(ctx); closed {
+	if _, closed := eliCheckGates(ctx); closed || ctx.Budget.Exhausted() {
 		return nil
 	}
 	if _, closed := eliRouteGate(ctx); closed {
@@ -1328,6 +1329,7 @@ type eliParseResult struct {
 	Outcome   eliParseOutcome
 	Delimiter string
 	Why       string
+	Ordinal   uint64 // the request that did not parse
 }
 
 // eliParsePair is one (parses, does not parse) pair and the delimiter it names.
@@ -1408,8 +1410,9 @@ func eliParseDifferential(owned []eliOwn, stable, degraded bool, gateReason stri
 		detail = append(detail, d)
 	}
 	if len(signs) == 2 && signs[0] == signs[1] {
+		broken, _ := eliFind(owned, eliParsePairs()[0].Bad)
 		return eliParseResult{
-			Outcome: eliParseSeparated, Delimiter: "${ } and %{ }",
+			Outcome: eliParseSeparated, Delimiter: "${ } and %{ }", Ordinal: broken.Ordinal,
 			Why: "parse_differential: both delimiter pairs separated an expression that PARSES from one that " +
 				"does not, in the same direction, on a stable endpoint whose inert length control stayed put. " +
 				"The two members of each pair are the same byte length, so this is not an echo. Something " +
@@ -1456,9 +1459,7 @@ func eliParseWhyNoShape(owned []eliOwn, id triage.ProbeID, ok bool) string {
 	o, found := eliFind(owned, id)
 	switch {
 	case !found:
-		return string(id) + " was NEVER SENT (absent from this class's own set: the round that requests it " +
-			"did not run, or the per-slot probe cap bit before it left), so nothing about this endpoint " +
-			"explains it"
+		return string(id) + " was NEVER SENT, so nothing about this endpoint explains it"
 	case !o.Obs.Delivered():
 		return string(id) + " was sent and the transport refused it (" + string(o.Obs.TransportErr) + "), so " +
 			"the application never saw it"
@@ -1513,6 +1514,7 @@ func eliParseFired(key triage.SlotKey, parse eliParseResult, ordinals []uint64, 
 	v := eliOne(key, triage.StateSuspicious, reason, ordinals, "")
 	v[0].Grade = triage.GradeLow
 	v[0].Oracle = eliOracleParse
+	v[0].Evidence = triage.TriageEvidence{Ordinal: parse.Ordinal, Phrase: "parse_differential"}
 	v[0].Untested = eliUntestedAlways()
 	return v
 }
@@ -1721,7 +1723,8 @@ func eliVerdict(ctx triage.ClassifyCtx, owned []eliOwn) []triage.ClassVerdict {
 	v := eliOne(key, triage.StateClean,
 		"clean: this class's own probes reached the wire with their payloads proven intact, its bare marker came "+
 			"back so the slot demonstrably reflects, all three independent oracle arms (int32 overflow, string "+
-			"method, dialect error signature) ran, and every one of them stayed silent. "+eliParseSentence(parse),
+			"method, dialect error signature) ran, and every one of them stayed silent. "+
+			eliDelimitersNotTried(ctx.PlanCtx)+eliParseSentence(parse),
 		ordinals, "")
 	v[0].Label = triage.TriageLabel{
 		Tools: []string{"nuclei-dast"},
@@ -1731,6 +1734,24 @@ func eliVerdict(ctx triage.ClassifyCtx, owned []eliOwn) []triage.ClassVerdict {
 		},
 	}
 	return v
+}
+
+// eliDelimitersNotTried names the expression forms the depth of this run left out, because a clean
+// says nothing about those.
+func eliDelimitersNotTried(ctx triage.PlanCtx) string {
+	var names []string
+	for _, d := range []struct {
+		probe triage.ProbeID
+		form  string
+	}{{eliProbeEL2, "#{...}"}, {eliProbeEL4, "*{...}"}, {eliProbeEL5, "@{...}"}, {eliProbeEL7, "__${...}__"}, {eliProbeEL8, "${{...}}"}} {
+		if ctx.Refused[d.probe] != "" {
+			names = append(names, d.form)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return "Not tried at this depth: " + strings.Join(names, ", ") + ". "
 }
 
 // eliCleanBlocked lists every reason this class may NOT say clean, each with the sentence that

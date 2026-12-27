@@ -39,6 +39,7 @@
 // is an input nobody has tested the escaping of; it grades as xss_unknown, never as a candidate.
 const STATUSES = [
   'reflected_raw',
+  'reflected_in_location',
   'reflected_observed',
   'reflected_encoded',
   'blocked',
@@ -61,6 +62,9 @@ const STATUS_MEANING = {
     + 'because the crawl never sent one, so this is not an XSS candidate and grades xss_unknown. '
     + 'The active pass is what upgrades it. Not clean and not a finding: an echoed input worth a '
     + 'payload.',
+  reflected_in_location: 'the page redirected to an address that starts with the canary, or has it '
+    + 'as its host, so this input decides where the browser goes. An open redirect lead, not a '
+    + 'finding: no address on another site was tried. It says nothing about XSS.',
   reflected_encoded: 'the canary came back but every dangerous character was encoded or stripped. '
     + 'The input reaches the response and the response escapes it.',
   blocked: 'the probe request was REJECTED (403, 406, 429 or a WAF signature), so reflection is '

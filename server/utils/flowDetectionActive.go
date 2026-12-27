@@ -510,10 +510,17 @@ var flowDetectReadWords = wordSet("search find list get fetch lookup filter quer
 // or returns "" when it would not. A POST counts as a write unless it is clearly a read, because a
 // recorded checkout, sign-up or password reset looks like any other POST.
 func flowDetectWriteReason(method, path, body string) string {
+	if why := requestWriteReason(method, path, body); why != "" {
+		return why + ` Turn on "Replay recorded writes" to send it.`
+	}
+	return ""
+}
+
+// requestWriteReason is the same without the setting to change, which Investigate has its own one for.
+func requestWriteReason(method, path, body string) string {
 	method = strings.ToUpper(strings.TrimSpace(method))
-	const turnOn = ` Turn on "Replay recorded writes" to send it.`
 	if flowDetectNamesAWrite(path) {
-		return "The endpoint name says it changes something." + turnOn
+		return "The endpoint name says it changes something."
 	}
 	switch method {
 	case "", http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace, "PROPFIND", "REPORT", "SEARCH", "QUERY":
@@ -522,9 +529,9 @@ func flowDetectWriteReason(method, path, body string) string {
 		if flowDetectPostIsRead(path, body) {
 			return ""
 		}
-		return "A POST usually changes something, and this one is not clearly a search, a list or a GraphQL query." + turnOn
+		return "A POST usually changes something, and this one is not clearly a search, a list or a GraphQL query."
 	}
-	return method + " changes something on the server." + turnOn
+	return method + " changes something on the server."
 }
 
 // flowDetectPostIsRead reports whether a POST only reads: a GraphQL query, or an endpoint named like

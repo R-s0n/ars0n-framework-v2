@@ -867,22 +867,23 @@ func trvSiblingRoute(composed string) string {
 
 // trvSignatures is THIS CLASS'S OWN COPY of the anchored content signature table.
 //
-// Every one is anchored at a line start, and NOT ONE of them shares a substring with any payload
+// Every one is anchored at a line start, or for the first line of a file right after a tag such as
+// <pre>, and NOT ONE of them shares a substring with any payload
 // in this class. That is deliberate and it is what makes the echo case free: "root:x:0:0" and
 // "../../etc/passwd" are disjoint, so an application that reflects the payload cannot produce a
 // hit however loudly it reflects.
-var trvSignatures = []faSignature{
-	{Name: "posix.passwd", Re: regexp.MustCompile(`(?m)^root:[^:\n]{0,64}:0:0:`)},
+var trvSignatures = append([]faSignature{
+	{Name: "posix.passwd", Re: regexp.MustCompile(`(?m)(?:^|>)root:[^:\n]{0,64}:0:0:`)},
 	{Name: "posix.passwd.corroboration", Corroborating: true,
 		Re: regexp.MustCompile(`(?m)^(daemon|bin|sys|nobody|sshd|www-data):[^:\n]{0,64}:[0-9]{1,6}:[0-9]{1,6}:`)},
-	{Name: "posix.proc.version", Re: regexp.MustCompile(`(?m)^Linux version [0-9]+\.[0-9]+`)},
-	{Name: "win.ini", Re: regexp.MustCompile(`(?m)^; for 16-bit app support\r?$`)},
+	{Name: "posix.proc.version", Re: regexp.MustCompile(`(?m)(?:^|>)Linux version [0-9]+\.[0-9]+`)},
+	{Name: "win.ini", Re: regexp.MustCompile(`(?m)(?:^|>); for 16-bit app support\r?$`)},
 	{Name: "win.ini.fonts", Corroborating: true, Re: regexp.MustCompile(`(?m)^\[fonts\]\r?$`)},
 	{Name: "win.ini.mci", Corroborating: true, Re: regexp.MustCompile(`(?m)^\[mci extensions\]\r?$`)},
 	{Name: "win.ini.mapi", Corroborating: true, Re: regexp.MustCompile(`(?m)^MAPI=1\r?$`)},
 	{Name: "win.hosts", Re: regexp.MustCompile(`(?m)^# This is a sample HOSTS file used by Microsoft TCP/IP for Windows\.`)},
 	{Name: "win.bootini", Re: regexp.MustCompile(`(?m)^\[boot loader\]\r?$`)},
-}
+}, faInPage...)
 
 // trvDisclosure is the path-disclosure table, and it is THE HIGHEST-YIELD ORACLE THIS CLASS HAS
 // on a hardened application, because it fires when the application refused to open the file and
@@ -1032,7 +1033,10 @@ func (c traversalClassifier) Classify(ctx triage.ClassifyCtx) []triage.ClassVerd
 	// differ FROM EACH OTHER after the echo is stripped, which one shared block page cannot do.
 	// So a fired arm outranks the block reading, and a silent or unavailable one leaves it
 	// exactly where it was.
-	if faUniformBlock(faObsOf(honest), baselines[0]) {
+	live, disabled := faDisabledByBaseline(trvSignatures, baselines)
+	// Several names that do not exist share one error page. That is no block once another name came
+	// back as a file.
+	if faUniformBlock(faObsOf(honest), baselines[0]) && !lfiBlockRefutedByContent(honest, baselines, live) {
 		if v := trvBlindThreeWay(ctx.Route.Obs(), ctx.Route.Resolved(), ctx.Baseline.Stable,
 			ctx.Baseline.GateReason, ctx.Slot.Key, honest, ann, ords, skips); v != nil {
 			v[0].Reason += ". This endpoint also answered three or more of this class's distinct payloads " +
@@ -1053,7 +1057,6 @@ func (c traversalClassifier) Classify(ctx triage.ClassifyCtx) []triage.ClassVerd
 		return v
 	}
 
-	live, disabled := faDisabledByBaseline(trvSignatures, baselines)
 	if len(disabled) > 0 {
 		ann["signatures_disabled_by_baseline"] = disabled
 	}
@@ -1133,6 +1136,7 @@ func (c traversalClassifier) Classify(ctx triage.ClassifyCtx) []triage.ClassVerd
 	// ORACLE 1, rank 1: content, confirmed by the filename-tracking pair.
 	var hits []faSigHit
 	var hitProbes []triage.ProbeID
+	var hitOrdinal uint64
 	for _, o := range honest {
 		if o.ProbeID == trvC1 || o.ProbeID == trvNC1 || o.ProbeID == trvNC2 || o.ProbeID == trvNC4 {
 			continue
@@ -1155,6 +1159,9 @@ func (c traversalClassifier) Classify(ctx triage.ClassifyCtx) []triage.ClassVerd
 		}
 		if len(p) == 0 {
 			continue
+		}
+		if len(hits) == 0 {
+			hitOrdinal = o.Ordinal
 		}
 		hits = append(hits, p...)
 		hitProbes = append(hitProbes, o.ProbeID)
@@ -1191,7 +1198,7 @@ func (c traversalClassifier) Classify(ctx triage.ClassifyCtx) []triage.ClassVerd
 		v := one(triage.StateFinding, reason, "content_signature", grade, ords)
 		v[0].Untested = skips
 		v[0].Evidence = triage.TriageEvidence{
-			Ordinal: ords[0], Matched: hits[0].Matched, Offset: hits[0].Offset,
+			Ordinal: hitOrdinal, Matched: hits[0].Matched, Offset: hits[0].Offset,
 			Length: hits[0].Length, Phrase: hits[0].Name,
 		}
 		return v
@@ -1228,6 +1235,7 @@ func (c traversalClassifier) Classify(ctx triage.ClassifyCtx) []triage.ClassVerd
 					"page that happens to mention those names",
 				"directory_listing", triage.GradeMedium, ords)
 			v[0].Untested = skips
+			v[0].Evidence = triage.TriageEvidence{Ordinal: t10.Ordinal, Phrase: "directory_listing"}
 			return v
 		}
 	}
@@ -1243,6 +1251,7 @@ func (c traversalClassifier) Classify(ctx triage.ClassifyCtx) []triage.ClassVerd
 					"prefix. No OS file is involved and no passwd ladder could have seen this",
 				"store_error", triage.GradeMedium, ords)
 			v[0].Untested = skips
+			v[0].Evidence = triage.TriageEvidence{Ordinal: t9.Ordinal, Phrase: "store_error"}
 			return v
 		}
 		if trvKeySetGained(t9.Obs, base) {
@@ -1252,6 +1261,7 @@ func (c traversalClassifier) Classify(ctx triage.ClassifyCtx) []triage.ClassVerd
 					"the parameter rather than of an error",
 				"shape_differential", triage.GradeLow, ords)
 			v[0].Untested = skips
+			v[0].Evidence = triage.TriageEvidence{Ordinal: t9.Ordinal, Phrase: "shape_differential"}
 			return v
 		}
 	}
@@ -1450,6 +1460,7 @@ func trvBlindThreeWay(route triage.Observation, routeOK, stable bool, gateReason
 			Reason: "the three error conditions differ, but at least one pair's difference disappears " +
 				"once the echoed payload is removed, so the endpoint may be reflecting rather than opening",
 			Oracle: "blind_three_way", Grade: triage.GradeLow, Ordinals: ords,
+			Evidence:    triage.TriageEvidence{Ordinal: eacces.Ordinal, Phrase: "blind_three_way"},
 			Annotations: ann, Untested: skips, Label: trvLabel(ann),
 		}}
 		return v
@@ -1461,6 +1472,7 @@ func trvBlindThreeWay(route triage.Observation, routeOK, stable bool, gateReason
 			"was stripped, while './'+value reproduced the baseline. The application is performing a " +
 			"filesystem operation on attacker-named paths outside its directory. Nothing was read",
 		Oracle: "blind_three_way", Grade: triage.GradeMedium, Ordinals: ords,
+		Evidence:    triage.TriageEvidence{Ordinal: eacces.Ordinal, Phrase: "blind_three_way"},
 		Annotations: ann, Untested: skips, Label: trvLabel(ann),
 	}}
 }

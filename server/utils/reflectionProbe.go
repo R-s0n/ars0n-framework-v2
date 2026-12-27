@@ -80,6 +80,9 @@ const (
 	// reaches reflected_raw when the observed value ITSELF carried one of < > " ' and it came back
 	// intact, which is a measurement rather than an inference.
 	ReflectionObserved = "reflected_observed"
+	// ReflectionInLocation is a redirect whose address starts with the canary, or has it as its host:
+	// the input decides where the browser goes. It says nothing about XSS and grades as xss_unknown.
+	ReflectionInLocation = "reflected_in_location"
 	// ReflectionEncoded is the canary coming back with every dangerous character neutralised.
 	ReflectionEncoded = "reflected_encoded"
 	// ReflectionRaw is the canary coming back with at least one of < > " ' intact.
@@ -142,6 +145,7 @@ const (
 // gap: a fragment genuinely cannot be asked this way, and never will be.
 var reflectionStatusRanking = []string{
 	ReflectionRaw,
+	ReflectionInLocation,
 	// INSERTED, not appended, and inserting a NEW value cannot change any pre-existing pairwise
 	// comparison: every status that outranked another before still does. It sits above
 	// reflected_encoded because the two are an unknown and an answer. reflected_encoded is the
@@ -476,6 +480,12 @@ func ClassifyReflectionResponse(token string, resp ScanResponse) ReflectionOutco
 		out.Detail = "http_" + strconv.Itoa(resp.Status) + ": this status carries no body by definition, so " +
 			"there was nothing to search."
 		return out
+	case resp.Status >= 300 && resp.Status < 400 && reflectionPicksDestination(token, resp.Location):
+		out.Status = ReflectionInLocation
+		out.Evidence = "Location: " + strings.TrimSpace(resp.Location)
+		out.Detail = "http_" + strconv.Itoa(resp.Status) + ": the endpoint redirected" + reflectionLocationSuffix(resp) +
+			", so this input decides where the browser goes. Try an address on another site."
+		return out
 	case resp.Status >= 300 && resp.Status < 400:
 		out.Status = ReflectionBlocked
 		out.Detail = "http_" + strconv.Itoa(resp.Status) + ": the endpoint redirected instead of answering" +
@@ -512,6 +522,24 @@ func ClassifyReflectionResponse(token string, resp ScanResponse) ReflectionOutco
 		"Note that an input filter which drops the parameter entirely looks identical to an endpoint " +
 		"that does not echo it."
 	return out
+}
+
+// reflectionPicksDestination reports whether the canary stands at the start of the address or in its
+// host. Further along, as in /login?next=<canary>, the site still chooses where the browser goes.
+func reflectionPicksDestination(token, location string) bool {
+	location = strings.TrimSpace(location)
+	if strings.HasPrefix(location, token) {
+		return true
+	}
+	_, rest, ok := strings.Cut(location, "//")
+	if !ok || strings.ContainsAny(location[:len(location)-len(rest)-2], "/?#") {
+		return false
+	}
+	host := rest
+	if i := strings.IndexAny(host, "/?#"); i >= 0 {
+		host = host[:i]
+	}
+	return strings.Contains(host, token)
 }
 
 // reflectionLocationSuffix names the redirect target when there is one, because "redirected to
@@ -1042,10 +1070,9 @@ func BuildReflectionProbeTargetsWithPlan(v VectorInput, needsCredential bool,
 
 	if v.InsertionPoint == "path" {
 		token := ReflectionCanaryToken(v.VectorID, "")
-		probeURL, ok := reflectionPathProbeURL(base, ReflectionCanaryPayload(token))
-		if !ok {
-			return nil
-		}
+		// Percent encoded, because < > " ' are not legal raw in a path. An application that echoes the
+		// still-encoded form did not decode the payload, and is graded as encoded.
+		probeURL := v.markPathSegment(url.PathEscape(ReflectionCanaryPayload(token)), true)
 		return []ReflectionProbeTarget{{
 			VectorID: v.VectorID, InsertionPoint: "path", Method: method,
 			Token: token, URL: probeURL, NeedsCredential: needsCredential,
@@ -1474,52 +1501,6 @@ func ReflectionCredentialNames(auth *ScopedAuthMaterial) (cookies, headers map[s
 	return cookies, headers
 }
 
-// reflectionPathProbeURL puts the canary in the LAST path segment, which for a path vector is the
-// input: there is no -p equivalent because the segment has no name.
-//
-// The last NON-EMPTY segment, so a trailing slash does not put the payload in the empty string after
-// it, where the application sees nothing. A path that is bare "/" gets the canary appended as a new
-// segment, because a vector recorded against the root still names the root as the thing to test.
-//
-// Percent encoded, because < > " ' are not legal raw in a path and Go's transport would have to
-// guess. An application that echoes the still-encoded form is then correctly graded as encoded: it
-// did not decode our payload, so our payload is not in its output.
-func reflectionPathProbeURL(base, payload string) (string, bool) {
-	pathPart, queryPart, hasQuery := strings.Cut(base, "?")
-	scheme, rest, hasScheme := strings.Cut(pathPart, "://")
-	if !hasScheme {
-		return "", false
-	}
-	host, path, hasPath := strings.Cut(rest, "/")
-	escaped := url.PathEscape(payload)
-	if !hasPath || strings.Trim(path, "/") == "" {
-		out := scheme + "://" + host + "/" + escaped
-		if hasQuery {
-			out += "?" + queryPart
-		}
-		return out, true
-	}
-
-	segments := strings.Split(path, "/")
-	replaced := false
-	for i := len(segments) - 1; i >= 0; i-- {
-		if segments[i] == "" {
-			continue
-		}
-		segments[i] = escaped
-		replaced = true
-		break
-	}
-	if !replaced {
-		return "", false
-	}
-	out := scheme + "://" + host + "/" + strings.Join(segments, "/")
-	if hasQuery {
-		out += "?" + queryPart
-	}
-	return out, true
-}
-
 // ReflectionRequestSender is the one method this probe needs, so a test can count requests instead
 // of reading the code and hoping. *ScanClient satisfies it.
 //
@@ -1569,6 +1550,17 @@ func ProbeReflection(ctx context.Context, sender ReflectionRequestSender, target
 				"probe never sends a " + strings.ToUpper(strings.TrimSpace(target.Method)) +
 				". The passive pass reads this input out of the stored request and response " +
 				"instead. No request was sent.",
+		}
+	}
+
+	// A GET can change data too, and its name is what gives it away: /deleteUser?id=7.
+	if u, err := url.Parse(target.URL); err == nil && flowDetectNamesAWrite(u.Path) {
+		return ReflectionOutcome{
+			InsertionPoint: target.InsertionPoint,
+			Status:         ReflectionProbeRefused,
+			Detail: "would_mutate(" + strings.ToUpper(strings.TrimSpace(target.Method)) + "): the endpoint " +
+				"name says it changes something, so no request was sent. The passive pass reads this input " +
+				"out of the stored request and response instead.",
 		}
 	}
 
