@@ -265,7 +265,10 @@ export default function SettingsModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(settings),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.message || `HTTP ${res.status}`);
+      }
       setFeedbackFor(panelId, 'success', successText);
     } catch (err) {
       setFeedbackFor(panelId, 'danger', `Could not save settings: ${err.message}`);
