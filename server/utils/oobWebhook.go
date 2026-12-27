@@ -241,7 +241,7 @@ func GetOOBWebhookSettings(w http.ResponseWriter, r *http.Request) {
 				"auto_poll":   true,
 				"wildcard":    true,
 				"docs_url":    "https://rs0n.io/docs/api",
-				"description": "Encrypted *.rs0n.observer collector with API-key auto-sync, wildcard DNS canaries, and cursor polling.",
+				"description": "A private collector from rs0n.io. An API key fills in the other fields.",
 			},
 			{
 				"id":          OOBProviderWebhookSite,
@@ -249,7 +249,7 @@ func GetOOBWebhookSettings(w http.ResponseWriter, r *http.Request) {
 				"protocols":   []string{"HTTP", "HTTPS"},
 				"auto_poll":   true,
 				"wildcard":    false,
-				"description": "Guided listener and token requests URL setup with optional Api-Key header.",
+				"description": "A free public inbox. Paste its address to fill in the other fields.",
 			},
 			{
 				"id":          OOBProviderInteractsh,
@@ -257,7 +257,7 @@ func GetOOBWebhookSettings(w http.ResponseWriter, r *http.Request) {
 				"protocols":   []string{"DNS", "HTTP", "HTTPS"},
 				"auto_poll":   true,
 				"wildcard":    true,
-				"description": "Use a self-hosted or public Interactsh server paired with an HTTP results endpoint.",
+				"description": "Your own or a public Interactsh server with a URL that returns the received requests.",
 			},
 			{
 				"id":          OOBProviderBurpCollaborator,
@@ -265,7 +265,7 @@ func GetOOBWebhookSettings(w http.ResponseWriter, r *http.Request) {
 				"protocols":   []string{"DNS", "HTTP", "HTTPS"},
 				"auto_poll":   false,
 				"wildcard":    true,
-				"description": "Listener URL for Collaborator payloads (pair with a custom poll proxy for automated callback collection).",
+				"description": "Uses your Collaborator address. The received requests appear in Burp.",
 			},
 			{
 				"id":          OOBProviderCustom,
@@ -273,7 +273,7 @@ func GetOOBWebhookSettings(w http.ResponseWriter, r *http.Request) {
 				"protocols":   []string{"HTTP", "HTTPS", "DNS"},
 				"auto_poll":   true,
 				"wildcard":    false,
-				"description": "Any internet-reachable listener paired with any JSON or plain-text results endpoint and optional auth header.",
+				"description": "Any server that the target can reach, with a URL that returns the received requests.",
 			},
 		},
 	})
@@ -365,12 +365,12 @@ func SaveOOBWebhookSettings(w http.ResponseWriter, r *http.Request) {
 
 	encAuthHeader, encErr := EncryptSecretString("oob_webhook_settings", "global", "auth_header", authHeader)
 	if encErr != nil {
-		writeJSONError(w, http.StatusInternalServerError, "crypto_error", "Failed to encrypt OOB auth header.")
+		writeJSONError(w, http.StatusInternalServerError, "crypto_error", "Could not save the header.")
 		return
 	}
 	encAPIKey, encErr := EncryptSecretString("oob_webhook_settings", "global", "api_key", apiKey)
 	if encErr != nil {
-		writeJSONError(w, http.StatusInternalServerError, "crypto_error", "Failed to encrypt OOB API key.")
+		writeJSONError(w, http.StatusInternalServerError, "crypto_error", "Could not save the API key.")
 		return
 	}
 
@@ -389,7 +389,7 @@ func SaveOOBWebhookSettings(w http.ResponseWriter, r *http.Request) {
 		       updated_at = NOW()`,
 		provider, listen, results, encAuthHeader, encAPIKey, label, host, encMode, wildcard, pollAfter,
 	); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "db_error", "Failed to save OOB webhook settings.")
+		writeJSONError(w, http.StatusInternalServerError, "db_error", "Could not save the webhook settings.")
 		return
 	}
 
@@ -482,7 +482,7 @@ func SyncRs0nWebhookCollector(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
 			"ok":            true,
 			"has_collector": false,
-			"message":       "API key verified, but this account does not have a webhook collector yet. Choose a subdomain label below to provision one.",
+			"message":       "The API key works, but this account has no collector yet. Create one below.",
 		})
 		return
 	}
@@ -503,7 +503,7 @@ func SyncRs0nWebhookCollector(w http.ResponseWriter, r *http.Request) {
 
 	var warning string
 	if parsed.Collector.EncryptionMode == "client" {
-		warning = "This collector is currently in client-side encryption mode. Automated framework callback polling requires server-mode decryption so the scanner can match canary tokens."
+		warning = "This collector encrypts requests in the browser, so scans cannot read them. Set its encryption mode to server at rs0n.io."
 	}
 
 	json.NewEncoder(w).Encode(map[string]any{
@@ -534,7 +534,7 @@ func CreateRs0nWebhookCollector(w http.ResponseWriter, r *http.Request) {
 	apiKey := resolveRs0nAPIKey(r.Context(), req.APIKey)
 	label := strings.ToLower(strings.TrimSpace(req.Label))
 	if apiKey == "" || label == "" {
-		writeJSONError(w, http.StatusBadRequest, "missing_fields", "Both api_key and subdomain label (3-32 lowercase alphanumeric/hyphen chars) are required.")
+		writeJSONError(w, http.StatusBadRequest, "missing_fields", "Enter an API key and a name of 3 to 32 lowercase letters, numbers or hyphens.")
 		return
 	}
 
@@ -624,7 +624,7 @@ func TestOOBWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if results == "" {
-		writeJSONError(w, http.StatusBadRequest, "missing_results_url", "Provide a Results URL (or configure an rs0n.io API key) before testing.")
+		writeJSONError(w, http.StatusBadRequest, "missing_results_url", "Enter the URL with the received requests, or an rs0n.io API key, before you test.")
 		return
 	}
 
@@ -666,7 +666,7 @@ func TestOOBWebhook(w http.ResponseWriter, r *http.Request) {
 			}
 			resp, probeErr := probeClient.Do(probeReq)
 			if probeErr != nil {
-				canaryNote = "Results inbox is readable, but the live canary GET to the listener failed: " + probeErr.Error()
+				canaryNote = "The received requests can be read, but the test request to the webhook failed: " + probeErr.Error()
 			} else {
 				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 				resp.Body.Close()
@@ -676,12 +676,12 @@ func TestOOBWebhook(w http.ResponseWriter, r *http.Request) {
 					hits, pollErr := CheckWebhookResultsSince(r.Context(), testSettings, map[string]string{canary: "selftest"}, since)
 					if pollErr == nil && len(hits) > 0 {
 						roundTripOK = true
-						canaryNote = fmt.Sprintf("Verified end-to-end callback capture (%s).", hits[0].DetailOrDefault("HTTP callback received"))
+						canaryNote = fmt.Sprintf("The webhook works (%s).", hits[0].DetailOrDefault("HTTP callback received"))
 						break
 					}
 				}
 				if !roundTripOK && canaryNote == "" {
-					canaryNote = "Results endpoint returned HTTP 200 and the listener accepted our canary GET, but the canary did not appear within 3s. If your collector is in client-side encryption mode or has a longer ingest delay, verify encryption mode is set to server."
+					canaryNote = "The webhook accepted the test request, but it did not show up within 3 seconds. Try again, and check that the encryption mode of the collector is set to server."
 				}
 			}
 		}
@@ -731,12 +731,12 @@ func matchRs0nCaptureBody(body []byte, tokens map[string]string) ([]WebhookHit, 
 			Record     *struct {
 				Protocol string `json:"protocol"`
 				HTTP     *struct {
-					Method   string            `json:"method"`
-					Path     string            `json:"path"`
-					RawQuery string            `json:"rawQuery"`
-					Host     string            `json:"host"`
-					Headers  map[string]any    `json:"headers"`
-					Body     string            `json:"body"`
+					Method   string         `json:"method"`
+					Path     string         `json:"path"`
+					RawQuery string         `json:"rawQuery"`
+					Host     string         `json:"host"`
+					Headers  map[string]any `json:"headers"`
+					Body     string         `json:"body"`
 				} `json:"http"`
 				DNS *struct {
 					QName      string   `json:"qname"`
