@@ -736,14 +736,15 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
     }
     setAddingUrls((prev) => new Set(prev).add(urlObj.id));
     try {
-      await addChildScopeTarget({
+      const added = await addChildScopeTarget({
         parentId,
         type: 'URL',
         value: urlObj.url,
       });
       await fetchExistingScopeTargets();
       if (fetchScopeTargets) await fetchScopeTargets();
-      showToast(`Added ${urlObj.url} as a URL scope target`, 'success');
+      if (added) showToast(`Added ${urlObj.url} as a URL scope target`, 'success');
+      else showToast(`${urlObj.url} is already a URL scope target`, 'info');
     } catch (error) {
       showToast(`Failed to add ${urlObj.url} as scope target: ${error.message}`, 'danger');
     } finally {

@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateSublist3rScan = async (
   activeTarget,
@@ -35,10 +35,7 @@ const initiateSublist3rScan = async (
       }
     );
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Failed to initiate Sublist3r scan: ${errorText}`);
-    }
+    await throwIfRefused(response);
 
     const data = await response.json();
 
@@ -58,8 +55,6 @@ const initiateSublist3rScan = async (
     notifyScanError('Passive OSINT scan', error);
     console.error('Error initiating Sublist3r scan:', error);
     setIsSublist3rScanning(false);
-    setMostRecentSublist3rScan(null);
-    setMostRecentSublist3rScanStatus(null);
     return false;
   }
 };

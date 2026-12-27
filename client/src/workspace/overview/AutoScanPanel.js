@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ActionBar, Button, InlineConfirm, MetricGrid, StatusPill } from '../../components/ui';
+import { ActionBar, Button, Callout, InlineConfirm, MetricGrid, StatusPill } from '../../components/ui';
 import { useNow } from '../../scan/useNow';
 import { AUTO_SCAN_SECTIONS } from '../../utils/autoScanConstants';
 import {
@@ -151,6 +151,12 @@ export default function AutoScanPanel({ autoScan: autoScanProp = null, ws: wsPro
         </div>
         <StatusPill {...pillProps} />
       </div>
+
+      {autoScan.endMessage && (
+        <Callout tone={status === 'failed' ? 'danger' : 'warning'} compact>
+          {autoScan.endMessage}
+        </Callout>
+      )}
 
       <MetricGrid metrics={metrics} variant="card" />
 

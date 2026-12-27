@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateSecurityTrailsCompanyScan = async (
   activeTarget,
@@ -30,9 +30,7 @@ const initiateSecurityTrailsCompanyScan = async (
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate SecurityTrails Company scan');
-    }
+    await throwIfRefused(response);
 
     const data = await response.json();
     console.log('[SECURITYTRAILS-COMPANY] Scan initiated with ID:', data.scan_id);
