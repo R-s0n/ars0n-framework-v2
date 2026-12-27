@@ -540,7 +540,7 @@ func resolveFlowField(field flowFieldRef, ctx FlowEvalContext) (flowFieldValue, 
 		}
 		return flowFieldValue{Present: true, Texts: values}, ""
 	}
-	return flowFieldValue{}, fmt.Sprintf("%q is not a field this evaluator knows", field.Kind)
+	return flowFieldValue{}, fmt.Sprintf("%q is not a field that a condition can check", field.Kind)
 }
 
 // evaluateFlowExpr applies one operator. Never panics: every failure is a (false, problem).
@@ -557,7 +557,7 @@ func evaluateFlowExpr(expr flowConditionExpr, ctx FlowEvalContext) (bool, string
 	case ">", "<", ">=", "<=":
 		want, err := strconv.ParseFloat(expr.Value, 64)
 		if err != nil {
-			return false, fmt.Sprintf("%s only compares numbers and %q is not one", expr.Op, expr.Value)
+			return false, fmt.Sprintf("%s compares numbers, and %q is not a number", expr.Op, expr.Value)
 		}
 		nums, ok := numericFlowValues(value)
 		if !ok {
@@ -624,7 +624,7 @@ func evaluateFlowExpr(expr flowConditionExpr, ctx FlowEvalContext) (bool, string
 		return false, ""
 	}
 
-	return false, fmt.Sprintf("%q is not an operator this evaluator knows", expr.Op)
+	return false, fmt.Sprintf("%q is not an operator that a condition can use", expr.Op)
 }
 
 func compareFlowNumbers(got float64, op string, want float64) bool {
@@ -695,9 +695,9 @@ func ValidateFlowConditions(conds []FlowCondition, steps []FlowGraphStep) string
 			// THE RULE THAT IS NOT A STYLE PREFERENCE. A catch-all matches everything, so every
 			// condition after it is dead code that the operator can still see in the list.
 			return fmt.Sprintf(
-				"condition %d is the catch-all (%s), and %d condition(s) come after it. A catch-all "+
-					"matches everything, so those would never run. Move it to the end.",
-				i+1, strings.TrimSpace(cond.When), len(conds)-i-1)
+				"condition %d is a catch-all (%s) and always matches, so the conditions after it are never "+
+					"checked. Move it to the end.",
+				i+1, strings.TrimSpace(cond.When))
 		}
 
 		action := normalizeFlowAction(cond.Then)
@@ -709,7 +709,7 @@ func ValidateFlowConditions(conds []FlowCondition, steps []FlowGraphStep) string
 
 		if action == FlowActionGoto {
 			if strings.TrimSpace(cond.Target) == "" {
-				return fmt.Sprintf("condition %d is a goto with no target: name the step to jump to", i+1)
+				return fmt.Sprintf("condition %d does not say which step to go to", i+1)
 			}
 			if len(steps) > 0 {
 				if _, problem := resolveFlowStepTarget(cond.Target, steps); problem != "" {
@@ -719,8 +719,8 @@ func ValidateFlowConditions(conds []FlowCondition, steps []FlowGraphStep) string
 		}
 		if action != FlowActionGoto && strings.TrimSpace(cond.Target) != "" {
 			return fmt.Sprintf(
-				"condition %d names a target but its action is %s, and only goto jumps to a step. "+
-					"Either change the action or remove the target.", i+1, action)
+				"condition %d names a step to go to, but its action is %s. Change the action to goto or remove "+
+					"the step.", i+1, action)
 		}
 	}
 	return ""
@@ -742,7 +742,7 @@ func isKnownFlowAction(action string) bool {
 func resolveFlowStepTarget(target string, steps []FlowGraphStep) (int, string) {
 	want := strings.ToLower(strings.TrimSpace(target))
 	if want == "" {
-		return -1, "a goto needs a target step"
+		return -1, "no step to go to was picked"
 	}
 	for i, s := range steps {
 		if strings.ToLower(s.ID) == want {
@@ -764,10 +764,10 @@ func resolveFlowStepTarget(target string, steps []FlowGraphStep) (int, string) {
 		return found, ""
 	case count > 1:
 		return -1, fmt.Sprintf(
-			"%d steps are called %q, so a goto naming it has no single destination. Use the step id.",
+			"%d steps are called %q, so it is not clear which one to go to. Use the id of the step.",
 			count, strings.TrimSpace(target))
 	}
-	return -1, fmt.Sprintf("no step in this flow is called %q, so the goto has nowhere to jump to",
+	return -1, fmt.Sprintf("this flow has no step called %q",
 		strings.TrimSpace(target))
 }
 
@@ -791,7 +791,7 @@ func DetectFlowConditionCycles(steps []FlowGraphStep) []string {
 		labels[i] = map[int]string{}
 		if i+1 < n {
 			edges[i] = append(edges[i], i+1)
-			labels[i][i+1] = "falls through to"
+			labels[i][i+1] = "goes on to the next step"
 		}
 		for _, cond := range steps[i].Conditions {
 			switch normalizeFlowAction(cond.Then) {
@@ -804,7 +804,7 @@ func DetectFlowConditionCycles(steps []FlowGraphStep) []string {
 					continue
 				}
 				edges[i] = append(edges[i], to)
-				labels[i][to] = "jumps here when " + strings.TrimSpace(cond.When)
+				labels[i][to] = "goes there when " + strings.TrimSpace(cond.When)
 			}
 		}
 	}
@@ -863,15 +863,13 @@ func describeFlowCycle(cycle []int, steps []FlowGraphStep, labels []map[int]stri
 	last := cycle[len(cycle)-1]
 	how := labels[last][cycle[0]]
 	if how == "" {
-		how = "jumps back"
+		how = "goes back"
 	}
 	if len(cycle) == 1 {
-		return fmt.Sprintf("%s can run again forever: it %s. The retry cap and the per-step "+
-			"execution cap will stop it, but the run will end on a cap rather than on your flow.",
+		return fmt.Sprintf("%s can repeat itself: it %s. A run stops when it reaches one of its limits.",
 			flowStepLabel(steps[cycle[0]], cycle[0]), how)
 	}
-	return fmt.Sprintf("these steps form a loop: %s (%s %s). That is allowed, and the executed-step "+
-		"budget will stop it, but a run that ends on a cap ends without an answer.",
+	return fmt.Sprintf("These steps can repeat: %s (%s %s). A run stops when it reaches one of its limits.",
 		strings.Join(names, " -> "), flowStepLabel(steps[last], last), how)
 }
 
@@ -1161,14 +1159,14 @@ func runRequestFlowConditional(flow RequestFlow, steps []RequestFlowStep, rails 
 	for index >= 0 && index < len(steps) {
 		if deps.now().After(deadline) {
 			return stop(flowOutcomeCapped, FlowStopWallClock, fmt.Sprintf(
-				"stopped: the run hit the WALL CLOCK cap of %d seconds after %d executed step(s). "+
-					"Nothing further was sent.", caps.WallClockS, result.Executions))
+				"The run reached its time limit of %d seconds after %s. Nothing more was sent.",
+				caps.WallClockS, plural(result.Executions, "step")))
 		}
 		if result.Executions >= caps.MaxExecutions {
 			return stop(flowOutcomeCapped, FlowStopMaxExecutions, fmt.Sprintf(
-				"stopped: the run hit the MAX EXECUTED STEPS cap of %d. This counts executions, not "+
-					"steps, so a flow that jumps backwards reaches it even though it has only %d step(s). "+
-					"Nothing further was sent.", caps.MaxExecutions, len(steps)))
+				"The run reached its limit of %d steps, so nothing more was sent. A step counts every time it "+
+					"runs. This flow has %s, so a condition probably goes back to an earlier step.",
+				caps.MaxExecutions, plural(len(steps), "step")))
 		}
 
 		step := steps[index]
@@ -1177,8 +1175,8 @@ func runRequestFlowConditional(flow RequestFlow, steps []RequestFlowStep, rails 
 		// number of entries in its trace. A run whose own numbers disagree is one nobody can read.
 		if perStep[step.ID]+1 > caps.PerStepMaxExecutions {
 			return stop(flowOutcomeCapped, FlowStopPerStepCap, fmt.Sprintf(
-				"stopped: step %q hit the PER-STEP EXECUTION CAP of %d. A condition keeps returning to "+
-					"it. Nothing further was sent.", flowStepDisplayName(step), caps.PerStepMaxExecutions))
+				"Step %q reached its limit of %d times in one run, because a condition keeps going back to "+
+					"it. Nothing more was sent.", flowStepDisplayName(step), caps.PerStepMaxExecutions))
 		}
 		perStep[step.ID]++
 		result.Executions++
@@ -1199,11 +1197,11 @@ func runRequestFlowConditional(flow RequestFlow, steps []RequestFlowStep, rails 
 		// step that produced no response cannot be branched on.
 		if !step.Enabled {
 			entry.Skipped = true
-			entry.SkipReason = "this step is turned off, so it was not sent"
+			entry.SkipReason = "This step is turned off, so it was not sent."
 			if len(step.Conditions) > 0 {
 				entry.Notes = append(entry.Notes, fmt.Sprintf(
-					"%d condition(s) on this step were not evaluated, because a step that was not sent "+
-						"has no response to judge", len(step.Conditions)))
+					"Its %s could not be checked, because there is no response.",
+					plural(len(step.Conditions), "condition")))
 			}
 			result.Trace = append(result.Trace, entry)
 			index++
@@ -1233,7 +1231,7 @@ func runRequestFlowConditional(flow RequestFlow, steps []RequestFlowStep, rails 
 			}
 			entry.Refusal = refusal
 			entry.Notes = append(entry.Notes,
-				"conditions on this step were not evaluated, because it was not sent")
+				"Its conditions were not checked, because there is no response.")
 			result.Trace = append(result.Trace, entry)
 			index++
 			attempt = 1
@@ -1242,9 +1240,9 @@ func runRequestFlowConditional(flow RequestFlow, steps []RequestFlowStep, rails 
 
 		if result.RequestsSent >= caps.MaxRequests {
 			return stop(flowOutcomeCapped, FlowStopRequestBudget, fmt.Sprintf(
-				"stopped: the run hit this target's ENGAGEMENT REQUEST BUDGET of %d request(s). That "+
-					"is the programme's number, set in the engagement config, not a flow setting.",
-				caps.MaxRequests))
+				"The run reached the request limit of this target, %s for one run. Nothing more was sent. "+
+					"The limit is Max requests per run in the flow settings.",
+				plural(caps.MaxRequests, "request")))
 		}
 
 		// The engagement rate limit, applied to EVERY request the runner sends, loop or not.
@@ -1301,7 +1299,7 @@ func runRequestFlowConditional(flow RequestFlow, steps []RequestFlowStep, rails 
 		}
 		for i, outcome := range outcomes {
 			if !outcome.Matched && i < len(step.Extractions) && !step.Extractions[i].Optional {
-				problems = append(problems, "capture "+outcome.Name+": "+outcome.Problem)
+				problems = append(problems, "value "+outcome.Name+": "+outcome.Problem)
 			}
 		}
 		if len(problems) > 0 {
@@ -1337,7 +1335,7 @@ func runRequestFlowConditional(flow RequestFlow, steps []RequestFlowStep, rails 
 			result.Trace = append(result.Trace, entry)
 			detail := strings.TrimSpace(match.Message)
 			if detail == "" {
-				detail = fmt.Sprintf("stopped: a condition on step %q ended the run (%s)",
+				detail = fmt.Sprintf("A condition of step %q stopped the run (%s).",
 					flowStepDisplayName(step), match.When)
 			}
 			return stop(flowOutcomeStopped, FlowStopByCondition, detail)
@@ -1346,22 +1344,22 @@ func runRequestFlowConditional(flow RequestFlow, steps []RequestFlowStep, rails 
 			result.Trace = append(result.Trace, entry)
 			detail := strings.TrimSpace(match.Message)
 			if detail == "" {
-				detail = fmt.Sprintf("failed: a condition on step %q ended the run (%s)",
+				detail = fmt.Sprintf("A condition of step %q ended the run as failed (%s).",
 					flowStepDisplayName(step), match.When)
 			}
 			return stop(flowOutcomeFailed, FlowStopFailed, detail)
 
 		case FlowActionRetry:
 			if retriesUsed[step.ID] >= caps.RetryCap {
-				entry.Notes = append(entry.Notes, "the retry cap was already used up on this step")
+				entry.Notes = append(entry.Notes, "All retries of this step were already used.")
 				result.Trace = append(result.Trace, entry)
 				return stop(flowOutcomeCapped, FlowStopRetryCap, fmt.Sprintf(
-					"stopped: step %q hit the RETRY CAP of %d. Its condition asked to retry again and "+
-						"the run stopped instead. Nothing further was sent.",
-					flowStepDisplayName(step), caps.RetryCap))
+					"Step %q was sent again %s, which is the limit, and its condition still asked for one "+
+						"more. Nothing more was sent.",
+					flowStepDisplayName(step), plural(caps.RetryCap, "time")))
 			}
 			retriesUsed[step.ID]++
-			entry.Notes = append(entry.Notes, fmt.Sprintf("retrying in %dms (retry %d of %d)",
+			entry.Notes = append(entry.Notes, fmt.Sprintf("Sent again after %d ms, retry %d of %d.",
 				caps.RetryDelayMs, retriesUsed[step.ID], caps.RetryCap))
 			result.Trace = append(result.Trace, entry)
 			deps.sleep(time.Duration(caps.RetryDelayMs) * time.Millisecond)
@@ -1374,7 +1372,7 @@ func runRequestFlowConditional(flow RequestFlow, steps []RequestFlowStep, rails 
 				entry.Notes = append(entry.Notes, problem)
 				result.Trace = append(result.Trace, entry)
 				return stop(flowOutcomeFailed, FlowStopGotoMissing, fmt.Sprintf(
-					"stopped: a condition on step %q jumps to %q and %s. Nothing further was sent.",
+					"A condition of step %q goes to %q, but %s. Nothing more was sent.",
 					flowStepDisplayName(step), match.Target, problem))
 			}
 			entry.ActionTarget = steps[to].ID
@@ -1394,8 +1392,7 @@ func runRequestFlowConditional(flow RequestFlow, steps []RequestFlowStep, rails 
 	result.Finished = deps.now()
 	result.StopReason = FlowStopCompleted
 	result.StopDetail = fmt.Sprintf(
-		"the flow ran to the end: %s run, %s sent.",
-		plural(result.Executions, "step"), plural(result.RequestsSent, "request"))
+		"The flow ran to the end and sent %s.", plural(result.RequestsSent, "request"))
 	return result
 }
 

@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Form, Spinner } from 'react-bootstrap';
-import { Button } from './ui';
+import { Button, Callout, FormField, Spin } from './ui';
+import { formatExactTime } from '../utils/formatters';
 
 // Ad hoc notes on ONE threat: what the operator worked out while reading and testing it.
 //
@@ -42,11 +42,6 @@ const relativeTime = (value) => {
   const days = Math.round(hours / 24);
   if (days < 30) return `${days}d ago`;
   return new Date(t).toISOString().slice(0, 10);
-};
-
-const exactTime = (value) => {
-  const t = Date.parse(value);
-  return Number.isFinite(t) ? new Date(t).toLocaleString() : '';
 };
 
 // How much body text is shown before the row offers to expand. A note is unbounded prose and several
@@ -157,242 +152,118 @@ const ThreatNotes = ({
   };
 
   const editor = (
-    <div className="mt-2 px-2 py-2" style={{ backgroundColor: 'var(--flow-card-bg)', border: '1px solid var(--border-subtle)', borderRadius: '0.25rem' }}>
-      <Form.Control
-        size="sm"
-        data-bs-theme="dark"
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
-        placeholder="Note title"
-        aria-label="Note title"
-        isInvalid={triedSave && titleMissing}
-        className="mb-2"
-        style={{ fontSize: '0.8rem' }}
-      />
-      {triedSave && titleMissing && (
-        <div className="text-warning mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
-          A note needs a title. It is what this note is findable by later.
-        </div>
-      )}
-      <Form.Control
-        as="textarea"
-        rows={4}
-        size="sm"
-        data-bs-theme="dark"
-        value={content}
-        onChange={(e) => setContent(e.target.value)}
-        placeholder="What you worked out about this threat"
-        aria-label="Note content"
-        style={{ fontSize: '0.78rem' }}
-      />
-      <div className="d-flex align-items-center flex-wrap mt-2" style={{ gap: '0.6rem' }}>
-        <Button
-          tier="secondary"
-          size="sm"
-          disabled={busy}
-          onClick={save}
-        >
-          {busy ? <Spinner animation="border" size="sm" /> : (editing === ADDING ? 'Save note' : 'Save changes')}
+    <div className="af-threat-row-main is-form">
+      <FormField label="Title" error={triedSave && titleMissing ? 'Enter a title.' : null}>
+        {(field) => (
+          <input {...field} type="text" className="af-rq-field w-100" value={title} onChange={(e) => setTitle(e.target.value)} />
+        )}
+      </FormField>
+      <FormField label="Note" hint="You can leave this empty.">
+        {(field) => (
+          <textarea {...field} rows={4} className="af-rq-field" value={content} onChange={(e) => setContent(e.target.value)} />
+        )}
+      </FormField>
+      <div className="af-rq-line">
+        <Button tier="secondary" size="sm" busy={busy} busyLabel="Saving" onClick={save}>
+          {editing === ADDING ? 'Save note' : 'Save changes'}
         </Button>
-        <Button
-          tier="link"
-          size="sm"
-          disabled={busy}
-          onClick={closeEditor}
-        >
-          Cancel
-        </Button>
-        <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
-          A note with no body is fine. The title on its own is a note.
-        </span>
+        <Button tier="ghost" size="sm" disabled={busy} onClick={closeEditor}>Cancel</Button>
       </div>
     </div>
   );
 
+  const renderNote = (note) => {
+    const id = String(note.id);
+    if (editing === id) return <div key={id} className="af-threat-row">{editor}</div>;
+    const body = String(note.content == null ? '' : note.content);
+    const long = body.length > PREVIEW_CHARS;
+    return (
+      <div key={id} className="af-threat-row">
+        <div className="af-threat-row-main">
+          <div className="af-rq-line">
+            <span className="af-rq-name">{note.title}</span>
+            <span className="af-rq-meta" title={formatExactTime(note.updated_at, { empty: '' })}>
+              Changed {relativeTime(note.updated_at)}
+            </span>
+          </div>
+          {body && (
+            <p className="af-threat-text">
+              {long && !expanded[id] ? `${body.slice(0, PREVIEW_CHARS)}...` : body}
+            </p>
+          )}
+          {long && (
+            <div>
+              <Button tier="link" size="sm" onClick={() => setExpanded((prev) => ({ ...prev, [id]: !prev[id] }))}>
+                {expanded[id] ? 'Show less' : 'Show more'}
+              </Button>
+            </div>
+          )}
+        </div>
+        {confirmId === id ? (
+          <div className="af-rq-line is-tight">
+            <span className="af-rq-meta">This cannot be undone.</span>
+            <Button tier="danger" size="sm" disabled={busy} onClick={() => remove(note)}>Delete note</Button>
+            <Button tier="ghost" size="sm" disabled={busy} onClick={() => setConfirmId('')}>Keep</Button>
+          </div>
+        ) : (
+          <>
+            {/* Off while another note is open, because opening this one would throw that text away. */}
+            {onUpdate && (
+              <Button
+                tier="ghost"
+                size="sm"
+                disabled={busy || editing !== ''}
+                title={editing !== '' ? 'Save or cancel the open note first.' : undefined}
+                onClick={() => startEdit(note)}
+              >
+                Edit
+              </Button>
+            )}
+            {onDelete && (
+              <Button tier="ghost" size="sm" disabled={busy} onClick={() => setConfirmId(id)}>Delete</Button>
+            )}
+          </>
+        )}
+      </div>
+    );
+  };
+
   return (
-    <div className="mt-3 pt-3 border-top border-secondary">
-      <div className="d-flex align-items-center flex-wrap" style={{ gap: '0.6rem' }}>
+    <div className="af-threat-section">
+      <div className="af-rq-line">
         <Button
-          tier="link"
+          tier="ghost"
           size="sm"
-          style={{ letterSpacing: '0.04em', color: 'var(--info-icon)' }}
+          className="af-threat-toggle"
+          icon={open ? 'bi-chevron-down' : 'bi-chevron-right'}
           onClick={toggle}
           aria-expanded={open}
-          title="Your own notes on this threat. Stored on the threat, and deleted with it."
         >
-          <i className={`bi ${open ? 'bi-chevron-down' : 'bi-chevron-right'} me-1`} />
-          {/* The count appears only once the read has happened. Before that the toggle says nothing
-              about how many notes there are, because it does not know and "0" would be a claim. */}
-          NOTES{loaded ? ` (${notes.length})` : ''}
+          {/* No number before the notes were read, because "0" would be wrong. */}
+          Notes{loaded ? ` (${notes.length})` : ''}
         </Button>
-        {loading && <Spinner animation="border" size="sm" variant="secondary" />}
-        {/* Gated on NO editor being open, not just on the add editor. startAdd() overwrites title
-            and content unconditionally, so offering this while a note is being edited would throw
-            that edit away on a single click with nothing said. "One editor at a time" has to be
-            enforced at both entry points or it is not a rule, it is a coincidence. */}
+        {loading && <Spin size={14} />}
+        {/* Not while a note is open, because a new one would throw that text away. */}
         {open && onCreate && editing === '' && (
-          <Button
-            tier="secondary"
-            size="sm"
-            disabled={busy}
-            onClick={startAdd}
-          >
+          <Button tier="secondary" size="sm" className="af-rq-end" icon="bi-plus-lg" disabled={busy} onClick={startAdd}>
             Add note
           </Button>
         )}
       </div>
 
       {open && (
-        <div className="mt-2">
-          {editing === ADDING && editor}
-
-          {actionError && (
-            <div className="text-danger mt-2" style={{ fontSize: '0.76rem' }}>
-              {actionError}
-            </div>
+        <>
+          {editing === ADDING && <div className="af-threat-row">{editor}</div>}
+          {actionError && <Callout tone="danger" compact>{actionError}</Callout>}
+          {/* A failed read must not look like "no notes". */}
+          {error && (
+            <Callout tone="warning" compact action={{ label: 'Try again', disabled: loading, onClick: () => onOpen && onOpen(threatId) }}>
+              The notes could not be read. {error}
+            </Callout>
           )}
-
-          {/* Three states, never collapsed into one. A failed read rendered as "no notes yet" would
-              tell the operator this threat has nothing written on it when the truth is that nobody
-              knows, and that is a claim about the server this screen cannot make. */}
-          {error ? (
-            <div className="text-warning mt-2" style={{ fontSize: '0.78rem' }}>
-              The notes for this threat could not be read, so they are unknown: {error}
-              <Button
-                tier="link"
-                size="sm"
-                className="ms-2"
-                style={{ color: 'var(--info-icon)' }}
-                disabled={loading}
-                onClick={() => onOpen && onOpen(threatId)}
-              >
-                Try again
-              </Button>
-            </div>
-          ) : !loaded ? (
-            !loading && (
-              <div className="text-white-50 fst-italic mt-2" style={{ fontSize: '0.78rem' }}>
-                Notes for this threat have not been read yet.
-              </div>
-            )
-          ) : notes.length === 0 ? (
-            <div className="text-white-50 fst-italic mt-2" style={{ fontSize: '0.78rem' }}>
-              No notes on this threat yet.
-            </div>
-          ) : (
-            <div className="mt-2">
-              {notes.map((note) => {
-                const id = String(note.id);
-                const body = String(note.content == null ? '' : note.content);
-                const long = body.length > PREVIEW_CHARS;
-                const shown = long && !expanded[id] ? `${body.slice(0, PREVIEW_CHARS)}...` : body;
-                return (
-                  <div
-                    key={id}
-                    className="mb-2 px-2 py-2"
-                    style={{
-                      backgroundColor: 'var(--flow-card-bg)',
-                      border: '1px solid var(--border-subtle)',
-                      borderRadius: '0.25rem',
-                    }}
-                  >
-                    <div className="d-flex align-items-start justify-content-between" style={{ gap: '0.5rem' }}>
-                      <div className="flex-grow-1" style={{ minWidth: 0 }}>
-                        <div className="text-white fw-semibold" style={{ fontSize: '0.82rem', wordBreak: 'break-word' }}>
-                          {note.title}
-                        </div>
-                        <div className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }} title={exactTime(note.updated_at)}>
-                          edited {relativeTime(note.updated_at)}
-                        </div>
-                      </div>
-                      {editing !== id && (
-                        <div className="d-flex align-items-center flex-shrink-0" style={{ gap: '0.4rem' }}>
-                          {/* Disabled rather than hidden while another editor is open, because a
-                              control that vanishes reads as a control that does not exist. The
-                              reason is in the tooltip. Without this, startEdit() on a second note
-                              silently replaces the draft in the first one, and the same for a note
-                              being edited while the add form is open. Delete is deliberately NOT
-                              gated: removing a different note leaves the open draft untouched, and
-                              remove() already closes the editor when it is that note's own. */}
-                          {onUpdate && (
-                            <Button
-                              tier="link"
-                              size="sm"
-                              style={{ color: 'var(--info-icon)' }}
-                              disabled={busy || editing !== ''}
-                              title={editing !== ''
-                                ? 'Save or cancel the note you have open first.'
-                                : undefined}
-                              onClick={() => startEdit(note)}
-                            >
-                              Edit
-                            </Button>
-                          )}
-                          {/* The one destructive control in this block, and the only place a second
-                              click is asked for. Nothing in this application restores a deleted row. */}
-                          {onDelete && (confirmId === id ? (
-                            <>
-                              <span className="text-warning" style={{ fontSize: 'var(--font-size-12)' }}>
-                                Delete for good?
-                              </span>
-                              <Button
-                                tier="danger"
-                                size="sm"
-                                disabled={busy}
-                                onClick={() => remove(note)}
-                              >
-                                Delete
-                              </Button>
-                              <Button
-                                tier="link"
-                                size="sm"
-                                disabled={busy}
-                                onClick={() => setConfirmId('')}
-                              >
-                                Keep
-                              </Button>
-                            </>
-                          ) : (
-                            <Button
-                              tier="link"
-                              size="sm"
-                              style={{ color: 'var(--danger-text)' }}
-                              disabled={busy}
-                              onClick={() => setConfirmId(id)}
-                            >
-                              Delete
-                            </Button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    {editing === id ? editor : body && (
-                      <>
-                        <div
-                          className="text-white-50 mt-1"
-                          style={{ fontSize: '0.76rem', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}
-                        >
-                          {shown}
-                        </div>
-                        {long && (
-                          <Button
-                            tier="link"
-                            size="sm"
-                            style={{ color: 'var(--info-icon)' }}
-                            onClick={() => setExpanded((prev) => ({ ...prev, [id]: !prev[id] }))}
-                          >
-                            {expanded[id] ? 'Show less' : 'Show more'}
-                          </Button>
-                        )}
-                      </>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+          {!error && loaded && notes.length === 0 && editing !== ADDING && <p className="af-rq-text">No notes yet.</p>}
+          {!error && loaded && notes.map(renderNote)}
+        </>
       )}
     </div>
   );

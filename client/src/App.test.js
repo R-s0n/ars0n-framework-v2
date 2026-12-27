@@ -305,7 +305,7 @@ describe('App', () => {
     await openTarget('https://b.example');
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
     expect(screen.queryByText('Reflection probe complete')).toBeNull();
-    expect(screen.queryByText('Triage classifiers complete')).toBeNull();
+    expect(screen.queryByText('Investigate finished')).toBeNull();
   });
 
   test('leaving a target while Amass runs on it stays on the new target and reports no finish', async () => {

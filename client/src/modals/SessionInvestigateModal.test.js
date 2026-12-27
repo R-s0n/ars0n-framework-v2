@@ -408,7 +408,7 @@ test('a credential with no value in the report says so', async () => {
 // 2. An unknown TTL says UNKNOWN and looks different from a known one
 // ---------------------------------------------------------------------------------------------
 
-test('an unmeasured lifetime is the word UNKNOWN and is styled differently from a measured one', async () => {
+test('an unmeasured lifetime is the word Unknown and is styled differently from a measured one', async () => {
   await openModal();
   const known = container.ownerDocument.querySelector('[data-testid="ttl-tok-bearer"]');
   const unknown = container.ownerDocument.querySelector('[data-testid="ttl-tok-cookie"]');
@@ -416,7 +416,7 @@ test('an unmeasured lifetime is the word UNKNOWN and is styled differently from 
   expect(unknown).toBeTruthy();
 
   expect(known.textContent).toContain('15m');
-  expect(unknown.textContent).toContain(TTL_UNKNOWN);
+  expect(unknown.textContent).toBe('Unknown');
   // The three renderings that read as "no expiry" are forbidden.
   expect(unknown.textContent.trim()).not.toBe('');
   expect(unknown.textContent).not.toMatch(/(^|\s)0s?(\s|$)/);
@@ -566,7 +566,7 @@ test('a target with no credentials is told that, and not shown a blank lifetime'
     ? Promise.resolve({ ok: true, json: () => Promise.resolve({ renewal_gate: deepCopy(GATE) }) })
     : Promise.resolve({ ok: true, json: () => Promise.resolve(empty) })));
   await openModal();
-  expect(text()).toContain('NO SESSION');
+  expect(text()).toContain('No session');
   expect(text()).toContain('runs anonymously');
 });
 

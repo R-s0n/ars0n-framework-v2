@@ -152,11 +152,12 @@ export default function OverflowMenu({
     };
     document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
+    // In the capture phase, because a window around it closes on an Escape that reaches the page.
+    document.addEventListener('keydown', handleKeyDown, true);
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('keydown', handleKeyDown, true);
     };
   }, [open, setMenuOpen]);
 

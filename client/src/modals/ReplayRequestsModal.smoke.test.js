@@ -129,8 +129,8 @@ describe('the repeater versions column', () => {
     expect(area().value).toBe(asDom(RAW));
 
     expect(rows()).toHaveLength(1);
-    expect(rows()[0].textContent).toContain('ORIGINAL');
-    expect(rows()[0].textContent).toContain('open');
+    expect(rows()[0].textContent).toContain('Original');
+    expect(rows()[0].textContent).toContain('Open');
     // Nothing to press on the original: no rename, no delete.
     expect(rows()[0].querySelectorAll('button')).toHaveLength(0);
 
@@ -153,14 +153,14 @@ describe('the repeater versions column', () => {
 
     expect(rows()).toHaveLength(2);
     expect(rows()[1].textContent).toContain('Cookie a changed');
-    expect(rows()[1].textContent).toContain('open');
+    expect(rows()[1].textContent).toContain('Open');
   });
 
   test('the line-ending view is display only: bytes sent are unchanged with it on', async () => {
     await open();
     const toggle = document.querySelector('#replay-eol-toggle');
     await act(async () => { toggle.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(document.querySelector('pre[aria-hidden="true"]').textContent).toContain('␍␊');
+    expect(document.querySelector('pre[aria-hidden="true"]').textContent).toContain('\\r\\n');
 
     await clickReplay();
     expect(sends()).toHaveLength(1);
@@ -179,7 +179,7 @@ describe('the repeater versions column', () => {
     await act(async () => { rows()[0].dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     await settle();
     expect(area().value).toBe(asDom(RAW));
-    expect(rows()[0].textContent).toContain('open');
+    expect(rows()[0].textContent).toContain('Open');
     expect(versionPosts()).toHaveLength(1);
   });
 
@@ -308,7 +308,7 @@ describe('the repeater versions column', () => {
 
     expect(area().value).toBe(asDom(RAW));
     expect(rows()).toHaveLength(0);
-    expect(document.body.textContent).toContain('does not serve the version endpoints');
+    expect(document.body.textContent).toContain('cannot save versions');
 
     await act(async () => { typeInto(EDITED); });
     await clickReplay();

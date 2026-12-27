@@ -1,112 +1,41 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Form, InputGroup, Button, Spinner, ProgressBar } from 'react-bootstrap';
-import { AppModal, Callout, confirmDialog, useTypedForm } from '../components/ui';
+import {
+  AppModal, Button, Callout, EmptyState, FilterBar, FormField, HttpStatusCode, LoadingState, Spin,
+  StatusPill, confirmDialog, useTypedForm,
+} from '../components/ui';
 import RequestFlowChart from '../components/RequestFlowChart';
 import BuiltFlowRunMap from '../components/BuiltFlowRunMap';
-import QueryLanguageHelp from '../components/QueryLanguageHelp';
-import { countOf } from '../utils/formatters';
+import { countOf, formatAbsoluteTime } from '../utils/formatters';
 import { applyTextEdit } from '../utils/rawRequestText';
+import { flowKindOf, flowTitle, givenFlowName, isPlaceholderFlowName } from '../utils/flowNames';
 
-// Request Flows: the flow view, standing on its own.
+// Request flows: the flows of a target, and what happens when one is run.
 //
-// A flow is one navigation and everything it pulled: the redirects it followed, the requests the
-// page issued, in the order they happened. This modal is the whole of that view. It used to be a tab
-// beside the repeater; it is not any more, and two consequences of the split are the reason most of
-// this file exists.
+// A flow is one navigation and everything it pulled: the redirects it followed and the requests the
+// page sent, in the order they happened. "Open in Replay requests" is the way to work on one request.
 //
-//   DOUBLE-CLICK IS GONE. In the tabbed modal, double-clicking a node moved the capture into the
-//   repeater tab. There is no repeater tab now, so the gesture has no destination inside this modal.
-//   It is replaced by ONE explicit button, "Replay Single Request", on the selected node's details
-//   panel, which calls the onOpenInRepeater prop. RequestFlowChart is deliberately handed
-//   onOpenInRepeater={undefined}, which disables its double-click handler and its own in-chart
-//   button, so there is exactly one way to do this and it is a labelled button. See the banner over
-//   the chart: the component's built-in hint text still mentions double-click and cannot be edited
-//   from here, so the banner says plainly that it does not apply.
+// ANY BYTE OF ANY REQUEST IS EDITABLE. Selecting a request loads its raw bytes into an editor, and
+// saving creates a new version through /replay-request/{target}/versions. Nothing is overwritten: the
+// recorded request is the original, and the picker goes back to every version.
 //
-//   ANY BYTE OF ANY REQUEST IS EDITABLE. Selecting a node loads the request as raw bytes into an
-//   editor, and saving creates a NEW VERSION through /replay-request/{target}/versions. Nothing is
-//   overwritten: the observed request is the immutable original, every save is a child of the
-//   version it was edited from, and the picker walks back to any of them. That is the flow-level
-//   equivalent of what the repeater does to a single request, and it is why an edit here needs no
-//   undo.
+// RUNNING. A detected flow is a reading of history without steps of its own, so it runs one way only:
+// in the order in which it was recorded. Conditions and branches belong to the builder, and "Edit as
+// flow" is the click that gets there. The first click on "Run flow" only asks the server what would be
+// sent. The version each request sends is chosen here, shown in that dry run and sent to the server as
+// bytes, because sending the original after somebody edited it is the worst outcome available here.
+// The results land on the map, and one click brings the recorded statuses back.
 //
-// RUNNING THE FLOW. Everything above reads and edits; this next part SENDS. A detected flow is a
-// reading of history with no step rows of its own, so it runs one way only: LINEARLY, in the order
-// the requests were captured. There are no conditions and no branches here, and there is nowhere to
-// hang them. That is what the builder is for, and "Edit as flow" in the header is the one click that
-// gets there.
-//
-//   THE RUN BUTTON IS IN THE FLOW HEADER, over the diagram, not in the node panel. It acts on the
-//   whole flow, so it sits with the whole flow.
-//
-//   IT OPENS ON A DRY RUN. The first click arms nothing: it asks the server what would be sent, in
-//   what order, how many requests, and which steps are skipped and why. Sending is a SECOND,
-//   deliberate click on a differently-labelled button. The same shape the Configure modal's detection
-//   dry run uses, because the operator has met it once already and a safety gate that changes shape
-//   between screens is a gate nobody reads. Change anything about the configuration and the plan is
-//   invalidated: a dry run of a different configuration is not evidence about this one.
-//
-//   YOUR EDITS ARE WHAT GETS SENT. If you edited a request and saved a version, the run sends THAT
-//   version, not the bytes the target originally saw. Silently sending the original after somebody
-//   edited it is the worst outcome available here, so the version each step will send is chosen
-//   explicitly, listed in the dry run, counted in the header, named on the selected node, and sent
-//   to the server as an explicit capture_id -> version_id pair rather than left to a default at the
-//   far end.
-//
-//   RESULTS LAND ON THE GRAPH. The graph is already the mental model of the flow, so the results go
-//   on it rather than into a second list beside it: each node's badge becomes that step's result as
-//   the run progresses. Announced by a banner, and revertible to the captured statuses with one
-//   toggle, because the two are different facts and must never be confused.
-//
-// Two rules the fetches follow, both carried over because they were learned the hard way:
-//
-//   A query the parser cannot read keeps the previous list on screen. A blanked list makes a syntax
-//   error look like a search that matched nothing.
-//
-//   A failed load of a DIFFERENT flow does not leave the previous graph on screen pretending to be
-//   the one that was clicked.
+// A query that the parser cannot read keeps the previous list on screen, so a typing error does not
+// look like a search that matched nothing. A failed load of another flow does not leave the previous
+// map on screen under the new name.
 
 // Match the Replay Requests capture list: request everything up to the server's scan ceiling so the
 // flows list is not paginated. Narrowing is done with the query, not a page cap.
 const FLOW_LIMIT = 50000;
 
-const MONO = 'Menlo, Consolas, "Courier New", monospace';
-
 // One frozen empty array, so "no flow loaded" hands the chart the same identity every render and it
 // does not lay the whole tree out again for nothing.
 const EMPTY_LIST = [];
-
-// EVERY ROW IN THIS LIST NOW CARRIES A TITLE, and two of those titles are DEFAULTS the server fills
-// in rather than anything an operator typed:
-//
-//   "(Automated Flow Detected)"   DefaultDetectedFlowName, server/utils/detectedFlowNames.go
-//   "(Untitled Built Flow)"       BuiltFlowSummaries,      server/utils/flowThreatLinks.go
-//
-// Both are rendered as the row's title, because that is what the server calls the flow. They are
-// rendered MUTED, because forty-six rows reading "(Automated Flow Detected)" in the same weight as a
-// name somebody chose would make the named flow impossible to find in the list it was named for.
-//
-// This is also what stops a placeholder being saved back as a real name: the name box is seeded from
-// the flow's STORED name, and a placeholder means "nobody has named this yet".
-const DEFAULT_DETECTED_FLOW_NAME = '(Automated Flow Detected)';
-const DEFAULT_BUILT_FLOW_NAME = '(Untitled Built Flow)';
-
-function isPlaceholderFlowName(name) {
-  const text = String(name == null ? '' : name).trim();
-  return text === DEFAULT_DETECTED_FLOW_NAME || text === DEFAULT_BUILT_FLOW_NAME;
-}
-
-// Two kinds of flow share this list. `kind` comes from the server ("built" or "detected"); the id
-// SHAPE is the fallback for a build that does not send it, and it is the same rule the rest of the
-// framework keys on: a detected flow id is "<session>~<tab>~<root capture>", a built flow id is a
-// UUID. NEVER validate a flow id as a UUID here - that rejects every detected flow, which is the
-// majority of them.
-function flowKindOf(flow) {
-  if (!flow) return '';
-  const kind = String(flow.kind || '').trim().toLowerCase();
-  if (kind === 'built' || kind === 'detected') return kind;
-  return String(flow.id || '').split('~').length === 3 ? 'detected' : 'built';
-}
 
 function isBuiltFlow(flow) {
   return flowKindOf(flow) === 'built';
@@ -144,69 +73,35 @@ function verificationOf(flow) {
     : '';
 }
 
-const VERIFY_BADGES = {
+// "Up to date" says that the map shows what the flow does now. It does not say that the run went well:
+// a run that failed at its first step is still the newest run. So the run's own outcome stands beside it.
+const VERIFY_STATES = {
   [VERIFY_UNVERIFIED]: {
-    className: 'bg-dark border border-warning text-warning',
-    icon: 'bi-question-circle',
-    word: 'never run',
-    hint: 'This flow has never been run. Its steps are bytes somebody wrote and nothing has confirmed '
-      + 'the target answers them, so there is no map of it and no evidence from it.',
+    label: 'Never run', tone: 'off',
+    hint: 'Nothing was sent yet, so there is no map.',
   },
   [VERIFY_STALE]: {
-    className: 'bg-warning text-dark',
-    icon: 'bi-clock-history',
-    word: 'stale',
-    hint: 'This flow HAS run, and a step has been edited since. The recorded run is a true record of '
-      + 'what was sent then and is not what would be sent now. Run it again to make it current.',
+    label: 'Out of date', tone: 'warning',
+    hint: 'A step was edited after the last run. Run the flow again to update its map.',
   },
   [VERIFY_VERIFIED]: {
-    className: 'bg-success',
-    icon: 'bi-check-circle',
-    word: 'verified',
-    hint: 'The newest run of this flow is newer than its newest step edit, so the map below is what '
-      + 'the flow does now. It does not say whether the run succeeded. A run that failed at '
-      + 'its first step still verifies the map, because the map records what happened.',
+    label: 'Up to date', tone: 'neutral',
+    hint: 'No step was edited since the last run, so the map shows what the flow does now.',
   },
 };
 
-// "VERIFIED" MEANS THE MAP IS CURRENT. IT DOES NOT MEAN THE FLOW PASSED.
-//
-// These are two different facts and one green badge would merge them. Measured on the live target: a
-// flow whose newest run ended `failed` at step 1, because its control request got a 401 from an
-// expired bearer token, is correctly verified - that run IS what the flow does now. Reading the badge
-// as "this flow works" would be reading it as the opposite of what the run said.
-//
-// So the run's own verdict is drawn beside the state whenever it is anything but a clean completion.
 const RUN_OUTCOMES = {
-  completed: null, // the quiet case: no second badge, or every row grows one
-  failed: { className: 'bg-danger', word: 'last run failed', hint: 'A condition ended the last run and called it a failure. The map shows where.' },
-  stopped: { className: 'bg-secondary', word: 'last run stopped', hint: 'A condition deliberately ended the last run before the end of the flow.' },
-  capped: { className: 'bg-warning text-dark', word: 'last run capped', hint: 'The last run hit a loop-protection cap. It did not finish the flow.' },
+  failed: { label: 'Last run failed', tone: 'danger', hint: 'A condition ended the last run as failed. The map shows where.' },
+  stopped: { label: 'Last run stopped', tone: 'neutral', hint: 'A condition ended the last run before the end of the flow.' },
+  capped: { label: 'Last run hit a limit', tone: 'warning', hint: 'One of the limits of the flow ended the last run early.' },
 };
 
 function runOutcomeOf(flow) {
   if (!flow || !isBuiltFlow(flow)) return null;
-  const key = String(flow.last_run_outcome || '').trim().toLowerCase();
-  return RUN_OUTCOMES[key] || null;
+  return RUN_OUTCOMES[String(flow.last_run_outcome || '').trim().toLowerCase()] || null;
 }
 
-// Go writes a zero time.Time as 0001-01-01T00:00:00Z and `omitempty` does not drop it, so an
-// unverified flow arrives carrying a last_run_at. Rendered raw it becomes a plausible-looking date
-// in the year 1 next to "never run".
-function runTimestamp(value) {
-  if (!value) return null;
-  const at = new Date(value);
-  if (Number.isNaN(at.getTime()) || at.getUTCFullYear() < 1970) return null;
-  return at.toLocaleString();
-}
-
-// What the LIST should show as a title straight after a rename, so a cleared name does not leave a
-// row with no title at all until the next refetch. Mirrors what the server would have sent.
-function listTitleFor(flow, name) {
-  const text = String(name == null ? '' : name).trim();
-  if (text) return text;
-  return isBuiltFlow(flow) ? DEFAULT_BUILT_FLOW_NAME : DEFAULT_DETECTED_FLOW_NAME;
-}
+const timeOf = (value) => formatAbsoluteTime(value, { empty: '' });
 
 // The three detection sources a flow can carry, as the backend names them
 // (server/utils/flowDetectionActive.go: FlowSourcePassive / FlowSourceActive / FlowSourceBoth).
@@ -214,13 +109,10 @@ const SOURCE_PASSIVE = 'passive';
 const SOURCE_ACTIVE = 'active';
 const SOURCE_BOTH = 'both';
 
-const SOURCE_TITLES = {
-  [SOURCE_PASSIVE]: 'Passive: every request in this flow was recorded by your own browser during a '
-    + 'manual crawl. The framework sent nothing to produce it.',
-  [SOURCE_ACTIVE]: 'Active: every request in this flow was sent by the framework during a flow '
-    + 'detection run. Nobody browsed this.',
-  [SOURCE_BOTH]: 'Both: this route was recorded in your browser AND reproduced by active detection. '
-    + 'The two agree that it is real, and the active pass is repeatable.',
+const SOURCES = {
+  [SOURCE_PASSIVE]: { label: 'Passive', hint: 'Recorded in your own browser during a manual crawl.' },
+  [SOURCE_ACTIVE]: { label: 'Active', hint: 'Sent by the framework while it was looking for flows.' },
+  [SOURCE_BOTH]: { label: 'Passive and active', hint: 'Recorded in your browser and also found by the framework.' },
 };
 
 /* ------------------------------------------------------------------ running a flow */
@@ -284,47 +176,15 @@ const RUN_TERMINAL_STATUSES = [
   'cancelled', 'canceled', 'aborted', 'stopped', 'error', 'failed', 'capped',
 ];
 
-// How a step's result is painted on its node in the graph. The pill is drawn INSIDE the chart's own
-// status badge and sized to cover it exactly (see runStateBadge), because RequestFlowChart is a
-// shared component this file does not own and has no result prop to hand these to. The one channel
-// it does render straight from node data is the status badge, so that is the channel the results
-// travel down.
-const RUN_STATE_PAINT = {
-  pending: { bg: 'var(--surface-raised)', fg: 'var(--flow-silver)', word: 'pending' },
-  running: { bg: 'var(--flow-cyan)', fg: 'var(--flow-cyan-bg)', word: 'sending' },
-  skipped: { bg: 'var(--warning-icon)', fg: 'var(--flow-warn-deep)', word: 'skipped' },
-  failed: { bg: 'var(--danger-icon)', fg: 'var(--red-fg)', word: 'failed' },
-  never_ran: { bg: 'var(--flow-warn-amber)', fg: 'var(--warning-icon)', word: 'never ran' },
-  sent_no_status: { bg: 'var(--flow-border)', fg: 'var(--flow-badge-light)', word: 'sent, no status' },
+// How a step of a run is shown on the map when it has no status code.
+const RUN_STATES = {
+  pending: { label: 'Waiting', tone: 'off', hint: 'Not sent yet.' },
+  running: { label: 'Sending', tone: 'neutral', busy: true, hint: 'Being sent now.' },
+  skipped: { label: 'Skipped', tone: 'off', hint: 'The framework does not send this request.' },
+  failed: { label: 'Failed', tone: 'danger', hint: 'The request got no response.' },
+  never_ran: { label: 'Not reached', tone: 'off', hint: 'The run ended before this request. That does not mean it passed.' },
+  sent_no_status: { label: 'Sent, no status', tone: 'warning', hint: 'The request was sent and no status came back.' },
 };
-
-const RUN_LEGEND = [
-  { key: 'sent', label: 'the response status', hint: 'The request was sent and answered. The number is the status the target returned to THIS run, not the one that was captured.' },
-  { key: 'running', label: 'sending', hint: 'In flight right now.' },
-  { key: 'pending', label: 'pending', hint: 'Queued, not sent yet.' },
-  { key: 'skipped', label: 'skipped', hint: 'The server refused to send this one and said why. Nothing left the framework for it.' },
-  { key: 'failed', label: 'failed', hint: 'Sending was attempted and did not produce a response.' },
-  { key: 'never_ran', label: 'never ran', hint: 'The run finished without ever reaching this step. Not the same as passing.' },
-];
-
-function statusVariant(status) {
-  const code = Number(status);
-  if (!code) return 'secondary';
-  if (code < 300) return 'success';
-  if (code < 400) return 'info';
-  if (code < 500) return 'warning';
-  return 'danger';
-}
-
-// "2xx" / "4xx" from the flow summary, same colours the node badges use.
-function statusClassVariant(key) {
-  const first = String(key || '').trim().charAt(0);
-  if (first === '2') return 'success';
-  if (first === '3') return 'info';
-  if (first === '4') return 'warning';
-  if (first === '5') return 'danger';
-  return 'secondary';
-}
 
 function formatBytes(value) {
   const n = Number(value);
@@ -341,13 +201,6 @@ function formatDuration(value) {
   return `${(n / 1000).toFixed(1)} s`;
 }
 
-function formatTimestamp(value) {
-  if (!value) return null;
-  const at = new Date(value);
-  if (Number.isNaN(at.getTime())) return String(value);
-  return at.toLocaleString();
-}
-
 // Bytes, not characters. A request whose body is UTF-8 is longer on the wire than it looks in a
 // textarea, and Content-Length is the one number in this editor that has to be counted the way the
 // server counts it.
@@ -358,18 +211,6 @@ function byteLength(text) {
   } catch (err) {
     return s.length;
   }
-}
-
-// The label the backend builds is "POST /path". Splitting the verb off lets it be coloured the same
-// way every other request line in the framework colours it.
-function splitLabel(label) {
-  const text = String(label == null ? '' : label).trim();
-  const space = text.indexOf(' ');
-  if (space > 0) {
-    const head = text.slice(0, space);
-    if (/^[A-Z]+$/.test(head)) return { method: head, rest: text.slice(space + 1) };
-  }
-  return { method: '', rest: text || '/' };
 }
 
 // The request line of raw bytes, and nothing else off them. A built flow's steps carry whole
@@ -404,21 +245,14 @@ function errorMessage(data, body, status) {
   return `Request failed (${status})`;
 }
 
-// A 404 on one of the two run routes is not "your request is broken", it is "this server build does
-// not have the route this screen was written against". Said in those words, with the URL, because
-// the alternative is an operator debugging their flow when the mismatch is in the wiring.
-function routeErrorMessage(url, data, body, status) {
+// A 404 without a reason means that this server does not have the route, not that the flow is wrong.
+function routeErrorMessage(data, body, status) {
   if (status === 404 && !(data && data.error)) {
-    return `This server build has no ${url}. The run controls in this modal are written against `
-      + 'POST /api/replay-request/flow/{flow_id}/run and '
-      + 'GET /api/replay-request/flow/{flow_id}/run/{run_id}. Nothing was sent to the target.';
+    return 'This version of the server cannot do that. Update the framework and try again.';
   }
   return errorMessage(data, body, status);
 }
 
-// One fetch helper for every call in this file, because every one of them needs the same three
-// things: the status, the parsed body when it is JSON, and the raw text when it is not. A proxy that
-// answers an unregistered route with an HTML 404 page is the case that makes the third necessary.
 async function requestJSON(url, options) {
   const res = await fetch(url, options);
   const body = await res.text();
@@ -688,131 +522,22 @@ function elapsedText(startedAt, completedAt, fallbackStartMs) {
   return formatDuration(end - start);
 }
 
-/* --------------------------------------------------------------------- components */
-
-// Passive and Active are single pills. BOTH is a two-segment pill, because it is the interesting
-// one: it says the route was seen in a browser AND reproduced by the scanner, which is two facts,
-// and a third grey pill would bury the one row an operator actually wants to find.
-const SourceBadge = ({ source }) => {
-  if (source === SOURCE_BOTH) {
-    return (
-      <span
-        className="d-inline-flex align-items-center rounded overflow-hidden me-1 align-middle"
-        style={{ fontSize: 'var(--font-size-12)', border: '1px solid var(--danger-icon)', lineHeight: 1.7 }}
-        title={SOURCE_TITLES[SOURCE_BOTH]}
-      >
-        <span style={{ background: 'var(--flow-border)', color: 'var(--flow-badge-light)', padding: '0 5px' }}>
-          <i className="bi bi-eye me-1" />
-          passive
-        </span>
-        <span style={{ background: 'var(--danger-icon)', color: 'var(--red-fg)', fontWeight: 700, padding: '0 5px' }}>
-          <i className="bi bi-broadcast-pin me-1" />
-          active
-        </span>
-      </span>
-    );
-  }
-  if (source === SOURCE_ACTIVE) {
-    return (
-      <span
-        className="badge bg-dark border border-danger text-danger me-1"
-        style={{ fontSize: 'var(--font-size-12)' }}
-        title={SOURCE_TITLES[SOURCE_ACTIVE]}
-      >
-        <i className="bi bi-broadcast-pin me-1" />
-        Active
-      </span>
-    );
-  }
-  if (source === SOURCE_PASSIVE) {
-    return (
-      <span
-        className="badge bg-dark border border-secondary text-white-50 me-1"
-        style={{ fontSize: 'var(--font-size-12)' }}
-        title={SOURCE_TITLES[SOURCE_PASSIVE]}
-      >
-        <i className="bi bi-eye me-1" />
-        Passive
-      </span>
-    );
-  }
-  return null;
+// A code of the server in words. Most of them only need their underscores taken out.
+const REASON_WORDS = {
+  exclusion: 'excluded by a rule',
+  host_excluded: 'the host is excluded',
+  no_bytes: 'not fully recorded',
+  not_replayable: 'cannot be sent again',
+  over_budget: 'over the request limit',
 };
+const wordsOf = (code) => REASON_WORDS[code] || String(code || '').replace(/_/g, ' ').trim();
 
-const DetailRow = ({ label, mono, children }) => (
-  <div className="d-flex mb-1" style={{ fontSize: 'var(--font-size-12)' }}>
-    <div className="text-white-50 flex-shrink-0" style={{ width: '86px' }}>{label}</div>
-    <div
-      className="text-white"
-      style={{ minWidth: 0, wordBreak: 'break-all', fontFamily: mono ? MONO : undefined }}
-    >
-      {children}
-    </div>
-  </div>
+const Fact = ({ label, mono, children }) => (
+  <>
+    <dt>{label}</dt>
+    <dd className={mono ? 'af-rq-mono' : undefined}>{children}</dd>
+  </>
 );
-
-// The result pill that gets posted into a node's status badge.
-//
-// RequestFlowChart is shared and not owned by this file, and it has no prop for run results. The one
-// channel it renders straight from node data is `node.status_code`, which it drops into a badge as
-// {node.status_code || '?'}. React renders an element there perfectly well, so a result that has no
-// status number travels down that channel as this element instead. The negative margins are the
-// badge's own padding (.35em .65em), so the pill covers the grey badge exactly rather than sitting
-// as a second pill inside the first. Anything numeric is passed as a plain number, so a real status
-// code keeps the chart's own 2xx/3xx/4xx/5xx colouring.
-//
-// One consequence, stated because it is visible: a redirect connector labels itself "302 redirect"
-// from its PARENT's status_code, and a parent painted with one of these elements has no number to
-// read, so its connector says "redirect" alone while the graph is in run mode. That only happens for
-// steps this run did not send, where there is no run status to label it with anyway.
-function runStateBadge(paintKey, overrideWord) {
-  const paint = RUN_STATE_PAINT[paintKey] || { bg: 'var(--flow-border)', fg: 'var(--red-fg)', word: paintKey };
-  return (
-    <span
-      style={{
-        display: 'inline-block',
-        margin: '-0.35em -0.65em',
-        padding: '0.35em 0.65em',
-        borderRadius: 'inherit',
-        background: paint.bg,
-        color: paint.fg,
-        fontWeight: 700,
-        letterSpacing: '0.02em',
-      }}
-    >
-      {overrideWord || paint.word}
-    </span>
-  );
-}
-
-const RunLegendChip = ({ item }) => {
-  if (item.key === 'sent') {
-    return (
-      <span className="d-inline-flex align-items-center me-3" title={item.hint}>
-        <span className="badge bg-success me-1" style={{ fontSize: 'var(--font-size-12)' }}>200</span>
-        <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>{item.label}</span>
-      </span>
-    );
-  }
-  const paint = RUN_STATE_PAINT[item.key];
-  return (
-    <span className="d-inline-flex align-items-center me-3" title={item.hint}>
-      <span
-        className="me-1"
-        style={{
-          background: paint.bg,
-          color: paint.fg,
-          fontSize: 'var(--font-size-12)',
-          fontWeight: 700,
-          borderRadius: 3,
-          padding: '1px 5px',
-        }}
-      >
-        {paint.word}
-      </span>
-    </span>
-  );
-};
 
 export const RequestFlowsModal = ({
   show,
@@ -1168,8 +893,7 @@ export const RequestFlowsModal = ({
           // URL in it, the same rule the detected-run routes follow, so a route mismatch reads as a
           // route mismatch rather than as a flow that has never been run.
           setBuiltRunError(status === 404
-            ? `This build has no ${builtRunsURL(selectedFlowId)} route, so a recorded run cannot be `
-              + 'read and no map can be drawn from one. Running the flow still works and draws its map.'
+            ? 'This version of the server cannot show earlier runs. Run the flow to draw its map.'
             : errorMessage(data, body, status));
           setBuiltRun(null);
           return;
@@ -1327,9 +1051,7 @@ export const RequestFlowsModal = ({
       // The route is not registered on this build. Said plainly, because "Request failed (404)" over
       // an editor reads as "your request is broken" rather than "this server cannot save versions".
       available = false;
-      note = 'This server build does not expose the request version API '
-        + '(/replay-request/{target}/versions), so edits here cannot be saved. The bytes below are '
-        + 'the request as it was captured and are still yours to read and copy.';
+      note = 'This version of the server cannot save edits here. You can still read and copy the request.';
     } else {
       available = false;
       note = `The version list could not be read: ${errorMessage(versionResult.data, versionResult.body, versionResult.status)}`;
@@ -1446,15 +1168,14 @@ export const RequestFlowsModal = ({
         // existed. Both facts recorded here, in one place.
         mergeVersions(editorCaptureId, next);
         setVersionChoice((prev) => ({ ...prev, [String(editorCaptureId)]: String(data.id) }));
-        setSaveNotice(`Saved as a new version: "${data.label || 'edited'}". This is now the version a `
-          + 'run of this flow will send for this request.');
+        setSaveNotice(`Saved as "${data.label || 'edited'}". A run of this flow now sends this version.`);
         return;
       }
 
       // 409 identical_to_parent is not a failure and must not read like one. The operator's bytes are
       // already saved, under the version they were edited from, and that version is selected for them.
       if (status === 409 && data && data.error === 'identical_to_parent') {
-        setSaveNotice(data.message || 'That is byte-identical to the version it was edited from, so no new version was created.');
+        setSaveNotice(data.message || 'Nothing changed, so no new version was saved.');
         if (data.existing && data.existing.id) {
           const next = sortVersions(
             versions.some((v) => v && String(v.id) === String(data.existing.id))
@@ -1540,7 +1261,7 @@ export const RequestFlowsModal = ({
     ));
     setFlows((prev) => prev.map((f) => (
       f && f.id === namedFlowId
-        ? { ...f, name: listTitleFor(f, name), description }
+        ? { ...f, name, description }
         : f
     )));
   }, [namedFlowId]);
@@ -1555,8 +1276,8 @@ export const RequestFlowsModal = ({
     const description = descDraft.trim();
     if (!name) {
       setNamingError(selectedIsBuilt
-        ? 'A built flow needs a name; the builder refuses a blank one.'
-        : 'Give the flow a name first. Use Clear to remove one.');
+        ? 'A built flow needs a name.'
+        : 'Type a name first. To remove the name, use Clear.');
       return;
     }
     const payload = {};
@@ -1631,13 +1352,6 @@ export const RequestFlowsModal = ({
     if (!selectedNodeId) return null;
     return nodes.find((n) => n && String(n.id) === String(selectedNodeId)) || null;
   }, [nodes, selectedNodeId]);
-
-  // One line at the top of the list rather than a mystery pill on every row: if this build's flows
-  // endpoint does not report a source, say so once and badge nothing.
-  const anySourceReported = useMemo(
-    () => flows.some((flow) => detectionSourceOf(flow, flowSources) !== ''),
-    [flows, flowSources]
-  );
 
   const selectedFlowSource = useMemo(() => {
     const row = flows.find((f) => f && f.id === selectedFlowId);
@@ -1748,7 +1462,7 @@ export const RequestFlowsModal = ({
         // they are looking at what would be sent.
         setPlan(null);
         setPlanKey('');
-        setPlanError(routeErrorMessage(url, data, body, status));
+        setPlanError(routeErrorMessage(data, body, status));
         return;
       }
       setPlan(readPlanPayload(data));
@@ -1899,16 +1613,16 @@ export const RequestFlowsModal = ({
       if (!ok || !id) {
         setStartError(
           ok
-            ? 'The run was accepted but no run_id came back, so its progress cannot be followed. '
-              + 'Treat the flow as possibly sent and check the target before running it again.'
-            : routeErrorMessage(url, data, body, status)
+            ? 'The server did not say which run it started, so its progress cannot be shown. The requests '
+              + 'may have been sent. Check the target before you run the flow again.'
+            : routeErrorMessage(data, body, status)
         );
         return;
       }
       runStartedAtRef.current = Date.now();
       setRunId(id);
       setRunFlowId(selectedFlowId);
-      setRunFlowLabel((flowSummary && flowSummary.label) || '');
+      setRunFlowLabel(flowTitle(flowSummary));
       setGraphShowsRun(true);
       // The 202 is an acknowledgement, not a result set. It is seeded with an EMPTY step list rather
       // than with whatever it happened to contain, so "no per-step list came back" cannot fire as a
@@ -1943,7 +1657,7 @@ export const RequestFlowsModal = ({
       const url = runCancelURL(runFlowId, runId);
       const { ok, status, data, body } = await requestJSON(url, { method: 'POST' });
       if (!ok) {
-        setRunPollError(routeErrorMessage(url, data, body, status));
+        setRunPollError(routeErrorMessage(data, body, status));
         return;
       }
       setCancelNotice((data && data.message)
@@ -1976,7 +1690,7 @@ export const RequestFlowsModal = ({
         const { ok, status, data, body } = await requestJSON(url);
         if (stopped) return;
         if (!ok || !data) {
-          setRunPollError(routeErrorMessage(url, data, body, status));
+          setRunPollError(routeErrorMessage(data, body, status));
           return;
         }
         setRunPollError('');
@@ -2040,7 +1754,7 @@ export const RequestFlowsModal = ({
       return nodes.map((node) => {
         const skip = planSkippedByCapture[String(node.id)];
         if (!skip) return node;
-        return { ...node, status_code: runStateBadge('skipped') };
+        return { ...node, run_state: RUN_STATES.skipped };
       });
     }
 
@@ -2052,26 +1766,17 @@ export const RequestFlowsModal = ({
         // No result reported for this request. While the run is live that is "not yet"; once it is
         // terminal it is "this never ran", which is a different and much louder thing.
         const key = run && run.terminal ? 'never_ran' : 'pending';
-        return { ...node, status_code: runStateBadge(key), size: undefined, duration_ms: undefined };
+        return { ...node, run_state: RUN_STATES[key], size: undefined, duration_ms: undefined };
       }
 
-      const known = RUN_STATE_PAINT[result.state] || result.state === 'sent';
-      if (result.state === 'sent') {
-        return {
-          ...node,
-          // A real status code goes down as a number, so the chart's own 2xx/3xx/4xx/5xx colouring
-          // does the work and the run's result reads in the palette the operator already knows.
-          status_code: result.statusCode > 0 ? result.statusCode : runStateBadge('sent_no_status'),
-          size: result.sizeBytes > 0 ? result.sizeBytes : undefined,
-          duration_ms: result.durationMs > 0 ? result.durationMs : undefined,
-        };
-      }
+      const sent = result.state === 'sent';
       return {
         ...node,
-        status_code: known
-          ? runStateBadge(result.state)
-          : runStateBadge('unknown', result.state),
-        size: undefined,
+        status_code: sent ? result.statusCode : 0,
+        run_state: sent && result.statusCode > 0
+          ? null
+          : RUN_STATES[sent ? 'sent_no_status' : result.state] || { label: result.state, tone: 'off' },
+        size: sent && result.sizeBytes > 0 ? result.sizeBytes : undefined,
         duration_ms: result.durationMs > 0 ? result.durationMs : undefined,
       };
     });
@@ -2108,13 +1813,12 @@ export const RequestFlowsModal = ({
       const built = data.flow;
       if (onEditAsFlow) {
         onEditAsFlow(String(built.id), built);
-        setPromoteNotice(`Opened "${built.name}" in the Request Flow Builder.`);
+        setPromoteNotice(`Opened "${built.name}" in the request flow builder.`);
         return;
       }
       setPromoteNotice(
         `Built "${built.name}" with ${countOf(Number(built.step_count || (data.steps || []).length) || 0, 'steps')}. `
-        + 'Open Request Flow Builder to add conditions and branches to it. This view has no way to '
-        + 'open the builder for you.'
+        + 'Open the request flow builder to add conditions to it.'
       );
     } catch (err) {
       setPromoteError(`Could not reach the framework: ${err.message}`);
@@ -2173,7 +1877,7 @@ export const RequestFlowsModal = ({
       });
       if (!ok || !data || !data.run) {
         setBuiltReplayError(status === 404
-          ? `This server build has no ${builtReplayURL(selectedFlowId)}. Nothing was sent to the target.`
+          ? 'This version of the server cannot run built flows. Update the framework and try again. Nothing was sent.'
           : errorMessage(data, body, status));
         return;
       }
@@ -2201,539 +1905,276 @@ export const RequestFlowsModal = ({
 
   /* ------------------------------------------------------------------ render */
 
-  const renderStatusSummary = (summary) => {
-    const entries = Object.entries(summary || {}).filter(([, count]) => Number(count) > 0);
-    if (!entries.length) return null;
-    entries.sort((a, b) => a[0].localeCompare(b[0]));
-    return entries.map(([key, count]) => (
-      <span key={key} className={`badge bg-${statusClassVariant(key)} me-1`} style={{ fontSize: 'var(--font-size-12)' }}>
-        {key} {count}
-      </span>
-    ));
-  };
+  const targetHost = hostLikeOf(activeTarget && activeTarget.scope_target);
+
+  // The counts of a recorded flow by status class, such as "2xx 9".
+  const statusCounts = (summary) => Object.entries(summary || {})
+    .filter(([, count]) => Number(count) > 0)
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([key, count]) => `${key} ${count}`);
+
+  const verificationPill = (state) => (
+    <span title={VERIFY_STATES[state].hint}>
+      <StatusPill label={VERIFY_STATES[state].label} tone={VERIFY_STATES[state].tone} />
+    </span>
+  );
 
   const renderFlowRow = (flow) => {
     const selected = flow.id === selectedFlowId;
     const built = isBuiltFlow(flow);
-    const title = String(flow.name || '').trim();
-    const placeholderTitle = isPlaceholderFlowName(title);
-    const { method, rest } = splitLabel(flow.label);
-    const duration = formatDuration(flow.duration_ms);
-    const source = detectionSourceOf(flow, flowSources);
+    const named = Boolean(givenFlowName(flow));
+    const source = SOURCES[detectionSourceOf(flow, flowSources)];
     const owningRun = runId && runFlowId === flow.id;
-    // A built flow has steps and no timings, no captured statuses and no request count of its own.
-    //
-    // step_count is `omitempty` on the wire, so A FLOW WITH NO STEPS SENDS NO step_count AT ALL
-    // (measured: a freshly created empty built flow comes back without the field). Reading an absent
-    // field as "not reported" would print that over every empty flow, which is exactly the flow an
-    // operator needs to see is empty. request_count is the fallback and not a guess: BuiltFlowSummaries
-    // sets RequestCount = StepCount for a built flow, and it carries no omitempty, so it is the same
-    // number said twice. Only when BOTH are missing does the row admit it does not know.
-    const steps = Number.isFinite(Number(flow.step_count))
-      ? Number(flow.step_count)
-      : Number(flow.request_count);
-    const stepsKnown = Number.isFinite(steps) && steps >= 0;
+    // The server leaves step_count out for a flow without steps and sends the same number in request_count.
+    const count = built ? flow.step_count ?? flow.request_count : flow.request_count;
     const verification = verificationOf(flow);
-    const lastRunAt = runTimestamp(flow.last_run_at);
-    const runOutcome = runOutcomeOf(flow);
+    const outcome = runOutcomeOf(flow);
+    const lastRun = built ? timeOf(flow.last_run_at) : '';
+    const facts = [
+      flow.host && flow.host !== targetHost && flow.host,
+      Number.isFinite(Number(count)) && countOf(Number(count), built ? 'steps' : 'requests'),
+      !built && Number(flow.hidden_count) > 0 && `${flow.hidden_count} hidden`,
+      !built && formatDuration(flow.duration_ms),
+      ...(built ? [] : statusCounts(flow.status_summary)),
+      !built && flow.has_redirects && 'Redirects',
+      !built && flow.has_body && 'Request body',
+    ].filter(Boolean);
     return (
-      <div
+      <button
         key={flow.id}
-        role="button"
-        tabIndex={0}
+        type="button"
+        aria-current={selected ? 'true' : undefined}
         onClick={() => selectFlow(flow.id)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectFlow(flow.id); }
-        }}
-        className="rfl-flow-row px-2 py-2 border-bottom border-secondary"
-        style={{
-          cursor: 'pointer',
-          borderLeft: `3px solid ${selected ? 'var(--danger-icon)' : 'transparent'}`,
-          backgroundColor: selected ? 'var(--flow-card-bg-alt)' : 'transparent',
-        }}
-        title={[
-          title ? `${title}${placeholderTitle ? ' (not named yet)' : ''}\n` : '',
-          built
-            ? `${flow.label || 'Built flow'}: ordered steps in the Request Flow Builder, not a recording of traffic.`
-            : `Started by: ${flow.label || ''}`,
-          flow.host || '',
-          built
-            ? (stepsKnown ? `${steps} step${steps === 1 ? '' : 's'}` : 'step count not reported')
-            : countOf(flow.request_count, 'requests recorded'),
-          verification ? `\n${VERIFY_BADGES[verification].word}: ${VERIFY_BADGES[verification].hint}` : '',
-          flow.description ? `\n${flow.description}` : '',
-        ].filter(Boolean).join('\n')}
+        className={`af-rq-item rfl-flow-row${selected ? ' is-active' : ''}`}
+        title={[flowTitle(flow), flow.host, flow.description].filter(Boolean).join('\n')}
       >
-        {/* THE TITLE IS THE FIRST LINE OF EVERY ROW, because every flow has one now: the server
-            names an unnamed flow rather than leaving the field empty. The derived label is DEMOTED
-            to the line below rather than replaced - it is the only record of which request began the
-            flow, and for a built one, of what it was built from.
-
-            A title the SERVER supplied is drawn muted, a title an OPERATOR chose is drawn bold. Both
-            are the title; the weight is the difference between forty-six rows nobody has looked at
-            and the one that was worth naming. */}
-        {title && (
-          <div className="d-flex align-items-start">
-            <div
-              className={`text-truncate flex-grow-1 ${placeholderTitle ? 'text-white-50 fst-italic' : 'fw-semibold text-white'}`}
-              style={{ fontSize: '0.78rem' }}
-            >
-              {title}
-            </div>
-            {built && (
-              <span
-                className="badge bg-primary ms-1 flex-shrink-0"
-                style={{ fontSize: 'var(--font-size-12)' }}
-                title="A built flow: ordered steps you can edit, condition and branch in the Request Flow Builder. It is not a recording of traffic; its map is drawn from the trace of a run."
-              >
-                built
-              </span>
-            )}
-            {/* VERIFICATION BELONGS IN THE LIST, not only in the detail pane. A list of seven built
-                flows where none has ever run is a fact about the whole list, and finding it out one
-                click at a time is finding it out too late. */}
-            {verification && (
-              <span
-                className={`badge ms-1 flex-shrink-0 ${VERIFY_BADGES[verification].className}`}
-                style={{ fontSize: 'var(--font-size-12)' }}
-                title={`${VERIFY_BADGES[verification].hint}${lastRunAt ? `\n\nLast run: ${lastRunAt}` : ''}`}
-              >
-                <i className={`bi ${VERIFY_BADGES[verification].icon} me-1`} />
-                {VERIFY_BADGES[verification].word}
-              </span>
-            )}
-            {/* The run's own verdict, beside the state and never merged into it. A green "verified"
-                on a flow whose only run failed at step 1 would read as "this flow works". */}
-            {runOutcome && (
-              <span
-                className={`badge ms-1 flex-shrink-0 ${runOutcome.className}`}
-                style={{ fontSize: 'var(--font-size-12)' }}
-                title={runOutcome.hint}
-              >
-                {runOutcome.word}
-              </span>
-            )}
-          </div>
+        <span className="af-rq-line is-tight">
+          <span className={`af-rq-clip ${named || built ? 'af-rq-name' : 'af-rq-mono af-rq-strong'}`}>
+            {flowTitle(flow)}
+          </span>
+          {built && (
+            <span className="af-tag af-rq-end" title="Steps you made in the request flow builder. They can have conditions.">
+              Built
+            </span>
+          )}
+          {source && <span className="af-tag af-rq-end" title={source.hint}>{source.label}</span>}
+        </span>
+        {(named || built) && flow.label && (
+          <span className={`af-rq-clip af-rq-meta${built ? '' : ' af-rq-mono'}`}>{flow.label}</span>
         )}
-        <div
-          className="text-truncate"
-          style={{ fontFamily: built ? undefined : MONO, fontSize: 'var(--font-size-12)' }}
-        >
-          {method && !built && (
-            <span className={`fw-bold me-1 ${title ? 'text-white-50' : 'text-warning'}`}>{method}</span>
-          )}
-          <span className={title ? 'text-white-50' : 'text-info'}>{built ? (flow.label || 'Built flow') : rest}</span>
-        </div>
-        <div className="text-white-50 text-truncate" style={{ fontSize: '0.75rem' }}>
-          {flow.host || 'unknown host'}
-        </div>
-        <div className="mt-1 d-flex flex-wrap align-items-center">
-          {owningRun && (
-            <span
-              className={`badge bg-${runIsLive ? 'danger' : 'secondary'} me-1`}
-              style={{ fontSize: 'var(--font-size-12)' }}
-              title={runIsLive ? 'A run of this flow is in progress.' : 'This flow was run in this session.'}
-            >
-              <i className="bi bi-play-fill me-1" />
-              {runIsLive ? 'running' : 'ran'}
-            </span>
-          )}
-          {source && <SourceBadge source={source} />}
-          {/* Statuses, redirects, a body and the burst heuristic are all facts about CAPTURED
-              traffic. A built flow has none of them - the server sends an empty status summary and
-              false for the rest - so none of them is drawn for one. */}
-          {!built && renderStatusSummary(flow.status_summary)}
-          {!built && flow.has_redirects && (
-            <span className="badge bg-info me-1" style={{ fontSize: 'var(--font-size-12)' }}>
-              <i className="bi bi-signpost-split me-1" />redirects
-            </span>
-          )}
-          {!built && flow.has_body && (
-            <span className="badge bg-secondary me-1" style={{ fontSize: 'var(--font-size-12)' }}>body</span>
-          )}
+        <span className="af-rq-line af-rq-meta">
+          {facts.map((fact) => <span key={fact}>{fact}</span>)}
+        </span>
+        <span className="af-rq-line af-rq-meta">
+          {timeOf(flow.started_at) && <span>{built ? 'Created ' : ''}{timeOf(flow.started_at)}</span>}
+          {lastRun && <span>Last run {lastRun}</span>}
           {!built && flow.root_kind === 'burst' && (
-            <span
-              className="badge bg-dark border border-secondary text-white-50"
-              style={{ fontSize: 'var(--font-size-12)' }}
-              title="No navigation rooted this one. It was cut out of a tab that never navigated, using an idle gap, so its boundaries are a heuristic rather than a page load."
-            >
-              burst
+            <span title="No page load started this flow. It was cut out where the traffic paused, so its start and end are a guess.">
+              Found by time
             </span>
           )}
-        </div>
-        <div className="text-white-50 mt-1" style={{ fontSize: '0.75rem' }}>
-          {built ? (
-            stepsKnown
-              ? <>{steps} step{steps === 1 ? '' : 's'}</>
-              : <span className="fst-italic">step count not reported</span>
-          ) : (
-            <>
-              {flow.request_count} request{flow.request_count === 1 ? '' : 's'}
-              {Number(flow.hidden_count) > 0 && (
-                <span className="text-warning ms-1">
-                  ({flow.shown_count} shown, {flow.hidden_count} subresources hidden)
-                </span>
-              )}
-              {duration && <span className="ms-1">· {duration}</span>}
-            </>
-          )}
-        </div>
-        <div className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
-          {/* started_at on a built flow is its created_at (BuiltFlowSummaries scans the two columns
-              into StartedAt/EndedAt), so it is labelled for what it is rather than as a start. */}
-          {built && formatTimestamp(flow.started_at) ? 'created ' : ''}
-          {formatTimestamp(flow.started_at)}
-          {built && lastRunAt && <span className="ms-2">last run {lastRunAt}</span>}
-        </div>
+        </span>
+        {(verification || outcome || owningRun) && (
+          <span className="af-rq-line">
+            {owningRun && (
+              <StatusPill label={runIsLive ? 'Running' : 'Ran in this session'} tone="neutral" spinner={runIsLive} />
+            )}
+            {verification && verificationPill(verification)}
+            {outcome && (
+              <span title={outcome.hint}><StatusPill label={outcome.label} tone={outcome.tone} /></span>
+            )}
+          </span>
+        )}
+      </button>
+    );
+  };
+
+  const renderEditor = () => (
+    <>
+      <div className="af-rq-line">
+        <h4 className="af-rq-title">Raw request</h4>
+        {editorLoading && <Spin size={14} />}
+        <span className="af-rq-end af-rq-meta">{countOf(byteLength(draft), 'bytes')}</span>
       </div>
-    );
-  };
 
-  const renderVersionPicker = () => {
-    if (!versions.length) return null;
-    return (
-      <Form.Select
-        size="sm"
-        value={selectedVersionId}
-        onChange={(e) => pickVersion(e.target.value)}
-        className="bg-dark text-white border-secondary"
-        style={{ fontSize: 'var(--font-size-12)' }}
-        data-bs-theme="dark"
-        aria-label="Which saved version of this request to edit, and to send when the flow runs"
-      >
-        {versions.map((v) => (
-          <option key={v.id} value={v.id}>
-            {v.is_original ? 'Original (as captured)' : v.label || 'edited'}
-            {v.summary ? ` - ${v.summary}` : ''}
-          </option>
-        ))}
-      </Form.Select>
-    );
-  };
+      {versions.length > 0 && (
+        <FormField label="Version" hint="A run of this flow sends this version of the request.">
+          {(field) => (
+            <select
+              {...field}
+              value={selectedVersionId}
+              onChange={(e) => pickVersion(e.target.value)}
+              className="af-rq-field w-100"
+            >
+              {versions.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.is_original ? 'Original, as recorded' : v.label || 'Edited'}
+                  {v.summary ? `: ${v.summary}` : ''}
+                </option>
+              ))}
+            </select>
+          )}
+        </FormField>
+      )}
 
-  const renderEditor = () => {
-    if (!selectedNode) return null;
-    const original = selectedVersion && selectedVersion.is_original;
-    return (
-      <div className="border-top border-secondary mt-3 pt-2">
-        <div className="d-flex align-items-center mb-2">
-          <span className="text-white-50" style={{ fontSize: '0.75rem', letterSpacing: '0.04em' }}>
-            RAW REQUEST
-          </span>
-          {editorLoading && <Spinner animation="border" size="sm" variant="danger" className="ms-2" />}
-          <span className="text-white-50 ms-auto" style={{ fontSize: '0.75rem' }}>
-            {byteLength(draft).toLocaleString()} bytes
-          </span>
-        </div>
+      {editorError && <Callout tone="danger" compact>{editorError}</Callout>}
+      {versionsNote && <Callout tone="warning" compact>{versionsNote}</Callout>}
 
-        {versions.length > 0 && (
-          <div className="mb-2">
-            {renderVersionPicker()}
-            <div className="text-white-50 mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
-              {versions.length === 1
-                ? 'One version: the request as it was captured.'
-                : `${versions.length} versions. The original is what the target actually sent and cannot be changed.`}
-            </div>
-            <div className="text-info mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
-              <i className="bi bi-play-circle me-1" />
-              Running the flow sends the version selected here for this request.
-            </div>
-          </div>
-        )}
+      <textarea
+        value={draft}
+        onChange={(e) => {
+          const typedText = e.target.value;
+          setDraft((prev) => applyTextEdit(prev, typedText, prev.includes('\r\n') ? '\r\n' : '\n'));
+          setSaveNotice('');
+          setSaveError('');
+        }}
+        aria-label="Raw HTTP request. Every byte is editable."
+        spellCheck={false}
+        disabled={editorLoading}
+        rows={14}
+        wrap="off"
+        className="af-rq-field is-mono"
+      />
 
-        {editorError && (
-          <div className="text-danger mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
-            <i className="bi bi-exclamation-triangle me-1" />
-            {editorError}
-          </div>
-        )}
-        {versionsNote && (
-          <div className="text-warning mb-2" style={{ fontSize: '0.75rem' }}>
-            <i className="bi bi-exclamation-triangle me-1" />
-            {versionsNote}
-          </div>
-        )}
-
-        <Form.Control
-          as="textarea"
-          value={draft}
-          onChange={(e) => {
-            const typed = e.target.value;
-            setDraft((prev) => applyTextEdit(prev, typed, prev.includes('\r\n') ? '\r\n' : '\n'));
-            setSaveNotice('');
-            setSaveError('');
-          }}
-          aria-label="Request"
-          spellCheck={false}
-          disabled={editorLoading}
-          rows={14}
-          className="bg-dark text-white border-secondary"
-          style={{
-            fontFamily: MONO,
-            fontSize: 'var(--font-size-12)',
-            whiteSpace: 'pre',
-            overflowWrap: 'normal',
-            overflowX: 'auto',
-            lineHeight: 1.35,
-          }}
-          data-bs-theme="dark"
-          aria-label="Raw HTTP request. Every byte is editable."
-        />
-
-        <InputGroup size="sm" className="mt-2">
-          <InputGroup.Text
-            className="bg-dark border-secondary text-white-50"
-            style={{ fontSize: '0.75rem' }}
-            title="Where these bytes get sent when the request line carries a path rather than an absolute URL."
-          >
-            base URL
-          </InputGroup.Text>
-          <Form.Control
+      <FormField label="Base URL" hint="Used when the first line of the request has only a path.">
+        {(field) => (
+          <input
+            {...field}
             value={baseUrl}
             onChange={(e) => { setBaseUrl(e.target.value); setSaveNotice(''); setSaveError(''); }}
             placeholder="https://host"
             spellCheck={false}
             disabled={editorLoading}
-            className="bg-dark text-white border-secondary"
-            style={{ fontFamily: MONO, fontSize: '0.75rem' }}
-            data-bs-theme="dark"
+            className="af-rq-field is-mono w-100"
           />
-        </InputGroup>
-
-        {saveError && (
-          <div className="text-danger mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
-            <i className="bi bi-exclamation-triangle me-1" />
-            {saveError}
-          </div>
         )}
-        {saveNotice && (
-          <div className="text-info mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
-            <i className="bi bi-info-circle me-1" />
-            {saveNotice}
-          </div>
-        )}
+      </FormField>
 
-        {/* Only once there is a version to be different FROM. Without that guard this fires the
-            instant a request with no version rows is selected, which reads as "you have unsaved
-            changes" to an operator who has typed nothing. */}
-        {dirty && selectedVersion && (
-          <div className="text-warning mt-2" style={{ fontSize: '0.75rem' }}>
-            <i className="bi bi-exclamation-triangle me-1" />
-            These bytes are not saved. A run of this flow sends SAVED versions, so unsaved edits go
-            nowhere. Save them first.
-          </div>
-        )}
+      {saveError && <Callout tone="danger" compact>{saveError}</Callout>}
+      {saveNotice && <Callout tone="success" compact>{saveNotice}</Callout>}
+      {/* Only once there is a version to be different from. Without that guard this shows for a
+          request without versions, where nobody typed anything. */}
+      {dirty && selectedVersion && (
+        <Callout tone="warning" compact>Your edits are not saved yet. A run sends saved versions only.</Callout>
+      )}
 
-        <div className="d-flex gap-2 mt-2">
-          <Button
-            size="sm"
-            variant="light"
-            className="af-btn-primary flex-grow-1"
-            disabled={!versionsAvailable || !dirty || saving || editorLoading}
-            onClick={saveVersion}
-            title={
-              !versionsAvailable
-                ? 'The version API is not available on this server build.'
-                : (dirty
-                  ? 'Save these bytes as a new version, edited from the one selected above. Nothing is overwritten.'
-                  : 'Nothing has changed since the selected version.')
-            }
-          >
-            {saving
-              ? <><Spinner animation="border" size="sm" className="me-2" />Saving</>
-              : <><i className="bi bi-save me-2" />Save as new version</>}
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={!dirty || saving || !selectedVersion}
-            onClick={revertDraft}
-            title="Throw away the unsaved edits and go back to the selected version's bytes."
-          >
-            Discard edits
-          </Button>
-        </div>
-
-        <div className="text-white-50 mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
-          {original
-            ? 'Editing the original as it was captured. Saving creates a child version; the original itself is never changed.'
-            : 'Saving creates a new version below the one selected above. Nothing is ever overwritten, so every earlier version stays reachable.'}
-        </div>
+      <div className="af-rq-line">
+        <Button
+          size="sm"
+          busy={saving}
+          busyLabel="Saving"
+          disabled={!versionsAvailable || !dirty || editorLoading}
+          onClick={saveVersion}
+          title={!versionsAvailable
+            ? 'This version of the server cannot save edits here.'
+            : (dirty ? 'The versions you saved before stay as they are.' : 'Nothing changed since this version.')}
+        >
+          Save as new version
+        </Button>
+        <Button size="sm" tier="ghost" disabled={!dirty || saving || !selectedVersion} onClick={revertDraft}>
+          Discard edits
+        </Button>
       </div>
-    );
-  };
+    </>
+  );
 
-  // What THIS request will send, and what it did when it was sent. On the node panel because that is
-  // where the operator is when they wonder about one request; the whole-flow answer is on the graph.
+  // What the last dry run and the last run say about the selected request.
   const renderNodeRunState = () => {
-    if (!selectedNode) return null;
     const captureId = String(selectedNode.id);
     const send = sendPlanByCapture[captureId];
     const result = run && run.byCapture ? run.byCapture[captureId] : null;
     const skip = planSkippedByCapture[captureId];
-    if (!send && !result && !skip) return null;
     return (
-      <div className="border-top border-secondary mt-3 pt-2">
-        <div className="text-white-50 mb-2" style={{ fontSize: '0.75rem', letterSpacing: '0.04em' }}>
-          WHEN THE FLOW RUNS
-        </div>
-        {send && (
-          <DetailRow label="Will send">
-            {send.edited ? (
-              <span className="text-warning">
-                <i className="bi bi-pencil-fill me-1" />
-                your edited version{send.version && send.version.label ? ` "${send.version.label}"` : ''}
-                {send.explicit ? ' (you picked it)' : ' (your newest edit)'}
-              </span>
-            ) : (
-              <span className="text-white-50">
-                the request exactly as captured
-                {send.versionId ? '' : ' (no saved version exists for it yet)'}
-              </span>
-            )}
-          </DetailRow>
+      <>
+        {send && send.edited && (
+          <Fact label="A run sends">
+            {send.version && send.version.label ? `Your edit "${send.version.label}"` : 'Your edited version'}
+          </Fact>
         )}
         {skip && (
-          <DetailRow label="Dry run">
-            <span className="text-warning">
-              skipped
-              {skip.skipDetail || skip.skipReason
-                ? `: ${skip.skipDetail || skip.skipReason}`
-                : ', and the server did not say why'}
-            </span>
-          </DetailRow>
+          <Fact label="Dry run">Skipped: {skip.skipDetail || wordsOf(skip.skipReason) || 'the server did not say why'}</Fact>
         )}
         {result && (
-          <>
-            <DetailRow label="Result">
-              <span className={result.state === 'sent' ? 'text-success' : 'text-warning'}>
-                {result.state}
-              </span>
-              {result.statusCode > 0 && (
-                <span className={`badge bg-${statusVariant(result.statusCode)} ms-2`}>
-                  {result.statusCode}
-                </span>
-              )}
-            </DetailRow>
-            {result.durationMs > 0 && (
-              <DetailRow label="Took">{formatDuration(result.durationMs)}</DetailRow>
-            )}
-            {result.reason && <DetailRow label="Reason">{result.reason}</DetailRow>}
-            {result.error && (
-              <DetailRow label="Error"><span className="text-danger">{result.error}</span></DetailRow>
-            )}
-          </>
+          <Fact label="Last run">
+            {result.state === 'sent' && result.statusCode > 0
+              ? <HttpStatusCode code={result.statusCode} />
+              : (RUN_STATES[result.state] || { label: result.state }).label}
+            {result.durationMs > 0 && ` in ${formatDuration(result.durationMs)}`}
+            {result.reason && <div className="af-rq-meta">{result.reason}</div>}
+            {result.error && <div className="af-rq-error">{result.error}</div>}
+          </Fact>
         )}
-      </div>
+      </>
     );
   };
 
-  // Name and description, for whichever kind is selected. ONE box, two routes underneath it, so the
-  // gesture an operator learns on a detected flow is the gesture that works on a built one.
-  //
-  // The Clear button is DETECTED-ONLY and that is not a limitation to work around: the builder has no
-  // "remove the name" route, only DELETE of the whole flow, and a built flow with no name would
-  // break the rule that every row in the list carries a title.
-  const renderNamingBox = ({ placeholder, allowClear, unnamedHint }) => (
-    <div className="mb-3">
-      <label className="form-label text-white-50 mb-1" style={{ fontSize: '0.75rem' }}>
-        NAME
-      </label>
-      <input
-        type="text"
-        className="form-control form-control-sm bg-dark text-white border-secondary"
-        style={{ fontSize: '0.78rem' }}
-        placeholder={placeholder || 'Name this flow'}
-        maxLength={200}
-        value={nameDraft}
-        onChange={(e) => setNameDraft(e.target.value)}
-        disabled={namingSaving}
-      />
-      <label className="form-label text-white-50 mb-1 mt-2" style={{ fontSize: '0.75rem' }}>
-        DESCRIPTION
-      </label>
-      <textarea
-        className="form-control form-control-sm bg-dark text-white border-secondary"
-        style={{ fontSize: 'var(--font-size-12)' }}
-        rows={4}
-        placeholder="What does this flow do, and what is it for?"
-        value={descDraft}
-        onChange={(e) => setDescDraft(e.target.value)}
-        disabled={namingSaving}
-      />
-      <div className="d-flex align-items-center mt-2">
-        <button
-          type="button"
-          className="btn btn-sm af-btn-primary me-2"
-          style={{ fontSize: 'var(--font-size-12)' }}
+  // One pair of boxes for both kinds of flow. Clear removes the name of a detected flow. A built flow
+  // has none to go back to, and DELETE on its route would delete the flow itself.
+  const renderNaming = ({ placeholder, allowClear, hint }) => (
+    <>
+      <FormField label="Name" hint={hint} error={namingError || null}>
+        {(field) => (
+          <input
+            {...field}
+            type="text"
+            className="af-rq-field w-100"
+            placeholder={placeholder}
+            maxLength={200}
+            value={nameDraft}
+            onChange={(e) => setNameDraft(e.target.value)}
+            disabled={namingSaving}
+          />
+        )}
+      </FormField>
+      <FormField label="Description">
+        {(field) => (
+          <textarea
+            {...field}
+            className="af-rq-field"
+            rows={2}
+            placeholder="What this flow does"
+            value={descDraft}
+            onChange={(e) => setDescDraft(e.target.value)}
+            disabled={namingSaving}
+          />
+        )}
+      </FormField>
+      <div className="af-rq-line">
+        <Button
+          size="sm"
+          busy={namingSaving}
+          busyLabel="Saving"
+          disabled={!namingDirty || !nameDraft.trim()}
           onClick={saveFlowName}
-          disabled={namingSaving || !namingDirty || !nameDraft.trim()}
-          title={
-            !nameDraft.trim()
-              ? 'A flow needs a name before it can carry a description.'
-              : (!namingDirty
-                ? 'Nothing has changed.'
-                : `Save ${nameChanged && descChanged ? 'the name and the description' : (nameChanged ? 'the name' : 'the description')}. Only what you changed is sent.`)
-          }
+          title={nameDraft.trim() ? undefined : 'A flow needs a name before it can have a description.'}
         >
-          {namingSaving ? 'Saving...' : 'Save'}
-        </button>
+          Save
+        </Button>
         {allowClear && (savedName || savedDesc) && (
-          <button
-            type="button"
-            className="btn btn-sm btn-secondary me-2"
-            style={{ fontSize: 'var(--font-size-12)' }}
+          <Button
+            size="sm"
+            tier="ghost"
             onClick={clearFlowName}
             disabled={namingSaving}
-            title="Remove the name and description. The flow goes back to showing the request that started it."
+            title="Remove the name and the description. The flow is then called by its first request again."
           >
             Clear
-          </button>
+          </Button>
         )}
-        {namingDirty && !namingSaving && (
-          <span className="text-warning" style={{ fontSize: '0.75rem' }}>unsaved</span>
-        )}
+        {namingDirty && !namingSaving && <span className="af-rq-meta">Not saved</span>}
       </div>
-      {namingError && (
-        <div className="text-danger mt-1" style={{ fontSize: '0.75rem' }}>{namingError}</div>
-      )}
-      {!savedName && !namingDirty && unnamedHint && (
-        <div className="text-white-50 mt-1 fst-italic" style={{ fontSize: '0.75rem' }}>
-          {unnamedHint}
-        </div>
-      )}
-    </div>
+    </>
   );
 
-  // WHAT A BUILT FLOW'S MAP IS, and why this used to say there could never be one.
+  // THE MAP OF A BUILT FLOW IS THE TRACE OF ITS LAST RUN.
   //
-  // The old placeholder here said: "This is a built flow: ordered steps, not a recording of traffic.
-  // There is no captured graph to draw." The first half is true and the conclusion is false. A built
-  // flow has no CAPTURED graph, but the moment it RUNS the runner records a trace - every execution
-  // in order, the condition that fired on each one, the branch it took, its retries and where it
-  // stopped - and that trace is a richer map than a detected flow's, because it shows decisions and
-  // not just what followed what.
+  //   unverified  it never ran, so there is no map. The screen says so and offers the run.
+  //   stale       there is a map, and a step was edited since. It is drawn and marked.
+  //   verified    the newest run is newer than the newest step edit.
   //
-  // So there are three states and three different things to show, and the difference between them is
-  // the point:
-  //
-  //   unverified  no run has ever happened. There is no map because nothing has been sent, and the
-  //               honest thing is to say WHY and offer the one action that fixes it.
-  //   stale       there IS a map and a step has been edited since it was recorded. It is drawn AND
-  //               marked, because hiding it throws away the best evidence available and showing it
-  //               silently would present bytes that are no longer the ones that would be sent.
-  //   verified    the newest run is newer than the newest step edit. Drawn.
-  //
-  // The verification word is the SERVER'S, never re-derived here. Two timestamps compared in two
-  // places is how one of them ends up comparing the wrong pair.
-  // A VERIFICATION WORD IS ONLY EVER APPLIED TO THE RUN IT WAS DERIVED FOR.
-  //
-  // Both sources - the list row and the runs endpoint - derive it server-side from the same
-  // function, but they are fetched at different moments, and a word derived against run N painted
-  // over run N+1 is a claim nobody computed. So the run ids are compared, and when neither source
-  // demonstrably describes the run on screen the state is PENDING rather than guessed. That is the
-  // window right after a replay: the trace is already here, the refetched list has not landed, and
-  // the honest label for those few hundred milliseconds is "just ran", not "verified".
+  // The word is the server's and never worked out here. The list and the runs route both send it, at
+  // different moments, so the run ids are compared: a word about run N must not stand over run N+1.
+  // Right after a run neither of them describes it yet. Then the state is pending and not guessed.
   const shownRunId = String((builtRun && builtRun.run_id) || '');
   const rowRunId = String((selectedFlowRow && selectedFlowRow.last_run_id) || '');
   const rowDescribesShownRun = Boolean(shownRunId) && rowRunId === shownRunId;
@@ -2744,204 +2185,103 @@ export const RequestFlowsModal = ({
   // not report one at all. Different sentences, because one resolves in a moment and one never will.
   const verificationPending = Boolean(builtRun) && !builtVerification && builtRunFresh;
   const builtRunAt = builtRun
-    ? runTimestamp(builtRun.started_at)
-    : runTimestamp(selectedFlowRow && selectedFlowRow.last_run_at);
+    ? timeOf(builtRun.started_at)
+    : timeOf(selectedFlowRow && selectedFlowRow.last_run_at);
 
   const renderRunFlowButton = (label) => (
     <Button
       size="sm"
-      variant="light"
-      className="af-btn-primary"
-      disabled={builtReplaying || builtLoading || !selectedFlowId}
+      tier="primary"
+      icon="bi-play-fill"
+      busy={builtReplaying}
+      busyLabel="Running"
+      disabled={builtLoading || !selectedFlowId}
       onClick={replayBuiltFlow}
       title={builtPlan.known
-        ? `Sends ${countOf(builtPlan.willSend, 'live requests')}`
-          + `${builtPlan.hosts.length ? ` to ${builtPlan.hosts.join(', ')}` : ''}`
-          + `${builtPlan.skipped ? `, and skips ${countOf(builtPlan.skipped, 'steps')}, see the plan below` : ''}.`
-        : 'Runs this flow against the target. The plan could not be read, so the number of requests '
-          + 'is not known before the click.'}
+        ? `Sends ${countOf(builtPlan.willSend, 'requests')} to the target.`
+        : 'Sends the steps of this flow to the target.'}
     >
-      {builtReplaying
-        ? <><Spinner animation="border" size="sm" className="me-1" />Running</>
-        : <><i className="bi bi-play-fill me-1" />{label}</>}
+      {label}
     </Button>
   );
 
-  // What the button is about to do, in numbers, BEFORE it is pressed. This is the dry run: it comes
-  // free on the same response as the steps, so there is no separate "preview" click that costs a
-  // round trip to tell the operator what is already known.
-  const renderRunPlanLine = () => {
-    if (!builtPlan.known) return null;
-    return (
-      <div className="text-white-50" style={{ fontSize: '0.75rem' }}>
-        <i className="bi bi-send me-1" />
-        {builtPlan.willSend} of {builtPlan.total} step{builtPlan.total === 1 ? '' : 's'} would be sent
-        {builtPlan.hosts.length > 0 && <> to <span className="text-info">{builtPlan.hosts.join(', ')}</span></>}
-        {builtPlan.skipped > 0 && (
-          <span className="text-warning ms-1">
-            ({builtPlan.skipped} skipped: turned off, out of scope, or refused by a rule)
-          </span>
-        )}
-      </div>
-    );
-  };
+  // What the run button is about to send, before it is pressed. These counts come from the preview
+  // that arrived with the steps, so they cost no request.
+  const renderRunPlanLine = () => builtPlan.known && (
+    <p className="af-rq-meta">
+      {builtPlan.willSend} of {countOf(builtPlan.total, 'steps')} would be sent
+      {builtPlan.hosts.length > 0 && ` to ${builtPlan.hosts.join(', ')}`}.
+      {builtPlan.skipped > 0 && ` ${builtPlan.skipped} skipped: turned off, out of scope or refused by a rule.`}
+    </p>
+  );
 
   const renderBuiltFlowMap = () => {
     const steps = (builtDetail && Array.isArray(builtDetail.steps)) ? builtDetail.steps : [];
+    if (builtRunLoading && !builtRun) return <LoadingState message="Loading the last run" />;
 
-    if (builtRunLoading && !builtRun) {
-      return (
-        <div className="text-center text-white-50 py-5 fst-italic">
-          <Spinner animation="border" size="sm" variant="danger" className="me-2" />
-          Reading this flow&apos;s last run.
-        </div>
-      );
-    }
-
-    const header = (
-      <div className="mb-2">
-        {builtReplayError && (
-          <div className="text-danger mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
-            <i className="bi bi-exclamation-triangle me-1" />
-            {builtReplayError}
-          </div>
-        )}
-        {builtRunError && (
-          <div className="text-warning mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
-            <i className="bi bi-exclamation-triangle me-1" />
-            {builtRunError}
-          </div>
-        )}
-      </div>
+    const errors = (
+      <>
+        {builtReplayError && <Callout tone="danger" compact className="m-3">{builtReplayError}</Callout>}
+        {builtRunError && <Callout tone="warning" compact className="m-3">{builtRunError}</Callout>}
+      </>
     );
 
-    // ---------------------------------------------------------------- unverified
     if (!builtRun) {
-      // No run to draw. Either none has ever happened, or the list says one has and the trace could
-      // not be read - and those are different, so they are not both printed as "never run".
+      // It never ran, or the run is there and could not be read. Two answers, never one blank panel.
       const claimsRun = builtVerification === VERIFY_STALE || builtVerification === VERIFY_VERIFIED;
       return (
-        <div className="py-3">
-          {header}
-          <div className="text-center text-white-50">
-            <i className="bi bi-question-circle d-block mb-2 text-warning" style={{ fontSize: '1.8rem' }} />
-            {claimsRun ? (
-              <>
-                <div className="text-warning">
-                  This flow has run before, but that run&apos;s trace could not be read, so its map
-                  cannot be drawn.
-                </div>
-                <div className="mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
-                  {builtRunAt && <>The run was at {builtRunAt}. </>}
-                  Running it again records a new trace and draws the map from that.
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="fw-semibold text-warning">This flow has never been run.</div>
-                <div className="mt-2 mx-auto" style={{ fontSize: 'var(--font-size-12)', maxWidth: '46rem' }}>
-                  There is no map because nothing has been sent yet. A built flow is ordered steps
-                  somebody wrote: until it runs, nothing has confirmed the target still answers them,
-                  that its placeholders resolve, or that the branch it is built around is the branch
-                  that fires. That is what makes it UNVERIFIED, and it is a statement about evidence,
-                  not about the flow being wrong.
-                </div>
-                <div className="mt-2 mx-auto" style={{ fontSize: 'var(--font-size-12)', maxWidth: '46rem' }}>
-                  Run it and the runner records every execution in order, the condition that matched
-                  on each one, the branch it took and where it stopped. That trace is the map, and it
-                  is drawn here.
-                </div>
-              </>
+        <>
+          {errors}
+          <EmptyState
+            icon="bi-diagram-2"
+            title={claimsRun ? 'The last run could not be read' : 'This flow has never been run'}
+            body={claimsRun
+              ? `${builtRunAt ? `It ran on ${builtRunAt}. ` : ''}Run the flow again to draw a new map.`
+              : 'There is no map because nothing has been sent yet. A run records every step in order, the condition that matched and where it stopped.'}
+            action={(
+              <div className="d-flex flex-column align-items-center gap-2">
+                {renderRunFlowButton(claimsRun ? 'Run it again' : 'Run this flow')}
+                {renderRunPlanLine()}
+                <p className="af-rq-meta">This sends real requests to the target.</p>
+              </div>
             )}
-          </div>
-          <div className="d-flex flex-column align-items-center mt-3" style={{ gap: '0.5rem' }}>
-            {renderRunFlowButton('Run this flow to verify it')}
-            {renderRunPlanLine()}
-            <div className="text-white-50 text-center mx-auto" style={{ fontSize: '0.75rem', maxWidth: '40rem' }}>
-              This sends real requests to the target. Steps that are turned off are skipped and never
-              sent; nothing here arms one. Its steps are listed on the right, and the Request Flow
-              Builder is where they are edited and conditioned.
-            </div>
-          </div>
-        </div>
+            className="py-5 px-4"
+          />
+        </>
       );
     }
 
-    // ------------------------------------------------------------ stale / verified
-    const stale = builtVerification === VERIFY_STALE;
-    const unknownState = !builtVerification && !verificationPending;
+    const outcome = RUN_OUTCOMES[String(builtRun.outcome || '').trim().toLowerCase()];
     return (
-      <div>
-        {header}
-        <div className="d-flex flex-wrap align-items-center mb-2" style={{ gap: '0.5rem' }}>
-          {/* The state badge and the "just ran" marker are BOTH drawn once the server has answered.
-              Showing only "just ran" would hide a genuine stale verdict on a run that did happen
-              just now - which is possible, and is precisely the case worth seeing. */}
-          {builtVerification && (
-            <span
-              className={`badge ${VERIFY_BADGES[builtVerification].className}`}
-              style={{ fontSize: 'var(--font-size-12)' }}
-              title={VERIFY_BADGES[builtVerification].hint}
-            >
-              <i className={`bi ${VERIFY_BADGES[builtVerification].icon} me-1`} />
-              {VERIFY_BADGES[builtVerification].word}
-            </span>
+      <>
+        {errors}
+        <div className="af-rq-note af-rq-line">
+          {builtVerification && verificationPill(builtVerification)}
+          {builtRunFresh && <StatusPill label="Ran just now" tone="neutral" />}
+          {outcome && <span title={outcome.hint}><StatusPill label={outcome.label} tone={outcome.tone} /></span>}
+          {verificationPending && <span className="af-rq-meta">Checking whether this map is up to date</span>}
+          {!builtVerification && !verificationPending && (
+            <span className="af-rq-meta">This version of the server does not say whether the map is up to date.</span>
           )}
-          {builtRunFresh && (
-            <span className="badge bg-dark border border-success text-success" style={{ fontSize: 'var(--font-size-12)' }}
-              title="This run happened just now, from this screen. The map below is its trace.">
-              <i className="bi bi-check-circle me-1" />
-              just ran
-            </span>
-          )}
-          {verificationPending && (
-            <span className="text-white-50" style={{ fontSize: '0.75rem' }}
-              title="The run has landed; the state is derived server-side and is being refetched.">
-              checking whether this is current
-            </span>
-          )}
-          {/* The run's verdict, next to the state and never folded into it. "verified" says the map
-              is current; it says nothing about whether the flow proved anything, and a run that
-              failed at its first step is still a current map of a flow that failed at its first
-              step. */}
-          {String(builtRun.outcome || '').trim().toLowerCase() !== 'completed' && (
-            <span className="badge bg-danger" style={{ fontSize: 'var(--font-size-12)' }}
-              title="The run's own verdict. Being current and being successful are different facts.">
-              <i className="bi bi-flag-fill me-1" />
-              that run {String(builtRun.outcome || 'ended').trim()}
-            </span>
-          )}
-          {renderRunFlowButton(stale ? 'Run it again to make this current' : 'Run it again')}
           {renderRunPlanLine()}
         </div>
-
-        {unknownState && (
-          <div className="text-white-50 mb-2" style={{ fontSize: '0.75rem' }}>
-            <i className="bi bi-info-circle me-1" />
-            This build does not report whether a run is still current, so the map below is drawn
-            without saying which. It is the last recorded run and nothing more is claimed for it.
-          </div>
-        )}
-
         <BuiltFlowRunMap
           key={`${selectedFlowId}-${builtRun.run_id || 'run'}`}
           run={builtRun}
           steps={steps}
-          stale={stale}
+          stale={builtVerification === VERIFY_STALE}
           selectedStepId={selectedStepId}
           onSelect={(id) => setSelectedStepId((prev) => {
             const next = id === null || id === undefined ? null : String(id);
-            // Clicking the selected card again clears it, so a highlight can be undone without
-            // having to find some other thing to click.
+            // Clicking the selected step clears the selection, because there is no other way to do it.
             return prev && next && prev === next ? null : next;
           })}
         />
-      </div>
+      </>
     );
   };
 
-  // The right-hand column for a BUILT flow. It has no graph, no captures and no node to select, so
-  // the panel is its identity, its steps and the one place those steps can be edited.
+  // A built flow has no recorded requests. It has steps, and they come from the builder's own route.
   const renderBuiltDetails = () => {
     const flow = builtFlow;
     const steps = (builtDetail && Array.isArray(builtDetail.steps)) ? builtDetail.steps : [];
@@ -2950,385 +2290,191 @@ export const RequestFlowsModal = ({
       if (p && p.step_id) previewById[String(p.step_id)] = p;
     });
     const row = selectedFlowRow || {};
+    const enabled = flow ? Number(flow.enabled_count) : NaN;
+    const count = flow && Number.isFinite(Number(flow.step_count)) ? Number(flow.step_count) : steps.length;
     return (
-      <div className="p-2">
-        <div className="text-white-50 mb-2" style={{ fontSize: '0.75rem', letterSpacing: '0.04em' }}>
-          BUILT FLOW
-        </div>
-        {builtLoading && (
-          <div className="text-white-50 mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
-            <Spinner animation="border" size="sm" variant="danger" className="me-2" />
-            Reading it from the builder.
-          </div>
-        )}
-        {builtDetailError && (
-          <div className="text-danger mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
-            <i className="bi bi-exclamation-triangle me-1" />
-            {builtDetailError}
-          </div>
-        )}
+      <>
+        <section className="af-rq-section">
+          {builtLoading && <LoadingState message="Loading the steps" className="py-2" />}
+          {builtDetailError && <Callout tone="danger" compact>{builtDetailError}</Callout>}
+          {flow && renderNaming({ placeholder: 'Name this flow', allowClear: false })}
+          <dl className="af-facts af-rq-facts">
+            <Fact label="Origin">{row.label || (flow && flow.source) || 'Unknown'}</Fact>
+            <Fact label="Base URL" mono>{(flow && flow.base_url) || row.host || 'Unknown'}</Fact>
+            <Fact label="Steps">
+              {count}{Number.isFinite(enabled) && enabled !== count ? `, ${enabled} turned on` : ''}
+            </Fact>
+            <Fact label="Created">{timeOf((flow && flow.created_at) || row.started_at) || 'Unknown'}</Fact>
+            {/* The time of the flow itself. Editing a step does not change it, so it is not what
+                "Out of date" compares. */}
+            <Fact label="Last changed">{timeOf((flow && flow.updated_at) || row.ended_at) || 'Unknown'}</Fact>
+            {builtVerification && (
+              <Fact label="Map">
+                {verificationPill(builtVerification)}
+                {builtRunAt && <div className="af-rq-meta">Last run {builtRunAt}</div>}
+              </Fact>
+            )}
+            {builtDetail && builtDetail.scope_boundary && (
+              <Fact label="Scope">{String(builtDetail.scope_boundary)}</Fact>
+            )}
+          </dl>
+        </section>
 
-        {flow ? renderNamingBox({
-          placeholder: 'Name this flow',
-          allowClear: false,
-          unnamedHint: 'A built flow always carries a name, so there is nothing to clear here. '
-            + 'Deleting it is done in the Request Flow Builder, where the steps are.',
-        }) : null}
-
-        <DetailRow label="Built from">{row.label || (flow && flow.source) || 'unknown'}</DetailRow>
-        <DetailRow label="Host">{(flow && hostLikeOf(flow.base_url)) || row.host || 'unknown'}</DetailRow>
-        {flow && flow.base_url && <DetailRow label="Base URL" mono>{flow.base_url}</DetailRow>}
-        <DetailRow label="Steps">
-          {flow && Number.isFinite(Number(flow.step_count)) ? Number(flow.step_count) : steps.length}
-          {flow && Number.isFinite(Number(flow.enabled_count)) && (
-            <span className="text-white-50 ms-1">({Number(flow.enabled_count)} enabled)</span>
+        <section>
+          <h4 className="af-rq-group">Steps</h4>
+          {steps.length === 0 && !builtLoading && (
+            <p className="af-rq-pad af-rq-text">This flow has no steps.</p>
           )}
-        </DetailRow>
-        <DetailRow label="Created">
-          {formatTimestamp((flow && flow.created_at) || row.started_at) || 'unknown'}
-        </DetailRow>
-        <DetailRow label="Last changed">
-          {formatTimestamp((flow && flow.updated_at) || row.ended_at) || 'unknown'}
-        </DetailRow>
-        {/* NOTE ON "Last changed" ABOVE: that is request_flows.updated_at, and editing a STEP does
-            not bump it. It is therefore NOT what the verification state below is compared against -
-            the server compares the newest step's own updated_at, which is the only reason a stale
-            flow is reported as stale rather than as verified. */}
-        <DetailRow label="Verified">
-          {builtVerification ? (
-            <>
-              <span
-                className={`badge ${VERIFY_BADGES[builtVerification].className}`}
-                style={{ fontSize: 'var(--font-size-12)' }}
-                title={VERIFY_BADGES[builtVerification].hint}
-              >
-                <i className={`bi ${VERIFY_BADGES[builtVerification].icon} me-1`} />
-                {VERIFY_BADGES[builtVerification].word}
-              </span>
-              {builtRunAt && <span className="text-white-50 ms-2">last run {builtRunAt}</span>}
-            </>
-          ) : (
-            <span className="text-white-50 fst-italic">not reported by this build</span>
-          )}
-        </DetailRow>
-        {builtDetail && builtDetail.scope_boundary && (
-          <DetailRow label="Scope">{String(builtDetail.scope_boundary)}</DetailRow>
-        )}
-
-        <div className="border-top border-secondary mt-3 pt-2">
-          <div className="text-white-50 mb-2" style={{ fontSize: '0.75rem', letterSpacing: '0.04em' }}>
-            STEPS
-          </div>
-          {steps.length === 0 ? (
-            <div className="text-white-50 fst-italic" style={{ fontSize: 'var(--font-size-12)' }}>
-              {builtLoading ? 'Loading.' : 'No steps came back for this flow.'}
-            </div>
-          ) : (
-            steps.slice().sort((a, b) => Number(a.step_order) - Number(b.step_order)).map((step) => {
-              const pv = previewById[String(step.id)] || {};
-              const line = requestLineOf(step.raw_request);
-              const verb = pv.method || line.method;
-              const picked = Boolean(selectedStepId) && String(selectedStepId) === String(step.id);
-              // How many times the LAST RUN entered this step. Zero is drawn as "not in the last
-              // run" rather than left blank, because a step with no result and a step that was never
-              // reached look identical otherwise, and only one of them is worth investigating.
-              const ranTimes = builtRun && Array.isArray(builtRun.trace)
-                ? builtRun.trace.filter((e) => e && String(e.step_id) === String(step.id)).length
-                : null;
-              return (
-                <div
-                  key={step.id}
-                  className="border-bottom border-secondary py-1 px-1"
-                  style={picked ? { backgroundColor: 'var(--flow-card-bg-alt)', borderLeft: '3px solid var(--danger-icon)' } : undefined}
-                >
-                  <div className="d-flex align-items-center">
-                    <span className="text-white-50 me-2" style={{ fontSize: '0.75rem' }}>
-                      {step.step_order}
-                    </span>
-                    <span className="text-white text-truncate flex-grow-1" style={{ fontSize: 'var(--font-size-12)' }}>
-                      {step.name || '(unnamed step)'}
-                    </span>
-                    {step.enabled === false && (
-                      <span className="badge bg-secondary ms-1" style={{ fontSize: 'var(--font-size-12)' }} title="Turned off: a run skips it.">
-                        off
-                      </span>
-                    )}
-                    {pv.in_scope === false && (
-                      <span className="badge bg-danger ms-1" style={{ fontSize: 'var(--font-size-12)' }} title="Outside this target's scope rules. A replay refuses it.">
-                        out of scope
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-truncate" style={{ fontFamily: MONO, fontSize: '0.75rem' }}>
-                    {verb && <span className="fw-bold text-warning me-1">{verb}</span>}
-                    <span className="text-info">{line.path || pv.target || ''}</span>
-                  </div>
-                  {Number(pv.conditions) > 0 && (
-                    <div className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
-                      {Number(pv.conditions)} condition{Number(pv.conditions) === 1 ? '' : 's'} decide what happens next
-                    </div>
-                  )}
-                  {ranTimes !== null && (
-                    ranTimes > 0 ? (
-                      <div className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
-                        <i className="bi bi-play-circle me-1" />
-                        entered {ranTimes} time{ranTimes === 1 ? '' : 's'} on the run drawn on the left
-                      </div>
-                    ) : (
-                      <div className="text-warning" style={{ fontSize: 'var(--font-size-12)' }}>
-                        <i className="bi bi-dash-circle me-1" />
-                        not in that run&apos;s trace. Not the same as passing.
-                      </div>
-                    )
-                  )}
-                </div>
-              );
-            })
-          )}
-          {builtDetail && builtDetail.branch_note && (
-            <div className="text-warning mt-2" style={{ fontSize: '0.75rem' }}>
-              <i className="bi bi-signpost-split me-1" />
-              {builtDetail.branch_note}
-            </div>
-          )}
-        </div>
-
-        <Button
-          size="sm"
-          variant="secondary"
-          className="w-100 mt-3"
-          disabled={!onEditAsFlow}
-          onClick={() => onEditAsFlow && onEditAsFlow(String(selectedFlowId))}
-          title={onEditAsFlow
-            ? 'Open this flow in the Request Flow Builder, where its steps can be edited, conditioned and replayed.'
-            : 'This view was opened without a builder to hand the flow to.'}
-        >
-          <i className="bi bi-diagram-2 me-2" />
-          Open in Request Flow Builder
-        </Button>
-        {!onEditAsFlow && (
-          <div className="text-white-50 mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
-            This view was opened without a builder to hand the flow to. Open Request Flow Builder
-            from the URL workflow and this flow is in its list.
-          </div>
-        )}
-      </div>
-    );
-  };
-
-  const renderDetails = () => {
-    if (selectedIsBuilt) return renderBuiltDetails();
-    if (!flowSummary) {
-      return (
-        <div className="text-white-50 small p-3 fst-italic">
-          Pick a flow on the left to draw it.
-        </div>
-      );
-    }
-    const flowDuration = formatDuration(flowSummary.duration_ms);
-    const nodeSize = selectedNode ? formatBytes(selectedNode.size) : null;
-    const nodeDuration = selectedNode ? formatDuration(selectedNode.duration_ms) : null;
-    return (
-      <div className="p-2">
-        <div className="text-white-50 mb-2" style={{ fontSize: '0.75rem', letterSpacing: '0.04em' }}>
-          FLOW
-        </div>
-        {selectedFlowSource && (
-          <div className="mb-2"><SourceBadge source={selectedFlowSource} /></div>
-        )}
-
-        {/* Name and description. The only thing about a detected flow that is stored rather than
-            derived, which is why this is the one editable part of the FLOW section. */}
-        {renderNamingBox({
-          placeholder: flowSummary.label || 'Name this flow',
-          allowClear: true,
-          unnamedHint: 'Not named yet, so the list shows the server\'s "(Automated Flow Detected)" '
-            + 'over the request that started it. That request repeats across flows, because most of '
-            + 'them start at the same few pages.',
-        })}
-
-        <DetailRow label="Started by" mono>{flowSummary.label}</DetailRow>
-        <DetailRow label="Host">{flowSummary.host || 'unknown'}</DetailRow>
-        <DetailRow label="Started">{formatTimestamp(flowSummary.started_at) || 'unknown'}</DetailRow>
-        {flowDuration && <DetailRow label="Duration">{flowDuration}</DetailRow>}
-        <DetailRow label="Requests">
-          {flowSummary.request_count}
-          {Number(flowSummary.hidden_count) > 0 && (
-            <span className="text-warning ms-1">
-              ({flowSummary.shown_count} shown by default, {flowSummary.hidden_count} hidden)
-            </span>
-          )}
-        </DetailRow>
-        <DetailRow label="Statuses">{renderStatusSummary(flowSummary.status_summary) || 'none recorded'}</DetailRow>
-        <DetailRow label="Rooted by">
-          {flowSummary.root_kind === 'burst' ? (
-            <span className="text-warning">
-              an idle gap, not a navigation. This tab never navigated, so the boundaries are a
-              heuristic.
-            </span>
-          ) : (
-            'a navigation'
-          )}
-        </DetailRow>
-        <DetailRow label="Your edits">
-          {editedCount > 0 ? (
-            <span className="text-warning">
-              {editedCount} of {nodes.length} request{nodes.length === 1 ? '' : 's'} will send bytes
-              you edited
-            </span>
-          ) : (
-            <span className="text-white-50">none; every request would go as captured</span>
-          )}
-        </DetailRow>
-
-        <div className="border-top border-secondary mt-3 pt-2">
-          <div className="text-white-50 mb-2" style={{ fontSize: '0.75rem', letterSpacing: '0.04em' }}>
-            SELECTED REQUEST
-          </div>
-          {!selectedNode ? (
-            <div className="text-white-50 fst-italic" style={{ fontSize: 'var(--font-size-12)' }}>
-              Click a request in the graph to see it, edit its bytes, and replay it.
-            </div>
-          ) : (
-            <>
-              <DetailRow label="Method" mono>
-                <span className="fw-bold text-warning">{selectedNode.method || '?'}</span>
-              </DetailRow>
-              <DetailRow label="URL" mono>{selectedNode.url || selectedNode.path || 'unknown'}</DetailRow>
-              <DetailRow label="Status">
-                {selectedNode.status_code ? (
-                  <span className={`badge bg-${statusVariant(selectedNode.status_code)}`}>
-                    {selectedNode.status_code}
-                  </span>
-                ) : (
-                  <span className="text-white-50">no response recorded</span>
-                )}
-                <span className="text-white-50 ms-1">when it was captured</span>
-              </DetailRow>
-              <DetailRow label="Sent at">{formatTimestamp(selectedNode.timestamp) || 'unknown'}</DetailRow>
-              <DetailRow label="Took">{nodeDuration || 'not recorded'}</DetailRow>
-              {/* Says which size this is. A capture whose response body was never stored reports
-                  zero here, and zero bytes and "not recorded" are not the same fact. */}
-              <DetailRow label="Response">
-                {nodeSize || '0 B'}
-                <span className="text-white-50 ms-1">of response body stored</span>
-              </DetailRow>
-              <DetailRow label="Type">{selectedNode.resource_type || 'unknown'}</DetailRow>
-              <DetailRow label="Initiator">{selectedNode.initiator || 'not recorded'}</DetailRow>
-              <DetailRow label="Mime">{selectedNode.mime_type || 'not recorded'}</DetailRow>
-              <DetailRow label="Body">
-                {selectedNode.has_body ? (
-                  <span className="text-warning">carried a request body</span>
-                ) : (
-                  <span className="text-white-50">no request body</span>
-                )}
-              </DetailRow>
-
-              {/* The one and only way to move this request into the repeater. */}
-              <Button
-                size="sm"
-                variant="secondary"
-                className="w-100 mt-2"
-                disabled={!onOpenInRepeater}
-                onClick={() => onOpenInRepeater && onOpenInRepeater(String(selectedNode.id))}
-                title={onOpenInRepeater
-                  ? 'Open this exact request in the Replay Requests repeater and send it.'
-                  : 'No repeater is wired to this view, so there is nowhere to send this request from.'}
-              >
-                <i className="bi bi-arrow-repeat me-2" />
-                Replay Single Request
-              </Button>
-              {!onOpenInRepeater && (
-                <div className="text-white-50 mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
-                  This view was opened without a repeater to hand requests to.
-                </div>
-              )}
-
-              {renderNodeRunState()}
-              {renderEditor()}
-            </>
-          )}
-        </div>
-      </div>
-    );
-  };
-
-  /* -------------------------------------------------------------- run panel */
-
-  const renderPlanSteps = () => {
-    if (!planSteps.length) {
-      return (
-        <div className="text-warning mt-2" style={{ fontSize: '0.75rem' }}>
-          <i className="bi bi-exclamation-triangle me-1" />
-          The dry run came back without a per-request list, so what would be sent cannot be shown
-          request by request here. The counts above are the server&apos;s own.
-        </div>
-      );
-    }
-    const rows = planShowAllSteps ? planSteps : planSteps.slice(0, 12);
-    return (
-      <div className="mt-2">
-        <div style={{ maxHeight: '210px', overflowY: 'auto' }}>
-          {rows.map((step) => {
-            const send = sendPlanByCapture[step.captureId];
+          {steps.slice().sort((a, b) => Number(a.step_order) - Number(b.step_order)).map((step) => {
+            const pv = previewById[String(step.id)] || {};
+            const line = requestLineOf(step.raw_request);
+            const verb = pv.method || line.method;
+            const picked = Boolean(selectedStepId) && String(selectedStepId) === String(step.id);
+            // How often the shown run reached this step. Null means that no run is shown, which is
+            // not the same as "not reached".
+            const ranTimes = builtRun && Array.isArray(builtRun.trace)
+              ? builtRun.trace.filter((e) => e && String(e.step_id) === String(step.id)).length
+              : null;
+            // Most steps are named after their request, and then the request is not written twice.
+            const request = `${verb} ${line.path || pv.target || ''}`.trim();
+            const facts = [
+              Number(pv.conditions) > 0 && countOf(Number(pv.conditions), 'conditions'),
+              ranTimes === 0 && 'Not reached in this run',
+              ranTimes > 1 && `Reached ${ranTimes} times in this run`,
+            ].filter(Boolean);
             return (
-              <div
-                key={step.key}
-                className="d-flex align-items-center gap-2 py-1 border-bottom border-secondary"
-                style={{ fontSize: '0.75rem' }}
-              >
-                <span className="text-white-50" style={{ width: 20, textAlign: 'right' }}>
-                  {step.index}
+              <div key={step.id} className={`af-rq-item is-static${picked ? ' is-active' : ''}`}>
+                <span className="af-rq-line is-tight">
+                  <span className="af-rq-meta">{step.step_order}</span>
+                  <span className="af-rq-name af-rq-clip">{step.name || 'Step without a name'}</span>
+                  <span className="af-rq-end af-rq-line is-tight">
+                    {step.enabled === false && <span className="af-tag" title="Turned off, so a run skips it.">Off</span>}
+                    {pv.in_scope === false && (
+                      <span title="A run does not send this step."><StatusPill label="Out of scope" tone="warning" /></span>
+                    )}
+                  </span>
                 </span>
-                <span
-                  className="badge bg-dark border border-secondary text-white-50"
-                  style={{ fontSize: 'var(--font-size-12)', minWidth: 44 }}
-                >
-                  {step.method || (send && send.node && send.node.method) || '?'}
-                </span>
-                <code
-                  className="text-info flex-grow-1 text-truncate"
-                  style={{ fontSize: '0.75rem', minWidth: 0 }}
-                  title={step.url || (send && send.node && send.node.url) || ''}
-                >
-                  {step.url || (send && send.node && (send.node.path || send.node.url)) || 'unknown'}
-                </code>
-                {send && send.edited && (
-                  <span
-                    className="badge bg-warning text-dark"
-                    style={{ fontSize: 'var(--font-size-12)' }}
-                    title={`Your edited bytes will be sent: "${(send.version && send.version.label) || 'edited'}"`}
-                  >
-                    <i className="bi bi-pencil-fill me-1" />
-                    edited
-                  </span>
-                )}
-                {step.willSend ? (
-                  <span className="text-success" style={{ minWidth: 84, textAlign: 'right' }}>
-                    will send
-                  </span>
-                ) : (
-                  <span
-                    className="text-warning text-truncate"
-                    style={{ minWidth: 84, textAlign: 'right' }}
-                    title={step.skipDetail || step.skipReason || 'The server did not say why.'}
-                  >
-                    skipped{step.skipReason ? `: ${step.skipReason}` : ''}
-                  </span>
+                {request !== step.name && <span className="af-rq-meta af-rq-mono af-rq-clip">{request}</span>}
+                {facts.length > 0 && (
+                  <span className="af-rq-line af-rq-meta">{facts.map((fact) => <span key={fact}>{fact}</span>)}</span>
                 )}
               </div>
             );
           })}
-        </div>
+          {builtDetail && builtDetail.branch_note && (
+            <p className="af-rq-pad af-rq-text">{builtDetail.branch_note}</p>
+          )}
+        </section>
+      </>
+    );
+  };
+
+  const renderRequestDetails = () => (
+    <section className="af-rq-section" key="request">
+      <h4 className="af-rq-title">Selected request</h4>
+      <dl className="af-facts af-rq-facts">
+        <Fact label="Request" mono>{selectedNode.method || '?'} {selectedNode.url || selectedNode.path || ''}</Fact>
+        <Fact label="Status">
+          {selectedNode.status_code ? <HttpStatusCode code={selectedNode.status_code} /> : 'No response recorded'}
+        </Fact>
+        <Fact label="Sent">{timeOf(selectedNode.timestamp) || 'Unknown'}</Fact>
+        <Fact label="Duration">{formatDuration(selectedNode.duration_ms) || 'Not recorded'}</Fact>
+        {/* The size of what was stored. A response body that was not stored counts as 0 here. */}
+        <Fact label="Stored body">{formatBytes(selectedNode.size) || '0 B'}</Fact>
+        <Fact label="Type">
+          {[selectedNode.resource_type, selectedNode.mime_type].filter(Boolean).join(', ') || 'Unknown'}
+        </Fact>
+        <Fact label="Initiator">{selectedNode.initiator || 'Not recorded'}</Fact>
+        <Fact label="Request body">{selectedNode.has_body ? 'Yes' : 'No'}</Fact>
+        {renderNodeRunState()}
+      </dl>
+      <div>
+        <Button
+          size="sm"
+          icon="bi-arrow-repeat"
+          disabled={!onOpenInRepeater}
+          onClick={() => onOpenInRepeater && onOpenInRepeater(String(selectedNode.id))}
+        >
+          Open in Replay requests
+        </Button>
+      </div>
+      {renderEditor()}
+    </section>
+  );
+
+  const renderDetails = () => {
+    if (selectedIsBuilt) return renderBuiltDetails();
+    if (!flowSummary) return <p className="af-rq-pad af-rq-text">Pick a flow on the left to see its details.</p>;
+    const source = SOURCES[selectedFlowSource];
+    const flowSection = (
+      <section className="af-rq-section" key="flow">
+        <h4 className="af-rq-title">Flow</h4>
+        {renderNaming({
+          placeholder: flowSummary.label || 'Name this flow',
+          allowClear: true,
+          hint: savedName ? null : 'Without a name, the flow is called by its first request.',
+        })}
+        <dl className="af-facts af-rq-facts">
+          <Fact label="First request" mono>{flowSummary.label}</Fact>
+          <Fact label="Host">{flowSummary.host || 'Unknown'}</Fact>
+          <Fact label="Started">{timeOf(flowSummary.started_at) || 'Unknown'}</Fact>
+          <Fact label="Duration">{formatDuration(flowSummary.duration_ms) || 'Not recorded'}</Fact>
+          <Fact label="Requests">
+            {flowSummary.request_count}
+            {Number(flowSummary.hidden_count) > 0 && `, ${flowSummary.hidden_count} hidden as page resources`}
+          </Fact>
+          <Fact label="Statuses">{statusCounts(flowSummary.status_summary).join(', ') || 'None recorded'}</Fact>
+          {source && <Fact label="Found by"><span title={source.hint}>{source.label}</span></Fact>}
+          {flowSummary.root_kind === 'burst' && (
+            <Fact label="Start and end">A guess from pauses in the traffic, because no page load started this flow.</Fact>
+          )}
+          {editedCount > 0 && (
+            <Fact label="Your edits">{editedCount} of {countOf(nodes.length, 'requests')}</Fact>
+          )}
+        </dl>
+        {!selectedNode && (
+          <p className="af-rq-text">Pick a request on the map to read it, edit it or open it in Replay requests.</p>
+        )}
+      </section>
+    );
+    return selectedNode ? [renderRequestDetails(), flowSection] : flowSection;
+  };
+
+  // The dry run, request by request.
+  const renderPlanSteps = () => {
+    if (!planSteps.length) {
+      return <p className="af-rq-text">The server did not list the requests of this dry run.</p>;
+    }
+    const rows = planShowAllSteps ? planSteps : planSteps.slice(0, 12);
+    return (
+      <div className="af-rq-plan">
+        {rows.map((step) => {
+          const send = sendPlanByCapture[step.captureId];
+          const node = send && send.node;
+          const url = step.url || (node && (node.url || node.path)) || '';
+          return (
+            <div key={step.key} className="af-rq-line is-tight">
+              <span className="af-rq-meta">{step.index}</span>
+              <span className="af-rq-method">{step.method || (node && node.method) || '?'}</span>
+              <span className="af-rq-mono af-rq-clip" title={url}>{url}</span>
+              <span className="af-rq-end af-rq-line is-tight">
+                {send && send.edited && (
+                  <span className="af-tag" title={`Sends "${(send.version && send.version.label) || 'your edited version'}".`}>
+                    Edited
+                  </span>
+                )}
+                {!step.willSend && (
+                  <span className="af-rq-meta" title={step.skipDetail || undefined}>
+                    Skipped{step.skipReason ? `: ${wordsOf(step.skipReason)}` : ''}
+                  </span>
+                )}
+              </span>
+            </div>
+          );
+        })}
         {planSteps.length > rows.length && (
-          <Button
-            size="sm"
-            variant="link"
-            className="p-0 mt-1 text-info text-decoration-underline"
-            style={{ fontSize: '0.75rem' }}
-            onClick={() => setPlanShowAllSteps(true)}
-          >
-            show all {planSteps.length.toLocaleString()}
+          <Button size="sm" tier="link" onClick={() => setPlanShowAllSteps(true)}>
+            Show all {planSteps.length.toLocaleString()}
           </Button>
         )}
       </div>
@@ -3341,699 +2487,417 @@ export const RequestFlowsModal = ({
     const planned = Number.isFinite(run.plannedTotal) && run.plannedTotal > 0
       ? run.plannedTotal
       : (plannedCount || run.steps.length || nodes.length);
-    const pct = planned > 0 ? Math.min(100, Math.round((sent / planned) * 100)) : 0;
-    const variant = run.terminal
-      ? (run.stopReason || run.counts.failed > 0 ? 'warning' : 'success')
-      : 'danger';
+    const percent = planned > 0 ? Math.min(100, Math.round((sent / planned) * 100)) : 0;
     const elapsed = elapsedText(run.startedAt, run.completedAt, runStartedAtRef.current);
+    const status = wordsOf(run.status) || 'unknown';
     return (
-      <div className="border border-secondary rounded p-2 mt-2" style={{ background: 'var(--flow-card-bg)' }}>
-        <div className="d-flex align-items-center mb-1 flex-wrap gap-2">
-          <span className={`badge bg-${variant}`} style={{ fontSize: '0.75rem' }}>
-            {run.status || 'unknown'}
-          </span>
-          <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
-            {sent.toLocaleString()} sent of {planned.toLocaleString()} planned
-            {run.counts.skipped > 0 && (
-              <span className="text-warning ms-2">{run.counts.skipped.toLocaleString()} skipped</span>
-            )}
-            {run.counts.failed > 0 && (
-              <span className="text-danger ms-2">{run.counts.failed.toLocaleString()} failed</span>
-            )}
-            {elapsed && <span className="ms-2">{elapsed} elapsed</span>}
+      <>
+        <div className="af-rq-line">
+          <StatusPill
+            label={status.charAt(0).toUpperCase() + status.slice(1)}
+            tone={run.terminal && (run.stopReason || run.counts.failed > 0) ? 'warning' : 'neutral'}
+            spinner={runIsLive}
+          />
+          <span className="af-rq-meta">
+            {[
+              `${sent.toLocaleString()} of ${countOf(planned, 'requests')} sent`,
+              run.counts.skipped > 0 && `${run.counts.skipped.toLocaleString()} skipped`,
+              run.counts.failed > 0 && `${run.counts.failed.toLocaleString()} failed`,
+              elapsed,
+            ].filter(Boolean).join(', ')}
           </span>
           {runIsLive && (
-            <span className="ms-auto d-inline-flex align-items-center gap-2">
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={cancelling}
-                onClick={cancelRun}
-                style={{ fontSize: '0.75rem', padding: '0.1rem 0.5rem' }}
-                title="Stop this run. The requests already sent stay on the graph; nothing further is sent."
-              >
-                {cancelling
-                  ? <><Spinner animation="border" size="sm" className="me-1" />Cancelling</>
-                  : <><i className="bi bi-stop-circle me-1" />Cancel run</>}
-              </Button>
-              <Spinner animation="border" size="sm" variant="danger" />
-            </span>
+            <Button
+              size="sm"
+              className="af-rq-end"
+              busy={cancelling}
+              busyLabel="Cancelling"
+              onClick={cancelRun}
+              title="The requests that were already sent stay on the map. Nothing more is sent."
+            >
+              Cancel run
+            </Button>
           )}
         </div>
-        <ProgressBar now={pct} variant={variant} style={{ height: '6px' }} />
-
-        {cancelNotice && (
-          <div className="text-warning mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
-            <i className="bi bi-stop-circle me-1" />
-            {cancelNotice}
+        {runIsLive && (
+          <div
+            className="af-progress-track"
+            role="progressbar"
+            aria-label="Requests sent"
+            aria-valuenow={percent}
+            aria-valuemin={0}
+            aria-valuemax={100}
+          >
+            <div className="af-progress-fill" style={{ width: `${percent}%` }} />
           </div>
         )}
-
-        {run.stopReason && (
-          <div className="text-danger mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
-            <i className="bi bi-exclamation-octagon me-1" />
-            <strong>Stopped early:</strong> {run.stopReason}
-            {/* The cap's own code, beside the sentence rather than instead of it. The sentence is
-                what the operator acts on; the code is what they quote when it needs explaining. */}
-            {run.stopCode && run.stopCode !== run.stopReason && (
-              <code className="text-warning ms-2" style={{ fontSize: '0.75rem' }}>{run.stopCode}</code>
-            )}
-          </div>
-        )}
+        {cancelNotice && <p className="af-rq-text">{cancelNotice}</p>}
+        {run.stopReason && <Callout tone="danger" compact title="Stopped early.">{run.stopReason}</Callout>}
         {run.terminal && !run.stopReason && unexplainedStop > 0 && (
-          <div className="text-warning mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
-            <i className="bi bi-exclamation-triangle me-1" />
-            This run ended with {unexplainedStop.toLocaleString()} request
-            {unexplainedStop === 1 ? '' : 's'} never attempted, and the server gave no reason. Treat
-            that as unexplained, not as those requests passing.
-          </div>
+          <Callout tone="warning" compact>
+            {countOf(unexplainedStop, 'requests')} {unexplainedStop === 1 ? 'was' : 'were'} never sent, and the
+            server gave no reason. Do not count {unexplainedStop === 1 ? 'it' : 'them'} as passed.
+          </Callout>
         )}
         {run.unrecognisedStatus && (
-          <div className="text-warning mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
-            <i className="bi bi-exclamation-triangle me-1" />
-            The server reports this run&apos;s status as{' '}
-            <code className="text-warning">{run.status}</code>, which this view does not recognise as
-            either running or finished. It is being treated as STILL RUNNING, so no second run can be
-            started on top of it. If it really has finished, dismiss it once it stops changing.
-          </div>
+          <Callout tone="warning" compact>
+            This window does not know the status &quot;{run.status}&quot;, so it treats the run as still running.
+            Close the run when its numbers stop changing.
+          </Callout>
         )}
         {run.repeats > 0 && (
-          <div className="text-info mt-1" style={{ fontSize: '0.75rem' }}>
-            {run.repeats.toLocaleString()} request{run.repeats === 1 ? ' was' : 's were'} executed
-            more than once. The graph shows each one&apos;s LAST result.
-          </div>
+          <p className="af-rq-text">
+            {countOf(run.repeats, 'requests')} {run.repeats === 1 ? 'was' : 'were'} sent more than once. The map
+            shows the last result.
+          </p>
         )}
         {!run.readable && (
-          <div className="text-warning mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
-            <i className="bi bi-exclamation-triangle me-1" />
-            The run is on the server, but this view could not find a per-step list in what it
-            answered (it looked for <code>steps</code>, <code>results</code>,{' '}
-            <code>step_results</code>). Nothing on the graph below is a result, so read it as the
-            captured statuses only.
-          </div>
+          <Callout tone="warning" compact>
+            The server sent no result per request, so the map still shows the recorded statuses.
+          </Callout>
         )}
-        {run.lastError && (
-          <div className="text-warning mt-1" style={{ fontSize: '0.75rem' }}>
-            Last error: {run.lastError}
-          </div>
-        )}
-        {runPollError && (
-          <div className="text-danger mt-1" style={{ fontSize: '0.75rem' }}>
-            <i className="bi bi-exclamation-triangle me-1" />
-            {runPollError}
-          </div>
-        )}
+        {run.lastError && <p className="af-rq-warn">Last error: {run.lastError}</p>}
+        {runPollError && <Callout tone="danger" compact>{runPollError}</Callout>}
         {run.terminal && (
-          <div className="text-white-50 mt-2" style={{ fontSize: '0.75rem' }}>
-            Finished{run.completedAt ? ` ${formatTimestamp(run.completedAt)}` : ''}. The results stay
-            on the graph until you dismiss this run.
-          </div>
+          <p className="af-rq-meta">
+            Finished{timeOf(run.completedAt) ? ` ${timeOf(run.completedAt)}` : ''}. The results stay on the map
+            until you close this run.
+          </p>
         )}
-      </div>
+      </>
     );
+  };
+
+  const closeRunPanel = () => {
+    if (runOnThisFlow) {
+      setRunId('');
+      setRunFlowId('');
+      setRunFlowLabel('');
+      setRun(null);
+      setRunPollError('');
+      setCancelNotice('');
+      runStartedAtRef.current = 0;
+    }
+    setRunPanelOpen(false);
   };
 
   const renderRunPanel = () => {
     if (!runPanelOpen && !runOnThisFlow) return null;
+    // Only this panel shows the progress and why a run stopped, so it stays open while one is going.
+    const locked = runOnThisFlow && runIsLive && !(run && run.unrecognisedStatus);
+    const warning = String(firstOf(plan, ['warning', 'note']) || '');
+    const planFacts = plan ? [
+      planSkipped.length > 0 && `${planSkipped.length.toLocaleString()} skipped`,
+      editedCount > 0 && `${editedCount.toLocaleString()} with your edits`,
+      planCaps.rps !== null && `${planCaps.rps} per second`,
+      planCaps.seconds !== null && `about ${formatDuration(planCaps.seconds * 1000)}`,
+      planCaps.maxSteps !== null && `at most ${countOf(planCaps.maxSteps, 'requests')}${
+        { engagement: ' (the limit of this program)', ceiling: ' (the highest limit)' }[planCaps.budgetSource] || ''}`,
+    ].filter(Boolean) : [];
     return (
-      <div className="border-bottom border-secondary p-2" style={{ background: 'var(--flow-panel-darker)' }}>
-        <div className="d-flex align-items-center mb-2">
-          <span className="text-danger" style={{ fontSize: 'var(--font-size-12)', letterSpacing: '0.04em' }}>
-            <i className="bi bi-play-circle me-1" />
-            RUN THIS FLOW
-          </span>
-          {/* While a run is live this panel is the only place its progress and its stop reason are
-              shown, so it cannot be dismissed out from under one. Once the run is over, dismissing
-              clears the results and puts the graph back to the captured statuses, which is stated
-              rather than left to be discovered. */}
+      <section className="af-rq-section is-side">
+        <div className="af-rq-line is-tight">
+          <h4 className="af-rq-title">Run this flow</h4>
           <Button
+            tier="icon"
             size="sm"
-            variant="link"
-            className="ms-auto p-0 text-white-50 text-decoration-none"
-            style={{ fontSize: 'var(--font-size-12)' }}
-            disabled={runOnThisFlow && runIsLive}
-            onClick={() => {
-              if (runOnThisFlow) {
-                setRunId('');
-                setRunFlowId('');
-                setRunFlowLabel('');
-                setRun(null);
-                setRunPollError('');
-                setCancelNotice('');
-                runStartedAtRef.current = 0;
-              }
-              setRunPanelOpen(false);
-            }}
-            title={runOnThisFlow && runIsLive
-              ? 'A run is in progress. This panel stays open until it finishes.'
-              : (runOnThisFlow
-                ? 'Dismiss this run. The results disappear from the graph and it goes back to the captured statuses.'
-                : 'Close the run panel. Nothing has been sent.')}
-          >
-            {runOnThisFlow && !runIsLive
-              ? <span style={{ fontSize: 'var(--font-size-12)' }}>dismiss run <i className="bi bi-x-lg" /></span>
-              : <i className="bi bi-x-lg" />}
-          </Button>
+            icon="bi-x-lg"
+            className="af-rq-end"
+            aria-label={runOnThisFlow ? 'Close this run' : 'Close the run panel'}
+            title={locked ? 'This panel stays open until the run is finished.' : undefined}
+            disabled={locked}
+            onClick={closeRunPanel}
+          />
         </div>
 
-        <div className="text-white-50 mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
-          The steps are sent in the order they were captured. A detected flow has no conditions and
-          no branches: it is a straight line. Use <span className="text-warning">Edit as flow</span>
-          {' '}to branch on a response.
-        </div>
+        {startError && <Callout tone="danger" compact>{startError}</Callout>}
+        {planError && <Callout tone="danger" compact>{planError}</Callout>}
 
-        <div className="d-flex align-items-center gap-2 flex-wrap">
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={!selectedFlowId || planning || runIsLive}
-            onClick={runDryRun}
-            title="Work out what would be sent. Sends nothing."
-          >
-            {planning
-              ? <><Spinner animation="border" size="sm" className="me-2" />Dry run</>
-              : <><i className="bi bi-eye me-2" />Dry run again</>}
-          </Button>
-          <Button
-            size="sm"
-            variant="light"
-            className="af-btn-primary"
-            disabled={!canSend}
-            onClick={startRun}
-            title={canSend
-              ? (planIsForThisConfig
-                ? `Send ${countOf(plannedCount || 0, 'requests')} to this target now.`
-                : 'Send this flow to the target now. Dry run first if you want the count.')
-              : gateReason}
-          >
-            {starting
-              ? <><Spinner animation="border" size="sm" className="me-2" />Starting</>
-              : (
-                <>
-                  <i className="bi bi-broadcast-pin me-2" />
-                  {canSend && planIsForThisConfig
-                    ? `Send ${(plannedCount || 0).toLocaleString()} request${plannedCount === 1 ? '' : 's'} now`
-                    : 'Send'}
-                </>
-              )}
-          </Button>
-          <span className="text-white-50" style={{ fontSize: '0.75rem', flex: '1 1 240px' }}>
-            {/* The count when there is a preview to take it from, and nothing at all when there is
-                not. The dry run is a preview, so its absence is not a warning to print. */}
-            {gateReason || (planIsForThisConfig
-              ? `${(plannedCount || 0).toLocaleString()} step${plannedCount === 1 ? '' : 's'} in the last dry run of this configuration.`
-              : '')}
-          </span>
-        </div>
-
-        {startError && (
-          <div className="text-danger mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
-            <i className="bi bi-exclamation-triangle me-1" />
-            {startError}
-          </div>
-        )}
-        {planError && (
-          <div className="text-danger mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
-            <i className="bi bi-exclamation-triangle me-1" />
-            {planError}
-          </div>
-        )}
-
-        {plan && (
-          <div className="mt-2 border border-secondary rounded p-2" style={{ background: 'var(--flow-card-bg)' }}>
-            {!planIsForThisConfig && (
-              <div className="text-warning mb-2" style={{ fontSize: 'var(--font-size-12)' }}>
-                <i className="bi bi-exclamation-triangle me-1" />
-                This preview is for the previous configuration. Run the dry run again to see what
-                would be sent now.
-              </div>
+        {!runOnThisFlow && (
+          <>
+            <p className="af-rq-text">
+              The requests are sent in the order they were recorded. To react to a response, use
+              &quot;Edit as flow&quot;.
+            </p>
+            {plan && !planIsForThisConfig && (
+              <Callout tone="warning" compact>
+                Something changed since this dry run. Run it again to see what would be sent now.
+              </Callout>
             )}
-            <div className="d-flex flex-wrap gap-3" style={{ fontSize: 'var(--font-size-12)' }}>
-              <span className="text-white-50">
-                would send{' '}
-                <span className="text-white fw-bold">
-                  {plannedCount === null ? 'an unreported number of' : plannedCount.toLocaleString()}
-                </span>{' '}
-                request{plannedCount === 1 ? '' : 's'}
-              </span>
-              {planSkipped.length > 0 && (
-                <span className="text-white-50">
-                  skips <span className="text-warning fw-bold">{planSkipped.length.toLocaleString()}</span>
+            {plan && (
+              <p className="af-rq-text">
+                <span className="af-rq-strong">
+                  {plannedCount === null ? 'An unknown number of requests' : countOf(plannedCount, 'requests')} would be sent
                 </span>
-              )}
-              {planCaps && planCaps.rps !== null && (
-                <span className="text-white-50">
-                  rate <span className="text-white">{planCaps.rps}/s</span>
-                </span>
-              )}
-              {planCaps && planCaps.seconds !== null && (
-                <span className="text-white-50">
-                  about <span className="text-white">{formatDuration(planCaps.seconds * 1000)}</span>
-                </span>
-              )}
-              {planCaps && planCaps.maxSteps !== null && (
-                <span
-                  className="text-white-50"
-                  title="Executions, not definitions. A run that reaches this many executed steps stops and says so."
-                >
-                  step budget <span className="text-white">{planCaps.maxSteps.toLocaleString()}</span>
-                  {planCaps.budgetSource === 'engagement' && (
-                    <span className="text-warning ms-1">(this programme&apos;s cap)</span>
-                  )}
-                  {planCaps.budgetSource === 'ceiling' && (
-                    <span className="text-warning ms-1">(the framework&apos;s ceiling)</span>
-                  )}
-                </span>
-              )}
-            </div>
-
-            <div className="mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
-              {editedCount > 0 ? (
-                <span className="text-warning">
-                  <i className="bi bi-pencil-fill me-1" />
-                  <strong>{editedCount}</strong> of {nodes.length} request
-                  {nodes.length === 1 ? '' : 's'} will be sent as the bytes YOU edited, not as they
-                  were captured. They are marked <span className="badge bg-warning text-dark" style={{ fontSize: 'var(--font-size-12)' }}>edited</span> below.
-                </span>
-              ) : (
-                <span className="text-white-50">
-                  Every request goes exactly as captured; none of them has a saved edit.
-                </span>
-              )}
-              {flowVersionsError && (
-                <div className="text-danger mt-1" style={{ fontSize: '0.75rem' }}>
-                  <i className="bi bi-exclamation-triangle me-1" />
-                  Your saved edits could not be read ({flowVersionsError}), so this run would send
-                  every request as captured. Fix that before sending if you meant to send edits.
-                </div>
-              )}
-            </div>
-
-            {String(firstOf(plan, ['warning', 'note']) || '') !== '' && (
-              <div className="text-warning mt-2" style={{ fontSize: 'var(--font-size-12)' }}>
-                <i className="bi bi-exclamation-triangle me-1" />
-                {String(firstOf(plan, ['warning', 'note']))}
-              </div>
+                {planFacts.map((fact) => `, ${fact}`).join('')}.
+              </p>
             )}
-
-            {renderPlanSteps()}
-          </div>
+            {plan && flowVersionsError && (
+              <Callout tone="danger" compact>
+                {flowVersionsError}. A run would send every request as it was recorded, without your edits.
+              </Callout>
+            )}
+            {plan && warning && <Callout tone="warning" compact>{warning}</Callout>}
+            {plan && renderPlanSteps()}
+          </>
         )}
 
         {renderRunProgress()}
+
+        {!(runOnThisFlow && runIsLive) && (
+          <div className="af-rq-line">
+            <Button
+              tier="primary"
+              size="sm"
+              icon="bi-play-fill"
+              busy={starting}
+              busyLabel="Starting"
+              disabled={!canSend}
+              onClick={startRun}
+            >
+              {canSend && planIsForThisConfig && plannedCount !== null
+                ? `Send ${countOf(plannedCount, 'requests')} now`
+                : 'Send now'}
+            </Button>
+            <Button
+              size="sm"
+              busy={planning}
+              busyLabel="Dry run"
+              disabled={!selectedFlowId || runIsLive}
+              onClick={runDryRun}
+              title="Shows what would be sent. Sends nothing."
+            >
+              Dry run again
+            </Button>
+            {gateReason && <span className="af-rq-meta">{gateReason}</span>}
+          </div>
+        )}
+      </section>
+    );
+  };
+
+  // Says which statuses the map shows whenever they are not simply the recorded ones.
+  const renderMapNote = () => {
+    if (graphMode === 'plan') {
+      return (
+        <p className="af-rq-note af-rq-text">
+          {countOf(planSkipped.length, 'requests')} {planSkipped.length === 1 ? 'is' : 'are'} marked as skipped,
+          because a run would not send {planSkipped.length === 1 ? 'it' : 'them'}. The other statuses are the
+          recorded ones.
+        </p>
+      );
+    }
+    if (!runOnThisFlow || !run || !run.readable) return null;
+    const showsRun = graphMode === 'run';
+    return (
+      <div className="af-rq-note af-rq-line">
+        <span className="af-rq-text">
+          {showsRun
+            ? 'The map shows the results of this run.'
+            : 'The map shows the recorded statuses, not the ones of this run.'}
+          {showsRun && editedCount > 0 && ` ${countOf(editedCount, 'requests')} went out with your edits.`}
+        </span>
+        <Button size="sm" tier="link" onClick={() => setGraphShowsRun(!showsRun)}>
+          {showsRun ? 'Show the recorded statuses' : 'Show the results of this run'}
+        </Button>
       </div>
     );
   };
 
-  const renderGraphModeBanner = () => {
-    if (graphMode === 'captured') {
-      if (runOnThisFlow && run && run.readable) {
-        return (
-          <div
-            className="px-2 py-1 border-bottom border-secondary text-white-50"
-            style={{ fontSize: '0.75rem' }}
-          >
-            Showing the statuses as CAPTURED, not this run&apos;s results.
-            <Button
-              size="sm"
-              variant="link"
-              className="p-0 ms-2 align-baseline text-info text-decoration-underline"
-              style={{ fontSize: '0.75rem' }}
-              onClick={() => setGraphShowsRun(true)}
-            >
-              show the run&apos;s results
-            </Button>
-          </div>
-        );
-      }
-      // No offer to switch when the run reported no per-step list. There is nothing to switch to,
-      // and the run panel above has already said so in full.
-      if (runOnThisFlow && run && !run.readable) {
-        return (
-          <div
-            className="px-2 py-1 border-bottom border-secondary text-warning"
-            style={{ fontSize: '0.75rem' }}
-          >
-            <i className="bi bi-exclamation-triangle me-1" />
-            A run happened, but it reported no per-request results, so this graph is still the
-            CAPTURED statuses. Nothing below is a result of that run.
-          </div>
-        );
-      }
-      return null;
-    }
+  const renderListNotes = () => {
+    const { reported, unverified, stale, verified } = builtVerificationTally;
+    const tally = [
+      verified > 0 && `${verified} of ${reported} built flows up to date`,
+      unverified > 0 && `${unverified} never run`,
+      stale > 0 && `${stale} out of date`,
+    ].filter(Boolean).join(', ');
+    return (
+      <>
+        {flowsTruncated && (
+          <p className="af-rq-note af-rq-warn">
+            More than {FLOW_LIMIT.toLocaleString()} flows match. Narrow the query to see the rest.
+          </p>
+        )}
+        {flowsBuiltCount > 0 && flowQuery.trim() !== '' && (
+          <p className="af-rq-note af-rq-meta">
+            {flowsBuiltNote || 'Built flows are listed first. The query does not filter them.'}
+          </p>
+        )}
+        {reported > 1 && verified < reported && (
+          <p className="af-rq-note af-rq-meta">
+            {verified === 0 && `None of the ${reported} built flows is up to date: `}{tally}.
+          </p>
+        )}
+      </>
+    );
+  };
 
-    if (graphMode === 'plan') {
+  const renderMapHead = () => {
+    if (!selectedFlowId) return <div className="af-rq-head"><h3 className="af-rq-title">Map</h3></div>;
+    return (
+      <div className="af-rq-head">
+        <h3 className="af-rq-title af-rq-clip">{flowTitle(selectedFlowRow || flowSummary)}</h3>
+        {selectedIsBuilt && <span className="af-tag">Built</span>}
+        {!selectedIsBuilt && editedCount > 0 && (
+          <span className="af-tag" title="A run sends your edited version of these requests.">
+            {editedCount} of {nodes.length} edited
+          </span>
+        )}
+        {loadingDetail && <Spin size={14} />}
+        <span className="af-rq-end af-rq-line is-tight">
+          {selectedIsBuilt ? (
+            <>
+              <Button
+                size="sm"
+                disabled={!onEditAsFlow}
+                onClick={() => onEditAsFlow && onEditAsFlow(String(selectedFlowId))}
+              >
+                Open in builder
+              </Button>
+              {/* Without a run the empty map below has the button, with what it would send. */}
+              {builtRun && renderRunFlowButton('Run flow')}
+            </>
+          ) : (
+            <>
+              <Button
+                size="sm"
+                busy={promoting}
+                busyLabel="Copying"
+                onClick={editAsFlow}
+                title="Copies this flow into the request flow builder, where its steps can have conditions."
+              >
+                Edit as flow
+              </Button>
+              <Button
+                size="sm"
+                tier={runPanelOpen || runOnThisFlow ? 'secondary' : 'primary'}
+                icon="bi-play-fill"
+                onClick={openRunPanel}
+                title="Shows what would be sent first. Sends nothing yet."
+              >
+                Run flow
+              </Button>
+            </>
+          )}
+        </span>
+      </div>
+    );
+  };
+
+  const renderMap = () => {
+    if (!selectedFlowId) {
       return (
-        <div
-          className="px-2 py-1 border-bottom border-secondary text-warning"
-          style={{ fontSize: '0.75rem' }}
-        >
-          <i className="bi bi-eye me-1" />
-          Dry run under review. The {planSkipped.length.toLocaleString()} request
-          {planSkipped.length === 1 ? '' : 's'} the run would not send are marked{' '}
-          <span style={{ background: 'var(--warning-icon)', color: 'var(--flow-warn-deep)', fontWeight: 700, borderRadius: 3, padding: '0 4px' }}>skipped</span>{' '}
-          below. Every other node still shows the status it was captured with. Nothing has been sent.
-        </div>
+        <EmptyState
+          icon="bi-diagram-2"
+          title="Pick a flow"
+          body="A flow is one page load and everything that came with it, such as a login with its redirects."
+          className="py-5 px-4"
+        />
       );
     }
-
+    if (selectedIsBuilt) return renderBuiltFlowMap();
+    if (!flowDetail) return loadingDetail ? <LoadingState message="Loading the flow" /> : null;
     return (
-      <div className="px-2 py-1 border-bottom border-secondary" style={{ fontSize: '0.75rem' }}>
-        <div className="d-flex flex-wrap align-items-center gap-1">
-          <span className="text-danger me-2">
-            <i className="bi bi-broadcast-pin me-1" />
-            Each node now shows THIS RUN&apos;s result, not the status it was captured with.
-          </span>
-          {RUN_LEGEND.map((item) => <RunLegendChip key={item.key} item={item} />)}
-          <Button
-            size="sm"
-            variant="link"
-            className="p-0 ms-auto align-baseline text-info text-decoration-underline"
-            style={{ fontSize: '0.75rem' }}
-            onClick={() => setGraphShowsRun(false)}
-          >
-            show captured statuses instead
-          </Button>
-        </div>
-        {editedCount > 0 && (
-          <div className="text-warning mt-1">
-            <i className="bi bi-pencil-fill me-1" />
-            {editedCount} of these requests {editedCount === 1 ? 'was' : 'were'} sent as bytes you
-            edited, not as captured.
-          </div>
-        )}
-      </div>
+      // Keyed on the flow, so "Draw all" of one large flow does not stay on for the next one.
+      <RequestFlowChart
+        key={selectedFlowId}
+        nodes={graphNodes}
+        edges={edges}
+        selectedId={selectedNodeId}
+        onSelect={async (id) => {
+          const next = id === null || id === undefined ? null : String(id);
+          if (next === selectedNodeId || await mayReplaceTyped(requestTyped)) setSelectedNodeId(next);
+        }}
+        hiddenCount={flowDetail.hidden_count}
+        showAll={Boolean(flowDetail.show_all)}
+        onToggleShowAll={() => setShowAllResources((prev) => !prev)}
+        redirectsPromised={Boolean(flowDetail.flow && flowDetail.flow.has_redirects)}
+      />
     );
   };
 
   const renderBody = () => {
     if (!targetId) {
-      return <div className="text-white-50 small p-3">No target selected.</div>;
+      return (
+        <EmptyState
+          title="No target selected"
+          body="Pick a scope target first. Its flows are then listed here."
+          className="py-5"
+        />
+      );
     }
     const runElsewhere = Boolean(runId) && runFlowId !== selectedFlowId;
+    const searched = flowQuery.trim() !== '';
     return (
-      <div className="d-flex flex-grow-1 p-2" style={{ minHeight: 0 }}>
-        {/* Left: the flows, filtered by the query language the capture list uses. */}
-        <div
-          className="d-flex flex-column border border-secondary rounded me-2"
-          style={{ width: '25%', minWidth: '270px', minHeight: 0 }}
-        >
-          <div className="p-2 border-bottom border-secondary">
-            <InputGroup size="sm">
-              <InputGroup.Text className="bg-dark border-secondary text-white-50">
-                {flowsSearching
-                  ? <Spinner animation="border" size="sm" variant="danger" />
-                  : <i className="bi bi-search" />}
-              </InputGroup.Text>
-              <Form.Control
-                value={flowQuery}
-                onChange={(e) => setFlowQuery(e.target.value)}
-                placeholder="method = POST AND status >= 400"
-                spellCheck={false}
-                style={{ fontFamily: MONO, fontSize: '0.75rem' }}
-                data-bs-theme="dark"
-                aria-label="Filter flows"
-              />
-              {flowQuery !== '' && (
-                <Button variant="secondary" onClick={() => setFlowQuery('')} title="Clear the query">
-                  <i className="bi bi-x" />
-                </Button>
-              )}
-            </InputGroup>
-            {flowsError && (
-              <div className="text-danger mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
-                <i className="bi bi-exclamation-triangle me-1" />
-                {flowsError}
-              </div>
-            )}
-            <div className="text-white-50 mt-1" style={{ fontSize: '0.75rem' }}>
-              {flows.length.toLocaleString()} of {Math.max(flowsTotal, flows.length).toLocaleString()} flows
-              {flowsBuiltCount > 0 && (
-                <span className="ms-1">
-                  ({flowsBuiltCount.toLocaleString()} built, {Math.max(flows.length - flowsBuiltCount, 0).toLocaleString()} detected)
-                </span>
-              )}
-            </div>
-            {flowsTruncated && (
-              <Callout tone="warning" compact className="mt-2">
-                More than {FLOW_LIMIT.toLocaleString()} flows matched. Narrow the query to see the rest.
-              </Callout>
-            )}
-            {flowsBuiltCount > 0 && (
-              <div className="af-a5-hint mt-1">
-                {flowsBuiltNote || (
-                  'Built flows are listed first and are not filtered by the query: the query matches '
-                  + 'captured requests, and a built flow holds steps that may never have been sent.'
-                )}
-              </div>
-            )}
-            {builtVerificationTally.reported > 0 && (
-              <div className={`mt-1 ${builtVerificationTally.verified === 0 ? 'text-warning' : 'af-a5-hint'}`} style={{ fontSize: 'var(--font-size-12)' }}>
-                {builtVerificationTally.verified === 0 ? (
-                  <span className="fw-semibold">
-                    Not one of these {builtVerificationTally.reported} built flow
-                    {builtVerificationTally.reported === 1 ? ' has' : 's has'} a current run.{' '}
-                  </span>
-                ) : (
-                  <>{builtVerificationTally.verified} of {builtVerificationTally.reported} built flows verified. </>
-                )}
-                {builtVerificationTally.unverified > 0 && (
-                  <>{builtVerificationTally.unverified} never run. </>
-                )}
-                {builtVerificationTally.stale > 0 && (
-                  <>{builtVerificationTally.stale} stale (ran, then a step was edited). </>
-                )}
-              </div>
-            )}
-          </div>
-
-          <div className="flex-grow-1" style={{ overflowY: 'auto', overflowX: 'hidden', minHeight: 0 }}>
-            {flows.length === 0 ? (
-              <div className="text-white-50 small p-3">
-                {flowsSearching || !flowsLoaded
-                  ? 'Loading flows.'
-                  : 'No flows matched. Flows are built out of manual crawl captures and active detection captures, so crawl this target or run Detect Flows first.'}
-              </div>
-            ) : (
-              flows.map(renderFlowRow)
-            )}
-          </div>
+      <div className="af-rq">
+        <div className="af-rq-top">
+          <FilterBar
+            preset="query"
+            placeholder="method = POST AND status >= 400"
+            queryLanguage={{
+              value: flowQuery,
+              onChange: setFlowQuery,
+              error: flowsError,
+              presets: [],
+              helpExtra: (
+                <p className="af-rq-text">
+                  The query looks at requests. A flow is listed when one of its requests matches. A request that
+                  loads or changes something on its own is not a flow: look for it in Replay requests.
+                </p>
+              ),
+            }}
+            extraActions={flowsSearching && <Spin size={14} />}
+          />
         </div>
-
-        {/* Middle: the graph, and the controls that act on the whole flow. */}
-        <div
-          className="d-flex flex-column border border-secondary rounded me-2 flex-grow-1"
-          style={{ minWidth: 0, minHeight: 0 }}
-        >
-          {/* The flow header. RUN FLOW lives here, over the diagram it acts on, rather than in the
-              node panel: it is the primary action of this modal and it operates on the whole flow,
-              not on whichever request happens to be selected. */}
-          <div className="d-flex align-items-center gap-2 px-2 py-2 border-bottom border-secondary flex-wrap">
-            <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>REQUEST FLOW</span>
-            {loadingDetail && <Spinner animation="border" size="sm" variant="danger" />}
-
-            {/* TWO RUNNERS, ONE BUTTON POSITION, because "run this flow" is one idea to the operator
-                and two entirely different routes underneath.
-
-                A DETECTED flow runs through POST /replay-request/flow/{id}/run, which opens the dry
-                run panel first. A BUILT flow cannot: that route decodes its path segment as
-                "<session>~<tab>~<root capture>" and answers a UUID with 400 invalid_flow_id. It runs
-                through the builder's own POST /request-flow-builder/flow/{id}/replay, which follows
-                its steps' conditions, and its dry run is the preview that already arrived with the
-                steps - so the counts are under the button rather than behind a first click.
-
-                What is NOT done here is leaving the button disabled with an explanation, which is
-                what it used to do. Running is how a built flow gets a map at all, so refusing to
-                offer it from the screen that shows the map has no map is refusing the only action
-                the screen exists to prompt. */}
-            {selectedIsBuilt ? (
-              <Button
-                size="sm"
-                variant="light"
-                className="af-btn-primary"
-                disabled={builtReplaying || builtLoading}
-                onClick={replayBuiltFlow}
-                title={builtPlan.known
-                  ? `Sends ${countOf(builtPlan.willSend, 'live requests')}`
-                    + `${builtPlan.hosts.length ? ` to ${builtPlan.hosts.join(', ')}` : ''}`
-                    + `${builtPlan.skipped ? `, skipping ${countOf(builtPlan.skipped, 'steps')}` : ''}.`
-                    + ' The run records a trace, and that trace is this flow\'s map.'
-                  : 'Runs this built flow through the builder\'s replay, following its steps\' conditions.'}
-              >
-                {builtReplaying
-                  ? <><Spinner animation="border" size="sm" className="me-1" />Running</>
-                  : <><i className="bi bi-play-fill me-1" />Run flow</>}
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                variant={runPanelOpen ? 'secondary' : 'light'}
-                className={runPanelOpen ? undefined : 'af-btn-primary'}
-                disabled={!selectedFlowId}
-                onClick={openRunPanel}
-                title={!selectedFlowId
-                  ? 'Pick a flow first.'
-                  : 'Open the run panel. This click sends nothing: sending is a second button inside '
-                    + 'the panel, next to the dry run.'}
-              >
-                <i className="bi bi-play-fill me-1" />
-                Run flow
-              </Button>
-            )}
-
-            {selectedIsBuilt ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={!onEditAsFlow}
-                onClick={() => onEditAsFlow && onEditAsFlow(String(selectedFlowId))}
-                title={onEditAsFlow
-                  ? 'Open this built flow in the Request Flow Builder, where its steps can be edited, conditioned and replayed.'
-                  : 'This view was opened without a builder to hand the flow to.'}
-              >
-                <i className="bi bi-diagram-2 me-1" />
-                Open in builder
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={!selectedFlowId || promoting}
-                onClick={editAsFlow}
-                title="Copy this detected flow into the Request Flow Builder as editable, ordered steps.
-That is where conditions and branches live: a detected flow is a reading of history and has no step rows to hang a condition on."
-              >
-                {promoting
-                  ? <><Spinner animation="border" size="sm" className="me-1" />Building</>
-                  : <><i className="bi bi-diagram-2 me-1" />Edit as flow</>}
-              </Button>
-            )}
-
-            {nodes.length > 0 && (
-              <span
-                className={`badge ${editedCount > 0 ? 'bg-warning text-dark' : 'bg-dark border border-secondary text-white-50'}`}
-                style={{ fontSize: 'var(--font-size-12)' }}
-                title={editedCount > 0
-                  ? 'A run of this flow sends your edited bytes for these requests, not the ones the target originally saw.'
-                  : 'No request in this flow has a saved edit, so a run would send all of them as captured.'}
-              >
-                {editedCount > 0 ? (
-                  <><i className="bi bi-pencil-fill me-1" />{editedCount} edited of {nodes.length}</>
-                ) : (
-                  <>{nodes.length} requests, none edited</>
-                )}
+        <div className="af-rq-panes af-rq-panes--flows">
+          <section className="af-rq-pane is-side" aria-label="Flows">
+            <div className="af-rq-head">
+              <h3 className="af-rq-title">Flows</h3>
+              <span className="af-rq-meta">
+                {flows.length.toLocaleString()}
+                {flows.length < flowsTotal && ` of ${flowsTotal.toLocaleString()}`}
+                {flowsBuiltCount > 0 && ` (${flowsBuiltCount.toLocaleString()} built, ${
+                  Math.max(flows.length - flowsBuiltCount, 0).toLocaleString()} detected)`}
               </span>
-            )}
-
-            {selectedIsBuilt && (
-              <span
-                className="badge bg-primary"
-                style={{ fontSize: 'var(--font-size-12)' }}
-                title="A built flow: ordered steps in the Request Flow Builder, not a recording of traffic. It has no graph here."
-              >
-                built flow
-              </span>
-            )}
-
-            {(flowSummary || selectedIsBuilt) && (
-              <span className="text-white-50 ms-auto text-truncate" style={{ fontSize: 'var(--font-size-12)', maxWidth: '30%' }}>
-                {selectedIsBuilt
-                  ? ((builtFlow && hostLikeOf(builtFlow.base_url)) || (selectedFlowRow && selectedFlowRow.host) || '')
-                  : flowSummary.host}
-              </span>
-            )}
-          </div>
-
-          {(promoteError || promoteNotice) && (
-            <div
-              className={`px-2 py-1 border-bottom border-secondary ${promoteError ? 'text-danger' : 'text-info'}`}
-              style={{ fontSize: 'var(--font-size-12)' }}
-            >
-              <i className={`bi ${promoteError ? 'bi-exclamation-triangle' : 'bi-diagram-2'} me-1`} />
-              {promoteError || promoteNotice}
             </div>
-          )}
-
-          {runElsewhere && runIsLive && (
-            <div className="px-2 py-1 border-bottom border-secondary text-warning" style={{ fontSize: '0.75rem' }}>
-              <i className="bi bi-broadcast-pin me-1" />
-              A run is still in progress on another flow{runFlowLabel ? ` (${runFlowLabel})` : ''}.
-              Select it again to watch it. Nothing here will send while it is running.
+            {renderListNotes()}
+            <div className="af-rq-scroll">
+              {flows.map(renderFlowRow)}
+              {flows.length === 0 && (flowsSearching || !flowsLoaded) && !flowsError && (
+                <LoadingState message="Loading flows" />
+              )}
+              {flows.length === 0 && flowsLoaded && !flowsSearching && (
+                <EmptyState
+                  icon="bi-diagram-2"
+                  title={searched ? 'No flow matches this query' : 'No flows yet'}
+                  body={searched ? '' : 'Flows are read from recorded requests. Do a manual crawl or run Detect flows first.'}
+                  className="p-4"
+                />
+              )}
             </div>
-          )}
+          </section>
 
-          {renderRunPanel()}
-
-          {/* RequestFlowChart is a shared component and its own hint line still offers double-click.
-              It is wired off here, so the offer is wrong, and an affordance that does nothing is
-              worse than no affordance. Corrected in the one place the operator reads first. */}
-          {selectedFlowId && !selectedIsBuilt && (
-            <div
-              className="px-2 py-1 border-bottom border-secondary text-white-50"
-              style={{ fontSize: '0.75rem' }}
-            >
-              <i className="bi bi-mouse2 me-1" />
-              Click a request to select it. Double-click does nothing in this view, whatever the
-              chart&apos;s own hint says: use <span className="text-danger">Replay Single Request</span>{' '}
-              on the right.
+          <section className="af-rq-pane" aria-label="Map">
+            {renderMapHead()}
+            <div className="af-rq-scroll">
+              {promoteError && <Callout tone="danger" compact className="m-3">{promoteError}</Callout>}
+              {promoteNotice && <Callout tone="success" compact className="m-3">{promoteNotice}</Callout>}
+              {runElsewhere && runIsLive && (
+                <p className="af-rq-note af-rq-text">
+                  Another flow is still running{runFlowLabel ? `: ${runFlowLabel}` : ''}. Open it to watch the run.
+                </p>
+              )}
+              {renderRunPanel()}
+              {renderMapNote()}
+              {flowDetailError && <Callout tone="danger" compact className="m-3">{flowDetailError}</Callout>}
+              {renderMap()}
             </div>
-          )}
-          {renderGraphModeBanner()}
-          {flowDetailError && (
-            <div className="text-danger px-2 py-1 border-bottom border-secondary" style={{ fontSize: 'var(--font-size-12)' }}>
-              <i className="bi bi-exclamation-triangle me-1" />
-              {flowDetailError}
-            </div>
-          )}
-          <div className="flex-grow-1 p-2" style={{ overflowY: 'auto', minHeight: 0 }}>
-            {!selectedFlowId ? (
-              <div className="text-center text-white-50 py-5 fst-italic">
-                Pick a flow on the left. Each one is a navigation and everything it pulled: the
-                redirects it followed, the requests the page issued, in the order they happened.
-              </div>
-            ) : selectedIsBuilt ? (
-              renderBuiltFlowMap()
-            ) : !flowDetail ? (
-              <div className="text-center text-white-50 py-5 fst-italic">
-                {loadingDetail ? 'Loading the flow.' : 'That flow could not be drawn.'}
-              </div>
-            ) : (
-              // Keyed on the flow so per-flow view state does not leak between flows. Without it,
-              // clicking "draw all" on one large flow leaves the node cap disabled for every flow
-              // selected afterwards, which reads as the cap being broken rather than remembered.
-              <RequestFlowChart
-                key={selectedFlowId || 'none'}
-                nodes={graphNodes}
-                edges={edges}
-                selectedId={selectedNodeId}
-                onSelect={async (id) => {
-                  const next = id === null || id === undefined ? null : String(id);
-                  if (next === selectedNodeId || await mayReplaceTyped(requestTyped)) setSelectedNodeId(next);
-                }}
-                // Deliberately undefined: it disables the chart's double-click handler AND its own
-                // in-chart button, leaving "Replay Single Request" as the single way in.
-                onOpenInRepeater={undefined}
-                hiddenCount={flowDetail.hidden_count}
-                showAll={Boolean(flowDetail.show_all)}
-                onToggleShowAll={() => setShowAllResources((prev) => !prev)}
-                redirectsPromised={Boolean(flowDetail.flow && flowDetail.flow.has_redirects)}
-              />
-            )}
-          </div>
-        </div>
+          </section>
 
-        {/* Right: what the click selected, and its bytes. */}
-        <div
-          className="d-flex flex-column border border-secondary rounded"
-          style={{ width: '34%', minWidth: '360px', minHeight: 0 }}
-        >
-          <div className="px-2 py-1 border-bottom border-secondary">
-            <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>DETAILS AND EDITOR</span>
-          </div>
-          <div className="flex-grow-1" style={{ overflowY: 'auto', minHeight: 0 }}>
-            {renderDetails()}
-          </div>
+          <section className="af-rq-pane is-side" aria-label="Details">
+            <div className="af-rq-head"><h3 className="af-rq-title">Details</h3></div>
+            <div className="af-rq-scroll">{renderDetails()}</div>
+          </section>
         </div>
       </div>
     );
@@ -4050,34 +2914,7 @@ That is where conditions and branches live: a detected flow is a reading of hist
       dirty={typed}
       lead={activeTarget?.scope_target || ''}
     >
-      <div className="af-a6-body">
-        {activeTarget && (
-          <div className="px-2 pt-2">
-            <QueryLanguageHelp
-              onExample={setFlowQuery}
-              extra={(
-                <div className="text-white-50" style={{ fontSize: '0.78rem', lineHeight: 1.6 }}>
-                  <div className="text-light fw-bold mb-1" style={{ fontSize: '0.8rem' }}>About the flows list</div>
-                  <div>The query matches requests; a flow containing a match is listed whole.</div>
-                  <div className="mt-1">
-                    A flow is a mechanism: two or more requests in succession, such as a page loading
-                    its data over several API calls, an OAuth redirect chain, or a create that POSTs
-                    and then reads the result back. A single request that returns or changes data on
-                    its own is not a flow and is shown in Replay Requests, not here.
-                  </div>
-                  {flowsLoaded && flows.length > 0 && !anySourceReported && (
-                    <div className="mt-1">
-                      This build&apos;s flow list does not report a detection source, so no
-                      Passive/Active/Both badge is shown.
-                    </div>
-                  )}
-                </div>
-              )}
-            />
-          </div>
-        )}
-        {renderBody()}
-      </div>
+      {renderBody()}
     </AppModal>
   );
 };

@@ -290,7 +290,7 @@ func TestTriageCeilingBelowSomeOfAClassesProbesIsSaidOutLoud(t *testing.T) {
 	if p.Field != "classes."+c.Key+".max_risk" {
 		t.Fatalf("the warning is not addressed at the control that caused it: %q", p.Field)
 	}
-	if !strings.Contains(p.Message, c.Risks[1]) {
+	if !strings.Contains(p.Message, triageRiskWords(triage.RiskTier(c.Risks[1]))) {
 		t.Fatalf("the warning does not name the tier being refused: %q", p.Message)
 	}
 	// It must not read as clean, and the message has to say which way it goes.
@@ -321,7 +321,7 @@ func TestTriageCeilingBelowEveryProbeSaysTheClassWouldSendNothing(t *testing.T) 
 	s.Classes[c.Key] = cs
 
 	p := hasProblem(t, ValidateTriageSettings(s).Warnings, "risk_ceiling_refuses_every_probe")
-	if !strings.Contains(p.Message, "would send nothing") {
+	if !strings.Contains(p.Message, "sends nothing") {
 		t.Fatalf("a class that is on and can send nothing must say so: %q", p.Message)
 	}
 }
