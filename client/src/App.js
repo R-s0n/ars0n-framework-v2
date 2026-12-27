@@ -172,6 +172,7 @@ import { importScopeTargets, planOutOfScope } from './utils/addChildTarget';
 import { addCompanyDomains, describeLeftOut } from './utils/addCompanyDomains';
 import { hackerOnePage, readProgram } from './utils/hackerOne';
 import { assetsOfProgram, readHackerOneAssets } from './utils/scopeImport';
+import { threatControls, threatSteps } from './utils/threatLists';
 const lazyNamed = (loader, exportName) => lazy(() => loader().then((m) => ({ default: m[exportName] })));
 const AddScopeTargetModal = lazy(() => import('./modals/addScopeTargetModal.js'));
 const AmassHistoryModal = lazy(() => import('./modals/AmassHistoryModal.js'));
@@ -6345,21 +6346,6 @@ function App() {
     } catch (error) { console.error('Error fetching security controls count:', error); }
     setThreatModelCounts(counts);
   };
-  // steps and security_controls are stored as JSON TEXT and come back from the API as strings, so
-  // they are parsed once here rather than in the render. A row whose JSON is malformed keeps the
-  // rest of the threat: losing a whole finding because one column will not parse is worse than
-  // showing it with an empty step list.
-  const parseThreatJSON = (value, fallback) => {
-    if (!value) return fallback;
-    if (Array.isArray(value)) return value;
-    try {
-      const parsed = JSON.parse(value);
-      return Array.isArray(parsed) ? parsed : fallback;
-    } catch (error) {
-      console.error('Error parsing threat model JSON column:', error);
-      return fallback;
-    }
-  };
   // threatModelResults is keyed by STRIDE category, so the total is the sum of the six buckets.
   const threatModelResultCount = Object.values(threatModelResults || {})
     .reduce((total, list) => total + (Array.isArray(list) ? list.length : 0), 0);
@@ -6418,8 +6404,8 @@ function App() {
           if (!grouped[key]) grouped[key] = [];
           grouped[key].push({
             ...threat,
-            steps: parseThreatJSON(threat.steps, []),
-            security_controls: parseThreatJSON(threat.security_controls, []),
+            steps: threatSteps(threat.steps),
+            security_controls: threatControls(threat.security_controls),
           });
         });
       }

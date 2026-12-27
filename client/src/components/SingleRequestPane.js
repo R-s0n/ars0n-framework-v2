@@ -409,16 +409,19 @@ function renderHttpNodes(segments, showEol, highlightTerms) {
   // A non-empty term list turns parameter highlighting on; an absent or empty one is the exact prior
   // behaviour. responseNodes calls this with two args, so its third arg is undefined and it takes the
   // old path unchanged - the response mirror never highlights.
-  const terms = highlightTerms && highlightTerms.length ? highlightTerms : null;
+  // A term is a name, or { name, inHeader } to look for it only in the headers or only outside them.
+  const all = highlightTerms || [];
   let key = 0;
   segments.forEach((seg) => {
     const color = HL[seg.cls] || HL.plain;
+    const inHeader = seg.cls === 'headerName' || seg.cls === 'headerValue';
+    const terms = all.filter((t) => typeof t === 'string' || t.inHeader === inHeader).map((t) => t.name || t);
     const parts = seg.text.split(/(\r\n|\n|\r)/);
     for (let i = 0; i < parts.length; i += 2) {
       const content = parts[i];
       const term = parts[i + 1];
       if (content) {
-        if (terms) {
+        if (terms.length > 0) {
           // One span per run. A highlighted run adds ONLY backgroundColor + borderRadius on top of the
           // SAME base colour; it sets nothing - no width, padding, margin, border, font, letter-spacing
           // or display - that could change a glyph's advance, and the runs concatenate back to `content`
@@ -1209,16 +1212,19 @@ export const SingleRequestPane = ({
     return matchAttackVectors(avIndex, parts[0], parts[1], parts.slice(2).join('\u0000'));
   }, [selectedId, avIndex]);
 
-  // The distinct parameter names to highlight, in first-seen order. The server sends parameters as a
+  // The distinct parameter names to highlight, in first-seen order, and where to look for them: the
+  // query parameter q is not the q in "Accept-Language: en;q=0.9". The server sends parameters as a
   // string[], but we read defensively so a future object shape cannot throw here. Blank names drop.
   const highlightTerms = useMemo(() => {
     const seen = new Set();
     const out = [];
     selectedVectors.forEach((v) => {
+      const inHeader = v.insertion_point === 'header' || v.insertion_point === 'cookie';
       (v.parameters || []).forEach((raw) => {
         const name = typeof raw === 'string' ? raw : (raw && (raw.name || raw.param || raw.key));
         const term = typeof name === 'string' ? name.trim() : '';
-        if (term && !seen.has(term)) { seen.add(term); out.push(term); }
+        const key = `${inHeader} ${term}`;
+        if (term && !seen.has(key)) { seen.add(key); out.push({ name: term, inHeader }); }
       });
     });
     return out;
@@ -1234,7 +1240,8 @@ export const SingleRequestPane = ({
       if (p && !points.includes(p)) points.push(p);
     });
     const where = points.join(', ');
-    return where ? `${where} ${highlightTerms.join(', ')}` : highlightTerms.join(', ');
+    const names = [...new Set(highlightTerms.map((t) => t.name))].join(', ');
+    return where ? `${where} ${names}` : names;
   }, [selectedVectors, highlightTerms]);
 
   // v1, v2, v3 down the column. Numbered by position rather than stored, because the number is a
