@@ -115,7 +115,7 @@ func TestQueryParamCredentialIsAppliedToTheURL(t *testing.T) {
 		byHost:   map[string]*ScopedAuthMaterial{},
 		byDomain: map[string]*ScopedAuthMaterial{},
 	}
-	c.addScopedQueryParam("fabrikam.example", "access_token", "secret123")
+	c.addScopedQueryParam(true, "fabrikam.example", "access_token", "secret123")
 
 	m, _ := c.For("api.fabrikam.example")
 	if m == nil {

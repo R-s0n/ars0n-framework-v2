@@ -160,22 +160,7 @@ func TestAReplaySendsEachCookieOnce(t *testing.T) {
 	login := "GET /login HTTP/1.1\r\nHost: " + host + "\r\nCookie: sid=recorded; theme=dark\r\n\r\n"
 	me := "GET /me HTTP/1.1\r\nHost: " + host + "\r\nCookie: sid=recorded; theme=dark\r\n\r\n"
 
-	senders := map[string]func(raw string, jar http.CookieJar) error{
-		"auth flow and repeater": func(raw string, jar http.CookieJar) error {
-			_, _, _, _, err := sendRawRequest(raw, srv.URL, jar)
-			return err
-		},
-		"flow builder": func(raw string, jar http.CookieJar) error {
-			_, _, _, _, err := sendFlowStepRequest(raw, srv.URL, jar, time.Second*5)
-			return err
-		},
-		"detected flow": func(raw string, jar http.CookieJar) error {
-			_, err := sendDetectedFlowRequest(context.Background(), raw, srv.URL+"/", jar,
-				ResolveEngagementFrom(nil, EngagementGlobals{}))
-			return err
-		},
-	}
-	for name, send := range senders {
+	for name, send := range replaySenders(srv.URL) {
 		got = nil
 		jar, _ := cookiejar.New(nil)
 		for _, raw := range []string{login, me} {
@@ -230,5 +215,51 @@ func TestSanitizeForTextColumnMakesABodyStorable(t *testing.T) {
 	withNUL := "before\x00after"
 	if strings.ContainsRune(sanitizeForTextColumn(withNUL), 0) {
 		t.Error("NUL byte survived, the UPDATE will still fail")
+	}
+}
+
+// replaySenders are the ways a stored request goes out.
+func replaySenders(base string) map[string]func(raw string, jar http.CookieJar) error {
+	return map[string]func(raw string, jar http.CookieJar) error{
+		"auth flow and repeater": func(raw string, jar http.CookieJar) error {
+			_, _, _, _, err := sendRawRequest(raw, base, jar)
+			return err
+		},
+		"flow builder": func(raw string, jar http.CookieJar) error {
+			_, _, _, _, err := sendFlowStepRequest(raw, base, jar, time.Second*5)
+			return err
+		},
+		"detected flow": func(raw string, jar http.CookieJar) error {
+			_, err := sendDetectedFlowRequest(context.Background(), raw, base+"/", jar,
+				ResolveEngagementFrom(nil, EngagementGlobals{}))
+			return err
+		},
+	}
+}
+
+// Recorded and imported steps are sent as stored, and some have a body without a Content-Length. The
+// parser reads none then, so the login went out empty.
+func TestABodyWithoutALengthIsSentWhole(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		got = string(body)
+	}))
+	defer srv.Close()
+	for name, send := range replaySenders(srv.URL) {
+		for raw, want := range map[string]string{
+			"POST / HTTP/1.1\r\nHost: HOST\r\n\r\nuser=a\r\n\r\npassword=b":                           "user=a\r\n\r\npassword=b",
+			"POST / HTTP/1.1\nHost: HOST\n\nuser=a":                                                   "user=a",
+			"POST / HTTP/1.1\r\nHost: HOST\r\ncontent-length: 4\r\n\r\nuser=a":                        "user",
+			"POST / HTTP/1.1\r\nHost: HOST\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n": "hi",
+		} {
+			got = ""
+			if err := send(strings.Replace(raw, "HOST", strings.TrimPrefix(srv.URL, "http://"), 1), nil); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+			if got != want {
+				t.Errorf("%s sent %q, want %q", name, got, want)
+			}
+		}
 	}
 }

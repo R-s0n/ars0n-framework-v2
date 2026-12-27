@@ -1596,7 +1596,7 @@ func triageFreshCredBetter(a, b triageFreshCred) bool {
 // the same host-or-subdomain rule the scope boundary uses.
 func triageTokenScopeCovers(scopes []string, host string) bool {
 	for _, s := range scopes {
-		if s != "" && hostWithinDomain(host, s) {
+		if s != "" && hostWithinDomain(host, strings.TrimPrefix(s, "*.")) {
 			return true
 		}
 	}

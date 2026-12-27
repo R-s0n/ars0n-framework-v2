@@ -1,7 +1,6 @@
 package utils
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -1113,15 +1112,9 @@ func sendDetectedFlowRequest(ctx context.Context, raw, capturedURL string, jar h
 
 	out := detectedFlowResponse{}
 
-	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(raw)))
+	req, body, err := readRawRequest(raw)
 	if err != nil {
 		return out, fmt.Errorf("these bytes are not a request an HTTP client can send: %w", err)
-	}
-
-	var body []byte
-	if req.Body != nil {
-		body, _ = io.ReadAll(req.Body)
-		req.Body.Close()
 	}
 
 	absolute, _ := detectedFlowStepTarget(raw, capturedURL)

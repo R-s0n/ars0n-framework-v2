@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"net/http/cookiejar"
@@ -821,15 +820,10 @@ func buildReplayRedirectRequest(currentRaw, currentAbs string, status int, locat
 			"so the chain stops here", location)
 	}
 
-	req, parseErr := http.ReadRequest(bufio.NewReader(strings.NewReader(currentRaw)))
+	req, bodyBytes, parseErr := readRawRequest(currentRaw)
 	if parseErr != nil {
 		return "", target.String(), "", fmt.Errorf("the request that produced this redirect could not "+
 			"be re-read (%v), so the chain stops here", parseErr)
-	}
-	var bodyBytes []byte
-	if req.Body != nil {
-		bodyBytes, _ = io.ReadAll(req.Body)
-		req.Body.Close()
 	}
 
 	method := strings.ToUpper(req.Method)
