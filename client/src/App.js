@@ -4894,16 +4894,15 @@ function App() {
     };
   }, [mostRecentWAFProbeScan, mostRecentWAFProbeScanStatus, wafProbeScans]);
 
-  // How the probe's posture reads on the card. The wording is the operator's answer to "will my
-  // scans get blocked", not the probe's internal enum.
+  // What the card says about the firewall of the target: will it block the scans.
   const WAF_POSTURE = {
-    DEFENDED: { text: 'Actively blocking payloads', className: 'text-danger', icon: 'bi-shield-fill-exclamation' },
-    PARTIALLY_DEFENDED: { text: 'Blocks some payload classes', className: 'text-warning', icon: 'bi-shield-fill' },
-    OPEN: { text: 'No inline blocking observed', className: 'text-success', icon: 'bi-shield-slash' },
-    INCONCLUSIVE: { text: 'Blocking behaviour inconclusive', className: 'text-muted', icon: 'bi-question-circle' },
-    UNREACHABLE: { text: 'The target did not answer', className: 'text-danger', icon: 'bi-x-circle' },
-    UNKNOWN: { text: 'Blocking not characterised', className: 'text-muted', icon: 'bi-question-circle' },
-    REFUSED: { text: 'Probe refused to run', className: 'text-muted', icon: 'bi-slash-circle' },
+    DEFENDED: { text: 'Blocks payloads' },
+    PARTIALLY_DEFENDED: { text: 'Blocks some payloads' },
+    OPEN: { text: 'Blocked nothing' },
+    INCONCLUSIVE: { text: 'Not clear if it blocks payloads' },
+    UNREACHABLE: { text: 'The target did not answer' },
+    UNKNOWN: { text: 'Not known if it blocks payloads' },
+    REFUSED: { text: 'The probe did not run' },
   };
 
   // All three FFUF phases on the card. A scan that ran and found nothing must not look identical
