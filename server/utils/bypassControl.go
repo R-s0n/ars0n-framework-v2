@@ -167,7 +167,8 @@ type bypassJudgement struct {
 func bypassPreScreen(c bypassCandidate) (string, string) {
 	switch {
 	case c.Status == 0 && strings.TrimSpace(c.Body) == "":
-		return bypassRejectNoResponse, "the request got no answer."
+		return bypassRejectNoResponse, "the request got no answer, so the score of " +
+			strconv.Itoa(c.Score) + " means nothing."
 	case c.Status == 204 || c.Status == 205 || c.Status == 304:
 		return bypassRejectEmptyBody, "the answer was " + strconv.Itoa(c.Status) + ", which has no content."
 	}
@@ -322,7 +323,7 @@ func judgeBypassCandidate(ctx context.Context, c bypassCandidate) bypassJudgemen
 		if control.Err != "" {
 			return bypassJudgement{Verdict: bypassVerdictUnverified, Slug: bypassHoldControlFailed,
 				ControlKind: plan.Kind, Protected: protected, Control: control,
-				Reason: "the comparison (" + plan.Kind + ") failed, so this result was not checked: " + truncateReason(control.Err)}
+				Reason: "The comparison (" + plan.Kind + ") failed, so this result was not checked: " + truncateReason(control.Err)}
 		}
 		same, why := bypassResponsesMateriallySame(protected, control)
 		if same {
@@ -335,7 +336,7 @@ func judgeBypassCandidate(ctx context.Context, c bypassCandidate) bypassJudgemen
 	return bypassJudgement{
 		Verdict: bypassVerdictConfirmed, ControlKind: lastKind,
 		Protected: protected, Control: last,
-		Reason: "the comparison (" + lastKind + ") got a different answer: " +
+		Reason: "The comparison (" + lastKind + ") got a different answer: " +
 			bypassDifferenceText(protected, last) + " Read both pages below and check that the first " +
 			"one shows protected content before you report it.",
 	}

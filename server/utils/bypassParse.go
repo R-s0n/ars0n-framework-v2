@@ -172,7 +172,7 @@ func parseNomore403Report(stdout, report string, row vectorRow) []VectorFinding 
 			Tool:           "nomore403",
 			Kind:           "access-control-bypass",
 			Severity:       severity,
-			Confidence:     confidence + " " + judgement.Reason,
+			Confidence:     confidence + " " + upperFirst(judgement.Reason),
 			InsertionPoint: row.InsertionPoint,
 			Method:         candidates[i].Method,
 			URL:            row.EvidenceURL,
@@ -389,7 +389,7 @@ func parseForbiddenReport(stdout, report string, row vectorRow) []VectorFinding 
 			Tool:            "forbidden",
 			Kind:            "access-control-bypass",
 			Severity:        severity,
-			Confidence:      confidence + " " + judgement.Reason,
+			Confidence:      confidence + " " + upperFirst(judgement.Reason),
 			InsertionPoint:  row.InsertionPoint,
 			Method:          result.Method,
 			URL:             firstNonEmpty(result.URL, row.EvidenceURL),
@@ -479,4 +479,12 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// upperFirst starts a sentence with a capital letter.
+func upperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
