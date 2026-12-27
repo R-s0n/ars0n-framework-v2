@@ -223,7 +223,7 @@ func anyTechniqueChosen(settings map[string]any) bool {
 func lfimapTargetURL(v VectorInput, param string) string {
 	base := v.TargetURL()
 	if v.InsertionPoint == "path" {
-		return markLastPathSegment(base, lfimapPlaceholder, true)
+		return v.markPathSegment(lfimapPlaceholder, true)
 	}
 	if v.InsertionPoint != "query" {
 		return base
