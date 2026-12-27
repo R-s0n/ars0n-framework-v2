@@ -88,7 +88,7 @@ func TestTheGenericStepsSendThePayloadOrSayThereIsNone(t *testing.T) {
 		t.Errorf("the payload is not in the link: %s %s", r.URL, r.Curl)
 	}
 	f.Payload = ""
-	if r = BuildFindingReproduction(f); !strings.Contains(r.Steps[0], "did not report the payload") {
+	if r = BuildFindingReproduction(f); !strings.Contains(r.Steps[0], "did not report its payload") {
 		t.Errorf("nothing says the payload is unknown: %q", r.Steps[0])
 	}
 }

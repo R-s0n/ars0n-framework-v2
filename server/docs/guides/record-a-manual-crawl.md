@@ -30,7 +30,7 @@ summary: Use the app yourself while the requests are saved.
 
 - **Zero requests captured:** Check that the domain you are browsing matches the target's in-scope rules in the popup. Out-of-scope domains and third-party CDNs are dropped client-side before anything leaves Chrome.
 - **Missing response bodies:** Standard capture uses `webRequest` metadata only. Enable **Deep Capture** in the popup and approve Chrome's `debugger` prompt to capture full response bodies.
-- **Requests fail to flush:** Confirm your framework instance is reachable and your `ars0n_ext_...` token has not been revoked under **Account & Security**.
+- **Requests fail to flush:** Confirm your framework instance is reachable and your `ars0n_ext_...` token has not been revoked under **Account security**.
 
 ## Related pages
 

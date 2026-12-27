@@ -3,6 +3,7 @@ import {
   AppModal,
   Callout,
   DataTable,
+  OlderRunNote,
   StatusPill,
   Tabs,
   standardRowActions,
@@ -136,7 +137,7 @@ export const GauResultsModal = ({
 
   const leadParts = ['Subdomain scraping'];
   if (gauResults?.created_at) {
-    leadParts.push(`completed ${formatTimestamp(gauResults.created_at)}`);
+    leadParts.push(`started ${formatTimestamp(gauResults.created_at)}`);
   }
 
   return (
@@ -159,6 +160,7 @@ export const GauResultsModal = ({
         />
       }
     >
+      <OlderRunNote run={gauResults} />
       {gauResults?.status === 'processing' && (
         <Callout tone="info" title="Processing large result set" className="mb-3">
           GAU found over 1,000 URLs and is reducing the dataset to one URL per unique subdomain.

@@ -1,5 +1,5 @@
 import { TOOL_NAMES, toolName, cancelDiscards } from '../data/toolNames';
-import { formatCount } from '../utils/formatters';
+import { countOf } from '../utils/formatters';
 
 /**
  * Unified cancel route table for every runnable scan kind (BUILD-SPEC 5.8.3, 4.2.4, 4.4.6).
@@ -68,13 +68,13 @@ export function buildCancelConfirm(scan, ctx = {}) {
     const stepLabel = ctx.stepLabel || scan?.phase || 'the current step';
     const parts = [];
     if (typeof ctx.subdomainsCount === 'number' && ctx.subdomainsCount > 0) {
-      parts.push(`${formatCount(ctx.subdomainsCount)} subdomains`);
+      parts.push(countOf(ctx.subdomainsCount, 'subdomains'));
     }
     if (typeof ctx.liveWebServersCount === 'number' && ctx.liveWebServersCount > 0) {
-      parts.push(`${formatCount(ctx.liveWebServersCount)} live web servers`);
+      parts.push(countOf(ctx.liveWebServersCount, 'live web servers'));
     }
     const keptLine = parts.length > 0
-      ? `The ${parts.join(' and ')} found so far are kept.`
+      ? `The ${parts.join(' and ')} found so far ${parts.length === 1 && parts[0].startsWith('1 ') ? 'is' : 'are'} kept.`
       : 'Results found so far are kept.';
     const prefix = ctx.outsideTargetView && ctx.scopeTargetLabel
       ? `${ctx.scopeTargetLabel}: `
@@ -122,7 +122,7 @@ export function buildCancelConfirm(scan, ctx = {}) {
   const resultsSentence = discards
     ? 'It saves results only when it finishes, so results from this run will be discarded. Earlier runs stay.'
     : foundCount !== null
-      ? `The ${formatCount(foundCount)} ${noun} found so far are kept.`
+      ? `The ${countOf(foundCount, noun)} found so far ${foundCount === 1 ? 'is' : 'are'} kept.`
       : 'Results found so far are kept.';
 
   if (scan?.partOfAutoScan) {

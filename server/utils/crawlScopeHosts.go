@@ -578,9 +578,9 @@ func PurgeOutOfScopeCaptures(w http.ResponseWriter, r *http.Request) {
 	// corpus over a misconfiguration is exactly the destructive outcome this feature exists to avoid.
 	if inScopeHosts == 0 {
 		writeJSONError(w, http.StatusBadRequest, "boundary_admits_nothing",
-			fmt.Sprintf("The current boundary (%s) admits NONE of this target's captured hosts, so a "+
-				"purge would delete every capture. That usually means the scope rules are all disabled "+
-				"or all denies. Refusing; check the boundary first.", scope.Describe()))
+			fmt.Sprintf("No captured host is inside the current scope (%s), so this would delete every "+
+				"capture. Nothing was deleted. Check the scope rules first. They may all be off or all "+
+				"set to deny.", scope.Describe()))
 		return
 	}
 

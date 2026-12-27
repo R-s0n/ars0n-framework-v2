@@ -82,7 +82,7 @@ func TestOnlyARunThatTestedSomethingAndFinishedIsClean(t *testing.T) {
 			[]verdictRow{control, {"skipped", "it cannot reach a header", a}, {"skipped", "it cannot reach a header", b}},
 			verdictNothingTested, "it cannot reach a header"},
 		{"every vector failed", "completed", "", 0,
-			[]verdictRow{control, {"error", "UNTESTED: the page answered 404", a}}, verdictNothingTested, "the page answered 404"},
+			[]verdictRow{control, {"error", "Not tested: the page answered 404", a}}, verdictNothingTested, "the page answered 404"},
 		{"the session died partway", "completed", "UNTESTED: the scan stopped after 1 of 2 vectors.", 0,
 			[]verdictRow{{"clean", "", a}, {"error", "UNTESTED: stopped", b}}, verdictUnverified, "the scan stopped after 1 of 2 vectors."},
 		{"untested rows and no scan error", "completed", "", 0,
@@ -251,7 +251,7 @@ func TestARunWithNothingToTestIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, body := start("ssrfmap")
-	if code != http.StatusBadRequest || !strings.Contains(body["message"], "SSRFmap can test none of the 1 attack vectors here. Nothing has been found on this vector yet.") {
+	if code != http.StatusBadRequest || !strings.Contains(body["message"], "SSRFmap cannot test any of the attack vectors here (1). SSRFmap needs a finding on this vector.") {
 		t.Errorf("a tool that needs an earlier finding: got %d %v", code, body)
 	}
 	var stored int

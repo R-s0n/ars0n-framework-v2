@@ -5,6 +5,7 @@ import {
   EmptyState,
   ErrorBanner,
   RunHistorySheet,
+  OlderRunNote,
   StatusPill,
   standardRowActions,
 } from '../components/ui';
@@ -126,7 +127,7 @@ export const CloudEnumResultsModal = ({
   const leadParts = [];
   if (cloudEnumResults?.company_name) leadParts.push(cloudEnumResults.company_name);
   if (cloudEnumResults?.created_at) {
-    leadParts.push(`completed ${formatTimestamp(cloudEnumResults.created_at)}`);
+    leadParts.push(`started ${formatTimestamp(cloudEnumResults.created_at)}`);
   }
 
   return (
@@ -141,6 +142,7 @@ export const CloudEnumResultsModal = ({
       showDefaultClose
       footerMeta={cloudEnumResults ? footerMeta : null}
     >
+      <OlderRunNote run={cloudEnumResults} />
       {cloudEnumResults ? (
         <>
           <div className="af-metric-grid mb-3">

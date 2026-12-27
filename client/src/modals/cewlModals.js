@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AppModal, DataTable, StatusPill, standardRowActions } from '../components/ui';
+import { AppModal, DataTable, OlderRunNote, StatusPill, standardRowActions } from '../components/ui';
 import { formatTimestamp } from '../utils/formatters';
 
 export const CeWLResultsModal = ({
@@ -29,7 +29,7 @@ export const CeWLResultsModal = ({
   );
 
   const lead = cewlResults?.created_at
-    ? `completed ${formatTimestamp(cewlResults.created_at)}`
+    ? `started ${formatTimestamp(cewlResults.created_at)}`
     : null;
 
   return (
@@ -44,6 +44,7 @@ export const CeWLResultsModal = ({
       showDefaultClose
       footerMeta={footerMeta}
     >
+      <OlderRunNote run={cewlResults} />
       <DataTable
         tableId="cewl-results"
         noun={{ one: 'subdomain', many: 'subdomains' }}

@@ -39,7 +39,7 @@ func TestEveryXSSAndSQLToolSendsTheStoredSession(t *testing.T) {
 		if joined := strings.Join(args, " "); !strings.Contains(joined, want[key]) {
 			t.Errorf("%s: %q does not contain %q", key, joined, want[key])
 		}
-		if said := strings.Join(warnings, " "); !strings.Contains(said, "Authenticated from") {
+		if said := strings.Join(warnings, " "); !strings.Contains(said, "Logged in with") {
 			t.Errorf("%s does not say it was logged in: %q", key, said)
 		}
 	}
@@ -49,7 +49,7 @@ func TestEveryXSSAndSQLToolSaysWhenItHadNoCredentials(t *testing.T) {
 	withHeldCredentials(t, nil)
 	for key, compose := range credentialedComposers {
 		_, warnings := compose(shopSearch("query", "q"), map[string]any{}, "/tmp/r")
-		if said := strings.Join(warnings, " "); !strings.Contains(said, "NO CREDENTIALS") {
+		if said := strings.Join(warnings, " "); !strings.Contains(said, "ran without a login") {
 			t.Errorf("%s: %q", key, said)
 		}
 	}

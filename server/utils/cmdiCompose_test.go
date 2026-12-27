@@ -61,7 +61,7 @@ func TestCommixRefusesCustomHeaderVectors(t *testing.T) {
 	if ok {
 		t.Fatal("a custom header vector was accepted; commix would scan it and report nothing")
 	}
-	if !strings.Contains(why, "user-agent") || !strings.Contains(why, "referer") {
+	if !strings.Contains(why, "User-Agent") || !strings.Contains(why, "Referer") {
 		t.Errorf("the reason must name the headers commix does test, got %q", why)
 	}
 
@@ -612,7 +612,7 @@ func TestCmdiSaysWhenNothingAuthenticatedTheScan(t *testing.T) {
 	} {
 		_, warnings := compose(v, map[string]any{}, "/tmp/rep")
 		joined := strings.Join(warnings, " ")
-		if !strings.Contains(joined, "NO CREDENTIALS") {
+		if !strings.Contains(joined, "ran without a login") {
 			t.Errorf("%s reported nothing about running unauthenticated: %v", name, warnings)
 		}
 
@@ -620,7 +620,7 @@ func TestCmdiSaysWhenNothingAuthenticatedTheScan(t *testing.T) {
 		// the tool's own settings machinery is what puts it on the command line, and telling that
 		// operator their scan was anonymous is how a warning stops being read.
 		_, warnings = compose(v, map[string]any{"header": []any{"Authorization: Bearer typed"}}, "/tmp/rep")
-		if strings.Contains(strings.Join(warnings, " "), "NO CREDENTIALS") {
+		if strings.Contains(strings.Join(warnings, " "), "ran without a login") {
 			t.Errorf("%s called a scan anonymous while sending the operator's bearer: %v", name, warnings)
 		}
 	}

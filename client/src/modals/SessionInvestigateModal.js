@@ -7,6 +7,7 @@ import {
   DataTable,
   Spin,
 } from '../components/ui';
+import { countOf, nounFor } from '../utils/formatters';
 import { TTL_UNKNOWN, summariseSessionTtl } from '../utils/sessionCardHelpers';
 
 export { TTL_UNKNOWN, summariseSessionTtl };
@@ -155,7 +156,7 @@ export function credentialOnWire(credential, wireKnown) {
   if (!wireKnown) {
     return {
       answer: ON_WIRE_UNKNOWN,
-      word: 'UNKNOWN',
+      word: 'Unknown',
       tone: 'secondary',
       note: "the runner's credential source was not consulted, so whether this one goes out was not read",
     };
@@ -190,7 +191,7 @@ function WirePanel({ wire }) {
           </span>
           {wire.onWire === null
             ? ' is how many credentials would go out to '
-            : ' credential(s) would go out to '}
+            : ` ${nounFor(wire.onWire, 'credentials')} would be sent to `}
           <span className="af-mono">{wire.host || 'this target'}</span>,
           asked of the runner&apos;s own credential source rather than of the stored list.
           <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
@@ -199,15 +200,14 @@ function WirePanel({ wire }) {
             )}
             {wire.fresh === null
               ? 'How many candidates it held was not reported. '
-              : `${wire.fresh} usable candidate(s). `}
+              : `${countOf(wire.fresh, 'usable credentials')}. `}
             {wire.expired === null
               ? 'How many it rejected as expired was not reported.'
               : `${wire.expired} rejected because their own expiry had passed.`}
           </div>
           {wire.exhausted && (
             <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--warning-text)' }}>
-              This source DID hold a usable credential for this host and holds none now, which is
-              not the same as never having had one.
+              This source had a usable credential for this host, but it has none now.
             </div>
           )}
           {wire.note && (
@@ -216,7 +216,7 @@ function WirePanel({ wire }) {
         </div>
       ) : (
         <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--warning-text)' }}>
-          NOT READ: {wire.why}.
+          Not known: {wire.why}.
           <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
             That is an absence of a reading and not a count of zero, so no number is shown here.
             Everything below is the stored credentials only, and the runner substitutes the
@@ -287,7 +287,7 @@ function CredentialPanel({ credential, runLabel, runSource, wireKnown }) {
         data-testid={`onwire-${c.token_id}`}
         data-on-wire={onWire.answer}
       >
-        <span style={{ color: 'var(--text-secondary)' }}>What the runner sends: </span>
+        <span style={{ color: 'var(--text-secondary)' }}>What a scan sends: </span>
         <span className={`af-a2-badge ${toneClass(onWire.tone)}`}>{onWire.word}</span>
         {onWire.note && (
           <span className="ms-2" style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
@@ -334,8 +334,8 @@ function CredentialPanel({ credential, runLabel, runSource, wireKnown }) {
             <Field label="Observed floor">
               <span className="af-mono">at least {c.ttl_floor_short}</span>
               <div className="mt-1" style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-                A lower bound taken from captured traffic, never a lifetime.{' '}
-                {c.observed_samples} distinct value(s) across {c.observed_requests} request(s).
+                Seen in captured traffic. The real life can be longer.{' '}
+                {countOf(c.observed_samples, 'different values')} in {countOf(c.observed_requests, 'requests')}.
                 {c.observed_evidence ? ` ${c.observed_evidence}` : ''}
               </div>
             </Field>
@@ -638,7 +638,7 @@ const SessionInvestigateModal = ({ show, handleClose, scopeTargetId, scopeTarget
               <Duration value={tile.value} known={tile.known} testid="tile-ttl" />
               {tile.state === 'measured_partial' && (
                 <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--warning-text)' }}>
-                  UPPER BOUND, NOT A LIFETIME
+                  Upper limit, not a lifetime
                 </div>
               )}
               <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>{tile.detail}</div>

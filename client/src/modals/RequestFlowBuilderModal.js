@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Form, InputGroup, Spinner, Badge, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { AppModal, InlineConfirm, confirmDialog } from '../components/ui';
+import { countOf, nounFor } from '../utils/formatters';
 
 // Request Flow Builder: the operator assembles a flow by hand.
 //
@@ -1956,7 +1957,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             open
             tone="danger"
             title={`Delete "${pendingDeleteFlow.name}"?`}
-            body={`This deletes the flow and its ${pendingDeleteFlow.step_count} step(s). This cannot be undone.`}
+            body={`This deletes the flow and its ${countOf(pendingDeleteFlow.step_count, 'steps')}. This cannot be undone.`}
             confirmLabel="Delete flow"
             pending={busy === 'delete-flow'}
             onCancel={() => setPendingDeleteFlow(null)}
@@ -2598,8 +2599,8 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                   style={{ fontFamily: MONO, fontSize: 'var(--font-size-12)', flex: '1 1 240px', minWidth: '180px' }}
                   data-bs-theme="dark"
                   title={'The escape hatch, for a test the dropdowns cannot say. The server parses this, '
-                    + 'so a typo here IS a syntax error and it is reported when the flow is saved.\n\n'
-                    + 'ONE test per rule; there is no "and" or "or". Write the second test as a second '
+                    + 'so a typo is reported when the flow is saved.\n\n'
+                    + 'One test per rule; there is no "and" or "or". Write the second test as a second '
                     + 'rule.\n\n'
                     + 'fields: status, body, size, time_ms, header.<name>, and any of those against an '
                     + 'earlier step as step.<name-or-id>.<field> - quote a step name with spaces: '
@@ -2616,9 +2617,9 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                     style={{ fontSize: 'var(--font-size-12)', width: '140px' }}
                     data-bs-theme="dark"
                     title={rule.field === 'header'
-                      ? 'There is no "is absent". A header the target did not send is ABSENT, and '
-                        + 'absent matches nothing at all - not even "is not" or "does not contain". '
-                        + 'Test that it IS present, and put the missing case in an OTHERWISE row.'
+                      ? 'There is no "is absent". A header that was not sent matches nothing, not even '
+                        + '"is not" or "does not contain". '
+                        + 'Test that it is present, and put the missing case in an Otherwise row.'
                       : undefined}
                   >
                     {opsForField(rule.field).map((op) => (
@@ -2956,7 +2957,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
               onClick={() => selectedStep && replayStep(selectedStep)}
               title={selectedStep && !selectedStep.enabled
                 ? 'This step is turned off, so it is not sent.'
-                : 'Send just this step. Cookies and captured values come from the responses the earlier steps already recorded, so nothing earlier is re-sent. Conditions are NOT evaluated: one step is one request, and there is nowhere to branch to.'}
+                : 'Send just this step. Cookies and captured values come from the responses the earlier steps already recorded, so nothing earlier is re-sent. Conditions are not evaluated: one step is one request, and there is nowhere to branch to.'}
             >
               {busy === 'replay-step'
                 ? <><Spinner animation="border" size="sm" className="me-2" />Sending</>
@@ -3387,7 +3388,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
              style={{ fontSize: 'var(--font-size-12)', backgroundColor: 'var(--flow-info-surface)' }}>
           <i className="bi bi-eye me-2 mt-1" />
           <div className="flex-grow-1">
-            Dry run: <strong>{dryRun.request_count}</strong> request(s) would be sent
+            Dry run: <strong>{dryRun.request_count}</strong> {nounFor(dryRun.request_count, 'requests')} would be sent
             {Array.isArray(dryRun.hosts) && dryRun.hosts.length > 0 && <> to {dryRun.hosts.join(', ')}</>}
             , <strong>{dryRun.skipped_count}</strong> would not.
             {dryRun.scope_boundary && (
@@ -3464,7 +3465,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
 
         {/* What the button will do, spelled out next to it rather than discovered afterwards. */}
         <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
-          sends <strong className="text-light">{sendSummary.willSend}</strong> of {steps.length} step(s)
+          sends <strong className="text-light">{sendSummary.willSend}</strong> of {countOf(steps.length, 'steps')}
           {sendSummary.skipped > 0 && <span className="ms-1">· {sendSummary.skipped} skipped</span>}
           {sendSummary.hosts.length > 0 && <span className="ms-1">· {sendSummary.hosts.join(', ')}</span>}
         </span>
@@ -3483,16 +3484,16 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         {variableModel.brokenSteps > 0 && (
           <span className="text-warning" style={{ fontSize: 'var(--font-size-12)' }}>
             <i className="bi bi-exclamation-triangle me-1" />
-            {variableModel.brokenSteps} step(s) reference a value nothing earlier captures. Those steps
-            are refused rather than sent with the placeholder in them.
+            {countOf(variableModel.brokenSteps, 'steps')} will not be sent, because an earlier step
+            has to capture a value first.
           </span>
         )}
 
         {conditionModel.errorSteps > 0 && (
           <span className="text-danger" style={{ fontSize: 'var(--font-size-12)' }}>
             <i className="bi bi-x-octagon me-1" />
-            {conditionModel.errorSteps} step(s) have a condition that is not finished: a goto with no
-            target, or a test with nothing to compare against.
+            {countOf(conditionModel.errorSteps, 'steps')} with an unfinished condition. Choose the step to
+            go to, or enter the value to compare with.
           </span>
         )}
 
@@ -3759,7 +3760,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
                     : `${limits.max_executed_steps} executions is the budget for one run, and it counts executions rather than steps.`}
             {trace.capCode !== 'engagement_request_budget' && trace.capCode !== 'wall_clock' && (
               <>
-                {' '}The rest of the flow did NOT run. This is a loop in the flow, not a fault in the
+                {' '}The rest of the flow did not run. This is a loop in the flow, not a fault in the
                 target: follow the gotos above and find the one that goes backwards.
               </>
             )}

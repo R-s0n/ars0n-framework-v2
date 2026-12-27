@@ -52,19 +52,12 @@ func GetWildcardTools(w http.ResponseWriter, r *http.Request) {
 		"workflow": "wildcard",
 		"tools":    tools,
 		"provenance_meaning": map[string]string{
-			"measured": "Probed against the installed container, flag by flag, with the behaviour observed. " +
-				"The danger notes on these options describe things that were actually seen to happen.",
-			"runner": "Taken from the command line the runner executes today, so the flag is certainly " +
-				"accepted by the installed image. What a DIFFERENT value does was not measured.",
-			"unverified": "The flag exists and is accepted, but its semantics were not proven. Treat the " +
-				"danger note as the reason it is constrained.",
+			"measured":   "Tested with the version of the tool that comes with the framework.",
+			"runner":     "Part of every scan, so the tool is known to accept it.",
+			"unverified": "The tool accepts it. Check the result of a scan after you change it.",
 		},
-		"note": "This is the ONE option vocabulary for the Wildcard workflow. The Settings screen and the MCP " +
-			"tool both render whatever this says; neither has its own list, which is why they cannot disagree. " +
-			"An option's placeholder describes what the tool does when the field is empty.",
-		"owned_flags_meaning": "Flags the runner sets itself. They are refused on save, with the reason, " +
-			"because a setting that is stored and then overwritten is how an operator comes to believe a scan " +
-			"did something it did not.",
+		"note":                "The settings window and the AI assistant change the same settings. An empty field keeps the default, which the placeholder describes.",
+		"owned_flags_meaning": "The framework sets these values itself, so they cannot be changed. The reason is given next to each one.",
 	})
 }
 
@@ -86,7 +79,7 @@ func GetAllWildcardSettings(w http.ResponseWriter, r *http.Request) {
 			"phase":                 tool.Phase,
 			"settings":              settings,
 			"configured_count":      len(settings),
-			"option_count":          len(tool.Options),
+			"option_count":          tool.VisibleOptionCount(),
 			"runner_reads_settings": tool.RunnerReads,
 		}
 		if tool.Limitation != "" {
@@ -137,9 +130,7 @@ func GetWildcardSettings(w http.ResponseWriter, r *http.Request) {
 		"groups":                tool.Groups,
 		"owned_flags":           tool.OwnedFlags,
 		"runner_reads_settings": tool.RunnerReads,
-		"note": "These are the same settings the MCP wildcard tool reads and writes, in the same store, so a " +
-			"change here is visible there and the other way round. An empty field means the tool's own " +
-			"default, which the placeholder describes.",
+		"note":                  "The settings window and the AI assistant change the same settings. An empty field keeps the default, which the placeholder describes.",
 	}
 	if tool.Limitation != "" {
 		out["limitation"] = tool.Limitation
@@ -215,7 +206,7 @@ func SaveWildcardSettings(w http.ResponseWriter, r *http.Request) {
 			reason = tool.Name + " has no configurable options."
 		}
 		if tool.DelegatesTo != "" {
-			reason += " Configure it through " + tool.DelegatesTo + " instead."
+			reason += " It is configured through " + tool.DelegatesTo + "."
 		}
 		writeJSONError(w, http.StatusBadRequest, "no_vocabulary", reason)
 		return
@@ -236,9 +227,8 @@ func SaveWildcardSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if unknown := UnknownWildcardOptions(tool, proposed); len(unknown) > 0 {
 		writeJSONError(w, http.StatusBadRequest, "unknown_option",
-			"Nothing reads "+strings.Join(unknown, ", ")+" for "+tool.Name+
-				". A stored setting nothing reads changes nothing, so it is refused rather than kept. "+
-				"Valid keys for this tool: "+strings.Join(wildcardOptionKeys(tool), ", ")+".")
+			tool.Name+" has no setting called "+strings.Join(unknown, ", ")+". Its settings are: "+
+				strings.Join(wildcardOptionKeys(tool), ", ")+".")
 		return
 	}
 	if problems := ValidateWildcardSettings(tool, proposed); len(problems) > 0 {
@@ -330,9 +320,7 @@ func unknownWildcardToolMessage(toolKey string) string {
 // configure a scan, run it, and get the hardcoded behaviour with no way to tell. So every read and
 // every save says so, and the sentence disappears the moment RunnerReads is set on a tool.
 func wildcardPendingWiringNote(tool WildcardTool) string {
-	return "Stored, but " + tool.Invocation + " does not read this store yet, so the next scan will use " +
-		"the hardcoded command line. The composed arguments are shown as would_add_args so the intended " +
-		"effect is visible and reviewable before the runner is wired."
+	return "These settings are saved, but scans of " + tool.Name + " do not use them yet."
 }
 
 // wildcardScopeProblems holds the refusals that depend on the TARGET rather than on the vocabulary.
@@ -353,9 +341,7 @@ func wildcardScopeProblems(ctx context.Context, tool WildcardTool, settings map[
 				name := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(item), "."))
 				if name == root || strings.HasSuffix(root, "."+name) {
 					problems = append(problems,
-						"blacklistNames may not contain "+item+": it is the scope target or a parent of it, "+
-							"which would empty the entire scan while amass still exits 0 and the run is still "+
-							"stored as a success.")
+						"blacklistNames may not contain "+item+", because that would leave out the whole scope target.")
 				}
 			}
 		}
@@ -366,10 +352,7 @@ func wildcardScopeProblems(ctx context.Context, tool WildcardTool, settings map[
 		if raw, ok := settings["proxy"]; ok {
 			if host := proxyHostOf(stringifySetting(raw)); isLoopbackHost(host) {
 				problems = append(problems,
-					"proxy may not point at loopback: 127.0.0.1 means the SUBFINDER CONTAINER, not your host, "+
-						"so nothing is listening there. Measured, that produces 0 subdomains with exit 0 and an "+
-						"empty stderr, which the runner stores as a completed scan. Use the host's LAN address "+
-						"or host.docker.internal.")
+					"proxy may not point to this computer as 127.0.0.1 or localhost, because the tool runs in its own container. Use host.docker.internal or the address of the computer in your network.")
 			}
 		}
 		if raw, ok := settings["resolvers"]; ok {
@@ -377,9 +360,7 @@ func wildcardScopeProblems(ctx context.Context, tool WildcardTool, settings map[
 			for _, item := range items {
 				if isLoopbackHost(hostWithoutPort(item)) {
 					problems = append(problems,
-						"resolvers may not contain "+item+": a loopback resolver inside the subfinder container "+
-							"answers nothing. Measured, `-nW -r 127.0.0.1` returned 0 subdomains with exit 0 and "+
-							"an empty stderr.")
+						"resolvers may not contain "+item+", because no DNS server runs inside the tool's container. Use the address of a real DNS server.")
 				}
 			}
 		}

@@ -41,6 +41,9 @@ type VectorOptionMeta struct {
 	// Repeatable options are passed once per value rather than comma joined. dalfox's -H and sqlmap's
 	// --tamper differ here, and comma joining a header produces one header whose value has a comma.
 	Repeatable bool `json:"repeatable,omitempty"`
+	// Hidden options are left out of the settings window: they only stop the tool or change output
+	// nobody reads. A stored value still applies.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // VectorFinding is one result, normalised across tools that agree on nothing.

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AppModal, DataTable, StatusPill, standardRowActions } from '../components/ui';
+import { AppModal, DataTable, OlderRunNote, StatusPill, standardRowActions } from '../components/ui';
 import { formatTimestamp } from '../utils/formatters';
 
 export const SubdomainizerResultsModal = ({
@@ -30,7 +30,7 @@ export const SubdomainizerResultsModal = ({
   );
 
   const lead = subdomainizerResults?.created_at
-    ? `completed ${formatTimestamp(subdomainizerResults.created_at)}`
+    ? `started ${formatTimestamp(subdomainizerResults.created_at)}`
     : null;
 
   return (
@@ -45,6 +45,7 @@ export const SubdomainizerResultsModal = ({
       showDefaultClose
       footerMeta={footerMeta}
     >
+      <OlderRunNote run={subdomainizerResults} />
       <DataTable
         tableId="subdomainizer-results"
         noun={{ one: 'subdomain', many: 'subdomains' }}

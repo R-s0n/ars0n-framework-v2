@@ -271,22 +271,18 @@ func ClassifyBudget(status int, snap RateLimitSnapshot, probeErr error) (verdict
 	case probeErr != nil:
 		// The control could not be taken, so nothing is known about the window. Distinct from
 		// "refused", because a DNS failure and a 429 call for different actions from the operator.
-		return BudgetProbeFailed, "the budget control request did not complete (" + probeErr.Error() +
-			"), so nothing here says whether the target was answering"
+		return BudgetProbeFailed, "a test request failed (" + probeErr.Error() + ")"
 	case status == http.StatusTooManyRequests, status == http.StatusServiceUnavailable:
-		return BudgetRefused, "the target answered " + strconv.Itoa(status) +
-			" to a single plain control request, so it was refusing traffic at this moment" +
+		return BudgetRefused, "the target answered a single test request with " + strconv.Itoa(status) +
 			retryHint(snap)
 	case snap.Remaining == 0:
-		return BudgetExhausted, "the target reported 0 of " + intOrUnknown(snap.Limit) +
-			" requests left in the current window" + retryHint(snap)
+		return BudgetExhausted, "no requests are left of " + intOrUnknown(snap.Limit) + retryHint(snap)
 	case !snap.Observed:
-		return BudgetUnknown, "the target published no rate limit headers, so its budget is UNKNOWN. " +
-			"That is not the same as unlimited: it means a 429 during this scan would be invisible here"
+		return BudgetUnknown, "the target does not say how many requests it allows"
 	case snap.Remaining > 0 && snap.Limit > 0 &&
 		float64(snap.Remaining) <= float64(snap.Limit)*budgetLowFraction:
 		return BudgetLow, "only " + strconv.Itoa(snap.Remaining) + " of " + strconv.Itoa(snap.Limit) +
-			" requests are left in the current window, which one vector can spend in seconds"
+			" requests are left"
 	default:
 		return BudgetOK, "the target answered " + strconv.Itoa(status) + " and reported " +
 			intOrUnknown(snap.Remaining) + " of " + intOrUnknown(snap.Limit) + " requests left"
@@ -347,20 +343,18 @@ func BudgetCleanEvidence(before, after BudgetObservation) string {
 	// then concludes it was answering, attached to a clean verdict. A manufactured evidence sentence
 	// is worse than no sentence: the whole point of this field is that a reader can trust it.
 	if !budgetSideCompleted(before) || !budgetSideCompleted(after) {
-		return "Budget control: the control request " + budgetIncompleteSide(before, after) +
-			" this vector did not complete, so NOTHING here shows the target was answering while " +
-			"it ran. Treat this result as weaker than a clean one."
+		return "A test request " + budgetIncompleteSide(before, after) +
+			" this vector failed, so the target may not have answered during the test."
 	}
 	if !before.Snapshot.Observed && !after.Snapshot.Observed {
-		return "Budget control: the target answered " + strconv.Itoa(before.Status) + " before and " +
-			strconv.Itoa(after.Status) + " after this vector, so it was reachable. It publishes no " +
-			"rate limit headers, so whether it was silently throttling this scan is UNKNOWN."
+		return "The target answered before (" + strconv.Itoa(before.Status) + ") and after (" +
+			strconv.Itoa(after.Status) + ") this vector. It does not say how many requests it allows."
 	}
-	return "Budget control: the target answered " + strconv.Itoa(before.Status) + " with " +
+	return "The target answered before (" + strconv.Itoa(before.Status) + ", " +
 		intOrUnknown(before.Snapshot.Remaining) + " of " + intOrUnknown(before.Snapshot.Limit) +
-		" requests left before this vector, and " + strconv.Itoa(after.Status) + " with " +
+		" requests left) and after (" + strconv.Itoa(after.Status) + ", " +
 		intOrUnknown(after.Snapshot.Remaining) + " of " + intOrUnknown(after.Snapshot.Limit) +
-		" left after it, so this result was taken from a target that was answering."
+		" left) this vector."
 }
 
 // budgetSideCompleted reports whether one control actually got an answer. Status 0 is the tell: the
@@ -393,16 +387,14 @@ func budgetIncompleteSide(before, after BudgetObservation) string {
 func BudgetUntestedReason(before, after BudgetObservation) string {
 	switch {
 	case after.Verdict == BudgetRefused:
-		return "UNTESTED: the target was refusing requests when this vector finished (" + after.Detail +
-			"). A 429 body reflects no payload, so a scanner cannot tell a refused request from a " +
-			"clean one and this result is unknown, not clean. Lower the rate and re-run this vector."
+		return "Not tested: the target refused requests at the end of this vector (" + after.Detail +
+			"). Lower the speed of the tool and run the scan again."
 	case after.Verdict == BudgetExhausted:
-		return "UNTESTED: the request budget was exhausted by the time this vector finished (" +
-			after.Detail + "), so some of its requests were answered by the rate limiter rather than " +
-			"by the application. Unknown, not clean. Lower the rate and re-run this vector."
+		return "Not tested: the target allowed no more requests during this vector (" + after.Detail +
+			"). Lower the speed of the tool and run the scan again."
 	case before.Verdict == BudgetRefused || before.Verdict == BudgetExhausted:
-		return "UNTESTED: the target was already refusing requests before this vector was sent (" +
-			before.Detail + "), so nothing it reports describes the application. Unknown, not clean."
+		return "Not tested: the target already refused requests before this vector (" + before.Detail +
+			"). Wait, lower the speed of the tool and run the scan again."
 	// NOT conditioned on the before control, and that conjunct was the defect. The reasoning here is
 	// about the AFTER control only: a control that did not complete is what a target which has
 	// started dropping us looks like, and that is true whatever the before control said.
@@ -412,10 +404,10 @@ func BudgetUntestedReason(before, after BudgetObservation) string {
 	// and on every one of those an after control that never connected landed on clean. A target with
 	// junk headers got the guard that an honest header-less target did not.
 	case after.Verdict == BudgetProbeFailed:
-		why := "UNTESTED: " + after.unreachableSentence()
+		why := "Not tested: " + after.unreachableSentence()
 		if budgetSideCompleted(before) {
-			why += " It did answer before this vector was sent, so it may be down now or blocking " +
-				"these requests."
+			why += " It answered before this vector was tested, so it may be down now or block these " +
+				"requests."
 		}
 		return why
 	default:
@@ -444,7 +436,7 @@ func ProbeVectorBudget(ctx context.Context, client *ScanClient, auth *ScopedAuth
 	obs := BudgetObservation{Phase: phase, Host: host, URL: rawURL}
 	if client == nil || strings.TrimSpace(rawURL) == "" {
 		obs.Verdict = BudgetUnknown
-		obs.Detail = "no control request was taken for this vector, so the target's budget is unknown"
+		obs.Detail = "no test request was sent"
 		obs.Snapshot = RateLimitSnapshot{Limit: -1, Remaining: -1, ResetSeconds: -1,
 			RetryAfterSeconds: -1, WindowSeconds: -1}
 		return obs
@@ -507,8 +499,8 @@ func routeNotFoundReason(ctx context.Context, client *ScanClient, auth *ScopedAu
 		}
 		method, status = own, answer.Status
 	}
-	return fmt.Sprintf("UNTESTED: %s %s answered %d, so the payloads went to a page that does not "+
-		"exist. Check the path of this vector and run it again.", method, target, status)
+	return fmt.Sprintf("Not tested: %s %s answered %d, so this page does not exist. Check the path of "+
+		"this vector and run it again.", method, target, status)
 }
 
 func routeNotFound(status int) bool {
@@ -573,16 +565,14 @@ func BudgetRateAdvice(best float64, limit, window int) string {
 	}
 	measured := ""
 	if limit > 0 && window > 0 {
-		measured = " (the target published " + strconv.Itoa(limit) + " requests per " +
+		measured = " (the target allows " + strconv.Itoa(limit) + " requests in " +
 			strconv.Itoa(window) + " seconds)"
 	} else if limit > 0 {
-		measured = " (the target published a limit of " + strconv.Itoa(limit) +
-			" requests per window but did not state the window length, so this is derived from what " +
-			"was left when it was measured)"
+		measured = " (the target allows " + strconv.Itoa(limit) + " requests at a time)"
 	}
-	return "MEASURED RATE: this target's own headers justify about " +
+	return "This target allows about " +
 		strconv.FormatFloat(best, 'f', 2, 64) + " requests per second" + measured +
-		". Set the tool's rate limit to that or below and re-run; an unset rate is not a safe rate."
+		". Set the rate limit of the tool to this value or lower and run the scan again."
 }
 
 // firstOf returns the first of these header names that is present.
@@ -662,11 +652,11 @@ func parseResetSeconds(raw string, now time.Time) int {
 func retryHint(snap RateLimitSnapshot) string {
 	switch {
 	case snap.RetryAfterSeconds >= 0:
-		return ", and asked us to wait " + strconv.Itoa(snap.RetryAfterSeconds) + " seconds"
+		return ", wait " + strconv.Itoa(snap.RetryAfterSeconds) + " seconds"
 	case snap.ResetSeconds >= 0:
-		return ", with the window resetting in " + strconv.Itoa(snap.ResetSeconds) + " seconds"
+		return ", more are allowed in " + strconv.Itoa(snap.ResetSeconds) + " seconds"
 	default:
-		return ", and did not say when the window resets"
+		return ""
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Wiring the Company workflow's NETWORK-DISCOVERY phase: amass intel, metabigor and the on-prem
@@ -49,11 +50,8 @@ var amassIntelCompanyBaseArity = map[string]int{
 // really is minutes on this binary. Nothing here multiplies or divides it. The vocabulary spells the
 // unit out and caps it at 1440 for that reason.
 //
-// AND A HONESTY NOTE THE RUNNER EMITS RATHER THAN HIDES: -timeout was MEASURED not to bound this
-// subcommand (`intel -timeout 1` was still running at 14m21s), and ExecuteAmassIntelScan uses plain
-// exec.Command with no context deadline, so nothing in the framework can stop the child either.
-// Composing the flag is correct; letting an operator believe it is a guarantee is not, so setting it
-// produces a note on the scan record saying so.
+// amass ignores -timeout on `intel -org`: a run with -timeout 1 was still going after 14 minutes. The
+// time limit that works is the run limit in amassIntelRunLimit.
 func amassIntelCompanyCommandArgs(companyName string, tool CompanyTool, settings map[string]any) ([]string, []string) {
 	base := []string{
 		"docker", "run", "--rm",
@@ -79,18 +77,20 @@ func amassIntelCompanyCommandArgs(companyName string, tool CompanyTool, settings
 	}
 	args, notes := overlay.apply(base)
 
-	if companySettingIsSet(settings, "timeoutMinutes") {
-		notes = append(notes, "timeoutMinutes reached the command line, but do not read it as a guarantee that "+
-			"the scan stops: `intel -org ... -timeout 1` was measured still running at 14m21s, and "+
-			"ExecuteAmassIntelScan has no context deadline of its own, so nothing here can kill the child "+
-			"process. The honest fix is a Go-side deadline in the runner.")
-	}
 	if companyBoolSetting(settings, "whoisMode", true) && companySettingIsSet(settings, "whoisMode") {
-		notes = append(notes, "whoisMode is on, but --help pairs -whois with -d and this runner passes no -d and "+
-			"no -df, so there are no provided domains for reverse whois to act on. Do not read a result here "+
-			"as evidence that reverse whois ran.")
+		notes = append(notes, "Reverse WHOIS has no effect in a search by company name.")
 	}
 	return args, notes
+}
+
+// amassIntelRunLimit is how long one amass intel run may take: the stored timeoutMinutes, or an hour.
+// ARS0N_SCAN_TIMEOUT_MINUTES still wins.
+func amassIntelRunLimit(settings map[string]any) time.Duration {
+	limit := DefaultScanWallClockTimeout
+	if mins, ok := numericSetting(settings["timeoutMinutes"]); ok && mins >= 1 {
+		limit = time.Duration(mins * float64(time.Minute))
+	}
+	return ScanWallClockTimeout(limit)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -135,9 +135,7 @@ func metabigorCompanyCommandArgs(tool CompanyTool, settings map[string]any) ([]s
 	safe := make([]string, 0, len(args))
 	for _, token := range args {
 		if !metabigorShellSafeToken.MatchString(token) {
-			notes = append(notes, "A composed argument was DROPPED because it is not safe to splice into the "+
-				"shell command this runner builds: "+strconv.Quote(token)+". metabigor is invoked through "+
-				"`sh -c`, so only plain flags and values may reach it.")
+			notes = append(notes, "The value "+strconv.Quote(token)+" was left out, because it contains characters that are not allowed.")
 			continue
 		}
 		safe = append(safe, token)
@@ -265,16 +263,14 @@ func applyIPPortScanSettings(tool CompanyTool, settings map[string]any) ipPortSc
 	// Defence 2: name every default discovery port the operator removed. This is the gate; a port
 	// dropped from it turns hosts that only answer there into rows that never existed.
 	if lost := missingPorts(base.HostDiscoveryPorts, plan.HostDiscoveryPorts); len(lost) > 0 {
-		plan.Notes = append(plan.Notes, "hostDiscoveryPorts no longer contains "+joinPorts(lost)+
-			", which the scanner probed by default. isHostAlive returns true on the FIRST port that "+
-			"answers, so any address whose only open port is one of those is now recorded as dead, never "+
-			"port scanned, and never written to discovered_live_ips. The scan will still report success.")
+		plan.Notes = append(plan.Notes, "The ports that show a host is alive no longer include "+joinPorts(lost)+
+			". Hosts that only answer there are not found.")
 	}
 
 	// Defence 3: the mismatch between the two lists, computed by the same function the save endpoint
 	// uses so the screen and the scan record can never disagree about it.
-	for key, advisory := range CompanyAdvisories(tool, settings) {
-		plan.Notes = append(plan.Notes, key+": "+advisory)
+	for _, advisory := range CompanyAdvisories(tool, settings) {
+		plan.Notes = append(plan.Notes, advisory)
 	}
 
 	plan.Configured = true

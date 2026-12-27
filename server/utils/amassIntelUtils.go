@@ -118,7 +118,7 @@ func ExecuteAmassIntelScan(scanID, companyName string) {
 		return
 	}
 
-	runCtx, runCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(60*time.Minute))
+	runCtx, runCancel := RunWithTimeLimit(ctx, amassIntelRunLimit(settings))
 	defer runCancel()
 	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
 

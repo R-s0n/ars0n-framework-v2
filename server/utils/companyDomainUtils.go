@@ -270,10 +270,7 @@ func ExecuteAndParseCTLCompanyScan(scanID, companyName string) {
 	// filters above can empty a non-empty response, and both land today as a 'success' row with an
 	// empty result column that consolidation then reads and contributes nothing from.
 	if plan.FailOnZeroDomains && len(domains) == 0 {
-		errorMsg := fmt.Sprintf("crt.sh returned %d certificate entries and none survived the name filters, "+
-			"so this scan found zero root domains. failOnZeroDomains is on, so it is recorded as an error "+
-			"rather than as a clean result: a scan that SAW nothing and a scan that FOUND nothing are not "+
-			"the same answer.", len(results))
+		errorMsg := fmt.Sprintf("crt.sh returned %d certificates, but none of them names a domain that passes your filters.", len(results))
 		UpdateCTLCompanyScanStatus(scanID, "error", "", errorMsg, errorCommand(), time.Since(startTime).String())
 		return
 	}

@@ -6,6 +6,7 @@ import { TOOL_NAMES, cancelDiscards } from '../../data/toolNames';
 import { useOptionalHelpPanel } from '../../contexts/HelpPanelContext';
 import { useElapsed } from '../../scan/useScanState';
 import {
+  countOf,
   formatCount,
   formatDuration,
   formatElapsedClock,
@@ -35,7 +36,7 @@ function buildSurvivalText(scan, toolKey) {
   if (stop?.results === 'discarded') return 'Results from this run were discarded';
   if (typeof stop?.keptCount === 'number') {
     const noun = scan?.resultNoun || 'results';
-    return `${formatCount(stop.keptCount)} ${noun} kept`;
+    return `${countOf(stop.keptCount, noun)} kept`;
   }
   if (stop?.results === 'kept') return 'Results found so far are kept';
   if (cancelDiscards(toolKey)) return 'Results from this run were discarded';

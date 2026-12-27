@@ -194,10 +194,8 @@ func GetVectorSelection(w http.ResponseWriter, r *http.Request) {
 		"unreachable":              report.Unreachable,
 		"limitation":               report.Limitation,
 		"vectors":                  items,
-		"note": "Selection is per tool and stored sparsely: only the vectors you switch OFF are " +
-			"recorded, so a newly consolidated vector is scanned by default. 'selected' is what you " +
-			"chose; 'eligible' is what will actually be sent, and it is smaller when this tool cannot " +
-			"reach a vector you selected.",
+		"note": "New vectors are selected automatically. \"selected\" is your choice, \"eligible\" is what this " +
+			"tool can really test.",
 	})
 }
 
@@ -304,9 +302,9 @@ func SetVectorSelection(w http.ResponseWriter, r *http.Request) {
 		"selected_but_unreachable": unreachable,
 		"scan_will_run":            fmt.Sprintf("%d of %d vectors", report.Eligible, len(vectors)),
 		"reading": fmt.Sprintf(
-			"%d vectors are selected, and %d of the %d total will actually be sent. The %d selected "+
-				"vectors in between are ones %s cannot reach, not ones you switched off.",
-			len(vectors)-len(deselected), report.Eligible, len(vectors), unreachable, tool.Name),
+			"%d vectors are selected. The scan tests %d of %d, because %s cannot test the other "+
+				"%d selected ones.",
+			len(vectors)-len(deselected), report.Eligible, len(vectors), tool.Name, unreachable),
 	})
 }
 
@@ -437,7 +435,7 @@ func buildTargetSelection(ctx context.Context, scopeTargetID string) (targetSele
 		if planErr != nil {
 			// Not an HTTP error. The operator needs to see the endpoint list AND the reason the
 			// run would refuse, and a 500 shows neither.
-			out.Limitation = "The run would refuse to start: " + planErr.Error()
+			out.Limitation = "The run cannot start: " + planErr.Error()
 		}
 	}
 
@@ -469,17 +467,15 @@ func buildTargetSelection(ctx context.Context, scopeTargetID string) (targetSele
 		case out.Limitation != "":
 			row.Reason = out.Limitation
 		case row.DeselectedByOperator:
-			row.Reason = "Deselected for this run."
+			row.Reason = "You turned this vector off."
 		case row.Slots == 0 && len(noteByVector[v.ID]) > 0:
-			row.Reason = "No probe slot could be derived: " + strings.Join(noteByVector[v.ID], "; ")
+			row.Reason = "Nothing to test on this vector: " + strings.Join(noteByVector[v.ID], "; ")
 		case row.Slots == 0:
-			row.Reason = "No probe slot could be derived, and the planner recorded no reason. " +
-				"Treat this vector as untested, never as clean."
+			row.Reason = "Nothing to test was found on this vector."
 		case len(out.Classes) == 0:
-			row.Reason = "No attack class is enabled in Configure, so no probe would be sent here."
+			row.Reason = "No attack class is selected in the settings."
 		case row.ClassesReaching == 0:
-			row.Reason = fmt.Sprintf("None of the %d enabled classes reaches a %s slot.",
-				len(out.Classes), v.InsertionPoint)
+			row.Reason = "None of the selected attack classes tests " + vectorPointWords(v.InsertionPoint) + "."
 		default:
 			row.Eligible = true
 		}
@@ -568,12 +564,8 @@ func GetTargetVectorSelection(w http.ResponseWriter, r *http.Request) {
 		"limitation":               sel.Limitation,
 		"vectors":                  sel.Rows,
 		"deselected_by_operator":   sel.Total - sel.Selected,
-		"note": "Selection for Investigate is per target and stored sparsely: only the vectors you " +
-			"switch OFF are recorded, so a newly consolidated vector is investigated by default. " +
-			"'selected' is what you chose; 'eligible' is what will actually be probed, and it is " +
-			"smaller when no enabled class reaches a vector's slots. Switching a vector off here " +
-			"does not switch it off for sqlmap, dalfox or any other scanner: those selections are " +
-			"separate and per tool.",
+		"note": "New vectors are selected automatically. \"selected\" is your choice, \"eligible\" is what the " +
+			"selected attack classes can test. This selection does not change the ones of the attack tools.",
 	})
 }
 
@@ -662,8 +654,8 @@ func SetTargetVectorSelection(w http.ResponseWriter, r *http.Request) {
 	// disagree. now_selected 212 beside "75 of 215 vectors" is not a bug: it is 137 selected
 	// vectors that no enabled class reaches.
 	reading := fmt.Sprintf(
-		"%d vectors are selected, and %d of the %d total will actually be probed. The %d selected "+
-			"vectors in between are ones no enabled attack class reaches, not ones you switched off.",
+		"%d vectors are selected. The run tests %d of %d, because no selected attack class tests the "+
+			"other %d selected ones.",
 		sel.Selected, sel.Eligible, sel.Total, sel.Unreachable)
 	if sel.Limitation != "" {
 		reading = sel.Limitation
@@ -672,7 +664,7 @@ func SetTargetVectorSelection(w http.ResponseWriter, r *http.Request) {
 	// it started. Said here rather than left to be discovered from a run that probed a vector the
 	// operator had just switched off.
 	if triageRunIsRunning(ctx, scopeTargetID) {
-		reading += " A run is in progress and was planned before this change, so this applies to the next run."
+		reading += " A run is already going, so this change applies to the next one."
 	}
 
 	writeJSON(w, map[string]any{

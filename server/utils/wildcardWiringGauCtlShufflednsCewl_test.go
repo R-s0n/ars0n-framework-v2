@@ -186,7 +186,7 @@ func TestGauBlacklistExtensionsAreDotPrefixed(t *testing.T) {
 	if !strings.Contains(joined, "--blacklist .png,.jpg,.css") {
 		t.Errorf("extensions were not dot-prefixed: %s", joined)
 	}
-	if !notesMention(notes, "dot-prefixed") {
+	if !notesMention(notes, "needs the dot in front") {
 		t.Errorf("the correction was applied silently. Notes: %v", notes)
 	}
 
@@ -436,19 +436,15 @@ func TestCTLStoredSettingsReachTheRunConfig(t *testing.T) {
 	}
 }
 
-// The unverified crt.sh parameters are composed when asked for, and every scan that uses one says so
-// rather than leaving the operator to wonder why the result set collapsed.
-func TestCTLUnverifiedQueryParametersAreComposedAndDeclared(t *testing.T) {
-	cfg, notes := ctlRunConfigFrom(map[string]any{"crtShExcludeExpired": true, "crtShDeduplicate": true})
+// The crt.sh parameters that filter the certificates are composed when asked for.
+func TestCTLFilterParametersAreComposed(t *testing.T) {
+	cfg, _ := ctlRunConfigFrom(map[string]any{"crtShExcludeExpired": true, "crtShDeduplicate": true})
 	got := ctlCrtShQuery("example.com", cfg)
 	if !strings.Contains(got, "&exclude=expired") || !strings.Contains(got, "&deduplicate=Y") {
 		t.Errorf("the parameters did not reach the query: %s", got)
 	}
 	if !strings.HasPrefix(got, "https://crt.sh/?q=%.example.com&output=json") {
 		t.Errorf("the runner-owned part of the query was disturbed: %s", got)
-	}
-	if !notesMention(notes, "UNVERIFIED") {
-		t.Errorf("an unverified parameter was applied without saying so. Notes: %v", notes)
 	}
 }
 
@@ -481,7 +477,7 @@ func TestCTLResultPolicyIsOffByDefaultAndReportsTruncation(t *testing.T) {
 	if len(out) != 1 || out[0] != "a.example.com" {
 		t.Errorf("the apex filter and the cap did not apply in order: %v", out)
 	}
-	if !notesMention(notes, "INCOMPLETE") {
+	if !notesMention(notes, "kept the first 1") {
 		t.Errorf("truncation was silent, which is the same defect as a zero-result success. Notes: %v", notes)
 	}
 }

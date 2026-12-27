@@ -99,7 +99,7 @@ export const renewalUsableOptions = (gate) => ((gate && gate.options) || []).fil
 
 export const renewalGateSentence = (gate) => {
   if (!gate || !gate.evaluated) {
-    return 'Whether this session can actually be refreshed could not be checked, so automatic renewal is not offered. An unchecked gate has proven nothing.';
+    return 'The framework could not check if this session can be renewed, so automatic renewal is not available. Reload the page to try again.';
   }
   return gate.reason || '';
 };
@@ -124,20 +124,20 @@ export const renewalProofAction = (option) => {
   if (!RENEWAL_PROVABLE_CODES.has(option.code)) return null;
   return {
     tokenId: option.token_id,
-    label: option.code === 'never_proven' ? 'Prove the refresh now' : 'Take a fresh proof now',
+    label: option.code === 'never_proven' ? 'Test the renewal now' : 'Test the renewal again',
     what:
       option.code === 'never_proven'
-        ? `Replays the recorded login for ${option.name || option.token_id} once and asks the server to judge what came back. What it observed is shown here, whether or not it counts as a proof.`
-        : `Replays the recorded login for ${option.name || option.token_id} once and asks the server to judge what came back, to replace the standing proof with a current one. The old one is on record and no longer describes what happens now.`,
+        ? `Runs the recorded login for ${option.name || option.token_id} once and shows here if a new session came back that works.`
+        : `Runs the recorded login for ${option.name || option.token_id} once more, because the last test is too old or a later renewal failed. The result is shown here.`,
   };
 };
 
 export const renewalProofSentence = (proof) => {
   if (!proof) return '';
   const detail = proof.detail || '';
-  if (!proof.attempted) return `NOTHING WAS SENT. ${detail}`.trim();
-  if (proof.proven) return `A refresh was performed. ${detail}`.trim();
-  return `A refresh was performed and NO PROOF WAS RECORDED, so automatic renewal is still refused. ${detail}`.trim();
+  if (!proof.attempted) return `Nothing was sent. ${detail}`.trim();
+  if (proof.proven) return `The renewal works. ${detail}`.trim();
+  return `The test did not show that the new session works, so automatic renewal stays off. ${detail}`.trim();
 };
 
 const Problems = ({ index, field }) => {
@@ -510,9 +510,7 @@ const SessionRenewalSection = ({ gate, value, onChange, fieldIndex, onProve, pro
 
       {renewalWasRevoked(renewal, gate) && (
         <Callout tone="warning" compact>
-          This was configured ON and is no longer permitted, so it is shown off and will be
-          recorded off when you next save. Nothing renewed in the meantime: the runner asks the
-          same gate.
+          Automatic renewal is no longer allowed, so it is shown off. Saving keeps it off.
         </Callout>
       )}
 
@@ -522,7 +520,7 @@ const SessionRenewalSection = ({ gate, value, onChange, fieldIndex, onProve, pro
 
       {gate && gate.run_estimate_basis && (
         <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-tertiary)' }}>
-          Run length used for these comparisons: {gate.run_estimate_basis}.
+          Expected length of the run: {gate.run_estimate_basis}.
         </div>
       )}
 
@@ -542,8 +540,8 @@ const SessionRenewalSection = ({ gate, value, onChange, fieldIndex, onProve, pro
           {renewalProofSentence(proof)}
           {proof.mint_hosts && proof.mint_hosts.length > 0 && (
             <div style={{ color: 'var(--text-secondary)', fontSize: 'var(--font-size-12)' }}>
-              Mint host(s): {proof.mint_hosts.join(', ')}
-              {proof.mint_in_scope ? ', inside this engagement' : ', OUTSIDE this engagement'}.
+              The new session comes from {proof.mint_hosts.join(', ')}
+              {proof.mint_in_scope ? ', which is in scope' : ', which is out of scope'}.
             </div>
           )}
         </div>
@@ -572,8 +570,7 @@ const SessionRenewalSection = ({ gate, value, onChange, fieldIndex, onProve, pro
             </Form.Select>
             {storedId && !storedIsUsable && (
               <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--warning-text)' }}>
-                The credential this was configured for is no longer available for renewal, so it is
-                listed below with the reason instead of being selected here.
+                The credential you selected before can no longer be renewed. The list below says why.
               </div>
             )}
             <Problems index={fieldIndex} field="session_renewal.token_id" />
@@ -585,7 +582,7 @@ const SessionRenewalSection = ({ gate, value, onChange, fieldIndex, onProve, pro
             value={renewal.interval_seconds || 0}
             index={fieldIndex}
             onChange={(v) => onChange({ ...renewal, interval_seconds: v })}
-            help="Zero uses the interval derived from the measured lifetime."
+            help="0 uses the measured lifetime of the session."
           />
         </div>
       )}
@@ -615,29 +612,27 @@ const SessionRenewalSection = ({ gate, value, onChange, fieldIndex, onProve, pro
             <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
               {selected.survives_known
                 ? `Without renewal: ${selected.survives_why}.`
-                : `Whether it would last the run is UNKNOWN: ${selected.survives_why}.`}
+                : `It is not known if the session lasts for the whole run: ${selected.survives_why}.`}
             </div>
           )}
           <div style={{ fontSize: 'var(--font-size-13)' }}>
             {(renewal.interval_seconds || 0) > 0 ? (
               <span style={{ color: 'var(--text-secondary)' }}>
-                Renewing every {renewalSeconds(renewal.interval_seconds)}, the interval you set rather
-                than one derived from a measurement.
+                Renewed every {renewalSeconds(renewal.interval_seconds)}, as you set it.
               </span>
             ) : selected.interval_known ? (
               <span style={{ color: 'var(--text-secondary)' }}>
-                Renewing every {renewalSeconds(selected.interval_seconds)}: {selected.interval_basis}.
+                Renewed every {renewalSeconds(selected.interval_seconds)}: {selected.interval_basis}.
               </span>
             ) : (
               <span style={{ color: 'var(--warning-text)' }}>
-                No interval can be derived: {selected.interval_basis}. Type one above and it is
-                recorded as your figure.
+                Enter a time above, because no lifetime was measured: {selected.interval_basis}.
               </span>
             )}
           </div>
           {selected.proof_window_basis && (
             <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-tertiary)' }}>
-              Refresh proof: {selected.reason}
+              Last test: {selected.reason}
             </div>
           )}
           {(selected.warnings || []).map((wmsg, i) => (
@@ -679,7 +674,7 @@ const SessionRenewalSection = ({ gate, value, onChange, fieldIndex, onProve, pro
                       disabled={!!proving}
                       onClick={() => onProve && onProve(o.token_id)}
                     >
-                      {proving === o.token_id ? 'Refreshing...' : action.label}
+                      {proving === o.token_id ? 'Testing...' : action.label}
                     </Button>
                     <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
                       {action.what}
@@ -1335,7 +1330,7 @@ export const InvestigateSettings = ({
                               }}
                               title={c.unreachable[p]}
                             >
-                              {p} never
+                              not in {p}
                             </span>
                           ))}
                         </span>
@@ -1533,9 +1528,8 @@ export const InvestigateSettings = ({
 
       {validation && (validation.registry_violations || []).length > 0 && (
         <Callout tone="danger" compact>
-          The shipped probe registry has {validation.registry_violations.length} isolation
-          {validation.registry_violations.length === 1 ? ' violation' : ' violations'}. A run
-          refuses to start until they are fixed.
+          {validation.registry_violations.length} of the built-in probes can affect each other, so a
+          run cannot start. Update the app.
         </Callout>
       )}
       {validation && (validation.isolation_checks_not_run || []).length > 0 && (

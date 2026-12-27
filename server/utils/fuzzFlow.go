@@ -600,14 +600,14 @@ func GetFuzzOptionReference(w http.ResponseWriter, r *http.Request) {
 		"meta":        FuzzOptionMetas,
 		"groups":      FuzzOptionGroups,
 		"owned_flags": FuzzOwnedFlags,
-		"note": "Options are per step. ffuf's default matcher is 200,204,301,302,307,401,403,405,500 " +
-			"when matchStatus is unset, which is why a step against an endpoint behind auth reports " +
-			"one finding per wordlist word. Set filterStatus or filterSize to the response the target " +
-			"gives to everything, or matchStatus to what you actually want.",
+		"note": "Options belong to one step. Without matchStatus, ffuf reports the statuses " +
+			"200, 204, 301, 302, 307, 401, 403, 405 and 500, so an endpoint behind a login can give " +
+			"one finding for every word. Set filterStatus or filterSize to the answer the target " +
+			"gives to everything, or matchStatus to the statuses you want.",
 		"wordlists": map[string]string{
-			"builtin-default": "/app/wordlists/ffuf-wordlist-5000.txt, 5000 generic paths",
-			"builtin-small":   "/app/wordlists/ffuf-wordlist-default-small.txt, 2500 generic paths",
-			"builtin-large":   "/app/wordlists/ffuf-wordlist-default-long.txt, 90821 generic paths",
+			"builtin-default": "/app/wordlists/ffuf-wordlist-5000.txt, 5,000 common paths",
+			"builtin-small":   "/app/wordlists/ffuf-wordlist-default-small.txt, 2,500 common paths",
+			"builtin-large":   "/app/wordlists/ffuf-wordlist-default-long.txt, 90,821 common paths",
 			"builtin-headers": "/app/wordlists/ffuf-headers.txt, 141 header names",
 			"builtin-cookies": "/app/wordlists/ffuf-cookies.txt, 183 cookie and flag names",
 		},
