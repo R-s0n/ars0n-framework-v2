@@ -1,7 +1,6 @@
 package utils
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -1584,15 +1583,9 @@ func setRawRequestHeader(raw, name, value string) string {
 func sendFlowStepRequest(rawRequest, baseURL string, jar http.CookieJar,
 	timeout time.Duration) (int, map[string][]string, string, float64, error) {
 
-	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(rawRequest)))
+	req, bodyBytes, err := readRawRequest(rawRequest)
 	if err != nil {
 		return 0, nil, "", 0, fmt.Errorf("failed to parse raw request: %w", err)
-	}
-
-	var bodyBytes []byte
-	if req.Body != nil {
-		bodyBytes, _ = io.ReadAll(req.Body)
-		req.Body.Close()
 	}
 
 	scheme, host := "https", req.Host

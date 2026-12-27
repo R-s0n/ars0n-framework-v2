@@ -636,15 +636,9 @@ func replayStepByID(stepID string) error {
 // sendRawRequest parses a raw HTTP request, points it at baseURL, sends it (no redirect follow,
 // TLS verification skipped for test targets) and returns the captured response.
 func sendRawRequest(rawRequest, baseURL string, jar http.CookieJar) (int, map[string][]string, string, float64, error) {
-	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(rawRequest)))
+	req, bodyBytes, err := readRawRequest(rawRequest)
 	if err != nil {
 		return 0, nil, "", 0, fmt.Errorf("failed to parse raw request: %w", err)
-	}
-
-	var bodyBytes []byte
-	if req.Body != nil {
-		bodyBytes, _ = io.ReadAll(req.Body)
-		req.Body.Close()
 	}
 
 	scheme, host := "https", req.Host
@@ -727,6 +721,33 @@ func dropCookiesTheJarSends(req *http.Request, jar http.CookieJar) {
 		return
 	}
 	req.Header.Set("Cookie", strings.Join(kept, "; "))
+}
+
+// readRawRequest parses a raw request and its body. The parser reads no body at all when neither
+// Content-Length nor Transfer-Encoding is there, so the length is added first. One that was written, even a
+// wrong one, is left alone.
+func readRawRequest(raw string) (*http.Request, []byte, error) {
+	if head, _, body := splitRawRequestHeadBody(raw); body != "" {
+		framed := false
+		for _, line := range strings.Split(head, "\n") {
+			name, _, _ := strings.Cut(line, ":")
+			name = strings.TrimSpace(name)
+			framed = framed || strings.EqualFold(name, "Content-Length") || strings.EqualFold(name, "Transfer-Encoding")
+		}
+		if !framed {
+			raw = refreshContentLength(raw)
+		}
+	}
+	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(raw)))
+	if err != nil {
+		return nil, nil, err
+	}
+	var body []byte
+	if req.Body != nil {
+		body, _ = io.ReadAll(req.Body)
+		req.Body.Close()
+	}
+	return req, body, nil
 }
 
 // normalizeRawRequest makes a pasted request actually sendable.

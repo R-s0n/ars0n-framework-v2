@@ -659,7 +659,8 @@ const manageSessionTokensSchema = z.object({
     'replay (no MFA/OTP step, no federated identity provider, no bot challenge). A flow that would ' +
     'pause for a code or open a browser is never run unattended, because it cannot succeed with ' +
     'nobody watching. Check the flow with classify_auth_flow_refresh before turning this on: kind ' +
-    'must be "replay".'),
+    'must be "replay". It switches itself off after two failed refreshes in a row, so that the account ' +
+    'does not get locked, and auto_refresh_stopped in the listing says why.'),
   refresh_flow_id: z.string().uuid().optional().describe(
     'update: the headless REFRESH flow to link (auth_flow_id stays the interactive CREATION flow). Set by ' +
     'build_refresh_flow automatically; set it here to link an existing refresh flow by hand. Once set, ' +
@@ -1078,6 +1079,8 @@ function compactToken(t) {
     // Only surfaced when on, so an ordinary listing stays quiet and a token that renews itself
     // unattended is impossible to miss.
     auto_refresh: t.auto_refresh === true ? true : undefined,
+    // Why it switched itself off, after repeated failed logins.
+    auto_refresh_stopped: t.auto_refresh_stopped || undefined,
     // OAuth model (docs/OAUTH_REFRESH_DESIGN.md). Surfaced only when set, so a plain token stays quiet.
     // credential_kind names what the value IS (oauth_access_token, oauth_refresh_token, jwt, ...);
     // refresh_token_id links an access token to the refresh secret that renews it; refresh_flow_id is the
@@ -1249,7 +1252,7 @@ const manageSessionKeeperSchema = z.object({
     'enabled AND credentials are set, the keeper drives the app login form in its headless browser and ' +
     're-logs in on its own once the session can no longer be kept warm, instead of parking ' +
     'needs_recapture. set_credentials: store the reusable account username + password for that ' +
-    'auto-login. SECURITY: the password is a reusable account credential with a wider ' +
+    'auto-login, or change one of them. SECURITY: the password is a reusable account credential with a wider ' +
     'account-takeover blast radius than a session token. It is stored encrypted at rest, is write-only ' +
     '(no list or read ever returns it), and is used only to drive this one app login. Use a dedicated ' +
     'test account. Auto-login is attempt-capped and parks the keeper in error on failure, so it can ' +
@@ -1297,7 +1300,7 @@ const manageSessionKeeperSchema = z.object({
   login_password: z.string().optional().describe(
     'set_credentials: the account password. Write-only and stored encrypted at rest. It is NEVER ' +
     'returned by list or any read, never logged, and never written to a status or harvest file. ' +
-    'Required for set_credentials.'),
+    'Leave it out to change only the username; the first call has to give it.'),
 });
 
 // The keeper's auto-login password is write-only: set by set_credentials and never read back. The Go
@@ -1364,17 +1367,23 @@ async function manageSessionKeeper(params) {
     }
     case 'set_credentials': {
       if (!params.keeper_id) return { error: 'set_credentials needs keeper_id' };
-      if (!params.login_password) return { error: 'set_credentials needs login_password' };
-      const out = await apiPut(`/session-keepers/${params.keeper_id}/credentials`, {
-        username: params.login_username || '',
-        password: params.login_password,
-      });
+      if (!params.login_password && !params.login_username) {
+        return { error: 'set_credentials needs login_username, login_password or both' };
+      }
+      // Only what was given is sent, so changing one keeps the other. The API says so when no password
+      // is stored yet.
+      const body = {};
+      if (params.login_username) body.username = params.login_username;
+      if (params.login_password) body.password = params.login_password;
+      const out = await apiPut(`/session-keepers/${params.keeper_id}/credentials`, body);
       // Confirm storage WITHOUT ever echoing the password back, whatever the API returned.
       return clean({
         keeper_id: params.keeper_id,
         has_credentials: true,
         username: (out && out.username) || params.login_username || undefined,
-        note: 'Password stored (write-only, encrypted at rest). It is never returned by any read.',
+        note: params.login_password
+          ? 'Password stored (write-only, encrypted at rest). It is never returned by any read.'
+          : 'Username changed. The stored password was kept.',
       });
     }
     default:

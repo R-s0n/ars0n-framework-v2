@@ -84,7 +84,7 @@ func switchOffRivals(ctx context.Context, tokenID string) ([]string, error) {
 		}
 		covered := true
 		for _, scope := range normaliseTokenScopes(other.ScopeDomains, other.CookieDomain, defaultDomain) {
-			covered = covered && slices.Contains(scopes, scope)
+			covered = covered && slices.ContainsFunc(scopes, func(s string) bool { return sameTokenScope(s, scope) })
 		}
 		if !covered {
 			continue
@@ -99,6 +99,13 @@ func switchOffRivals(ctx context.Context, tokenID string) ([]string, error) {
 		off = append(off, other.Name)
 	}
 	return off, nil
+}
+
+// sameTokenScope compares two normalised scopes. "example.com" and "*.example.com" are the same place, but
+// "app.example.com" is one host and "*.app.example.com" is not.
+func sameTokenScope(a, b string) bool {
+	plain := strings.TrimPrefix(a, "*.")
+	return a == b || (plain == strings.TrimPrefix(b, "*.") && plain == RegistrableDomain(plain))
 }
 
 // rivalNote is the sentence shown when switching one token on switched others off.
