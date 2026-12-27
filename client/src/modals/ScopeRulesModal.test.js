@@ -24,6 +24,21 @@ test('rules of a parent are shown and cannot be removed here, and a refused remo
   expect(await screen.findByText('You can only view this target.')).toBeInTheDocument();
 });
 
+// A field that is switched off loses the focus, and the next rule was then typed into nothing.
+test('the field stays switched on while a rule is saved', async () => {
+  global.fetch = vi.fn(async (url, init) => (init?.method === 'POST' && url === '/api/scope-rules' ? answer(201, {})
+    : answer(200, url.endsWith('/preview') ? { ok: false } : { rules: [rule('r-1', '!/logout', { sentence: 'DENY /logout on every host' })] })));
+  render(<ScopeRulesModal target={TARGET} onHide={() => {}} />);
+  expect(await screen.findByText('/logout on every host')).toBeInTheDocument();
+  const input = screen.getByRole('textbox', { name: 'New scope rule' });
+  fireEvent.change(input, { target: { value: '!/admin' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(input).toHaveAttribute('readonly');
+  expect(input).toBeEnabled();
+  await waitFor(() => expect(input).toHaveValue(''));
+  await waitFor(() => expect(input).not.toHaveAttribute('readonly'));
+});
+
 test('a rule that shuts out the target is stored only after a second look', async () => {
   const posted = [];
   global.fetch = vi.fn(async (url, init) => {

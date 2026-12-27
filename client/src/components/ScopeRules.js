@@ -14,6 +14,9 @@ const EFFECTS = {
   allow: { label: 'ALLOW', tone: 'is-muted' },
 };
 
+// The badge in front of it already says it.
+const withoutEffect = (sentence) => String(sentence || '').replace(/^(DENY|ALLOW|AUTH) /, '');
+
 /** The rules that hold for a target: `[scope, load]`. `scope` is null until they are read. */
 export function useScopeRules(scopeTargetId) {
   const [scope, setScope] = useState(null);
@@ -127,7 +130,7 @@ export default function ScopeRules({ scopeTargetId, scope, onChanged }) {
           <div key={rule.id} className="d-flex align-items-start gap-2">
             <span className={`af-a2-badge ${effect.tone}`}>{effect.label}</span>
             <div className="flex-grow-1">
-              <div style={{ fontSize: 'var(--font-size-13)' }}>{rule.sentence}{rule.enabled === false && ' (off)'}</div>
+              <div style={{ fontSize: 'var(--font-size-13)' }}>{withoutEffect(rule.sentence)}{rule.enabled === false && ' (off)'}</div>
               <code className="af-mono" style={{ ...small, color: 'var(--text-secondary)' }}>
                 {rule.canonical}
               </code>
@@ -160,7 +163,7 @@ export default function ScopeRules({ scopeTargetId, scope, onChanged }) {
           aria-label="New scope rule"
           placeholder="e.g. !cdn.example.com, !/logout, !app.example.com/admin, =api.example.com"
           value={ruleInput}
-          disabled={ruleBusy}
+          readOnly={ruleBusy}
           onChange={(e) => {
             setRuleInput(e.target.value);
             setRuleError('');
@@ -169,7 +172,7 @@ export default function ScopeRules({ scopeTargetId, scope, onChanged }) {
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.preventDefault();
-              addScopeRule();
+              if (!ruleBusy) addScopeRule();
             }
           }}
         />
