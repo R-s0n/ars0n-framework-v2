@@ -3,7 +3,10 @@ package utils
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // State the orchestrator reads and writes. Kept beside the sequencer so the columns it depends on
@@ -51,25 +54,83 @@ func loadAutoScanConfigValues() (autoScanConfigValues, error) {
 	return cfg, nil
 }
 
-// setAutoScanState writes all three columns together.
-//
-// Writing current_step alone would be the single most damaging shortcut available here. The blanket
-// false,false is the ONLY thing in the repository that ever clears is_cancelled: the browser helper
-// defaults both flags to false on every step transition, and Resume clears is_paused alone. Drop it
-// and a cancelled target keeps the flag forever, so every later run stops at its first check with
-// nothing in the UI to explain why.
-func setAutoScanState(targetID, step string, paused, cancelled bool) {
+// CurrentAutoScanConfig is the stored Auto scan configuration in the shape the client reads. A
+// session started without a config_snapshot stores this one, which is what the run really uses.
+func CurrentAutoScanConfig() (interface{}, error) {
+	return loadAutoScanConfigValues()
+}
+
+// setAutoScanStep records where the sequence is. It leaves the pause and cancel flags alone: they
+// belong to the operator, and one of them may have been set a moment ago.
+func setAutoScanStep(targetID, step string) {
 	_, err := dbPool.Exec(context.Background(), `
 		INSERT INTO auto_scan_state (scope_target_id, current_step, is_paused, is_cancelled, updated_at)
-		VALUES ($1, $2, $3, $4, NOW())
+		VALUES ($1, $2, false, false, NOW())
 		ON CONFLICT (scope_target_id) DO UPDATE
 		SET current_step = EXCLUDED.current_step,
-		    is_paused = EXCLUDED.is_paused,
-		    is_cancelled = EXCLUDED.is_cancelled,
-		    updated_at = NOW()`, targetID, step, paused, cancelled)
+		    updated_at = NOW()`, targetID, step)
 	if err != nil {
 		log.Printf("[AUTO-SCAN] could not write state for %s: %v", targetID, err)
 	}
+}
+
+// pauseAutoScanAtStep holds the run at a step because a cap was passed.
+func pauseAutoScanAtStep(targetID, step string) {
+	setAutoScanStep(targetID, step)
+	if _, err := dbPool.Exec(context.Background(),
+		`UPDATE auto_scan_state SET is_paused = true, updated_at = NOW() WHERE scope_target_id = $1`, targetID); err != nil {
+		log.Printf("[AUTO-SCAN] could not pause %s: %v", targetID, err)
+	}
+}
+
+// AutoScanFlags is the state of a live Auto scan after a pause, resume or cancel.
+type AutoScanFlags struct {
+	CurrentStep string
+	IsPaused    bool
+	IsCancelled bool
+}
+
+// SetAutoScanFlags pauses, resumes or cancels the Auto scan running on a target, and reports false
+// when none is running. The step belongs to the sequencer, so it cannot be set here, and a cancel
+// cannot be taken back: the run may already be stopping.
+func SetAutoScanFlags(ctx context.Context, targetID string, paused, cancelled bool) (flags AutoScanFlags, running bool, err error) {
+	var sessionID string
+	err = dbPool.QueryRow(ctx, `
+		WITH live AS (
+			SELECT id::text AS id FROM auto_scan_sessions
+			 WHERE scope_target_id = $1 AND status IN ('pending','running') LIMIT 1
+		)
+		INSERT INTO auto_scan_state AS st (scope_target_id, current_step, is_paused, is_cancelled, updated_at)
+		SELECT $1, 'idle', $2 AND NOT $3, $3, NOW() FROM live
+		ON CONFLICT (scope_target_id) DO UPDATE
+		SET is_cancelled = COALESCE(st.is_cancelled, false) OR $3,
+		    is_paused = $2 AND NOT (COALESCE(st.is_cancelled, false) OR $3),
+		    updated_at = NOW()
+		RETURNING st.current_step, st.is_paused, st.is_cancelled, (SELECT id FROM live)`,
+		targetID, paused, cancelled).Scan(&flags.CurrentStep, &flags.IsPaused, &flags.IsCancelled, &sessionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return AutoScanFlags{}, false, nil
+	}
+	if err != nil {
+		return AutoScanFlags{}, false, err
+	}
+	if cancelled {
+		RecordScanStop(ctx, "auto_scan", sessionID, stopCauseForCaller(AuthUserFromContext(ctx)))
+		// Nothing would act on the flag if the sequencer is gone, and the session would stay open.
+		if !IsAutoScanOrchestratorAlive(sessionID) {
+			finishAutoScanSession(sessionID, targetID, "cancelled", "")
+		}
+	}
+	return flags, true, nil
+}
+
+// AutoScanIsLive reports whether an Auto scan is running on a target.
+func AutoScanIsLive(ctx context.Context, targetID string) (bool, error) {
+	var live bool
+	err := dbPool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM auto_scan_sessions
+		                WHERE scope_target_id = $1 AND status IN ('pending','running'))`, targetID).Scan(&live)
+	return live, err
 }
 
 // recordAutoScanStep appends to steps_run.
@@ -99,11 +160,35 @@ func recordAutoScanSkippedSteps(sessionID string, skipped []AutoScanSkippedStep)
 	}
 }
 
-// finishAutoScanSession closes the session out and records the final counts the history modal shows.
+func recordAutoScanFailedSteps(sessionID string, failed map[string]string) {
+	payload, err := json.Marshal(failed)
+	if err != nil {
+		return
+	}
+	if _, err := dbPool.Exec(context.Background(),
+		`UPDATE auto_scan_sessions SET failed_steps = $1 WHERE id = $2`, string(payload), sessionID); err != nil {
+		log.Printf("[AUTO-SCAN] could not record failed_steps for %s: %v", sessionID, err)
+	}
+}
+
+func loadAutoScanFailedSteps(sessionID string) map[string]string {
+	failed := map[string]string{}
+	var raw []byte
+	if err := dbPool.QueryRow(context.Background(),
+		`SELECT COALESCE(failed_steps, '{}'::jsonb) FROM auto_scan_sessions WHERE id = $1`, sessionID).Scan(&raw); err != nil {
+		log.Printf("[AUTO-SCAN] could not read failed_steps for %s: %v", sessionID, err)
+		return failed
+	}
+	_ = json.Unmarshal(raw, &failed)
+	return failed
+}
+
+// finishAutoScanSession closes the session out, records the final counts the history modal shows and
+// clears the control flags.
 //
-// Guarded on the current status so a late writer cannot flip a terminal row: updateAutoScanSessionFinalStats
-// hard-sets 'completed' with no such check today, which is why no session has ever been recorded as
-// cancelled even though both callers of /cancel pass through it.
+// Guarded on the current status so a late writer cannot flip a terminal row. The flags are cleared
+// after the row is closed, and only while no other run is live, so a pause or cancel meant for the
+// next run survives.
 func finishAutoScanSession(sessionID, targetID, status, errMsg string) {
 	consolidated, _ := autoScanCount(`SELECT count(*) FROM consolidated_subdomains WHERE scope_target_id = $1`, targetID)
 	live, _ := autoScanCount(`SELECT count(*) FROM target_urls WHERE scope_target_id = $1`, targetID)
@@ -123,5 +208,15 @@ func finishAutoScanSession(sessionID, targetID, status, errMsg string) {
 		status, errValue, consolidated, live, sessionID)
 	if err != nil {
 		log.Printf("[AUTO-SCAN] could not finish session %s: %v", sessionID, err)
+	}
+	if _, err := dbPool.Exec(context.Background(), `
+		INSERT INTO auto_scan_state (scope_target_id, current_step, is_paused, is_cancelled, updated_at)
+		SELECT $1, 'completed', false, false, NOW()
+		 WHERE NOT EXISTS (SELECT 1 FROM auto_scan_sessions
+		                    WHERE scope_target_id = $1 AND status IN ('pending','running'))
+		ON CONFLICT (scope_target_id) DO UPDATE
+		SET current_step = EXCLUDED.current_step, is_paused = false, is_cancelled = false, updated_at = NOW()`,
+		targetID); err != nil {
+		log.Printf("[AUTO-SCAN] could not reset state for %s: %v", targetID, err)
 	}
 }
