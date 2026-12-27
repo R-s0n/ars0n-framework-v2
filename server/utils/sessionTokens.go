@@ -1028,10 +1028,11 @@ func sessionHostMatches(captureHost, tokenHost string) bool {
 // host, optionally only after `since`. This is what browser re-capture reads: the operator logs in in
 // their real browser (past Cloudflare, past the OAuth/IdP interactive steps) with the extension
 // recording, and the fresh session rides in the Cookie header of the requests it captured.
+//
+// Recorded logins count as much as crawl captures. Cookies that a later answer set are laid over the
+// header, because the login request itself still carries the cookie from before the login.
 func freshestCapturedCookieHeader(scopeTargetID, host, since string) (string, error) {
-	query := `SELECT COALESCE(url,''), headers FROM manual_crawl_captures
-	          WHERE scope_target_id = $1 AND headers IS NOT NULL AND headers::text ILIKE '%cookie%'`
-	args := []interface{}{scopeTargetID}
+	var newerThan interface{}
 	if s := strings.TrimSpace(since); s != "" {
 		// Fail CLOSED on a malformed since. The whole point of this filter is to reject a capture older
 		// than the moment the operator opened the panel, so if the timestamp cannot be parsed we must
@@ -1045,30 +1046,75 @@ func freshestCapturedCookieHeader(scopeTargetID, host, since string) (string, er
 		if perr != nil {
 			return "", fmt.Errorf("since must be an RFC3339 timestamp (e.g. 2026-09-28T09:00:00Z), got %q", s)
 		}
-		query += ` AND timestamp > $2`
-		args = append(args, ts)
+		newerThan = ts
 	}
-	query += ` ORDER BY timestamp DESC LIMIT 500`
 
-	rows, err := dbPool.Query(context.Background(), query, args...)
+	rows, err := dbPool.Query(context.Background(), `
+		SELECT url, headers, response_headers FROM (
+			SELECT COALESCE(url,'') AS url, headers, response_headers, timestamp AS at, 0 AS seq
+			FROM manual_crawl_captures WHERE scope_target_id = $1
+			UNION ALL
+			SELECT r.url, r.request_headers, jsonb_build_object('set-cookie', r.set_cookies), r.occurred_at, r.seq
+			FROM auth_recorded_requests r JOIN auth_recordings a ON a.id = r.recording_id
+			WHERE a.scope_target_id = $1
+		) c
+		WHERE ($2::timestamp IS NULL OR at > $2::timestamp)
+		  AND (headers::text ILIKE '%cookie%' OR response_headers::text ILIKE '%set-cookie%')
+		ORDER BY at DESC, seq DESC LIMIT 500`, scopeTargetID, newerThan)
 	if err != nil {
 		return "", err
 	}
 	defer rows.Close()
+
+	names := []string{}
+	issued := map[string]string{} // "" for a cookie the app deleted
 	for rows.Next() {
 		var url string
-		var headers []byte
-		if rows.Scan(&url, &headers) != nil {
+		var requestHeaders, responseHeaders []byte
+		if rows.Scan(&url, &requestHeaders, &responseHeaders) != nil {
 			continue
 		}
 		if !sessionHostMatches(flowURLHost(url), host) {
 			continue
 		}
-		if ck := cookieHeaderFromCaptureHeaders(headers); strings.TrimSpace(ck) != "" {
-			return ck, nil
+
+		var answer map[string]interface{}
+		_ = json.Unmarshal(responseHeaders, &answer)
+		cookies := (&http.Response{Header: http.Header{"Set-Cookie": capturedSetCookies(answer)}}).Cookies()
+		for i := len(cookies) - 1; i >= 0; i-- {
+			c := cookies[i]
+			if _, newer := issued[c.Name]; newer {
+				continue
+			}
+			names = append(names, c.Name)
+			issued[c.Name] = c.Value
+			if c.MaxAge < 0 {
+				issued[c.Name] = ""
+			}
+		}
+
+		if sent := cookieHeaderFromCaptureHeaders(requestHeaders); strings.TrimSpace(sent) != "" {
+			return layCookiesOver(sent, names, issued), nil
 		}
 	}
-	return "", rows.Err()
+	return layCookiesOver("", names, issued), rows.Err()
+}
+
+// layCookiesOver replaces or adds the issued cookies in a Cookie header and leaves out the deleted ones.
+func layCookiesOver(header string, names []string, issued map[string]string) string {
+	kept := []string{}
+	for _, pair := range strings.Split(header, ";") {
+		name, _, _ := strings.Cut(strings.TrimSpace(pair), "=")
+		if _, replaced := issued[name]; name != "" && !replaced {
+			kept = append(kept, strings.TrimSpace(pair))
+		}
+	}
+	for _, name := range names {
+		if issued[name] != "" {
+			kept = append(kept, name+"="+issued[name])
+		}
+	}
+	return strings.Join(kept, "; ")
 }
 
 // RecaptureSessionToken handles POST /session-tokens/{id}/refresh-recapture. It refreshes a session
@@ -1152,6 +1198,28 @@ func RecaptureSessionToken(w http.ResponseWriter, r *http.Request) {
 	}
 
 	parsed := ParseRawSessionTokens("Cookie: "+cookieHeader, host)
+	// A browser that is logged out sends cookies too. They must not replace a value that still works.
+	for _, t := range parsed {
+		if !strings.EqualFold(t.CookieName, token.CookieName) || t.TokenValue == token.TokenValue {
+			continue
+		}
+		candidate := token
+		candidate.TokenValue, candidate.ExpiresAt = t.TokenValue, t.ExpiresAt
+		if status, _, _ := runSessionTokenValidation(candidate); status == tokenStatusActive {
+			break
+		}
+		if stored, _, _ := runSessionTokenValidation(token); stored == tokenStatusActive {
+			detail := fmt.Sprintf("The captured %s cookie does not look signed in and the stored value still works, "+
+				"so the stored value was kept. Log in in your browser, then re-capture.", token.CookieName)
+			recordSessionTokenEvent(tokenID, "refresh", "login_failed", detail, nil)
+			writeSessionTokenJSON(w, http.StatusOK, map[string]interface{}{
+				"status": "login_failed", "detail": detail, "new_value_set": false,
+			})
+			return
+		}
+		break
+	}
+
 	updated := []SessionToken{}
 	skipped := 0
 	for i := range parsed {
@@ -1602,8 +1670,7 @@ func runSessionTokenValidation(token SessionToken) (string, string, map[string]i
 	if ResponsesEquivalent(authedFP, anonFP) {
 		// The two arms matched and neither was refused. Against the base URL that is expected even for a
 		// live token (a static landing page or SPA shell answers identically signed in or out), so it is
-		// inconclusive rather than dead. Against a discriminating probe a match is real evidence the
-		// credential is not honoured. Return inconclusive for base_url (tokenStatusError, which
+		// inconclusive rather than dead. Return inconclusive for base_url (tokenStatusError, which
 		// SessionStillHonoured proceeds past) so the credential is still attached and the scan runs.
 		if probeSource == "base_url" {
 			return tokenStatusError, fmt.Sprintf(
@@ -1615,9 +1682,17 @@ func runSessionTokenValidation(token SessionToken) (string, string, map[string]i
 					"callers and the next check can settle it.",
 				FingerprintSummary(authedFP)), evidence
 		}
-		return tokenStatusNotHonoured, fmt.Sprintf(
-			"%s answered the same way with the token as without it (%s both ways), and that endpoint "+
-				"refuses anonymous callers, so the credential is not being honoured.",
+		// Some apps show the login form with a 200 on a protected page. Then a match does mean that the
+		// credential is not honoured. Any other match only says that this page is the same for everyone.
+		if looksLikeLoginBody(anon.Body) {
+			return tokenStatusNotHonoured, fmt.Sprintf(
+				"%s answered with its login form, with the token as well as without it (%s both ways), so the "+
+					"credential is not being honoured.", target, FingerprintSummary(authedFP)), evidence
+		}
+		return tokenStatusError, fmt.Sprintf(
+			"Could not confirm the session from here: %s answered the same way with the token as without it "+
+				"(%s both ways), and it does not ask anyone to log in, so it cannot tell a live session from a "+
+				"dead one. The credential is still attached and the scan will proceed.",
 			target, FingerprintSummary(authedFP)), evidence
 	}
 
@@ -1729,13 +1804,14 @@ func refreshCompanionCookies(scopeTargetID, excludeTokenID string, setCookies []
 // The Set-Cookie lines the replay produced are written to issuedCookies when it is non-nil, so the
 // caller can refresh companion values out of the same login response that issued the credential.
 func replayFlowForToken(token SessionToken, issuedCookies *[]string) (string, *time.Time, map[string]interface{}, error) {
-	evidence := map[string]interface{}{"auth_flow_id": token.AuthFlowID}
+	flowID := refreshFlowIDFor(token)
+	evidence := map[string]interface{}{"auth_flow_id": flowID}
 
-	baseURL, err := getFlowBaseURL(token.AuthFlowID)
+	baseURL, err := getFlowBaseURL(flowID)
 	if err != nil {
 		return "", nil, evidence, fmt.Errorf("the linked auth flow no longer exists")
 	}
-	steps, err := getStepsByFlow(token.AuthFlowID)
+	steps, err := getStepsByFlow(flowID)
 	if err != nil {
 		return "", nil, evidence, fmt.Errorf("could not read the flow's steps: %w", err)
 	}
@@ -1752,6 +1828,7 @@ func replayFlowForToken(token SessionToken, issuedCookies *[]string) (string, *t
 	// per-request CSRF token could never be reissued: every refresh would re-send a stale token and
 	// be refused, and the operator would see a flow that works by hand and not on a refresh.
 	vars := map[string]string{}
+	seedStoredTokenVars(vars, token)
 
 	for _, step := range steps {
 		request, _, refusal := prepareStepRequest(step.RawRequest, vars)
@@ -1807,12 +1884,24 @@ func replayFlowForToken(token SessionToken, issuedCookies *[]string) (string, *t
 		return "", nil, evidence, fmt.Errorf("every step of the flow failed to send")
 	}
 
+	if reason := replayLoginFailure(flowID); reason != "" {
+		evidence["login_failure"] = reason
+	}
+	if grant, isGrant := lastTokenResponse(bodies); isGrant {
+		if note, _ := storeRotatedRefreshToken(token, grant); note != "" {
+			evidence["refresh_token"] = note
+		}
+	}
+
 	value, expires, source := extractRefreshedTokenValue(token, setCookies, bodies)
 	if source != "" {
 		evidence["source"] = source
 	}
 	return value, expires, evidence, nil
 }
+
+// sourceTokenEndpoint marks a value that came out of an OAuth token endpoint answer.
+const sourceTokenEndpoint = "the token endpoint response of the replayed flow"
 
 // extractRefreshedTokenValue pulls the fresh value for a token out of the Set-Cookie headers and the
 // response bodies one flow replay produced. Returns "" when nothing matched; source names where the
@@ -1822,11 +1911,19 @@ func replayFlowForToken(token SessionToken, issuedCookies *[]string) (string, *t
 // Cookies first for a cookie token and the body first for everything else, because that is where each
 // one is issued. The last occurrence wins in both: a flow that logs in and then rotates the session on
 // an MFA step issues the value twice, and the first is already dead by the time the flow finishes.
+//
+// A token endpoint answer comes before the search by name: it says which value is the access token and
+// how long it lives.
 func extractRefreshedTokenValue(token SessionToken, setCookies, bodies []string) (string, *time.Time, string) {
 	if token.TokenType == tokenTypeCookie {
 		if value, expires := cookieValueFromSetCookies(setCookies, token.CookieName); value != "" {
 			return value, expires, "the Set-Cookie header of the replayed flow"
 		}
+	}
+	if grant, ok := lastTokenResponse(bodies); ok {
+		return grant.AccessToken, ttlToExpiry(time.Now().UTC(), grant.ExpiresIn, grant.ExpiresInKnown), sourceTokenEndpoint
+	}
+	if token.TokenType == tokenTypeCookie {
 		if value := tokenValueFromBodies(bodies, sessionTokenBodyKeys(token)); value != "" {
 			return value, nil, "a response body of the replayed flow"
 		}
@@ -2361,55 +2458,62 @@ func authFlowProbeURL(authFlowID string) string {
 	if strings.TrimSpace(authFlowID) == "" {
 		return ""
 	}
-
-	rows, err := dbPool.Query(context.Background(), `
-		SELECT raw_request, COALESCE(response_headers, '{}'::jsonb)
-		FROM auth_flow_steps
-		WHERE auth_flow_id = $1 ORDER BY step_order DESC`, authFlowID)
+	baseURL, err := getFlowBaseURL(authFlowID)
 	if err != nil {
 		return ""
 	}
-	defer rows.Close()
-
-	type recordedStep struct {
-		raw     string
-		headers []byte
+	steps, err := getStepsByFlow(authFlowID)
+	if err != nil {
+		return ""
 	}
-	steps := []recordedStep{}
-	for rows.Next() {
-		var s recordedStep
-		if rows.Scan(&s.raw, &s.headers) != nil {
-			continue
-		}
-		steps = append(steps, s)
-	}
+	return probeURLFromSteps(steps, baseURL)
+}
 
+func probeURLFromSteps(steps []AuthFlowStep, baseURL string) string {
 	// Preferred: the place the flow ended up. A password login answers 302 and sends the browser to
 	// the account page, and that page is by construction something only an authenticated caller
 	// sees. The placeholder guard below deliberately does NOT apply here: a recorded Location is a
 	// fact from the last replay, so it is usable even though the step that produced it is not.
-	for _, s := range steps {
-		// rawRequestBaseURL, not rawRequestURL: the step that redirects is the login POST, and
-		// rawRequestURL refuses a POST by design. Its URL is wanted only as the base to resolve the
-		// Location against, and the resolved URL is then probed with GET like any other.
-		if dest := recordedRedirectTarget(s.headers, rawRequestBaseURL(s.raw)); dest != "" {
+	//
+	// A redirect to a login page is what a failed replay leaves behind. That page answers the same way
+	// signed in or out, so it is never used as the test page, here or below.
+	for i := len(steps) - 1; i >= 0; i-- {
+		headers, _ := json.Marshal(steps[i].ResponseHeaders)
+		if dest := recordedRedirectTarget(headers, stepURL(steps[i], baseURL)); dest != "" && !LooksLikeAuthRedirect(dest) {
 			return dest
 		}
 	}
 
-	for _, s := range steps {
+	for i := len(steps) - 1; i >= 0; i-- {
+		s := steps[i]
 		// A step whose request line or Host still holds a {{af:NAME}} placeholder cannot be probed:
 		// the URL would contain literal braces, the request would fail for a reason that has nothing
 		// to do with the session, and the token would be graded not_honoured on the strength of it.
 		// Fall through to an earlier step instead.
-		if len(authFlowVarNames(s.raw)) > 0 {
+		//
+		// Only safe verbs are worth probing with. A flow ending in POST /login would re-submit the login
+		// on every validation, which is a write and would burn rate limits and lockout counters.
+		if len(authFlowVarNames(s.RawRequest)) > 0 || parseRawRequestParts(s.RawRequest).Method != http.MethodGet {
 			continue
 		}
-		if u := rawRequestURL(s.raw); u != "" {
+		if u := stepURL(s, baseURL); u != "" && !LooksLikeAuthRedirect(u) {
 			return u
 		}
 	}
 	return ""
+}
+
+// stepURL is the absolute URL a step is sent to, on the same scheme and port the replay uses.
+func stepURL(step AuthFlowStep, flowBaseURL string) string {
+	target := parseRawRequestParts(step.RawRequest).Target
+	if lower := strings.ToLower(target); strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		return target
+	}
+	base := resolveStepBaseURL(step.RawRequest, step.RecordedOrigin, flowBaseURL)
+	if base == "" || target == "" {
+		return ""
+	}
+	return strings.TrimSuffix(base, "/") + "/" + strings.TrimPrefix(target, "/")
 }
 
 // loadCompanionMaterial gathers the active companion cookies on a target into auth material, and
@@ -2545,75 +2649,6 @@ func recordedRedirectTarget(headersJSON []byte, stepURL string) string {
 		return ""
 	}
 	return resolved.String()
-}
-
-// rawRequestURL rebuilds an absolute URL from a raw HTTP request, for use as a probe target.
-//
-// Only safe verbs are worth probing with. A flow ending in POST /login would re-submit the login
-// on every validation, which is a write and would burn rate limits and lockout counters.
-func rawRequestURL(raw string) string {
-	parts := strings.Fields(strings.TrimSpace(strings.SplitN(
-		strings.ReplaceAll(raw, "\r\n", "\n"), "\n", 2)[0]))
-	if len(parts) < 2 || strings.ToUpper(parts[0]) != http.MethodGet {
-		return ""
-	}
-	return rawRequestBaseURL(raw)
-}
-
-// rawRequestBaseURL rebuilds the absolute URL a raw request was aimed at, whatever its verb.
-//
-// Split out from rawRequestURL because the two answer different questions. rawRequestURL asks
-// "may I send this again", and refuses anything but GET. This asks "where was this sent", which is
-// needed to resolve a relative Location out of the recorded response of a step that must never be
-// replayed: the login POST is exactly that step, and its Location is the one worth probing.
-// Resolving is not sending, and what finally gets probed is still fetched with GET.
-func rawRequestBaseURL(raw string) string {
-	raw = strings.ReplaceAll(raw, "\r\n", "\n")
-	lines := strings.Split(raw, "\n")
-	if len(lines) == 0 {
-		return ""
-	}
-
-	parts := strings.Fields(strings.TrimSpace(lines[0]))
-	if len(parts) < 2 {
-		return ""
-	}
-	path := parts[1]
-	if strings.HasPrefix(strings.ToLower(path), "http://") ||
-		strings.HasPrefix(strings.ToLower(path), "https://") {
-		return path
-	}
-
-	host, scheme := "", "https"
-	for _, line := range lines[1:] {
-		if strings.TrimSpace(line) == "" {
-			break
-		}
-		name, value, found := strings.Cut(line, ":")
-		if !found {
-			continue
-		}
-		switch strings.ToLower(strings.TrimSpace(name)) {
-		case "host":
-			host = strings.TrimSpace(value)
-		case "x-forwarded-proto":
-			if v := strings.TrimSpace(value); v != "" {
-				scheme = v
-			}
-		}
-	}
-	if host == "" {
-		return ""
-	}
-	// A bare host:port with a non-443 port is overwhelmingly plain HTTP in this framework's own
-	// test and staging targets, and guessing https there produces a TLS error rather than a verdict.
-	if strings.Contains(host, ":") && !strings.HasSuffix(host, ":443") {
-		scheme = "http"
-	}
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
-	}
-	return scheme + "://" + host + path
 }
 
 // SessionStillHonoured reports whether this target's stored credential is still being accepted.

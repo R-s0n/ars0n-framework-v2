@@ -246,7 +246,9 @@ func proveSessionRefresh(ctx context.Context, tok SessionToken) SessionRefreshPr
 		return finishRefreshProof(out)
 	}
 
-	if strings.TrimSpace(tok.AuthFlowID) == "" {
+	// The dedicated refresh flow first and the login flow second, the same order the refresh itself uses.
+	flowID := refreshFlowIDFor(tok)
+	if strings.TrimSpace(flowID) == "" {
 		out.Code, out.Detail = RefreshProofNoFlow, fmt.Sprintf(
 			"%s is not tied to an auth flow, so there is no recorded sequence to replay and nothing that could "+
 				"mint another one. Link it to the login flow that issues it in the Session Manager, then take the proof.",
@@ -255,7 +257,7 @@ func proveSessionRefresh(ctx context.Context, tok SessionToken) SessionRefreshPr
 	}
 
 	// SCOPE, over every host the replay would touch, decided before anything is sent.
-	hosts, flowName, scopeErr := sessionRefreshTargets(tok.AuthFlowID)
+	hosts, flowName, scopeErr := sessionRefreshTargets(flowID)
 	out.MintHosts = hosts
 	if scopeErr != "" {
 		out.Code, out.Detail = RefreshProofNoFlow, scopeErr
@@ -314,6 +316,10 @@ func proveSessionRefresh(ctx context.Context, tok SessionToken) SessionRefreshPr
 	if failed, ok := evidence["steps_failed"].(int); ok {
 		out.FlowStepsFailed = failed
 	}
+	if note, ok := evidence["refresh_token"].(string); ok {
+		out.Evidence = append(out.Evidence, note)
+	}
+	loginFailure, _ := evidence["login_failure"].(string)
 	if err != nil {
 		out.Code = RefreshProofReplayFailed
 		out.Detail = "The auth flow could not be replayed, so no credential was minted and nothing is proven: " +
@@ -325,8 +331,8 @@ func proveSessionRefresh(ctx context.Context, tok SessionToken) SessionRefreshPr
 		out.Detail = fmt.Sprintf(
 			"The flow replayed, but no new value for %s turned up in the responses, so there is nothing to compare and "+
 				"nothing is proven. Check that the flow's steps still succeed and that the credential really is issued "+
-				"as a Set-Cookie or in a response body rather than by a redirect this replay does not follow.",
-			sessionTokenIdentity(tok))
+				"as a Set-Cookie or in a response body rather than by a redirect this replay does not follow. %s",
+			sessionTokenIdentity(tok), loginFailure)
 		return finishRefreshProof(out, evidence)
 	}
 
@@ -352,20 +358,25 @@ func proveSessionRefresh(ctx context.Context, tok SessionToken) SessionRefreshPr
 		evidence["validation_"+k] = v
 	}
 	if status != tokenStatusActive {
+		aftermath := loginFailure
+		if aftermath == "" {
+			aftermath = "A login DID happen, so if this application rotates the session on login the stored value may " +
+				"have been invalidated by it: validate it before a long run."
+		}
 		out.Code = RefreshProofNotHonoured
 		out.Detail = fmt.Sprintf(
 			"A DIFFERENT credential came back (%s became %s: %s became %s), but the target did not honour it (%s), so a "+
 				"refresh that produces a working session has NOT been shown. The stored value (%s) was left alone rather "+
-				"than replaced with one nothing has seen work. A login DID happen, so if this application rotates the "+
-				"session on login the stored value may have been invalidated by it: validate it before a long run. %s",
-			out.BeforeFingerprint, out.AfterFingerprint, out.BeforeValue, out.AfterValue, status, out.BeforeValue, detail)
+				"than replaced with one nothing has seen work. %s",
+			out.BeforeFingerprint, out.AfterFingerprint, out.BeforeValue, out.AfterValue, status, out.BeforeValue,
+			joinSentences(aftermath, detail))
 		return finishRefreshProof(out, evidence)
 	}
 
 	// The proof stands. Store the value that was observed working, then record it.
 	if _, err := dbPool.Exec(ctx, `
 		UPDATE session_tokens
-		SET token_value = $1, expires_at = $2, last_refreshed_at = NOW(),
+		SET token_value = $1, expires_at = $2, last_refreshed_at = NOW(), keeper_harvested = FALSE,
 		    last_validation_status = $3, last_validation_detail = $4, last_validated_at = NOW(),
 		    updated_at = NOW()
 		WHERE id = $5`, value, candidate.ExpiresAt, status, detail, tok.ID); err != nil {
