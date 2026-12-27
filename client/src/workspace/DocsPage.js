@@ -7,6 +7,8 @@ import { displayIndex } from './sections/derive';
 import { copyToClipboard } from '../utils/miscUtils';
 import DocsMarkdown from './docs/DocsMarkdown';
 import DocsSearchModal from './docs/DocsSearchModal';
+import ResizeHandle from '../shell/ResizeHandle';
+import { useResizablePane } from '../shell/useResizablePane';
 import {
   DOC_TYPE_LABELS,
   hasOpenedResultsModal,
@@ -210,6 +212,14 @@ export default function DocsPage({
   const [hasScanRun, setHasScanRun] = useState(false);
 
   const mainRef = useRef(null);
+  const treePane = useResizablePane({
+    storageKey: 'ars0n.layout.docsTreeWidth',
+    defaultWidth: 292,
+    minWidth: 220,
+    maxWidth: 440,
+    side: 'left',
+    getDynamicMax: () => (typeof window === 'undefined' ? 440 : window.innerWidth - 420),
+  });
 
   const openDoc = useCallback(
     (targetPath, opts = {}) => {
@@ -532,8 +542,9 @@ export default function DocsPage({
           <ErrorBanner error={indexError} />
         </div>
       ) : (
-        <div className="af-docs-work">
+        <div className="af-docs-work" style={{ '--docs-tree-w': `${treePane.width}px` }}>
           <nav
+            id="af-docs-tree"
             className={`af-docs-tree${treeMobileOpen ? ' is-open' : ''}`}
             aria-label="Docs contents"
           >
@@ -554,6 +565,7 @@ export default function DocsPage({
                   type="button"
                   className={`af-docs-sec${sec.isOpen ? ' is-open' : ''}`}
                   aria-expanded={sec.isOpen}
+                  title={sec.title}
                   onClick={() =>
                     setOpenSections((prev) => ({ ...prev, [sec.id]: !prev[sec.id] }))
                   }
@@ -562,7 +574,7 @@ export default function DocsPage({
                     className={`bi ${sec.isOpen ? 'bi-chevron-down' : 'bi-chevron-right'} af-docs-sec-ico`}
                     aria-hidden="true"
                   />
-                  <span>{sec.title}</span>
+                  <span className="af-docs-sec-label">{sec.title}</span>
                   <span className="af-docs-sec-n">{sec.count}</span>
                 </button>
 
@@ -581,13 +593,14 @@ export default function DocsPage({
                         type="button"
                         className={`af-docs-sec af-docs-gp${r.open ? ' is-open' : ''}`}
                         aria-expanded={r.open}
+                        title={r.title}
                         onClick={r.toggle}
                       >
                         <i
                           className={`bi ${r.open ? 'bi-chevron-down' : 'bi-chevron-right'} af-docs-sec-ico`}
                           aria-hidden="true"
                         />
-                        <span>{r.title}</span>
+                        <span className="af-docs-sec-label">{r.title}</span>
                         <span className="af-docs-sec-n">{r.count}</span>
                       </button>
                     );
@@ -598,6 +611,7 @@ export default function DocsPage({
                       type="button"
                       className={`af-docs-pg${r.indented ? ' is-in' : ''}${r.current ? ' is-cur' : ''}`}
                       aria-current={r.current ? 'page' : undefined}
+                      title={r.title}
                       onClick={() => openDoc(r.path)}
                     >
                       {r.title}
@@ -606,6 +620,12 @@ export default function DocsPage({
                 })}
               </div>
             ))}
+            <ResizeHandle
+              {...treePane.handleProps}
+              controlsId="af-docs-tree"
+              label="Resize docs sidebar"
+              className="af-resize-handle--docs"
+            />
           </nav>
 
           <div className="af-docs-main" ref={mainRef}>

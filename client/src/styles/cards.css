@@ -124,10 +124,6 @@ button.af-tool-repo {
   font-size: 13px;
   line-height: 1.5;
   color: var(--text-secondary);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 .af-tool-head > .af-pill {
   margin-left: auto;
