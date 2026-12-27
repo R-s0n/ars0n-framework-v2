@@ -102,6 +102,8 @@ Total endpoints in this group: **85** (from 801 registered API bindings).
 
 All JSON request and response bodies use UTF-8 `application/json`. Create a token under **Account security**, **API tokens** with `api:read` for GET routes or `api:write` for mutating routes.
 
+Routes that manage your own account (password, two-factor, passkeys, tokens, sessions and extension pairing), and the two routes that reset another user's password or two-factor, work only from a signed-in browser. A token gets `403 session_required`, so a leaked token cannot be used to make a stronger one.
+
 ## Examples
 
 Pass your token in `Authorization: Bearer $ARS0N_TOKEN`. See [Get a token and make a call](./get-a-token-and-make-a-call.md) for cURL, Python, and JavaScript templates.

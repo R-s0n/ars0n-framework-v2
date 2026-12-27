@@ -13,6 +13,7 @@ import (
 
 	"ars0n-framework-v2-server/utils"
 
+	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/jackc/pgx/v5"
 )
@@ -42,6 +43,15 @@ type RoutePolicy struct {
 	// ReadScope lets a read-only Bearer token use a POST that only writes the caller's own log line.
 	// The handler must not touch anything else.
 	ReadScope bool
+	// SessionOnly refuses every Bearer token. A token that could reach these routes could give itself
+	// a stronger token, a passkey or a new password.
+	SessionOnly bool
+	// NameField is the body field a PolicyTargetBody handler finds its target by when the body has no
+	// id: "fqdn", "company_name" or "url".
+	NameField string
+	// TargetOptional lets a PolicyTargetBody route run without a target. A target the body does name
+	// is still checked.
+	TargetOptional bool
 }
 
 var vectorCategories = map[string]bool{
@@ -80,25 +90,27 @@ var exactRoutePolicies = map[string]RoutePolicy{
 
 	// --- Authenticated self-service & passkey/MFA/token management ---
 	"/auth/logout":                    {Kind: PolicyAuth},
-	"/auth/sessions":                  {Kind: PolicyAuth},
-	"/auth/sessions/{id}":             {Kind: PolicyAuth},
-	"/auth/password":                  {Kind: PolicyAuth},
-	"/auth/mfa/enroll":                {Kind: PolicyAuth},
-	"/auth/mfa/verify":                {Kind: PolicyAuth},
-	"/auth/mfa/recovery-codes":        {Kind: PolicyAuth},
-	"/auth/tokens":                    {Kind: PolicyAuth},
-	"/auth/tokens/{id}":               {Kind: PolicyAuth},
-	"/auth/extension/pair-code":       {Kind: PolicyAuth},
-	"/auth/webauthn/register/begin":   {Kind: PolicyAuth},
-	"/auth/webauthn/register/finish":  {Kind: PolicyAuth},
-	"/auth/webauthn/credentials":      {Kind: PolicyAuth},
-	"/auth/webauthn/credentials/{id}": {Kind: PolicyAuth},
+	"/auth/sessions":                  {Kind: PolicyAuth, SessionOnly: true},
+	"/auth/sessions/{id}":             {Kind: PolicyAuth, SessionOnly: true},
+	"/auth/password":                  {Kind: PolicyAuth, SessionOnly: true},
+	"/auth/mfa/enroll":                {Kind: PolicyAuth, SessionOnly: true},
+	"/auth/mfa/verify":                {Kind: PolicyAuth, SessionOnly: true},
+	"/auth/mfa/recovery-codes":        {Kind: PolicyAuth, SessionOnly: true},
+	"/auth/tokens":                    {Kind: PolicyAuth, SessionOnly: true},
+	"/auth/tokens/{id}":               {Kind: PolicyAuth, SessionOnly: true},
+	"/auth/extension/pair-code":       {Kind: PolicyAuth, SessionOnly: true},
+	"/auth/webauthn/register/begin":   {Kind: PolicyAuth, SessionOnly: true},
+	"/auth/webauthn/register/finish":  {Kind: PolicyAuth, SessionOnly: true},
+	"/auth/webauthn/credentials":      {Kind: PolicyAuth, SessionOnly: true},
+	"/auth/webauthn/credentials/{id}": {Kind: PolicyAuth, SessionOnly: true},
 	"/user/preferences":               {Kind: PolicyAuth},
 	"/users/collaborators":            {Kind: PolicyAuth},
 
 	// --- Admin-only instance administration, secrets, wordlists & full DB management ---
 	"/admin/users":                 {Kind: PolicyAdmin},
 	"/admin/users/{id}":            {Kind: PolicyAdmin},
+	"/admin/users/{id}/reset-password": {Kind: PolicyAdmin, SessionOnly: true},
+	"/admin/users/{id}/reset-two-factor": {Kind: PolicyAdmin, SessionOnly: true},
 	"/admin/invites":               {Kind: PolicyAdmin},
 	"/admin/invites/{id}":          {Kind: PolicyAdmin},
 	"/admin/audit-log":             {Kind: PolicyAdmin},
@@ -186,46 +198,46 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/auth-recording/active/{scope_target_id}":        {Kind: PolicyTargetParam, ParamName: "scope_target_id", ExtScope: "auth_recording:write"},
 
 	// --- Target-scoped POST routes passing scope_target_id / fqdn / company in JSON body ---
-	"/amass/run":                  {Kind: PolicyTargetBody, Write: true},
-	"/amass-intel/run":            {Kind: PolicyTargetBody, Write: true},
-	"/httpx/run":                  {Kind: PolicyTargetBody, Write: true},
-	"/gau/run":                    {Kind: PolicyTargetBody, Write: true},
-	"/sublist3r/run":              {Kind: PolicyTargetBody, Write: true},
-	"/assetfinder/run":            {Kind: PolicyTargetBody, Write: true},
-	"/ctl/run":                    {Kind: PolicyTargetBody, Write: true},
-	"/ctl-company/run":            {Kind: PolicyTargetBody, Write: true},
-	"/cloud-enum/run":             {Kind: PolicyTargetBody, Write: true},
-	"/metabigor-company/run":      {Kind: PolicyTargetBody, Write: true},
-	"/metabigor-netd/run":         {Kind: PolicyTargetBody, Write: true},
-	"/metabigor-asn/run":          {Kind: PolicyTargetBody, Write: true},
-	"/metabigor-ip/run":           {Kind: PolicyTargetBody, Write: true},
-	"/subfinder/run":              {Kind: PolicyTargetBody, Write: true},
-	"/shuffledns/run":             {Kind: PolicyTargetBody, Write: true},
-	"/cewl/run":                   {Kind: PolicyTargetBody, Write: true},
-	"/cewl-urls/run":              {Kind: PolicyTargetBody, Write: true},
+	"/amass/run":                  {Kind: PolicyTargetBody, Write: true, NameField: "fqdn"},
+	"/amass-intel/run":            {Kind: PolicyTargetBody, Write: true, NameField: "company_name"},
+	"/httpx/run":                  {Kind: PolicyTargetBody, Write: true, NameField: "fqdn"},
+	"/gau/run":                    {Kind: PolicyTargetBody, Write: true, NameField: "fqdn"},
+	"/sublist3r/run":              {Kind: PolicyTargetBody, Write: true, NameField: "fqdn"},
+	"/assetfinder/run":            {Kind: PolicyTargetBody, Write: true, NameField: "fqdn"},
+	"/ctl/run":                    {Kind: PolicyTargetBody, Write: true, NameField: "fqdn"},
+	"/ctl-company/run":            {Kind: PolicyTargetBody, Write: true, NameField: "company_name"},
+	"/cloud-enum/run":             {Kind: PolicyTargetBody, Write: true, NameField: "company_name"},
+	"/metabigor-company/run":      {Kind: PolicyTargetBody, Write: true, NameField: "company_name"},
+	"/metabigor-netd/run":         {Kind: PolicyTargetBody, Write: true, NameField: "company_name"},
+	"/metabigor-asn/run":          {Kind: PolicyTargetBody, Write: true, TargetOptional: true},
+	"/metabigor-ip/run":           {Kind: PolicyTargetBody, Write: true, TargetOptional: true},
+	"/subfinder/run":              {Kind: PolicyTargetBody, Write: true, NameField: "fqdn"},
+	"/shuffledns/run":             {Kind: PolicyTargetBody, Write: true, NameField: "fqdn"},
+	"/cewl/run":                   {Kind: PolicyTargetBody, Write: true, NameField: "fqdn"},
+	"/cewl-urls/run":              {Kind: PolicyTargetBody, Write: true, TargetOptional: true},
 	"/cewl-wordlist/run":          {Kind: PolicyTargetBody, Write: true},
-	"/gospider/run":               {Kind: PolicyTargetBody, Write: true},
-	"/subdomainizer/run":          {Kind: PolicyTargetBody, Write: true},
+	"/gospider/run":               {Kind: PolicyTargetBody, Write: true, NameField: "fqdn"},
+	"/subdomainizer/run":          {Kind: PolicyTargetBody, Write: true, NameField: "fqdn"},
 	"/nuclei-screenshot/run":      {Kind: PolicyTargetBody, Write: true},
 	"/metadata/run":               {Kind: PolicyTargetBody, Write: true},
 	"/metadata/run-company":       {Kind: PolicyTargetBody, Write: true},
 	"/investigate/run":            {Kind: PolicyTargetBody, Write: true},
-	"/securitytrails-company/run": {Kind: PolicyTargetBody, Write: true},
-	"/censys-company/run":         {Kind: PolicyTargetBody, Write: true},
-	"/shodan-company/run":         {Kind: PolicyTargetBody, Write: true},
-	"/github-recon/run":           {Kind: PolicyTargetBody, Write: true},
+	"/securitytrails-company/run": {Kind: PolicyTargetBody, Write: true, NameField: "company_name"},
+	"/censys-company/run":         {Kind: PolicyTargetBody, Write: true, NameField: "company_name"},
+	"/shodan-company/run":         {Kind: PolicyTargetBody, Write: true, NameField: "company_name"},
+	"/github-recon/run":           {Kind: PolicyTargetBody, Write: true, NameField: "company_name"},
 	"/ip-port-scan/run":           {Kind: PolicyTargetBody, Write: true},
-	"/katana-url/run":             {Kind: PolicyTargetBody, Write: true},
-	"/linkfinder-url/run":         {Kind: PolicyTargetBody, Write: true},
-	"/waybackurls/run":            {Kind: PolicyTargetBody, Write: true},
-	"/gau-url/run":                {Kind: PolicyTargetBody, Write: true},
-	"/gospider-url/run":           {Kind: PolicyTargetBody, Write: true},
-	"/ffuf-url/run":               {Kind: PolicyTargetBody, Write: true},
+	"/katana-url/run":             {Kind: PolicyTargetBody, Write: true, NameField: "url"},
+	"/linkfinder-url/run":         {Kind: PolicyTargetBody, Write: true, NameField: "url"},
+	"/waybackurls/run":            {Kind: PolicyTargetBody, Write: true, NameField: "url"},
+	"/gau-url/run":                {Kind: PolicyTargetBody, Write: true, NameField: "url"},
+	"/gospider-url/run":           {Kind: PolicyTargetBody, Write: true, NameField: "url"},
+	"/ffuf-url/run":               {Kind: PolicyTargetBody, Write: true, TargetOptional: true},
 	"/waf-probe/run":              {Kind: PolicyTargetBody, Write: true},
 	"/waf-probe/run-multi":        {Kind: PolicyTargetBody, Write: true},
 	"/arjun/run":                  {Kind: PolicyTargetBody, Write: true},
 	"/x8/run":                     {Kind: PolicyTargetBody, Write: true},
-	"/graphql/detect-endpoints":   {Kind: PolicyTargetBody, Write: true},
+	"/graphql/detect-endpoints":   {Kind: PolicyTargetBody, Write: true, TargetOptional: true},
 	"/attack-surface-assets/add":  {Kind: PolicyTargetBody, Write: true},
 	"/api/auto-scan/session/start": {Kind: PolicyTargetBody, Write: true},
 	"/api/google-dorking-domains": {Kind: PolicyTargetBody, Write: true},
@@ -239,7 +251,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/auth-recording/capture":     {Kind: PolicyTargetBody, Write: true, ExtScope: "auth_recording:write"},
 	"/auth-recording/heartbeat":   {Kind: PolicyTargetBody, Write: true, ExtScope: "auth_recording:write"},
 	"/auth-recording/stop":        {Kind: PolicyTargetBody, Write: true, ExtScope: "auth_recording:write"},
-	"/replay-request/send":        {Kind: PolicyTargetBody, Write: true},
+	"/replay-request/send":        {Kind: PolicyTargetBody, Write: true, TargetOptional: true},
 	"/scope-rules":                {Kind: PolicyTargetBody, Write: true, ExtScope: "scope_rules:read"},
 	"/notes":                      {Kind: PolicyTargetBody, Write: true},
 	"/goals":                      {Kind: PolicyTargetBody, Write: true},
@@ -402,7 +414,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/request-flow-builder/steps/{step_id}/move":       {Kind: PolicyChildResource, ParamName: "step_id", Child: utils.ChildTargetLookup{Table: "request_flow_steps", IDColumn: "id", ParentTable: "request_flows", ParentFKCol: "request_flow_id"}, Write: true},
 	"/request-flow-builder/steps/{step_id}/replay":     {Kind: PolicyChildResource, ParamName: "step_id", Child: utils.ChildTargetLookup{Table: "request_flow_steps", IDColumn: "id", ParentTable: "request_flows", ParentFKCol: "request_flow_id"}, Write: true},
 	"/request-flow-builder/steps/{step_id}":            {Kind: PolicyChildResource, ParamName: "step_id", Child: utils.ChildTargetLookup{Table: "request_flow_steps", IDColumn: "id", ParentTable: "request_flows", ParentFKCol: "request_flow_id"}},
-	"/scope-rules/{rule_id}":                    {Kind: PolicyChildResource, ParamName: "rule_id", Child: utils.ChildTargetLookup{Table: "scope_rules", IDColumn: "id"}},
+	"/scope-rules/{rule_id}":                    {Kind: PolicyChildResource, ParamName: "rule_id", Child: utils.ChildTargetLookup{Table: "scope_rules", IDColumn: "id"}, ExtScope: "scope_rules:read"},
 	"/notes/{note_id}":                          {Kind: PolicyChildResource, ParamName: "note_id", Child: utils.ChildTargetLookup{Table: "scope_target_notes", IDColumn: "id"}},
 	"/goals/{goal_id}":                          {Kind: PolicyChildResource, ParamName: "goal_id", Child: utils.ChildTargetLookup{Table: "target_goals", IDColumn: "id"}},
 	"/goals/{goal_id}/activate":                 {Kind: PolicyChildResource, ParamName: "goal_id", Child: utils.ChildTargetLookup{Table: "target_goals", IDColumn: "id"}, Write: true},
@@ -471,69 +483,222 @@ func LookupRoutePolicy(template, method string) (RoutePolicy, bool) {
 	return RoutePolicy{Kind: PolicyUnclassified}, false
 }
 
-// resolveTargetIDFromRequestBody peeks up to 10 MiB of JSON request body (restoring r.Body intact)
-// and resolves the owning scope_target_id from explicit ID fields, domain/company strings, or
-// child session/recording/threat/finding IDs.
-func resolveTargetIDFromRequestBody(ctx context.Context, r *http.Request) (string, error) {
+// bodyIDFields are the body fields that name a target by id, directly or through a record that
+// belongs to one. Every one a body sends is checked, whatever the route.
+var bodyIDFields = []struct {
+	what  string
+	names []string
+	child utils.ChildTargetLookup // zero value: the id is the target's own
+	// skipUnknown is for a list whose handler skips the ids it cannot use and works on the rest.
+	skipUnknown bool
+}{
+	{what: "target", names: []string{"scope_target_id", "scopeTargetId", "target_id", "targetId"}},
+	{what: "capture session", names: []string{"session_id", "sessionId"}, child: utils.ChildTargetLookup{Table: "manual_crawl_sessions", IDColumn: "id"}},
+	{what: "login recording", names: []string{"recording_id", "recordingId"}, child: utils.ChildTargetLookup{Table: "auth_recordings", IDColumn: "id"}},
+	{what: "threat", names: []string{"threat_id", "threatId"}, child: utils.ChildTargetLookup{Table: "threat_model", IDColumn: "id"}},
+	{what: "finding", names: []string{"finding_id", "findingId", "finding_ids", "findingIds"}, child: utils.ChildTargetLookup{Table: "fuzz_findings", IDColumn: "id"}, skipUnknown: true},
+	{what: "capture", names: []string{"capture_id", "captureId"}, child: utils.ChildTargetLookup{Table: "manual_crawl_captures", IDColumn: "id"}},
+	{what: "Auto scan", names: []string{"auto_scan_session_id"}, child: utils.ChildTargetLookup{Table: "auto_scan_sessions", IDColumn: "id"}},
+	{what: "IP and port scan", names: []string{"ip_port_scan_id"}, child: utils.ChildTargetLookup{Table: "ip_port_scans", IDColumn: "scan_id"}},
+}
+
+// nameFieldTargetTypes says which type of target each RoutePolicy.NameField names.
+var nameFieldTargetTypes = map[string]string{"fqdn": "Wildcard", "company_name": "Company", "url": "URL"}
+
+type bodyField struct {
+	name   string
+	values []string
+}
+
+// readBodyFields returns the text values of the JSON object in the request body and puts the body
+// back for the handler. It keeps a repeated key as often as it is sent, because the handler's
+// decoder and a plain map do not agree on which one counts.
+func readBodyFields(r *http.Request) ([]bodyField, error) {
 	if r.Body == nil {
-		return "", nil
+		return nil, nil
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 10<<20))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 	if len(bytes.TrimSpace(raw)) == 0 {
-		return "", nil
+		return nil, nil
 	}
-	var body map[string]interface{}
-	if err := json.Unmarshal(raw, &body); err != nil {
-		return "", nil
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, errors.New("the request body is not a JSON object")
 	}
-	strField := func(keys ...string) string {
-		for _, k := range keys {
-			if v, ok := body[k]; ok && v != nil {
-				if s, isStr := v.(string); isStr && strings.TrimSpace(s) != "" {
-					return strings.TrimSpace(s)
-				}
+	var fields []bodyField
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		var value interface{}
+		if err := dec.Decode(&value); err != nil {
+			return nil, err
+		}
+		items, isList := value.([]interface{})
+		if !isList {
+			items = []interface{}{value}
+		}
+		f := bodyField{name: key.(string)}
+		for _, item := range items {
+			if text, ok := item.(string); ok && strings.TrimSpace(text) != "" {
+				f.values = append(f.values, text)
 			}
 		}
-		return ""
+		fields = append(fields, f)
 	}
-	if id := strField("scope_target_id", "scopeTargetId", "scopeTargetID", "target_id", "targetId"); id != "" {
-		return id, nil
+	if _, err := dec.Token(); err != nil {
+		return nil, err
 	}
-	if sessID := strField("session_id", "sessionId"); sessID != "" {
-		if tid, err := utils.ResolveChildScopeTargetID(ctx, utils.ChildTargetLookup{Table: "manual_crawl_sessions", IDColumn: "id"}, sessID); err == nil && tid != "" {
-			return tid, nil
+	return fields, nil
+}
+
+// bodyValues returns every value sent under one of names. Go's JSON decoder ignores the case of a
+// key and strings.EqualFold folds letters the same way, so what a handler can read is found here.
+func bodyValues(fields []bodyField, names ...string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, f := range fields {
+		for _, name := range names {
+			if !strings.EqualFold(f.name, name) {
+				continue
+			}
+			for _, v := range f.values {
+				if !seen[v] {
+					seen[v] = true
+					out = append(out, v)
+				}
+			}
+			break
 		}
 	}
-	if recID := strField("recording_id", "recordingId"); recID != "" {
-		if tid, err := utils.ResolveChildScopeTargetID(ctx, utils.ChildTargetLookup{Table: "auth_recordings", IDColumn: "id"}, recID); err == nil && tid != "" {
-			return tid, nil
+	return out
+}
+
+// authorizeBodyTargets checks the caller's access to every target the request body names. When it
+// answers false it has already written the refusal.
+func authorizeBodyTargets(ctx context.Context, w http.ResponseWriter, r *http.Request, user *utils.AuthUser, policy RoutePolicy, requireWrite bool) bool {
+	if dbPool == nil {
+		return true
+	}
+	fields, err := readBodyFields(r)
+	if err != nil {
+		utils.WriteError(w, http.StatusBadRequest, "invalid_body", "The request body is not valid JSON.")
+		return false
+	}
+	lookupFailed := func(what string, err error) bool {
+		log.Printf("[WARN] RBAC body lookup failed (%s): %v", what, err)
+		utils.WriteError(w, http.StatusForbidden, "target_access_denied", "Cannot verify access to scope target")
+		return false
+	}
+
+	var targetIDs []string
+	named := map[string]bool{}
+	add := func(id string) {
+		if !named[id] {
+			named[id] = true
+			targetIDs = append(targetIDs, id)
 		}
 	}
-	if threatID := strField("threat_id", "threatId"); threatID != "" {
-		if tid, err := utils.ResolveChildScopeTargetID(ctx, utils.ChildTargetLookup{Table: "threat_model", IDColumn: "id"}, threatID); err == nil && tid != "" {
-			return tid, nil
+	withoutTarget := false
+	unknown := ""
+	for _, field := range bodyIDFields {
+		for _, value := range bodyValues(fields, field.names...) {
+			// An id that finds nothing is refused here, even next to a good one. PostgreSQL accepts
+			// more ways to write a UUID than this does, so the handler might still find the record.
+			id, perr := uuid.Parse(strings.TrimSpace(value))
+			if perr != nil {
+				if field.skipUnknown {
+					unknown = field.what
+					continue
+				}
+				utils.WriteError(w, http.StatusBadRequest, "invalid_id", "This "+field.what+" id is not valid.")
+				return false
+			}
+			targetID := id.String()
+			if field.child.Table != "" {
+				targetID, err = utils.ResolveChildScopeTargetID(ctx, field.child, id.String())
+			} else {
+				_, _, _, err = utils.CanAccessScopeTarget(ctx, user, targetID, requireWrite)
+			}
+			if errors.Is(err, pgx.ErrNoRows) {
+				if field.skipUnknown {
+					unknown = field.what
+					continue
+				}
+				utils.WriteError(w, http.StatusNotFound, "not_found", "This "+field.what+" does not exist. It may have been deleted.")
+				return false
+			}
+			if err != nil {
+				return lookupFailed(field.what, err)
+			}
+			if targetID == "" {
+				withoutTarget = true
+				continue
+			}
+			add(targetID)
 		}
 	}
-	if findingID := strField("finding_id", "findingId"); findingID != "" {
-		if tid, err := utils.ResolveChildScopeTargetID(ctx, utils.ChildTargetLookup{Table: "fuzz_findings", IDColumn: "id"}, findingID); err == nil && tid != "" {
-			return tid, nil
+
+	if policy.NameField != "" {
+		for _, name := range bodyValues(fields, policy.NameField) {
+			matches, err := utils.ScopeTargetIDsByName(ctx, nameFieldTargetTypes[policy.NameField], name)
+			if err != nil {
+				return lookupFailed(policy.NameField, err)
+			}
+			if len(matches) == 0 {
+				utils.WriteError(w, http.StatusNotFound, "target_not_found", "No target has this "+policy.NameField+". Add it as a target first.")
+				return false
+			}
+			// Two targets can share a name. The Wildcard handlers run on the id when a body has both. The
+			// Company and URL handlers read only the name, so there an id settles nothing.
+			settled := false
+			for _, id := range matches {
+				settled = settled || (policy.NameField == "fqdn" && named[id])
+			}
+			if settled {
+				continue
+			}
+			if len(matches) > 1 {
+				for _, id := range matches {
+					if allowed, _, _, err := utils.CanAccessScopeTarget(ctx, user, id, requireWrite); err != nil || !allowed {
+						hint := "Ask an admin for access to all of them."
+						if policy.NameField == "fqdn" {
+							hint = "Send scope_target_id to say which one you mean."
+						}
+						utils.WriteError(w, http.StatusConflict, "target_ambiguous",
+							"More than one target has this "+policy.NameField+", and you cannot use all of them. "+hint)
+						return false
+					}
+				}
+			}
+			for _, id := range matches {
+				add(id)
+			}
 		}
 	}
-	if capID := strField("capture_id", "captureId"); capID != "" {
-		if tid, err := utils.ResolveChildScopeTargetID(ctx, utils.ChildTargetLookup{Table: "manual_crawl_captures", IDColumn: "id"}, capID); err == nil && tid != "" {
-			return tid, nil
+
+	if withoutTarget && !allowWithoutTarget(w, user) {
+		return false
+	}
+	if len(targetIDs) == 0 && !withoutTarget && !policy.TargetOptional {
+		if unknown != "" {
+			utils.WriteError(w, http.StatusNotFound, "not_found", "This "+unknown+" does not exist. It may have been deleted.")
+			return false
+		}
+		utils.WriteError(w, http.StatusBadRequest, "target_required", "Say which target this is for. Send its scope_target_id.")
+		return false
+	}
+	for _, id := range targetIDs {
+		if !enforceTargetAccess(ctx, w, r, user, id, requireWrite) {
+			return false
 		}
 	}
-	if domain := strField("fqdn", "domain", "company_name", "companyName", "scope_target", "scopeTarget", "url"); domain != "" {
-		if tid, err := utils.ResolveScopeTargetIDByDomain(ctx, domain); err == nil && tid != "" {
-			return tid, nil
-		}
-	}
-	return "", nil
+	return true
 }
 
 // authAndRBACMiddleware enforces fail-closed authentication, CSRF protection, scoped Bearer token
@@ -577,6 +742,11 @@ func authAndRBACMiddleware(next http.Handler) http.Handler {
 				utils.WriteError(w, http.StatusUnauthorized, "unauthorized", "Authentication required")
 				return
 			}
+		}
+
+		if policy.SessionOnly && user.AuthMethod != "session" {
+			utils.WriteError(w, http.StatusForbidden, "session_required", "A token cannot do this. Sign in with your browser instead.")
+			return
 		}
 
 		// Verify CSRF on mutating cookie-authenticated browser requests (including legacy mutating GETs).
@@ -648,12 +818,7 @@ func authAndRBACMiddleware(next http.Handler) http.Handler {
 			return
 
 		case PolicyTargetBody:
-			targetID, berr := resolveTargetIDFromRequestBody(ctx, r)
-			if berr != nil {
-				utils.WriteError(w, http.StatusBadRequest, "invalid_body", "Failed to read request body")
-				return
-			}
-			if targetID != "" && !enforceTargetAccess(ctx, w, r, user, targetID, writeReq) {
+			if !authorizeBodyTargets(ctx, w, r, user, policy, writeReq) {
 				return
 			}
 			next.ServeHTTP(w, r)

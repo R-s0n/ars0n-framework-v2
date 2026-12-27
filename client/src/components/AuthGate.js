@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Form } from 'react-bootstrap';
 import { Button, Callout, LoadingState } from './ui';
 import { useAuth } from '../contexts/AuthContext';
-import { isWebAuthnSupported, loginWithPasskey, setCSRFToken } from '../utils/authClient';
+import { loginWithPasskey, passkeyBlocker, setCSRFToken } from '../utils/authClient';
 
 function readInviteTokenFromURL() {
   if (typeof window === 'undefined') return '';
@@ -55,7 +55,8 @@ export default function AuthGate({ children }) {
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
 
-  const passkeysAvailable = isWebAuthnSupported();
+  const passkeyNotice = passkeyBlocker();
+  const passkeysAvailable = !passkeyNotice;
 
   if (loading) {
     return (
@@ -561,6 +562,7 @@ export default function AuthGate({ children }) {
                   <div className="af-auth-divider">or sign in with email and password</div>
                 </>
               )}
+              {passkeyNotice && !mfaStep && <div className="af-a5-hint">{passkeyNotice}</div>}
 
               <Form onSubmit={handleLoginSubmit} className="af-a5-stack">
                 <Form.Group controlId="loginEmail">

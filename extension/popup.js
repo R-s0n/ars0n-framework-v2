@@ -1017,12 +1017,22 @@ function renderScopeAddSummary(out, applied, failed) {
 }
 
 async function removeScopeRule(ruleId) {
+  const showProblem = (message) => {
+    const out = document.getElementById('scopeRulePreview');
+    if (!out) return;
+    out.className = 'small mt-1 text-danger';
+    out.textContent = message;
+  };
   try {
-    await fetchWithTimeout(`${frameworkUrl}/api/scope-rules/${ruleId}`, { method: 'DELETE' }, 8000);
+    const res = await fetchWithTimeout(`${frameworkUrl}/api/scope-rules/${ruleId}`, { method: 'DELETE' }, 8000);
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      showProblem(body.message || `The framework did not remove this rule (HTTP ${res.status}).`);
+    }
     await loadScopeRules();
     await sendToWorker({ action: 'refreshScopeRules' });
   } catch (error) {
-    /* the list reloads on the next poll regardless */
+    showProblem('Could not reach the framework, so the rule is still there. Try again.');
   }
 }
 

@@ -30,6 +30,9 @@ export default function TeamAdminModal({ show, handleClose, onHide }) {
   const [inviteHours, setInviteHours] = useState(72);
   const [createdInvite, setCreatedInvite] = useState(null);
 
+  // The password of a reset, shown once
+  const [newPassword, setNewPassword] = useState(null);
+
   // Confirm state for destructive / privilege actions
   const [pendingAction, setPendingAction] = useState(null);
 
@@ -71,6 +74,7 @@ export default function TeamAdminModal({ show, handleClose, onHide }) {
       setError('');
       setInfo('');
       setCreatedInvite(null);
+      setNewPassword(null);
       setPendingAction(null);
       loadAll();
     }
@@ -93,6 +97,31 @@ export default function TeamAdminModal({ show, handleClose, onHide }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message || 'Could not update user.');
       setInfo(`Updated ${targetUser.email}.`);
+      setPendingAction(null);
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResetUser = async (targetUser, what) => {
+    setBusy(true);
+    setError('');
+    setInfo('');
+    setNewPassword(null);
+    try {
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(targetUser.id)}/reset-${what}`, {
+        method: 'POST',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || 'Could not reset this account.');
+      if (data.password) {
+        setNewPassword({ email: targetUser.email, password: data.password });
+      } else {
+        setInfo(`Two-factor is off for ${targetUser.email}.`);
+      }
       setPendingAction(null);
       await loadAll();
     } catch (err) {
@@ -153,6 +182,10 @@ export default function TeamAdminModal({ show, handleClose, onHide }) {
       handleUpdateUser(pendingAction.target, { role: pendingAction.nextRole });
     } else if (pendingAction.kind === 'disable') {
       handleUpdateUser(pendingAction.target, { disabled: true });
+    } else if (pendingAction.kind === 'reset-password') {
+      handleResetUser(pendingAction.target, 'password');
+    } else if (pendingAction.kind === 'reset-two-factor') {
+      handleResetUser(pendingAction.target, 'two-factor');
     } else if (pendingAction.kind === 'revoke-invite') {
       handleRevokeInvite(pendingAction.invite);
     }
@@ -241,6 +274,32 @@ export default function TeamAdminModal({ show, handleClose, onHide }) {
               title: `Make ${u.email} an admin?`,
               body: 'Admins can manage all users, API keys, MCP secrets, and database exports.',
               confirmLabel: 'Make admin',
+            }),
+        });
+      }
+      items.push({
+        key: 'reset-password',
+        label: 'Reset password',
+        onSelect: () =>
+          setPendingAction({
+            kind: 'reset-password',
+            target: u,
+            tone: 'danger',
+            title: `Reset the password of ${u.email}?`,
+            body: 'You get a new password to pass on. Their old password stops working and they are signed out everywhere.',
+          }),
+      });
+      if (u.totp_enabled) {
+        items.push({
+          key: 'reset-two-factor',
+          label: 'Reset two-factor',
+          onSelect: () =>
+            setPendingAction({
+              kind: 'reset-two-factor',
+              target: u,
+              tone: 'danger',
+              title: `Reset two-factor for ${u.email}?`,
+              body: 'Their authenticator app and recovery codes stop working and they are signed out everywhere. They can set up a new authenticator after signing in.',
             }),
         });
       }
@@ -466,6 +525,7 @@ export default function TeamAdminModal({ show, handleClose, onHide }) {
                 onClick={() => {
                   setActiveTab(item.id);
                   setPendingAction(null);
+                  setNewPassword(null);
                 }}
               >
                 <span>{item.label}</span>
@@ -521,6 +581,32 @@ export default function TeamAdminModal({ show, handleClose, onHide }) {
             onConfirm={handleConfirmPending}
           />
           <InlineConfirm
+            open={Boolean(pendingAction && pendingAction.kind === 'reset-password')}
+            tone="danger"
+            title={pendingAction?.title || ''}
+            body={pendingAction?.body || ''}
+            confirmLabel="Reset password"
+            pending={busy}
+            onCancel={() => {
+              if (busy) return;
+              setPendingAction(null);
+            }}
+            onConfirm={handleConfirmPending}
+          />
+          <InlineConfirm
+            open={Boolean(pendingAction && pendingAction.kind === 'reset-two-factor')}
+            tone="danger"
+            title={pendingAction?.title || ''}
+            body={pendingAction?.body || ''}
+            confirmLabel="Reset two-factor"
+            pending={busy}
+            onCancel={() => {
+              if (busy) return;
+              setPendingAction(null);
+            }}
+            onConfirm={handleConfirmPending}
+          />
+          <InlineConfirm
             open={Boolean(pendingAction && pendingAction.kind === 'revoke-invite')}
             tone="danger"
             title={pendingAction?.title || ''}
@@ -538,8 +624,21 @@ export default function TeamAdminModal({ show, handleClose, onHide }) {
             <>
               <PanelHead
                 title="Users"
-                lead="Promote or demote admins and disable accounts."
+                lead="Promote or demote admins, disable accounts, and let people back in."
               />
+              {newPassword && (
+                <div className="af-a5-stack">
+                  <Callout tone="warning" compact>
+                    Shown once. This is the new password for {newPassword.email}. Ask them to change it after signing in.
+                  </Callout>
+                  <pre className="af-a5-well">{newPassword.password}</pre>
+                  <div>
+                    <Button tier="secondary" size="sm" onClick={() => copyText(newPassword.password)}>
+                      Copy password
+                    </Button>
+                  </div>
+                </div>
+              )}
               <DataTable
                 columns={userColumns}
                 rows={users}
