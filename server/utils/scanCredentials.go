@@ -701,6 +701,18 @@ func isIPLiteralHost(host string) bool {
 	return h != "" && net.ParseIP(h) != nil
 }
 
+// TypedCredentialsGoTo reports whether the headers and cookies typed into a tool's settings may be sent to
+// host. They name no host of their own, so they are taken to be for the target itself and the names below it.
+func TypedCredentialsGoTo(targetHost, host string) bool {
+	targetHost = strings.ToLower(targetHost)
+	return targetHost != "" && hostWithinDomain(strings.ToLower(host), targetHost)
+}
+
+func typedCredentialsNote(host string) string {
+	return "the headers and cookies typed in the settings were not sent, because " + host +
+		" is not the target's own host or a subdomain of it"
+}
+
 func scopeTargetHost(scopeTargetID string) string {
 	var raw string
 	if err := dbPool.QueryRow(context.Background(),
