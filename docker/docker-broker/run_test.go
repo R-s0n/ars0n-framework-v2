@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http/httptest"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 )
@@ -93,5 +96,41 @@ func TestCopyNeverUsesDockerCp(t *testing.T) {
 		if args[0] != "exec" || args[len(args)-1] != "/tmp/a b" {
 			t.Errorf("copy must go through the container with the path as its own argument: %v", args)
 		}
+	}
+}
+
+// A low-memory install that never created the scanner containers gets told how, in both reply forms.
+func TestMissingContainerSaysHowToCreateIt(t *testing.T) {
+	const name = "ars0n-framework-v2-subfinder-1"
+	missing := &exec.ExitError{Stderr: []byte("error: no such object: " + name)}
+	err := inspectProblem(name, missing)
+	if err == nil || !strings.Contains(err.Error(), "up --no-start") {
+		t.Fatalf("got %v", err)
+	}
+	if other := inspectProblem(name, errors.New("signal: killed")); other != nil {
+		t.Errorf("a failed check is not a missing container: %v", other)
+	}
+
+	plain := httptest.NewRecorder()
+	writeCommandFailure(plain, httptest.NewRequest("POST", "/v1/exec", nil), err.Error())
+	var reply struct {
+		ExitCode int    `json:"exit_code"`
+		Stderr   []byte `json:"stderr_b64"`
+	}
+	if jerr := json.Unmarshal(plain.Body.Bytes(), &reply); jerr != nil || reply.ExitCode != 1 || string(reply.Stderr) != err.Error()+"\n" {
+		t.Errorf("plain reply %q (%v)", plain.Body, jerr)
+	}
+
+	req := httptest.NewRequest("POST", "/v1/exec", nil)
+	req.Header.Set("Accept", streamMediaType)
+	streamed := httptest.NewRecorder()
+	writeCommandFailure(streamed, req, err.Error())
+	dec := json.NewDecoder(streamed.Body)
+	var first, last streamFrame
+	if dec.Decode(&first) != nil || dec.Decode(&last) != nil {
+		t.Fatal("want two frames")
+	}
+	if string(first.Stderr) != err.Error()+"\n" || last.ExitCode == nil || *last.ExitCode != 1 {
+		t.Errorf("frames %+v %+v", first, last)
 	}
 }
