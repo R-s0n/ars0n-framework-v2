@@ -20,6 +20,10 @@ You need a URL scope target with at least one captured HTTP request from a manua
 
 A new saved version appears in the version history alongside the unmodified original capture, and the live response body and headers appear in the response pane.
 
+The last response is saved with the version that is open: status, headers, body, size and time. Open the version again to see it. Each new send replaces it, so copy a response you want to keep. Bodies are kept up to 2 MB, and the response pane says when one was cut.
+
+You can paste a request line that ends in `HTTP/2` or `HTTP/3`. It is sent as HTTP/1.1, and a note next to the response says so.
+
 ## If something goes wrong
 
 - If the target redirects you to a login page, refresh your recorded session in [Keep a session alive](./keep-a-session-alive.md).

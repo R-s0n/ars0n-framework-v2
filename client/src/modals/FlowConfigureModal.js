@@ -76,7 +76,7 @@ const BODYLESS_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 const SKIP_REASONS = {
   exclusion: 'Excluded by a safety rule',
-  write_op: 'Held back as a likely write - turn on "Replay recorded writes" to include',
+  write_op: 'Likely writes, held back. Turn on "Replay recorded writes" to send them',
   infrastructure: 'Edge infrastructure or analytics beacon - turn on "Include infrastructure" to include',
   method: 'Verb not selected for this run',
   over_budget: 'Past the request budget',
@@ -1621,7 +1621,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                       <span>
                         Replay recorded writes
                         <span className="d-block" style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-                          Off by default. Mutations (PUT, PATCH, DELETE, or create/update/delete RPC methods) are held back with reason write_op unless enabled.
+                          Off by default. POST, PUT, PATCH and DELETE requests are held back, and so is any endpoint named like a change. A POST is still sent when it is clearly a read, such as a GraphQL query or a search.
                         </span>
                       </span>
                     }

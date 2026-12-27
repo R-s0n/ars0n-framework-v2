@@ -34,7 +34,7 @@ You will record two distinct test identities on `https://app.northwind.example` 
 
 ## Check your result
 
-- Every tested request and modified replay is saved in version history inside **HTTP request flows** so you have exact raw HTTP request and response proof.
+- Every tested request and modified replay is saved in version history inside **HTTP request flows** with its last response, so you have exact raw HTTP request and response proof.
 - Any endpoint that returns Account A's private data or accepts a state change under Account B's token is a confirmed access control bug ready for notes and responsible disclosure.
 
 ## What to try next

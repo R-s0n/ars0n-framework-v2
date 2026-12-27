@@ -33,7 +33,7 @@ Sensitive database columns (`api_keys`, `ai_api_keys`, `oob_webhook_settings`, B
 
 - **`ars0n_app`:** Non-superuser application role used by `api`.
 - **`ars0n_mcp_ro`:** Non-superuser read-only role (`default_transaction_read_only = on`) used by `mcp-server`, granted `SELECT` strictly on allowlisted recon/scan tables with zero access to `users`, `api_tokens`, `api_keys`, `framework_secrets`, `user_settings`, or captured credentials.
-- **`.rs0n` exports:** Redact saved tokens, cookies, and passwords by default (opt-in toggle available when exporting for yourself), and importing a redacted file back into your own instance does not overwrite existing saved secrets with `[REDACTED]`.
+- **`.rs0n` exports:** Replace tokens, cookies, passwords and API keys with marks by default, also inside recorded requests and responses (opt-in toggle available when exporting for yourself), and importing a redacted file back into your own instance does not overwrite existing saved secrets with those marks.
 
 ## Related pages
 

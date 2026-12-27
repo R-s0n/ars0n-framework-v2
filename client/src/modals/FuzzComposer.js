@@ -17,13 +17,12 @@ import {
   StatusPill,
 } from '../components/ui';
 import { formatCount } from '../utils/formatters';
+import { useAuth } from '../contexts/AuthContext';
 
-const BUILTIN_WORDLISTS = [
-  { id: 'builtin-small', label: 'built-in: small' },
-  { id: 'builtin-default', label: 'built-in: default (5000)' },
-  { id: 'builtin-large', label: 'built-in: large' },
-  { id: 'builtin-headers', label: 'built-in: header names' },
-  { id: 'builtin-cookies', label: 'built-in: cookie names' },
+const WORDLIST_GROUPS = [
+  ['uploaded', 'Uploaded'],
+  ['folder', 'Wordlists folder'],
+  ['builtin', 'Built-in'],
 ];
 
 const ENCODERS = ['', 'urlencode', 'b64encode', 'hexencode'];
@@ -55,7 +54,13 @@ export const FuzzComposer = forwardRef(function FuzzComposer(
   const [selectedId, setSelectedId] = useState(null);
   const [draft, setDraft] = useState('');
   const [preview, setPreview] = useState(null);
-  const [wordlists, setWordlists] = useState(BUILTIN_WORDLISTS);
+  const { isAdmin } = useAuth();
+  const [wordlists, setWordlists] = useState([]);
+  const [wordlistsOpen, setWordlistsOpen] = useState(false);
+  const [wordlistBusy, setWordlistBusy] = useState(false);
+  const [wordlistNote, setWordlistNote] = useState(null);
+  const [wordlistToDelete, setWordlistToDelete] = useState(null);
+  const wordlistFileRef = useRef(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -114,25 +119,73 @@ export const FuzzComposer = forwardRef(function FuzzComposer(
     [targetId, tool, flowId]
   );
 
+  const loadWordlists = useCallback(async () => {
+    try {
+      const res = await fetch('/api/ffuf-wordlists');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const list = await res.json();
+      setWordlists(Array.isArray(list) ? list : []);
+    } catch (err) {
+      setError(`Could not load the wordlists: ${err.message}`);
+    }
+  }, []);
+
+  const uploadWordlist = async (file) => {
+    if (!file) return;
+    setWordlistBusy(true);
+    setWordlistNote(null);
+    try {
+      const form = new FormData();
+      form.append('wordlist', file);
+      const res = await fetch('/api/ffuf-wordlists/upload', { method: 'POST', body: form });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || (res.status === 413
+          ? 'This file is too large. Copy it into the wordlists folder instead.'
+          : `HTTP ${res.status}`));
+      }
+      await loadWordlists();
+      setWordlistNote({
+        tone: 'success',
+        text: `Uploaded ${data.name} with ${formatCount(data.size)} ${data.size === 1 ? 'word' : 'words'}. You can choose it for a position now.`,
+      });
+    } catch (err) {
+      setWordlistNote({ tone: 'danger', text: `Could not upload ${file.name}. ${err.message}` });
+    } finally {
+      setWordlistBusy(false);
+      if (wordlistFileRef.current) wordlistFileRef.current.value = '';
+    }
+  };
+
+  const deleteWordlist = async () => {
+    const list = wordlistToDelete;
+    setWordlistBusy(true);
+    setWordlistNote(null);
+    try {
+      const res = await fetch(`/api/ffuf-wordlists/${encodeURIComponent(list.id)}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
+      await loadWordlists();
+      setWordlistNote({ tone: 'success', text: `Deleted ${list.name}.` });
+    } catch (err) {
+      setWordlistNote({ tone: 'danger', text: `Could not delete ${list.name}. ${err.message}` });
+    } finally {
+      setWordlistToDelete(null);
+      setWordlistBusy(false);
+    }
+  };
+
   useEffect(() => {
     if (!targetId) return;
     (async () => {
       setLoading(true);
       try {
-        const [epRes, wlRes, flowList] = await Promise.all([
+        const [epRes, , flowList] = await Promise.all([
           fetch(`/api/fuzz/${targetId}/endpoints`),
-          fetch('/api/ffuf-wordlists'),
+          loadWordlists(),
           loadFlows(),
         ]);
         if (epRes.ok) setEndpoints((await epRes.json()).endpoints || []);
-        if (wlRes.ok) {
-          const custom = await wlRes.json();
-          const list = Array.isArray(custom) ? custom : custom.wordlists || [];
-          setWordlists([
-            ...BUILTIN_WORDLISTS,
-            ...list.map((w) => ({ id: w.id, label: w.name || w.id })),
-          ]);
-        }
         const def = flowList.find((f) => f.is_default) || flowList[0];
         const initialFid = def ? def.id : '';
         setFlowId(initialFid);
@@ -396,9 +449,21 @@ export const FuzzComposer = forwardRef(function FuzzComposer(
             onChange={(e) => setPosition(p.token, { wordlist: e.target.value })}
           >
             <option value="">Choose a wordlist</option>
-            {wordlists.map((w) => (
-              <option key={w.id} value={w.id}>{w.label}</option>
-            ))}
+            {p.wordlist && !wordlists.some((w) => w.id === p.wordlist) && (
+              <option value={p.wordlist}>Missing list. Choose another one.</option>
+            )}
+            {WORDLIST_GROUPS.map(([source, title]) => {
+              const group = wordlists.filter((w) => w.source === source);
+              return group.length > 0 && (
+                <optgroup key={source} label={title}>
+                  {group.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name}{w.size ? ` (${formatCount(w.size)})` : ''}
+                    </option>
+                  ))}
+                </optgroup>
+              );
+            })}
           </Form.Select>
         ),
       },
@@ -438,6 +503,42 @@ export const FuzzComposer = forwardRef(function FuzzComposer(
       },
     ],
     [busy, wordlists, setPosition]
+  );
+
+  const wordlistColumns = useMemo(
+    () => [
+      { key: 'name', label: 'Name', type: 'text' },
+      {
+        key: 'size',
+        label: 'Words',
+        type: 'count',
+        render: (w) => (w.size ? formatCount(w.size) : 'Not counted'),
+      },
+      {
+        key: 'source',
+        label: 'From',
+        type: 'text',
+        render: (w) => (WORDLIST_GROUPS.find(([source]) => source === w.source) || ['', ''])[1],
+      },
+      ...(isAdmin ? [{
+        key: 'actions',
+        label: '',
+        type: 'text',
+        sortable: false,
+        render: (w) => w.source === 'uploaded' && (
+          <Button
+            tier="link"
+            size="sm"
+            aria-label={`Delete ${w.name}`}
+            disabled={wordlistBusy}
+            onClick={() => setWordlistToDelete(w)}
+          >
+            Delete
+          </Button>
+        ),
+      }] : []),
+    ],
+    [isAdmin, wordlistBusy]
   );
 
   if (loading) {
@@ -627,13 +728,74 @@ export const FuzzComposer = forwardRef(function FuzzComposer(
         <section style={{ display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden' }}>
           <div className="af-a6-pane-head">
             <span>Request editor</span>
-            {selected && (
-              <Button tier="secondary" size="sm" disabled={busy} onClick={markPosition}>
-                Mark position
+            <div className="af-a5-inline">
+              <Button
+                tier="secondary"
+                size="sm"
+                aria-expanded={wordlistsOpen}
+                onClick={() => {
+                  if (!wordlistsOpen) loadWordlists();
+                  setWordlistNote(null);
+                  setWordlistsOpen(!wordlistsOpen);
+                }}
+              >
+                Wordlists
               </Button>
-            )}
+              {selected && (
+                <Button tier="secondary" size="sm" disabled={busy} onClick={markPosition}>
+                  Mark position
+                </Button>
+              )}
+            </div>
           </div>
           <div className="af-a6-scroll">
+            {wordlistsOpen && (
+              <div className="af-a5-stack" role="region" aria-label="Wordlists">
+                <div className="af-a5-split-head">
+                  <span className="af-a5-hint">
+                    {isAdmin
+                      ? 'Upload a text file with one word on each line, up to 64 MB. Files ending in .txt that you copy into the wordlists folder are listed too.'
+                      : 'Ask an admin to upload a list, or to copy a .txt file into the wordlists folder.'}
+                  </span>
+                  {isAdmin && (
+                    <Button
+                      tier="primary"
+                      size="sm"
+                      busy={wordlistBusy && !wordlistToDelete}
+                      busyLabel="Uploading\u2026"
+                      onClick={() => wordlistFileRef.current?.click()}
+                    >
+                      Upload wordlist
+                    </Button>
+                  )}
+                </div>
+                <input
+                  ref={wordlistFileRef}
+                  type="file"
+                  accept=".txt,text/plain"
+                  aria-label="Wordlist file"
+                  style={{ display: 'none' }}
+                  onChange={(e) => uploadWordlist(e.target.files?.[0])}
+                />
+                {wordlistNote && <Callout tone={wordlistNote.tone} compact>{wordlistNote.text}</Callout>}
+                <InlineConfirm
+                  open={Boolean(wordlistToDelete)}
+                  title={`Delete ${wordlistToDelete?.name || 'this wordlist'}?`}
+                  body="Rounds that use this list will not run until you choose another one. This cannot be undone."
+                  confirmLabel="Delete wordlist"
+                  pending={wordlistBusy}
+                  onCancel={() => setWordlistToDelete(null)}
+                  onConfirm={deleteWordlist}
+                />
+                <DataTable
+                  tableId="ffuf-wordlists"
+                  rows={wordlists}
+                  columns={wordlistColumns}
+                  rowKey={(w) => w.id}
+                  filter={false}
+                />
+              </div>
+            )}
             {!selected ? (
               <div className="af-a5-hint">
                 Pick an endpoint on the left to start a round from what the application sent, or add a blank request.

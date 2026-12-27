@@ -411,7 +411,7 @@ func TestFlowDetectionRefusesMalformedMethodTokens(t *testing.T) {
 // sent - which reads exactly like a tested endpoint unless the plan says otherwise.
 func TestFlowDetectionSendsRecordedBodies(t *testing.T) {
 	scope := flowDetectScope("app.example.com")
-	cfg := flowDetectCfg(t, FlowDetectionConfig{Methods: []string{"POST"}})
+	cfg := flowDetectCfg(t, FlowDetectionConfig{Methods: []string{"POST"}, IncludeWrites: true})
 
 	plan := buildFlowDetectionPlan([]flowDetectionCandidate{
 		{URL: "https://app.example.com/api/claims", Method: "POST", Source: "consolidated",
@@ -462,7 +462,7 @@ func TestFlowDetectionBodiesCanBeTurnedOff(t *testing.T) {
 	off := false
 	scope := flowDetectScope("app.example.com")
 	cfg := flowDetectCfg(t, FlowDetectionConfig{
-		Methods: []string{"POST"}, SendRecordedBodies: &off,
+		Methods: []string{"POST"}, SendRecordedBodies: &off, IncludeWrites: true,
 	})
 
 	plan := buildFlowDetectionPlan([]flowDetectionCandidate{
@@ -481,6 +481,74 @@ func TestFlowDetectionBodiesCanBeTurnedOff(t *testing.T) {
 	}
 	if !strings.Contains(plan.BodyNote, "empty body") {
 		t.Errorf("the plan must say the bodies are empty, got %q", plan.BodyNote)
+	}
+}
+
+// With "Replay recorded writes" off, a recorded checkout or sign-up POST was sent again, because only
+// PUT, PATCH, DELETE and names like createOrder counted as writes.
+func TestFlowDetectionHoldsBackPostsThatAreNotReads(t *testing.T) {
+	reads := map[string]string{
+		"/api/users/search":     `{"query":"shoes"}`,
+		"/api/listProjects":     "",
+		"/v1/users:batchGet":    "",
+		"/index/_search":        `{"size":1}`,
+		"/graphql":              `{"query":"query Me { me { id } }"}`,
+		"/graphql/short":        `{"query":"{ me(note: \"} mutation {\") { id } }"}`,
+		"/graphql/fragments":    `{"query":"# mutation\nfragment F on User { id } query { me { ...F } }"}`,
+		"/graphql/batch":        `[{"query":"{ a }"},{"query":"query B($m: Int) { b(mutation: $m) }"}]`,
+		"/api/orders/get-total": "",
+	}
+	writes := map[string]string{
+		"/checkout":              `{"card":1}`,
+		"/account/settings":      `{"newsletter":true}`,
+		"/login":                 "user=a",
+		"/api/orders":            "",
+		"/":                      "",
+		"/api/getOrCreateUser":   "",
+		"/api/searchAndDelete":   "",
+		"/api/listing":           "",
+		"/api/query":             `{"query":"DELETE FROM users"}`,
+		"/graphql/change":        `{"query":"mutation { pay }"}`,
+		"/graphql/two":           `{"query":"query A { a } mutation B { b }"}`,
+		"/graphql/mixed/search":  `[{"query":"{ a }"},{"query":"mutation { b }"}]`,
+		"/graphql/persisted":     `{"operationName":"Pay","extensions":{"persistedQuery":{"sha256Hash":"ab"}}}`,
+		"/api/createDefault/":    "",
+		"/UserService/SetLocale": "",
+	}
+	var candidates []flowDetectionCandidate
+	for _, group := range []map[string]string{reads, writes} {
+		for path, body := range group {
+			candidates = append(candidates, flowDetectionCandidate{URL: "https://app.example.com" + path, Method: "POST", Body: body})
+		}
+	}
+	candidates = append(candidates, flowDetectionCandidate{URL: "https://app.example.com/orders", Method: "GET"},
+		flowDetectionCandidate{URL: "https://app.example.com/cache", Method: "PURGE"})
+	scope := flowDetectScope("app.example.com")
+	methods := []string{"GET", "POST", "PURGE"}
+
+	plan := buildFlowDetectionPlan(candidates, flowDetectCfg(t, FlowDetectionConfig{Methods: methods}), nil, nil, scope)
+	sent := map[string]bool{}
+	for _, target := range plan.Targets {
+		sent[target.Method+" "+target.Path] = true
+	}
+	for path := range reads {
+		if !sent["POST "+path] {
+			t.Errorf("POST %s only reads and should be sent", path)
+		}
+	}
+	for path := range writes {
+		skip := flowDetectSkipFor(plan, "https://app.example.com"+path)
+		if sent["POST "+path] || skip == nil || skip.Reason != "write_op" || !strings.Contains(skip.Detail, "Replay recorded writes") {
+			t.Errorf("POST %s should be held back with its reason, got %+v", path, skip)
+		}
+	}
+	if !sent["GET /orders"] || sent["PURGE /cache"] {
+		t.Errorf("GET should be sent and PURGE held back: %v", sent)
+	}
+
+	on := buildFlowDetectionPlan(candidates, flowDetectCfg(t, FlowDetectionConfig{Methods: methods, IncludeWrites: true}), nil, nil, scope)
+	if on.RequestCount != len(candidates) {
+		t.Errorf("with the switch on everything should be sent, got %d of %d", on.RequestCount, len(candidates))
 	}
 }
 

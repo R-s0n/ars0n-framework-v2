@@ -31,7 +31,7 @@ summary: Old and new files, and what happens to duplicates.
 
 - **v1.0 and v2.0 `.rs0n` files:** Both older `1.0` exports and current `2.0` exports load cleanly, reporting exact inserted row counts. Older files that had two unfinished auto scans on one target are handled without dropping rows.
 - **Parent-child links (`parent_id`):** Imports run a two-pass parent resolution. If both a parent target and its child target are in the file (or the parent already exists in your database), the link is preserved; if a child's parent is missing, the child imports cleanly as a top-level target (`parent_id = NULL`).
-- **Importing your own redacted export back into the same install:** If a `.rs0n` file has `[REDACTED]` placeholders for tokens, cookies, or passwords, re-importing it does **not** overwrite existing real credentials already stored in your database.
+- **Importing your own redacted export back into the same install:** If a `.rs0n` file has `[REDACTED-...]` marks in place of tokens, cookies, or passwords, re-importing it does **not** overwrite existing real credentials already stored in your database.
 - **Duplicates:** Matching target IDs and existing records are merged safely without duplicating scope targets or corrupting tables outside the strict import allowlist.
 
 ## Check that it worked

@@ -199,7 +199,9 @@ export default function ExportModal({ show, handleClose, onHide, initialSelected
         <div className="af-a5-muted">
           {format === 'csv'
             ? 'Downloads a ZIP of CSVs for the selected targets: one file per database table grouped by workflow, with a manifest.'
-            : `Downloads a compressed .rs0n file with everything recorded for these targets, ready to import into another install.${includeSecrets ? '' : ' Saved tokens, cookies and passwords are left out.'}`}
+            : 'Downloads a compressed .rs0n file with everything recorded for these targets, ready to import into another install.'}
+          {(format === 'csv' || !includeSecrets)
+            && ' Tokens, cookies and passwords are replaced with a mark, also inside recorded requests and responses. Other private data in responses, such as names and e-mail addresses, stays. Look through the file before you share it.'}
         </div>
 
         {format === 'database' && includeSecrets && (

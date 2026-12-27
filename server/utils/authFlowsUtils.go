@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -636,9 +637,15 @@ func replayStepByID(stepID string) error {
 // sendRawRequest parses a raw HTTP request, points it at baseURL, sends it (no redirect follow,
 // TLS verification skipped for test targets) and returns the captured response.
 func sendRawRequest(rawRequest, baseURL string, jar http.CookieJar) (int, map[string][]string, string, float64, error) {
+	status, headers, body, _, elapsed, err := sendRawRequestWithNote(rawRequest, baseURL, jar)
+	return status, headers, body, elapsed, err
+}
+
+// sendRawRequestWithNote is sendRawRequest that also says, in its note, when the body is not whole.
+func sendRawRequestWithNote(rawRequest, baseURL string, jar http.CookieJar) (int, map[string][]string, string, string, float64, error) {
 	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(rawRequest)))
 	if err != nil {
-		return 0, nil, "", 0, fmt.Errorf("failed to parse raw request: %w", err)
+		return 0, nil, "", "", 0, fmt.Errorf("failed to parse raw request: %w", err)
 	}
 
 	var bodyBytes []byte
@@ -651,7 +658,7 @@ func sendRawRequest(rawRequest, baseURL string, jar http.CookieJar) (int, map[st
 	if baseURL != "" {
 		u, perr := url.Parse(baseURL)
 		if perr != nil || u.Host == "" {
-			return 0, nil, "", 0, fmt.Errorf("invalid base_url %q", baseURL)
+			return 0, nil, "", "", 0, fmt.Errorf("invalid base_url %q", baseURL)
 		}
 		if u.Scheme != "" {
 			scheme = u.Scheme
@@ -659,7 +666,7 @@ func sendRawRequest(rawRequest, baseURL string, jar http.CookieJar) (int, map[st
 		host = u.Host
 	}
 	if host == "" {
-		return 0, nil, "", 0, fmt.Errorf("no Host header and no base_url; cannot determine target")
+		return 0, nil, "", "", 0, fmt.Errorf("no Host header and no base_url; cannot determine target")
 	}
 
 	hostHeader := req.Host // preserve the pasted Host header for the request
@@ -691,12 +698,12 @@ func sendRawRequest(rawRequest, baseURL string, jar http.CookieJar) (int, map[st
 	resp, err := client.Do(req)
 	elapsed := float64(time.Since(start).Microseconds()) / 1000.0
 	if err != nil {
-		return 0, nil, "", elapsed, err
+		return 0, nil, "", "", elapsed, err
 	}
 	defer resp.Body.Close()
 
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024)) // cap at 2MB
-	return resp.StatusCode, resp.Header, string(respBody), elapsed, nil
+	body, note := readResponseBody(resp.Body)
+	return resp.StatusCode, resp.Header, body, note, elapsed, nil
 }
 
 // dropCookiesTheJarSends takes the names the jar is about to send out of the request's own Cookie
@@ -744,6 +751,7 @@ func normalizeRawRequest(raw string) string {
 	if strings.TrimSpace(raw) == "" {
 		return raw
 	}
+	raw, _ = requestLineAsHTTP11(raw)
 
 	// Split head from body on the FIRST blank line, honouring either framing, and NEVER touch the
 	// body. The old version replaced every \r\n in the whole string, body included, then recomputed
@@ -785,7 +793,7 @@ func normalizeRawRequest(raw string) string {
 // rawRequestProblem returns a human explanation when a pasted request cannot be sent at all, so the
 // operator is told at the moment they save rather than by a confusing response from the target.
 func rawRequestProblem(raw string) string {
-	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(raw)))
+	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(fillPlaceholdersForCheck(raw))))
 	if err != nil {
 		return "This does not parse as an HTTP request: " + err.Error() +
 			". Expected a request line, then headers, then a blank line, then the body."
@@ -794,6 +802,33 @@ func rawRequestProblem(raw string) string {
 		return "The request has no Host header, so there is no way to tell which server to send it to."
 	}
 	return ""
+}
+
+var (
+	reHTTP2RequestLine    = regexp.MustCompile(`(?i)[ \t]HTTP/[23](?:\.0)?[ \t]*$`)
+	rePlaceholderAsTarget = regexp.MustCompile(`^(\S+[ \t]+)(\{\{(?:af|token):)`)
+)
+
+// requestLineAsHTTP11 rewrites HTTP/2 and HTTP/3 in the request line, which is how browsers and
+// proxies copy them, because the parser only knows HTTP/1. The second value says so to the reader.
+func requestLineAsHTTP11(raw string) (string, string) {
+	end := strings.IndexAny(raw, "\r\n")
+	if end < 0 {
+		end = len(raw)
+	}
+	at := reHTTP2RequestLine.FindStringIndex(raw[:end])
+	if at == nil {
+		return raw, ""
+	}
+	version := strings.TrimSpace(raw[at[0]:end])
+	return raw[:at[0]] + " HTTP/1.1" + raw[end:], "The request line says " + version + ". It was sent as HTTP/1.1"
+}
+
+// fillPlaceholdersForCheck puts a harmless value where a {{af:NAME}} or {{token:NAME}} stands, so the
+// syntax check looks at the request as it will be sent. "GET {{af:next}} HTTP/1.1" is a good request.
+func fillPlaceholdersForCheck(raw string) string {
+	raw = rePlaceholderAsTarget.ReplaceAllString(raw, "$1/$2")
+	return tokenVarPattern.ReplaceAllString(authFlowVarPattern.ReplaceAllString(raw, "11"), "11")
 }
 
 // resolveBaseURL decides which server a step is actually sent to.
