@@ -269,7 +269,7 @@ func NucleiBodyRecord(v VectorInput) (string, error) {
 	}
 	body := ""
 	if v.InsertionPoint == "body" {
-		body = cmdiBodyFor(v)
+		body = vectorBodyFor(v)
 	}
 
 	record := map[string]any{
@@ -331,6 +331,11 @@ func SSRFmapRawRequest(v VectorInput) string {
 	switch v.InsertionPoint {
 	case "query":
 		return addRequestQuery(raw, v)
+	case "body":
+		head, sep, _ := splitRawRequestHeadBody(raw)
+		if body := vectorBodyFor(v); sep != "" && body != v.Body {
+			return refreshContentLength(head + sep + body)
+		}
 	case "header":
 		present := observedRequestValues(raw, "header")
 		for _, name := range v.Parameters {
@@ -424,7 +429,7 @@ func rebuiltRawRequest(v VectorInput) string {
 	}
 
 	if v.InsertionPoint == "body" {
-		body := cmdiBodyFor(v)
+		body := vectorBodyFor(v)
 		contentType := v.ContentType
 		if contentType == "" {
 			contentType = "application/x-www-form-urlencoded"

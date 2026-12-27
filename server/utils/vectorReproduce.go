@@ -751,7 +751,12 @@ func jsonWithValue(document, name, value string) (string, bool) {
 }
 
 func formWithValue(form, name, value string) string {
-	field := url.QueryEscape(name) + "=" + url.QueryEscape(value)
+	return formWithText(form, name, url.QueryEscape(value))
+}
+
+// formWithText gives one field an already encoded value and leaves the rest of the form as written.
+func formWithText(form, name, encoded string) string {
+	field := url.QueryEscape(name) + "=" + encoded
 	var pairs []string
 	placed := false
 	for _, pair := range strings.Split(form, "&") {

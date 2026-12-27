@@ -612,7 +612,8 @@ func vectorsFromEndpoints(ctx context.Context, scopeTargetID string) (vectorSour
 		       COALESCE(e.domain,''), e.port, COALESCE(e.path,'/'), COALESCE(e.scheme,'https'),
 		       COALESCE(e.sources,'{}'), p.param_type, array_agg(DISTINCT p.param_name),
 		       COALESCE(jsonb_object_agg(p.param_name, p.example_values->>0)
-		           FILTER (WHERE COALESCE(p.example_values->>0,'') <> ''), '{}')
+		           FILTER (WHERE COALESCE(p.example_values->>0,'') <> ''), '{}'),
+		       COALESCE(e.headers::text,'{}'), COALESCE(e.request_body,'')
 		FROM consolidated_url_endpoints e
 		JOIN consolidated_url_parameters p ON p.endpoint_id = e.id
 		WHERE e.scope_target_id = $1
@@ -621,8 +622,7 @@ func vectorsFromEndpoints(ctx context.Context, scopeTargetID string) (vectorSour
 		  AND COALESCE(e.override_status, e.validation_status, '') <> 'ruled_out'
 		  AND upper(COALESCE(e.method,'GET')) NOT IN ('OPTIONS','HEAD')
 		  AND COALESCE(p.param_name,'') <> ''
-		GROUP BY e.url, e.method, e.method_confidence, e.domain, e.port, e.path, e.scheme,
-		         e.sources, p.param_type`, scopeTargetID)
+		GROUP BY e.id, p.param_type`, scopeTargetID)
 	if err != nil {
 		return out, err
 	}
@@ -633,8 +633,9 @@ func vectorsFromEndpoints(ctx context.Context, scopeTargetID string) (vectorSour
 		var port *int
 		var sources, names []string
 		var examples map[string]string
+		var headers, body string
 		if rows.Scan(&rawURL, &method, &confidence, &domain, &port, &path, &scheme,
-			&sources, &paramType, &names, &examples) != nil {
+			&sources, &paramType, &names, &examples, &headers, &body) != nil {
 			continue
 		}
 		out.Seen++
@@ -663,12 +664,35 @@ func vectorsFromEndpoints(ctx context.Context, scopeTargetID string) (vectorSour
 		if len(v.Sources) == 0 {
 			v.Sources = []string{"crawl"}
 		}
+		if point == "body" {
+			v.RawRequest = requestWithExampleValues(method, rawURL, headers, body, examples)
+		}
 		if ins, err := upsertAttackVector(ctx, scopeTargetID, v); err == nil && ins {
 			out.Added++
 		}
 	}
 
 	return out, nil
+}
+
+// requestWithExampleValues is the request an endpoint was seen to take, with a value for every body
+// parameter one was seen for. A parameter without one is left out here and given a default, which the
+// scan then says, when the request is sent.
+func requestWithExampleValues(method, rawURL, headers, body string, examples map[string]string) string {
+	in := VectorInput{Body: body, ObservedValues: map[string]string{}}
+	in.ContentType, _ = rawRequestBody(buildRawRequest(method, rawURL, headers, "", ""))
+	for name, value := range examples {
+		// Consolidation keeps a nested value as Go prints it, which is not a value anybody sent.
+		if !strings.HasPrefix(value, "map[") && !strings.HasPrefix(value, "[") {
+			in.Parameters = append(in.Parameters, name)
+			in.ObservedValues[name] = value
+		}
+	}
+	sort.Strings(in.Parameters)
+	if body = vectorBodyFor(in); strings.TrimSpace(body) == "" {
+		return ""
+	}
+	return buildRawRequest(method, rawURL, headers, body, "application/x-www-form-urlencoded")
 }
 
 // urlWithExampleValues puts back the query values consolidation keeps beside the URL and not in it.

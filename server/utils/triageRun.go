@@ -875,6 +875,12 @@ func buildTriagePlan(ctx context.Context, scopeTargetID string, settings TriageI
 		// Left templated when no real value was observed, because triage refuses such a vector by
 		// name rather than sending a canary as part of the route.
 		composed := in.targetURLOn(in.observedBaseURL())
+		var invented map[string]string
+		if v.InsertionPoint == "body" {
+			// A body parameter with no recorded body still has to be asked about.
+			v.RawRequest = SSRFmapRawRequest(in)
+			_, invented = in.completeBody()
+		}
 		ctype, _ := triageRequestContentTypeAndBody([]byte(v.RawRequest))
 		rows = append(rows, triageVectorRow{
 			ID:             v.ID,
@@ -884,6 +890,7 @@ func buildTriagePlan(ctx context.Context, scopeTargetID string, settings TriageI
 			InsertionPoint: triage.SlotKind(v.InsertionPoint),
 			Parameters:     parameterNames[v.ID],
 			RawRequest:     []byte(v.RawRequest),
+			Invented:       invented,
 			MediaType:      triage.MediaType(strings.ToLower(strings.TrimSpace(strings.Split(ctype, ";")[0]))),
 		})
 		evidence[v.ID] = triage.SlotEvidence{

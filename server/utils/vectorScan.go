@@ -993,6 +993,12 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 	// The address is part of what a tool prints and reports, so everything kept from this run goes
 	// through here. The caller stores it.
 	defer func() {
+		if note := input.defaultsNote(); note != "" {
+			warned = append(warned, note)
+			for i := range found {
+				found[i].Evidence = strings.TrimSpace(found[i].Evidence + "\n" + note)
+			}
+		}
 		hideQueryCredentials(input, found, warned, &failed)
 	}()
 	// SSRFmap escalates to the cloud metadata readers when the finding that unlocked it proved a
