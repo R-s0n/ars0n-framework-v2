@@ -298,6 +298,20 @@ export const coverageReadout = (status) => {
   };
 };
 
+const FINISHED_AS = {
+  completed: 'Finished',
+  incomplete: 'Not complete',
+  cancelled: 'Cancelled',
+  error: 'Failed',
+};
+
+// The first sentence of what the run says about itself, for a run that did not answer its plan.
+const whyNotComplete = (status) => {
+  if (status.status === 'completed') return '';
+  const [first] = String(status.error || '').trim().split(/(?<=[.!?])\s/);
+  return first || '';
+};
+
 export const runHeadline = (status) => {
   if (!status || !status.hasRun) {
     return {
@@ -345,10 +359,12 @@ export const runHeadline = (status) => {
   return {
     kind: 'finished',
     tone: r.worthScanning > 0 ? ACCENT : UNKNOWN,
-    title: `Finished: ${fmt(r.worthScanning)} worth scanning, ${fmt(r.ruledOut)} ruled out, ${tail}.`,
-    detail: r.worthScanning > 0
-      ? 'Open Pointers for the evidence and the tool to point at each one.'
-      : '',
+    title: `${FINISHED_AS[status.status] || 'Finished'}: ${fmt(r.worthScanning)} worth scanning, `
+      + `${fmt(r.ruledOut)} ruled out, ${tail}.`,
+    detail: [
+      whyNotComplete(status),
+      r.worthScanning > 0 ? 'Open Pointers for the evidence and the tool to point at each one.' : '',
+    ].filter(Boolean).join(' '),
   };
 };
 

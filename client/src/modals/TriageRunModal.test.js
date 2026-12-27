@@ -504,6 +504,18 @@ test('the headline leads with progress and findings, and says clean only when th
   expect(runHeadline(normalizeTriageStatus({ ...perfect, renders_as_clean: false })).kind)
     .toBe('finished');
   expect(runHeadline(normalizeTriageStatus({ run: null })).kind).toBe('no_run');
+
+  const stopped = runHeadline(normalizeTriageStatus({
+    ...EXAM_STATUS,
+    run: {
+      ...EXAM_STATUS.run,
+      status: 'incomplete',
+      error: 'The run stopped early because the target stopped answering. 8 of 16 questions were not asked.',
+    },
+  }));
+  expect(stopped.title).toMatch(/^Not complete: /);
+  expect(stopped.detail).toMatch(/^The run stopped early because the target stopped answering\. ?/);
+  expect(stopped.detail).not.toMatch(/8 of 16/);
 });
 
 test('the lede says what triage is for without naming a single internal state', () => {

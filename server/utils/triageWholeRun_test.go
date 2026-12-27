@@ -7,12 +7,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/gorilla/mux"
 
 	"ars0n-framework-v2-server/utils/triage"
 )
@@ -204,8 +208,8 @@ func (r *runTarget) mustNotReflect(seen map[string]int, mu *sync.Mutex, reads ma
 	if err != nil {
 		r.t.Fatalf("start the reflection probe: %v", err)
 	}
-	if !waitForReflectionRun(r.ctx, run) {
-		r.t.Fatal("the reflection probe did not finish")
+	if status, message := waitForReflectionRun(r.ctx, run); status != "completed" {
+		r.t.Fatalf("the reflection probe ended as %q: %s", status, message)
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -215,4 +219,264 @@ func (r *runTarget) mustNotReflect(seen map[string]int, mu *sync.Mutex, reads ma
 			r.t.Errorf("the reflection probe sent %d requests to %s", n, name)
 		}
 	}
+}
+
+// hangUp closes the connection without an answer, as a target that went offline does.
+func hangUp(w http.ResponseWriter) {
+	if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+		conn.Close()
+	}
+}
+
+// echoUnsafe is a page that prints its input without escaping it.
+func echoUnsafe(w http.ResponseWriter, req *http.Request) {
+	w.Header().Set("Content-Type", "text/html")
+	fmt.Fprintf(w, "<html><body><p>%s</p></body></html>", req.URL.Query().Get("q"))
+}
+
+func noneClean(t *testing.T, target *runTarget, rows []TriageVerdictRow, where string) {
+	t.Helper()
+	for _, row := range rows {
+		if target.vectors[row.VectorID] == where && row.Verdict.State.Kind() == triage.StateKindNegative {
+			t.Errorf("%s %s is %s: %s", where, row.Verdict.Class, row.Verdict.State, row.Verdict.Reason)
+		}
+	}
+}
+
+func hasPositive(target *runTarget, rows []TriageVerdictRow, where string) bool {
+	for _, row := range rows {
+		if target.vectors[row.VectorID] == where && row.Verdict.State.Kind() == triage.StateKindPositive {
+			return true
+		}
+	}
+	return false
+}
+
+// A target that stops answering ends the run, and the run says so first.
+func TestInvestigateSaysThatTheTargetStoppedAnswering(t *testing.T) {
+	var sent atomic.Int32
+	target := newRunTarget(t, func(w http.ResponseWriter, req *http.Request) {
+		if sent.Add(1) > 40 {
+			hangUp(w)
+			return
+		}
+		fmt.Fprint(w, "<html><body><p>1 item</p></body></html>")
+	},
+		recordedInput{method: "GET", target: "/a?q=chair", point: "query", param: "q"},
+		recordedInput{method: "GET", target: "/b?q=chair", point: "query", param: "q"},
+		recordedInput{method: "GET", target: "/c?q=chair", point: "query", param: "q"},
+		recordedInput{method: "GET", target: "/d?q=chair", point: "query", param: "q"},
+	)
+	status, message, rows := target.finish(target.start(quickSettings(triage.ClassSQL, triage.ClassXSSReflected,
+		triage.ClassTraversal, triage.ClassCMDI)))
+	if status != TriageRunIncomplete || !strings.HasPrefix(message, "The run stopped early because the target stopped answering.") {
+		t.Errorf("the run is %s: %s", status, message)
+	}
+	unasked := 0
+	for _, row := range rows {
+		if row.Verdict.State == triage.StateNotRun && strings.Contains(row.Verdict.Reason, "the target stopped answering") {
+			unasked++
+		}
+	}
+	if unasked < 8 {
+		t.Errorf("%d inputs say that the target stopped answering, want at least the 8 of the last two pages", unasked)
+	}
+	if n := sent.Load(); n > 90 {
+		t.Errorf("%d requests were sent to a target that was gone after 40", n)
+	}
+}
+
+// One page that stops answering must not end the run for the others.
+func TestInvestigateLeavesOutOnePageInTrouble(t *testing.T) {
+	var sent atomic.Int32
+	target := newRunTarget(t, func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/a-report" && sent.Add(1) > 8 {
+			hangUp(w)
+			return
+		}
+		echoUnsafe(w, req)
+	},
+		recordedInput{method: "GET", target: "/z-home?q=chair", point: "query", param: "q"},
+		recordedInput{method: "GET", target: "/a-report?q=chair", point: "query", param: "q"},
+		recordedInput{method: "GET", target: "/b-search?q=chair", point: "query", param: "q"},
+		recordedInput{method: "GET", target: "/c-search?q=chair", point: "query", param: "q"},
+	)
+	status, message, rows := target.finish(target.start(quickSettings(triage.ClassSQL, triage.ClassXSSReflected,
+		triage.ClassTraversal, triage.ClassCMDI)))
+	if status != TriageRunIncomplete || !strings.Contains(message, "/a-report stopped answering, so it was left out and the other pages were tested.") {
+		t.Errorf("the run is %s: %s", status, message)
+	}
+	for _, page := range []string{"GET /z-home", "GET /b-search", "GET /c-search"} {
+		if !hasPositive(target, rows, page) {
+			t.Errorf("the page %s prints its input as it is, and the run found nothing", page)
+		}
+	}
+	noneClean(t, target, rows, "GET /a-report")
+}
+
+// An answer of 429 is about the number of requests, never about the payload.
+func TestInvestigateNeverCallsARefusedRequestClean(t *testing.T) {
+	var sent atomic.Int32
+	target := newRunTarget(t, func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/limited" && sent.Add(1) > 6 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			fmt.Fprint(w, "slow down")
+			return
+		}
+		fmt.Fprint(w, "<html><body><p>1 item</p></body></html>")
+	},
+		recordedInput{method: "GET", target: "/limited?q=chair", point: "query", param: "q"},
+		recordedInput{method: "GET", target: "/free?q=chair", point: "query", param: "q"},
+	)
+	_, message, rows := target.finish(target.start(quickSettings()))
+	if !strings.Contains(message, "The target answered 429 or 503 to ") {
+		t.Errorf("the run does not say that the target refused requests: %s", message)
+	}
+	noneClean(t, target, rows, "GET /limited")
+	if hasPositive(target, rows, "GET /limited") {
+		t.Error("a 429 was used as evidence for a finding")
+	}
+	clean := 0
+	for _, row := range rows {
+		if target.vectors[row.VectorID] == "GET /free" && row.Verdict.State == triage.StateClean {
+			clean++
+		}
+	}
+	if clean == 0 {
+		t.Error("the page without a limit has no clean answer")
+	}
+}
+
+// Cancel ends Investigate in the reflection phase and in the attack phase, within one request.
+func TestCancelStopsInvestigateInEveryPhase(t *testing.T) {
+	var sent atomic.Int32
+	target := newRunTarget(t, func(w http.ResponseWriter, req *http.Request) {
+		sent.Add(1)
+		echoUnsafe(w, req)
+	},
+		recordedInput{method: "GET", target: "/a?q=chair", point: "query", param: "q"},
+		recordedInput{method: "GET", target: "/b?q=chair", point: "query", param: "q"},
+		recordedInput{method: "GET", target: "/c?q=chair", point: "query", param: "q"},
+	)
+	call := func(h http.HandlerFunc) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h(w, mux.SetURLVars(httptest.NewRequest("POST", "/", nil), map[string]string{"scope_target_id": target.id}))
+		return w
+	}
+	waitUntil := func(what string, ok func() bool) {
+		t.Helper()
+		for end := time.Now().Add(30 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("timed out waiting until %s", what)
+			}
+		}
+	}
+	latest := func(columns string) (a, b string) {
+		_ = dbPool.QueryRow(target.ctx, `SELECT `+columns+` FROM triage_runs WHERE scope_target_id = $1 ORDER BY created_at DESC LIMIT 1`,
+			target.id).Scan(&a, &b)
+		return a, b
+	}
+
+	triageSaveSettings(t, target.ctx, target.id, quickSettings())
+	if w := call(StartInvestigateHandler); w.Code != http.StatusOK {
+		t.Fatalf("Investigate did not start: %s", w.Body)
+	}
+	if w := call(CancelReflectionProbeHandler); w.Code != http.StatusOK {
+		t.Fatalf("cancel: %d %s", w.Code, w.Body)
+	}
+	waitUntil("the attack phase is recorded", func() bool { phase, _ := latest("phase, status"); return phase != "" })
+	phase, reason := latest("phase, COALESCE(error, '')")
+	if phase != TriagePhaseNotStarted || !strings.Contains(reason, "cancelled by the user") {
+		t.Errorf("after a cancel in the first phase the attack phase is %q: %s", phase, reason)
+	}
+	before := sent.Load()
+	time.Sleep(time.Second)
+	if n := sent.Load(); n != before {
+		t.Errorf("%d requests were sent after the cancel", n-before)
+	}
+
+	// The baseline of the first page, and later the middle of the attack requests.
+	for _, after := range []int32{1, 40} {
+		s := quickSettings()
+		s.Pacing.RequestsPerSecond = 50
+		sent.Store(0)
+		run := target.start(s)
+		waitUntil("the run sends", func() bool { return sent.Load() >= after })
+		if w := call(CancelTriageRunHandler); w.Code != http.StatusOK {
+			t.Fatalf("cancel: %d %s", w.Code, w.Body)
+		}
+		before := sent.Load()
+		status, message, rows := target.finish(run)
+		if status != TriageRunCancelled || !strings.Contains(message, "Cancelled after") {
+			t.Errorf("the run is %s: %s", status, message)
+		}
+		if n := sent.Load() - before; n > 2 {
+			t.Errorf("%d requests were sent after the cancel at request %d", n, after)
+		}
+		if after == 1 {
+			for _, row := range rows {
+				if k := row.Verdict.State.Kind(); k == triage.StateKindNegative || strings.Contains(row.Verdict.Reason, "baseline_unstable") {
+					t.Errorf("%s was not tested and is %s: %s", row.Verdict.Class, row.Verdict.State, row.Verdict.Reason)
+				}
+			}
+		}
+	}
+}
+
+// triagePointers lists the pointers a user sees from Investigate as "METHOD /path CLASS".
+func (r *runTarget) triagePointers() (list []string, note string) {
+	r.t.Helper()
+	body := pointersGET(r.t, r.id)
+	for _, raw := range body["pointers"].([]any) {
+		if p := raw.(map[string]any); p["source"] == PointerSourceTriage {
+			list = append(list, fmt.Sprintf("%s %v", r.vectors[p["vector_id"].(string)], p["attack_class"]))
+		}
+	}
+	sort.Strings(list)
+	note, _ = pointersTriageCoverage(r.t, body)["note"].(string)
+	return list, note
+}
+
+// What a run found stays until its input was answered again, and one bug is listed once.
+func TestAFindingStaysUntilItsInputIsAnsweredAgain(t *testing.T) {
+	var fixed atomic.Bool
+	pages := plainBugServer(t).Config.Handler
+	target := newRunTarget(t, func(w http.ResponseWriter, req *http.Request) {
+		if fixed.Load() {
+			req.URL.Path = map[string]string{"/ping-cookie": "/ping-cookie-safe", "/quoted": "/bound"}[req.URL.Path]
+		}
+		pages.ServeHTTP(w, req)
+	},
+		recordedInput{method: "GET", target: "/ping-cookie", point: "cookie", param: "host", header: "Cookie: host=192.0.2.1"},
+		recordedInput{method: "GET", target: "/quoted?q=hello", point: "query", param: "q"},
+	)
+	expect := func(when string, want ...string) string {
+		t.Helper()
+		got, note := target.triagePointers()
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: the pointers are %q, want %q", when, got, want)
+		}
+		return note
+	}
+	settings := quickSettings(triage.ClassSQL, triage.ClassCMDI)
+	both := []string{"GET /ping-cookie CMDI", "GET /quoted SQL"}
+
+	target.finish(target.start(settings))
+	expect("after the first run", both...)
+
+	run := target.start(settings)
+	if _, err := dbPool.Exec(target.ctx, `UPDATE triage_runs SET cancel_requested = TRUE WHERE id = $1`, run); err != nil {
+		t.Fatal(err)
+	}
+	target.finish(run)
+	if note := expect("after a cancelled run", both...); !strings.Contains(note, "2 of the pointers here come from earlier runs") {
+		t.Errorf("the note does not say where the pointers come from: %s", note)
+	}
+
+	target.finish(target.start(quickSettings(triage.ClassTraversal)))
+	expect("after a run with another class", both...)
+
+	fixed.Store(true)
+	target.finish(target.start(settings))
+	expect("after the bugs were fixed")
 }
