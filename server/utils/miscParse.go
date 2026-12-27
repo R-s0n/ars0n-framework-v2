@@ -3,8 +3,9 @@ package utils
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"regexp"
-	"strconv"
+	"slices"
 	"strings"
 )
 
@@ -91,7 +92,7 @@ func parseUploadBypassOutput(stdout, report string, row vectorRow) []VectorFindi
 	return findings
 }
 
-// jwtToolIncomplete says why jwt_tool stopped before it tried anything. It prints the reason and exits
+// jwtToolIncomplete says why jwt_tool stopped before it tried everything. It prints the reason and exits
 // 1, and the token itself was then reported as the only result.
 func jwtToolIncomplete(stdout, report string) string {
 	text := stripANSI(stdout)
@@ -105,8 +106,125 @@ func jwtToolIncomplete(stdout, report string) string {
 	case strings.Contains(text, "[-] Invalid token:"):
 		_, why, _ := strings.Cut(text, "[-] Invalid token:")
 		return "It could not read this token: " + tailOf(why)
+	case strings.Contains(text, "No dictionary file loaded"):
+		return "It could not read the word list, so the secret was not guessed. Check the path."
+	case strings.Contains(text, "Could not load key file"):
+		return "It could not read the key file, so the secret was not guessed. Check the path."
+	case strings.Contains(text, "[-] File not found"):
+		return "It could not read the public key, so not every check ran. Check the path."
+	// It asks whether to go on at this point and gets no answer, so the checks never start.
+	case strings.Contains(text, "Valid and missing token requests return the same Status Code"):
+		return "The page answers with the same status code with and without the token. Set \"Text that " +
+			"shows the token was accepted\", then run it again."
+	case strings.Contains(text, "Original token not working after invalid submission"):
+		return "The target stopped accepting the original token after a changed one was sent. Record a " +
+			"new login, then run it again."
 	}
 	return ""
+}
+
+// jwtAnswer is one request that jwt_tool sent. canary is the text it found in the page, if any.
+type jwtAnswer struct{ sent, code, bytes, canary string }
+
+const jwtBrokenSignature = "Broken signature"
+
+// original reports whether the request carried the unchanged token, which the target has to accept.
+func (a jwtAnswer) original() bool {
+	return hasAnyPrefix(a.sent, []string{"Sending token", "Prescan: original token",
+		"Prescan: repeat original token", "Persistence check"})
+}
+
+func (a jwtAnswer) withoutToken() bool { return a.sent == "Prescan: no token" }
+
+// accepted reports whether the target took a changed token. looksFor is the text that shows it. Without
+// one a 2xx has to do, and then nothing is proved.
+func (a jwtAnswer) accepted(looksFor string) bool {
+	return !a.original() && !a.withoutToken() &&
+		(a.canary != "" || looksFor == "" && strings.HasPrefix(a.code, "2"))
+}
+
+func jwtAnswers(stdout string) (answers []jwtAnswer) {
+	canary := ""
+	for _, line := range strings.Split(stripANSI(stdout), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		// The canary line comes immediately before the line naming what was sent.
+		if match := jwtCanaryPattern.FindStringSubmatch(line); match != nil {
+			canary = strings.TrimSpace(match[1])
+			continue
+		}
+		if match := jwtResponsePattern.FindStringSubmatch(line); match != nil {
+			// The standard checks name an attack as `Null signature (-X n)`, the attack alone does not, and
+			// they break the signature twice.
+			sent, _, _ := strings.Cut(strings.TrimSpace(match[1]), " (-X ")
+			if sent == "Prescan: Broken signature" {
+				sent = jwtBrokenSignature
+			}
+			answers = append(answers, jwtAnswer{sent: sent, code: match[2], bytes: match[3], canary: canary})
+		}
+		canary = ""
+	}
+	return answers
+}
+
+// jwtInconclusive compares the answers to the original token and to no token at all. Unless the target
+// tells those two apart, the answer to a changed token says nothing.
+func jwtInconclusive(stdout string, row vectorRow) string {
+	answers := jwtAnswers(stdout)
+	accepted := slices.ContainsFunc(answers, func(a jwtAnswer) bool { return a.accepted(row.LooksFor) })
+	for _, a := range answers {
+		switch {
+		case a.withoutToken() && a.canary != "":
+			return "The page shows " + a.canary + " without a token too, so it does not show that a token " +
+				"was accepted. Set a text that only a logged-in user sees, then run it again."
+		case !a.original() || accepted:
+		case row.LooksFor != "" && a.canary == "":
+			return "The page does not show \"" + row.LooksFor + "\" with the original token either (HTTP " +
+				a.code + "). The token may have expired. Record a new login or set another text, then run " +
+				"it again."
+		case a.code == "401" || a.code == "403":
+			return "The target refuses the original token too (HTTP " + a.code + "), so it refuses every " +
+				"changed one. Record a new login, then run it again."
+		}
+	}
+	return ""
+}
+
+// jwtCrackedKeys are the secrets jwt_tool recovered. A long one is on a line of its own.
+func jwtCrackedKeys(text string) (keys []string) {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		key := ""
+		if match := jwtCrackPattern.FindStringSubmatch(strings.TrimSpace(line)); match != nil {
+			key = strings.TrimSpace(match[1])
+		} else if strings.Contains(line, "[+] CORRECT key found:") && i+1 < len(lines) {
+			key = strings.TrimSpace(lines[i+1])
+		}
+		if key != "" && !slices.Contains(keys, key) {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+// jwtOfflineNotes says what the checks that send nothing came to, when they found nothing.
+func jwtOfflineNotes(text string) string {
+	notes := ""
+	if strings.Contains(text, "[-] Key not in dictionary") {
+		notes += "The word list was tried and does not contain the secret. "
+	}
+	if strings.Contains(text, " is not the correct key") {
+		notes += "The password or key that was tried is not the secret. "
+	}
+	if strings.Contains(text, " Signature is VALID") {
+		notes += "The signature belongs to the public key. "
+	}
+	if strings.Contains(text, " Signature is INVALID") {
+		notes += "The signature does not belong to the public key. "
+	}
+	return notes
 }
 
 // parseJWTToolOutput reads jwt_tool's stdout.
@@ -116,78 +234,61 @@ func jwtToolIncomplete(stdout, report string) string {
 // access at all, and printing that is not a finding. Only a line carrying a response separates the
 // two, and only a canary hit turns "the server answered 200" into "the server accepted it".
 func parseJWTToolOutput(stdout, report string, row vectorRow) []VectorFinding {
-	lines := strings.Split(stripANSI(stdout), "\n")
+	text := stripANSI(stdout)
 
 	var findings []VectorFinding
+	for _, key := range jwtCrackedKeys(text) {
+		findings = append(findings, VectorFinding{
+			VectorID: row.ID,
+			Tool:     "jwt-tool",
+			Kind:     "jwt-weak-secret",
+			Severity: "critical",
+			Confidence: "The signing secret is known, so anyone who has it can create valid tokens with any " +
+				"content.",
+			InsertionPoint:  row.InsertionPoint,
+			Method:          row.Method,
+			URL:             row.EvidenceURL,
+			Payload:         key,
+			Evidence:        "Signing key recovered: " + key,
+			DetectionMethod: "jwt_tool",
+			IsGraphQLTarget: row.IsGraphQLTarget,
+		})
+	}
+
+	answers := jwtAnswers(stdout)
+	// A text that is there without a token proves nothing.
+	public := slices.ContainsFunc(answers, func(a jwtAnswer) bool { return a.withoutToken() && a.canary != "" })
+	// A target that does not check the signature takes every changed token, which is one hole and not
+	// hundreds.
+	unchecked := slices.ContainsFunc(answers, func(a jwtAnswer) bool {
+		return a.sent == jwtBrokenSignature && a.canary != ""
+	})
 	var unconfirmed []string
 	seen := map[string]bool{}
-	canaryPending := ""
-
-	for _, raw := range lines {
-		line := strings.TrimSpace(raw)
-		if line == "" {
+	for _, a := range answers {
+		if public || !a.accepted(row.LooksFor) || seen[a.sent] || unchecked && a.sent != jwtBrokenSignature {
 			continue
 		}
-
-		if match := jwtCrackPattern.FindStringSubmatch(line); match != nil {
-			if seen[line] {
-				continue
+		seen[a.sent] = true
+		if a.canary != "" {
+			evidence := a.sent + " was accepted (HTTP " + a.code + ", the answer contains " + a.canary + ")"
+			if unchecked {
+				evidence += ". The target does not check the signature, so it accepts any content."
 			}
-			seen[line] = true
-			findings = append(findings, VectorFinding{
-				VectorID: row.ID,
-				Tool:     "jwt-tool",
-				Kind:     "jwt-weak-secret",
-				Severity: "critical",
-				Confidence: "The signing secret is known, so anyone who has it can create valid tokens with any " +
-					"content.",
-				InsertionPoint:  row.InsertionPoint,
-				Method:          row.Method,
-				URL:             row.EvidenceURL,
-				Payload:         strings.TrimSpace(match[1]),
-				Evidence:        "Signing key recovered: " + strings.TrimSpace(match[1]),
-				DetectionMethod: "jwt_tool",
-				IsGraphQLTarget: row.IsGraphQLTarget,
-			})
-			continue
-		}
-
-		// The canary line comes immediately before the line naming what was sent.
-		if match := jwtCanaryPattern.FindStringSubmatch(line); match != nil {
-			canaryPending = strings.TrimSpace(match[1])
-			continue
-		}
-
-		match := jwtResponsePattern.FindStringSubmatch(line)
-		if match == nil {
-			canaryPending = ""
-			continue
-		}
-		attack, code := strings.TrimSpace(match[1]), match[2]
-		status, _ := strconv.Atoi(code)
-
-		if canaryPending != "" {
-			canary := canaryPending
-			canaryPending = ""
-			key := "confirmed|" + attack
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
 			findings = append(findings, VectorFinding{
 				VectorID: row.ID,
 				Tool:     "jwt-tool",
 				Kind:     "jwt-accepted-forgery",
 				Severity: "critical",
-				Confidence: "The server accepted a changed token: the answer contains " + canary +
+				Confidence: "The server accepted a changed token: the answer contains " + a.canary +
 					", which only a logged-in user should see.",
 				InsertionPoint:  row.InsertionPoint,
 				Method:          row.Method,
 				URL:             firstNonEmpty(row.SentTo, row.EvidenceURL),
-				Payload:         attack,
-				Evidence:        attack + " was accepted (HTTP " + code + ", the answer contains " + canary + ")",
+				Payload:         a.sent,
+				Evidence:        evidence,
 				DetectionMethod: "jwt_tool",
-				InjectType:      attack,
+				InjectType:      a.sent,
 				IsGraphQLTarget: row.IsGraphQLTarget,
 			})
 			continue
@@ -196,12 +297,12 @@ func parseJWTToolOutput(stdout, report string, row vectorRow) []VectorFinding {
 		// A 2xx with no canary to check it against. Collected and reported once for the whole run
 		// rather than once per attack, because an endpoint that answers 2xx to everything would
 		// otherwise produce a screenful of identical criticals that all mean "we do not know".
-		if status >= 200 && status < 300 && !seen["unconfirmed|"+attack] {
-			seen["unconfirmed|"+attack] = true
-			unconfirmed = append(unconfirmed, attack+" (HTTP "+code+", "+match[3]+" bytes)")
-		}
+		unconfirmed = append(unconfirmed, a.sent+" (HTTP "+a.code+", "+a.bytes+" bytes)")
 	}
 
+	if n := len(unconfirmed) - 20; n > 0 {
+		unconfirmed = append(unconfirmed[:20], fmt.Sprintf("and %d more", n))
+	}
 	if len(unconfirmed) > 0 {
 		findings = append(findings, VectorFinding{
 			VectorID: row.ID,
@@ -230,6 +331,7 @@ func parseJWTToolOutput(stdout, report string, row vectorRow) []VectorFinding {
 		if issuer != "" {
 			evidence += ", issued by " + issuer
 		}
+		evidence += ". " + jwtOfflineNotes(text)
 		return []VectorFinding{{
 			VectorID:       row.ID,
 			Tool:           "jwt-tool",
@@ -243,7 +345,7 @@ func parseJWTToolOutput(stdout, report string, row vectorRow) []VectorFinding {
 			// which made the row useless: a JWT cannot be decoded, replayed or checked against an
 			// issuer from its first six characters, and this finding exists precisely so the
 			// operator has the token in front of them.
-			Evidence:        evidence + ". " + row.RawRequest,
+			Evidence:        evidence + row.RawRequest,
 			DetectionMethod: "jwt_tool",
 			InjectType:      alg,
 			IsGraphQLTarget: row.IsGraphQLTarget,

@@ -215,6 +215,38 @@ func TestWCVSReportsWhenNoCacheWasFound(t *testing.T) {
 	}
 }
 
+func TestWCVSThatSentNothingIsNotClean(t *testing.T) {
+	for _, tc := range []struct{ stdout, report, want string }{
+		{"", `{"websites":[{"url":"http://x/","hasError":true,"errorMessages":["no such host"],"results":null}]}`, "no such host"},
+		{"\x1b[31m[ERR] \x1b[0mThe specified header file path /x couldn't be found\nExported\n", `{"websites":null}`, "/x couldn't"},
+		{"", `{"websites":[{"url":"http://x/","results":null}]}`, ""},
+		{"", "", ""},
+	} {
+		if why := wcvsIncomplete(tc.stdout, tc.report); (why == "") != (tc.want == "") || !strings.Contains(why, tc.want) {
+			t.Errorf("%q: %q", tc.want, why)
+		}
+	}
+}
+
+// With "Test without a cache too" the report names no cache, and the poisoning it proved was dropped.
+func TestWCVSWithoutACacheKeepsWhatItProved(t *testing.T) {
+	const site = `{"websites":[{"url":"http://x.example.com/","cacheIndicator":"","cacheBusterFound":false,"results":[
+	  {"technique":"Headers","isVulnerable":%s,"checks":[{"identifier":"header x-forwarded-host",
+	   "reason":"Response Body contained poison value p1","request":{"curlCommand":"curl -H 'x-forwarded-host: p1'"},
+	   "secondRequest":{"curlCommand":"curl"}}]}]}]}`
+	row := vectorRow{ID: "v1", InsertionPoint: "header", Method: "GET"}
+	findings := parseWCVSReport("", strings.Replace(site, "%s", "true", 1), row)
+	if len(findings) != 1 || findings[0].Kind != "Headers" || findings[0].Param != "header x-forwarded-host" {
+		t.Errorf("the poisoning is lost: %+v", findings)
+	}
+	findings = parseWCVSReport("", strings.Replace(site, "%s", "false", 1), row)
+	if len(findings) != 1 || findings[0].Severity != "info" ||
+		strings.Contains(findings[0].Confidence+findings[0].Evidence, "not tested") ||
+		strings.Contains(findings[0].Evidence, "Test without a cache too") {
+		t.Errorf("the tests ran, and it asks to turn on what is already on: %+v", findings)
+	}
+}
+
 // A confirmed poisoning carries BOTH curl commands, because the pair is the proof: one plants the
 // payload, the other is an ordinary request that gets it back out of the cache.
 func TestWCVSFindingKeepsBothReproductionRequests(t *testing.T) {

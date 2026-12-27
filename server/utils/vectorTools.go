@@ -44,7 +44,14 @@ type VectorOptionMeta struct {
 	// Hidden options are left out of the settings window: they only stop the tool or change output
 	// nobody reads. A stored value still applies.
 	Hidden bool `json:"hidden,omitempty"`
+	// OwnFile is a path that the tool creates, or looks up in folders of its own, so a file that is not
+	// there is no mistake. Every other path has to be there, see missingToolFiles.
+	OwnFile bool `json:"-"`
 }
+
+// wordlistFolderHelp says where a file has to be, because a person cannot see into a tool's container.
+const wordlistFolderHelp = "Put the file in the framework's wordlists folder and write its path as " +
+	"/app/wordlists/name."
 
 // VectorFinding is one result, normalised across tools that agree on nothing.
 type VectorFinding struct {
@@ -119,6 +126,10 @@ type VectorTool struct {
 	// ReportPath is set when the tool writes its findings to a file rather than to stdout. The runner
 	// reads that file back out of the shared /tmp volume.
 	UsesReportFile bool `json:"-"`
+
+	// StartsBrowser gives every run its own temp folder, which is removed with its other files. A browser
+	// leaves its profile behind, up to 100 MB in the memory of the container, also when it is stopped.
+	StartsBrowser bool `json:"-"`
 
 	Compose    VectorComposer      `json:"-"`
 	Parse      VectorParser        `json:"-"`

@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os/exec"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 )
@@ -1004,6 +1006,7 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 	}
 	if tool.Key == "jwt-tool" {
 		vector.SentTo = strings.TrimSpace(stringifySetting(settings["targetURL"]))
+		vector.LooksFor = strings.TrimSpace(stringifySetting(settings["canaryValue"]))
 	}
 	reportPath := fmt.Sprintf("/tmp/vector-%s-%s.out", scanID[:8], vector.ID[:8])
 	defer func() {
@@ -1057,10 +1060,19 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 	// does not create it and fails with "os.OpenFile: no such file or directory", after which the
 	// scan completes having written no report at all. That reads as a clean result.
 	if tool.Key == "tinja" || tool.Key == "wcvs" {
-		if err := exec.CommandContext(ctx, "docker", "exec", tool.Container,
-			"mkdir", "-p", reportPath).Run(); err != nil {
+		if err := makeContainerDir(ctx, tool.Container, reportPath); err != nil {
 			warnings = append(warnings, "The folder for the report could not be created, so results "+
 				"can be missing: "+err.Error())
+		}
+	}
+
+	var tempDir []string
+	if tool.StartsBrowser {
+		if err := makeContainerDir(ctx, tool.Container, reportPath+".tmp"); err != nil {
+			warnings = append(warnings, "The browser can leave files in the container of "+tool.Name+
+				", because no folder could be made for them: "+err.Error())
+		} else {
+			tempDir = []string{"-e", "TMPDIR=" + reportPath + ".tmp"}
 		}
 	}
 
@@ -1160,6 +1172,9 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 			}
 			continue
 		}
+		if why := unreadableSettingsFile(ctx, tool, settings, args); why != "" {
+			return all, warnings, fmt.Errorf("Not tested: %s", why)
+		}
 
 		var output []byte
 		var err error
@@ -1177,8 +1192,11 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 				}
 			}
 			runCtx, cancel := context.WithTimeout(ctx, limit)
+			// tempDir stays out of execArgs, which is stored so that a person can run it again: by then the
+			// folder is gone.
 			execArgs := append(vectorExecPrefix(tool, path), args...)
-			cmd, stopWatch := vectorToolCommand(runCtx, scanID, append([]string{"docker"}, execArgs...))
+			cmd, stopWatch := vectorToolCommand(runCtx, scanID,
+				slices.Concat([]string{"docker", "exec"}, tempDir, execArgs[1:]))
 			startedAt := time.Now()
 			output, err = cmd.CombinedOutput()
 			elapsed := time.Since(startedAt)
@@ -1289,6 +1307,24 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 				"tested. Run it again: %s", tool.Name, exitInWords(err), tailOf(string(output)))
 		}
 
+		// A tool that says its own run was INCOMPLETE is not a clean result. Checked before parsing so
+		// that an abort cannot be mistaken for "nothing here", and the findings gathered before the
+		// abort are still returned alongside the error. It comes before the check for a crash, because a
+		// tool that said why it stopped is clearer than the end of a stack trace.
+		if tool.Incomplete != nil {
+			if why := tool.Incomplete(string(output), report); why != "" {
+				// Appended rather than replaced. A tool that stopped has said why in its own words,
+				// which is the better message, but "lower the rate and re-run" is a different
+				// instruction from "this tool aborted" and the operator needs it when both are true.
+				if rl := throttledByTarget(stripANSI(string(output))); rl != "" {
+					why += " The target also limited the number of requests: " + rl
+				}
+				all = append(all, tool.Parse(string(output), report, vector)...)
+				return all, warnings, fmt.Errorf("%s stopped early, so this vector was not fully "+
+					"tested: %s", tool.Name, why)
+			}
+		}
+
 		// A tool that DIED is not a clean result either, and it is the same defect one layer down: the
 		// refusal check above only knows argument parser complaints, so a process that started, ran,
 		// and then had its runtime kill it walked straight past it into "clean". Measured 2026-09-17:
@@ -1312,23 +1348,6 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 			}
 			return all, warnings, fmt.Errorf("%s %s (%s), so this vector was not fully tested: %s",
 				tool.Name, how, exitInWords(err), tailOf(string(output)))
-		}
-
-		// A tool that says its own run was INCOMPLETE is not a clean result. Checked before parsing so
-		// that an abort cannot be mistaken for "nothing here", and the findings gathered before the
-		// abort are still returned alongside the error.
-		if tool.Incomplete != nil {
-			if why := tool.Incomplete(string(output), report); why != "" {
-				// Appended rather than replaced. A tool that stopped has said why in its own words,
-				// which is the better message, but "lower the rate and re-run" is a different
-				// instruction from "this tool aborted" and the operator needs it when both are true.
-				if rl := throttledByTarget(stripANSI(string(output))); rl != "" {
-					why += " The target also limited the number of requests: " + rl
-				}
-				all = append(all, tool.Parse(string(output), report, vector)...)
-				return all, warnings, fmt.Errorf("%s stopped early, so this vector was not fully "+
-					"tested: %s", tool.Name, why)
-			}
 		}
 
 		if tool.Inconclusive != nil {
@@ -1417,6 +1436,54 @@ func readContainerFile(ctx context.Context, container, path string) (string, err
 		return "", fmt.Errorf("empty report")
 	}
 	return string(out), nil
+}
+
+// unreadableSettingsFile names a file from the settings that the tool cannot read. Most tools carry on
+// without their word list or payloads, send nothing, and look as if the target were clean.
+func unreadableSettingsFile(ctx context.Context, tool VectorTool, settings map[string]any, args []string) string {
+	labels := map[string]string{}
+	var paths []string
+	command := strings.Join(args, "\n")
+	for _, key := range slices.Sorted(maps.Keys(tool.Options)) {
+		meta := tool.Options[key]
+		if meta.Kind != "path" || meta.OwnFile {
+			continue
+		}
+		for _, path := range settingValues(settings[key]) {
+			if path = strings.TrimSpace(path); path != "" && strings.Contains(command, path) {
+				labels[path] = meta.Label
+				paths = append(paths, path)
+			}
+		}
+	}
+	if len(paths) == 0 {
+		return ""
+	}
+	for _, path := range missingToolFiles(ctx, tool.Container, paths) {
+		if label := labels[path]; label != "" {
+			return fmt.Sprintf("%s cannot read %s, the file in \"%s\", or the file is empty. %s", tool.Name, path,
+				label, wordlistFolderHelp)
+		}
+	}
+	return ""
+}
+
+// missingToolFiles returns the paths that are not a readable file with something in it, or a folder, in
+// the container. It is a variable so that a test can answer for the container.
+var missingToolFiles = func(ctx context.Context, container string, paths []string) []string {
+	const script = `for f; do [ -r "$f" ] && { [ -d "$f" ] || [ -s "$f" ]; } || printf '%s\n' "$f"; done`
+	out, err := exec.CommandContext(ctx, "docker", append([]string{"exec", container,
+		"sh", "-c", script, "_"}, paths...)...).Output()
+	if err != nil {
+		return nil // The tool itself then says what is wrong with its container.
+	}
+	return strings.Split(strings.TrimSpace(string(out)), "\n")
+}
+
+// makeContainerDir makes a folder inside a tool container. It is a variable so that a test can run
+// without docker.
+var makeContainerDir = func(ctx context.Context, container, path string) error {
+	return exec.CommandContext(ctx, "docker", "exec", container, "mkdir", "-p", path).Run()
 }
 
 // writeContainerFile puts a file inside a tool container, for the tools that read their input from
