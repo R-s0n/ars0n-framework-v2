@@ -866,8 +866,8 @@ export const SingleRequestPane = ({
   // What the Format JSON body button did, or why it declined. Not an alert: it sits under the
   // button, and the operator is looking at the button.
   const [formatNote, setFormatNote] = useState('');
-  // Whether a JSON request body is shown indented. Sticky, like responseFormat.
-  const [formattedView, setFormattedView] = useState(true);
+  // Whether a JSON request body is shown indented, once a person has chosen. Sticky, like responseFormat.
+  const [formattedChoice, setFormattedChoice] = useState(null);
   // Set by the first edit: from then on the pane shows the buffer itself, or the formatter would move
   // the text under the cursor. Holds the text the edit was made in and the bytes behind it, so taking
   // the edit back brings the recorded bytes back too.
@@ -879,6 +879,8 @@ export const SingleRequestPane = ({
   // means the request was handed over from somewhere else -- a tool finding, today -- and it is
   // shown next to REQUEST and again in the versions column, which cannot version it.
   const [handoverNote, setHandoverNote] = useState('');
+  // A tool hands over the exact bytes it sent, so those open as they are.
+  const formattedView = formattedChoice ?? handoverNote === '';
 
   const askConfirm = useCallback((opts) => openConfirmDialog({
     title: (opts && opts.title) || 'Are you sure?',
@@ -3021,7 +3023,7 @@ export const SingleRequestPane = ({
                     disabled={rawMode}
                     onChange={(e) => {
                       setEditedFrom(null);
-                      setFormattedView(e.target.checked);
+                      setFormattedChoice(e.target.checked);
                     }}
                   />
                 </span>
