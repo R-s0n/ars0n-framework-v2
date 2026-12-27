@@ -277,7 +277,7 @@ func TestAComposedURLSaysItWasComposed(t *testing.T) {
 	if origin != PointerURLComposed {
 		t.Errorf("a composed URL must be marked composed, got %q", origin)
 	}
-	if !strings.Contains(strings.ToLower(note), "composed") {
+	if !strings.Contains(note, "This URL was built from") || !strings.Contains(note, "Nobody sent exactly this request") {
 		t.Errorf("a composed URL must carry the warning, got %q", note)
 	}
 
@@ -309,14 +309,14 @@ func TestTheAttackPathMarksAComposedURL(t *testing.T) {
 		AttackClass: triage.ClassXSSReflected.String(), InsertionPoint: "query", Parameter: "q",
 		Method: "GET", URL: "https://app.example.test/api/v1/echo", URLOrigin: PointerURLComposed,
 	})
-	if !strings.Contains(strings.ToLower(composed.Entry), "composed") {
+	if !strings.Contains(composed.Entry, "This URL was built from") {
 		t.Errorf("a composed URL is presented as a captured request: %q", composed.Entry)
 	}
 	captured := pointerAttackPath(Pointer{
 		AttackClass: triage.ClassXSSReflected.String(), InsertionPoint: "query", Parameter: "q",
 		Method: "GET", URL: "https://app.example.test/api/v1/echo", URLOrigin: PointerURLFromTool,
 	})
-	if strings.Contains(strings.ToLower(captured.Entry), "composed") {
+	if strings.Contains(captured.Entry, "This URL was built from") {
 		t.Errorf("a captured URL was labelled composed: %q", captured.Entry)
 	}
 }
@@ -394,7 +394,7 @@ func TestTheCanaryNoteProvesTheExclusionPerTool(t *testing.T) {
 		Rows: 3, ExcludedCanary: 1, CanaryHost: "oracle:8000", CanaryUncheckable: 2,
 		RowsByTool: map[string]int{"mantra": 3}, CanaryByTool: map[string]int{"mantra": 1},
 	})
-	if !strings.Contains(unchecked, "no URL from any source") {
+	if !strings.Contains(unchecked, "2 findings without a URL") {
 		t.Errorf("the uncheckable rows are not reported: %q", unchecked)
 	}
 	// With no canary host configured nothing can be excluded, and a silent zero there would read
@@ -402,7 +402,7 @@ func TestTheCanaryNoteProvesTheExclusionPerTool(t *testing.T) {
 	unarmed := pointerCanaryNote(PointerFindingCoverage{
 		Rows: 5, RowsByTool: map[string]int{"dalfox": 5}, CanaryByTool: map[string]int{},
 	})
-	if !strings.Contains(unarmed, "ARS0N_CANARY_HOST is unset") {
+	if !strings.Contains(unarmed, "ARS0N_CANARY_HOST is not set") {
 		t.Errorf("an unarmed control filter must say so: %q", unarmed)
 	}
 }
@@ -492,7 +492,7 @@ func TestTheHeadlineCarriesTheDenominator(t *testing.T) {
 			t.Errorf("the headline drops %s: %q", want, headline)
 		}
 	}
-	if !strings.Contains(headline, "unknown rather than clean") {
+	if !strings.Contains(headline, "unknown, which is not the same as clean") {
 		t.Errorf("the headline must say unknown is not clean: %q", headline)
 	}
 	// WHICH SOURCE CONCLUDED WHAT. "184 have no conclusion" is only checkable if the sentence says
@@ -503,7 +503,7 @@ func TestTheHeadlineCarriesTheDenominator(t *testing.T) {
 		}
 	}
 	// The pointers that sit in no vector denominator, so 43 across 28 of 218 can be reconciled.
-	if !strings.Contains(headline, "plus 7 on no vector") {
+	if !strings.Contains(headline, "7 of them on no attack vector") {
 		t.Errorf("the headline hides the pointers that belong to no vector: %q", headline)
 	}
 }
@@ -744,34 +744,34 @@ func TestTheTriageNoteIsDerivedFromTheRowsRatherThanAsserted(t *testing.T) {
 		{
 			name: "no run at all", cov: PointerTriageCoverage{},
 			wantStatus: PointerTriageNoRun,
-			wantIn:     []string{"No triage run has been started", "Investigate", "not a clean result"},
+			wantIn:     []string{"There is no triage run", "Investigate", "not a clean result"},
 		},
 		{
 			name:       "tables unreadable",
 			cov:        PointerTriageCoverage{ReadError: "relation \"triage_runs\" does not exist"},
 			wantStatus: PointerTriageUnreadable,
-			wantIn:     []string{"could not be read in full", "does not exist", "not a zero"},
+			wantIn:     []string{"could not be read completely", "does not exist", "Nothing from triage counts as clean"},
 		},
 		{
 			name: "still going",
 			cov: PointerTriageCoverage{RunID: "r1", RunStatus: "running", RunPhase: "probing",
 				PlannedPairs: 77, CompletedPairs: 9, ProbesSent: 112, Verdicts: 14},
 			wantStatus: PointerTriageRunning,
-			wantIn:     []string{"still going", "probing", "9 of 77 planned pairs", "unmeasured rather than clean"},
+			wantIn:     []string{"still going", "probing", "9 of 77 planned combinations", "is not tested"},
 		},
 		{
 			name: "cancelled part way",
 			cov: PointerTriageCoverage{RunID: "r2", RunStatus: "cancelled",
 				PlannedPairs: 77, CompletedPairs: 3, Verdicts: 5},
 			wantStatus: PointerTriageCancelled,
-			wantIn:     []string{"cancelled before it finished", "unmeasured rather than clean"},
+			wantIn:     []string{"The run was cancelled", "is not tested"},
 		},
 		{
 			name: "errored part way",
 			cov: PointerTriageCoverage{RunID: "r3", RunStatus: "error",
 				PlannedPairs: 77, CompletedPairs: 40, Verdicts: 61},
 			wantStatus: PointerTriageRunFailed,
-			wantIn:     []string{"ended in an error", "unmeasured rather than clean"},
+			wantIn:     []string{"ended with an error", "is not tested"},
 		},
 		{
 			name: "finished with verdicts and positives",
@@ -779,21 +779,21 @@ func TestTheTriageNoteIsDerivedFromTheRowsRatherThanAsserted(t *testing.T) {
 				Verdicts: 77, Positive: 4, Unknown: 12, PayloadUnproven: 3, ProbesSent: 955,
 				PlannedPairs: 77, CompletedPairs: 77},
 			wantStatus: PointerTriageRead,
-			wantIn: []string{"77 verdicts", "4 positive became pointers", "12 are unknown",
-				"3 rest on a payload", "955 probes sent across 77 of 77 planned pairs"},
+			wantIn: []string{"77 results", "4 became pointers", "12 are unknown",
+				"for 3 it is not certain that the payload was sent unchanged", "955 requests for 77 of 77 planned combinations"},
 		},
 		{
 			name:       "finished having recorded nothing",
 			cov:        PointerTriageCoverage{RunID: "r5", RunStatus: "completed", PlannedPairs: 77},
 			wantStatus: PointerTriageRead,
-			wantIn:     []string{"recorded no verdict at all", "not a clean result"},
+			wantIn:     []string{"without a single result", "not a clean result"},
 		},
 		{
 			name: "finished with verdicts and no positive",
 			cov: PointerTriageCoverage{RunID: "r6", RunStatus: "completed", Verdicts: 77,
 				Unknown: 30, PlannedPairs: 77, CompletedPairs: 77},
 			wantStatus: PointerTriageRead,
-			wantIn:     []string{"no positive state", "rather than as a clean bill"},
+			wantIn:     []string{"found nothing to point a tool at", "unknown results before you call this target clean"},
 		},
 	}
 	for _, tc := range cases {
