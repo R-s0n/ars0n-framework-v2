@@ -1033,6 +1033,7 @@ func buildRouter() *mux.Router {
 	// /{scope_target_id}/versions below and goes first for the reason given above: the two are the
 	// same shape with the literal in opposite positions, so declaration order is what separates them.
 	r.HandleFunc("/replay-request/versions/{id}/send", utils.SendReplayRequestVersion).Methods("POST", "OPTIONS")
+	r.HandleFunc("/replay-request/versions/{id}/response", utils.GetReplayRequestVersionResponse).Methods("GET", "OPTIONS")
 	r.HandleFunc("/replay-request/versions/{id}", utils.UpdateReplayRequestVersion).Methods("PUT", "OPTIONS")
 	r.HandleFunc("/replay-request/versions/{id}", utils.DeleteReplayRequestVersion).Methods("DELETE", "OPTIONS")
 	r.HandleFunc("/replay-request/{scope_target_id}/captures", utils.GetReplayRequestCaptures).Methods("GET", "OPTIONS")

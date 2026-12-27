@@ -391,6 +391,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/manual-crawl/captures/{session_id}":       {Kind: PolicyChildResource, ParamName: "session_id", Child: utils.ChildTargetLookup{Table: "manual_crawl_sessions", IDColumn: "id"}, ExtScope: "crawl:write"},
 	"/replay-request/capture/{id}/raw":          {Kind: PolicyChildResource, ParamName: "id", Child: utils.ChildTargetLookup{Table: "manual_crawl_captures", IDColumn: "id"}},
 	"/replay-request/versions/{id}/send":        {Kind: PolicyChildResource, ParamName: "id", Child: utils.ChildTargetLookup{Table: "replay_request_versions", IDColumn: "id"}, Write: true},
+	"/replay-request/versions/{id}/response":    {Kind: PolicyChildResource, ParamName: "id", Child: utils.ChildTargetLookup{Table: "replay_request_versions", IDColumn: "id"}},
 	"/replay-request/versions/{id}":             {Kind: PolicyChildResource, ParamName: "id", Child: utils.ChildTargetLookup{Table: "replay_request_versions", IDColumn: "id"}},
 	"/flow-detection/exclusions/{id}":           {Kind: PolicyChildResource, ParamName: "id", Child: utils.ChildTargetLookup{Table: "flow_detection_exclusions", IDColumn: "id"}},
 	"/request-flow-builder/flow/{flow_id}/steps/order": {Kind: PolicyChildResource, ParamName: "flow_id", Child: utils.ChildTargetLookup{Table: "request_flows", IDColumn: "id"}, Write: true},
