@@ -1,4 +1,6 @@
-import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, test, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
+import { TOOL_NAMES } from '../data/toolNames';
+import { onScanStartError } from './apiClient';
 import * as toasts from '../components/ui/ToastProvider';
 
 // Every start helper answers false after a refused start; useScanActions then frees the card at once.
@@ -33,8 +35,14 @@ describe('scan start helpers', () => {
     const rest = Array.from({ length: start.length + 4 }, () => vi.fn());
     // These two take the domains to scan as their second argument.
     if (/(AmassEnum|Katana)Company/.test(name)) rest[0] = ['example.com'];
+    const refused = vi.fn();
+    onTestFinished(onScanStartError(refused));
     expect(await start(target, ...rest)).toBe(false);
     expect(fetch).toHaveBeenCalled();
+    expect(refused).toHaveBeenCalledTimes(1);
+    const [toolKey, , targetId] = refused.mock.calls[0];
+    expect(TOOL_NAMES).toHaveProperty([toolKey]);
+    expect(targetId).toBe('t-1');
     expect(toasts.showToast).toHaveBeenCalledWith(expect.objectContaining({
       title: expect.stringMatching(/didn't start$/),
       message: 'Another scan of this target is running.',

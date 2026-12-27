@@ -48,7 +48,7 @@ const initiateGitHubReconScan = async (
 
     return data;
   } catch (error) {
-    notifyScanError('Git Hub Recon scan', error);
+    notifyScanError('github-recon', error, activeTarget?.id);
     console.error('[GITHUB-RECON] Error initiating GitHub Recon scan:', error);
     setIsGitHubReconScanning(false);
     return false;

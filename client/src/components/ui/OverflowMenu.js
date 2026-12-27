@@ -129,7 +129,9 @@ export default function OverflowMenu({
   useLayoutEffect(() => {
     if (!open || !menuRef.current || typeof window === 'undefined') return;
     const rect = menuRef.current.getBoundingClientRect();
-    if (rect.height > 0 && rect.bottom > window.innerHeight - 8) {
+    // The window ends where the strip with the messages starts.
+    const noticeHeight = parseFloat(document.documentElement.style.getPropertyValue('--notice-h')) || 0;
+    if (rect.height > 0 && rect.bottom > window.innerHeight - noticeHeight - 8) {
       setFlipAbove(true);
     }
   }, [open]);

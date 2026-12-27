@@ -48,7 +48,7 @@ export const initiateMetabigorCompanyScan = async (
         setMetabigorNetworkRanges
       );
   } catch (error) {
-    notifyScanError('Metabigor Company scan', error);
+    notifyScanError('metabigor-company', error, activeTarget?.id);
     console.error('Error initiating Metabigor Company scan:', error);
     setIsScanning(false);
     return false;

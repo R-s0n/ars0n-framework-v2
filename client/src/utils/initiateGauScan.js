@@ -55,7 +55,7 @@ const initiateGauScan = async (
 
     return data;
   } catch (error) {
-    notifyScanError('Gau scan', error);
+    notifyScanError('gau', error, activeTarget?.id);
     console.error('Error initiating GAU scan:', error);
     setIsGauScanning(false);
     return false;

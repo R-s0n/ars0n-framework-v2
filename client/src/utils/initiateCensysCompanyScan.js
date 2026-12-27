@@ -48,7 +48,7 @@ const initiateCensysCompanyScan = async (
 
     return data;
   } catch (error) {
-    notifyScanError('Censys Company scan', error);
+    notifyScanError('censys-company', error, activeTarget?.id);
     console.error('[CENSYS-COMPANY] Error initiating Censys Company scan:', error);
     setIsCensysCompanyScanning(false);
     return false;

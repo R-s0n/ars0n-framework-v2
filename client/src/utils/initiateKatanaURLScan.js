@@ -43,7 +43,7 @@ export const initiateKatanaURLScan = async (
     );
 
   } catch (error) {
-    notifyScanError('Katana URL scan', error);
+    notifyScanError('katana-url', error, activeTarget?.id);
     console.error('[KATANA-URL] Error initiating Katana URL scan:', error);
     setIsKatanaURLScanning(false);
     return false;
