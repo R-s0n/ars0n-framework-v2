@@ -32,7 +32,7 @@ describe('ExportModal secrets', () => {
 
   it('leaves saved tokens and passwords out unless asked', async () => {
     await openDatabaseExport();
-    expect(screen.getByText(/passwords are left out/)).toBeInTheDocument();
+    expect(screen.getByText(/passwords are replaced with a mark.*Look through the file before you share it/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Export 1 target' }));
     await waitFor(() => expect(bodies).toEqual([{ scope_target_ids: ['t1'], redact_secrets: true }]));
   });
@@ -41,6 +41,7 @@ describe('ExportModal secrets', () => {
     await openDatabaseExport();
     fireEvent.click(screen.getByLabelText('Include saved tokens and passwords'));
     expect(screen.getByText(/Anyone who gets this file can read/)).toBeInTheDocument();
+    expect(screen.queryByText(/are replaced with a mark/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Export 1 target' }));
     await waitFor(() => expect(bodies).toEqual([{ scope_target_ids: ['t1'], redact_secrets: false }]));
   });
