@@ -486,7 +486,7 @@ export default function APIIntegrationModal({
                     id="af-h1-handle"
                     size="sm"
                     style={{ flex: '1 1 16rem' }}
-                    placeholder="e.g. security, gitlab, shopify"
+                    placeholder="The name after hackerone.com/"
                     value={programName}
                     onChange={(e) => setProgramName(e.target.value)}
                     onKeyDown={(e) => {
