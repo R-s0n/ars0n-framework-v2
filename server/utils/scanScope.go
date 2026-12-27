@@ -131,20 +131,8 @@ func loadScanScopeWith(scopeTargetID string, more ...ScopeRule) *ScanScope {
 	rules = append(rules, more...)
 
 	host := scopeTargetHost(scopeTargetID)
-	var s *ScanScope
-	switch targetType {
-	case "Company":
-		s = newScanScope("", nil, rules)
-		s.open = true
-		return s
-	case "Wildcard":
-		// *.eu.example.com is eu.example.com and what is below it, not all of example.com.
-		s = newScanScope(strings.TrimPrefix(host, "*."), nil, rules)
-		s.domains = map[string]bool{}
-		if s.primary != "" {
-			s.domains[s.primary] = true
-		}
-		return s
+	if targetType != "URL" {
+		return scopeOfTarget(targetType, host, rules)
 	}
 
 	// A host that was switched off by hand stays off, also when it is below the target's own domain.
@@ -157,7 +145,7 @@ func loadScanScopeWith(scopeTargetID string, more ...ScopeRule) *ScanScope {
 			Effect: EffectDeny, Kind: KindSubtree, Value: h, Enabled: true, From: fromHostList,
 		})
 	}
-	s = newScanScope(host, InScopeCrawlHosts(scopeTargetID), rules)
+	s := newScanScope(host, InScopeCrawlHosts(scopeTargetID), rules)
 
 	// Auth hosts are a permission list, so they load fail-closed to granting NOTHING: a read error
 	// leaves the set empty and AllowsForAuth collapses to Allows, which refuses an out-of-scope auth
@@ -170,6 +158,25 @@ func loadScanScopeWith(scopeTargetID string, more ...ScopeRule) *ScanScope {
 		s.authHosts = authHosts
 	}
 	return s
+}
+
+// scopeOfTarget is what a target covers by its type and host alone, before anybody browsed it.
+func scopeOfTarget(targetType, host string, rules []ScopeRule) *ScanScope {
+	switch targetType {
+	case "Company":
+		s := newScanScope("", nil, rules)
+		s.open = true
+		return s
+	case "Wildcard":
+		// *.eu.example.com is eu.example.com and what is below it, not all of example.com.
+		s := newScanScope(strings.TrimPrefix(host, "*."), nil, rules)
+		s.domains = map[string]bool{}
+		if s.primary != "" {
+			s.domains[s.primary] = true
+		}
+		return s
+	}
+	return newScanScope(host, nil, rules)
 }
 
 // newScanScope assembles the boundary from inputs already read, and is where the ORDER of assembly

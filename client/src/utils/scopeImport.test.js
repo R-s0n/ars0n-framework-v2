@@ -13,6 +13,7 @@ describe('HackerOne CSV', () => {
     'status.example.com,URL,Hosted elsewhere,false,false',
     '*.corp.example.net,WILDCARD,,false,false',
     'com.example.app,GOOGLE_PLAY_APP_ID,,true,true',
+    'com.example.old,GOOGLE_PLAY_APP_ID,,false,false',
     '',
   ].join('\r\n');
 
@@ -27,13 +28,10 @@ describe('HackerOne CSV', () => {
       'Wildcard *.example.com', 'URL https://app.example.com/a,b', 'URL https://www.example.com',
     ]);
     expect(result.skipped).toEqual([
-      {
-        name: 'status.example.com',
-        reason: 'Not eligible for submission. *.example.com still covers it, so scans can reach it.',
-        covered: true,
-      },
-      { name: '*.corp.example.net', reason: 'Not eligible for submission.' },
+      { name: 'status.example.com', reason: 'Not eligible for submission.', outOfScope: 'status.example.com' },
+      { name: '*.corp.example.net', reason: 'Not eligible for submission.', outOfScope: '*.corp.example.net' },
       { name: 'com.example.app', reason: 'Asset type GOOGLE_PLAY_APP_ID cannot be scanned here.' },
+      { name: 'com.example.old', reason: 'Not eligible for submission.' },
     ]);
     expect(result.notes).toEqual([]);
   });
@@ -72,27 +70,31 @@ describe('Burp scope', () => {
     const result = read(
       [
         entry('^.*\\.example\\.com$'), entry('^support\\.example\\.net$'), entry('^vpn\\.corp\\.example\\.net$'),
-        entry('^shop\\.example\\.net$'), entry('^old\\.example\\.net$', { enabled: false }),
+        entry('^shop\\.example\\.net$'), entry('^old\\.example\\.com$', { enabled: false }),
       ],
       [
         entry('^support\\.example\\.net$'), entry('^support\\.example\\.net$', { protocol: 'http', port: '^80$' }),
         entry('^.*\\.corp\\.example\\.net$'), entry('^help\\.example\\.com$'),
-        entry('^shop\\.example\\.net$', { file: '^/checkout.*' }),
+        entry('^shop\\.example\\.net$', { file: '^/check-out\\.php.*' }),
         entry('^off\\.example\\.net$', { enabled: false }),
       ]
     );
     expect(names(result)).toEqual(['Wildcard *.example.com', 'URL https://shop.example.net']);
     expect(result.skipped).toEqual([
-      { name: 'support.example.net', reason: 'Excluded in Burp.' },
-      { name: 'vpn.corp.example.net', reason: 'Excluded in Burp.' },
-      { name: 'old.example.net', reason: 'Switched off in Burp.' },
-      { name: '*.corp.example.net', reason: 'Excluded in Burp.' },
+      { name: 'support.example.net', reason: 'Excluded in Burp.', outOfScope: 'support.example.net' },
+      { name: 'vpn.corp.example.net', reason: 'Excluded in Burp.', outOfScope: 'vpn.corp.example.net' },
       {
-        name: 'help.example.com',
-        reason: 'Excluded in Burp. *.example.com still covers it, so scans can reach it.',
+        name: 'old.example.com',
+        reason: 'Switched off in Burp. *.example.com still covers it, so scans can reach it.',
         covered: true,
       },
-      { name: 'shop.example.net/checkout.*', reason: 'Excluded in Burp for this port or path only.' },
+      { name: '*.corp.example.net', reason: 'Excluded in Burp.', outOfScope: '*.corp.example.net' },
+      { name: 'help.example.com', reason: 'Excluded in Burp.', outOfScope: 'help.example.com' },
+      {
+        name: 'shop.example.net/check-out.php',
+        reason: 'Excluded in Burp for this port or path only.',
+        outOfScope: 'shop.example.net/check-out.php',
+      },
     ]);
   });
 
@@ -112,8 +114,8 @@ describe('Burp scope', () => {
       'URL http://half.example.net',
     ]);
     expect(result.skipped).toEqual([
-      { name: 'half.example.net:443', reason: 'Excluded in Burp.' },
-      { name: 'api.example.net:9443', reason: 'Excluded in Burp.' },
+      { name: 'half.example.net:443', reason: 'Excluded in Burp.', outOfScope: 'half.example.net:443' },
+      { name: 'api.example.net:9443', reason: 'Excluded in Burp.', outOfScope: 'api.example.net:9443' },
     ]);
   });
 });
