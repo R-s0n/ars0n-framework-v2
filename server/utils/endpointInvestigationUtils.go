@@ -955,8 +955,8 @@ func UpdateEndpointInvestigationProgress(scanID, status string, totalEndpoints, 
 // stop a running investigation - the dead-AbortNow defect).
 func investigationCancelled(scanID string) bool {
 	var status string
-	if err := dbPool.QueryRow(context.Background(),
-		`SELECT status FROM endpoint_investigation_scans WHERE scan_id = $1`, scanID).Scan(&status); err != nil {
+	if err := readRunValue(context.Background(),
+		`SELECT status FROM endpoint_investigation_scans WHERE scan_id = $1`, scanID, &status); err != nil {
 		return false
 	}
 	return status == "cancelled"
@@ -966,7 +966,7 @@ func UpdateEndpointInvestigationStatus(scanID, status string, totalEndpoints, pr
 	query := `UPDATE endpoint_investigation_scans 
 	          SET status = $1, total_endpoints = $2, processed_endpoints = $3, result = $4, error = $5, execution_time = $6 
 	          WHERE scan_id = $7` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, totalEndpoints, processedEndpoints, result, errorMsg, execTime, scanID)
+	_, err := SaveScanRow(query, status, totalEndpoints, processedEndpoints, result, errorMsg, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update endpoint investigation scan status: %v", err)
 	}

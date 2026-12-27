@@ -281,7 +281,7 @@ func ExecuteX8Scan(scanID, scopeTargetID string) {
 			len(failed), len(results), strings.Join(details, " | "))
 	}
 
-	dbPool.Exec(context.WithoutCancel(ctx), `
+	SaveScanRow(`
 		UPDATE x8_scans
 		SET status = $1, processed_endpoints = $2, parameters_found = $3,
 		    execution_time = $4, command = $5, stdout = $6, result = $7, error = $8
@@ -996,7 +996,7 @@ func x8ParamType(mode, injectionPlace string) string {
 
 func UpdateX8ScanStatus(scanID, status, stdout, errorMsg string) {
 	query := `UPDATE x8_scans SET status = $1, stdout = $2, error = $3 WHERE scan_id = $4` + scanStatusGuardParam
-	dbPool.Exec(context.Background(), query, status, stdout, errorMsg, scanID)
+	SaveScanRow(query, status, stdout, errorMsg, scanID)
 }
 
 func GetX8ScanStatus(w http.ResponseWriter, r *http.Request) {

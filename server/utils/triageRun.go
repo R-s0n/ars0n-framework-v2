@@ -2732,8 +2732,8 @@ func (rr *triageRunner) checkCancelled(ctx context.Context) bool {
 		return true
 	}
 	var requested bool
-	if err := dbPool.QueryRow(ctx,
-		`SELECT cancel_requested FROM triage_runs WHERE id = $1`, rr.runUUID).Scan(&requested); err != nil {
+	if err := readRunValue(ctx,
+		`SELECT cancel_requested FROM triage_runs WHERE id = $1`, rr.runUUID, &requested); err != nil {
 		return false
 	}
 	if requested {

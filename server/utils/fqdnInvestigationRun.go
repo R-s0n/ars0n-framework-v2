@@ -168,12 +168,12 @@ func ExecuteFQDNInvestigation(scanID, scopeTargetID string) {
 }
 
 func finishFQDNInvestigation(scanID, status, message string, stored int, started time.Time) {
-	if _, err := dbPool.Exec(context.Background(), `
+	if _, err := SaveScanRow(`
 		UPDATE fqdn_investigation_runs SET result_count = $2, execution_time = $3
 		WHERE scan_id = $1`, scanID, stored, time.Since(started).Round(time.Millisecond).String()); err != nil {
 		log.Printf("[INVESTIGATE] %s: could not store the result count: %v", scanID, err)
 	}
-	if _, err := dbPool.Exec(context.Background(), `
+	if _, err := SaveScanRow(`
 		UPDATE fqdn_investigation_runs SET status = $2, error = NULLIF($3, '')
 		WHERE scan_id = $1 AND status <> 'cancelled'`, scanID, status, message); err != nil {
 		log.Printf("[INVESTIGATE] %s: could not store the end of the run: %v", scanID, err)

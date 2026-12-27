@@ -252,7 +252,7 @@ func UpdateIntelScanStatus(scanID, status, result, stderr, command, execTime str
 	log.Printf("[INFO] Updating Intel scan status for %s to %s", scanID, status)
 	query := `UPDATE amass_intel_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5,
 		error = CASE WHEN $1 = 'error' THEN NULLIF($3, '') ELSE error END WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Intel scan status for %s: %v", scanID, err)
 	} else {
