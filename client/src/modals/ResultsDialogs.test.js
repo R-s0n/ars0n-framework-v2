@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import AttackSurfaceVisualizationModal from './AttackSurfaceVisualizationModal';
 import { CensysCompanyResultsModal } from './CensysCompanyResultsModal';
 import ExploreAttackSurfaceModal from './ExploreAttackSurfaceModal';
@@ -10,8 +10,9 @@ import VectorToolResultsModal from './VectorToolResultsModal';
 import { WAFProbeResultsModal } from './WAFProbeResultsModal';
 import ROIReport from '../components/ROIReport';
 
-// The graph draws on a canvas, which jsdom does not have.
-vi.mock('react-force-graph-2d', () => ({ default: () => null }));
+// The graph draws on a canvas, which jsdom does not have. The tests look at what it is given.
+const graph = vi.hoisted(() => ({ props: null }));
+vi.mock('react-force-graph-2d', () => ({ default: (props) => { graph.props = props; return null; } }));
 
 const TARGET = { id: 't1', type: 'Company', scope_target: 'Example' };
 const json = (body) => ({ ok: true, status: 200, json: async () => body, text: async () => '' });
@@ -239,4 +240,34 @@ test('the attack surface graph counts the assets the filter leaves and can clear
   expect(counter).toHaveTextContent('1 of 2');
   fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
   expect(counter).toHaveTextContent('2 assets');
+});
+
+test('the attack surface graph shows one node for each type until it is opened', async () => {
+  const assets = [
+    ...Array.from({ length: 1200 }, (_, i) => ({
+      id: `d${i}`, asset_type: 'fqdn', asset_identifier: `h${i}.example`, fqdn: `h${i}.example`, resolved_ips: [`192.0.2.${i % 50}`],
+    })),
+    ...Array.from({ length: 50 }, (_, i) => ({
+      id: `i${i}`, asset_type: 'ip_address', asset_identifier: `192.0.2.${i}`, ip_address: `192.0.2.${i}`,
+    })),
+  ];
+  stubFetch({ '/api/attack-surface-assets/t1': json({ assets }) });
+  render(<AttackSurfaceVisualizationModal show onHide={() => {}} scopeTargetId="t1" />);
+  const domains = await screen.findByRole('button', { name: /^Domains ?1,200$/ });
+  const nodes = () => graph.props.graphData.nodes;
+  expect(nodes().map((n) => [n.type, n.total])).toEqual([['ip_address', 50], ['fqdn', 1200]]);
+  expect(graph.props.graphData.links).toEqual([expect.objectContaining({ count: 1200 })]);
+
+  const group = nodes()[1];
+  act(() => graph.props.onNodeClick(group));
+  expect(domains).toHaveAttribute('aria-pressed', 'true');
+  expect(nodes()).toHaveLength(102);
+  expect(nodes().at(-1)).toBe(group);
+  expect(screen.getByText(/shows the 100 best connected assets/)).toBeInTheDocument();
+  fireEvent.click(domains);
+  expect(nodes()).toHaveLength(2);
+
+  // Few assets are readable one by one, so a search shows what it finds.
+  typeFilter('h1199');
+  expect(nodes().filter((n) => n.asset).map((n) => n.label)).toEqual(['h1199.example']);
 });
