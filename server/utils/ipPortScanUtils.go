@@ -836,7 +836,7 @@ func updateIPPortScanCommand(scanID, summary string, notes []string) {
 
 func updateIPPortScanStatus(scanID, status, errorMessage string) {
 	query := `UPDATE ip_port_scans SET status = $1, error_message = $2 WHERE scan_id = $3` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, errorMessage, scanID)
+	_, err := SaveScanRow(query, status, errorMessage, scanID)
 	if err != nil {
 		log.Printf("[IP-PORT-SCAN] [ERROR] Failed to update scan status: %v", err)
 	}

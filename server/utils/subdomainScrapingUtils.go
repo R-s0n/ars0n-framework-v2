@@ -369,7 +369,7 @@ func parseHackerTargetSubdomains(body, domain string) ([]string, error) {
 func UpdateSublist3rScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating Sublist3r scan status for scan ID %s to %s", scanID, status)
 	query := `UPDATE sublist3r_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Sublist3r scan status: %v", err)
 		return
@@ -603,7 +603,7 @@ func ExecuteAndParseAssetfinderScan(scanID, domain string) {
 func UpdateAssetfinderScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating Assetfinder scan status for %s to %s", scanID, status)
 	query := `UPDATE assetfinder_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Assetfinder scan status for %s: %v", scanID, err)
 	} else {
@@ -1004,7 +1004,7 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 func UpdateGauScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating GAU scan status for %s to %s", scanID, status)
 	query := `UPDATE gau_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update GAU scan status for %s: %v", scanID, err)
 	} else {
@@ -1414,7 +1414,7 @@ func UpdateCTLScanStatus(scanID, status, result, stderr, command, execTime strin
 	log.Printf("[INFO] Updating CTL scan status for scan ID %s to %s", scanID, status)
 	query := `UPDATE ctl_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update CTL scan status for scan ID %s: %v", scanID, err)
 		log.Printf("[ERROR] Update attempted with: status=%s, result_length=%d, stderr_length=%d, command_length=%d, execTime=%s",
@@ -1669,7 +1669,7 @@ func ExecuteAndParseSubfinderScan(scanID, domain string) {
 func UpdateSubfinderScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating Subfinder scan status for %s to %s", scanID, status)
 	query := `UPDATE subfinder_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Subfinder scan status for %s: %v", scanID, err)
 	} else {

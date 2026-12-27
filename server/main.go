@@ -4872,7 +4872,7 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		_, err := dbPool.Exec(context.Background(), `
+		_, err := utils.SaveScanRow(`
 			UPDATE nuclei_scans SET status = 'running', updated_at = NOW() WHERE scan_id = $1 AND status IS DISTINCT FROM 'cancelled'
 		`, scanID)
 
@@ -4907,7 +4907,7 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				findingsJSON = []byte("[]")
 			}
-			_, _ = dbPool.Exec(context.Background(), `
+			_, _ = utils.SaveScanRow(`
 				UPDATE nuclei_scans SET
 					status = 'cancelled',
 					result = $1,
@@ -4924,7 +4924,7 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 
 		if scanErr != nil {
 			log.Printf("[ERROR] Nuclei scan failed: %v", scanErr)
-			_, updateErr := dbPool.Exec(context.Background(), `
+			_, updateErr := utils.SaveScanRow(`
 				UPDATE nuclei_scans SET 
 					status = 'failed', 
 					error = $1, 
@@ -4947,7 +4947,7 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 			findingsJSON = []byte("[]")
 		}
 
-		_, err = dbPool.Exec(context.Background(), `
+		_, err = utils.SaveScanRow(`
 			UPDATE nuclei_scans SET 
 				status = 'success', 
 				result = $1, 

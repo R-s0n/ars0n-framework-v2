@@ -335,7 +335,7 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 func UpdateNucleiScreenshotScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating Nuclei screenshot scan status for %s to %s", scanID, status)
 	query := `UPDATE nuclei_screenshots SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Nuclei screenshot scan status for %s: %v", scanID, err)
 	} else {

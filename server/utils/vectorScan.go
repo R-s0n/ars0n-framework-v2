@@ -578,7 +578,7 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 		}
 	}
 
-	if _, err := dbPool.Exec(ctx, `
+	if _, err := SaveScanRow(`
 		UPDATE vector_scans SET status = 'completed', completed_at = NOW(), current_host = ''
 		WHERE id = $1`, scanID); err != nil {
 		log.Printf("[VECTOR] completing scan %s: %v", scanID, err)
@@ -737,12 +737,13 @@ func runCanaryControl(ctx context.Context, scanID, scopeTargetID string, tool Ve
 //
 // A failed read returns false. Losing a cancellation to a transient database error costs the operator
 // a few more vectors; treating a failed read as a cancellation would silently abandon working scans,
-// which is much worse.
+// which is much worse. While the database is away the scan waits here, because the vectors it sent
+// could not be recorded.
 func vectorScanCancelled(ctx context.Context, scanID string) bool {
 	var requested bool
-	if err := dbPool.QueryRow(ctx,
+	if err := readRunValue(ctx,
 		`SELECT COALESCE(cancel_requested, FALSE) FROM vector_scans WHERE id = $1`,
-		scanID).Scan(&requested); err != nil {
+		scanID, &requested); err != nil {
 		return false
 	}
 	return requested
@@ -1453,7 +1454,7 @@ func storeVectorFindings(ctx context.Context, scanID string, vector vectorRow,
 	for _, f := range findings {
 		f = withFindingEvidence(f, vector)
 		vectorID, bypassID := vectorFindingIdentity(f)
-		if _, err := dbPool.Exec(ctx, `
+		if _, err := SaveScanRow(`
 			INSERT INTO vector_findings (scan_id, vector_id, bypass_target_id, leak_target_id, tool,
 			    kind, severity, confidence, insertion_point, param, payload, method, url, evidence,
 			    detection_method, inject_type, raw_request, raw_response, created_at)

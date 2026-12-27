@@ -356,7 +356,7 @@ func UpdateGitHubReconScanStatus(scanID, status, result, stdout, stderr, command
 	query := `UPDATE github_recon_scans SET status = $1, result = $2, stdout = $3, stderr = $4, command = $5, execution_time = $6,
 		error = COALESCE(NULLIF($8, ''), error) WHERE scan_id = $7` + scanStatusGuardParam
 
-	_, err := dbPool.Exec(context.Background(), query, status, result, stdout, stderr, command, execTime, scanID, errText)
+	_, err := SaveScanRow(query, status, result, stdout, stderr, command, execTime, scanID, errText)
 	if err != nil {
 		log.Printf("[GITHUB-RECON] [ERROR] Failed to update GitHub Recon scan status for scan ID %s: %v", scanID, err)
 		log.Printf("[GITHUB-RECON] [ERROR] Update attempted with: status=%s, result_length=%d, stdout_length=%d, stderr_length=%d, command_length=%d, execTime=%s",
