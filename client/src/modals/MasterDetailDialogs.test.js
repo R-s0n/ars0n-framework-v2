@@ -124,20 +124,20 @@ test('the dorking preview loads the query of the clicked pattern and stays open 
 });
 
 test('dorking patterns for a domain work for a name with spaces and signs', () => {
-  render(<GoogleDorkingModal show handleClose={() => {}} companyName="Société Northwind & Co." />);
+  render(<GoogleDorkingModal show handleClose={() => {}} companyName="Société Northwind & Co., Ltd." />);
   const query = (name) => entries().find((el) => el.querySelector('strong').textContent === name)
     .querySelector('.af-mono').textContent;
-  expect(query('Primary .com')).toBe('"societenorthwindco.com" OR "societe-northwind-co.com"');
-  expect(query('All .io subdomains')).toBe('site:*.societenorthwindco.io OR site:*.societe-northwind-co.io');
-  expect(query('Company in URL')).toBe('"Société Northwind & Co." (inurl:societenorthwindco OR inurl:societe-northwind-co)');
-  expect(query("Company with 'the'")).toBe('"thesocietenorthwindco.com"');
-  expect(query('Abbreviated')).toBe('"snc.com"');
-  expect(query('Press releases')).toBe('"Société Northwind & Co." "press release" site:*.com');
+  expect(query('Primary .com')).toBe('"societenorthwind.com" OR "societe-northwind.com"');
+  expect(query('All .io subdomains')).toBe('site:*.societenorthwind.io OR site:*.societe-northwind.io');
+  expect(query('Company in URL')).toBe('"Société Northwind & Co., Ltd." (inurl:societenorthwind OR inurl:societe-northwind)');
+  expect(query("Company with 'the'")).toBe('"thesocietenorthwind.com"');
+  expect(query('Abbreviated')).toBe('"sn.com"');
+  expect(query('Press releases')).toBe('"Société Northwind & Co., Ltd." "press release" site:*.com');
   // A site: or inurl: term ends at the first space.
   for (const el of entries()) {
     const text = el.querySelector('.af-mono').textContent;
     expect(text).not.toMatch(/(site|inurl):[^ ]*Société/);
-    expect(text).not.toMatch(/Co\.\.(com|net|org|io)/);
+    expect(text).not.toMatch(/Ltd\.\.(com|net|org|io)/);
   }
 });
 
