@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"ars0n-framework-v2-server/migrations"
 	"ars0n-framework-v2-server/utils"
@@ -49,11 +50,20 @@ func openToolScanTestDB(t *testing.T) context.Context {
 	dbPool = pool
 	utils.InitDB(pool)
 	t.Cleanup(func() {
+		waitForScanRows(t)
 		dbPool = prevMain
 		utils.InitDB(prevMain)
 		pool.Close()
 	})
 	return ctx
+}
+
+// waitForScanRows waits until nothing of the scans in this test uses the database any more.
+func waitForScanRows(t *testing.T) {
+	t.Helper()
+	if !utils.WaitForRowChecks(20 * time.Second) {
+		t.Error("the check of a scan row did not end")
+	}
 }
 
 type toolScanFixture struct {

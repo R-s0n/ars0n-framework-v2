@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"regexp"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -70,8 +71,26 @@ func readRunValue(ctx context.Context, query, runID string, value interface{}) e
 	})
 }
 
-// startRowCheck is a variable so that a test can wait for the check it starts.
-var startRowCheck = func(kindKey, runID string) { go closeRowLeftOpen(kindKey, runID) }
+// rowChecks counts the checks that still use the database, so that a test can wait before it closes it.
+var rowChecks atomic.Int64
+
+func startRowCheck(kindKey, runID string) {
+	rowChecks.Add(1)
+	go func() {
+		defer rowChecks.Add(-1)
+		closeRowLeftOpen(kindKey, runID)
+	}()
+}
+
+// WaitForRowChecks waits until the rows of all ended scans are checked, and reports whether they are.
+func WaitForRowChecks(limit time.Duration) bool {
+	for deadline := time.Now().Add(limit); rowChecks.Load() > 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			return false
+		}
+	}
+	return true
+}
 
 // closeRowLeftOpen runs after the last runner of a run ended. A row that still reads as live then would
 // stay so until the api restarts, and an Auto scan would wait for it, so it is closed with a reason.

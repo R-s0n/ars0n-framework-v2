@@ -31,6 +31,7 @@ func stopDatabase(t *testing.T) (start func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitForScanRows(t)
 	live := dbPool
 	dbPool = dead
 	utils.InitDB(dead)
