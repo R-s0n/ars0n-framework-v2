@@ -249,7 +249,11 @@ func executeFuzzFlow(runID, scopeTargetID, flowID string, steps []FuzzStep) {
 			continue
 		}
 
-		if err := os.WriteFile(reqFile, []byte(rendered.Raw), 0o644); err != nil {
+		err := os.WriteFile(reqFile, []byte(rendered.Raw), 0o644)
+		if err == nil {
+			err = writeFuzzLists(rendered)
+		}
+		if err != nil {
 			updateFuzzStepRun(ctx, stepRunID, "error", 0, "could not write the request file: "+err.Error(), "")
 			failures = append(failures, stepLabel(step))
 			done++
