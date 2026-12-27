@@ -799,6 +799,9 @@ type triageUnitPlan struct {
 	// the reason. Today the only such reason is a request-target this runner cannot resolve to a
 	// route the application actually serves. Its pairs stay eligible and are never probed.
 	Unplannable string
+	// Writes says why this request may change data on the target, and is empty for one that only
+	// reads. Such a request is sent out of the mutating allowance and never without it.
+	Writes string
 }
 
 // triagePlan is everything decided before a single request goes out.
@@ -943,6 +946,10 @@ func buildTriagePlan(ctx context.Context, scopeTargetID string, settings TriageI
 		}
 		unit.Template = triageRunTemplateFor(row)
 		unit.Unplannable = triageUnitUnplannable(row)
+		unit.Writes = triageTemplateWrites(unit.Template)
+		if unit.Writes != "" && settings.Pacing.MutatingAllowance <= 0 {
+			unit.Unplannable = triageWriteRefusal(unit.Writes)
+		}
 		if unit.Selected {
 			plan.SelectedVectors++
 		} else {
@@ -3148,9 +3155,16 @@ func (rr *triageRunner) unitContext(ctx context.Context, u *triageUnitPlan) *tri
 		return uc
 	}
 
-	baseline, samples, why := rr.calibrate(ctx, u)
-	uc := &triageUnitCtx{baseline: baseline, samples: samples}
+	uc := &triageUnitCtx{}
 	rr.unitCtx[u.VectorID] = uc
+	if rr.refuseWrites(ctx, u) {
+		return uc
+	}
+	baseline, samples, why := rr.calibrate(ctx, u)
+	uc.baseline, uc.samples = baseline, samples
+	if rr.refuseWrites(ctx, u) {
+		return uc
+	}
 
 	// GATE 1, STALENESS, AND IT IS ASKED BEFORE THE BASELINE GATE. See section 6c. A vector whose
 	// replayed credential the target refuses has no application behind it to measure, so the
@@ -3335,6 +3349,65 @@ func triageBaselineRefusalReason(b TriageBaseline, why string) string {
 		what = "no usable baseline was measured for this vector, so there is nothing for a differential to be taken against"
 	}
 	return fmt.Sprintf("baseline_unstable (%s): %s, and no payload of this class was sent here", why, what)
+}
+
+// triageTemplateWrites says why sending this request may change data, or "" when it only reads.
+func triageTemplateWrites(tmpl RequestTemplate) string {
+	path := tmpl.URL
+	if u, err := url.Parse(tmpl.URL); err == nil {
+		path = u.Path
+	}
+	return requestWriteReason(tmpl.Method, path, string(tmpl.Body))
+}
+
+const triageWriteNotAllowed = "write_not_allowed: "
+
+// triageWriteRefusal is the reason on every input of a request that is left out because it may change
+// data.
+func triageWriteRefusal(why string) string {
+	return triageWriteNotAllowed + why + ` Nothing was sent. To test it, set "Mutating allowance" to the number of such requests a run may send.`
+}
+
+// writes says why this request of the vector may change data, or "" when it only reads. The recorded
+// request decides, because a payload in a body does not turn a read into a write. A request with a body
+// is also judged by the path it really goes to: a payload in the last segment reaches another endpoint.
+func (u *triageUnitPlan) writes(tmpl RequestTemplate) string {
+	why := triageTemplateWrites(u.Template)
+	if why == "" && !triageSafeVerb(tmpl.Method) {
+		tmpl.Body = u.Template.Body
+		why = triageTemplateWrites(tmpl)
+	}
+	return why
+}
+
+// writeBlocked is the reason a request of this vector must not be sent now, or "".
+func (rr *triageRunner) writeBlocked(u *triageUnitPlan, tmpl RequestTemplate) string {
+	if why := u.writes(tmpl); why != "" && rr.budget.RemainingMutating <= 0 {
+		return triageWriteRefusal(why)
+	}
+	return ""
+}
+
+// refuseWrites records every input of a vector as not tested once the mutating allowance is used up, and
+// reports whether it did.
+func (rr *triageRunner) refuseWrites(ctx context.Context, u *triageUnitPlan) bool {
+	why := rr.writeBlocked(u, u.Template)
+	if why == "" {
+		return false
+	}
+	for _, s := range u.Slots {
+		for _, class := range rr.plan.EnabledClasses {
+			if !rr.pairIsLive(u, s, class) {
+				continue
+			}
+			row := rr.cov(u.VectorID, s.Key, class)
+			row.Skipped = append(row.Skipped, triage.ProbeSkip{Reason: why})
+			rr.addVerdict(triageUnknownVerdict(class, s.Key, triage.StateNotProbed, why), u.VectorID)
+			rr.markDecided(u.VectorID, s.Key, class)
+		}
+	}
+	rr.writeProgress(ctx)
+	return true
 }
 
 func triageSafeVerb(m string) bool {
@@ -5484,6 +5557,9 @@ func (rr *triageRunner) diagnosticSentences(shortfall string) []string {
 	if cut.Cut {
 		out = append(out, cut.Sentence())
 	}
+	if line := rr.writesLeftOut(); line != "" {
+		out = append(out, line)
+	}
 	if line := rr.classSilence(cut).Sentence(); line != "" {
 		out = append(out, line)
 	}
@@ -5491,6 +5567,28 @@ func (rr *triageRunner) diagnosticSentences(shortfall string) []string {
 		out = append(out, strings.TrimSpace(shortfall))
 	}
 	return out
+}
+
+// writesLeftOut says how many recorded requests were not tested because they may change data.
+func (rr *triageRunner) writesLeftOut() string {
+	n := 0
+	for i := range rr.plan.Units {
+		u := &rr.plan.Units[i]
+		if u.Selected && len(u.Slots) > 0 && u.Writes != "" && rr.budget.RemainingMutating <= 0 {
+			n++
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	if rr.budget.MutatingAllowance > 0 {
+		return fmt.Sprintf(`The mutating allowance of %d is used up, so some inputs of requests that may change data were not tested. Raise "Mutating allowance" to test the rest.`,
+			rr.budget.MutatingAllowance)
+	}
+	if n == 1 {
+		return `1 recorded request may change data, so its inputs were not tested. Set "Mutating allowance" to test it.`
+	}
+	return fmt.Sprintf(`%d recorded requests may change data, so their inputs were not tested. Set "Mutating allowance" to test them.`, n)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -5659,6 +5757,12 @@ func (rr *triageRunner) runSlot(ctx context.Context, u *triageUnitPlan, slot tri
 					rr.cov(u.VectorID, slot.Key, class).Skipped = append(
 						rr.cov(u.VectorID, slot.Key, class).Skipped,
 						triage.ProbeSkip{ProbeID: req.Spec, Reason: "probe_budget_exhausted: the per-run probe cap bit before this probe was sent"})
+					done[class] = true
+					break
+				}
+				if why := rr.writeBlocked(u, u.Template); why != "" {
+					rr.cov(u.VectorID, slot.Key, class).Skipped = append(
+						rr.cov(u.VectorID, slot.Key, class).Skipped, triage.ProbeSkip{ProbeID: req.Spec, Reason: why})
 					done[class] = true
 					break
 				}
@@ -6565,6 +6669,12 @@ func (rr *triageRunner) dispatch(ctx context.Context, u *triageUnitPlan, tmpl Re
 		obs.TransportMsg = "out_of_scope: " + host
 		return obs
 	}
+	// Here and not only in the plan, because every request of a run passes this line.
+	if why := rr.writeBlocked(u, tmpl); why != "" {
+		obs.TransportErr = triage.TransportProto
+		obs.TransportMsg = why
+		return obs
+	}
 	// This host already showed a sustained WAF wall this run; stop sending to it. Recorded as a
 	// transport non-answer (like out-of-scope) so it reads as UNTESTED, never a clean probe. Per host,
 	// so a walled CDN does not stop the classes still landing on the hosts that answer, and because a
@@ -6619,6 +6729,9 @@ func (rr *triageRunner) dispatch(ctx context.Context, u *triageUnitPlan, tmpl Re
 	reqCtx, cancel := context.WithTimeout(ctx, triageProbeTimeout)
 	defer cancel()
 
+	if u.writes(tmpl) != "" {
+		rr.budget.RemainingMutating--
+	}
 	started := time.Now()
 	resp, err := Send(reqCtx, send)
 	elapsed := time.Since(started)
@@ -7424,6 +7537,12 @@ func (rr *triageRunner) sendCustomPayloads(ctx context.Context, u *triageUnitPla
 				rr.cov(u.VectorID, slot.Key, class).Skipped,
 				triage.ProbeSkip{ProbeID: TriageCustomProbeID(TriageClassKey(class), p.ID),
 					Reason: "probe_budget_exhausted: the per-run probe cap bit before this custom payload was sent"})
+			return
+		}
+		if why := rr.writeBlocked(u, u.Template); why != "" {
+			rr.cov(u.VectorID, slot.Key, class).Skipped = append(
+				rr.cov(u.VectorID, slot.Key, class).Skipped,
+				triage.ProbeSkip{ProbeID: TriageCustomProbeID(TriageClassKey(class), p.ID), Reason: why})
 			return
 		}
 
