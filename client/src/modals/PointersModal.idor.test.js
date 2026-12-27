@@ -12,7 +12,7 @@ import { IdentityBlock } from './PointersModal';
 const IDENTITY = {
   id_location: 'path',
   object_ref: 'owner_id',
-  guess_tier: 'LOW',
+  guess_tier: 'uuid_v4',
   guess_note: 'uuid_v4: not enumerable. A valid id must be leaked before this can be tested.',
   id_leaked: true,
   id_leak_source: 'GET /api/v1/accounts',
@@ -48,24 +48,24 @@ test('the IDOR block names the id to swap and the tier, and says it is client-se
   expect(text).toContain('0acc0000-7562-4c9f-a5cb-000000000001');
   expect(text).toContain('id in path');
   // A uuid_v4 is a LEAD that needs a leak, not a hot finding.
-  expect(text).toContain('guessability LOW');
-  expect(text).toContain('id leaked by GET /api/v1/accounts');
+  expect(text).toContain('guessing the id: not possible');
+  expect(text).toContain('id shown by GET /api/v1/accounts');
   // THE HONESTY GUARD, on its face: auth is client-sent, never "enforced".
-  expect(text).toMatch(/client-sent, not proven enforced/i);
+  expect(text).toMatch(/Not proven: .*NOT proof the server enforces authorization/i);
   expect(text).not.toMatch(/authorization is enforced|enforced by the server/i);
   // The one action, and ownership left to the operator.
   expect(text).toMatch(/Replay this request with a SECOND identity/i);
   expect(text).toMatch(/does not assert whether the id is yours/i);
 });
 
-test('a HIGH tier reads hot but the block invents no id it was not given', () => {
-  const text = draw(<IdentityBlock identity={{ guess_tier: 'HIGH' }} />).textContent;
-  expect(text).toContain('guessability HIGH');
+test('an id that counts up is easy to guess but the block invents no id it was not given', () => {
+  const text = draw(<IdentityBlock identity={{ guess_tier: 'sequential' }} />).textContent;
+  expect(text).toContain('guessing the id: easy');
   expect(text).not.toContain('A real id to swap');
-  expect(text).not.toMatch(/client-sent/i);
+  expect(text).not.toMatch(/not proven/i);
 });
 
 test('an empty identity renders the section rather than throwing', () => {
   const text = draw(<IdentityBlock identity={{}} />).textContent;
-  expect(text).toContain('The object reference');
+  expect(text).toContain('The object and the id to swap');
 });

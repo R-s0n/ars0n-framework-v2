@@ -3,6 +3,7 @@ package utils
 import (
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
@@ -17,6 +18,16 @@ var catalogueBannedText = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\.go\b|\blines? \d+|would_add_args|company_tool_settings|wildcard_tool_settings`),
 	regexp.MustCompile("[\u2012-\u2015]| -- "),
 }
+
+// explanationBannedText are words about our own code, for the texts that explain a result or a method.
+var explanationBannedText = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)\b(this|each|every|stored|finding|probe) rows?\b|vector letter|reference (target|content|engagement)|\bpre-auth\b|\ban operator\b`),
+	regexp.MustCompile(`[a-z]\((s|es|ies)\)| - `),
+	regexp.MustCompile(`\b(FIRST|BEFORE|AFTER|SAME|DIFFERENT|REQUIRES|ALWAYS|CANNOT|NOTHING|UNKNOWN|SECOND|EITHER)\b`),
+}
+
+// catalogueQuotes are the parts of an explanation that show the output of a tool or a payload.
+var catalogueQuotes = regexp.MustCompile(`"[^"]*"|IS NOT NULL`)
 
 // catalogueCodeFields hold a name or a command and not a sentence.
 var catalogueCodeFields = map[string]bool{
@@ -39,6 +50,38 @@ func servedCatalogues() map[string]any {
 	}
 }
 
+// servedExplanations are the texts that people and the assistant read next to a result.
+func servedExplanations() map[string]any {
+	model := httptest.NewRecorder()
+	GetAttackVectorModel(model, httptest.NewRequest("GET", "/attack-vector-model", nil))
+
+	pointers := []string{}
+	for rank := 0; rank <= 5; rank++ {
+		pointers = append(pointers, pointerStrengthWhy(rank))
+	}
+	for class := range pointerClassLabels {
+		_, reason := pointerNextTool(class, nil)
+		pointers = append(pointers, reason, pointerClassLabel(class))
+		pointers = append(pointers, pointerPossibleAttacks(class, true)...)
+	}
+
+	points := map[string]int{"query": 1}
+	advice := [][]AdvisorFinding{
+		adviseOnState(TargetState{}),
+		adviseOnState(TargetState{FuzzRuns: 1, CrawlCaptures: 1, Endpoints: 1, Unreadable: []string{"fuzz_runs"}}),
+		adviseOnState(TargetState{CrawlCaptures: 1, Vectors: 1, FragmentsObserved: 1, Mechanisms: 1, VectorsByPoint: points}),
+		adviseOnState(TargetState{CrawlCaptures: 1, Vectors: 1, VectorScans: 2, UnverifiedScans: 1, VectorsByPoint: points}),
+	}
+	return map[string]any{
+		"findings":            findingExplanations,
+		"methodology":         methodologySteps,
+		"target fit":          targetFitByClass,
+		"attack vector model": json.RawMessage(model.Body.Bytes()),
+		"pointers":            pointers,
+		"advice":              advice,
+	}
+}
+
 func walkCatalogueTexts(path string, value any, visit func(path, text string)) {
 	switch v := value.(type) {
 	case string:
@@ -58,7 +101,16 @@ func walkCatalogueTexts(path string, value any, visit func(path, text string)) {
 
 func TestCatalogueTexts(t *testing.T) {
 	seen := 0
-	for name, catalogue := range servedCatalogues() {
+	catalogues, explanations := servedCatalogues(), servedExplanations()
+	for name, texts := range explanations {
+		catalogues[name] = texts
+	}
+	for name, catalogue := range catalogues {
+		banned := catalogueBannedText
+		_, explains := explanations[name]
+		if explains {
+			banned = append(append([]*regexp.Regexp{}, banned...), explanationBannedText...)
+		}
 		raw, err := json.Marshal(catalogue)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -69,13 +121,16 @@ func TestCatalogueTexts(t *testing.T) {
 		}
 		walkCatalogueTexts(name, value, func(path, text string) {
 			seen++
-			for _, banned := range catalogueBannedText {
-				if hit := banned.FindString(text); hit != "" {
-					t.Errorf("%s says %q: %s", path, hit, text)
-				}
-			}
 			if strings.Contains(text, "  ") {
 				t.Errorf("%s has two spaces in a row: %q", path, text)
+			}
+			if explains {
+				text = catalogueQuotes.ReplaceAllString(text, "")
+			}
+			for _, pattern := range banned {
+				if hit := pattern.FindString(text); hit != "" {
+					t.Errorf("%s says %q: %s", path, hit, text)
+				}
 			}
 		})
 	}
@@ -87,7 +142,7 @@ func TestCatalogueTexts(t *testing.T) {
 		}
 	}
 	// Guards against a renamed field that would leave nothing to check.
-	if seen < 1500 {
+	if seen < 2200 {
 		t.Errorf("only %d texts were checked", seen)
 	}
 }
