@@ -21,7 +21,10 @@ func createTables() {
 		log.Printf("[INFO] Database migrations up to date (%d applied, 0 pending)", summary.AlreadyApplied)
 	}
 
+	// The list comes first: once the rows are marked, nothing tells which tools may still be running.
+	leftovers := utils.LeftoverRuns(context.Background())
 	resolveInterruptedScansOnStartup(context.Background())
+	utils.StopLeftoverRuns(leftovers)
 }
 
 // resolveInterruptedScansOnStartup resolves orphaned in-flight scans left behind by a previous
