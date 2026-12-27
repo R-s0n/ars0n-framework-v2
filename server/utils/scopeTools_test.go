@@ -178,6 +178,39 @@ func TestFfufTriesNoWordThatLeadsOutOfScope(t *testing.T) {
 	}
 }
 
+func TestHttpxAsksHostsInScopeOnly(t *testing.T) {
+	scope := newScanScope("example.test", nil, scopeRulesFor(t, "!cdn.example.test", "!api.example.test/admin", "!/logout"))
+	hosts := []string{"www.example.test", "cdn.example.test", "api.example.test"}
+	for path, want := range map[string]string{"": "www.example.test api.example.test", "/admin": "www.example.test", "/x, /logout": ""} {
+		kept, _ := KeepInScope(scope, hosts, httpxAddresses(scope, &HttpxScanConfig{Path: path}))
+		if strings.Join(kept, " ") != want {
+			t.Errorf("with the path %q httpx asks %v, want %s", path, kept, want)
+		}
+	}
+}
+
+func TestThePortScanLeavesDeniedAddressesOut(t *testing.T) {
+	ctx := triageTestDB(t)
+	company, _, _ := scopeFamily(t, ctx)
+	saveRules(t, ctx, company, "!cdn.example.test", "!=192.0.2.7", "!=192.0.2.8:8443")
+	prev := lookupHostAddrs
+	lookupHostAddrs = func(_ context.Context, name string) ([]string, error) {
+		return map[string][]string{"cdn.example.test": {"192.0.2.9"}}[name], nil
+	}
+	defer func() { lookupHostAddrs = prev }()
+
+	scope := LoadScanScope(company)
+	if out := addressesOfDeniedNames(ctx, company, scope); !out["192.0.2.9"] || out["192.0.2.8"] {
+		t.Errorf("the addresses of denied hosts are %v", out)
+	}
+	plan := ipPortScanPlan{Scope: scope}
+	for ip, want := range map[string]int{"192.0.2.7": 0, "192.0.2.8": 1, "192.0.2.10": 2} {
+		if got := plan.portsInScope(ip, []int{443, 8443}); len(got) != want {
+			t.Errorf("%s is asked on %v, want %d ports", ip, got, want)
+		}
+	}
+}
+
 func TestRunnersReadTheRules(t *testing.T) {
 	ctx := triageTestDB(t)
 	target := urlFlowTarget(t, ctx, "*.example.test")
