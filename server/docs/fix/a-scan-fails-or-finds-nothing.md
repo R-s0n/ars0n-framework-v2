@@ -30,7 +30,7 @@ Most failed or empty scans come from one of six causes: missing prerequisite dat
 ### 3. Check API keys and provider quotas
 
 - Tools under **Root domains (API key)** (**SecurityTrails**, **GitHub Recon Tools**, **Shodan CLI / API**, **Censys**) require valid keys under **Settings > API keys**. The card says whether the service refused the key, the plan or the number of requests, or does not know the company. **Shodan** and **Censys** only let paid plans search.
-- **CTL** queries `crt.sh`, which occasionally returns `429` or `503` under heavy load. Lower the **CTL** rate limit in **Settings > Rate limits** and retry after a few minutes.
+- **CTL** queries `crt.sh`, which occasionally returns `429` or `503` under heavy load. Retry after a few minutes.
 
 ### 4. Check target rate limiting, WAF blocking, and sessions
 

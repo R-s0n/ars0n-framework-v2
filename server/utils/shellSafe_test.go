@@ -36,24 +36,14 @@ func TestIsSafeContainerPath(t *testing.T) {
 }
 
 func TestBuildMetaDataScreenshotArgsNoShellInjection(t *testing.T) {
-	args, err := BuildMetaDataScreenshotArgs(
-		"/tmp/metadata_urls_550e8400.txt",
-		"Mozilla/5.0 ' $(id)",
-		"X-Test: foo' && touch /tmp/pwned",
-	)
+	args, err := BuildMetaDataScreenshotArgs("/tmp/metadata_urls_550e8400.txt")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if args[2] != "nuclei" || slices.Contains(args, "bash") || slices.Contains(args, "sh") {
 		t.Fatalf("command must invoke nuclei directly without a shell: %v", args)
 	}
-	if !slices.Contains(args, "X-Test: foo' && touch /tmp/pwned") {
-		t.Fatalf("custom header should pass verbatim as a single argv element: %v", args)
-	}
-	if !slices.Contains(args, "User-Agent: Mozilla/5.0 ' $(id)") {
-		t.Fatalf("custom user agent should pass verbatim as a single argv element: %v", args)
-	}
-	if _, err := BuildMetaDataScreenshotArgs("/tmp/a;id", "", ""); err == nil {
+	if _, err := BuildMetaDataScreenshotArgs("/tmp/a;id"); err == nil {
 		t.Fatal("expected unsafe urlsPath to be rejected")
 	}
 }

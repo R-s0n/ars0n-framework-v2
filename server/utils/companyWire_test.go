@@ -550,7 +550,6 @@ func TestKatanaCompanyDefaultCommandIsUnchanged(t *testing.T) {
 		"-p", "20",
 		"-retry", "3",
 		"-rd", "1",
-		"-rl", "10",
 		"-ct", "540",
 	}
 	got, notes := katanaCompanyCommandArgs("https://example.com", tool, nil)

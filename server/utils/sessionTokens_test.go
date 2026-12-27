@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -905,5 +906,57 @@ func TestCredentialIsSendableExcludesRefresh(t *testing.T) {
 	cred := SessionToken{TokenRole: tokenRoleCredential, TokenType: tokenTypeBearer, TokenValue: "opaque-live-value", IsActive: true}
 	if ok, why := credentialIsSendable(cred, time.Now()); !ok {
 		t.Fatalf("a normal active credential must be sendable, got not sendable: %q", why)
+	}
+}
+
+// One token with exp in milliseconds gave a date after the year 9999, which JSON cannot hold, and the whole
+// list came back empty with a 200.
+func TestOneTokenWithAStrangeDateDoesNotEmptyTheList(t *testing.T) {
+	ctx := triageTestDB(t)
+	exp := time.Now().Add(time.Hour)
+	millis := wireJWT(map[string]interface{}{"alg": "HS256"}, map[string]interface{}{"exp": exp.UnixMilli()})
+	target, bad := sessionTokenProfileTestToken(t, ctx, SessionToken{Name: "millis", TokenType: "bearer", TokenValue: millis, IsActive: true})
+	if _, err := dbPool.Exec(ctx, `INSERT INTO session_tokens (scope_target_id, name, token_type, cookie_name, token_value, is_active)
+		VALUES ($1,'good','cookie','sid','abc',TRUE)`, target); err != nil {
+		t.Fatal(err)
+	}
+	list := func() []SessionToken {
+		t.Helper()
+		r := mux.NewRouter()
+		r.HandleFunc("/session-tokens/target/{scope_target_id}", GetSessionTokens)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", "/session-tokens/target/"+target, nil))
+		var tokens []SessionToken
+		if err := json.Unmarshal(w.Body.Bytes(), &tokens); err != nil || len(tokens) != 2 {
+			t.Fatalf("%d %v %q", w.Code, err, w.Body.String())
+		}
+		return tokens
+	}
+	list()
+	// What the version before stored.
+	if _, err := dbPool.Exec(ctx, `UPDATE session_tokens SET expires_at = '57573-01-01', measured_expires_at = '57573-01-01' WHERE id = $1`, bad); err != nil {
+		t.Fatal(err)
+	}
+	list()
+	token, err := loadSessionToken(bad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := ProfileSessionToken(ctx, token); p.ExpiresAt.Unix() != exp.Unix() {
+		t.Errorf("milliseconds were read as %v, want %v", p.ExpiresAt, exp)
+	}
+
+	w := httptest.NewRecorder()
+	writeSessionTokenJSON(w, 200, map[string]any{"at": time.Unix(1754408107000, 0)})
+	if w.Code != 500 || w.Body.Len() == 0 {
+		t.Errorf("an answer that cannot be written is %d %q", w.Code, w.Body.String())
+	}
+	for _, seconds := range []float64{0, -1, 1e18, math.NaN(), math.Inf(1)} {
+		if at, ok := unixDate(seconds); ok {
+			t.Errorf("%v was read as the date %v", seconds, at)
+		}
+	}
+	if got := cookieExpiry(&http.Cookie{MaxAge: 99999999999}); got == nil || got.Before(time.Now()) {
+		t.Errorf("a very long Max-Age ended at %v", got)
 	}
 }

@@ -16,7 +16,7 @@ const initiateGitHubReconScan = async (
   try {
     console.log('[GITHUB-RECON] Initiating GitHub Recon scan for:', companyName);
     
-    const body = { company_name: companyName };
+    const body = { scope_target_id: activeTarget.id, company_name: companyName };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
     
     const response = await targetFetch(

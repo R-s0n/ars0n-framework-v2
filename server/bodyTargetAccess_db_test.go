@@ -154,7 +154,7 @@ func TestBodyTargetsAreAllChecked(t *testing.T) {
 	}
 }
 
-// Two people can hold a target with the same name, and only the Wildcard handlers let an id decide.
+// Two people can hold a target with the same name, and the id says which one is meant.
 func TestSharedTargetNames(t *testing.T) {
 	ctx := openToolScanTestDB(t)
 	f := seedBodyAccess(t, ctx)
@@ -180,7 +180,9 @@ func TestSharedTargetNames(t *testing.T) {
 		{"domain alone", "/subfinder/run", fmt.Sprintf(`{"fqdn":%q}`, domain), f.outsider, 409},
 		{"domain with own id", "/subfinder/run", fmt.Sprintf(`{"fqdn":%q,"scope_target_id":%q}`, domain, mine["Wildcard"]), f.outsider, 418},
 		{"domain with their id", "/subfinder/run", fmt.Sprintf(`{"fqdn":%q,"scope_target_id":%q}`, domain, f.privateWildcard), f.outsider, 403},
-		{"company with own id", "/amass-intel/run", fmt.Sprintf(`{"company_name":%q,"scope_target_id":%q}`, company, mine["Company"]), f.outsider, 409},
+		{"company with own id", "/amass-intel/run", fmt.Sprintf(`{"company_name":%q,"scope_target_id":%q}`, company, mine["Company"]), f.outsider, 418},
+		{"company alone", "/amass-intel/run", fmt.Sprintf(`{"company_name":%q}`, company), f.outsider, 409},
+		{"company with their id", "/amass-intel/run", fmt.Sprintf(`{"company_name":%q,"scope_target_id":%q}`, company, f.restrictedID), f.outsider, 403},
 		{"admin may use both", "/amass-intel/run", fmt.Sprintf(`{"company_name":%q}`, company), f.admin, 418},
 	} {
 		if rec := postAs(r, tc.user, tc.path, tc.body); rec.Code != tc.status {

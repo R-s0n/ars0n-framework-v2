@@ -657,12 +657,10 @@ func authorizeBodyTargets(ctx context.Context, w http.ResponseWriter, r *http.Re
 				utils.WriteError(w, http.StatusNotFound, "target_not_found", "No target has this "+policy.NameField+". Add it as a target first.")
 				return false
 			}
-			// Two targets can share a name. The Wildcard and URL handlers run on the id when a body has
-			// both. The Company handlers read only the name, so there an id settles nothing.
-			idDecides := policy.NameField == "fqdn" || policy.NameField == "url"
+			// Two targets can share a name. The handlers run on the id when a body has both.
 			settled := false
 			for _, id := range matches {
-				settled = settled || (idDecides && named[id])
+				settled = settled || named[id]
 			}
 			if settled {
 				continue
@@ -670,12 +668,8 @@ func authorizeBodyTargets(ctx context.Context, w http.ResponseWriter, r *http.Re
 			if len(matches) > 1 {
 				for _, id := range matches {
 					if allowed, _, _, err := utils.CanAccessScopeTarget(ctx, user, id, requireWrite); err != nil || !allowed {
-						hint := "Ask an admin for access to all of them."
-						if idDecides {
-							hint = "Send scope_target_id to say which one you mean."
-						}
 						utils.WriteError(w, http.StatusConflict, "target_ambiguous",
-							"More than one target has this "+policy.NameField+", and you cannot use all of them. "+hint)
+							"More than one target has this "+policy.NameField+", and you cannot use all of them. Send scope_target_id to say which one you mean.")
 						return false
 					}
 				}

@@ -492,7 +492,7 @@ func sessionRefreshTargets(flowID string) (hosts []string, flowName string, refu
 			hosts = append(hosts, h)
 		}
 	}
-	if !strings.HasSuffix(baseURL, baseFromTarget) {
+	if !strings.Contains(baseURL, baseFromTarget) {
 		add(baseURL)
 	}
 	for _, s := range steps {

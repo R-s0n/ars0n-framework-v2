@@ -1340,7 +1340,7 @@ A flag that the framework sets itself is refused when you save it, and so are an
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('replay_auth_flow', 'Run an entire auth flow end-to-end in order using one shared cookie jar (session carries across steps), re-recording every step\'s response.', replayAuthFlowSchema.shape, async (params) => {
+  server.tool('replay_auth_flow', 'Run an entire auth flow end-to-end in order using one shared cookie jar (session carries across steps), re-recording every step\'s response. issued on a step lists the cookies and tokens it gave out, and login_problem says why the login did not work.', replayAuthFlowSchema.shape, async (params) => {
     const result = await replayAuthFlow(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
