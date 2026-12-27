@@ -181,9 +181,16 @@ export const ArjunConfigModal = ({ show, handleClose, activeTarget }) => {
   const modeOverrides = config.modeOverrides || {};
 
   const allPasses = preview?.passes || [];
-  const pass = allPasses.find((p) => p.mode === mode) || allPasses[0] || null;
-  const rows = pass?.requests || [];
+  // A mode has one pass per host, so that a host's credentials go to that host only.
+  const modes = [...new Set(allPasses.map((p) => p.mode))];
+  const shownMode = modes.includes(mode) ? mode : modes[0];
+  const passesHere = useMemo(
+    () => (preview?.passes || []).filter((p) => p.mode === shownMode),
+    [preview, shownMode]
+  );
+  const rows = useMemo(() => passesHere.flatMap((p) => p.requests || []), [passesHere]);
   const inspected = rows.find((r) => String(r.endpoint_id) === String(inspectId)) || rows[0] || null;
+  const pass = passesHere.find((p) => (p.requests || []).includes(inspected)) || passesHere[0] || null;
 
   const setVerbOverride = (verbKey, fieldKey, value) => {
     const verbs = { ...(config.verbs || {}) };
@@ -333,9 +340,11 @@ export const ArjunConfigModal = ({ show, handleClose, activeTarget }) => {
                   setMode(m);
                   setInspectId(null);
                 }}
-                options={allPasses.map((p) => ({
-                  value: p.mode,
-                  label: `${p.mode} (${p.endpoint_count})`,
+                options={modes.map((m) => ({
+                  value: m,
+                  label: `${m} (${allPasses
+                    .filter((p) => p.mode === m)
+                    .reduce((n, p) => n + (p.endpoint_count || 0), 0)})`,
                 }))}
               />
             )}

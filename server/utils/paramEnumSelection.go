@@ -26,6 +26,7 @@ var paramEnumTools = map[string]bool{"arjun": true, "x8": true}
 type paramEnumEndpointRow struct {
 	ID           string `json:"id"`
 	URL          string `json:"url"`
+	RequestURL   string `json:"request_url,omitempty"`
 	Host         string `json:"host"`
 	Path         string `json:"path"`
 	Method       string `json:"method"`
@@ -72,7 +73,7 @@ func GetParamEnumTargets(w http.ResponseWriter, r *http.Request) {
 	// Joining would put a second `id` and `scope_target_id` in scope and force the shared const to
 	// be rewritten per call site, which is exactly how the three runners' copies drifted apart.
 	rows, err := dbPool.Query(context.Background(), `
-		SELECT id, url, COALESCE(domain,''), COALESCE(canonical_path, path, '/'),
+		SELECT id, url, COALESCE(observed_url,''), COALESCE(domain,''), COALESCE(canonical_path, path, '/'),
 		       COALESCE(method,'GET'), COALESCE(content_class,'unknown'),
 		       COALESCE(is_direct,false), COALESCE(interest_score,0),
 		       (SELECT s.enabled FROM param_enum_endpoint_selection s
@@ -93,7 +94,7 @@ func GetParamEnumTargets(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var e paramEnumEndpointRow
 		var stored *bool
-		if rows.Scan(&e.ID, &e.URL, &e.Host, &e.Path, &e.Method, &e.ContentClass,
+		if rows.Scan(&e.ID, &e.URL, &e.RequestURL, &e.Host, &e.Path, &e.Method, &e.ContentClass,
 			&e.IsDirect, &e.Interest, &stored) != nil {
 			continue
 		}
@@ -101,6 +102,9 @@ func GetParamEnumTargets(w http.ResponseWriter, r *http.Request) {
 		// OPTIONS and HEAD are not listed at all. Neither carries a parameter surface, and showing
 		// them as unchecked rows would imply they could be turned on.
 		if paramEnumSkippedVerbs[e.Method] {
+			continue
+		}
+		if !scope.AllowsURL((ParamTarget{URL: e.URL, ObservedURL: e.RequestURL}).RequestURL()) {
 			continue
 		}
 		e.Enabled = true
@@ -172,6 +176,29 @@ func paramEnumPassesPerEndpoint(tool, verb string) int {
 		return 2
 	}
 	return 1
+}
+
+// paramEnumIDsInScope reads the endpoints a bulk action covers, leaving out the ones the modal does not
+// show because a scope rule denies them.
+func paramEnumIDsInScope(ctx context.Context, scope *ScanScope, where string, args []interface{}) ([]string, error) {
+	rows, err := dbPool.Query(ctx, `
+		SELECT id::text, COALESCE(NULLIF(observed_url,''), url) FROM consolidated_url_endpoints
+		WHERE `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id, requestURL string
+		if err := rows.Scan(&id, &requestURL); err != nil {
+			return nil, err
+		}
+		if scope.AllowsURL(requestURL) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, rows.Err()
 }
 
 type paramEnumSelectionRequest struct {
@@ -285,18 +312,23 @@ func SetParamEnumSelection(w http.ResponseWriter, r *http.Request) {
 		where += "\n  AND " + scope.InScopeHostSQL(InvestigationHostExpr)
 		where += "\n  AND upper(COALESCE(method,'GET')) NOT IN ('OPTIONS','HEAD')"
 
-		args := []interface{}{scopeTargetID, tool, enabled}
+		args := []interface{}{scopeTargetID}
 		verbFilter := ""
 		if v := strings.ToUpper(strings.TrimSpace(req.Verb)); v != "" {
 			args = append(args, v)
-			verbFilter = " AND upper(COALESCE(method,'GET')) = $4"
+			verbFilter = " AND upper(COALESCE(method,'GET')) = $2"
+		}
+		ids, err := paramEnumIDsInScope(ctx, scope, where+verbFilter, args)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
 		}
 		tag, err := dbPool.Exec(ctx, `
 			INSERT INTO param_enum_endpoint_selection (scope_target_id, tool, endpoint_id, enabled)
-			SELECT $1, $2, id, $3 FROM consolidated_url_endpoints
-			WHERE `+where+verbFilter+`
+			SELECT $1, $2, unnest($3::uuid[]), $4
 			ON CONFLICT (scope_target_id, tool, endpoint_id)
-			DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = NOW()`, args...)
+			DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = NOW()`,
+			scopeTargetID, tool, ids, enabled)
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
 			return

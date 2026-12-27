@@ -61,8 +61,8 @@ var consolidationScanTypes = []string{"katana", "gospider", "linkfinder", "gau",
 //     and is deliberately not touched from here.
 //
 // A port-bearing scope target is a single service, not a machine. When the target names a non-default
-// port every row must carry that same port, which is what separates the Juice Shop on :3000 from
-// whatever answers on :80.
+// port every row on the target's own host must carry that same port, which is what separates the Juice
+// Shop on :3000 from whatever answers on :80. Another host in scope keeps its own port.
 const (
 	exclusionInvalidHost = "invalid_host"
 	exclusionOutOfHost   = "out_of_scope_host"
@@ -158,13 +158,13 @@ func (c *consolidationScope) admit(id EndpointIdentity) (bool, string) {
 		// An address has no subdomains, so nothing is inferred from its labels.
 		inScope = c.allowed[id.Host]
 	} else {
-		inScope = c.scope.Allows(id.Host)
+		inScope = c.scope.AllowsURL(id.CanonicalURL)
 	}
 	if !inScope {
 		return false, exclusionOutOfHost
 	}
 
-	if c.port != 0 && id.Port != c.port {
+	if c.port != 0 && id.Host == c.host && id.Port != c.port {
 		return false, exclusionOutOfPort
 	}
 	return true, ""
@@ -278,6 +278,8 @@ func (e *exclusionLog) record(rawURL string, id EndpointIdentity, source, reason
 type consolidatedRow struct {
 	identity     EndpointIdentity
 	displayURL   string
+	observedURL  string
+	observedRank int
 	isDirect     bool
 	sources      map[string]int
 	statusCodes  map[int]bool
@@ -452,6 +454,7 @@ func consolidateFromDiscovered(ctx context.Context, scopeTargetID, defaultScheme
 		}
 
 		row := ensureRow(out, id, isDirect, createdAt)
+		row.observe(id.ObservedURL, status, false)
 		row.sources[scanType]++
 		row.requestCount++
 		if status > 0 {
@@ -519,6 +522,7 @@ func consolidateFromManualCrawl(ctx context.Context, scopeTargetID, defaultSchem
 		}
 
 		row := ensureRow(out, id, direct, createdAt)
+		row.observe(id.ObservedURL, status, true)
 		row.sources["manual_crawl"]++
 		row.captureCount++
 		row.requestCount++
@@ -570,6 +574,22 @@ func ensureRow(out map[string]*consolidatedRow, id EndpointIdentity, isDirect bo
 	}
 	out[id.Key] = row
 	return row
+}
+
+// observe keeps the address most likely to work out of every spelling that merged into this row. One
+// the operator's browser got an answer from comes first, then one a crawler got an answer from, then
+// whatever was seen first.
+func (row *consolidatedRow) observe(rawURL string, status int, crawled bool) {
+	rank := 1
+	if status >= 200 && status < 300 {
+		rank += 2
+	}
+	if crawled {
+		rank++
+	}
+	if rank > row.observedRank {
+		row.observedURL, row.observedRank = rawURL, rank
+	}
 }
 
 // touch keeps the real observation window rather than stamping time.Now() on everything, so the
@@ -698,11 +718,16 @@ func storeConsolidated(ctx context.Context, scopeTargetID, scanID string,
 			   templated_path, template_key, template_group_size, is_template_exemplar,
 			   case_group_key, method_confidence, observed_methods, graphql_operation,
 			   content_class, source_counts, capture_count, normalization_flags, dropped_params,
-			   last_run_id, last_consolidated_at)
+			   last_run_id, observed_url, last_consolidated_at)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,
-			        $19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,NOW())
+			        $19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,NOW())
 			ON CONFLICT (scope_target_id, endpoint_key) DO UPDATE SET
 			  url = EXCLUDED.url,
+			  identity_query = EXCLUDED.identity_query,
+			  observed_url = CASE WHEN consolidated_url_endpoints.manual_added
+			                       AND COALESCE(consolidated_url_endpoints.observed_url,'') <> ''
+			                      THEN consolidated_url_endpoints.observed_url
+			                      ELSE EXCLUDED.observed_url END,
 			  domain = EXCLUDED.domain,
 			  path = EXCLUDED.path,
 			  is_direct = consolidated_url_endpoints.is_direct OR EXCLUDED.is_direct,
@@ -741,7 +766,7 @@ func storeConsolidated(ctx context.Context, scopeTargetID, scanID string,
 			id.Scheme, []string{id.Scheme}, nullInt(id.Port), id.CanonicalPath, id.IdentityQuery,
 			id.ClientRoute, id.TemplatedPath, id.TemplateKey, groupSize[id.TemplateKey], exemplar,
 			id.CaseGroupKey, methodConfidence, verbs, row.graphQLOp, id.ContentClass,
-			sourceCountsJSON, row.captureCount, flagsJSON, droppedJSON, scanID,
+			sourceCountsJSON, row.captureCount, flagsJSON, droppedJSON, scanID, row.observedURL,
 		).Scan(&endpointID)
 		if err != nil {
 			log.Printf("[CONSOLIDATE] failed to store %s: %v", row.displayURL, err)
@@ -906,6 +931,10 @@ func finishConsolidation(scanID, status string, count, read int, skipped map[str
 		"excluded":       excluded,
 		"sources":        consolidationScanTypes,
 	}
+	if warning := nothingConsolidatedWarning(count, read, skipped); status == "success" && warning != "" {
+		result["warning"] = warning
+		log.Printf("[CONSOLIDATE] %s: %s", scanID, warning)
+	}
 	// Omitted rather than reported as 0 when it could not be read. A zero here would say the corpus
 	// is empty, which is the one thing it definitely is not if a run just stored rows into it.
 	if corpusTotal >= 0 {
@@ -927,6 +956,30 @@ func finishConsolidation(scanID, status string, count, read int, skipped map[str
 	}
 	log.Printf("[CONSOLIDATE] %s finished: status=%s endpoints=%d read=%d excluded=%d in %s",
 		scanID, status, count, read, excluded.Total, time.Since(started))
+}
+
+// nothingConsolidatedWarning says why a run that read rows kept none of them. Zero endpoints otherwise
+// looks the same as tools that found nothing.
+func nothingConsolidatedWarning(count, read int, skipped map[string]int) string {
+	if count > 0 || read == 0 {
+		return ""
+	}
+	var why []string
+	for _, r := range []struct{ key, text string }{
+		{exclusionOutOfHost, "on a host outside this target's scope"},
+		{exclusionOutOfPort, "on another port of the target's host"},
+		{exclusionInvalidHost, "on a host name that cannot exist"},
+		{"unusable_url", "not a usable web address"},
+	} {
+		if n := skipped[r.key]; n > 0 {
+			why = append(why, fmt.Sprintf("%d %s", n, r.text))
+		}
+	}
+	if len(why) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("None of the %d URLs found so far were kept: %s. Check the target's address and its scope rules, then run this again.",
+		read, strings.Join(why, ", "))
 }
 
 // GetConsolidationStatus handles GET /consolidated-endpoints/{scope_target_id}/status/{scan_id}.
@@ -974,11 +1027,17 @@ func GetConsolidationStatus(w http.ResponseWriter, r *http.Request) {
 		var stored struct {
 			CorpusTotal *int    `json:"corpus_total"`
 			CountsNote  *string `json:"counts_note"`
+			Warning     string  `json:"warning"`
 		}
-		if json.Unmarshal([]byte(*out.Result), &stored) == nil && stored.CorpusTotal != nil {
-			payload["corpus_total"] = *stored.CorpusTotal
-			if stored.CountsNote != nil {
-				payload["counts_note"] = *stored.CountsNote
+		if json.Unmarshal([]byte(*out.Result), &stored) == nil {
+			if stored.CorpusTotal != nil {
+				payload["corpus_total"] = *stored.CorpusTotal
+				if stored.CountsNote != nil {
+					payload["counts_note"] = *stored.CountsNote
+				}
+			}
+			if stored.Warning != "" {
+				payload["warning"] = stored.Warning
 			}
 		}
 	}
