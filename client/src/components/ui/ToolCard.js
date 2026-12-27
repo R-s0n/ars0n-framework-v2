@@ -95,7 +95,7 @@ export function buildRequirementDisabledReason(req, handlers = {}) {
     const provider = req.apiKey || req.paidPlan;
     const providerLabel = PROVIDER_DISPLAY[provider] || provider;
     return {
-      text: `Needs a ${providerLabel} API key.`,
+      text: `Needs a ${providerLabel} API key.${handlers.askAdmin ? ' Ask an admin to add one.' : ''}`,
       link: handlers.onAddKey ? { label: 'Add key', onClick: () => handlers.onAddKey(provider) } : undefined,
       setup: true,
     };
