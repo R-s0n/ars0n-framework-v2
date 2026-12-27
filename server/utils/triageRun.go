@@ -6062,8 +6062,11 @@ func (s triageClassSilence) Sentence() string {
 	var b strings.Builder
 	b.WriteString("Attack classes that tested nothing:")
 	for _, c := range s.NeverExercised {
-		fmt.Fprintf(&b, " %s left out all %s (%s).",
-			c.Class, plural(c.Reachable, "question"), c.reasonList())
+		left := "left out all " + plural(c.Reachable, "question")
+		if c.Reachable == 1 {
+			left = "left out its only question"
+		}
+		fmt.Fprintf(&b, " %s %s (%s).", c.Class, left, c.reasonList())
 	}
 	for _, c := range s.NeverReachable {
 		fmt.Fprintf(&b, " %s fits none of the %s (%s).",

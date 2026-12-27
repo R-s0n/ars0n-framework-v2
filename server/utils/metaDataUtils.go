@@ -866,6 +866,26 @@ func ExecuteAndParseNucleiTechScan(urls []string, scopeTargetID string) error {
 	return executeAndParseNucleiTechScanWithContext(context.Background(), "", urls, scopeTargetID)
 }
 
+// scannedPageOf is the page of this scan that a finding belongs to, or "" when it belongs to none. Nuclei says
+// where it matched, such as /graphql, and that address must not become a server of its own.
+func scannedPageOf(finding map[string]interface{}, urls []string) string {
+	input, _ := finding["url"].(string)
+	matched, _ := finding["matched-at"].(string)
+	if !strings.Contains(matched, "://") {
+		matched = "https://" + matched
+	}
+	sameServer := ""
+	for _, page := range urls {
+		if input != "" && NormalizeURL(input) == NormalizeURL(page) {
+			return page
+		}
+		if sameServer == "" && hostPortOf(NormalizeURL(page)) == hostPortOf(matched) {
+			sameServer = page
+		}
+	}
+	return sameServer
+}
+
 func executeAndParseNucleiTechScanWithContext(parentCtx context.Context, scanID string, urls []string, scopeTargetID string) error {
 	if parentCtx == nil {
 		parentCtx = context.Background()
@@ -1127,8 +1147,9 @@ func executeAndParseNucleiTechScanWithContext(parentCtx context.Context, scanID 
 			continue
 		}
 
-		// Convert matched-at to proper URL
-		if strings.Contains(matchedURL, "://") {
+		if page := scannedPageOf(result, urls); page != "" {
+			matchedURL = page
+		} else if strings.Contains(matchedURL, "://") {
 			// Already a full URL
 			matchedURL = NormalizeURL(matchedURL)
 		} else if strings.Contains(matchedURL, ":") {
