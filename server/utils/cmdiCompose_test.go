@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -831,5 +832,54 @@ func TestCommixTestsOnlyTheHeaderOfTheVector(t *testing.T) {
 	args, _ = ComposeCommix(v, map[string]any{"ignoreCode": "401"}, "")
 	if line := strings.Join(args, " "); strings.Contains(line, "400") || !strings.Contains(line, "401") {
 		t.Errorf("the person's own choice is lost: %q", args)
+	}
+}
+
+// Options that stopped the tool, or that did nothing.
+func TestSSTImapAndTInjAStartWithEveryOption(t *testing.T) {
+	v := VectorInput{Method: "GET", Scheme: "http", Domain: "shop.lab.test", Path: "/", InsertionPoint: "query",
+		Parameters: []string{"q"}, EvidenceURL: "http://shop.lab.test/?q=1"}
+	args, _ := ComposeSSTImap(v, map[string]any{"download": "/a /b", "remoteShell": "/bin/sh"}, "")
+	if slices.Contains(args, "-D") || slices.Contains(args, "--remote-shell") {
+		t.Errorf("SSTImap crashes on the first and never uses the second: %q", args)
+	}
+	if args, _ = ComposeTInjA(v, map[string]any{"http": true}, "/tmp/r"); slices.Contains(args, "--http") {
+		t.Errorf("TInjA does not know this flag: %q", args)
+	}
+}
+
+// SSTImap 1.3.3.7 ends all of these with exit code 0.
+func TestSSTImapSaysWhenItTestedNothing(t *testing.T) {
+	const verdict = "[-] Tested parameters appear to be not injectable.\n"
+	for stdout, want := range map[string]string{
+		"[*] Testing if Query parameter 'name' is injectable\n" + verdict:                                     "no test at all",
+		"\x1b[31m[-] \x1b[0mError: max retries exceeded for a connection.\n" + verdict:                        "did not answer",
+		"[*] Jinja2 plugin is testing rendering with tag '*'\n" + verdict:                                     "",
+		"[*] Jinja2 plugin is testing rendering with tag '*'\n[+] SSTImap identified the following injection": "",
+	} {
+		if why := sstimapIncomplete(stdout, ""); (why == "") != (want == "") || !strings.Contains(why, want) {
+			t.Errorf("%q: %q", stdout, why)
+		}
+	}
+	if tool, _ := VectorToolByKey("sstimap"); tool.Incomplete == nil {
+		t.Error("the check is not used")
+	}
+}
+
+// TInjA 1.2.0 prints these and exits 0.
+func TestTInjASaysWhenItTestedNothing(t *testing.T) {
+	for stdout, want := range map[string]string{
+		"\x1b[31m[ERR] \x1b[0mCouldn't connect to URL: Get \"http://shop.lab.test:9/\": connection refused\nSuccessfully finished the scan\n": "connection refused",
+		"\x1b[31m[ERR] \x1b[0mThe default status code changed to 503. Skipping this URL.\nSuccessfully finished the scan\n":                   "changed to 503",
+		"\x1b[31m[ERR] \x1b[0mrunHTMLinHeadless: Error opening page: error value: net::ERR_FAILED\nNo template engine could be detected\n":    "browser could not open the page",
+		"\x1b[31m[ERR] \x1b[0mrunHTMLinHeadless: Error closing page: context canceled\nNo template engine could be detected\n":                "",
+		"[*] The polyglot {##}/*{{.}}*/ returned the response(s) [error]\nNo template engine could be detected\n":                             "",
+	} {
+		if why := tinjaIncomplete(stdout, ""); (why == "") != (want == "") || !strings.Contains(why, want) {
+			t.Errorf("%q: %q", stdout, why)
+		}
+	}
+	if tool, _ := VectorToolByKey("tinja"); tool.Incomplete == nil {
+		t.Error("the check is not used")
 	}
 }
