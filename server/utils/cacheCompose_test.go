@@ -77,16 +77,16 @@ func TestWCVSWordlistsDefaultToTheCombinedListAndYieldToTheOperator(t *testing.T
 		InsertionPoint: "query"}
 
 	args, _ := ComposeWCVS(v, map[string]any{}, "/tmp/rep")
-	if !argsContainPair(args, "--headerwordlist", wcvsCombinedHeaderPath) {
+	if !argsContainPair(args, "--headerwordlist", "/tmp/rep.headers") {
 		t.Errorf("default scan did not use the combined header wordlist: %v", args)
 	}
-	if !argsContainPair(args, "--parameterwordlist", wcvsCombinedParamPath) {
+	if !argsContainPair(args, "--parameterwordlist", "/tmp/rep.params") {
 		t.Errorf("default scan did not use the combined parameter wordlist: %v", args)
 	}
 
 	chosen := map[string]any{"headerwordlist": "/app/wordlists/mine.txt"}
 	args, _ = ComposeWCVS(v, chosen, "/tmp/rep")
-	if argsContainPair(args, "--headerwordlist", wcvsCombinedHeaderPath) {
+	if argsContainPair(args, "--headerwordlist", "/tmp/rep.headers") {
 		t.Error("the operator's own header wordlist was silently replaced with ours")
 	}
 	if !argsContainPair(args, "--headerwordlist", "/app/wordlists/mine.txt") {
