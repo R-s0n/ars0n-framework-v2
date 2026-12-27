@@ -254,23 +254,16 @@ func buildSSRFProbe(ctx context.Context, v VectorInput, param, payload string,
 			}
 			pairs = append(pairs, url.QueryEscape(name)+"="+url.QueryEscape(v.valueFor(name)))
 		}
-		pairs = append(pairs, url.QueryEscape(param)+"="+payload)
-		parsed.RawQuery = strings.Join(pairs, "&")
+		// Before the payload goes in, so testing a credential parameter does not put it back.
+		rest := v.withQueryCredentials("?" + strings.Join(pairs, "&"))
+		parsed.RawQuery = strings.TrimPrefix(setQueryText(rest, param, payload), "?")
 
 	case "path":
 		// A path payload is only meaningful where the segment IS a URL, which is the proxy-style
 		// endpoint this reaches. Built textually rather than through url.URL, because setting Path
 		// percent-encodes the scheme separator and turns http://host into http:%2F%2Fhost, which the
 		// application then never recognises as a URL at all.
-		base := strings.TrimRight(parsed.EscapedPath(), "/")
-		if idx := strings.LastIndex(base, "/"); idx >= 0 {
-			base = base[:idx]
-		}
-		rebuilt := parsed.Scheme + "://" + parsed.Host + base + "/" + payload
-		if parsed.RawQuery != "" {
-			rebuilt += "?" + parsed.RawQuery
-		}
-		if parsed, err = url.Parse(rebuilt); err != nil {
+		if parsed, err = url.Parse(v.markPathSegment(payload, true)); err != nil {
 			return nil, err
 		}
 
