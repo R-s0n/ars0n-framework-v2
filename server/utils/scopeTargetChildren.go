@@ -723,7 +723,6 @@ func HandleCreateScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Validate optional workflow_id against custom_workflows.
-	var workflowIDParam interface{}
 	var workflowIDStr string
 	if wfID := strings.TrimSpace(req.WorkflowID); wfID != "" {
 		var wfBase string
@@ -740,29 +739,8 @@ func HandleCreateScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Selected workflow does not match child type", http.StatusBadRequest)
 			return
 		default:
-			workflowIDParam = wfID
 			workflowIDStr = wfID
 		}
-	}
-
-	// Read parent's collaborator ACL rows so newly created children inherit identical access.
-	type memberRow struct {
-		userID    string
-		role      string
-		grantedBy sql.NullString
-	}
-	var parentMembers []memberRow
-	if mRows, merr := tx.Query(ctx, `
-		SELECT user_id::text, access_role, granted_by::text
-		  FROM scope_target_members
-		 WHERE scope_target_id = $1`, parentID); merr == nil {
-		for mRows.Next() {
-			var m memberRow
-			if mRows.Scan(&m.userID, &m.role, &m.grantedBy) == nil {
-				parentMembers = append(parentMembers, m)
-			}
-		}
-		mRows.Close()
 	}
 
 	// Load existing targets of childType so we can reuse any accessible match without duplicating.
@@ -793,11 +771,9 @@ func HandleCreateScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 		eRows.Close()
 	}
 
-	var callerID interface{}
+	callerID := parentCreatedBy.String
 	if user != nil && user.ID != "" {
 		callerID = user.ID
-	} else if parentCreatedBy.Valid && parentCreatedBy.String != "" {
-		callerID = parentCreatedBy.String
 	}
 
 	results := make([]childCreateResult, 0, len(values))
@@ -844,46 +820,21 @@ func HandleCreateScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		var newID string
-		err := tx.QueryRow(ctx, `
-			INSERT INTO scope_targets (type, mode, scope_target, active, created_by, visibility, parent_id, workflow_id)
-			VALUES ($1, 'Passive', $2, false, $3, $4, $5, $6)
-			RETURNING id::text`,
-			childType, val, callerID, parentVisibility, parentID, workflowIDParam).Scan(&newID)
+		// The parent's members get the same access, so a restricted parent has restricted children.
+		newID, err := newScopeTarget{
+			Type:       childType,
+			Mode:       "Passive",
+			Value:      val,
+			Visibility: parentVisibility,
+			CreatedBy:  callerID,
+			ParentID:   parentID,
+			WorkflowID: workflowIDStr,
+			AccessFrom: parentID,
+		}.insert(ctx, tx)
 		if err != nil {
 			log.Printf("[CHILDREN] insert child %s for parent %s: %v", val, parentID, err)
 			http.Error(w, "Failed to create child scope target", http.StatusInternalServerError)
 			return
-		}
-
-		// Copy parent's collaborator ACL rows to the new child so restricted parents stay restricted.
-		for _, m := range parentMembers {
-			var gb interface{}
-			if m.grantedBy.Valid && m.grantedBy.String != "" {
-				gb = m.grantedBy.String
-			} else if callerID != nil {
-				gb = callerID
-			}
-			if _, merr := tx.Exec(ctx, `
-				INSERT INTO scope_target_members (scope_target_id, user_id, access_role, granted_by)
-				VALUES ($1, $2, $3, $4)
-				ON CONFLICT (scope_target_id, user_id) DO NOTHING`,
-				newID, m.userID, m.role, gb); merr != nil {
-				log.Printf("[CHILDREN] copy member %s to %s: %v", m.userID, newID, merr)
-				http.Error(w, "Failed to copy target members", http.StatusInternalServerError)
-				return
-			}
-		}
-		if user != nil && user.ID != "" {
-			if _, merr := tx.Exec(ctx, `
-				INSERT INTO scope_target_members (scope_target_id, user_id, access_role, granted_by)
-				VALUES ($1, $2, 'owner', $2)
-				ON CONFLICT (scope_target_id, user_id) DO NOTHING`,
-				newID, user.ID); merr != nil {
-				log.Printf("[CHILDREN] add creator member %s to %s: %v", user.ID, newID, merr)
-				http.Error(w, "Failed to assign target owner", http.StatusInternalServerError)
-				return
-			}
 		}
 
 		pCopy := parentID

@@ -331,7 +331,8 @@ export function CompanyRootDomainsNoKeyBody({ ws }) {
 
 export function CompanyRootDomainsApiKeyBody({ ws }) {
   const { isTurnedOff } = useToolPreferences();
-  const openApiKeys = () => ws.handleOpenSettingsApiKeys?.();
+  // Only an admin can save a key.
+  const keyHandlers = ws.isAdmin ? { onAddKey: () => ws.handleOpenSettingsApiKeys?.() } : { askAdmin: true };
 
   const items = [
     {
@@ -384,7 +385,7 @@ export function CompanyRootDomainsApiKeyBody({ ws }) {
         const unmet = item.hasKey ? [] : [item.req];
         const disabledReason = item.hasKey
           ? null
-          : buildRequirementDisabledReason(item.req, { onAddKey: openApiKeys });
+          : buildRequirementDisabledReason(item.req, keyHandlers);
 
         return {
           cardKey: item.cardKey,

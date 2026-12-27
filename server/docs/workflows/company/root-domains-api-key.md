@@ -8,7 +8,7 @@ summary: Paid and keyed data sources.
 
 Find root domains the company owns using paid and keyed data sources.
 
-These tools need an API key or a paid plan. Each finds root domains the company owns that no-key sources miss. Keys live in Settings, API keys; a card without its key says so and links there.
+These tools need an API key or a paid plan. Each finds root domains the company owns that no-key sources miss. An admin saves the keys in Settings, API keys; a card without its key says so.
 
 ## What it needs
 

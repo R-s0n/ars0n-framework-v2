@@ -5,6 +5,7 @@ import { cancelAllScanPolls, fetchForTarget, leaveTarget, pollScan } from './uti
 import { DEFAULT_NUCLEI_TEMPLATES, DEFAULT_NUCLEI_SEVERITIES } from './utils/nucleiDefaults';
 import { countURLToolEndpoints, getHttpxResultsCount, calculateEstimatedScanTime } from './utils/scanMetrics.js';
 import { confirmDialog, RunHistorySheet, StatusPill, showToast as pushGlobalToast } from './components/ui';
+import { useAuth } from './contexts/AuthContext';
 import { TOOL_NAMES } from './data/toolNames.js';
 import { countLines, gauSubdomainCount } from './workspace/sections/metricHelpers.js';
 import AppShell from './shell/AppShell.js';
@@ -100,7 +101,6 @@ import initiateMetaDataScan, { initiateCompanyMetaDataScan, cancelMetaDataScan }
 import monitorMetaDataScanStatus, { monitorCompanyMetaDataScanStatus } from './utils/monitorMetaDataScanStatus';
 import { AUTO_SCAN_STEPS, AUTO_SCAN_STEP_CONFIG_KEY } from './utils/autoScanConstants';
 import { cancelAutoScanOf, startAutoScanSession } from './utils/autoScanSessions';
-import { isUsableKey, keyInUse } from './utils/apiKeyChoice';
 import monitorAmassIntelScanStatus from './utils/monitorAmassIntelScanStatus';
 import initiateAmassIntelScan from './utils/initiateAmassIntelScan';
 import initiateCTLCompanyScan from './utils/initiateCTLCompanyScan';
@@ -569,6 +569,7 @@ const URL_CRAWLER_KEYS = new Set(['waybackurls', 'gau-url', 'linkfinder-url', 'k
 const PAGE_TITLES = { 'global-scans': 'Global scans', 'knowledge-base': 'Knowledge base', docs: 'Docs', workflows: 'Workflows', tools: 'Tools', activity: 'Activity', ai: 'AI mode' };
 
 function App() {
+  const { isAdmin } = useAuth();
   const [showScanHistoryModal, setShowScanHistoryModal] = useState(false);
   const [runHistoryModal, setRunHistoryModal] = useState(null);
   const [amassResultsTab, setAmassResultsTab] = useState(null);
@@ -1328,13 +1329,15 @@ function App() {
   
   const refreshApiKeys = async () => {
     try {
-      const response = await fetch('/api/api/api-keys');
+      // Only admins can read the key list itself.
+      const response = await fetch('/api/api/api-keys/status');
       if (!response.ok) return;
-      const keys = await response.json();
-      setHasSecurityTrailsApiKey(isUsableKey(keyInUse(keys, 'SecurityTrails')));
-      setHasGitHubApiKey(isUsableKey(keyInUse(keys, 'GitHub')));
-      setHasCensysApiKey(isUsableKey(keyInUse(keys, 'Censys')));
-      setHasShodanApiKey(isUsableKey(keyInUse(keys, 'Shodan')));
+      const tools = await response.json();
+      const hasKey = (toolName) => tools.some((t) => t.tool_name === toolName && t.has_key);
+      setHasSecurityTrailsApiKey(hasKey('SecurityTrails'));
+      setHasGitHubApiKey(hasKey('GitHub'));
+      setHasCensysApiKey(hasKey('Censys'));
+      setHasShodanApiKey(hasKey('Shodan'));
     } catch (error) {
       console.error('[API-KEYS] Error checking API keys:', error);
     }
@@ -2788,9 +2791,16 @@ function App() {
     // Discover total pages on first fetch
     let maxPage = 1;
     let discoveredMaxPage = false;
+    let firstTry = true;
 
     while (!slowburnCancelledRef.current) {
       try {
+        // A program that is skipped leads straight back here. HackerOne must not get those requests
+        // as fast as it answers them.
+        if (!firstTry) await new Promise(r => setTimeout(r, 1000));
+        firstTry = false;
+        if (slowburnCancelledRef.current) break;
+
         // Fetch a random program
         addSlowburnLog(setSlowburnProgress, 'Fetching random program from HackerOne...', 'info');
 
@@ -8005,6 +8015,7 @@ function App() {
     hasSecurityTrailsApiKey,
     hasShodanApiKey,
     httpxScans,
+    isAdmin,
     isAmassEnumCompanyScanning,
     isAmassIntelScanning,
     isArjunScanning,
