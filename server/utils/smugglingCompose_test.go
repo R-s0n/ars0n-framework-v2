@@ -120,7 +120,7 @@ func TestSmugglexExploitationIsOptInAndAnnounced(t *testing.T) {
 	}
 	var announced bool
 	for _, w := range warnings {
-		if strings.Contains(w, "Exploitation is on") {
+		if strings.Contains(w, "also uses what it finds") {
 			announced = true
 		}
 	}
@@ -210,7 +210,7 @@ func TestSmugglexOffersEveryExploitModuleAndWarnsAboutCapture(t *testing.T) {
 
 	var warned bool
 	for _, w := range warnings {
-		if strings.Contains(w, "another user's") {
+		if strings.Contains(w, "another visitor") {
 			warned = true
 		}
 	}
@@ -266,7 +266,7 @@ func TestSmugglexDistrustsFindingsBehindARedirect(t *testing.T) {
 	if got[0].Severity != "low" {
 		t.Errorf("a finding drawn against a redirect stub is not a finding: severity %q", got[0].Severity)
 	}
-	if !strings.Contains(got[0].Confidence, "does not follow redirects") {
+	if !strings.Contains(got[0].Confidence, "the redirect was tested and not the application") {
 		t.Errorf("the report must say why: %q", got[0].Confidence)
 	}
 }
@@ -288,7 +288,7 @@ func TestHTTP2SmuglRefusesCleartextTargets(t *testing.T) {
 	if ok2 {
 		t.Error("a cleartext vector must be refused: it produces a report that reads as clean")
 	}
-	if !strings.Contains(reason, "indistinguishable") {
+	if !strings.Contains(reason, "HTTPS sites only") {
 		t.Errorf("the reason must say why the report is misleading: %q", reason)
 	}
 
@@ -310,7 +310,7 @@ func TestHTTP2SmuglRefusesZeroThreads(t *testing.T) {
 	}
 	var reported bool
 	for _, w := range warnings {
-		if strings.Contains(w, "hangs forever") {
+		if strings.Contains(w, "cannot be 0") {
 			reported = true
 		}
 	}
@@ -405,7 +405,7 @@ func TestSmugglexFailedChecksAreNotReportedAsClean(t *testing.T) {
 	if findings[0].Kind != "scan-incomplete" || findings[0].Severity != "info" {
 		t.Errorf("a failed check is not a vulnerability, it is an untested URL: %+v", findings[0])
 	}
-	if !strings.Contains(findings[0].Evidence, "CHECK_FAILED") {
+	if !strings.Contains(findings[0].Evidence, "check_failed") {
 		t.Errorf("the evidence must name what happened: %q", findings[0].Evidence)
 	}
 
@@ -439,7 +439,7 @@ func TestSmugglexGradesTimeoutOnlyFindingsDown(t *testing.T) {
 	if got[0].Severity != "low" {
 		t.Errorf("a timeout-only detection is a lead, not a finding: severity %q", got[0].Severity)
 	}
-	if !strings.Contains(got[0].Confidence, "ONLY by the connection timing out") {
+	if !strings.Contains(got[0].Confidence, "Only a timeout") {
 		t.Errorf("the report must say the evidence was only a timeout: %q", got[0].Confidence)
 	}
 
@@ -481,7 +481,7 @@ func TestSmugglexDistrustsFindingsWithAFailedBaseline(t *testing.T) {
 	if got[0].Severity != "low" {
 		t.Errorf("a 5xx baseline means there was no working control: severity %q", got[0].Severity)
 	}
-	if !strings.Contains(got[0].Confidence, "no working control") {
+	if !strings.Contains(got[0].Confidence, "normal request already failed") {
 		t.Errorf("the report must say the baseline itself failed: %q", got[0].Confidence)
 	}
 }
