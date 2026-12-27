@@ -35,7 +35,7 @@ func ComposeLFImap(v VectorInput, settings map[string]any, reportPath string) ([
 	// other point substitutes into a named input, so there the name is required.
 	param := markableParam(v)
 	if param == "" && v.InsertionPoint != "path" {
-		return nil, []string{"This vector names no parameter, so there is nowhere to put the marker."}
+		return nil, []string{"This vector names no parameter, so there is nothing to test."}
 	}
 
 	args := []string{"-U", lfimapTargetURL(v, param)}
@@ -90,8 +90,7 @@ func ComposeLFImap(v VectorInput, settings map[string]any, reportPath string) ([
 	// target of any language.
 	if !anyTechniqueChosen(settings) {
 		args = append(args, "-f", "-t")
-		warnings = append(warnings, "No technique was chosen, so this run used the filter wrapper and "+
-			"path traversal. The wrappers that reach code execution are a deliberate choice.")
+		warnings = append(warnings, "No technique is selected, so this scan used the PHP filter and path traversal.")
 	}
 
 	warnings = append(warnings, lfimapPayloadReach(settings)...)
@@ -134,10 +133,8 @@ func lfimapHeaderArgs(settings map[string]any, creds cmdiCredentials, targetHead
 			continue
 		}
 		if name == target {
-			warnings = append(warnings, "Dropped your "+strings.TrimSpace(targetHeader)+" header for "+
-				"this vector: it is the header under test, and LFImap keeps only the LAST -H of a "+
-				"name. Sending both would erase the marker and silently move the scan onto the query "+
-				"string, which reports clean for a header nothing ever tested.")
+			warnings = append(warnings, "Your header "+strings.TrimSpace(targetHeader)+" was left out, because "+
+				"this vector tests that header.")
 			continue
 		}
 		if seen[name] {
@@ -173,19 +170,12 @@ func lfimapHeaderArgs(settings map[string]any, creds cmdiCredentials, targetHead
 // close from the command line: the success test is thirty hard-coded strings inside the tool, so a
 // payload that fetched the file would still be reported as nothing found.
 func lfimapPayloadReach(settings map[string]any) []string {
-	scale := ""
+	reach := "LFImap looks only for well-known system files. It does not find backups, settings or source " +
+		"code of the application."
 	if !anyTechniqueChosen(settings) {
-		scale = " This run sends 31 payloads: 11 php:// wrappers, which a target that is not PHP " +
-			"cannot act on at all, and 20 traversal payloads."
-	} else if truthySetting(settings["useLong"]) {
-		scale = " The long wordlist is 1055 traversal payloads, and every one of them names the same " +
-			"two operating system files as the short one."
+		reach += " Without a selected technique it sends 31 payloads, and 11 of them work only for PHP."
 	}
-	return []string{"WHAT A ZERO FROM LFIMAP MEANS: every payload it sends asks for a fixed " +
-		"operating system file, and it recognises success by looking for one of 30 fixed strings " +
-		"from those files in the response." + scale + " A read of an APPLICATION file, a backup or a " +
-		"config or a source file, is neither requested nor recognised, so this result is a zero for " +
-		"operating system file reads and says nothing about that class."}
+	return []string{reach}
 }
 
 // anyTechniqueChosen reports whether the operator picked at least one attack technique.
@@ -281,13 +271,9 @@ func ComposeLFIHunt(v VectorInput, settings map[string]any, reportPath string) (
 // lfihuntAnonymousWarning states that this scan ran logged out, and says so more sharply when the
 // framework was holding a credential it had no way to pass on.
 func lfihuntAnonymousWarning(v VectorInput) []string {
-	base := "LFIHunt CANNOT be authenticated: its batch scanner takes only an input file, an output " +
-		"file and a thread count, and its checkers carry no cookie or header. This vector was " +
-		"therefore tested as an anonymous user."
+	base := "LFIHunt cannot log in, so pages that need a login were not tested."
 	if material := cmdiHeldCredentials(v.ScopeTargetID, v.Domain); material != nil {
-		return []string{base + " The framework HOLDS credentials for " + v.Domain + " (" +
-			authMaterialSource(material) + ") and could not hand them over, so treat this zero as " +
-			"unproven and rely on LFImap, which does send them, for the authenticated surface."}
+		return []string{base + " Use LFImap for " + v.Domain + ", because it uses the saved session."}
 	}
 	return []string{base}
 }
