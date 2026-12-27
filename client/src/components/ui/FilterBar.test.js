@@ -200,7 +200,7 @@ describe('FilterBar presets and MoreFiltersMenu (BUILD-SPEC 3.5, 3.18 checks 23b
     // Opening Query help renders DataTable inside dialog popover
     fireEvent.click(screen.getByRole('button', { name: 'Query help' }));
     expect(screen.getByRole('dialog', { name: 'Query language help' })).toBeInTheDocument();
-    expect(screen.getByText('Fields (click a row to insert example)')).toBeInTheDocument();
+    expect(screen.getByText('Fields')).toBeInTheDocument();
   });
 
   test('bulk bar caps visible action buttons at 4 and puts overflow in More actions menu', () => {
