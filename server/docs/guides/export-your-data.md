@@ -45,6 +45,7 @@ The file lands in the folder you are in.
 ## Check that it worked
 
 - A `.rs0n` or `.zip` file downloads to your computer and a success toast confirms how many targets were exported.
+- A `.rs0n` file ends with a mark that says how many rows it has of each table. The import checks it, so a file that broke off is never taken for a whole one.
 - If you exported a `.rs0n` file to share with others, keep **Include saved tokens and passwords** off, then open the file and look through it. A secret under an unusual name that was never saved in this install can still be in a recorded response.
 
 The same secret gets the same mark everywhere in one file, so you can still see where a token was reused. The marks change with every export and cannot be turned back into the secret.
@@ -52,6 +53,7 @@ The same secret gets the same mark everywhere in one file, so you can still see 
 ## If something goes wrong
 
 - **`403 admin_required`:** Ask an instance `admin` to run the export.
+- **The download broke off:** Nothing was saved. Try again. If it happens again, look for `Failed while streaming database export` in the log of the `api` container. If your browser kept a partial file, delete it.
 - **Need a full instance backup including user accounts and encrypted API keys:** Use PostgreSQL `pg_dump` plus your Master KEK backup instead of `.rs0n`. See [Back up](../run/back-up.md).
 
 ## Related pages
