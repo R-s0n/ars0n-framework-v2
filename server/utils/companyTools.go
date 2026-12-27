@@ -261,8 +261,8 @@ func CompanyAdvisories(tool CompanyTool, settings map[string]any) map[string]str
 		if mins, ok := numericSetting(settings["timeoutMinutes"]); ok && mins > 0 {
 			out["timeoutMinutes"] = "This is PER DOMAIN. ExecuteAmassEnumCompanyScan loops over every selected " +
 				"domain sequentially with no aggregate deadline, so ten selected domains is up to " +
-				strconv.FormatFloat(mins*10/60, 'g', 3, 64) + " hours. The runner hardcodes 300 minutes today, " +
-				"which is five hours per domain, while the modal estimates one minute per domain."
+				strconv.FormatFloat(mins*10/60, 'g', 3, 64) + " hours. The runner hardcodes 25 minutes " +
+				"per domain, while the modal estimates one minute per domain."
 		}
 	case "shodan_company":
 		if pages, ok := numericSetting(settings["maxPages"]); ok && pages > 1 {

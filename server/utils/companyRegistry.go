@@ -272,13 +272,13 @@ func init() {
 			Image: amassImage, Binary: "amass enum", Version: "v4.2.0 (image PINNED to :v4.2.0)",
 			Invocation: "server/utils/amassEnumUtils.go ExecuteAmassEnumCompanyScan",
 			Groups:     amassEnumCompanyGroups, Options: amassEnumCompanyOptions, OwnedFlags: amassEnumCompanyOwned,
-			Notes: "THE HEADLINE IS THE TIMEOUT. The runner hardcodes -timeout 300, which is FIVE HOURS PER DOMAIN, " +
+			Notes: "THE HEADLINE IS THE TIMEOUT. The runner hardcodes -timeout 25, which is MINUTES PER DOMAIN, " +
 				"and it runs the whole command once per selected domain in a SEQUENTIAL loop with no aggregate " +
-				"cap and no context deadline. Ten selected domains is a worst case of fifty hours, while " +
+				"cap. Ten selected domains is a worst case of 250 minutes, while " +
 				"AmassEnumConfigModal renders an estimate of one minute per domain.\n\n" +
 				"FIVE DIFFERENCES FROM THE WILDCARD AMASS RUNNER, SAME BINARY: the company runner passes -passive " +
 				"(a deprecated no-op) and does NOT pass -active, so the company scan is passive-only today while " +
-				"the Wildcard one is active; it hardcodes -timeout 300 where Wildcard uses 60; it passes 18 " +
+				"the Wildcard one is active; it hardcodes -timeout 25 where Wildcard uses 60; it passes 18 " +
 				"resolvers where Wildcard passes 20; and it loops per domain where Wildcard runs once. Verified: " +
 				"passing -active alongside the runner's existing -passive exits 0 with MORE results (22 lines " +
 				"against 18), so an activeMode option is safe to add even if the runner keeps emitting -passive.\n\n" +
