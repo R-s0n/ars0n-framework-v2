@@ -277,9 +277,16 @@ func runReflectionProbe(runID, scopeTargetID string, vectors []vectorRow, plan [
 	completed := 0
 	cancelled := false
 	sessionLost := ""
+	limit := targetRequestLimit(scopeTargetID)
+	limited := false
 	var untested []reflectionPlanItem
 
 	for i, item := range plan {
+		// The check of the session before the run was a request too.
+		if limit > 0 && completed+1 >= limit {
+			limited = true
+			break
+		}
 		// BEFORE EVERY PROBE, not between vectors. A query vector with twelve parameters is twelve
 		// requests, and a cancel that only landed between vectors would keep sending for all twelve.
 		// One extra query per request, against a loop that is already making a network round trip
@@ -347,7 +354,7 @@ func runReflectionProbe(runID, scopeTargetID string, vectors []vectorRow, plan [
 				if !(active.HTTPStatus >= 300 && active.HTTPStatus < 400) {
 					budget.NoteBlock(item.Host, true)
 				}
-			case ReflectionRaw, ReflectionEncoded, ReflectionNotReflected, ReflectionObserved:
+			case ReflectionRaw, ReflectionEncoded, ReflectionNotReflected, ReflectionObserved, ReflectionInLocation:
 				budget.NoteBlock(item.Host, false)
 			}
 		}
@@ -404,6 +411,11 @@ func runReflectionProbe(runID, scopeTargetID string, vectors []vectorRow, plan [
 				"challenges, so probing there was stopped. Refreshing the session will not help; drive "+
 				"this target in a browser (domdig / the extension). %s",
 			strings.Join(walled, ", "), runErr))
+	}
+	if limited {
+		runErr = strings.TrimSpace(fmt.Sprintf(`Stopped after %d of %d inputs, because this target allows %d `+
+			`requests in one run. Raise "Max requests per run" for this target to test the rest. %s`,
+			completed, len(plan), limit, runErr))
 	}
 	if cancelled {
 		// Cancelled is its own terminal state, and the remaining rows stay not_probed. Marking the
@@ -653,6 +665,7 @@ func reflectionUntestedOutcome(insertionPoint string) ReflectionOutcome {
 // column: evidence_source says passive and status says what was measured.
 func reflectionKeepPassive(active, kept ReflectionOutcome, havePassive bool) (ReflectionOutcome, string) {
 	answered := active.Status == ReflectionRaw ||
+		active.Status == ReflectionInLocation ||
 		active.Status == ReflectionEncoded ||
 		active.Status == ReflectionNotReflected
 	if havePassive && !answered {

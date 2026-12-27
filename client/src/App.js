@@ -5816,11 +5816,8 @@ function App() {
 
   useEffect(() => { loadAttackVectorReflection(); }, [loadAttackVectorReflection]);
 
-  // NO OPTIONS AND NO CONFIRM. There used to be a second button that opted the run in to sending
-  // POST and PATCH body probes, with a confirm dialog in front of it, because probing a body field
-  // meant writing to the estate. Both are gone: the PASSIVE pass reads a body field out of the
-  // request and response the crawl already stored, so Investigate never sends a verb that changes
-  // data and there is nothing left to consent to.
+  // NO OPTIONS AND NO CONFIRM. Investigate sends no request that may change data unless the user
+  // turned on one of the two switches for it in its settings, so there is nothing to ask here.
   const handleProbeReflection = async () => {
     if (!activeTarget) return;
     setIsProbingReflection(true);
@@ -5873,6 +5870,10 @@ function App() {
       if (!res.ok) {
         notify('Cancel failed', data.message || 'No reflection probe is running for this target.',
           'warning');
+      } else {
+        // Cancel ends all of Investigate, so no triage run is on its way any more.
+        triageExpectedUntil.current = 0;
+        setTriageAwaiting(false);
       }
       await loadAttackVectorReflection();
     } catch (err) {

@@ -20,6 +20,9 @@ export const normalizeTriageStatus = (data) => {
     coverage: cov,
     rendersAsClean: !!d.renders_as_clean && !!cov,
     sessionRenewal: d.session_renewal || null,
+    rate: d.rate && num(d.rate.requests_per_second) > 0
+      ? { perSecond: num(d.rate.requests_per_second), from: String(d.rate.from || '') }
+      : null,
     note: d.note ? String(d.note) : '',
   };
 };
