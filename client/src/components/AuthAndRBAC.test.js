@@ -67,6 +67,19 @@ describe('Phase 2B Auth Fetch Interceptor & CSRF', () => {
     await window.fetch('/api/protected-expired', { method: 'GET' });
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    ['a key HackerOne refuses', '{"errors":[{"status":401,"title":"Unauthorized"}]}'],
+    ['a missing HackerOne key', 'API key required\n'],
+    ['a wrong current password', '{"error":"invalid_password","message":"Current password is incorrect"}'],
+  ])('does not sign out on %s, and leaves the answer readable', async (_name, body) => {
+    window.fetch = vi.fn(async () => new Response(body, { status: 401 }));
+    const onUnauthorized = vi.fn();
+    installAuthFetchInterceptor({ onUnauthorized });
+    const response = await window.fetch('/api/api/hackerone/programs');
+    expect(onUnauthorized).not.toHaveBeenCalled();
+    expect(await response.text()).toBe(body);
+  });
 });
 
 describe('Phase 2B AuthGate & RBAC UI', () => {

@@ -366,6 +366,18 @@ describe('App', () => {
     await waitFor(() => expect(card).toHaveTextContent(/(2Cloud domains|Cloud domains2)/));
   });
 
+  test('a new browser is ready to use an API key that is already saved', async () => {
+    await renderApp([company('c-1', 'One Corp', true)], '#/company/root-domains-api-key', {
+      'GET /api/api/api-keys': [{
+        id: 'k-1', tool_name: 'SecurityTrails', api_key_name: 'Main', key_values: { api_key: '****' },
+        created_at: '2026-12-01T10:00:00Z',
+      }],
+    });
+    await waitFor(() => expect(requests()).toContain('/api/api/api-keys'));
+    await waitFor(() => expect(screen.queryByText(/Needs a SecurityTrails API key/)).toBeNull());
+    expect(screen.getByText(/Needs a Shodan API key/)).toBeInTheDocument();
+  });
+
   test('an Auto scan the server refuses shows the reason', async () => {
     await renderApp([wildcard('t-w', '*.x.example', true)], '#/wildcard/overview', {
       'POST /api/api/auto-scan/session/start': {
@@ -429,6 +441,22 @@ describe('App', () => {
     await waitFor(() => expect(window.location.hash).toBe('#/tools'));
     const box = await waitFor(() => screen.getAllByRole('textbox').find((el) => /one\.x/.test(el.value)));
     expect(box.value).toBe('https://one.x.example\nhttps://two.x.example');
+  });
+
+  test('Send to URL populator in the Metadata window closes that window', async () => {
+    const scan = { scan_id: 'md-1', status: 'success', created_at: '2026-12-26T10:00:00Z' };
+    const url = { id: 'u-1', url: 'https://one.x.example', status_code: 200, title: 'One' };
+    await renderApp([wildcard('t-w', '*.x.example', true)], '#/wildcard/decision-point', {
+      'GET /api/scopetarget/t-w/scans/metadata': [scan],
+      'GET /api/metadata/md-1': { status: 200, body: scan },
+      'GET /api/api/scope-targets/t-w/target-urls': [url],
+    });
+    const card = within(document.querySelector('[data-card="wildcard/decision-point/metadata"]'));
+    await waitFor(() => expect(card.getByRole('button', { name: /^Results/ })).toBeEnabled());
+    await click(card.getByRole('button', { name: /^Results/ }));
+    await click((await screen.findAllByRole('button', { name: 'Send to URL populator' }))[0]);
+    await waitFor(() => expect(window.location.hash).toBe('#/tools'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   test('a tool that is switched off in Auto scan can be started while Auto scan runs', async () => {

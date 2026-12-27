@@ -100,6 +100,7 @@ import initiateMetaDataScan, { initiateCompanyMetaDataScan, cancelMetaDataScan }
 import monitorMetaDataScanStatus, { monitorCompanyMetaDataScanStatus } from './utils/monitorMetaDataScanStatus';
 import { AUTO_SCAN_STEPS, AUTO_SCAN_STEP_CONFIG_KEY } from './utils/autoScanConstants';
 import { cancelAutoScanOf, startAutoScanSession } from './utils/autoScanSessions';
+import { chooseApiKey } from './utils/apiKeyChoice';
 import monitorAmassIntelScanStatus from './utils/monitorAmassIntelScanStatus';
 import initiateAmassIntelScan from './utils/initiateAmassIntelScan';
 import initiateCTLCompanyScan from './utils/initiateCTLCompanyScan';
@@ -1324,71 +1325,23 @@ function App() {
     }));
   };
   
+  const refreshApiKeys = async () => {
+    try {
+      const response = await fetch('/api/api/api-keys');
+      if (!response.ok) return;
+      const keys = await response.json();
+      setHasSecurityTrailsApiKey(Boolean(chooseApiKey(keys, 'SecurityTrails')));
+      setHasGitHubApiKey(Boolean(chooseApiKey(keys, 'GitHub')));
+      setHasCensysApiKey(Boolean(chooseApiKey(keys, 'Censys')));
+      setHasShodanApiKey(Boolean(chooseApiKey(keys, 'Shodan')));
+    } catch (error) {
+      console.error('[API-KEYS] Error checking API keys:', error);
+    }
+  };
+
   const handleCloseSettingsModal = () => {
     setShowSettingsModal(false);
-    const checkApiKeys = async () => {
-      try {
-        const response = await fetch(
-          `/api/api/api-keys`
-        );
-        if (!response.ok) {
-          throw new Error('Failed to fetch API keys');
-        }
-        const data = await response.json();
-        
-        // Check SecurityTrails API key based on localStorage selection
-        const selectedSecurityTrailsKey = localStorage.getItem('selectedApiKey_SecurityTrails');
-        const hasSecurityTrailsKey = selectedSecurityTrailsKey && 
-          Array.isArray(data) && 
-          data.some(key => 
-            key.tool_name === 'SecurityTrails' && 
-            key.api_key_name === selectedSecurityTrailsKey &&
-            key.key_values?.api_key?.trim() !== ''
-          );
-        setHasSecurityTrailsApiKey(hasSecurityTrailsKey);
-        
-        // Check GitHub API key based on localStorage selection
-        const selectedGitHubKey = localStorage.getItem('selectedApiKey_GitHub');
-        const hasGitHubKey = selectedGitHubKey && 
-          Array.isArray(data) && 
-          data.some(key => 
-            key.tool_name === 'GitHub' && 
-            key.api_key_name === selectedGitHubKey &&
-            key.key_values?.api_key?.trim() !== ''
-          );
-        setHasGitHubApiKey(hasGitHubKey);
-        
-        // Check Censys API key based on localStorage selection
-        const selectedCensysKey = localStorage.getItem('selectedApiKey_Censys');
-        const hasCensysKey = selectedCensysKey && 
-          Array.isArray(data) && 
-          data.some(key => 
-            key.tool_name === 'Censys' && 
-            key.api_key_name === selectedCensysKey &&
-            key.key_values?.app_id?.trim() !== '' && 
-            key.key_values?.app_secret?.trim() !== ''
-          );
-        setHasCensysApiKey(hasCensysKey);
-        
-        // Check Shodan API key based on localStorage selection
-        const selectedShodanKey = localStorage.getItem('selectedApiKey_Shodan');
-        const hasShodanKey = selectedShodanKey && 
-          Array.isArray(data) && 
-          data.some(key => 
-            key.tool_name === 'Shodan' && 
-            key.api_key_name === selectedShodanKey &&
-            key.key_values?.api_key?.trim() !== ''
-          );
-        setHasShodanApiKey(hasShodanKey);
-      } catch (error) {
-        console.error('[API-KEYS] Error checking API keys:', error);
-        setHasSecurityTrailsApiKey(false);
-        setHasGitHubApiKey(false);
-        setHasCensysApiKey(false);
-        setHasShodanApiKey(false);
-      }
-    };
-    checkApiKeys();
+    refreshApiKeys();
   };
   const handleCloseExportModal = () => {
     setShowExportModal(false);
@@ -4230,6 +4183,7 @@ function App() {
     setToolsInitialUrls(Array.isArray(urls) ? urls.join('\n') : urls);
     handleCloseHttpxResultsModal();
     handleCloseLiveWebServersResultsModal();
+    handleCloseMetaDataModal();
     navigate('#/tools');
   };
 
@@ -4688,69 +4642,7 @@ function App() {
   }, [activeTarget]);
 
   useEffect(() => {
-    const checkAllApiKeys = async () => {
-      try {
-        const response = await fetch(
-          `/api/api/api-keys`
-        );
-        if (!response.ok) {
-          throw new Error('Failed to fetch API keys');
-        }
-        const data = await response.json();
-        
-        // Check SecurityTrails API key based on localStorage selection
-        const selectedSecurityTrailsKey = localStorage.getItem('selectedApiKey_SecurityTrails');
-        const hasSecurityTrailsKey = selectedSecurityTrailsKey && 
-          Array.isArray(data) && 
-          data.some(key => 
-            key.tool_name === 'SecurityTrails' && 
-            key.api_key_name === selectedSecurityTrailsKey &&
-            key.key_values?.api_key?.trim() !== ''
-          );
-        setHasSecurityTrailsApiKey(hasSecurityTrailsKey);
-        
-        // Check GitHub API key based on localStorage selection
-        const selectedGitHubKey = localStorage.getItem('selectedApiKey_GitHub');
-        const hasGitHubKey = selectedGitHubKey && 
-          Array.isArray(data) && 
-          data.some(key => 
-            key.tool_name === 'GitHub' && 
-            key.api_key_name === selectedGitHubKey &&
-            key.key_values?.api_key?.trim() !== ''
-          );
-        setHasGitHubApiKey(hasGitHubKey);
-        
-        // Check Censys API key based on localStorage selection
-        const selectedCensysKey = localStorage.getItem('selectedApiKey_Censys');
-        const hasCensysKey = selectedCensysKey && 
-          Array.isArray(data) && 
-          data.some(key => 
-            key.tool_name === 'Censys' && 
-            key.api_key_name === selectedCensysKey &&
-            key.key_values?.app_id?.trim() !== '' && 
-            key.key_values?.app_secret?.trim() !== ''
-          );
-        setHasCensysApiKey(hasCensysKey);
-        
-        // Check Shodan API key based on localStorage selection
-        const selectedShodanKey = localStorage.getItem('selectedApiKey_Shodan');
-        const hasShodanKey = selectedShodanKey && 
-          Array.isArray(data) && 
-          data.some(key => 
-            key.tool_name === 'Shodan' && 
-            key.api_key_name === selectedShodanKey &&
-            key.key_values?.api_key?.trim() !== ''
-          );
-        setHasShodanApiKey(hasShodanKey);
-      } catch (error) {
-        console.error('[API-KEYS] Error checking API keys on mount:', error);
-        setHasSecurityTrailsApiKey(false);
-        setHasGitHubApiKey(false);
-        setHasCensysApiKey(false);
-        setHasShodanApiKey(false);
-      }
-    };
-    checkAllApiKeys();
+    refreshApiKeys();
   }, []);
 
   const handleApiKeySelected = (hasKey, toolName) => {
@@ -4762,90 +4654,6 @@ function App() {
       setHasCensysApiKey(hasKey);
     } else if (toolName === 'shodan') {
       setHasShodanApiKey(hasKey);
-    }
-  };
-
-  const handleApiKeyDeleted = async () => {
-    // Re-check all API keys when one is deleted
-    try {
-      const response = await fetch(
-        `/api/api/api-keys`
-      );
-      if (!response.ok) {
-        throw new Error('Failed to fetch API keys');
-      }
-      const data = await response.json();
-      
-      // Check SecurityTrails API key based on localStorage selection
-      const selectedSecurityTrailsKey = localStorage.getItem('selectedApiKey_SecurityTrails');
-      const hasSecurityTrailsKey = selectedSecurityTrailsKey && 
-        Array.isArray(data) && 
-        data.some(key => 
-          key.tool_name === 'SecurityTrails' && 
-          key.api_key_name === selectedSecurityTrailsKey &&
-          key.key_values?.api_key?.trim() !== ''
-        );
-      
-      // If the selected key no longer exists, remove it from localStorage
-      if (selectedSecurityTrailsKey && !hasSecurityTrailsKey) {
-        localStorage.removeItem('selectedApiKey_SecurityTrails');
-      }
-      setHasSecurityTrailsApiKey(hasSecurityTrailsKey);
-      
-      // Check GitHub API key based on localStorage selection
-      const selectedGitHubKey = localStorage.getItem('selectedApiKey_GitHub');
-      const hasGitHubKey = selectedGitHubKey && 
-        Array.isArray(data) && 
-        data.some(key => 
-          key.tool_name === 'GitHub' && 
-          key.api_key_name === selectedGitHubKey &&
-          key.key_values?.api_key?.trim() !== ''
-        );
-      
-      // If the selected key no longer exists, remove it from localStorage
-      if (selectedGitHubKey && !hasGitHubKey) {
-        localStorage.removeItem('selectedApiKey_GitHub');
-      }
-      setHasGitHubApiKey(hasGitHubKey);
-      
-      // Check Censys API key based on localStorage selection
-      const selectedCensysKey = localStorage.getItem('selectedApiKey_Censys');
-      const hasCensysKey = selectedCensysKey && 
-        Array.isArray(data) && 
-        data.some(key => 
-          key.tool_name === 'Censys' && 
-          key.api_key_name === selectedCensysKey &&
-          key.key_values?.app_id?.trim() !== '' && 
-          key.key_values?.app_secret?.trim() !== ''
-        );
-      
-      // If the selected key no longer exists, remove it from localStorage
-      if (selectedCensysKey && !hasCensysKey) {
-        localStorage.removeItem('selectedApiKey_Censys');
-      }
-      setHasCensysApiKey(hasCensysKey);
-      
-      // Check Shodan API key based on localStorage selection
-      const selectedShodanKey = localStorage.getItem('selectedApiKey_Shodan');
-      const hasShodanKey = selectedShodanKey && 
-        Array.isArray(data) && 
-        data.some(key => 
-          key.tool_name === 'Shodan' && 
-          key.api_key_name === selectedShodanKey &&
-          key.key_values?.api_key?.trim() !== ''
-        );
-      
-      // If the selected key no longer exists, remove it from localStorage
-      if (selectedShodanKey && !hasShodanKey) {
-        localStorage.removeItem('selectedApiKey_Shodan');
-      }
-      setHasShodanApiKey(hasShodanKey);
-    } catch (error) {
-      console.error('[API-KEYS] Error checking API keys after deletion:', error);
-      setHasSecurityTrailsApiKey(false);
-      setHasGitHubApiKey(false);
-      setHasCensysApiKey(false);
-      setHasShodanApiKey(false);
     }
   };
 
@@ -8526,7 +8334,7 @@ function App() {
         show={showSettingsModal}
         handleClose={handleCloseSettingsModal}
         initialTab={settingsModalInitialTab}
-        onApiKeyDeleted={handleApiKeyDeleted}
+        onApiKeyDeleted={refreshApiKeys}
         onApiKeySelected={handleApiKeySelected}
         onOpenImport={() => {
           handleCloseSettingsModal();
