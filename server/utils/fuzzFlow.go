@@ -476,6 +476,10 @@ func DeleteFuzzStep(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
+	if tag.RowsAffected() == 0 {
+		writeJSONError(w, http.StatusNotFound, "unknown_step", "There is no fuzzing step with this id.")
+		return
+	}
 	json.NewEncoder(w).Encode(map[string]interface{}{"deleted": tag.RowsAffected()})
 }
 
