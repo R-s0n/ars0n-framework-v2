@@ -2298,10 +2298,19 @@ func createGoogleDorkingDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	domain, err := utils.NormalizeCompanyDomain(req.Domain)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"message": err.Error()})
+		return
+	}
+	req.Domain = domain
+
 	// Check if domain already exists for this scope target
 	var existingCount int
-	err := dbPool.QueryRow(context.Background(), `
-		SELECT COUNT(*) FROM google_dorking_domains 
+	err = dbPool.QueryRow(context.Background(), `
+		SELECT COUNT(*) FROM google_dorking_domains
 		WHERE scope_target_id = $1 AND LOWER(domain) = LOWER($2)
 	`, req.ScopeTargetID, req.Domain).Scan(&existingCount)
 
@@ -2398,6 +2407,27 @@ func getGoogleDorkingDomains(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(domains)
 }
 
+// deleteManualCompanyDomain deletes one row of a hand-made domain list, and the domain from the
+// consolidated list when nothing else holds it.
+func deleteManualCompanyDomain(table, domainID string) (int64, error) {
+	ctx := context.Background()
+	var scopeTargetID string
+	err := dbPool.QueryRow(ctx, `SELECT scope_target_id::text FROM `+table+` WHERE id = $1`, domainID).Scan(&scopeTargetID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var deleted int64
+	err = utils.TrimCompanyDomains(ctx, scopeTargetID, func() error {
+		result, err := dbPool.Exec(ctx, `DELETE FROM `+table+` WHERE id = $1`, domainID)
+		deleted = result.RowsAffected()
+		return err
+	})
+	return deleted, err
+}
+
 func deleteGoogleDorkingDomain(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	domainID := vars["domain_id"]
@@ -2407,17 +2437,13 @@ func deleteGoogleDorkingDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := dbPool.Exec(context.Background(), `
-		DELETE FROM google_dorking_domains WHERE id = $1
-	`, domainID)
-
+	rowsAffected, err := deleteManualCompanyDomain("google_dorking_domains", domainID)
 	if err != nil {
 		log.Printf("Error deleting Google dorking domain: %v", err)
 		http.Error(w, "Failed to delete domain", http.StatusInternalServerError)
 		return
 	}
 
-	rowsAffected := result.RowsAffected()
 	if rowsAffected == 0 {
 		http.Error(w, "Domain not found", http.StatusNotFound)
 		return
@@ -2447,10 +2473,19 @@ func createReverseWhoisDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	domain, err := utils.NormalizeCompanyDomain(req.Domain)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"message": err.Error()})
+		return
+	}
+	req.Domain = domain
+
 	// Check if domain already exists for this scope target
 	var existingCount int
-	err := dbPool.QueryRow(context.Background(), `
-		SELECT COUNT(*) FROM reverse_whois_domains 
+	err = dbPool.QueryRow(context.Background(), `
+		SELECT COUNT(*) FROM reverse_whois_domains
 		WHERE scope_target_id = $1 AND LOWER(domain) = LOWER($2)
 	`, req.ScopeTargetID, req.Domain).Scan(&existingCount)
 
@@ -2556,17 +2591,13 @@ func deleteReverseWhoisDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := dbPool.Exec(context.Background(), `
-		DELETE FROM reverse_whois_domains WHERE id = $1
-	`, domainID)
-
+	rowsAffected, err := deleteManualCompanyDomain("reverse_whois_domains", domainID)
 	if err != nil {
 		log.Printf("Error deleting reverse whois domain: %v", err)
 		http.Error(w, "Failed to delete domain", http.StatusInternalServerError)
 		return
 	}
 
-	rowsAffected := result.RowsAffected()
 	if rowsAffected == 0 {
 		http.Error(w, "Domain not found", http.StatusNotFound)
 		return
@@ -3099,28 +3130,26 @@ func deleteCompanyDomainFromTool(w http.ResponseWriter, r *http.Request) {
 
 	log.Printf("[DOMAIN-API] [DEBUG] Processing individual delete for tool: %s, domain: '%s'", tool, domain)
 
-	switch tool {
-	case "google_dorking":
-		success, err = utils.DeleteGoogleDorkingDomainFromTool(scopeTargetID, domain)
-	case "reverse_whois":
-		success, err = utils.DeleteReverseWhoisDomainFromTool(scopeTargetID, domain)
-	case "ctl_company":
-		success, err = utils.DeleteCTLCompanyDomainFromTool(scopeTargetID, domain)
-	case "securitytrails_company":
-		success, err = utils.DeleteSecurityTrailsCompanyDomainFromTool(scopeTargetID, domain)
-	case "censys_company":
-		success, err = utils.DeleteCensysCompanyDomainFromTool(scopeTargetID, domain)
-	case "github_recon":
-		success, err = utils.DeleteGitHubReconDomainFromTool(scopeTargetID, domain)
-	case "shodan_company":
-		success, err = utils.DeleteShodanCompanyDomainFromTool(scopeTargetID, domain)
-	case "live_web_servers":
-		success, err = utils.DeleteLiveWebServerDomainFromTool(scopeTargetID, domain)
-	default:
+	deleteDomain, known := map[string]func(string, string) (bool, error){
+		"google_dorking":         utils.DeleteGoogleDorkingDomainFromTool,
+		"reverse_whois":          utils.DeleteReverseWhoisDomainFromTool,
+		"ctl_company":            utils.DeleteCTLCompanyDomainFromTool,
+		"securitytrails_company": utils.DeleteSecurityTrailsCompanyDomainFromTool,
+		"censys_company":         utils.DeleteCensysCompanyDomainFromTool,
+		"github_recon":           utils.DeleteGitHubReconDomainFromTool,
+		"shodan_company":         utils.DeleteShodanCompanyDomainFromTool,
+		"live_web_servers":       utils.DeleteLiveWebServerDomainFromTool,
+	}[tool]
+	if !known {
 		log.Printf("[DOMAIN-API] [ERROR] Invalid tool specified: %s", tool)
 		http.Error(w, "Invalid tool specified", http.StatusBadRequest)
 		return
 	}
+	err = utils.TrimCompanyDomains(context.Background(), scopeTargetID, func() error {
+		var err error
+		success, err = deleteDomain(scopeTargetID, domain)
+		return err
+	})
 
 	if err != nil {
 		log.Printf("[DOMAIN-API] [ERROR] Error deleting domain '%s' from tool %s: %v", domain, tool, err)
@@ -3163,29 +3192,26 @@ func deleteAllCompanyDomainsFromTool(w http.ResponseWriter, r *http.Request) {
 
 	log.Printf("[DOMAIN-API] [DEBUG] Processing delete all for tool: %s", tool)
 
-	switch tool {
-	case "google_dorking":
-		count, err = utils.DeleteAllGoogleDorkingDomainsFromTool(scopeTargetID)
-	case "reverse_whois":
-		count, err = utils.DeleteAllReverseWhoisDomainsFromTool(scopeTargetID)
-	case "ctl_company":
-		log.Printf("[DOMAIN-API] [DEBUG] Calling DeleteAllCTLCompanyDomainsFromTool")
-		count, err = utils.DeleteAllCTLCompanyDomainsFromTool(scopeTargetID)
-	case "securitytrails_company":
-		count, err = utils.DeleteAllSecurityTrailsCompanyDomainsFromTool(scopeTargetID)
-	case "censys_company":
-		count, err = utils.DeleteAllCensysCompanyDomainsFromTool(scopeTargetID)
-	case "github_recon":
-		count, err = utils.DeleteAllGitHubReconDomainsFromTool(scopeTargetID)
-	case "shodan_company":
-		count, err = utils.DeleteAllShodanCompanyDomainsFromTool(scopeTargetID)
-	case "live_web_servers":
-		count, err = utils.DeleteAllLiveWebServerDomainsFromTool(scopeTargetID)
-	default:
+	deleteAll, known := map[string]func(string) (int64, error){
+		"google_dorking":         utils.DeleteAllGoogleDorkingDomainsFromTool,
+		"reverse_whois":          utils.DeleteAllReverseWhoisDomainsFromTool,
+		"ctl_company":            utils.DeleteAllCTLCompanyDomainsFromTool,
+		"securitytrails_company": utils.DeleteAllSecurityTrailsCompanyDomainsFromTool,
+		"censys_company":         utils.DeleteAllCensysCompanyDomainsFromTool,
+		"github_recon":           utils.DeleteAllGitHubReconDomainsFromTool,
+		"shodan_company":         utils.DeleteAllShodanCompanyDomainsFromTool,
+		"live_web_servers":       utils.DeleteAllLiveWebServerDomainsFromTool,
+	}[tool]
+	if !known {
 		log.Printf("[DOMAIN-API] [ERROR] Invalid tool specified: %s", tool)
 		http.Error(w, "Invalid tool specified", http.StatusBadRequest)
 		return
 	}
+	err = utils.TrimCompanyDomains(context.Background(), scopeTargetID, func() error {
+		var err error
+		count, err = deleteAll(scopeTargetID)
+		return err
+	})
 
 	if err != nil {
 		log.Printf("[DOMAIN-API] [ERROR] Error deleting all domains from tool %s: %v", tool, err)
@@ -3667,9 +3693,9 @@ func populateBurpsuite(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[ERROR] Failed to populate Burpsuite: %v", err)
 		w.WriteHeader(http.StatusBadGateway)
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"status":  "error",
-			"error":   err.Error(),
-			"result":  result,
+			"status": "error",
+			"error":  err.Error(),
+			"result": result,
 		})
 		return
 	}

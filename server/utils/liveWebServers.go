@@ -1796,238 +1796,140 @@ type domainSourceQuerier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
+// companyDomainEntry reads one item of a scan's "domains" list, which is a plain name for some
+// tools and an object for others.
+func companyDomainEntry(entry interface{}) string {
+	switch v := entry.(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case map[string]interface{}:
+		for _, key := range []string{"domain", "hostname", "name"} {
+			if s, ok := v[key].(string); ok && strings.TrimSpace(s) != "" {
+				return strings.TrimSpace(s)
+			}
+		}
+	}
+	return ""
+}
+
+func plainCompanyDomain(value string) []string { return []string{value} }
+
+func companyDomainLines(value string) []string { return strings.Split(value, "\n") }
+
+func companyDomainsInJSON(value string) []string {
+	var result struct {
+		Domains []interface{} `json:"domains"`
+	}
+	if json.Unmarshal([]byte(value), &result) != nil {
+		return nil
+	}
+	domains := make([]string, 0, len(result.Domains))
+	for _, entry := range result.Domains {
+		domains = append(domains, companyDomainEntry(entry))
+	}
+	return domains
+}
+
+// companyDomainSources lists where root domains come from. When several hold the same domain, the
+// first one here is named as its source.
+var companyDomainSources = []struct {
+	name  string
+	query string
+	read  func(string) []string
+}{
+	{"google_dorking", `SELECT domain FROM google_dorking_domains WHERE scope_target_id = $1`, plainCompanyDomain},
+	{"reverse_whois", `SELECT domain FROM reverse_whois_domains WHERE scope_target_id = $1`, plainCompanyDomain},
+	{"ctl_company", newestCompanyResultQuery("ctl_company_scans"), companyDomainLines},
+	{"securitytrails_company", newestCompanyResultQuery("securitytrails_company_scans"), companyDomainsInJSON},
+	{"censys_company", newestCompanyResultQuery("censys_company_scans"), companyDomainsInJSON},
+	{"github_recon", newestCompanyResultQuery("github_recon_scans"), companyDomainsInJSON},
+	{"shodan_company", newestCompanyResultQuery("shodan_company_scans"), companyDomainsInJSON},
+	{"live_web_servers", `SELECT DISTINCT lws.url
+		FROM live_web_servers lws
+		JOIN ip_port_scans ips ON lws.scan_id = ips.scan_id
+		WHERE ips.scope_target_id = $1 AND ips.status = 'success'
+		AND (lws.url IS NOT NULL AND lws.url != '')`, plainCompanyDomain},
+}
+
+func newestCompanyResultQuery(table string) string {
+	return `SELECT result FROM ` + table + `
+		WHERE scope_target_id = $1 AND status = 'success' AND result IS NOT NULL
+		ORDER BY created_at DESC LIMIT 1`
+}
+
 // CollectCompanyRootDomains reads every root-domain source used by ConsolidateCompanyDomains.
 // Both Consolidate and GET /scopetarget/{id}/data call this function so the step lock and the
 // Consolidate button can never disagree.
+//
+// Rows stored before the entry forms checked their input, and wildcards from certificates, are
+// normalised here too. Whatever is no domain at all is left out.
 func CollectCompanyRootDomains(ctx context.Context, q domainSourceQuerier, scopeTargetID string) (map[string]string, error) {
 	domainMap := make(map[string]string) // domain -> source
-
-	// 1. Get domains from Google Dorking
-	googleRows, err := q.Query(ctx,
-		`SELECT domain FROM google_dorking_domains WHERE scope_target_id = $1`,
-		scopeTargetID)
-	if err != nil {
-		log.Printf("[ERROR] Failed to get Google Dorking domains: %v", err)
-	} else {
-		for googleRows.Next() {
-			var domain string
-			if err := googleRows.Scan(&domain); err == nil {
-				domain = strings.TrimSpace(domain)
-				if domain != "" {
-					domainMap[domain] = "google_dorking"
+	for _, source := range companyDomainSources {
+		rows, err := q.Query(ctx, source.query, scopeTargetID)
+		if err != nil {
+			return nil, fmt.Errorf("read the %s domains: %w", source.name, err)
+		}
+		values, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return nil, fmt.Errorf("read the %s domains: %w", source.name, err)
+		}
+		for _, value := range values {
+			for _, raw := range source.read(value) {
+				domain, err := NormalizeCompanyDomain(raw)
+				if err != nil {
+					continue
+				}
+				if _, exists := domainMap[domain]; !exists {
+					domainMap[domain] = source.name
 				}
 			}
 		}
-		googleRows.Close()
 	}
-
-	// 2. Get domains from Reverse Whois
-	whoisRows, err := q.Query(ctx,
-		`SELECT domain FROM reverse_whois_domains WHERE scope_target_id = $1`,
-		scopeTargetID)
-	if err != nil {
-		log.Printf("[ERROR] Failed to get Reverse Whois domains: %v", err)
-	} else {
-		for whoisRows.Next() {
-			var domain string
-			if err := whoisRows.Scan(&domain); err == nil {
-				domain = strings.TrimSpace(domain)
-				if domain != "" {
-					if _, exists := domainMap[domain]; !exists {
-						domainMap[domain] = "reverse_whois"
-					}
-				}
-			}
-		}
-		whoisRows.Close()
-	}
-
-	// 3. Get domains from CTL Company scans (most recent only)
-	ctlRows, err := q.Query(ctx,
-		`SELECT result FROM ctl_company_scans 
-		 WHERE scope_target_id = $1 AND status = 'success' AND result IS NOT NULL 
-		 ORDER BY created_at DESC LIMIT 1`,
-		scopeTargetID)
-	if err != nil {
-		log.Printf("[ERROR] Failed to get CTL Company domains: %v", err)
-	} else {
-		for ctlRows.Next() {
-			var result string
-			if err := ctlRows.Scan(&result); err == nil && result != "" {
-				domains := strings.Split(result, "\n")
-				for _, domain := range domains {
-					domain = strings.TrimSpace(domain)
-					if domain != "" {
-						if _, exists := domainMap[domain]; !exists {
-							domainMap[domain] = "ctl_company"
-						}
-					}
-				}
-			}
-		}
-		ctlRows.Close()
-	}
-
-	extractDomainFromEntry := func(entry interface{}) string {
-		switch v := entry.(type) {
-		case string:
-			return strings.TrimSpace(v)
-		case map[string]interface{}:
-			for _, key := range []string{"domain", "hostname", "name"} {
-				if s, ok := v[key].(string); ok && strings.TrimSpace(s) != "" {
-					return strings.TrimSpace(s)
-				}
-			}
-		}
-		return ""
-	}
-
-	// 4. Get domains from SecurityTrails Company scans (most recent only)
-	stRows, err := q.Query(ctx,
-		`SELECT result FROM securitytrails_company_scans 
-		 WHERE scope_target_id = $1 AND status = 'success' AND result IS NOT NULL 
-		 ORDER BY created_at DESC LIMIT 1`,
-		scopeTargetID)
-	if err != nil {
-		log.Printf("[ERROR] Failed to get SecurityTrails Company domains: %v", err)
-	} else {
-		for stRows.Next() {
-			var result string
-			if err := stRows.Scan(&result); err == nil && result != "" {
-				var resultData map[string]interface{}
-				if err := json.Unmarshal([]byte(result), &resultData); err == nil {
-					if domains, ok := resultData["domains"].([]interface{}); ok {
-						for _, d := range domains {
-							if domain := extractDomainFromEntry(d); domain != "" {
-								if _, exists := domainMap[domain]; !exists {
-									domainMap[domain] = "securitytrails_company"
-								}
-							}
-						}
-					}
-				}
-			}
-		}
-		stRows.Close()
-	}
-
-	// 5. Get domains from Censys Company scans (most recent only)
-	censysRows, err := q.Query(ctx,
-		`SELECT result FROM censys_company_scans 
-		 WHERE scope_target_id = $1 AND status = 'success' AND result IS NOT NULL 
-		 ORDER BY created_at DESC LIMIT 1`,
-		scopeTargetID)
-	if err != nil {
-		log.Printf("[ERROR] Failed to get Censys Company domains: %v", err)
-	} else {
-		for censysRows.Next() {
-			var result string
-			if err := censysRows.Scan(&result); err == nil && result != "" {
-				var resultData map[string]interface{}
-				if err := json.Unmarshal([]byte(result), &resultData); err == nil {
-					if domains, ok := resultData["domains"].([]interface{}); ok {
-						for _, d := range domains {
-							if domain := extractDomainFromEntry(d); domain != "" {
-								if _, exists := domainMap[domain]; !exists {
-									domainMap[domain] = "censys_company"
-								}
-							}
-						}
-					}
-				}
-			}
-		}
-		censysRows.Close()
-	}
-
-	// 6. Get domains from GitHub Recon scans (most recent only)
-	githubRows, err := q.Query(ctx,
-		`SELECT result FROM github_recon_scans 
-		 WHERE scope_target_id = $1 AND status = 'success' AND result IS NOT NULL 
-		 ORDER BY created_at DESC LIMIT 1`,
-		scopeTargetID)
-	if err != nil {
-		log.Printf("[ERROR] Failed to get GitHub Recon domains: %v", err)
-	} else {
-		for githubRows.Next() {
-			var result string
-			if err := githubRows.Scan(&result); err == nil && result != "" {
-				var resultData map[string]interface{}
-				if err := json.Unmarshal([]byte(result), &resultData); err == nil {
-					if domains, ok := resultData["domains"].([]interface{}); ok {
-						for _, d := range domains {
-							if domain := extractDomainFromEntry(d); domain != "" {
-								if _, exists := domainMap[domain]; !exists {
-									domainMap[domain] = "github_recon"
-								}
-							}
-						}
-					}
-				}
-			}
-		}
-		githubRows.Close()
-	}
-
-	// 7. Get domains from Shodan Company scans (most recent only)
-	shodanRows, err := q.Query(ctx,
-		`SELECT result FROM shodan_company_scans 
-		 WHERE scope_target_id = $1 AND status = 'success' AND result IS NOT NULL 
-		 ORDER BY created_at DESC LIMIT 1`,
-		scopeTargetID)
-	if err != nil {
-		log.Printf("[ERROR] Failed to get Shodan Company domains: %v", err)
-	} else {
-		for shodanRows.Next() {
-			var result string
-			if err := shodanRows.Scan(&result); err == nil && result != "" {
-				var resultData map[string]interface{}
-				if err := json.Unmarshal([]byte(result), &resultData); err == nil {
-					if domains, ok := resultData["domains"].([]interface{}); ok {
-						for _, d := range domains {
-							if domain, ok := d.(string); ok {
-								domain = strings.TrimSpace(domain)
-								if domain != "" {
-									if _, exists := domainMap[domain]; !exists {
-										domainMap[domain] = "shodan_company"
-									}
-								}
-							}
-						}
-					}
-				}
-			}
-		}
-		shodanRows.Close()
-	}
-
-	// 8. Get domains from Live Web Servers (from ASN network ranges)
-	liveRows, err := q.Query(ctx,
-		`SELECT DISTINCT lws.url 
-		 FROM live_web_servers lws
-		 JOIN ip_port_scans ips ON lws.scan_id = ips.scan_id
-		 WHERE ips.scope_target_id = $1 AND ips.status = 'success' 
-		 AND (lws.url IS NOT NULL AND lws.url != '')`,
-		scopeTargetID)
-	if err != nil {
-		log.Printf("[ERROR] Failed to get Live Web Server domains: %v", err)
-	} else {
-		for liveRows.Next() {
-			var url string
-			if err := liveRows.Scan(&url); err == nil {
-				if url != "" {
-					if domain := extractDomainFromURLInConsolidation(url); domain != "" && !isIPv4AddressInConsolidation(domain) {
-						if _, exists := domainMap[domain]; !exists {
-							domainMap[domain] = "live_web_servers"
-						}
-					}
-				}
-			}
-		}
-		liveRows.Close()
-	}
-
 	return domainMap, nil
+}
+
+// TrimCompanyDomains runs one delete on a domain source and then takes the domains that no source
+// holds any more out of the consolidated list, which is what the next steps scan.
+func TrimCompanyDomains(ctx context.Context, scopeTargetID string, remove func() error) error {
+	before, err := CollectCompanyRootDomains(ctx, dbPool, scopeTargetID)
+	if err != nil {
+		return err
+	}
+	if err := remove(); err != nil {
+		return err
+	}
+	after, err := CollectCompanyRootDomains(ctx, dbPool, scopeTargetID)
+	if err != nil {
+		return err
+	}
+
+	rows, err := dbPool.Query(ctx, `SELECT domain FROM consolidated_company_domains WHERE scope_target_id = $1`, scopeTargetID)
+	if err != nil {
+		return fmt.Errorf("read the consolidated domains: %w", err)
+	}
+	consolidated, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("read the consolidated domains: %w", err)
+	}
+	gone := []string{}
+	for _, stored := range consolidated {
+		// A list built before domains were checked can hold one as it was typed.
+		domain, err := NormalizeCompanyDomain(stored)
+		_, was := before[domain]
+		_, still := after[domain]
+		if err != nil || (was && !still) {
+			gone = append(gone, stored)
+		}
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	if _, err := dbPool.Exec(ctx, `DELETE FROM consolidated_company_domains WHERE scope_target_id = $1 AND domain = ANY($2)`,
+		scopeTargetID, gone); err != nil {
+		return fmt.Errorf("remove the trimmed domains from the consolidated list: %w", err)
+	}
+	return nil
 }
 
 // ConsolidateCompanyDomains consolidates company domains from various sources
@@ -2130,29 +2032,4 @@ func GetConsolidatedCompanyDomains(w http.ResponseWriter, r *http.Request) {
 		"count":   len(domains),
 		"domains": domains,
 	})
-}
-
-// Helper functions for live web server domain extraction in consolidation
-func isIPv4AddressInConsolidation(s string) bool {
-	return strings.Contains(s, ".") &&
-		len(strings.Split(s, ".")) == 4 &&
-		!strings.Contains(s, " ")
-}
-
-func extractDomainFromURLInConsolidation(urlStr string) string {
-	if !strings.HasPrefix(urlStr, "http://") && !strings.HasPrefix(urlStr, "https://") {
-		urlStr = "http://" + urlStr
-	}
-
-	// Simple domain extraction from URL
-	parts := strings.Split(urlStr, "/")
-	if len(parts) >= 3 {
-		hostPart := parts[2]
-		// Remove port if present
-		if colonIndex := strings.Index(hostPart, ":"); colonIndex != -1 {
-			hostPart = hostPart[:colonIndex]
-		}
-		return hostPart
-	}
-	return ""
 }
