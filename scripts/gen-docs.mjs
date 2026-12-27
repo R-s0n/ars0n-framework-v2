@@ -910,10 +910,10 @@ Every MCP call is authenticated and checked against your token scopes (\`mcp:rea
       table: [
         '| Setting | Key | Default | What it does |',
         '| --- | --- | --- | --- |',
-        `| Custom User-Agent | \`custom_user_agent\` | \`${clientCatalog.default_settings.custom_user_agent || 'Empty (tool default)'}\` | Overrides the HTTP User-Agent header sent by HTTP-capable scanners (httpx, GoSpider, Nuclei, CeWL). |`,
-        `| Custom HTTP header | \`custom_header\` | \`${clientCatalog.default_settings.custom_header || 'Empty'}\` | Adds a program-mandated identification header (for example \`X-Bug-Bounty: handle\`) to outbound HTTP scans. |`,
+        `| Custom User-Agent | \`custom_user_agent\` | \`${clientCatalog.default_settings.custom_user_agent || 'Empty (tool default)'}\` | The User-Agent of every request to your targets. |`,
+        `| Custom HTTP header | \`custom_header\` | \`${clientCatalog.default_settings.custom_header || 'Empty'}\` | A header added to every request to your targets, for example \`X-Bug-Bounty: your-handle\`. |`,
       ].join('\n'),
-      notes: 'Leave both blank to use each scanner default. Many bug bounty programs require a custom User-Agent or research header for attribution.',
+      notes: 'Many bug bounty programs ask for a header or User-Agent that names you. Leave both empty to let each tool send its own default.',
       related: '- [Send your own headers](../guides/send-your-own-headers.md)\n- [Test only what you may](../start/test-only-what-you-may.md)',
     },
     'reference/api-keys': {

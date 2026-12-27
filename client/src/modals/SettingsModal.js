@@ -883,7 +883,7 @@ export default function SettingsModal({
                 <>
                   <PanelHead
                     title="Custom HTTP"
-                    lead="User-Agent and custom header sent by HTTP-capable tools (httpx, GoSpider, Nuclei, CeWL)."
+                    lead="The User-Agent and header sent with every request to your targets. The help page lists the few tools that cannot send them."
                   />
                   {panelFeedback['custom-http'] && (
                     <Callout tone={panelFeedback['custom-http'].tone} compact>
