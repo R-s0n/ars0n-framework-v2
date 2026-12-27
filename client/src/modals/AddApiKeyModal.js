@@ -233,6 +233,7 @@ export default function AddApiKeyModal({
         </Form.Group>
 
         <div className="af-a5-stack">
+          {provider.note && <Callout tone="info" compact>{provider.note}</Callout>}
           {provider.fields.map((field) => (
             <Form.Group key={field.name} controlId={`af-addkey-field-${field.name}`}>
               <Form.Label className="af-a5-muted mb-1">

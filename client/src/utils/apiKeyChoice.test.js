@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { isUsableKey, keyInUse, takeOverBrowserChoice } from './apiKeyChoice';
+import { isRetiredCensysKey, isUsableKey, keyInUse, takeOverBrowserChoice } from './apiKeyChoice';
 
 const key = (tool, name, day = 1, rest = {}) => ({
   id: `${tool}-${name}`, tool_name: tool, api_key_name: name, key_values: { api_key: '****' },
@@ -27,8 +27,16 @@ describe('the key a tool uses', () => {
   test('needs a value, and Censys needs both', () => {
     expect(isUsableKey(null)).toBe(false);
     expect(isUsableKey(key('Shodan', 'empty', 1, { key_values: { api_key: ' ' } }))).toBe(false);
-    expect(isUsableKey(key('Censys', 'half', 1, { key_values: { app_id: 'x', app_secret: '' } }))).toBe(false);
-    expect(isUsableKey(key('Censys', 'full', 1, { key_values: { app_id: 'x', app_secret: 'y' } }))).toBe(true);
+    expect(isUsableKey(key('Censys', 'half', 1, { key_values: { api_key: 'x', organization_id: '' } }))).toBe(false);
+    expect(isUsableKey(key('Censys', 'full', 1, { key_values: { api_key: 'x', organization_id: 'y' } }))).toBe(true);
+  });
+
+  test('is not an App ID and secret of Censys', () => {
+    const old = key('Censys', 'old', 1, { key_values: { app_id: 'x', app_secret: 'y' } });
+    expect(isUsableKey(old)).toBe(false);
+    expect(isRetiredCensysKey(old)).toBe(true);
+    expect(isRetiredCensysKey(key('Censys', 'new', 1, { key_values: { api_key: 'x', app_id: '' } }))).toBe(false);
+    expect(isRetiredCensysKey(github[0])).toBe(false);
   });
 
   test('a choice of this browser moves to the server once', async () => {
