@@ -1423,11 +1423,15 @@ function sendAuthChallenge(req, res, authResult) {
   const reqPath = String(req.path || '');
   const resourcePath = reqPath.startsWith('/mcp') ? '/mcp'
     : (reqPath.startsWith('/sse') || reqPath.startsWith('/messages')) ? '/sse' : '';
-  res.setHeader(
-    'WWW-Authenticate',
-    `Bearer realm="ars0n-mcp", resource_metadata="${origin}/.well-known/oauth-protected-resource${resourcePath}"`
-  );
-  res.status(authResult.status || 401).json({
+  const status = authResult.status || 401;
+  // Only a 401 asks for another sign-in.
+  if (status === 401) {
+    res.setHeader(
+      'WWW-Authenticate',
+      `Bearer realm="ars0n-mcp", resource_metadata="${origin}/.well-known/oauth-protected-resource${resourcePath}"`
+    );
+  }
+  res.status(status).json({
     error: authResult.error || 'unauthorized',
     message: authResult.message || 'Authentication required',
   });
@@ -1643,4 +1647,4 @@ if (require.main === module) {
   main().catch(console.error);
 }
 
-module.exports = { createServer, attachGuidance, teach, _resetGoalCache, isHuntAction, HUNT_ACTIONS, ALWAYS_HUNT, refuseWhenTurnedOff };
+module.exports = { createServer, attachGuidance, teach, _resetGoalCache, isHuntAction, HUNT_ACTIONS, ALWAYS_HUNT, refuseWhenTurnedOff, sendAuthChallenge };

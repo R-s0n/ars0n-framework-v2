@@ -2072,38 +2072,26 @@ function App() {
       }
 
       try {
-        const response = await fetch(`/api/scopetarget/add`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            type: selections.type,
-            mode: 'Passive',
-            scope_target: selections.inputText,
-            active: false,
-            visibility: selections.visibility || 'workspace',
-            workflow_id: selections.workflowId || undefined,
-          }),
+        const added = await apiPost('/api/scopetarget/add', {
+          type: selections.type,
+          mode: 'Passive',
+          scope_target: selections.inputText,
+          active: false,
+          visibility: selections.visibility || 'workspace',
+          workflow_id: selections.workflowId || undefined,
         });
 
-        if (!response.ok) {
-          // A refused target comes back with the reason in plain text.
-          const reason = [400, 409].includes(response.status) ? (await response.text().catch(() => '')).trim() : '';
-          setErrorMessage(reason || 'Could not save the scope target. Try again.');
-          return;
-        }
-
-        const { id } = (await response.json().catch(() => null)) || {};
         handleClose();
         setSelections({
           type: 'Wildcard',
           inputText: '',
         });
-        await openAddedTarget(id);
+        await openAddedTarget(added?.id);
       } catch (error) {
         console.error('Error:', error);
-        setErrorMessage('Failed to save scope target');
+        // The api says why it refused, except in the bare text of an internal error.
+        const saysWhy = error.body?.message || error.status < 500;
+        setErrorMessage(saysWhy ? error.message : 'Could not save the scope target. Try again.');
       }
     } else {
       setErrorMessage('Please fill in all fields');
@@ -8480,6 +8468,7 @@ function App() {
         lastWorkspaceHash={lastWorkspaceHash}
         toolsInitialUrls={toolsInitialUrls}
         onToolsInitialUrlsUsed={clearToolsInitialUrls}
+        settingsOpen={showSettingsModal}
       >
         {activeTarget?.type === 'Company' && <CompanyWorkflow />}
         {activeTarget?.type === 'Wildcard' && <WildcardWorkflow />}
