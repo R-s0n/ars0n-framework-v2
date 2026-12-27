@@ -5186,14 +5186,24 @@ function App() {
       const response = await targetFetch(`/api/endpoint-scan/${activeTarget.id}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ acknowledge })
+        body: JSON.stringify({ acknowledge: acknowledge === true })
       });
 
       if (response.status === 409) {
-        // Either a competing scan, or the probe found the saved credentials are dead. Both are
-        // worth surfacing verbatim; a generic failure hides the one thing the operator can act on.
-        let reason = await response.text();
-        try { reason = JSON.parse(reason).reason || reason; } catch (e) { /* plain text */ }
+        // Either a competing scan, or the WAF probe found something that can spoil the results. The
+        // second one is a person's own decision, so they are asked and not only told.
+        const text = await response.text();
+        let refusal = {};
+        try { refusal = JSON.parse(text) || {}; } catch (e) { /* plain text */ }
+        const reason = refusal.reason || text;
+        if (refusal.acknowledgeable && acknowledge !== true && await confirmDialog({
+          title: 'Investigate anyway?',
+          message: reason,
+          confirmLabel: 'Investigate anyway',
+          variant: 'warning',
+        })) {
+          return handleInvestigateEndpoints(true);
+        }
         setEndpointWorkflowError(reason);
         setIsEndpointScanRunning(false);
         return false;
