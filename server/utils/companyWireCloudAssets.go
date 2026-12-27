@@ -39,6 +39,9 @@ var amassEnumCompanyResolvers = []string{
 	"77.88.8.8", "77.88.8.1", // Yandex DNS
 }
 
+// amassEnumCompanyMinutes is how long amass works on one domain when timeoutMinutes is not set.
+const amassEnumCompanyMinutes = 25
+
 // amassEnumCompanyBaseArity is the arity of the flags the RUNNER hardcodes.
 var amassEnumCompanyBaseArity = map[string]int{
 	"-passive":           0,
@@ -63,8 +66,8 @@ var amassEnumCompanyBaseArity = map[string]int{
 //     the meaningful control is activeMode - and passing -active ALONGSIDE the existing -passive was
 //     verified to exit 0 with MORE results (22 lines against 18), so turning activeMode on is safe
 //     even though the runner keeps emitting -passive;
-//   - `-timeout 300`, which is FIVE HOURS PER DOMAIN, in a loop over every selected domain with no
-//     aggregate cap and no context deadline.
+//   - `-timeout 25`, in minutes and per domain. The runner stops a domain amassStopGrace later, so amass
+//     ends by itself and a longer timeoutMinutes is not cut off (see amassRunLimit).
 //
 // RATE LIMIT PRECEDENCE, DECIDED AND VISIBLE, AND IT IS THE SAME RULE AS THE WILDCARD REGISTRY'S:
 // the per-target resolverQPS WINS over the global user_settings.amass_rate_limit. The global stays
@@ -84,7 +87,7 @@ func amassEnumCompanyCommandArgs(domain string, rateLimit int, tool CompanyTool,
 		// :v4.2.0 and :latest resolve to the same image today, so nothing about this run changes.
 		amassImage,
 		"enum", "-passive", "-alts", "-brute", "-nocolor",
-		"-min-for-recursive", "2", "-timeout", "300",
+		"-min-for-recursive", "2", "-timeout", strconv.Itoa(amassEnumCompanyMinutes),
 		"-d", domain,
 	}
 	for _, resolver := range amassEnumCompanyResolvers {
@@ -101,7 +104,7 @@ func amassEnumCompanyCommandArgs(domain string, rateLimit int, tool CompanyTool,
 
 	if companySettingIsSet(settings, "timeoutMinutes") {
 		notes = append(notes, "timeoutMinutes is PER DOMAIN. ExecuteAmassEnumCompanyScan loops over every "+
-			"selected domain sequentially with no aggregate deadline and no context, so the worst case for "+
+			"selected domain sequentially with no aggregate deadline, so the worst case for "+
 			"the whole scan is this value times the number of selected domains.")
 	}
 	if companySettingIsSet(settings, "blacklistNames") {
@@ -310,7 +313,7 @@ var katanaCompanyBaseArity = map[string]int{
 }
 
 // A domain's crawl is stopped from outside at katanaCompanyDomainLimit. Katana ends by itself a minute
-// earlier, so the crawl of a large site ends normally and keeps every page it loaded.
+// earlier, so the crawl of a large site keeps every page it loaded.
 const (
 	katanaCompanyDomainLimit  = 10 * time.Minute
 	katanaCompanyCrawlSeconds = 540

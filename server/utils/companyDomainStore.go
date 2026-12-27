@@ -23,13 +23,17 @@ type companyDomainRun struct {
 	Stdout  string
 	Stderr  string
 	Command string
+	Elapsed time.Duration
 	Err     error
 }
 
-// companyDomainLimitError marks a domain that was stopped by its own time limit.
+// companyDomainLimitError marks a domain that a time limit stopped: the runner's, or the tool's own.
 type companyDomainLimitError struct{ limit time.Duration }
 
 func (e companyDomainLimitError) Error() string {
+	if e.limit%time.Minute != 0 {
+		return fmt.Sprintf("stopped at the %d second limit", int(e.limit.Seconds()))
+	}
 	return fmt.Sprintf("stopped at the %d minute limit", int(e.limit.Minutes()))
 }
 
@@ -46,16 +50,17 @@ var runCompanyDomainTool = func(ctx context.Context, scanID string, limit time.D
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
+	startTime := time.Now()
 	err := cmd.Run()
 	stopWatch()
 	if err != nil && ctx.Err() == nil && errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 		err = companyDomainLimitError{limit: limit}
 	}
-	return companyDomainRun{Stdout: stdout.String(), Stderr: stderr.String(), Command: cmd.String(), Err: err}
+	return companyDomainRun{Stdout: stdout.String(), Stderr: stderr.String(), Command: cmd.String(), Elapsed: time.Since(startTime), Err: err}
 }
 
 // companyDomainOutput returns the part of a run's output that can be stored. partial is true when the
-// domain was stopped at its time limit: the tool was killed, so its last line can be cut short and is
+// domain was stopped at a time limit: the tool can have been killed, so a last line that is cut short is
 // left out. ok is false when the run failed.
 func companyDomainOutput(run companyDomainRun) (output string, partial, ok bool) {
 	if run.Err == nil {
