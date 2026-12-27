@@ -5,6 +5,8 @@ import {
   DetailDrawer,
   HttpStatusCode,
 } from '../components/ui';
+import ReflectionTag from '../components/ReflectionTag';
+import { insertionPointLabel } from '../workspace/shared/threatHelpers';
 import {
   reflectionBadge,
   vectorGrade,
@@ -36,16 +38,14 @@ export const sortProbes = (rows) => (rows || []).slice().sort(byProbeInterest);
 
 export const NOT_MEASURED_NOTE = {
   reflected_in_location: 'The answer was a redirect without a page, so there was no markup to look at.',
-  blocked: 'The probe was rejected before it reached the application, so there is no response '
-    + 'body to have measured. Unknown, not clean.',
-  error: 'The probe never completed, so there is no response body to have measured. Unknown, '
-    + 'not clean.',
-  needs_browser: 'A fragment never leaves the browser, so an HTTP probe had nothing to measure. '
-    + 'domdig is the tool that can answer this.',
-  is_credential: 'Nothing was sent: this input is the credential for this host, and a canary '
-    + 'there throws the session away rather than testing the input.',
-  probe_refused: 'Nothing was sent: the probe declined this request. The row detail says why.',
-  not_probed: 'Nothing was sent. This input has never been probed.',
+  blocked: 'The target refused the test request, so there was no page to look at. '
+    + 'Unknown, not clean.',
+  error: 'The test request got no answer, so there was no page to look at. Unknown, not clean.',
+  needs_browser: 'The part of the address after # never leaves the browser, so a request cannot test it. '
+    + 'Use domdig for this input.',
+  is_credential: 'Nothing was sent, because this input is the sign-in itself and a test would end the session.',
+  probe_refused: 'Nothing was sent. The details of the row say why.',
+  not_probed: 'Nothing was sent. This input was not probed yet.',
 };
 
 export const MEASURED_STATUSES = [
@@ -60,14 +60,13 @@ export const survivedSummary = (survived, status) => {
   if (!MEASURED_STATUSES.includes(s) && !(recorded && recorded.length)) {
     return {
       chars: [], markup: false, weak: false, measured: false,
-      note: NOT_MEASURED_NOTE[s] || 'No response body was measured for this input, so nothing '
-        + 'here is a statement about the target.',
+      note: NOT_MEASURED_NOTE[s] || 'Not measured, so this says nothing about the target.',
     };
   }
   if (!Array.isArray(survived)) {
     return {
       chars: [], markup: true, weak: false, measured: true,
-      note: 'Not recorded. Counted as markup, the same way the grade counts it.',
+      note: 'Not recorded, so it counts as if an angle bracket came back.',
     };
   }
   const chars = recorded;
@@ -75,35 +74,33 @@ export const survivedSummary = (survived, status) => {
     return {
       chars: [], markup: false, weak: false, measured: true,
       note: s === 'reflected_observed'
-        ? 'The value was found in a stored response. No dangerous character was in it to come '
-          + 'back unencoded, because the crawl never sent one.'
+        ? 'The value was found in a stored response. It held no special character, so it is not known '
+          + 'if one would come back unencoded.'
         : 'The probe was sent and nothing came back unencoded.',
     };
   }
   if (survivedMarkup(chars)) {
     return {
       chars, markup: true, weak: false, measured: true,
-      note: 'An angle bracket survived. That is the character that opens a tag.',
+      note: 'An angle bracket came back unencoded. It can open an HTML tag.',
     };
   }
   return {
     chars, markup: false, weak: true, measured: true,
-    note: 'No angle bracket. A lone quote is what JSON escaping always returns, and it cannot open '
-      + 'a tag. It still matters for breaking out of an attribute or a JS string.',
+    note: 'No angle bracket came back. A quote alone is normal with JSON escaping and cannot open a tag, '
+      + 'but it can end an attribute or a string in a script.',
   };
 };
 
 export const EVIDENCE_SOURCE = {
   passive: {
     label: 'stored',
-    why: 'Read out of a request and response the crawl had already stored. No traffic was sent for '
-      + 'this row, and the value is one the crawl happened to send, so no dangerous character was '
-      + 'ever tested. It proves the input is echoed and nothing about the encoding.',
+    why: 'Found in a stored request and its response. No traffic was sent for this. It shows that the '
+      + 'input comes back, but not if special characters are encoded.',
   },
   active: {
     label: 'probe',
-    why: 'A canary this framework generated was sent to the target, and this is what came back. The '
-      + 'characters in Survived are the ones that really made the round trip.',
+    why: 'A test text was sent to the target. Survived shows the special characters that came back unencoded.',
   },
 };
 
@@ -146,29 +143,6 @@ export const summarise = (rows) => {
 };
 
 export const MAX_ROWS = 300;
-
-function GradeBadge({ probe }) {
-  const b = reflectionBadge(probeAsVector(probe));
-  return (
-    <span
-      data-reflection-badge="true"
-      title={b.why}
-      style={{
-        display: 'inline-block',
-        fontSize: 'var(--font-size-12)',
-        lineHeight: 1.4,
-        padding: '1px 6px',
-        borderRadius: 'var(--radius-sm)',
-        border: `1px solid ${b.border}`,
-        background: b.background,
-        color: b.color,
-        whiteSpace: 'nowrap',
-      }}
-    >
-      {b.label}
-    </span>
-  );
-}
 
 function ReflectionResultsPanel({ activeTarget }) {
   const [probes, setProbes] = useState([]);
@@ -229,7 +203,7 @@ function ReflectionResultsPanel({ activeTarget }) {
       { value: '', label: 'Any insertion point' },
       ...tally(probes.map((p) => p.insertion_point || ''))
         .sort((a, b) => b[1] - a[1])
-        .map(([p, n]) => ({ value: p, label: p || 'unknown', count: n })),
+        .map(([p, n]) => ({ value: p, label: insertionPointLabel(p) || 'Unknown', count: n })),
     ],
     [probes]
   );
@@ -269,7 +243,7 @@ function ReflectionResultsPanel({ activeTarget }) {
         type: 'text',
         sortable: false,
         accessor: (p) => reflectionBadge(probeAsVector(p)).label,
-        render: (p) => <GradeBadge probe={p} />,
+        render: (p) => <ReflectionTag vector={probeAsVector(p)} />,
       },
       {
         key: 'input',
@@ -279,9 +253,9 @@ function ReflectionResultsPanel({ activeTarget }) {
         accessor: (p) => p.parameter || (p.insertion_point === 'path' ? 'path segment' : 'value'),
         render: (p) => (
           <span>
-            <code>{p.parameter || (p.insertion_point === 'path' ? 'path segment' : 'value')}</code>{' '}
+            <span className="af-rq-mono">{p.parameter || (p.insertion_point === 'path' ? 'path segment' : 'value')}</span>{' '}
             <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--font-size-12)' }}>
-              {p.insertion_point}
+              {insertionPointLabel(p.insertion_point)}
             </span>
           </span>
         ),
@@ -303,14 +277,14 @@ function ReflectionResultsPanel({ activeTarget }) {
           const surv = survivedSummary(p.survived, p.status);
           return {
             title: surv.note,
-            style: { color: surv.markup ? 'var(--severity-critical)' : 'var(--text-secondary)' },
+            style: { color: surv.markup ? 'var(--warning-text)' : 'var(--text-secondary)' },
           };
         },
         render: (p) => {
           const surv = survivedSummary(p.survived, p.status);
           return (
             <span>
-              <code style={{ color: 'inherit' }}>{surv.chars.join(' ') || '-'}</code>
+              <span className="af-mono">{surv.chars.join(' ') || '-'}</span>
               {surv.markup && surv.chars.length > 0 && (
                 <span className="ms-1" style={{ fontSize: 'var(--font-size-12)' }}>opens a tag</span>
               )}
@@ -344,9 +318,9 @@ function ReflectionResultsPanel({ activeTarget }) {
               <span
                 className="ms-1"
                 style={{ fontSize: 'var(--font-size-12)' }}
-                title="The probe carried this target session, so the response is what a logged-in user sees."
+                title="The request carried the session of this target, so this is what a signed-in user sees."
               >
-                authed
+                signed in
               </span>
             )}
           </span>
@@ -370,7 +344,7 @@ function ReflectionResultsPanel({ activeTarget }) {
             {shownAll.length > shown.length ? ` of ${shownAll.length} matching` : ''}
             {` \u00b7 ${total.total} input${total.total === 1 ? '' : 's'} probed`}
           </span>
-          <span style={{ color: 'var(--severity-high)', fontWeight: 'var(--font-weight-semibold)' }}>
+          <span>
             {`${total.notKnown} not known`}
             {total.notKnownBreakdown.length > 0 &&
               ` (${total.notKnownBreakdown
@@ -382,7 +356,7 @@ function ReflectionResultsPanel({ activeTarget }) {
 
       <DataTable
         tableId="reflection-probe-results"
-        noun={{ one: 'probe row', many: 'probe rows' }}
+        noun={{ one: 'input', many: 'inputs' }}
         rows={shown}
         columns={columns}
         columnCap={6}
@@ -436,15 +410,15 @@ function ReflectionResultsPanel({ activeTarget }) {
               <DetailDrawer
                 open
                 onClose={onClose}
-                title={row.parameter || row.insertion_point || 'Probe row'}
-                tone={<GradeBadge probe={row} />}
+                title={row.parameter || insertionPointLabel(row.insertion_point) || 'Input'}
+                tone={<ReflectionTag vector={probeAsVector(row)} />}
                 facts={[
                   { label: 'Where', value: `${row.method || ''} ${row.domain || ''}${row.path || ''}`, mono: true },
-                  { label: 'Insertion point', value: row.insertion_point || '-', mono: true },
+                  { label: 'Insertion point', value: insertionPointLabel(row.insertion_point) || '-' },
                   { label: 'How', value: evidenceSource(row.evidence_source).label },
                   { label: 'HTTP status', value: <HttpStatusCode code={row.http_status} /> },
                   { label: 'Content type', value: String(row.content_type || '').split(';')[0] || '-', mono: true },
-                  { label: 'Canary', value: row.canary || '-', mono: true },
+                  { label: 'Test text', value: row.canary || '-', mono: true },
                 ]}
               >
                 <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
@@ -464,19 +438,19 @@ function ReflectionResultsPanel({ activeTarget }) {
                   <pre className="af-a2-pre">{row.evidence}</pre>
                 ) : (
                   <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-                    No response snippet was kept for this row.
+                    No part of the response was kept.
                   </div>
                 )}
                 <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-tertiary)' }}>
-                  {row.probed_at || 'never probed'}
+                  {row.probed_at || 'Not probed yet'}
                 </div>
               </DetailDrawer>
             );
           },
         }}
         empty={{
-          title: 'No reflection probe rows yet',
-          description: 'Run Investigate on the Consolidate Attack Vectors card to find out what each input does with a canary.',
+          title: 'No input was probed yet',
+          description: 'Run Probe on the Consolidate attack vectors card to see which inputs come back in the page.',
         }}
       />
 

@@ -919,6 +919,15 @@ html,
   white-space: nowrap;
 }
 
+.af-tag.is-warning {
+  color: var(--warning-text);
+}
+
+.af-tag.is-quiet {
+  background-color: transparent;
+  color: var(--text-tertiary);
+}
+
 /* Quiet semantic alerts */
 .alert-danger {
   background-color: var(--af-danger-bg);

@@ -68,14 +68,12 @@ func GetAttackVectorRequest(w http.ResponseWriter, r *http.Request) {
 		// Real bytes beat a reconstruction, so they are used whenever a run recorded them. The
 		// parameter spans are then FOUND in those bytes rather than built into them.
 		parts = markInputSpans(rawRequest, v.Parameters, v.InsertionPoint)
-		note = "These are the bytes the framework recorded for this vector. The marked spans are the " +
-			"parameters it believes the application reads."
+		note = "This request was recorded. The marked parts are the inputs of this vector."
 	} else {
 		parts = buildVectorRequest(v)
 		note = fmt.Sprintf(
-			"No request was recorded for this vector, so this one is reconstructed from what is known "+
-				"about it: the verb, the host, the path and the parameters. %s stands where a value "+
-				"would go, because the framework knows the parameter is read and not what was sent in it.",
+			"No request was recorded for this vector, so this one is built from its method, host, path "+
+				"and parameters. %s stands for the value, which is not known.",
 			attackVectorSlot)
 	}
 
@@ -87,9 +85,8 @@ func GetAttackVectorRequest(w http.ResponseWriter, r *http.Request) {
 	// as not sent, with the payload position marked where it actually is.
 	if v.InsertionPoint == "fragment" {
 		parts = append(parts, appendFragmentParts(v)...)
-		note += " The fragment is shown below the request rather than in it, because a fragment is " +
-			"never transmitted: the browser strips it. Only a browser-driven tool can put a payload " +
-			"there, which in this framework means domdig."
+		note += " The part after # is shown below the request, because a browser never sends it. " +
+			"Use domdig to test it."
 	}
 
 	raw := strings.Builder{}
@@ -202,7 +199,7 @@ func buildVectorRequest(v attackVector) []vectorRequestPart {
 // A bare route or anchor has no names at all, so the whole fragment is the span, the same way a path
 // vector marks its last segment.
 func appendFragmentParts(v attackVector) []vectorRequestPart {
-	parts := []vectorRequestPart{{Text: "\n[not sent, read by client-side script] #"}}
+	parts := []vectorRequestPart{{Text: "\n[not sent, only scripts in the page read it] #"}}
 	// fragmentSpans is the same renderer the composer uses, so what is shown here is what the tool
 	// is handed. They used to be two implementations and they disagreed: this one rendered the
 	// parameters inside a fragment and the composer dropped them, so an operator read a fragment off
@@ -250,7 +247,11 @@ func markInputSpans(raw string, names []string, insertionPoint string) []vectorR
 			}
 			end := at + len(form)
 			// Extend over the value, up to whatever ends it in this container.
-			stop := strings.IndexAny(raw[end:], "&;,}\n\r")
+			ends := "&;,}\n\r"
+			if firstLine := strings.IndexByte(raw, '\n'); at < firstLine {
+				ends += " " // in the request line, the HTTP version follows the last value
+			}
+			stop := strings.IndexAny(raw[end:], ends)
 			if strings.HasPrefix(form, "\"") {
 				// A JSON value runs to its closing quote rather than to a delimiter.
 				if q := strings.Index(raw[end+1:], "\""); q >= 0 {
