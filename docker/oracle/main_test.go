@@ -252,7 +252,7 @@ func get(t *testing.T, target string) *httptest.ResponseRecorder {
 // page while believing it measured a control.
 func TestEveryCleanRouteIsActuallyRegistered(t *testing.T) {
 	for _, route := range append(append([]string{}, cleanRoutes...),
-		"/sqli/mssql", "/sqli/mysql", "/sqli/json", "/csti/angular", "/csti/angular.min.js",
+		"/sqli/mssql", "/sqli/mysql", "/sqli/json", "/csti/angular", "/csti/angular.min.js", "/pp/client",
 		"/csti/plain", "/xss/encoded", "/xss/entity",
 		"/sqli/blind", "/sqli/status200", "/rfi/inband-include",
 		"/eli", "/eli/spel", "/eli/ognl", "/eli/longmath",
