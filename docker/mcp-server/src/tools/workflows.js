@@ -189,25 +189,21 @@ async function runUrlWorkflow(params) {
           { name: 'gau_url', path: '/gau-url/run' },
           { name: 'gospider_url', path: '/gospider-url/run' },
         ];
-        // These five routes take `url`, NOT `scope_target_id`, and each looks the scope target up by
-        // its URL (see RunWaybackURLsScan in server/utils/urlScanUtils.go and its four siblings).
-        // Posting scope_target_id made every one of them 400 with "Invalid request body. `url` is
-        // required.", so this whole phase never started a single scan. run_scan has always sent the
-        // right key, which is why the two disagreed.
+        // The id picks the target, because two targets can share one URL. The URL goes along for a
+        // server that still looks the target up by its text.
         const targets = await apiGet('/scopetarget/read');
         const target = (Array.isArray(targets) ? targets : [])
           .find((t) => t.id === params.target_id);
         if (!target || !target.scope_target) {
           results.url_discovery = {
             status: 'error',
-            error: `Could not resolve target ${params.target_id} to a URL, and these five scans are `
-              + 'looked up by URL rather than by id.',
+            error: `No target with id ${params.target_id} was found. Check the id with list_targets.`,
           };
         } else {
           const scanResults = {};
           for (const tool of tools) {
             try {
-              const res = await apiPost(tool.path, { url: target.scope_target });
+              const res = await apiPost(tool.path, { scope_target_id: params.target_id, url: target.scope_target });
               scanResults[tool.name] = { status: 'started', ...res };
             } catch (err) {
               scanResults[tool.name] = { status: 'error', error: err.message };

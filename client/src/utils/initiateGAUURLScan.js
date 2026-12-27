@@ -22,7 +22,7 @@ export const initiateGAUURLScan = async (
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: activeTarget.scope_target }),
+        body: JSON.stringify({ scope_target_id: activeTarget.id, url: activeTarget.scope_target }),
       }
     );
 
