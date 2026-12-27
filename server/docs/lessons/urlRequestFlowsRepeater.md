@@ -12,7 +12,7 @@ If you have never used one: a repeater is not a scanner and it knows nothing abo
 
 The discipline is to change one thing at a time. Change the user identifier in the path and nothing else, and the difference between the two responses was caused by the identifier. Change the identifier and a header together and you have learned something you cannot defend in a report. This is why the repeater outranks any scanner for real work: it produces evidence with a single stateable cause.
 
-Byte exactness is the other half of it. Nothing here reformats the request, re-orders headers, pretty-prints the body, or trims whitespace, because a tool that tidies your payload changes what the target receives. The one thing normalised is the line terminator, and only because a browser text box forces it; the editor puts the carriage returns back to match the style the request was loaded with, and there is a control to change that deliberately rather than by accident.
+Byte exactness is the other half of it. Nothing here reformats the request, re-orders headers, pretty-prints the body, or trims whitespace, because a tool that tidies your payload changes what the target receives. A JSON body is shown with indents, but that is only a view: it is sent as it was recorded until you edit the body there, and then a note says so. Line breaks you do not touch keep their form, and there is a control to change them on purpose.
 
 ### Key points
 
