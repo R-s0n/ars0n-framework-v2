@@ -56,13 +56,13 @@ func normalizeChildValue(childType, raw string) (string, bool) {
 				v = parsed.Hostname()
 			}
 		}
-		v = strings.TrimPrefix(v, "*.")
+		v = strings.TrimLeft(v, "*.")
 		v = strings.TrimSuffix(v, "/")
 		if idx := strings.IndexByte(v, '/'); idx >= 0 {
 			v = v[:idx]
 		}
 		v = strings.TrimSpace(v)
-		if v == "" || strings.ContainsAny(v, " \t\r\n") {
+		if v == "" || strings.ContainsAny(v, "* \t\r\n") {
 			return "", false
 		}
 		return "*." + v, true
