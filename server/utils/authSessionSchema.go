@@ -74,6 +74,9 @@ var AuthSessionSchema = []string{
 	   ADD COLUMN IF NOT EXISTS source VARCHAR(16) NOT NULL DEFAULT 'manual',
 	   ADD COLUMN IF NOT EXISTS recording_id UUID;`,
 	`ALTER TABLE auth_flows ADD COLUMN IF NOT EXISTS flow_purpose VARCHAR(16) NOT NULL DEFAULT 'creation';`,
+	// Where a step was recorded (http://app.example.com:8080), since a raw request does not say http or
+	// https. '' for a step typed by hand.
+	`ALTER TABLE auth_flow_steps ADD COLUMN IF NOT EXISTS recorded_origin TEXT NOT NULL DEFAULT '';`,
 
 	// --- session_tokens ---
 	// token_role: what the value IS (credential | companion | refresh), as opposed to how it travels.

@@ -491,9 +491,9 @@ func sessionRefreshTargets(flowID string) (hosts []string, flowName string, refu
 	}
 	add(baseURL)
 	for _, s := range steps {
-		// resolveBaseURL is the SAME function the replay uses to decide where each step goes, so
+		// resolveStepBaseURL is the SAME function the replay uses to decide where each step goes, so
 		// what is checked here is what will be sent rather than a second guess at it.
-		add(resolveBaseURL(s.RawRequest, baseURL))
+		add(resolveStepBaseURL(s.RawRequest, s.RecordedOrigin, baseURL))
 	}
 	if len(hosts) == 0 {
 		return nil, flowName, fmt.Sprintf(

@@ -412,6 +412,7 @@ func CreateAuthFlowFromCaptures(w http.ResponseWriter, r *http.Request) {
 	type importStep struct {
 		name            string
 		rawRequest      string
+		origin          string
 		statusCode      *int
 		responseHeaders map[string][]string
 		responseBody    string
@@ -446,6 +447,7 @@ func CreateAuthFlowFromCaptures(w http.ResponseWriter, r *http.Request) {
 		steps = append(steps, importStep{
 			name:            fmt.Sprintf("%s %s", strings.ToUpper(method), endpoint),
 			rawRequest:      BuildRawHTTPRequest(method, urlStr, headers, postData),
+			origin:          urlOrigin(urlStr),
 			statusCode:      statusCode,
 			responseHeaders: expandHeaderMap(flatResponseHeaders),
 			responseBody:    responseBody,
@@ -474,10 +476,11 @@ func CreateAuthFlowFromCaptures(w http.ResponseWriter, r *http.Request) {
 		headersJSON, _ := json.Marshal(step.responseHeaders)
 		if _, err := dbPool.Exec(context.Background(),
 			`INSERT INTO auth_flow_steps
-			   (id, auth_flow_id, step_order, name, raw_request, response_status, response_headers, response_body)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			   (id, auth_flow_id, step_order, name, raw_request, response_status, response_headers, response_body,
+			    recorded_origin)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 			uuid.New().String(), flowID, i+1, step.name, step.rawRequest,
-			step.statusCode, headersJSON, step.responseBody); err != nil {
+			step.statusCode, headersJSON, step.responseBody, step.origin); err != nil {
 			log.Printf("[CAPTURE-BRIDGE] Failed to insert imported step: %v", err)
 		}
 	}

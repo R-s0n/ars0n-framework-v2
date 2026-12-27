@@ -463,9 +463,10 @@ func ReplayAuthzIdentityPattern(w http.ResponseWriter, r *http.Request) {
 // pattern currently produces no response. The error return is reserved for the row being missing
 // or the write failing.
 func replayAuthzIdentityPattern(id string) (string, error) {
-	var rawRequest string
+	var rawRequest, scopeTargetID string
 	if err := dbPool.QueryRow(context.Background(),
-		`SELECT COALESCE(raw_request,'') FROM authz_identity_patterns WHERE id = $1`, id).Scan(&rawRequest); err != nil {
+		`SELECT COALESCE(raw_request,''), scope_target_id::text FROM authz_identity_patterns WHERE id = $1`, id).
+		Scan(&rawRequest, &scopeTargetID); err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(rawRequest) == "" {
@@ -473,8 +474,9 @@ func replayAuthzIdentityPattern(id string) (string, error) {
 	}
 
 	// A pattern has no base_url of its own, unlike an auth flow, so the target comes from the
-	// pasted request's own Host header.
-	baseURL := resolveBaseURL(rawRequest, "")
+	// pasted request's own Host header. The scope target says whether that is http or https.
+	_, _, targetBase := ScopeTargetBase(scopeTargetID)
+	baseURL := resolveBaseURL(rawRequest, targetBase)
 
 	// A fresh jar per replay. A pattern is a single self-contained request and must carry only the
 	// cookies the operator pasted into it, otherwise a leftover session would answer the question
