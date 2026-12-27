@@ -8,6 +8,7 @@ import (
 func TestValidateDockerCommandAllowsScannerExecAndPinnedRun(t *testing.T) {
 	cases := [][]string{
 		{"docker", "exec", "-e", "ARS0N_SCAN_ID=scan-1", "ars0n-framework-v2-nuclei-1", "nuclei", "-version"},
+		{"docker", "exec", "-e", "ARS0N_SCAN_ID=scan-1", "-e", "TMPDIR=/tmp/vector-1-2.out.tmp", "ars0n-framework-v2-domdig-1", "node", "domdig.js"},
 		{"exec", "-i", "ars0n-framework-v2-httpx-1", "httpx", "-silent"},
 		{"run", "--label", "ars0n.scan_id=scan-2", "-e", "ARS0N_SCAN_ID=scan-2", "--rm",
 			"caffix/amass:v4.2.0@sha256:b11100806a4fd31990103a92d296cd5b7dd5442502e3cf51aceeeaa397305d08", "enum", "-d", "example.com"},

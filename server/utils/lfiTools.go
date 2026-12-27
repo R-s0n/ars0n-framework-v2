@@ -86,13 +86,13 @@ var lfimapOptions = map[string]VectorOptionMeta{
 	"secondData":   {Kind: "string", Group: "Request", Label: "Body for that page", Flag: "--second-data"},
 
 	// Wordlists
-	"wordlist": {Kind: "path", Group: "Wordlists", Label: "Path traversal word list", Flag: "-wT", Placeholder: "the short list", Help: "A file inside the LFImap container."},
+	"wordlist": {Kind: "path", Group: "Wordlists", Label: "Path traversal word list", Flag: "-wT", Placeholder: "the short list", Help: wordlistFolderHelp},
 	"useLong": {Kind: "bool", Group: "Wordlists", Label: "Use the long word list", Flag: "--use-long", Placeholder: "off",
 		Help: "1055 paths instead of 20, so many more requests."},
 
 	// Output
 	"verbose": {Kind: "bool", Group: "Output", Label: "Detailed output", Flag: "-v"},
-	"log":     {Kind: "path", Group: "Output", Label: "Log file", Flag: "--log", Help: "The path of a file inside the LFImap container for all requests and responses."},
+	"log":     {Kind: "path", Group: "Output", Label: "Log file", Flag: "--log", Help: "The path of a file inside the LFImap container for all requests and responses.", OwnFile: true},
 }
 
 // ---------------------------------------------------------------------------------------------

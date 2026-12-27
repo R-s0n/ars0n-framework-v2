@@ -54,7 +54,8 @@ type wcvsReport struct {
 // A run where no cache was found produces one INFORMATIONAL row rather than nothing. That is the
 // whole point: measured against a lab whose poisoning is real, a run that failed to find a
 // cachebuster reported zero techniques and exited 0, identically to a clean scan. Without this row
-// the results screen cannot tell the operator which of the two happened.
+// the results screen cannot tell the operator which of the two happened. With "Test without a cache
+// too" the tests do run, and what they prove counts, because WCVS got the planted value back.
 func parseWCVSReport(stdout, report string, row vectorRow) []VectorFinding {
 	var doc wcvsReport
 	if json.Unmarshal([]byte(report), &doc) != nil {
@@ -63,23 +64,7 @@ func parseWCVSReport(stdout, report string, row vectorRow) []VectorFinding {
 
 	var findings []VectorFinding
 	for _, site := range doc.Websites {
-		if !site.CacheBusterFound || site.CacheIndicator == "" {
-			findings = append(findings, VectorFinding{
-				VectorID:       row.ID,
-				Tool:           "wcvs",
-				Kind:           "no-cache-detected",
-				Severity:       "info",
-				Confidence:     "not tested: no cache was found on this URL",
-				InsertionPoint: row.InsertionPoint,
-				Method:         row.Method,
-				URL:            site.URL,
-				Evidence: "Turn on \"Test without a cache too\" to test it anyway, or set the cache header of " +
-					"this site.",
-				DetectionMethod: "cache detection",
-			})
-			continue
-		}
-
+		before := len(findings)
 		for _, result := range site.Results {
 			if !result.IsVulnerable {
 				continue
@@ -110,8 +95,53 @@ func parseWCVSReport(stdout, report string, row vectorRow) []VectorFinding {
 				})
 			}
 		}
+
+		if len(findings) == before && !site.HasError && (!site.CacheBusterFound || site.CacheIndicator == "") {
+			confidence := "not tested: no cache was found on this URL"
+			evidence := "Turn on \"Test without a cache too\" to test it anyway, or set the cache header of " +
+				"this site."
+			if len(site.Results) > 0 {
+				confidence = "nothing found, but no cache was found on this URL either"
+				evidence = "The tests ran without a cache. If this site has one, set its cache header, then " +
+					"run it again."
+			}
+			findings = append(findings, VectorFinding{
+				VectorID:        row.ID,
+				Tool:            "wcvs",
+				Kind:            "no-cache-detected",
+				Severity:        "info",
+				Confidence:      confidence,
+				InsertionPoint:  row.InsertionPoint,
+				Method:          row.Method,
+				URL:             site.URL,
+				Evidence:        evidence,
+				DetectionMethod: "cache detection",
+			})
+		}
 	}
 	return findings
+}
+
+// wcvsIncomplete spots a run that sent no test. WCVS exits 0 when the target does not answer, and stops
+// at a word list it cannot read with a report about no page at all.
+func wcvsIncomplete(stdout, report string) string {
+	var doc wcvsReport
+	if json.Unmarshal([]byte(report), &doc) != nil {
+		return ""
+	}
+	if len(doc.Websites) > 0 {
+		site := doc.Websites[0]
+		if site.HasError && len(site.Results) == 0 {
+			return "The target did not answer. Check that it is up, then run it again. " +
+				strings.Join(site.ErrorMessages, " ")
+		}
+		return ""
+	}
+	if _, why, stopped := strings.Cut(stripANSI(stdout), "[ERR]"); stopped {
+		line, _, _ := strings.Cut(strings.TrimSpace(why), "\n")
+		return "It stopped before its first request: " + line
+	}
+	return ""
 }
 
 // cacheBoomIncomplete spots a run that reached no conclusion. CacheBoom exits 0 when the target does not
