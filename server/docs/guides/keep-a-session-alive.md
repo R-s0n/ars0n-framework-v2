@@ -11,12 +11,14 @@ summary: Renew short-lived tokens while a scan runs.
 
 ## Steps
 
-1. Open your URL target in Ars0n Framework and go to the **Authentication** step.
-2. Select the recorded auth flow or identity whose session expires quickly (for example, 5-minute to 15-minute OAuth or JWT access tokens).
-3. Open **Session Keeper** settings for that flow and choose:
-   - **Refresh cadence:** How often `session-keeper` reloads the target page inside its persistent headless Chromium profile to trigger normal SPA token refresh.
-   - **Auto-login (optional):** Keep this off if a refresh cookie is enough. Turn it on only if you want `session-keeper` to re-submit stored test credentials when the refresh token itself expires.
-4. Click **Start Session Keeper**.
+1. Open your URL target in Ars0n Framework, go to the **Authentication** step, and click **Manage sessions**. Save the session you captured there if it is not in the list yet.
+2. Click **Session keepers**.
+3. Fill in the form at the bottom:
+   - **Account label:** The account this keeper is for, such as `A` or `B`.
+   - **SPA URL:** The page to keep open. Leave it blank to use the target.
+   - **Reload (s):** How often `session-keeper` reloads the target page inside its persistent headless Chromium profile to trigger normal SPA token refresh.
+4. Click **Add keeper**, then **Adopt cookies** on its row to give it the captured session, then **Start**.
+5. Optional: click **Auto-login** on the row. Leave it off if a refresh cookie is enough. Turn it on only if you want `session-keeper` to re-submit stored test credentials when the refresh token itself expires.
 
 ### How `session-keeper` stays isolated and safe
 

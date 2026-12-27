@@ -10,6 +10,7 @@ import {
   LoadingState,
   MasterDetail,
   PanelHead,
+  useTypedForm,
 } from '../components/ui';
 import { formatCount, matchesQuery } from '../utils/formatters';
 
@@ -64,6 +65,8 @@ const EMPTY_FORM = {
   value_fingerprint: '',
   value_length: 0,
 };
+
+const EMPTY_KEEPER = { name: '', target_url: '', cadence_seconds: 600 };
 
 const RAW_PASTE_PLACEHOLDER = `Set-Cookie: session=abc123; Path=/; Secure; HttpOnly; SameSite=Lax
 or
@@ -203,7 +206,7 @@ export default function ManageSessionsModal({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  const [form, setForm] = useState(EMPTY_FORM);
+  const [form, setForm, { dirty: formDirty, load: loadForm, revert: revertForm }] = useTypedForm(EMPTY_FORM);
   const [domainDraft, setDomainDraft] = useState('');
 
   const [pasteOpen, setPasteOpen] = useState(false);
@@ -214,8 +217,8 @@ export default function ManageSessionsModal({
 
   const [keepersOpen, setKeepersOpen] = useState(false);
   const [keepers, setKeepers] = useState([]);
-  const [keeperForm, setKeeperForm] = useState({ name: '', target_url: '', cadence_seconds: 600 });
-  const [loginCfg, setLoginCfg] = useState(null);
+  const [keeperForm, setKeeperForm, { dirty: keeperDirty, load: loadKeeperForm }] = useTypedForm(EMPTY_KEEPER);
+  const [loginCfg, setLoginCfg, { dirty: loginDirty, load: loadLoginCfg }] = useTypedForm(null);
 
   const [pendingDeleteToken, setPendingDeleteToken] = useState(null);
   const [pendingDeleteKeeper, setPendingDeleteKeeper] = useState(null);
@@ -280,7 +283,7 @@ export default function ManageSessionsModal({
       fetchKeepers();
     }
     if (!show) {
-      setForm(EMPTY_FORM);
+      loadForm(EMPTY_FORM);
       setDomainDraft('');
       setSearchQuery('');
       setPasteOpen(false);
@@ -293,10 +296,10 @@ export default function ManageSessionsModal({
       setPendingDeleteKeeper(null);
       setError('');
       setNotice('');
-      setKeeperForm({ name: '', target_url: '', cadence_seconds: 600 });
-      setLoginCfg(null);
+      loadKeeperForm(EMPTY_KEEPER);
+      loadLoginCfg(null);
     }
-  }, [show, scopeTargetId, fetchTokens, fetchFlows, fetchKeepers]);
+  }, [show, scopeTargetId, fetchTokens, fetchFlows, fetchKeepers, loadForm, loadKeeperForm, loadLoginCfg]);
 
   const createKeeper = useCallback(async () => {
     if (!scopeTargetId) return;
@@ -313,14 +316,14 @@ export default function ManageSessionsModal({
       });
       if (!res.ok) throw new Error(`framework returned ${res.status}`);
       setNotice('Session keeper created. It will hold the session and keep the bearer fresh.');
-      setKeeperForm({ name: '', target_url: '', cadence_seconds: 600 });
+      loadKeeperForm(EMPTY_KEEPER);
       await fetchKeepers();
     } catch (e) {
       setError(`Could not create the keeper: ${e.message}`);
     } finally {
       setBusy(false);
     }
-  }, [scopeTargetId, keeperForm, fetchKeepers]);
+  }, [scopeTargetId, keeperForm, fetchKeepers, loadKeeperForm]);
 
   const keeperAction = useCallback(
     async (id, action) => {
@@ -354,7 +357,7 @@ export default function ManageSessionsModal({
   );
 
   const openLoginConfig = useCallback((k) => {
-    setLoginCfg({
+    loadLoginCfg({
       keeper_id: k.id,
       name: k.name,
       login_url: k.login_url || '',
@@ -381,7 +384,7 @@ export default function ManageSessionsModal({
     });
     setError('');
     setNotice('');
-  }, []);
+  }, [loadLoginCfg]);
 
   const addLoginStep = () =>
     setLoginCfg(
@@ -395,7 +398,7 @@ export default function ManageSessionsModal({
     );
 
   const saveLoginConfig = useCallback(async () => {
-    if (!loginCfg) return;
+    if (!loginCfg) return false;
     setBusy(true);
     setError('');
     setNotice('');
@@ -435,14 +438,16 @@ export default function ManageSessionsModal({
       if (!cfgRes.ok) throw new Error((await cfgRes.text()) || `framework returned ${cfgRes.status}`);
 
       setNotice('Auto-login configuration saved.');
-      setLoginCfg(null);
+      loadLoginCfg(null);
       await fetchKeepers();
+      return true;
     } catch (e) {
       setError(`Could not save the auto-login configuration: ${e.message}`);
+      return false;
     } finally {
       setBusy(false);
     }
-  }, [loginCfg, fetchKeepers]);
+  }, [loginCfg, fetchKeepers, loadLoginCfg]);
 
   const canSaveLogin =
     Boolean(loginCfg) &&
@@ -503,7 +508,7 @@ export default function ManageSessionsModal({
     }));
 
   const editToken = (t) => {
-    setForm({
+    loadForm({
       id: t.id,
       name: t.name || '',
       auth_flow_id: t.auth_flow_id || '',
@@ -533,7 +538,7 @@ export default function ManageSessionsModal({
   };
 
   const newToken = () => {
-    setForm(EMPTY_FORM);
+    loadForm(EMPTY_FORM);
     setDomainDraft('');
     setPendingDeleteToken(null);
     setError('');
@@ -544,7 +549,7 @@ export default function ManageSessionsModal({
     form.name.trim() !== '' && (form.token_value.trim() !== '' || form.has_value === true);
 
   const saveToken = async () => {
-    if (!canSave || !scopeTargetId) return;
+    if (!canSave || !scopeTargetId) return false;
     setBusy(true);
     setError('');
     setNotice('');
@@ -591,14 +596,16 @@ export default function ManageSessionsModal({
       await fetchTokens();
       setDomainDraft('');
       if (!form.id && created && created.id) {
-        setForm((prev) => ({ ...prev, id: created.id, scope_domains: domains, has_value: true }));
+        loadForm((prev) => ({ ...prev, id: created.id, scope_domains: domains, has_value: true }));
         setNotice(created.detail || 'Token saved. It is now available to every tool that sends authenticated requests.');
       } else {
-        setForm((prev) => ({ ...prev, scope_domains: domains }));
+        loadForm((prev) => ({ ...prev, scope_domains: domains }));
         setNotice(created?.detail ? `Token updated. ${created.detail}` : 'Token updated.');
       }
+      return true;
     } catch (e) {
       setError(e.message);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -611,7 +618,7 @@ export default function ManageSessionsModal({
     try {
       const res = await fetch(`/api/session-tokens/${pendingDeleteToken.id}`, { method: 'DELETE' });
       if (!res.ok && res.status !== 404) throw new Error((await res.text()) || `Delete failed (${res.status})`);
-      if (form.id === pendingDeleteToken.id) setForm(EMPTY_FORM);
+      if (form.id === pendingDeleteToken.id) loadForm(EMPTY_FORM);
       setPendingDeleteToken(null);
       await fetchTokens();
       setNotice('Token deleted.');
@@ -876,6 +883,12 @@ export default function ManageSessionsModal({
     [targetHost]
   );
 
+  const tokenDirty = formDirty || domainDraft.trim() !== '';
+  const pasteDirty = pasteRaw.trim() !== '' && !pasteResult;
+  const dirty = tokenDirty || pasteDirty || keeperDirty || loginDirty;
+  // Pasted text and a new keeper only count once their own button is pressed, so there is nothing to save.
+  const saveTyped = async () => (!tokenDirty || await saveToken()) && (!loginDirty || saveLoginConfig());
+  const tokenBlockedReason = tokenDirty && !canSave ? 'Give the token a name and a value to save it.' : null;
   const activeCount = tokens.filter((t) => t.is_active !== false).length;
   const footerMeta = `${formatCount(tokens.length)} ${tokens.length === 1 ? 'token' : 'tokens'} \u00b7 ${formatCount(activeCount)} active${expiredActiveCount > 0 ? ` \u00b7 ${formatCount(expiredActiveCount)} expired` : ''}`;
 
@@ -924,6 +937,9 @@ export default function ManageSessionsModal({
       }
       closeInFooter
       footerMeta={footerMeta}
+      dirty={dirty}
+      onSaveFromGuard={pasteDirty || keeperDirty ? null : saveTyped}
+      guardBlockedReason={tokenBlockedReason || (loginDirty && !canSaveLogin ? 'Give auto-login a login URL and one step to save it.' : null)}
     >
       {!scopeTargetId ? (
         <div className="af-md-empty-wrap">
@@ -988,7 +1004,7 @@ export default function ManageSessionsModal({
                         <strong className="af-a5-card-title">
                           Auto-login for &quot;{loginCfg.name}&quot;
                         </strong>
-                        <Button tier="link" size="sm" disabled={busy} onClick={() => setLoginCfg(null)}>
+                        <Button tier="link" size="sm" disabled={busy} onClick={() => loadLoginCfg(null)}>
                           Close
                         </Button>
                       </div>
@@ -1206,6 +1222,13 @@ export default function ManageSessionsModal({
               itemKey={(t) => String(t.id)}
               selectedKey={form.id ? String(form.id) : null}
               onSelect={(_, t) => editToken(t)}
+              dirty={tokenDirty}
+              onSaveBeforeSwitch={saveToken}
+              onDiscardBeforeSwitch={() => {
+                revertForm();
+                setDomainDraft('');
+              }}
+              guardBlockedReason={tokenBlockedReason}
               listAriaLabel="Saved session tokens"
               listHead={{
                 title: 'Saved tokens',

@@ -42,36 +42,19 @@ func canonicalChildType(raw string) (string, bool) {
 	}
 }
 
+// normalizeChildValue returns the target value for something a parent found, or false when no target
+// can be made of it. A wildcard may come as a whole address: only its host counts.
 func normalizeChildValue(childType, raw string) (string, bool) {
-	val := strings.TrimSpace(raw)
-	if val == "" {
-		return "", false
-	}
 	switch childType {
 	case "Wildcard":
-		// Strip accidental scheme/path/leading *. and re-prefix with *.
-		v := strings.ToLower(val)
-		if strings.Contains(v, "://") {
-			if parsed, err := url.Parse(v); err == nil && parsed.Hostname() != "" {
-				v = parsed.Hostname()
-			}
-		}
-		v = strings.TrimLeft(v, "*.")
-		v = strings.TrimSuffix(v, "/")
-		if idx := strings.IndexByte(v, '/'); idx >= 0 {
-			v = v[:idx]
-		}
-		v = strings.TrimSpace(v)
-		if v == "" || strings.ContainsAny(v, "* \t\r\n") {
+		domain, err := NormalizeCompanyDomain(strings.TrimPrefix(strings.TrimSpace(raw), "*."))
+		if err != nil {
 			return "", false
 		}
-		return "*." + v, true
+		return "*." + domain, true
 	case "URL":
-		parsed, err := url.Parse(val)
-		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-			return "", false
-		}
-		return val, true
+		value, err := NormalizeScopeTargetValue("URL", raw)
+		return value, err == nil
 	default:
 		return "", false
 	}
@@ -100,18 +83,15 @@ func hostMatchesWildcard(host, wildcardScope string) bool {
 // default port out and people leave it off. A path keeps its case, because servers tell them apart.
 func normalizeURLMatchKey(raw string) string {
 	raw = strings.TrimSpace(raw)
+	if !strings.Contains(raw, "://") {
+		raw = "https://" + raw
+	}
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Host == "" {
 		return strings.TrimRight(strings.ToLower(raw), "/")
 	}
 	parsed.Scheme = strings.ToLower(parsed.Scheme)
-	parsed.Host = strings.ToLower(parsed.Host)
-	switch parsed.Scheme {
-	case "https":
-		parsed.Host = strings.TrimSuffix(parsed.Host, ":443")
-	case "http":
-		parsed.Host = strings.TrimSuffix(parsed.Host, ":80")
-	}
+	parsed.Host = withoutDefaultPort(parsed.Scheme, strings.ToLower(parsed.Host))
 	return strings.TrimRight(parsed.String(), "/")
 }
 

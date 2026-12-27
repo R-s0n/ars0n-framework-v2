@@ -9,6 +9,7 @@ import {
   showToast,
   standardRowActions,
 } from '../components/ui';
+import { urlTargetKey } from '../data/targetTypes';
 import { addChildScopeTarget } from '../utils/addChildTarget';
 import { countOf, formatCount, formatDuration, formatRelativeTime } from '../utils/formatters';
 import { useOptionalWorkspace } from '../workspace/WorkspaceContext';
@@ -92,7 +93,7 @@ export const HttpxResultsModal = ({
   const existingUrlSet = useMemo(() => {
     const s = new Set();
     for (const t of existingScopeTargets) {
-      if (t.type === 'URL' && t.scope_target) s.add(t.scope_target);
+      if (t.type === 'URL' && t.scope_target) s.add(urlTargetKey(t.scope_target));
     }
     return s;
   }, [existingScopeTargets]);
@@ -100,7 +101,7 @@ export const HttpxResultsModal = ({
   const ws = useOptionalWorkspace();
 
   const handleAddAsScopeTarget = async (row) => {
-    if (!row?.url || addingUrls.has(row.url) || existingUrlSet.has(row.url)) return;
+    if (!row?.url || addingUrls.has(row.url) || existingUrlSet.has(urlTargetKey(row.url))) return;
     setAddingUrls((prev) => new Set(prev).add(row.url));
     try {
       const added = await addChildScopeTarget({
@@ -261,7 +262,7 @@ export const HttpxResultsModal = ({
         copy: (r) => r.url,
         url: (r) => r.url,
         onAddScopeTarget: (r) => {
-          if (existingUrlSet.has(r.url)) {
+          if (existingUrlSet.has(urlTargetKey(r.url))) {
             showToast(`${r.url} is already a URL scope target`, 'info');
             return;
           }

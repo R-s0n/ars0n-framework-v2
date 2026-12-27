@@ -52,7 +52,7 @@ const initiateSublist3rScan = async (
 
     return { success: true, data };
   } catch (error) {
-    notifyScanError('Passive OSINT scan', error);
+    notifyScanError('sublist3r', error, activeTarget?.id);
     console.error('Error initiating Sublist3r scan:', error);
     setIsSublist3rScanning(false);
     return false;

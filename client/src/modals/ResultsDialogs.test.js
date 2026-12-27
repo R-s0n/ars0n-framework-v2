@@ -147,6 +147,20 @@ test('Metadata and ROI say that they are loading or failed, not that there is no
   expect(screen.getByText('No targets to score yet')).toBeInTheDocument();
 });
 
+test('a server that is a target already is not offered again because httpx wrote its default port', async () => {
+  stubFetch({ '/scopetarget/read': json([{ id: 't2', type: 'URL', scope_target: 'https://up.example' }]) });
+  const urls = [{ id: 'u1', url: 'https://up.example:443', status_code: 200, no_longer_live: false }];
+  for (const ui of [
+    <MetaDataModal showMetaDataModal targetURLs={urls} />,
+    <ROIReport show targetURLs={urls} />,
+  ]) {
+    const { unmount } = render(ui);
+    fireEvent.click(await screen.findByText('https://up.example:443'));
+    expect(await screen.findByRole('button', { name: 'Scope target added' })).toBeDisabled();
+    unmount();
+  }
+});
+
 test('Metadata and ROI leave out servers that are no longer live until asked', async () => {
   const urls = [
     { id: 'u1', url: 'https://up.example', status_code: 200, no_longer_live: false },

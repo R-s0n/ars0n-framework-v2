@@ -51,7 +51,7 @@ const initiateGoSpiderScan = async (
 
     return data;
   } catch (error) {
-    notifyScanError('Go Spider scan', error);
+    notifyScanError('gospider', error, activeTarget?.id);
     console.error('Error initiating GoSpider scan:', error);
     setIsGoSpiderScanning(false);
     return false;

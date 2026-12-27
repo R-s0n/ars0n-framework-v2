@@ -1007,6 +1007,7 @@ export default function ManageEndpointsModal({ show, onHide, scopeTargetId, scop
       onHide={onHide}
       size="xl"
       title="Manage endpoints"
+      dirty={addOpen && [addText, addNotes].some((text) => text.trim() !== '')}
       lead={scopeTargetUrl || 'Inspect, validate, and manage consolidated endpoints'}
       headerActions={
         <Button

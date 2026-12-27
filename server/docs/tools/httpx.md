@@ -20,7 +20,7 @@ summary: Finds live web servers, with status and title.
 ## Run it
 
 1. Open your target in the workspace and navigate to [Wildcard: Consolidate and probe, round 1](../workflows/wildcard/consolidate-round-1.md).
-2. On the **httpx** card, press **Configure** if this tool exposes per-target options.
+2. On the **Consolidate and probe** card, press **Configure** if this tool exposes per-target options.
 3. Press **Probe** to start the run and monitor progress on the card or in **Activity**.
 
 ## Settings
@@ -35,7 +35,7 @@ This table is generated directly from the application registries so names, defau
 
 ## Read the results
 
-Press **Results** or the count on the **httpx** card when the run finishes. You can filter rows, copy selected items, export results, or move directly to the downstream consolidation step.
+Press **Live web servers** on the **Consolidate and probe** card when the run finishes. You can filter rows, copy selected items, export results, or move directly to the downstream consolidation step.
 
 ## Speed and safety
 

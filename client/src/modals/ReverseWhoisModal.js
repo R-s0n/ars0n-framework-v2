@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Form } from 'react-bootstrap';
 import { AppModal, Button, Callout } from '../components/ui';
+import { usePastedDomains } from '../utils/addCompanyDomains';
 
 export default function ReverseWhoisModal({
   show,
@@ -12,14 +13,7 @@ export default function ReverseWhoisModal({
   onClearError,
 }) {
   const closeFn = onHide || handleClose;
-  const [newDomain, setNewDomain] = useState('');
-
-  const handleAddDomain = (e) => {
-    if (e) e.preventDefault();
-    if (!newDomain.trim()) return;
-    onDomainAdd?.(newDomain.trim());
-    setNewDomain('');
-  };
+  const pasted = usePastedDomains(onDomainAdd);
 
   const openViewDNS = () => {
     const url = `https://viewdns.info/reversewhois/?q=${encodeURIComponent(companyName || '')}`;
@@ -36,6 +30,8 @@ export default function ReverseWhoisModal({
       onHide={closeFn}
       size="md"
       title="Reverse whois lookup"
+      dirty={pasted.text.trim() !== ''}
+      onDiscardFromGuard={() => pasted.setText('')}
       lead={companyName ? `${companyName} \u00b7 open an external lookup and add discovered domains` : 'Open an external lookup and add discovered domains'}
       closeInFooter
     >
@@ -66,28 +62,28 @@ export default function ReverseWhoisModal({
           </div>
         </div>
 
-        <Form className="af-a5-stack" onSubmit={handleAddDomain}>
+        <Form className="af-a5-stack" onSubmit={pasted.submit}>
           <Form.Label htmlFor="af-rw-domain" className="af-a5-muted mb-0">
-            Add discovered domain
+            Add discovered domains
           </Form.Label>
           <div className="af-a5-inline">
             <Form.Control
               id="af-rw-domain"
               type="text"
               style={{ flex: '1 1 14rem' }}
-              placeholder="example.com"
-              value={newDomain}
+              placeholder="example.com, example.net"
+              value={pasted.text}
               onChange={(e) => {
-                setNewDomain(e.target.value);
+                pasted.setText(e.target.value);
                 if (error && onClearError) onClearError();
               }}
             />
-            <Button type="submit" tier="primary" size="md" disabled={!newDomain.trim()}>
-              Add domain
+            <Button type="submit" tier="primary" size="md" busy={pasted.adding} busyLabel="Adding…" disabled={!pasted.text.trim()}>
+              Add domains
             </Button>
           </div>
           <div className="af-a5-hint">
-            Domains added here belong to {companyName || 'this company'} and appear in consolidation.
+            Paste one or more domains or web addresses. Domains added here belong to {companyName || 'this company'} and appear in consolidation.
           </div>
           {error && <Callout tone="danger" compact>{error}</Callout>}
         </Form>

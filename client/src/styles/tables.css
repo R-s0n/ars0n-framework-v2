@@ -1073,14 +1073,14 @@
 
 .modal-dialog.af-modal-full {
   max-width: calc(100vw - 32px);
-  height: calc(100dvh - 32px);
+  height: calc(var(--view-h) - 32px);
   margin: var(--space-4) auto;
 }
 
 .modal-content.af-modal-content {
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - 64px);
+  max-height: calc(var(--view-h) - 64px);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-overlay);
   color: var(--text);
@@ -2085,7 +2085,7 @@
   display: grid;
   grid-template-columns: var(--af-md-list-w, 22rem) minmax(0, 1fr);
   min-height: 62vh;
-  max-height: calc(100vh - 13rem);
+  max-height: calc(var(--view-h) - 13rem);
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -2743,7 +2743,7 @@
   display: grid;
   grid-template-columns: var(--rail-w) minmax(0, 1fr);
   min-height: 62vh;
-  max-height: calc(100vh - 13rem);
+  max-height: calc(var(--view-h) - 13rem);
   overflow: hidden;
   flex: 1 1 auto;
 }
@@ -3023,7 +3023,7 @@
 /* Knowledge base page: fills the window under the bars, and its two columns scroll on their own. */
 .af-kb-page {
   /* The target bar grows a few pixels past its token with its border and 44px controls. */
-  height: calc(100dvh - var(--toolbar-h) - var(--target-bar-h) - var(--space-5) - var(--space-7) - var(--space-2));
+  height: calc(var(--view-h) - var(--toolbar-h) - var(--target-bar-h) - var(--space-5) - var(--space-7) - var(--space-2));
   min-height: 30rem;
   padding: 0;
 }
@@ -3159,7 +3159,7 @@
  * AuthGate (SignIn board, 6a)
  * ============================================================================ */
 .af-auth-page {
-  min-height: 100vh;
+  min-height: var(--view-h);
   display: flex;
   flex-direction: column;
   align-items: center;

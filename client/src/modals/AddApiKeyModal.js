@@ -137,7 +137,9 @@ export default function AddApiKeyModal({
           ? 'The saved values cannot be read with the current encryption key. The new ones take their place.'
           : 'The provider decides which fields you fill in.'
       }
-      footerActions={
+      dirty={keyName !== (replaceKey?.name || '')
+        || Object.values(fieldValues).some((text) => String(text).trim() !== '')}
+      footerActions={({ requestClose }) => (
         <>
           <Button
             tier="primary"
@@ -149,11 +151,11 @@ export default function AddApiKeyModal({
           >
             {replaceKey ? 'Replace key' : 'Add API key'}
           </Button>
-          <Button tier="link" size="lg" disabled={saving} onClick={onHide}>
+          <Button tier="link" size="lg" disabled={saving} onClick={requestClose}>
             Cancel
           </Button>
         </>
-      }
+      )}
     >
       <Form className="af-form-stack" onSubmit={handleSubmit}>
         {!replaceKey && (

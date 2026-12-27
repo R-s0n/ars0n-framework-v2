@@ -48,7 +48,7 @@ const initiateCTLCompanyScan = async (
 
     return data;
   } catch (error) {
-    notifyScanError('CTLCompany scan', error);
+    notifyScanError('ctl-company', error, activeTarget?.id);
     console.error('[CTL-COMPANY] Error initiating CTL Company scan:', error);
     setIsCTLCompanyScanning(false);
     return false;
