@@ -145,6 +145,32 @@ test('Metadata and ROI say that they are loading or failed, not that there is no
   expect(screen.getByText('No targets to score yet')).toBeInTheDocument();
 });
 
+test('Metadata and ROI leave out servers that are no longer live until asked', async () => {
+  const urls = [
+    { id: 'u1', url: 'https://up.example', status_code: 200, no_longer_live: false },
+    { id: 'u2', url: 'https://gone.example', status_code: 200, no_longer_live: true },
+  ];
+  for (const ui of [
+    <MetaDataModal showMetaDataModal targetURLs={urls} />,
+    <ROIReport show targetURLs={urls} />,
+  ]) {
+    const { unmount } = render(ui);
+    expect(await screen.findByText('https://up.example')).toBeInTheDocument();
+    expect(screen.queryByText('https://gone.example')).toBeNull();
+
+    fireEvent.click(screen.getByLabelText('Show servers that are no longer live (1)'));
+    expect(await screen.findByText('https://gone.example')).toBeInTheDocument();
+    expect(screen.getAllByText('No longer live')).toHaveLength(1);
+    unmount();
+  }
+
+  const allGone = [urls[1]];
+  const { rerender } = render(<MetaDataModal showMetaDataModal targetURLs={allGone} />);
+  expect(screen.getByText('No server is live now')).toBeInTheDocument();
+  rerender(<MetaDataModal showMetaDataModal targetURLs={[urls[0]]} />);
+  expect(screen.queryByLabelText(/no longer live/)).toBeNull();
+});
+
 test('a vector tool finding shows its caveat, URL and composed request', async () => {
   const finding = {
     id: 'f1', tool: 'domdig', kind: 'V', kind_label: 'Executed', url: '', domain: 'a.example', vector_path: '/x',
